@@ -1,0 +1,3131 @@
+use crate::frameworks::DataFn;
+use crate::objc::{self, alloc_object, free_object, ClassTemplate, Id, Sel, NIL};
+use crate::uikit::geometry::{Affine, Point, Rect};
+use crate::uikit::text::Coverage;
+use crate::{GuestStruct, HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+
+#[derive(Default)]
+pub struct State {
+    pub rgb_space: Id,
+    pub gray_space: Id,
+}
+
+pub struct ImageData {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    pub has_alpha: bool,
+    pub gray: bool,
+}
+
+pub struct ColorSpaceData {
+    pub components: u32,
+}
+
+#[derive(Clone)]
+struct GState {
+    ctm: Affine,
+    fill: [f32; 4],
+    stroke: [f32; 4],
+    line_width: f32,
+    line_join: u32,
+    line_cap: u32,
+    alpha: f32,
+    fill_comps: u32,
+    stroke_comps: u32,
+    clip: Option<std::rc::Rc<Vec<u8>>>,
+    shadow: Option<(f32, f32, f32, [f32; 4])>,
+    font: Id,
+    font_size: f32,
+    text_matrix: Affine,
+    char_spacing: f32,
+    text_mode: u32,
+}
+
+impl GState {
+    fn initial(comps: u32) -> GState {
+        GState {
+            ctm: Affine::IDENTITY,
+            fill: [0.0, 0.0, 0.0, 1.0],
+            stroke: [0.0, 0.0, 0.0, 1.0],
+            line_width: 1.0,
+            line_join: 0,
+            line_cap: 0,
+            alpha: 1.0,
+            fill_comps: comps,
+            stroke_comps: comps,
+            clip: None,
+            shadow: None,
+            font: NIL,
+            font_size: 0.0,
+            text_matrix: Affine::IDENTITY,
+            char_spacing: 0.0,
+            text_mode: 0,
+        }
+    }
+}
+
+pub struct ContextData {
+    data: GuestPtr,
+    owned: bool,
+    width: u32,
+    height: u32,
+    bpr: u32,
+    components: u32,
+    alpha_info: u32,
+    little: bool,
+    gstack: Vec<GState>,
+    path: Vec<Vec<(f32, f32)>>,
+    current: Option<(f32, f32)>,
+    space: Id,
+    clip: Option<std::rc::Rc<Vec<u8>>>,
+}
+
+impl ContextData {
+    fn g(&self) -> &GState {
+        self.gstack.last().expect("gstate")
+    }
+    fn g_mut(&mut self) -> &mut GState {
+        self.gstack.last_mut().expect("gstate")
+    }
+    fn bytes_per_pixel(&self) -> u32 {
+        match (self.components, self.alpha_info) {
+            (0, _) => 1,
+            (1, 0) => 1,
+            (1, _) => 2,
+            _ => 4,
+        }
+    }
+    fn has_alpha(&self) -> bool {
+        matches!(self.alpha_info, 1..=4 | 7)
+    }
+    fn layout(&self) -> [usize; 4] {
+        let first = matches!(self.alpha_info, 2 | 4 | 6);
+        let order = if first { [1, 2, 3, 0] } else { [0, 1, 2, 3] };
+        if self.little {
+            [3 - order[0], 3 - order[1], 3 - order[2], 3 - order[3]]
+        } else {
+            order
+        }
+    }
+}
+
+pub fn image_of(m: &Machine, img: Id) -> Option<&ImageData> {
+    m.objc.host::<ImageData>(img)
+}
+
+pub fn new_image(m: &mut Machine, d: crate::uikit::png::Decoded) -> Id {
+    let cls = objc::class_named(m, "CGImage");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, ImageData { width: d.width, height: d.height, rgba: d.rgba, has_alpha: d.has_alpha, gray: d.gray });
+    o
+}
+
+fn color_space(m: &mut Machine, components: u32) -> Id {
+    let cls = objc::class_named(m, "CGColorSpace");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, ColorSpaceData { components });
+    o
+}
+
+fn create_device_rgb(m: &mut Machine) {
+    let o = color_space(m, 3);
+    m.ret_u32(o);
+}
+
+fn create_device_gray(m: &mut Machine) {
+    let o = color_space(m, 1);
+    m.ret_u32(o);
+}
+
+fn space_components(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let r = m.objc.host::<ColorSpaceData>(s).map(|c| c.components).unwrap_or(3);
+    m.ret_u32(r);
+}
+
+fn cf_release_fn(m: &mut Machine) {
+    let (o,): (Id,) = m.args();
+    if o != NIL {
+        objc::release(m, o);
+    }
+}
+
+fn cf_retain_fn(m: &mut Machine) {
+    let (o,): (Id,) = m.args();
+    let r = if o != NIL { objc::retain(m, o) } else { NIL };
+    m.ret_u32(r);
+}
+
+fn image_width(m: &mut Machine) {
+    let (i,): (Id,) = m.args();
+    let r = image_of(m, i).map(|d| d.width).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn image_height(m: &mut Machine) {
+    let (i,): (Id,) = m.args();
+    let r = image_of(m, i).map(|d| d.height).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn image_bpc(m: &mut Machine) {
+    let (_i,): (Id,) = m.args();
+    m.ret_u32(8);
+}
+
+fn image_pixel_bytes(d: &ImageData) -> u32 {
+    match (d.gray, d.has_alpha) {
+        (true, false) => 1,
+        (true, true) => 2,
+        _ => 4,
+    }
+}
+
+fn image_bpp(m: &mut Machine) {
+    let (i,): (Id,) = m.args();
+    let r = image_of(m, i).map(|d| image_pixel_bytes(d) * 8).unwrap_or(32);
+    m.ret_u32(r);
+}
+
+fn image_bpr(m: &mut Machine) {
+    let (i,): (Id,) = m.args();
+    let r = image_of(m, i).map(|d| d.width * image_pixel_bytes(d)).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn image_alpha_info(m: &mut Machine) {
+    let (i,): (Id,) = m.args();
+    let r = match image_of(m, i).map(|d| (d.gray, d.has_alpha)) {
+        Some((_, true)) => 3,
+        Some((true, false)) => 0,
+        _ => 5,
+    };
+    m.ret_u32(r);
+}
+
+fn image_color_space(m: &mut Machine) {
+    let (i,): (Id,) = m.args();
+    let gray = image_of(m, i).is_some_and(|d| d.gray);
+    if m.fw.cg.rgb_space == NIL {
+        let s = color_space(m, 3);
+        m.objc.refcounts.remove(&s);
+        m.fw.cg.rgb_space = s;
+        let g = color_space(m, 1);
+        m.objc.refcounts.remove(&g);
+        m.fw.cg.gray_space = g;
+    }
+    let r = if gray { m.fw.cg.gray_space } else { m.fw.cg.rgb_space };
+    m.ret_u32(r);
+}
+
+fn bitmap_context_create(m: &mut Machine) {
+    let (data, w, h, bpc, bpr, space, info): (GuestPtr, u32, u32, u32, u32, Id, u32) = m.args();
+    let components = if space == NIL { 0 } else { m.objc.host::<ColorSpaceData>(space).map(|c| c.components).unwrap_or(3) };
+    let alpha_info = info & 0x1f;
+    let byte_order = info & 0x7000;
+    if bpc != 8 {
+        m.crash(&format!("CGBitmapContextCreate with {bpc} bits per component is not supported"));
+    }
+    let mut ctx = ContextData {
+        data,
+        owned: false,
+        width: w,
+        height: h,
+        bpr,
+        components,
+        alpha_info,
+        little: byte_order == 0x2000,
+        gstack: vec![GState::initial(components)],
+        path: Vec::new(),
+        current: None,
+        space: NIL,
+        clip: None,
+    };
+    if components == 3 && alpha_info == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let bpp = ctx.bytes_per_pixel();
+    if ctx.bpr == 0 {
+        ctx.bpr = w * bpp;
+    }
+    if ctx.bpr < w * bpp {
+        m.ret_u32(0);
+        return;
+    }
+    if ctx.data == 0 {
+        let size = ctx.bpr * h;
+        let p = m.heap.alloc(size.max(1));
+        m.mem_mut().fill(p, 0, size.max(1));
+        ctx.data = p;
+        ctx.owned = true;
+    }
+    if space != NIL {
+        ctx.space = objc::retain(m, space);
+    }
+    let cls = objc::class_named(m, "CGContext");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, ctx);
+    m.ret_u32(o);
+}
+
+fn ctx_mut(m: &mut Machine, c: Id) -> &mut ContextData {
+    if m.objc.host::<ContextData>(c).is_none() {
+        m.crash(&format!("CGContext function on invalid context {c:#x}"));
+    }
+    m.objc.host_mut::<ContextData>(c).expect("context")
+}
+
+fn blend_pixel(m: &mut Machine, ctx: &ContextData, x: i32, y: i32, src: [f32; 4], cov: f32) {
+    if x < 0 || y < 0 || x >= ctx.width as i32 || y >= ctx.height as i32 {
+        return;
+    }
+    let row = ctx.height as i32 - 1 - y;
+    let bpp = ctx.bytes_per_pixel();
+    let addr = ctx.data + row as u32 * ctx.bpr + x as u32 * bpp;
+    let clip = ctx.clip.as_ref().map(|c| c[y as usize * ctx.width as usize + x as usize] as f32 / 255.0).unwrap_or(1.0);
+    let a = (src[3] * cov * clip).clamp(0.0, 1.0);
+    if a <= 0.0 {
+        return;
+    }
+    let mem = m.mem_mut();
+    match bpp {
+        1 if ctx.components == 0 => {
+            let d = mem.read_u8(addr) as f32 / 255.0;
+            mem.write_u8(addr, ((a + d * (1.0 - a)) * 255.0 + 0.5) as u8);
+        }
+        1 => {
+            let lum = 0.299 * src[0] + 0.587 * src[1] + 0.114 * src[2];
+            let d = mem.read_u8(addr) as f32 / 255.0;
+            mem.write_u8(addr, ((lum * a + d * (1.0 - a)) * 255.0 + 0.5) as u8);
+        }
+        2 => {
+            let lum = 0.299 * src[0] + 0.587 * src[1] + 0.114 * src[2];
+            let dg = mem.read_u8(addr) as f32 / 255.0;
+            let da = mem.read_u8(addr + 1) as f32 / 255.0;
+            mem.write_u8(addr, ((lum * a + dg * (1.0 - a)) * 255.0 + 0.5) as u8);
+            mem.write_u8(addr + 1, ((a + da * (1.0 - a)) * 255.0 + 0.5) as u8);
+        }
+        _ => {
+            let l = ctx.layout();
+            let premul = ctx.has_alpha() && matches!(ctx.alpha_info, 1 | 2 | 7);
+            let mut d = [0f32; 4];
+            for k in 0..4 {
+                d[k] = mem.read_u8(addr + l[k] as u32) as f32 / 255.0;
+            }
+            let out_a = a + d[3] * (1.0 - a);
+            let mut out = [0f32; 4];
+            for k in 0..3 {
+                out[k] = if premul {
+                    src[k] * a + d[k] * (1.0 - a)
+                } else if ctx.has_alpha() {
+                    if out_a > 0.0 { (src[k] * a + d[k] * d[3] * (1.0 - a)) / out_a } else { 0.0 }
+                } else {
+                    src[k] * a + d[k] * (1.0 - a)
+                };
+            }
+            out[3] = if ctx.has_alpha() { out_a } else { 1.0 };
+            for k in 0..4 {
+                mem.write_u8(addr + l[k] as u32, (out[k].clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+            }
+        }
+    }
+}
+
+fn device_bbox(ctm: &Affine, r: Rect, w: u32, h: u32) -> (i32, i32, i32, i32) {
+    let pts = [(r.min_x(), r.min_y()), (r.max_x(), r.min_y()), (r.min_x(), r.max_y()), (r.max_x(), r.max_y())];
+    let mut minx = f32::MAX;
+    let mut miny = f32::MAX;
+    let mut maxx = f32::MIN;
+    let mut maxy = f32::MIN;
+    for (x, y) in pts {
+        let (dx, dy) = ctm.apply(x, y);
+        minx = minx.min(dx);
+        maxx = maxx.max(dx);
+        miny = miny.min(dy);
+        maxy = maxy.max(dy);
+    }
+    (
+        minx.floor().max(0.0) as i32,
+        miny.floor().max(0.0) as i32,
+        (maxx.ceil() as i32).min(w as i32),
+        (maxy.ceil() as i32).min(h as i32),
+    )
+}
+
+pub fn set_fill_rgba(m: &mut Machine, c: Id, rgba: [f32; 4]) {
+    if let Some(ctx) = m.objc.host_mut::<ContextData>(c) {
+        ctx.g_mut().fill = rgba;
+    }
+}
+
+pub fn draw_text_line(m: &mut Machine, c: Id, text: &str, size: f32, bold: bool, origin: Point) {
+    let Some((ctm, fill, alpha)) = m.objc.host::<ContextData>(c).map(|x| (x.g().ctm, x.g().fill, x.g().alpha)) else {
+        return;
+    };
+    let scale = (ctm.a * ctm.d - ctm.b * ctm.c).abs().sqrt().max(0.01);
+    let Some(r) = crate::uikit::text::render(text, size * scale, bold) else {
+        return;
+    };
+    let snap = snapshot_ctx(m, c);
+    let color = [fill[0], fill[1], fill[2], fill[3] * alpha];
+    for j in 0..r.h {
+        for i in 0..r.w {
+            let a = r.alpha[j * r.w + i];
+            if a == 0 {
+                continue;
+            }
+            let (dx, dy) = ctm.apply(origin.x + (i as f32 + 0.5) / scale, origin.y + (j as f32 + 0.5) / scale);
+            blend_pixel(m, &snap, dx.floor() as i32, dy.floor() as i32, color, a as f32 / 255.0);
+        }
+    }
+}
+
+struct PixelFormat {
+    bpp: usize,
+    components: u32,
+    layout: [usize; 4],
+    has_alpha: bool,
+    premul: bool,
+}
+
+impl PixelFormat {
+    fn of(c: &ContextData) -> Self {
+        PixelFormat {
+            bpp: c.bytes_per_pixel() as usize,
+            components: c.components,
+            layout: c.layout(),
+            has_alpha: c.has_alpha(),
+            premul: matches!(c.alpha_info, 1 | 2 | 7),
+        }
+    }
+
+    #[inline]
+    fn blend(&self, px: &mut [u8], s: [u8; 4]) {
+        let a = s[3] as u32;
+        if a == 0 {
+            return;
+        }
+        let ia = 255 - a;
+        let mix = |src: u32, dst: u8| ((src * a + dst as u32 * ia + 127) / 255) as u8;
+        match (self.bpp, self.components) {
+            (1, 0) => px[0] = (a + (px[0] as u32 * ia + 127) / 255) as u8,
+            (1, _) => {
+                let lum = (s[0] as u32 * 77 + s[1] as u32 * 150 + s[2] as u32 * 29) >> 8;
+                px[0] = mix(lum, px[0]);
+            }
+            (2, _) => {
+                let lum = (s[0] as u32 * 77 + s[1] as u32 * 150 + s[2] as u32 * 29) >> 8;
+                px[0] = mix(lum, px[0]);
+                px[1] = (a + (px[1] as u32 * ia + 127) / 255) as u8;
+            }
+            _ => {
+                let l = self.layout;
+                if !self.has_alpha || self.premul || px[l[3]] == 0 || a == 255 {
+                    for k in 0..3 {
+                        px[l[k]] = mix(s[k] as u32, px[l[k]]);
+                    }
+                    if self.has_alpha {
+                        px[l[3]] = (a + (px[l[3]] as u32 * ia + 127) / 255) as u8;
+                    } else {
+                        px[l[3]] = 255;
+                    }
+                } else {
+                    let da = px[l[3]] as u32;
+                    let out_a = a + da * ia / 255;
+                    for k in 0..3 {
+                        let v = (s[k] as u32 * a + px[l[k]] as u32 * da * ia / 255) / out_a.max(1);
+                        px[l[k]] = v.min(255) as u8;
+                    }
+                    px[l[3]] = out_a.min(255) as u8;
+                }
+            }
+        }
+    }
+}
+
+fn fetch(img: &ImageData, x: i32, y: i32) -> [u8; 4] {
+    let x = x.clamp(0, img.width as i32 - 1) as usize;
+    let y = y.clamp(0, img.height as i32 - 1) as usize;
+    let o = (y * img.width as usize + x) * 4;
+    let p = &img.rgba[o..o + 4];
+    [p[0], p[1], p[2], if img.has_alpha { p[3] } else { 255 }]
+}
+
+fn fetch_bilinear(img: &ImageData, fx: f32, fy: f32) -> [u8; 4] {
+    let x0 = fx.floor();
+    let y0 = fy.floor();
+    let tx = fx - x0;
+    let ty = fy - y0;
+    let (xi, yi) = (x0 as i32, y0 as i32);
+    let p = [fetch(img, xi, yi), fetch(img, xi + 1, yi), fetch(img, xi, yi + 1), fetch(img, xi + 1, yi + 1)];
+    let w = [(1.0 - tx) * (1.0 - ty), tx * (1.0 - ty), (1.0 - tx) * ty, tx * ty];
+    let mut wa = [0f32; 4];
+    let mut alpha = 0.0;
+    for i in 0..4 {
+        wa[i] = w[i] * p[i][3] as f32;
+        alpha += wa[i];
+    }
+    let mut out = [0u8; 4];
+    for k in 0..3 {
+        let v: f32 = (0..4).map(|i| p[i][k] as f32 * wa[i]).sum::<f32>();
+        out[k] = if alpha > 0.0 { (v / alpha).round().clamp(0.0, 255.0) as u8 } else { 0 };
+    }
+    out[3] = alpha.round().clamp(0.0, 255.0) as u8;
+    out
+}
+
+fn draw_image(m: &mut Machine) {
+    let (c, r, img): (Id, Rect, Id) = m.args();
+    draw_image_in(m, c, r, img);
+}
+
+pub fn new_bitmap_context(m: &mut Machine, w: u32, h: u32) -> Id {
+    let size = (w * h * 4).max(4);
+    let data = m.heap.alloc(size);
+    m.mem_mut().fill(data, 0, size);
+    let rgb = m.fw.cg.rgb_space;
+    let space = if rgb != NIL { objc::retain(m, rgb) } else { NIL };
+    let ctx = ContextData {
+        data,
+        owned: true,
+        width: w,
+        height: h,
+        bpr: w * 4,
+        components: 3,
+        alpha_info: 1,
+        little: false,
+        gstack: vec![GState::initial(3)],
+        path: Vec::new(),
+        current: None,
+        space,
+        clip: None,
+    };
+    let cls = objc::class_named(m, "CGContext");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, ctx);
+    o
+}
+
+pub fn set_ctm(m: &mut Machine, c: Id, ctm: Affine) {
+    ctx_mut(m, c).g_mut().ctm = ctm;
+}
+
+pub fn context_premultiplied_rgba(m: &Machine, c: Id) -> Option<(Vec<u8>, u32, u32)> {
+    let x = m.objc.host::<ContextData>(c)?;
+    if x.bytes_per_pixel() != 4 || x.components != 3 {
+        return None;
+    }
+    let l = x.layout();
+    let premul = matches!(x.alpha_info, 1 | 2 | 7);
+    let alpha = x.has_alpha();
+    let mut out = Vec::with_capacity((x.width * x.height * 4) as usize);
+    for row in 0..x.height {
+        let src = m.mem().bytes(x.data + row * x.bpr, x.width * 4);
+        for p in src.chunks_exact(4) {
+            let a = if alpha { p[l[3]] } else { 255 };
+            let f = |v: u8| if premul { v } else { ((v as u32 * a as u32 + 127) / 255) as u8 };
+            out.extend_from_slice(&[f(p[l[0]]), f(p[l[1]]), f(p[l[2]]), a]);
+        }
+    }
+    Some((out, x.width, x.height))
+}
+
+pub fn image_from_context(m: &mut Machine, c: Id) -> Option<Id> {
+    let (mut px, w, h) = context_premultiplied_rgba(m, c)?;
+    for p in px.chunks_exact_mut(4) {
+        let a = p[3] as u32;
+        if a != 0 && a != 255 {
+            for v in p.iter_mut().take(3) {
+                *v = ((*v as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    let d = crate::uikit::png::Decoded { width: w, height: h, rgba: px, has_alpha: true, gray: false };
+    Some(new_image(m, d))
+}
+
+pub fn draw_image_uikit(m: &mut Machine, c: Id, r: Rect, img: Id, alpha: f32) {
+    let (old, old_alpha) = {
+        let ctx = ctx_mut(m, c);
+        (ctx.g().ctm, ctx.g().alpha)
+    };
+    let flip = Affine { a: 1.0, b: 0.0, c: 0.0, d: -1.0, tx: 0.0, ty: 2.0 * r.y + r.h };
+    {
+        let ctx = ctx_mut(m, c);
+        ctx.g_mut().ctm = flip.concat(&old);
+        ctx.g_mut().alpha = old_alpha * alpha;
+    }
+    draw_image_in(m, c, r, img);
+    let ctx = ctx_mut(m, c);
+    ctx.g_mut().ctm = old;
+    ctx.g_mut().alpha = old_alpha;
+}
+
+pub fn fill_rect_rgba(m: &mut Machine, c: Id, r: Rect, rgba: [f32; 4]) {
+    let ctx = ctx_mut(m, c);
+    let ctm = ctx.g().ctm;
+    let alpha = ctx.g().alpha;
+    let poly: Vec<(f32, f32)> = [(r.min_x(), r.min_y()), (r.max_x(), r.min_y()), (r.max_x(), r.max_y()), (r.min_x(), r.max_y())]
+        .iter()
+        .map(|(x, y)| ctm.apply(*x, *y))
+        .collect();
+    fill_polys(m, c, &[poly], [rgba[0], rgba[1], rgba[2], rgba[3] * alpha]);
+}
+
+pub fn fill_polygon(m: &mut Machine, c: Id, pts: &[(f32, f32)], rgba: [f32; 4]) {
+    let ctx = ctx_mut(m, c);
+    let ctm = ctx.g().ctm;
+    let alpha = ctx.g().alpha;
+    let poly: Vec<(f32, f32)> = pts.iter().map(|(x, y)| ctm.apply(*x, *y)).collect();
+    fill_polys(m, c, &[poly], [rgba[0], rgba[1], rgba[2], rgba[3] * alpha]);
+}
+
+pub fn draw_image_in(m: &mut Machine, c: Id, r: Rect, img: Id) {
+    let Some(ctx) = m.objc.host::<ContextData>(c) else {
+        m.crash("CGContextDrawImage on invalid context");
+    };
+    let (ctm, galpha, cw, ch, data, bpr) = (ctx.g().ctm, ctx.g().alpha, ctx.width, ctx.height, ctx.data, ctx.bpr);
+    let clip = ctx.g().clip.clone();
+    let fmt = PixelFormat::of(ctx);
+    let Some(image) = m.objc.host_data.remove(&img) else {
+        return;
+    };
+    let Some(inv) = ctm.invert() else {
+        m.objc.host_data.insert(img, image);
+        return;
+    };
+    let Some(idata) = image.downcast_ref::<ImageData>() else {
+        m.objc.host_data.insert(img, image);
+        return;
+    };
+    let r = r.standardized();
+    if r.w > 0.0 && r.h > 0.0 && idata.width > 0 && idata.height > 0 {
+        let (x0, y0, x1, y1) = device_bbox(&ctm, r, cw, ch);
+        let iw = idata.width as f32;
+        let ih = idata.height as f32;
+        let scale_x = (ctm.a * ctm.a + ctm.b * ctm.b).sqrt() * r.w / iw;
+        let scale_y = (ctm.c * ctm.c + ctm.d * ctm.d).sqrt() * r.h / ih;
+        let smooth = (scale_x - 1.0).abs() > 0.01 || (scale_y - 1.0).abs() > 0.01 || ctm.b != 0.0 || ctm.c != 0.0;
+        let ga = (galpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let buf = m.mem_mut().bytes_mut(data, bpr * ch);
+        for dy in y0..y1 {
+            let row = (ch as i32 - 1 - dy) as usize * bpr as usize;
+            let (mut ux, mut uy) = inv.apply(x0 as f32 + 0.5, dy as f32 + 0.5);
+            for dx in x0..x1 {
+                if ux >= r.x && ux < r.x + r.w && uy >= r.y && uy < r.y + r.h {
+                    let fx = (ux - r.x) / r.w * iw;
+                    let fy = (r.y + r.h - uy) / r.h * ih;
+                    let mut s = if smooth {
+                        fetch_bilinear(idata, fx - 0.5, fy - 0.5)
+                    } else {
+                        fetch(idata, fx as i32, fy as i32)
+                    };
+                    if ga != 255 {
+                        s[3] = ((s[3] as u32 * ga + 127) / 255) as u8;
+                    }
+                    if let Some(c) = &clip {
+                        s[3] = ((s[3] as u32 * c[dy as usize * cw as usize + dx as usize] as u32 + 127) / 255) as u8;
+                    }
+                    let o = row + dx as usize * fmt.bpp;
+                    fmt.blend(&mut buf[o..o + fmt.bpp], s);
+                }
+                ux += inv.a;
+                uy += inv.b;
+            }
+        }
+    }
+    m.objc.host_data.insert(img, image);
+}
+
+fn fill_rect(m: &mut Machine) {
+    let (c, r): (Id, Rect) = m.args();
+    fill_rect_current(m, c, r);
+}
+
+pub fn fill_rect_current(m: &mut Machine, c: Id, r: Rect) {
+    let ctx = ctx_mut(m, c);
+    let mut poly = Vec::new();
+    let ctm = ctx.g().ctm;
+    for (x, y) in [(r.min_x(), r.min_y()), (r.max_x(), r.min_y()), (r.max_x(), r.max_y()), (r.min_x(), r.max_y())] {
+        poly.push(ctm.apply(x, y));
+    }
+    let color = ctx.g().fill;
+    let alpha = ctx.g().alpha;
+    fill_polys(m, c, &[poly], [color[0], color[1], color[2], color[3] * alpha]);
+}
+
+fn clear_rect(m: &mut Machine) {
+    let (c, r): (Id, Rect) = m.args();
+    let (ctm, w, h, data, bpr, bpp, clip) = {
+        let ctx = ctx_mut(m, c);
+        (ctx.g().ctm, ctx.width, ctx.height, ctx.data, ctx.bpr, ctx.bytes_per_pixel() as usize, ctx.g().clip.clone())
+    };
+    let (x0, y0, x1, y1) = device_bbox(&ctm, r, w, h);
+    let Some(inv) = ctm.invert() else {
+        return;
+    };
+    let buf = m.mem_mut().bytes_mut(data, bpr * h);
+    for dy in y0..y1 {
+        let row = (h as i32 - 1 - dy) as usize * bpr as usize;
+        for dx in x0..x1 {
+            let (ux, uy) = inv.apply(dx as f32 + 0.5, dy as f32 + 0.5);
+            if r.contains(Point { x: ux, y: uy }) && clip.as_ref().is_none_or(|c| c[dy as usize * w as usize + dx as usize] >= 128) {
+                let o = row + dx as usize * bpp;
+                buf[o..o + bpp].fill(0);
+            }
+        }
+    }
+}
+
+fn snapshot_ctx(m: &Machine, c: Id) -> ContextData {
+    let x = m.objc.host::<ContextData>(c).expect("ctx");
+    ContextData {
+        data: x.data,
+        owned: false,
+        width: x.width,
+        height: x.height,
+        bpr: x.bpr,
+        components: x.components,
+        alpha_info: x.alpha_info,
+        little: x.little,
+        gstack: Vec::new(),
+        path: Vec::new(),
+        current: None,
+        space: NIL,
+        clip: x.g().clip.clone(),
+    }
+}
+
+fn fill_polys(m: &mut Machine, c: Id, polys: &[Vec<(f32, f32)>], color: [f32; 4]) {
+    if let Some((x0, y0, bw, bh, alpha)) = rasterize(m, c, polys) {
+        paint_mask(m, c, x0, y0, bw, bh, &alpha, color);
+    }
+}
+
+fn rasterize(m: &Machine, c: Id, polys: &[Vec<(f32, f32)>]) -> Option<(i32, i32, usize, usize, Vec<u8>)> {
+    let snap = snapshot_ctx(m, c);
+    let (w, h) = (snap.width as usize, snap.height as usize);
+    let mut minx = f32::MAX;
+    let mut miny = f32::MAX;
+    let mut maxx = f32::MIN;
+    let mut maxy = f32::MIN;
+    for p in polys {
+        for (x, y) in p {
+            minx = minx.min(*x);
+            miny = miny.min(*y);
+            maxx = maxx.max(*x);
+            maxy = maxy.max(*y);
+        }
+    }
+    if minx > maxx {
+        return None;
+    }
+    let x0 = minx.floor().max(0.0) as i32;
+    let y0 = miny.floor().max(0.0) as i32;
+    let x1 = (maxx.ceil() as i32 + 1).min(w as i32);
+    let y1 = (maxy.ceil() as i32 + 1).min(h as i32);
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let bw = (x1 - x0) as usize;
+    let bh = (y1 - y0) as usize;
+    let mut cov = Coverage::new(bw, bh);
+    for p in polys {
+        for i in 0..p.len() {
+            let a = p[i];
+            let b = p[(i + 1) % p.len()];
+            cov.line(a.0 - x0 as f32, a.1 - y0 as f32, b.0 - x0 as f32, b.1 - y0 as f32);
+        }
+    }
+    Some((x0, y0, bw, bh, cov.finish()))
+}
+
+fn set_fill_color(m: &mut Machine) {
+    let (c, comps): (Id, GuestPtr) = m.args();
+    let n = ctx_mut(m, c).g().fill_comps;
+    let v = read_components(m, comps, n);
+    ctx_mut(m, c).g_mut().fill = v;
+}
+
+fn set_stroke_color(m: &mut Machine) {
+    let (c, comps): (Id, GuestPtr) = m.args();
+    let n = ctx_mut(m, c).g().stroke_comps;
+    let v = read_components(m, comps, n);
+    ctx_mut(m, c).g_mut().stroke = v;
+}
+
+fn read_components(m: &Machine, p: GuestPtr, n: u32) -> [f32; 4] {
+    match n {
+        0 => [0.0, 0.0, 0.0, m.mem().read_f32(p)],
+        1 => {
+            let g = m.mem().read_f32(p);
+            [g, g, g, m.mem().read_f32(p + 4)]
+        }
+        _ => [m.mem().read_f32(p), m.mem().read_f32(p + 4), m.mem().read_f32(p + 8), m.mem().read_f32(p + 12)],
+    }
+}
+
+fn space_comps(m: &Machine, space: Id) -> u32 {
+    m.objc.host::<ColorSpaceData>(space).map(|s| s.components).unwrap_or(3)
+}
+
+fn set_stroke_color_space(m: &mut Machine) {
+    let (c, space): (Id, Id) = m.args();
+    let n = space_comps(m, space);
+    ctx_mut(m, c).g_mut().stroke_comps = n;
+}
+
+fn set_fill_color_space(m: &mut Machine) {
+    let (c, space): (Id, Id) = m.args();
+    let n = space_comps(m, space);
+    ctx_mut(m, c).g_mut().fill_comps = n;
+}
+
+fn set_line_width(m: &mut Machine) {
+    let (c, w): (Id, f32) = m.args();
+    ctx_mut(m, c).g_mut().line_width = w;
+}
+
+fn set_alpha(m: &mut Machine) {
+    let (c, a): (Id, f32) = m.args();
+    ctx_mut(m, c).g_mut().alpha = a.clamp(0.0, 1.0);
+}
+
+fn save_gstate(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let ctx = ctx_mut(m, c);
+    let top = ctx.g().clone();
+    ctx.gstack.push(top);
+}
+
+fn restore_gstate(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let ctx = ctx_mut(m, c);
+    if ctx.gstack.len() > 1 {
+        ctx.gstack.pop();
+    }
+}
+
+fn translate_ctm(m: &mut Machine) {
+    let (c, tx, ty): (Id, f32, f32) = m.args();
+    let g = ctx_mut(m, c).g_mut();
+    g.ctm = Affine::translate(tx, ty).concat(&g.ctm);
+}
+
+fn scale_ctm(m: &mut Machine) {
+    let (c, sx, sy): (Id, f32, f32) = m.args();
+    let g = ctx_mut(m, c).g_mut();
+    g.ctm = Affine::scale(sx, sy).concat(&g.ctm);
+}
+
+fn rotate_ctm(m: &mut Machine) {
+    let (c, a): (Id, f32) = m.args();
+    let g = ctx_mut(m, c).g_mut();
+    g.ctm = Affine::rotate(a).concat(&g.ctm);
+}
+
+fn concat_ctm(m: &mut Machine) {
+    let (c, t): (Id, Affine) = m.args();
+    let g = ctx_mut(m, c).g_mut();
+    g.ctm = t.concat(&g.ctm);
+}
+
+fn begin_path(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let ctx = ctx_mut(m, c);
+    ctx.path.clear();
+    ctx.current = None;
+}
+
+fn move_to(m: &mut Machine) {
+    let (c, x, y): (Id, f32, f32) = m.args();
+    let ctx = ctx_mut(m, c);
+    let p = ctx.g().ctm.apply(x, y);
+    ctx.path.push(vec![p]);
+    ctx.current = Some((x, y));
+}
+
+fn line_to_user(ctx: &mut ContextData, x: f32, y: f32) {
+    let p = ctx.g().ctm.apply(x, y);
+    match ctx.path.last_mut() {
+        Some(sp) => sp.push(p),
+        None => ctx.path.push(vec![p]),
+    }
+    ctx.current = Some((x, y));
+}
+
+fn add_line_to(m: &mut Machine) {
+    let (c, x, y): (Id, f32, f32) = m.args();
+    line_to_user(ctx_mut(m, c), x, y);
+}
+
+fn add_rect(m: &mut Machine) {
+    let (c, r): (Id, Rect) = m.args();
+    let ctx = ctx_mut(m, c);
+    let ctm = ctx.g().ctm;
+    let pts = vec![
+        ctm.apply(r.min_x(), r.min_y()),
+        ctm.apply(r.max_x(), r.min_y()),
+        ctm.apply(r.max_x(), r.max_y()),
+        ctm.apply(r.min_x(), r.max_y()),
+    ];
+    ctx.path.push(pts);
+    ctx.current = Some((r.min_x(), r.min_y()));
+}
+
+fn arc_to_points(cur: (f32, f32), x1: f32, y1: f32, x2: f32, y2: f32, radius: f32) -> Vec<(f32, f32)> {
+    let (x0, y0) = cur;
+    let v1 = (x0 - x1, y0 - y1);
+    let v2 = (x2 - x1, y2 - y1);
+    let l1 = (v1.0 * v1.0 + v1.1 * v1.1).sqrt();
+    let l2 = (v2.0 * v2.0 + v2.1 * v2.1).sqrt();
+    if l1 < 1e-6 || l2 < 1e-6 || radius <= 0.0 {
+        return vec![(x1, y1)];
+    }
+    let u1 = (v1.0 / l1, v1.1 / l1);
+    let u2 = (v2.0 / l2, v2.1 / l2);
+    let cos = (u1.0 * u2.0 + u1.1 * u2.1).clamp(-1.0, 1.0);
+    let angle = cos.acos();
+    if angle.abs() < 1e-4 || (std::f32::consts::PI - angle).abs() < 1e-4 {
+        return vec![(x1, y1)];
+    }
+    let dist = radius / (angle / 2.0).tan();
+    let t1 = (x1 + u1.0 * dist, y1 + u1.1 * dist);
+    let t2 = (x1 + u2.0 * dist, y1 + u2.1 * dist);
+    let bis = (u1.0 + u2.0, u1.1 + u2.1);
+    let bl = (bis.0 * bis.0 + bis.1 * bis.1).sqrt();
+    let cd = radius / (angle / 2.0).sin();
+    let center = (x1 + bis.0 / bl * cd, y1 + bis.1 / bl * cd);
+    let mut out = vec![t1];
+    let a0 = (t1.1 - center.1).atan2(t1.0 - center.0);
+    let mut a1 = (t2.1 - center.1).atan2(t2.0 - center.0);
+    let cross = u1.0 * u2.1 - u1.1 * u2.0;
+    if cross > 0.0 {
+        while a1 > a0 {
+            a1 -= 2.0 * std::f32::consts::PI;
+        }
+    } else {
+        while a1 < a0 {
+            a1 += 2.0 * std::f32::consts::PI;
+        }
+    }
+    let steps = 12;
+    for i in 1..=steps {
+        let a = a0 + (a1 - a0) * i as f32 / steps as f32;
+        out.push((center.0 + radius * a.cos(), center.1 + radius * a.sin()));
+    }
+    out
+}
+
+fn add_arc_to_point(m: &mut Machine) {
+    let (c, x1, y1, x2, y2, radius): (Id, f32, f32, f32, f32, f32) = m.args();
+    let ctx = ctx_mut(m, c);
+    let cur = ctx.current.unwrap_or((x1, y1));
+    for (x, y) in arc_to_points(cur, x1, y1, x2, y2, radius) {
+        line_to_user(ctx, x, y);
+    }
+}
+
+fn close_path(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let ctx = ctx_mut(m, c);
+    if let Some(sp) = ctx.path.last_mut() {
+        if let Some(first) = sp.first().copied() {
+            if sp.len() > 1 && sp.last().copied() != Some(first) {
+                sp.push(first);
+            }
+            let inv = ctx.g().ctm.invert().unwrap_or(Affine::IDENTITY);
+            ctx.current = Some(inv.apply(first.0, first.1));
+        }
+    }
+}
+
+fn fill_path(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let (polys, color) = {
+        let ctx = ctx_mut(m, c);
+        let polys = std::mem::take(&mut ctx.path);
+        ctx.current = None;
+        let f = ctx.g().fill;
+        (polys, [f[0], f[1], f[2], f[3] * ctx.g().alpha])
+    };
+    fill_polys(m, c, &polys, color);
+}
+
+fn stroke_line_segments(m: &mut Machine) {
+    let (c, pts, count): (Id, GuestPtr, u32) = m.args();
+    let (ctm, lw, color) = {
+        let ctx = ctx_mut(m, c);
+        let s = ctx.g().stroke;
+        (ctx.g().ctm, ctx.g().line_width, [s[0], s[1], s[2], s[3] * ctx.g().alpha])
+    };
+    let mut polys = Vec::new();
+    for i in (0..count.saturating_sub(1)).step_by(2) {
+        let a = Point::read(m.mem(), pts + i * 8);
+        let b = Point::read(m.mem(), pts + i * 8 + 8);
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-6 {
+            continue;
+        }
+        let nx = -dy / len * lw / 2.0;
+        let ny = dx / len * lw / 2.0;
+        polys.push(vec![
+            ctm.apply(a.x + nx, a.y + ny),
+            ctm.apply(b.x + nx, b.y + ny),
+            ctm.apply(b.x - nx, b.y - ny),
+            ctm.apply(a.x - nx, a.y - ny),
+        ]);
+    }
+    fill_polys(m, c, &polys, color);
+}
+
+fn context_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((data, owned, space)) = m.objc.host::<ContextData>(this).map(|c| (c.data, c.owned, c.space)) {
+        if owned {
+            m.heap.free(data);
+        }
+        objc::release(m, space);
+    }
+    free_object(m, this);
+}
+
+fn rect_fn(m: &mut Machine, f: fn(&Rect) -> f32) {
+    let (r,): (Rect,) = m.args();
+    m.ret_f32(f(&r.standardized()));
+}
+
+fn rect_get_height(m: &mut Machine) {
+    rect_fn(m, |r| r.h)
+}
+fn rect_get_width(m: &mut Machine) {
+    rect_fn(m, |r| r.w)
+}
+fn rect_get_mid_x(m: &mut Machine) {
+    rect_fn(m, |r| r.x + r.w / 2.0)
+}
+fn rect_get_mid_y(m: &mut Machine) {
+    rect_fn(m, |r| r.y + r.h / 2.0)
+}
+fn rect_get_min_x(m: &mut Machine) {
+    rect_fn(m, |r| r.x)
+}
+fn rect_get_min_y(m: &mut Machine) {
+    rect_fn(m, |r| r.y)
+}
+fn rect_get_max_x(m: &mut Machine) {
+    rect_fn(m, |r| r.x + r.w)
+}
+fn rect_get_max_y(m: &mut Machine) {
+    rect_fn(m, |r| r.y + r.h)
+}
+
+fn rect_inset(m: &mut Machine) {
+    let (dest, (r, dx, dy)): (GuestPtr, (Rect, f32, f32)) = m.args_stret();
+    let s = r.standardized();
+    let out = Rect::new(s.x + dx, s.y + dy, s.w - 2.0 * dx, s.h - 2.0 * dy);
+    let out = if out.w < 0.0 || out.h < 0.0 { Rect::new(f32::INFINITY, f32::INFINITY, 0.0, 0.0) } else { out };
+    m.ret_struct(dest, out);
+}
+
+fn rect_offset(m: &mut Machine) {
+    let (dest, (r, dx, dy)): (GuestPtr, (Rect, f32, f32)) = m.args_stret();
+    let s = r.standardized();
+    m.ret_struct(dest, Rect::new(s.x + dx, s.y + dy, s.w, s.h));
+}
+
+fn rect_contains_point(m: &mut Machine) {
+    let (r, p): (Rect, Point) = m.args();
+    m.ret_bool(r.contains(p));
+}
+
+fn rect_intersects(m: &mut Machine) {
+    let (a, b): (Rect, Rect) = m.args();
+    let r = a.min_x() < b.max_x() && b.min_x() < a.max_x() && a.min_y() < b.max_y() && b.min_y() < a.max_y();
+    m.ret_bool(r);
+}
+
+fn affine_make_rotation(m: &mut Machine) {
+    let (dest, (a,)): (GuestPtr, (f32,)) = m.args_stret();
+    m.ret_struct(dest, Affine::rotate(a));
+}
+
+fn affine_make_scale(m: &mut Machine) {
+    let (dest, (sx, sy)): (GuestPtr, (f32, f32)) = m.args_stret();
+    m.ret_struct(dest, Affine::scale(sx, sy));
+}
+
+fn affine_make_translation(m: &mut Machine) {
+    let (dest, (tx, ty)): (GuestPtr, (f32, f32)) = m.args_stret();
+    m.ret_struct(dest, Affine::translate(tx, ty));
+}
+
+fn affine_scale(m: &mut Machine) {
+    let (dest, (t, sx, sy)): (GuestPtr, (Affine, f32, f32)) = m.args_stret();
+    m.ret_struct(dest, Affine::scale(sx, sy).concat(&t));
+}
+
+fn affine_rotate(m: &mut Machine) {
+    let (dest, (t, a)): (GuestPtr, (Affine, f32)) = m.args_stret();
+    m.ret_struct(dest, Affine::rotate(a).concat(&t));
+}
+
+fn affine_translate(m: &mut Machine) {
+    let (dest, (t, tx, ty)): (GuestPtr, (Affine, f32, f32)) = m.args_stret();
+    m.ret_struct(dest, Affine::translate(tx, ty).concat(&t));
+}
+
+fn affine_concat(m: &mut Machine) {
+    let (dest, (a, b)): (GuestPtr, (Affine, Affine)) = m.args_stret();
+    m.ret_struct(dest, a.concat(&b));
+}
+
+fn affine_identity(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(24);
+    Affine::IDENTITY.write(m.mem_mut(), p);
+    p
+}
+
+fn rect_zero(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(16);
+    m.mem_mut().fill(p, 0, 16);
+    p
+}
+
+fn rect_null(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(16);
+    Rect::new(f32::INFINITY, f32::INFINITY, 0.0, 0.0).write(m.mem_mut(), p);
+    p
+}
+
+fn point_zero(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(8);
+    m.mem_mut().fill(p, 0, 8);
+    p
+}
+
+fn global_alpha(m: &Machine, c: Id) -> f32 {
+    m.objc.host::<ContextData>(c).map(|x| x.g().alpha).unwrap_or(1.0)
+}
+
+fn box_blur(buf: &mut [f32], w: usize, h: usize, k: usize) {
+    let mut tmp = vec![0f32; buf.len()];
+    let n = (2 * k + 1) as f32;
+    for y in 0..h {
+        for x in 0..w {
+            let lo = x.saturating_sub(k);
+            let hi = (x + k).min(w - 1);
+            let s: f32 = buf[y * w + lo..=y * w + hi].iter().sum();
+            tmp[y * w + x] = s / n;
+        }
+    }
+    for x in 0..w {
+        for y in 0..h {
+            let lo = y.saturating_sub(k);
+            let hi = (y + k).min(h - 1);
+            let s: f32 = (lo..=hi).map(|yy| tmp[yy * w + x]).sum();
+            buf[y * w + x] = s / n;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_mask(m: &mut Machine, c: Id, x0: i32, y0: i32, bw: usize, bh: usize, alpha: &[u8], color: [f32; 4]) {
+    let snap = snapshot_ctx(m, c);
+    let shadow = m.objc.host::<ContextData>(c).and_then(|x| x.g().shadow);
+    if let Some((dx, dy, blur, sc)) = shadow {
+        let galpha = global_alpha(m, c);
+        if sc[3] > 0.0 {
+            let r = (blur / 2.0).ceil().max(0.0) as usize;
+            let pw = bw + 4 * r;
+            let ph = bh + 4 * r;
+            let pad = 2 * r;
+            let mut buf = vec![0f32; pw * ph];
+            for y in 0..bh {
+                for x in 0..bw {
+                    buf[(y + pad) * pw + x + pad] = alpha[y * bw + x] as f32 / 255.0;
+                }
+            }
+            if r > 0 {
+                let k = r.div_ceil(2).max(1);
+                for _ in 0..3 {
+                    box_blur(&mut buf, pw, ph, k);
+                }
+            }
+            let ox = x0 - pad as i32 + dx.round() as i32;
+            let oy = y0 - pad as i32 + dy.round() as i32;
+            let col = [sc[0], sc[1], sc[2], sc[3] * galpha];
+            for y in 0..ph {
+                for x in 0..pw {
+                    let a = buf[y * pw + x];
+                    if a > 0.002 {
+                        blend_pixel(m, &snap, ox + x as i32, oy + y as i32, col, a.min(1.0));
+                    }
+                }
+            }
+        }
+    }
+    for yy in 0..bh {
+        for xx in 0..bw {
+            let a = alpha[yy * bw + xx];
+            if a > 0 {
+                blend_pixel(m, &snap, x0 + xx as i32, y0 + yy as i32, color, a as f32 / 255.0);
+            }
+        }
+    }
+}
+
+fn ctm_scale(t: &Affine) -> f32 {
+    (t.a * t.d - t.b * t.c).abs().sqrt().max(1e-6)
+}
+
+fn disc(cx: f32, cy: f32, r: f32) -> Vec<(f32, f32)> {
+    let n = 12;
+    (0..n)
+        .map(|i| {
+            let a = -(i as f32) * std::f32::consts::TAU / n as f32;
+            (cx + r * a.cos(), cy + r * a.sin())
+        })
+        .collect()
+}
+
+fn join_polys(prev: (f32, f32), p: (f32, f32), next: (f32, f32), hw: f32, join: u32) -> Vec<Vec<(f32, f32)>> {
+    if join == 1 {
+        return vec![disc(p.0, p.1, hw)];
+    }
+    let d1 = (p.0 - prev.0, p.1 - prev.1);
+    let d2 = (next.0 - p.0, next.1 - p.1);
+    let l1 = (d1.0 * d1.0 + d1.1 * d1.1).sqrt();
+    let l2 = (d2.0 * d2.0 + d2.1 * d2.1).sqrt();
+    if l1 < 1e-6 || l2 < 1e-6 {
+        return Vec::new();
+    }
+    let n1 = (-d1.1 / l1 * hw, d1.0 / l1 * hw);
+    let n2 = (-d2.1 / l2 * hw, d2.0 / l2 * hw);
+    let mut out = Vec::new();
+    for s in [1.0f32, -1.0] {
+        let a = (p.0 + n1.0 * s, p.1 + n1.1 * s);
+        let b = (p.0 + n2.0 * s, p.1 + n2.1 * s);
+        let mid = (n1.0 + n2.0, n1.1 + n2.1);
+        let ml = (mid.0 * mid.0 + mid.1 * mid.1).sqrt();
+        let cos_half = if ml > 1e-6 { (mid.0 * n1.0 + mid.1 * n1.1) / (ml * hw) } else { 0.0 };
+        if join == 0 && cos_half > 0.1 {
+            let len = hw / cos_half;
+            let tip = (p.0 + mid.0 / ml * len * s, p.1 + mid.1 / ml * len * s);
+            out.push(vec![p, a, tip, b]);
+        } else {
+            out.push(vec![p, a, b]);
+        }
+    }
+    out
+}
+
+fn stroke_polys(lines: &[Vec<(f32, f32)>], width: f32, join: u32) -> Vec<Vec<(f32, f32)>> {
+    let hw = (width / 2.0).max(0.5);
+    let mut out = Vec::new();
+    for line in lines {
+        if line.len() == 1 {
+            continue;
+        }
+        for i in 0..line.len() - 1 {
+            let a = line[i];
+            let b = line[i + 1];
+            let dx = b.0 - a.0;
+            let dy = b.1 - a.1;
+            let len = (dx * dx + dy * dy).sqrt();
+            if len < 1e-6 {
+                continue;
+            }
+            let nx = -dy / len * hw;
+            let ny = dx / len * hw;
+            out.push(vec![(a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny), (b.0 - nx, b.1 - ny), (a.0 - nx, a.1 - ny)]);
+        }
+        let closed = line.len() > 2 && line.first() == line.last();
+        let joins = if closed { 0..line.len() - 1 } else { 1..line.len() - 1 };
+        let n = line.len();
+        for i in joins {
+            let prev = if i == 0 { line[n - 2] } else { line[i - 1] };
+            let next = line[i + 1];
+            out.extend(join_polys(prev, line[i], next, hw, join));
+        }
+    }
+    let mut fixed = Vec::with_capacity(out.len());
+    for p in out {
+        let area: f32 = (0..p.len()).map(|i| {
+            let a = p[i];
+            let b = p[(i + 1) % p.len()];
+            a.0 * b.1 - b.0 * a.1
+        }).sum();
+        if area > 0.0 {
+            fixed.push(p.into_iter().rev().collect());
+        } else {
+            fixed.push(p);
+        }
+    }
+    fixed
+}
+
+fn stroke_device(m: &mut Machine, c: Id, lines: &[Vec<(f32, f32)>]) {
+    let (lw, join, ctm, color) = {
+        let ctx = ctx_mut(m, c);
+        let s = ctx.g().stroke;
+        (ctx.g().line_width, ctx.g().line_join, ctx.g().ctm, [s[0], s[1], s[2], s[3] * ctx.g().alpha])
+    };
+    let polys = stroke_polys(lines, lw * ctm_scale(&ctm), join);
+    fill_polys(m, c, &polys, color);
+}
+
+fn affine_is_identity(m: &mut Machine) {
+    let (t,): (Affine,) = m.args();
+    m.ret_bool(t.is_identity());
+}
+
+fn null_rect() -> Rect {
+    Rect::new(f32::INFINITY, f32::INFINITY, 0.0, 0.0)
+}
+
+fn is_null(r: &Rect) -> bool {
+    r.x.is_infinite() || r.y.is_infinite()
+}
+
+fn rect_apply_affine(m: &mut Machine) {
+    let (dest, (r, t)): (GuestPtr, (Rect, Affine)) = m.args_stret();
+    if is_null(&r) {
+        m.ret_struct(dest, r);
+        return;
+    }
+    let s = r.standardized();
+    let pts = [(s.min_x(), s.min_y()), (s.max_x(), s.min_y()), (s.min_x(), s.max_y()), (s.max_x(), s.max_y())].map(|(x, y)| t.apply(x, y));
+    let minx = pts.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+    let maxx = pts.iter().map(|p| p.0).fold(f32::MIN, f32::max);
+    let miny = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+    let maxy = pts.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+    m.ret_struct(dest, Rect::new(minx, miny, maxx - minx, maxy - miny));
+}
+
+fn rect_equal(m: &mut Machine) {
+    let (a, b): (Rect, Rect) = m.args();
+    let r = if is_null(&a) || is_null(&b) { is_null(&a) && is_null(&b) } else { a.standardized() == b.standardized() };
+    m.ret_bool(r);
+}
+
+fn rect_intersection(m: &mut Machine) {
+    let (dest, (a, b)): (GuestPtr, (Rect, Rect)) = m.args_stret();
+    let out = if is_null(&a) || is_null(&b) {
+        null_rect()
+    } else {
+        let (a, b) = (a.standardized(), b.standardized());
+        let x0 = a.min_x().max(b.min_x());
+        let y0 = a.min_y().max(b.min_y());
+        let x1 = a.max_x().min(b.max_x());
+        let y1 = a.max_y().min(b.max_y());
+        if x1 < x0 || y1 < y0 { null_rect() } else { Rect::new(x0, y0, x1 - x0, y1 - y0) }
+    };
+    m.ret_struct(dest, out);
+}
+
+fn rect_union(m: &mut Machine) {
+    let (dest, (a, b)): (GuestPtr, (Rect, Rect)) = m.args_stret();
+    let out = if is_null(&a) {
+        b
+    } else if is_null(&b) {
+        a
+    } else {
+        let (a, b) = (a.standardized(), b.standardized());
+        let x0 = a.min_x().min(b.min_x());
+        let y0 = a.min_y().min(b.min_y());
+        let x1 = a.max_x().max(b.max_x());
+        let y1 = a.max_y().max(b.max_y());
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    };
+    m.ret_struct(dest, out);
+}
+
+fn rect_is_empty(m: &mut Machine) {
+    let (r,): (Rect,) = m.args();
+    m.ret_bool(is_null(&r) || r.w == 0.0 || r.h == 0.0);
+}
+
+fn rect_is_null(m: &mut Machine) {
+    let (r,): (Rect,) = m.args();
+    m.ret_bool(is_null(&r));
+}
+
+fn color_number_of_components(m: &mut Machine) {
+    let (_color,): (Id,) = m.args();
+    m.ret_u32(4);
+}
+
+fn color_get_space(m: &mut Machine) {
+    let (_color,): (Id,) = m.args();
+    let r = color_space(m, 3);
+    m.ret_u32(r);
+}
+
+fn space_model(m: &mut Machine) {
+    let (space,): (Id,) = m.args();
+    let n = space_comps(m, space);
+    m.ret_i32(match n {
+        1 => 0,
+        3 => 1,
+        4 => 2,
+        _ => -1,
+    });
+}
+
+fn set_rgb_fill(m: &mut Machine) {
+    let (c, r, g, b, a): (Id, f32, f32, f32, f32) = m.args();
+    ctx_mut(m, c).g_mut().fill = [r, g, b, a];
+}
+
+fn set_rgb_stroke(m: &mut Machine) {
+    let (c, r, g, b, a): (Id, f32, f32, f32, f32) = m.args();
+    ctx_mut(m, c).g_mut().stroke = [r, g, b, a];
+}
+
+fn set_gray_fill(m: &mut Machine) {
+    let (c, g, a): (Id, f32, f32) = m.args();
+    ctx_mut(m, c).g_mut().fill = [g, g, g, a];
+}
+
+fn set_gray_stroke(m: &mut Machine) {
+    let (c, g, a): (Id, f32, f32) = m.args();
+    ctx_mut(m, c).g_mut().stroke = [g, g, g, a];
+}
+
+fn color_rgba(m: &Machine, color: Id) -> [f32; 4] {
+    let k = crate::uikit::misc::color_of(m, color);
+    [k.r, k.g, k.b, k.a]
+}
+
+fn set_fill_with_color(m: &mut Machine) {
+    let (c, color): (Id, Id) = m.args();
+    if color == NIL {
+        return;
+    }
+    let v = color_rgba(m, color);
+    ctx_mut(m, c).g_mut().fill = v;
+}
+
+fn set_stroke_with_color(m: &mut Machine) {
+    let (c, color): (Id, Id) = m.args();
+    if color == NIL {
+        return;
+    }
+    let v = color_rgba(m, color);
+    ctx_mut(m, c).g_mut().stroke = v;
+}
+
+fn set_shadow_with_color(m: &mut Machine) {
+    let (c, dx, dy, blur, color): (Id, f32, f32, f32, Id) = m.args();
+    let v = if color == NIL { None } else { Some((dx, dy, blur.max(0.0), color_rgba(m, color))) };
+    ctx_mut(m, c).g_mut().shadow = v;
+}
+
+fn set_shadow(m: &mut Machine) {
+    let (c, dx, dy, blur): (Id, f32, f32, f32) = m.args();
+    ctx_mut(m, c).g_mut().shadow = Some((dx, dy, blur.max(0.0), [0.0, 0.0, 0.0, 1.0 / 3.0]));
+}
+
+fn add_arc(m: &mut Machine) {
+    let (c, x, y, r, a0, a1, clockwise): (Id, f32, f32, f32, f32, f32, i32) = m.args();
+    let ctx = ctx_mut(m, c);
+    let tau = std::f32::consts::TAU;
+    let mut delta = a1 - a0;
+    if clockwise != 0 {
+        while delta > 0.0 {
+            delta -= tau;
+        }
+        delta = delta.max(-tau);
+    } else {
+        while delta < 0.0 {
+            delta += tau;
+        }
+        delta = delta.min(tau);
+    }
+    let start = (x + r * a0.cos(), y + r * a0.sin());
+    if ctx.current.is_some() {
+        line_to_user(ctx, start.0, start.1);
+    } else {
+        let p = ctx.g().ctm.apply(start.0, start.1);
+        ctx.path.push(vec![p]);
+        ctx.current = Some(start);
+    }
+    let steps = ((delta.abs() / (std::f32::consts::PI / 24.0)).ceil() as usize).max(2);
+    for i in 1..=steps {
+        let a = a0 + delta * i as f32 / steps as f32;
+        line_to_user(ctx, x + r * a.cos(), y + r * a.sin());
+    }
+}
+
+fn add_curve(m: &mut Machine) {
+    let (c, x1, y1, x2, y2, x, y): (Id, f32, f32, f32, f32, f32, f32) = m.args();
+    let ctx = ctx_mut(m, c);
+    let (x0, y0) = ctx.current.unwrap_or((x1, y1));
+    let n = 20;
+    for i in 1..=n {
+        let t = i as f32 / n as f32;
+        let mt = 1.0 - t;
+        let px = mt * mt * mt * x0 + 3.0 * mt * mt * t * x1 + 3.0 * mt * t * t * x2 + t * t * t * x;
+        let py = mt * mt * mt * y0 + 3.0 * mt * mt * t * y1 + 3.0 * mt * t * t * y2 + t * t * t * y;
+        line_to_user(ctx, px, py);
+    }
+}
+
+fn add_quad_curve(m: &mut Machine) {
+    let (c, cx, cy, x, y): (Id, f32, f32, f32, f32) = m.args();
+    let ctx = ctx_mut(m, c);
+    let (x0, y0) = ctx.current.unwrap_or((cx, cy));
+    let n = 16;
+    for i in 1..=n {
+        let t = i as f32 / n as f32;
+        let mt = 1.0 - t;
+        line_to_user(ctx, mt * mt * x0 + 2.0 * mt * t * cx + t * t * x, mt * mt * y0 + 2.0 * mt * t * cy + t * t * y);
+    }
+}
+
+fn ellipse_points(r: Rect) -> Vec<(f32, f32)> {
+    let r = r.standardized();
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let n = 64;
+    let mut v: Vec<(f32, f32)> = (0..n)
+        .map(|i| {
+            let a = i as f32 * std::f32::consts::TAU / n as f32;
+            (cx + r.w / 2.0 * a.cos(), cy + r.h / 2.0 * a.sin())
+        })
+        .collect();
+    v.push(v[0]);
+    v
+}
+
+fn add_ellipse(m: &mut Machine) {
+    let (c, r): (Id, Rect) = m.args();
+    let ctx = ctx_mut(m, c);
+    let ctm = ctx.g().ctm;
+    let pts = ellipse_points(r);
+    let first = pts[0];
+    ctx.path.push(pts.iter().map(|(x, y)| ctm.apply(*x, *y)).collect());
+    ctx.current = Some(first);
+}
+
+pub fn fill_ellipse_rgba(m: &mut Machine, c: Id, r: Rect, rgba: [f32; 4]) {
+    let (ctm, alpha) = {
+        let ctx = ctx_mut(m, c);
+        (ctx.g().ctm, ctx.g().alpha)
+    };
+    let poly: Vec<(f32, f32)> = ellipse_points(r).iter().map(|(x, y)| ctm.apply(*x, *y)).collect();
+    fill_polys(m, c, &[poly], [rgba[0], rgba[1], rgba[2], rgba[3] * alpha]);
+}
+
+fn fill_ellipse(m: &mut Machine) {
+    let (c, r): (Id, Rect) = m.args();
+    let (ctm, color) = {
+        let ctx = ctx_mut(m, c);
+        let f = ctx.g().fill;
+        (ctx.g().ctm, [f[0], f[1], f[2], f[3] * ctx.g().alpha])
+    };
+    let poly: Vec<(f32, f32)> = ellipse_points(r).iter().map(|(x, y)| ctm.apply(*x, *y)).collect();
+    fill_polys(m, c, &[poly], color);
+}
+
+fn stroke_ellipse(m: &mut Machine) {
+    let (c, r): (Id, Rect) = m.args();
+    let ctm = ctx_mut(m, c).g().ctm;
+    let line: Vec<(f32, f32)> = ellipse_points(r).iter().map(|(x, y)| ctm.apply(*x, *y)).collect();
+    stroke_device(m, c, &[line]);
+}
+
+fn rect_line(ctm: &Affine, r: Rect) -> Vec<(f32, f32)> {
+    let r = r.standardized();
+    [(r.min_x(), r.min_y()), (r.max_x(), r.min_y()), (r.max_x(), r.max_y()), (r.min_x(), r.max_y()), (r.min_x(), r.min_y())].iter().map(|(x, y)| ctm.apply(*x, *y)).collect()
+}
+
+fn stroke_rect(m: &mut Machine) {
+    let (c, r): (Id, Rect) = m.args();
+    let ctm = ctx_mut(m, c).g().ctm;
+    stroke_device(m, c, &[rect_line(&ctm, r)]);
+}
+
+fn stroke_rect_with_width(m: &mut Machine) {
+    let (c, r, w): (Id, Rect, f32) = m.args();
+    let (ctm, old) = {
+        let ctx = ctx_mut(m, c);
+        let old = ctx.g().line_width;
+        ctx.g_mut().line_width = w;
+        (ctx.g().ctm, old)
+    };
+    stroke_device(m, c, &[rect_line(&ctm, r)]);
+    ctx_mut(m, c).g_mut().line_width = old;
+}
+
+fn take_path(m: &mut Machine, c: Id) -> Vec<Vec<(f32, f32)>> {
+    let ctx = ctx_mut(m, c);
+    ctx.current = None;
+    std::mem::take(&mut ctx.path)
+}
+
+fn stroke_path(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let lines = take_path(m, c);
+    stroke_device(m, c, &lines);
+}
+
+fn draw_path(m: &mut Machine) {
+    let (c, mode): (Id, u32) = m.args();
+    let lines = take_path(m, c);
+    if mode == 1 || mode == 4 {
+        m.crash("CGContextDrawPath with an even-odd fill mode is not implemented yet");
+    }
+    if mode == 0 || mode == 3 {
+        let color = {
+            let ctx = ctx_mut(m, c);
+            let f = ctx.g().fill;
+            [f[0], f[1], f[2], f[3] * ctx.g().alpha]
+        };
+        fill_polys(m, c, &lines, color);
+    }
+    if mode == 2 || mode == 3 {
+        stroke_device(m, c, &lines);
+    }
+}
+
+fn clip_with(m: &mut Machine, c: Id, polys: &[Vec<(f32, f32)>]) {
+    let (w, h) = {
+        let ctx = ctx_mut(m, c);
+        (ctx.width as usize, ctx.height as usize)
+    };
+    let mut mask = vec![0u8; w * h];
+    if let Some((x0, y0, bw, bh, a)) = rasterize(m, c, polys) {
+        for yy in 0..bh {
+            for xx in 0..bw {
+                let (x, y) = (x0 as usize + xx, y0 as usize + yy);
+                if x < w && y < h {
+                    mask[y * w + x] = a[yy * bw + xx];
+                }
+            }
+        }
+    }
+    let ctx = ctx_mut(m, c);
+    if let Some(old) = &ctx.g().clip {
+        for (v, o) in mask.iter_mut().zip(old.iter()) {
+            *v = ((*v as u32 * *o as u32 + 127) / 255) as u8;
+        }
+    }
+    ctx.g_mut().clip = Some(std::rc::Rc::new(mask));
+}
+
+fn clip_path(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let polys = take_path(m, c);
+    clip_with(m, c, &polys);
+}
+
+fn clip_to_rect(m: &mut Machine) {
+    let (c, r): (Id, Rect) = m.args();
+    let ctm = ctx_mut(m, c).g().ctm;
+    let mut line = rect_line(&ctm, r);
+    line.pop();
+    clip_with(m, c, &[line]);
+}
+
+fn clip_bounding_box(m: &mut Machine) {
+    let (dest, (c,)): (GuestPtr, (Id,)) = m.args_stret();
+    let (w, h, ctm, clip) = {
+        let ctx = ctx_mut(m, c);
+        (ctx.width as usize, ctx.height as usize, ctx.g().ctm, ctx.g().clip.clone())
+    };
+    let (mut x0, mut y0, mut x1, mut y1) = (0usize, 0usize, w, h);
+    if let Some(mask) = clip {
+        let (mut a, mut b, mut cx, mut d) = (usize::MAX, usize::MAX, 0usize, 0usize);
+        for y in 0..h {
+            for x in 0..w {
+                if mask[y * w + x] > 0 {
+                    a = a.min(x);
+                    b = b.min(y);
+                    cx = cx.max(x + 1);
+                    d = d.max(y + 1);
+                }
+            }
+        }
+        if a == usize::MAX {
+            m.ret_struct(dest, null_rect());
+            return;
+        }
+        (x0, y0, x1, y1) = (a, b, cx, d);
+    }
+    let inv = ctm.invert().unwrap_or(Affine::IDENTITY);
+    let pts = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| inv.apply(x as f32, y as f32));
+    let minx = pts.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+    let maxx = pts.iter().map(|p| p.0).fold(f32::MIN, f32::max);
+    let miny = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+    let maxy = pts.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+    m.ret_struct(dest, Rect::new(minx, miny, maxx - minx, maxy - miny));
+}
+
+fn get_ctm(m: &mut Machine) {
+    let (dest, (c,)): (GuestPtr, (Id,)) = m.args_stret();
+    let t = ctx_mut(m, c).g().ctm;
+    m.ret_struct(dest, t);
+}
+
+struct GradientData {
+    stops: Vec<(f32, [f32; 4])>,
+}
+
+fn gradient_create(m: &mut Machine) {
+    let (space, comps, locs, count): (Id, GuestPtr, GuestPtr, u32) = m.args();
+    let n = space_comps(m, space);
+    let per = n + 1;
+    let mut stops = Vec::new();
+    for i in 0..count {
+        let base = comps + i * per * 4;
+        let v: Vec<f32> = (0..per).map(|k| m.mem().read_f32(base + k * 4)).collect();
+        let rgba = match n {
+            1 => [v[0], v[0], v[0], v[1]],
+            3 => [v[0], v[1], v[2], v[3]],
+            _ => m.crash(&format!("CGGradientCreateWithColorComponents with a {n}-component color space is not implemented yet")),
+        };
+        let loc = if locs == 0 { if count > 1 { i as f32 / (count - 1) as f32 } else { 0.0 } } else { m.mem().read_f32(locs + i * 4) };
+        stops.push((loc, rgba));
+    }
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let cls = objc::class_named(m, "CGGradient");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, GradientData { stops });
+    m.ret_u32(o);
+}
+
+fn gradient_color(stops: &[(f32, [f32; 4])], t: f32) -> [f32; 4] {
+    let Some(first) = stops.first() else { return [0.0; 4] };
+    if t <= first.0 {
+        return first.1;
+    }
+    for w in stops.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if t <= b.0 {
+            let f = if b.0 > a.0 { (t - a.0) / (b.0 - a.0) } else { 1.0 };
+            let mut out = [0f32; 4];
+            for k in 0..4 {
+                out[k] = a.1[k] + (b.1[k] - a.1[k]) * f;
+            }
+            return out;
+        }
+    }
+    stops.last().map(|s| s.1).unwrap_or([0.0; 4])
+}
+
+fn paint_gradient(m: &mut Machine, c: Id, g: Id, f: &dyn Fn(f32, f32) -> Option<f32>) {
+    let Some(stops) = m.objc.host::<GradientData>(g).map(|d| d.stops.clone()) else {
+        return;
+    };
+    let snap = snapshot_ctx(m, c);
+    let (ctm, alpha) = {
+        let ctx = ctx_mut(m, c);
+        (ctx.g().ctm, ctx.g().alpha)
+    };
+    let Some(inv) = ctm.invert() else { return };
+    for y in 0..snap.height as i32 {
+        for x in 0..snap.width as i32 {
+            if snap.clip.as_ref().is_some_and(|k| k[y as usize * snap.width as usize + x as usize] == 0) {
+                continue;
+            }
+            let (ux, uy) = inv.apply(x as f32 + 0.5, y as f32 + 0.5);
+            if let Some(t) = f(ux, uy) {
+                let col = gradient_color(&stops, t.clamp(0.0, 1.0));
+                blend_pixel(m, &snap, x, y, [col[0], col[1], col[2], col[3] * alpha], 1.0);
+            }
+        }
+    }
+}
+
+fn draw_linear_gradient(m: &mut Machine) {
+    let (c, g, s, e, options): (Id, Id, Point, Point, u32) = m.args();
+    let (dx, dy) = (e.x - s.x, e.y - s.y);
+    let len2 = dx * dx + dy * dy;
+    if len2 <= 0.0 {
+        return;
+    }
+    let f = move |x: f32, y: f32| {
+        let t = ((x - s.x) * dx + (y - s.y) * dy) / len2;
+        if (t < 0.0 && options & 1 == 0) || (t > 1.0 && options & 2 == 0) {
+            None
+        } else {
+            Some(t)
+        }
+    };
+    paint_gradient(m, c, g, &f);
+}
+
+fn draw_radial_gradient(m: &mut Machine) {
+    let (c, g, c0, r0, c1, r1, options): (Id, Id, Point, f32, Point, f32, u32) = m.args();
+    let (cdx, cdy, dr) = (c1.x - c0.x, c1.y - c0.y, r1 - r0);
+    let a = cdx * cdx + cdy * cdy - dr * dr;
+    let f = move |x: f32, y: f32| {
+        let (px, py) = (x - c0.x, y - c0.y);
+        let b = px * cdx + py * cdy + r0 * dr;
+        let cc = px * px + py * py - r0 * r0;
+        let t = if a.abs() < 1e-6 {
+            if b.abs() < 1e-6 {
+                return None;
+            }
+            cc / (2.0 * b)
+        } else {
+            let disc = b * b - a * cc;
+            if disc < 0.0 {
+                return None;
+            }
+            let sq = disc.sqrt();
+            let t1 = (b + sq) / a;
+            let t2 = (b - sq) / a;
+            let (hi, lo) = if t1 > t2 { (t1, t2) } else { (t2, t1) };
+            if r0 + hi * dr >= 0.0 {
+                hi
+            } else if r0 + lo * dr >= 0.0 {
+                lo
+            } else {
+                return None;
+            }
+        };
+        if (t < 0.0 && options & 1 == 0) || (t > 1.0 && options & 2 == 0) {
+            None
+        } else {
+            Some(t)
+        }
+    };
+    paint_gradient(m, c, g, &f);
+}
+
+struct ProviderData {
+    data: GuestPtr,
+    size: u32,
+    info: GuestPtr,
+    release: GuestPtr,
+    cfdata: Id,
+}
+
+fn provider_bytes(m: &Machine, p: Id) -> Option<Vec<u8>> {
+    let d = m.objc.host::<ProviderData>(p)?;
+    Some(m.mem().bytes(d.data, d.size).to_vec())
+}
+
+fn provider_create_with_data(m: &mut Machine) {
+    let (info, data, size, release): (GuestPtr, GuestPtr, u32, GuestPtr) = m.args();
+    let cls = objc::class_named(m, "CGDataProvider");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, ProviderData { data, size, info, release, cfdata: NIL });
+    m.ret_u32(o);
+}
+
+fn provider_create_with_cfdata(m: &mut Machine) {
+    let (d,): (Id,) = m.args();
+    let d = objc::retain(m, d);
+    let (data, size) = crate::foundation::data::ptr_len(m, d);
+    let cls = objc::class_named(m, "CGDataProvider");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, ProviderData { data, size, info: 0, release: 0, cfdata: d });
+    m.ret_u32(o);
+}
+
+fn provider_create_sequential(m: &mut Machine) {
+    let (info, callbacks): (GuestPtr, GuestPtr) = m.args();
+    if callbacks == 0 {
+        m.ret_u32(NIL);
+        return;
+    }
+    let get_bytes = m.mem().read_u32(callbacks + 4);
+    let release_info = m.mem().read_u32(callbacks + 16);
+    let chunk = 1u32 << 16;
+    let buf = m.heap.alloc(chunk);
+    let mut bytes = Vec::new();
+    while get_bytes != 0 {
+        let n = m.call_guest(get_bytes, &[info, buf, chunk]).0.min(chunk);
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(m.mem().bytes(buf, n));
+        if bytes.len() > 512 << 20 {
+            m.crash("CGDataProviderCreateSequential: the stream is larger than 512 MB");
+        }
+    }
+    m.heap.free(buf);
+    let d = crate::foundation::data::new_data(m, &bytes);
+    let (data, size) = crate::foundation::data::ptr_len(m, d);
+    let cls = objc::class_named(m, "CGDataProvider");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, ProviderData { data, size, info, release: release_info, cfdata: d });
+    m.ret_u32(o);
+}
+
+fn image_from_provider(m: &mut Machine, what: &str) {
+    let (p, decode, _interpolate, _intent): (Id, GuestPtr, u32, u32) = m.args();
+    if decode != 0 {
+        m.crash(&format!("{what} with a decode array is not implemented"));
+    }
+    let Some(bytes) = provider_bytes(m, p) else {
+        m.ret_u32(NIL);
+        return;
+    };
+    let r = match crate::uikit::image::decode_image(&bytes) {
+        Ok(d) => new_image(m, d),
+        Err(_) => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn image_create_with_png_provider(m: &mut Machine) {
+    image_from_provider(m, "CGImageCreateWithPNGDataProvider");
+}
+
+fn image_create_with_jpeg_provider(m: &mut Machine) {
+    image_from_provider(m, "CGImageCreateWithJPEGDataProvider");
+}
+
+fn provider_copy_data(m: &mut Machine) {
+    let (p,): (Id,) = m.args();
+    let r = match provider_bytes(m, p) {
+        Some(b) => crate::foundation::data::new_data(m, &b),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn provider_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((data, size, info, release, cfdata)) = m.objc.host::<ProviderData>(this).map(|d| (d.data, d.size, d.info, d.release, d.cfdata)) {
+        if release != 0 {
+            m.call_guest(release, &[info, data, size]);
+        }
+        objc::release(m, cfdata);
+    }
+    free_object(m, this);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn convert_pixels(m: &mut Machine, bytes: &[u8], w: u32, h: u32, bpc: u32, bpp: u32, bpr: u32, comps: u32, info: u32) -> crate::uikit::png::Decoded {
+    if bpc != 8 {
+        m.crash(&format!("CGImageCreate with {bpc} bits per component is not implemented yet"));
+    }
+    let alpha_info = info & 0x1f;
+    let little = matches!(info & 0x7000, 0x1000 | 0x2000);
+    let px = (bpp / 8) as usize;
+    let first = matches!(alpha_info, 2 | 4 | 6);
+    let has_alpha = matches!(alpha_info, 1..=4 | 7);
+    let premul = matches!(alpha_info, 1 | 2);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let o = y * bpr as usize + x * px;
+            let Some(p) = bytes.get(o..o + px) else {
+                rgba.extend_from_slice(&[0, 0, 0, 0]);
+                continue;
+            };
+            let p: Vec<u8> = if little { p.iter().rev().copied().collect() } else { p.to_vec() };
+            let (r, g, b, a) = match (comps, px) {
+                (3, 4) => {
+                    let (c, a) = if first { ([p[1], p[2], p[3]], p[0]) } else { ([p[0], p[1], p[2]], p[3]) };
+                    (c[0], c[1], c[2], if has_alpha { a } else { 255 })
+                }
+                (3, 3) => (p[0], p[1], p[2], 255),
+                (1, 1) => (p[0], p[0], p[0], 255),
+                (1, 2) => {
+                    let (g, a) = if first { (p[1], p[0]) } else { (p[0], p[1]) };
+                    (g, g, g, if has_alpha { a } else { 255 })
+                }
+                (0, 1) => (0, 0, 0, p[0]),
+                _ => m.crash(&format!("CGImageCreate with {comps} color components at {bpp} bits per pixel is not implemented yet")),
+            };
+            let un = |v: u8| if premul && a != 0 && a != 255 { ((v as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8 } else { v };
+            rgba.extend_from_slice(&[un(r), un(g), un(b), a]);
+        }
+    }
+    crate::uikit::png::Decoded { width: w, height: h, rgba, has_alpha: has_alpha || comps == 0, gray: comps == 1 }
+}
+
+fn image_create(m: &mut Machine) {
+    let (w, h, bpc, bpp, bpr, space, info, provider, decode, _interp, _intent): (u32, u32, u32, u32, u32, Id, u32, Id, GuestPtr, u32, u32) = m.args();
+    if decode != 0 {
+        m.crash("CGImageCreate with a decode array is not implemented yet");
+    }
+    let Some(bytes) = provider_bytes(m, provider) else {
+        m.ret_u32(NIL);
+        return;
+    };
+    let comps = if space == NIL { 0 } else { space_comps(m, space) };
+    let d = convert_pixels(m, &bytes, w, h, bpc, bpp, bpr, comps, info);
+    let r = new_image(m, d);
+    m.ret_u32(r);
+}
+
+fn image_create_in_rect(m: &mut Machine) {
+    let (img, r): (Id, Rect) = m.args();
+    let Some((iw, ih, src, has_alpha, gray)) = image_of(m, img).map(|d| (d.width, d.height, d.rgba.clone(), d.has_alpha, d.gray)) else {
+        m.ret_u32(NIL);
+        return;
+    };
+    let r = r.standardized();
+    let x0 = r.x.floor().max(0.0) as u32;
+    let y0 = r.y.floor().max(0.0) as u32;
+    let x1 = (r.max_x().ceil() as u32).min(iw);
+    let y1 = (r.max_y().ceil() as u32).min(ih);
+    if x1 <= x0 || y1 <= y0 {
+        m.ret_u32(NIL);
+        return;
+    }
+    let (w, h) = (x1 - x0, y1 - y0);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in y0..y1 {
+        let o = ((y * iw + x0) * 4) as usize;
+        rgba.extend_from_slice(&src[o..o + (w * 4) as usize]);
+    }
+    let o = new_image(m, crate::uikit::png::Decoded { width: w, height: h, rgba, has_alpha, gray });
+    m.ret_u32(o);
+}
+
+fn bitmap_context_create_image(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    if let Some(img) = image_from_context(m, c) {
+        m.ret_u32(img);
+        return;
+    }
+    let Some((data, w, h, bpr, comps, info)) = m.objc.host::<ContextData>(c).map(|x| (x.data, x.width, x.height, x.bpr, x.components, x.alpha_info | if x.little { 0x2000 } else { 0 })) else {
+        m.ret_u32(NIL);
+        return;
+    };
+    let bpp = m.objc.host::<ContextData>(c).map(|x| x.bytes_per_pixel() * 8).unwrap_or(8);
+    let bytes = m.mem().bytes(data, bpr * h).to_vec();
+    let d = convert_pixels(m, &bytes, w, h, 8, bpp, bpr, comps, info);
+    let r = new_image(m, d);
+    m.ret_u32(r);
+}
+
+fn bitmap_context_get_data(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let r = m.objc.host::<ContextData>(c).map(|x| x.data).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn bitmap_context_get_width(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let r = m.objc.host::<ContextData>(c).map(|x| x.width).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn bitmap_context_get_height(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let r = m.objc.host::<ContextData>(c).map(|x| x.height).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn bitmap_context_get_bpr(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let r = m.objc.host::<ContextData>(c).map(|x| x.bpr).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+struct LayerData {
+    ctx: Id,
+    w: f32,
+    h: f32,
+}
+
+fn layer_create(m: &mut Machine) {
+    let (c, w, h, _aux): (Id, f32, f32, Id) = m.args();
+    if m.objc.host::<ContextData>(c).is_none() || w <= 0.0 || h <= 0.0 {
+        m.ret_u32(NIL);
+        return;
+    }
+    let ctx = new_bitmap_context(m, w.ceil() as u32, h.ceil() as u32);
+    let cls = objc::class_named(m, "CGLayer");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, LayerData { ctx, w, h });
+    m.ret_u32(o);
+}
+
+fn layer_get_context(m: &mut Machine) {
+    let (l,): (Id,) = m.args();
+    let r = m.objc.host::<LayerData>(l).map(|d| d.ctx).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn layer_get_size(m: &mut Machine) {
+    let (dest, (l,)): (GuestPtr, (Id,)) = m.args_stret();
+    let (w, h) = m.objc.host::<LayerData>(l).map(|d| (d.w, d.h)).unwrap_or((0.0, 0.0));
+    m.mem_mut().write_f32(dest, w);
+    m.mem_mut().write_f32(dest + 4, h);
+}
+
+fn draw_layer(m: &mut Machine, c: Id, r: Rect, l: Id) {
+    let Some(lctx) = m.objc.host::<LayerData>(l).map(|d| d.ctx) else { return };
+    let Some(img) = image_from_context(m, lctx) else { return };
+    draw_image_in(m, c, r, img);
+    objc::release(m, img);
+}
+
+fn draw_layer_at_point(m: &mut Machine) {
+    let (c, p, l): (Id, Point, Id) = m.args();
+    let (w, h) = m.objc.host::<LayerData>(l).map(|d| (d.w, d.h)).unwrap_or((0.0, 0.0));
+    draw_layer(m, c, Rect::new(p.x, p.y, w, h), l);
+}
+
+fn draw_layer_in_rect(m: &mut Machine) {
+    let (c, r, l): (Id, Rect, Id) = m.args();
+    draw_layer(m, c, r, l);
+}
+
+fn layer_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(ctx) = m.objc.host::<LayerData>(this).map(|d| d.ctx) {
+        objc::release(m, ctx);
+    }
+    free_object(m, this);
+}
+
+struct FontFile {
+    bytes: Vec<u8>,
+}
+
+fn new_font(m: &mut Machine, bytes: Vec<u8>) -> Id {
+    if ttf_parser::Face::parse(&bytes, 0).is_err() {
+        return NIL;
+    }
+    let cls = objc::class_named(m, "CGFont");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, FontFile { bytes });
+    o
+}
+
+fn font_create_with_provider(m: &mut Machine) {
+    let (p,): (Id,) = m.args();
+    let r = match provider_bytes(m, p) {
+        Some(b) => new_font(m, b),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn font_create_with_name(m: &mut Machine) {
+    let (name,): (Id,) = m.args();
+    let n = crate::foundation::string::to_rust(m, name);
+    let bold = n.contains("Bold") || n.contains("Black") || n.contains("Heavy");
+    let r = match crate::uikit::text::font_data(bold) {
+        Some(b) => new_font(m, b.to_vec()),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn with_face<R>(m: &Machine, f: Id, op: impl FnOnce(&ttf_parser::Face) -> R) -> Option<R> {
+    let bytes = &m.objc.host::<FontFile>(f)?.bytes;
+    let face = ttf_parser::Face::parse(bytes, 0).ok()?;
+    Some(op(&face))
+}
+
+fn font_units_per_em(m: &mut Machine) {
+    let (f,): (Id,) = m.args();
+    let r = with_face(m, f, |x| x.units_per_em() as i32).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn font_ascent(m: &mut Machine) {
+    let (f,): (Id,) = m.args();
+    let r = with_face(m, f, |x| x.ascender() as i32).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn font_descent(m: &mut Machine) {
+    let (f,): (Id,) = m.args();
+    let r = with_face(m, f, |x| x.descender() as i32).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn font_leading(m: &mut Machine) {
+    let (f,): (Id,) = m.args();
+    let r = with_face(m, f, |x| x.line_gap() as i32).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn font_number_of_glyphs(m: &mut Machine) {
+    let (f,): (Id,) = m.args();
+    let r = with_face(m, f, |x| x.number_of_glyphs() as u32).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn font_glyph_advances(m: &mut Machine) {
+    let (f, glyphs, count, out): (Id, GuestPtr, u32, GuestPtr) = m.args();
+    let ids: Vec<u16> = (0..count).map(|i| m.mem().read_u16(glyphs + i * 2)).collect();
+    let Some(adv) = with_face(m, f, |x| ids.iter().map(|g| x.glyph_hor_advance(ttf_parser::GlyphId(*g)).unwrap_or(0) as i32).collect::<Vec<i32>>()) else {
+        m.ret_bool(false);
+        return;
+    };
+    for (i, a) in adv.iter().enumerate() {
+        m.mem_mut().write_u32(out + i as u32 * 4, *a as u32);
+    }
+    m.ret_bool(true);
+}
+
+fn font_copy_table(m: &mut Machine) {
+    let (f, tag): (Id, u32) = m.args();
+    let bytes = with_face(m, f, |x| x.raw_face().table(ttf_parser::Tag(tag)).map(|t| t.to_vec())).flatten();
+    let r = match bytes {
+        Some(b) => crate::foundation::data::new_data(m, &b),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn set_font(m: &mut Machine) {
+    let (c, f): (Id, Id) = m.args();
+    let f = objc::retain(m, f);
+    let (old, shared) = {
+        let ctx = ctx_mut(m, c);
+        let old = std::mem::replace(&mut ctx.g_mut().font, f);
+        let shared = ctx.gstack.iter().any(|g| g.font == old);
+        (old, shared)
+    };
+    if !shared {
+        objc::release(m, old);
+    }
+}
+
+fn set_font_size(m: &mut Machine) {
+    let (c, s): (Id, f32) = m.args();
+    ctx_mut(m, c).g_mut().font_size = s;
+}
+
+fn set_character_spacing(m: &mut Machine) {
+    let (c, s): (Id, f32) = m.args();
+    ctx_mut(m, c).g_mut().char_spacing = s;
+}
+
+fn set_text_matrix(m: &mut Machine) {
+    let (c, t): (Id, Affine) = m.args();
+    ctx_mut(m, c).g_mut().text_matrix = t;
+}
+
+fn get_text_matrix(m: &mut Machine) {
+    let (dest, (c,)): (GuestPtr, (Id,)) = m.args_stret();
+    let t = ctx_mut(m, c).g().text_matrix;
+    m.ret_struct(dest, t);
+}
+
+fn set_text_position(m: &mut Machine) {
+    let (c, x, y): (Id, f32, f32) = m.args();
+    let g = ctx_mut(m, c).g_mut();
+    g.text_matrix.tx = x;
+    g.text_matrix.ty = y;
+}
+
+fn get_text_position(m: &mut Machine) {
+    let (dest, (c,)): (GuestPtr, (Id,)) = m.args_stret();
+    let t = ctx_mut(m, c).g().text_matrix;
+    m.ret_struct(dest, Point { x: t.tx, y: t.ty });
+}
+
+fn set_text_mode(m: &mut Machine) {
+    let (c, mode): (Id, u32) = m.args();
+    if mode > 3 {
+        m.crash(&format!("CGContextSetTextDrawingMode({mode}): text clipping modes are not implemented yet"));
+    }
+    ctx_mut(m, c).g_mut().text_mode = mode;
+}
+
+struct GlyphOutline {
+    t: Affine,
+    polys: Vec<Vec<(f32, f32)>>,
+    cur: Vec<(f32, f32)>,
+}
+
+impl GlyphOutline {
+    fn finish(&mut self) {
+        if self.cur.len() > 1 {
+            let first = self.cur[0];
+            if self.cur.last().copied() != Some(first) {
+                self.cur.push(first);
+            }
+            self.polys.push(std::mem::take(&mut self.cur));
+        } else {
+            self.cur.clear();
+        }
+    }
+    fn last(&self) -> (f32, f32) {
+        self.cur.last().copied().unwrap_or((0.0, 0.0))
+    }
+}
+
+impl ttf_parser::OutlineBuilder for GlyphOutline {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.finish();
+        self.cur.push(self.t.apply(x, y));
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        let p = self.t.apply(x, y);
+        self.cur.push(p);
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let s = self.last();
+        let c = self.t.apply(x1, y1);
+        let p = self.t.apply(x, y);
+        for i in 1..=8 {
+            let t = i as f32 / 8.0;
+            let mt = 1.0 - t;
+            self.cur.push((mt * mt * s.0 + 2.0 * mt * t * c.0 + t * t * p.0, mt * mt * s.1 + 2.0 * mt * t * c.1 + t * t * p.1));
+        }
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        let s = self.last();
+        let c1 = self.t.apply(x1, y1);
+        let c2 = self.t.apply(x2, y2);
+        let p = self.t.apply(x, y);
+        for i in 1..=12 {
+            let t = i as f32 / 12.0;
+            let mt = 1.0 - t;
+            self.cur.push((
+                mt * mt * mt * s.0 + 3.0 * mt * mt * t * c1.0 + 3.0 * mt * t * t * c2.0 + t * t * t * p.0,
+                mt * mt * mt * s.1 + 3.0 * mt * mt * t * c1.1 + 3.0 * mt * t * t * c2.1 + t * t * t * p.1,
+            ));
+        }
+    }
+    fn close(&mut self) {
+        self.finish();
+    }
+}
+
+fn draw_glyphs(m: &mut Machine, c: Id, glyphs: &[u16]) {
+    let (font, size, tm, spacing, mode, ctm, fill, galpha) = {
+        let ctx = ctx_mut(m, c);
+        let g = ctx.g();
+        (g.font, g.font_size, g.text_matrix, g.char_spacing, g.text_mode, g.ctm, g.fill, g.alpha)
+    };
+    let Some(bytes) = m.objc.host::<FontFile>(font).map(|f| f.bytes.clone()) else {
+        return;
+    };
+    let Ok(face) = ttf_parser::Face::parse(&bytes, 0) else {
+        return;
+    };
+    let scale = size / face.units_per_em().max(1) as f32;
+    let mut pen = tm;
+    let mut out = GlyphOutline { t: Affine::IDENTITY, polys: Vec::new(), cur: Vec::new() };
+    for g in glyphs {
+        out.t = Affine::scale(scale, scale).concat(&pen).concat(&ctm);
+        face.outline_glyph(ttf_parser::GlyphId(*g), &mut out);
+        out.finish();
+        let adv = face.glyph_hor_advance(ttf_parser::GlyphId(*g)).unwrap_or(0) as f32 * scale + spacing;
+        pen.tx += adv * pen.a;
+        pen.ty += adv * pen.b;
+    }
+    ctx_mut(m, c).g_mut().text_matrix = pen;
+    if mode == 0 || mode == 2 {
+        fill_polys(m, c, &out.polys, [fill[0], fill[1], fill[2], fill[3] * galpha]);
+    }
+    if mode == 1 || mode == 2 {
+        stroke_device(m, c, &out.polys);
+    }
+}
+
+fn show_glyphs(m: &mut Machine) {
+    let (c, glyphs, count): (Id, GuestPtr, u32) = m.args();
+    let ids: Vec<u16> = (0..count).map(|i| m.mem().read_u16(glyphs + i * 2)).collect();
+    draw_glyphs(m, c, &ids);
+}
+
+fn show_glyphs_at_point(m: &mut Machine) {
+    let (c, x, y, glyphs, count): (Id, f32, f32, GuestPtr, u32) = m.args();
+    {
+        let g = ctx_mut(m, c).g_mut();
+        g.text_matrix.tx = x;
+        g.text_matrix.ty = y;
+    }
+    let ids: Vec<u16> = (0..count).map(|i| m.mem().read_u16(glyphs + i * 2)).collect();
+    draw_glyphs(m, c, &ids);
+}
+
+
+pub struct PathData {
+    subpaths: Vec<Vec<(f32, f32)>>,
+    current: Option<(f32, f32)>,
+}
+
+fn path_of(m: &mut Machine, p: Id) -> &mut PathData {
+    if m.objc.host::<PathData>(p).is_none() {
+        m.crash(&format!("CGPath function on invalid path {p:#x}"));
+    }
+    m.objc.host_mut::<PathData>(p).expect("path")
+}
+
+fn path_transform(m: &Machine, t: GuestPtr) -> Affine {
+    if t == 0 { Affine::IDENTITY } else { Affine::read(m.mem(), t) }
+}
+
+fn path_create_mutable(m: &mut Machine) {
+    let cls = objc::class_named(m, "CGPath");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, PathData { subpaths: Vec::new(), current: None });
+    m.ret_u32(o);
+}
+
+fn path_move_to(m: &mut Machine) {
+    let (p, t, x, y): (Id, GuestPtr, f32, f32) = m.args();
+    let pt = path_transform(m, t).apply(x, y);
+    let d = path_of(m, p);
+    d.subpaths.push(vec![pt]);
+    d.current = Some(pt);
+}
+
+fn path_line_to_point(d: &mut PathData, pt: (f32, f32)) {
+    match d.subpaths.last_mut() {
+        Some(sp) => sp.push(pt),
+        None => d.subpaths.push(vec![pt]),
+    }
+    d.current = Some(pt);
+}
+
+fn path_add_line_to(m: &mut Machine) {
+    let (p, t, x, y): (Id, GuestPtr, f32, f32) = m.args();
+    let pt = path_transform(m, t).apply(x, y);
+    if path_of(m, p).current.is_none() {
+        m.crash("CGPathAddLineToPoint on a path with no current point");
+    }
+    path_line_to_point(path_of(m, p), pt);
+}
+
+fn path_add_arc_to(m: &mut Machine) {
+    let (p, t, x1, y1, x2, y2, radius): (Id, GuestPtr, f32, f32, f32, f32, f32) = m.args();
+    let tr = path_transform(m, t);
+    let Some(cur) = path_of(m, p).current else {
+        m.crash("CGPathAddArcToPoint on a path with no current point");
+    };
+    let inv = tr.invert().unwrap_or(Affine::IDENTITY);
+    let local = inv.apply(cur.0, cur.1);
+    let pts = arc_to_points(local, x1, y1, x2, y2, radius);
+    let d = path_of(m, p);
+    for (x, y) in pts {
+        path_line_to_point(d, tr.apply(x, y));
+    }
+}
+
+fn path_close(m: &mut Machine) {
+    let (p,): (Id,) = m.args();
+    let d = path_of(m, p);
+    if let Some(sp) = d.subpaths.last_mut() {
+        if let Some(first) = sp.first().copied() {
+            if sp.len() > 1 && sp.last().copied() != Some(first) {
+                sp.push(first);
+            }
+            d.current = Some(first);
+        }
+    }
+}
+
+fn path_add_path(m: &mut Machine) {
+    let (p, t, other): (Id, GuestPtr, Id) = m.args();
+    let tr = path_transform(m, t);
+    let src: Vec<Vec<(f32, f32)>> = path_of(m, other).subpaths.clone();
+    let d = path_of(m, p);
+    for sp in src {
+        let v: Vec<(f32, f32)> = sp.iter().map(|q| tr.apply(q.0, q.1)).collect();
+        d.current = v.last().copied();
+        d.subpaths.push(v);
+    }
+}
+
+fn context_add_path(m: &mut Machine) {
+    let (c, p): (Id, Id) = m.args();
+    let src: Vec<Vec<(f32, f32)>> = path_of(m, p).subpaths.clone();
+    let ctx = ctx_mut(m, c);
+    let ctm = ctx.g().ctm;
+    for sp in src {
+        let v: Vec<(f32, f32)> = sp.iter().map(|q| ctm.apply(q.0, q.1)).collect();
+        if let Some(last) = sp.last() {
+            ctx.current = Some(*last);
+        }
+        ctx.path.push(v);
+    }
+}
+
+fn context_add_lines(m: &mut Machine) {
+    let (c, pts, count): (Id, GuestPtr, u32) = m.args();
+    let points: Vec<(f32, f32)> = (0..count).map(|i| (m.mem().read_f32(pts + i * 8), m.mem().read_f32(pts + i * 8 + 4))).collect();
+    let ctx = ctx_mut(m, c);
+    for (i, (x, y)) in points.into_iter().enumerate() {
+        if i == 0 {
+            let p = ctx.g().ctm.apply(x, y);
+            ctx.path.push(vec![p]);
+            ctx.current = Some((x, y));
+        } else {
+            line_to_user(ctx, x, y);
+        }
+    }
+}
+
+fn set_line_join(m: &mut Machine) {
+    let (c, j): (Id, u32) = m.args();
+    if j > 2 {
+        m.crash(&format!("CGContextSetLineJoin with invalid join {j}"));
+    }
+    ctx_mut(m, c).g_mut().line_join = j;
+}
+
+fn set_interpolation_quality(m: &mut Machine) {
+    let (c, q): (Id, u32) = m.args();
+    if q > 4 {
+        m.crash(&format!("CGContextSetInterpolationQuality with invalid quality {q}"));
+    }
+    ctx_mut(m, c);
+}
+
+fn image_bitmap_info(m: &mut Machine) {
+    image_alpha_info(m)
+}
+
+fn color_create(m: &mut Machine) {
+    let (space, comps): (Id, GuestPtr) = m.args();
+    let n = space_comps(m, space);
+    let v: Vec<f32> = (0..=n).map(|k| m.mem().read_f32(comps + k * 4)).collect();
+    let c = match n {
+        1 => crate::uikit::misc::ColorData { r: v[0], g: v[0], b: v[0], a: v[1] },
+        3 => crate::uikit::misc::ColorData { r: v[0], g: v[1], b: v[2], a: v[3] },
+        _ => m.crash(&format!("CGColorCreate with a {n}-component color space is not implemented")),
+    };
+    let o = crate::uikit::misc::new_color(m, c);
+    m.ret_u32(o);
+}
+
+fn color_retain(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let r = objc::retain(m, c);
+    m.ret_u32(r);
+}
+
+fn color_release(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    objc::release(m, c);
+}
+
+fn gradient_create_with_colors(m: &mut Machine) {
+    let (_space, colors, locs): (Id, Id, GuestPtr) = m.args();
+    let items = crate::foundation::array::items_of(m, colors);
+    let count = items.len() as u32;
+    let mut stops = Vec::new();
+    for (i, c) in items.iter().enumerate() {
+        let rgba = color_rgba(m, *c);
+        let loc = if locs == 0 { if count > 1 { i as f32 / (count - 1) as f32 } else { 0.0 } } else { m.mem().read_f32(locs + i as u32 * 4) };
+        stops.push((loc, rgba));
+    }
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let cls = objc::class_named(m, "CGGradient");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, GradientData { stops });
+    m.ret_u32(o);
+}
+
+fn rect_standardize(m: &mut Machine) {
+    let (dest, r): (GuestPtr, Rect) = m.args();
+    let out = if is_null(&r) { r } else { r.standardized() };
+    m.ret_struct(dest, out);
+}
+
+fn rect_integral(m: &mut Machine) {
+    let (dest, r): (GuestPtr, Rect) = m.args();
+    let out = if is_null(&r) {
+        r
+    } else {
+        let s = r.standardized();
+        let x0 = s.min_x().floor();
+        let y0 = s.min_y().floor();
+        let x1 = s.max_x().ceil();
+        let y1 = s.max_y().ceil();
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    };
+    m.ret_struct(dest, out);
+}
+
+fn rect_contains_rect(m: &mut Machine) {
+    let (a, b): (Rect, Rect) = m.args();
+    if is_null(&a) || is_null(&b) {
+        m.ret_bool(false);
+        return;
+    }
+    let a = a.standardized();
+    let b = b.standardized();
+    let r = b.min_x() >= a.min_x() && b.min_y() >= a.min_y() && b.max_x() <= a.max_x() && b.max_y() <= a.max_y();
+    m.ret_bool(r);
+}
+
+pub fn path_new(m: &mut Machine) -> Id {
+    let cls = objc::class_named(m, "CGPath");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, PathData { subpaths: Vec::new(), current: None });
+    o
+}
+
+pub fn path_subpaths(m: &mut Machine, p: Id) -> Vec<Vec<(f32, f32)>> {
+    path_of(m, p).subpaths.clone()
+}
+
+pub fn path_current(m: &mut Machine, p: Id) -> Option<(f32, f32)> {
+    path_of(m, p).current
+}
+
+pub fn path_clear(m: &mut Machine, p: Id) {
+    let d = path_of(m, p);
+    d.subpaths.clear();
+    d.current = None;
+}
+
+pub fn path_push_move(m: &mut Machine, p: Id, x: f32, y: f32) {
+    let d = path_of(m, p);
+    d.subpaths.push(vec![(x, y)]);
+    d.current = Some((x, y));
+}
+
+pub fn path_push_line(m: &mut Machine, p: Id, x: f32, y: f32) {
+    path_line_to_point(path_of(m, p), (x, y));
+}
+
+fn arc_samples(cx: f32, cy: f32, r: f32, a0: f32, a1: f32, clockwise: bool) -> Vec<(f32, f32)> {
+    let tau = std::f32::consts::TAU;
+    let mut delta = a1 - a0;
+    if clockwise {
+        while delta > 0.0 {
+            delta -= tau;
+        }
+        delta = delta.max(-tau);
+    } else {
+        while delta < 0.0 {
+            delta += tau;
+        }
+        delta = delta.min(tau);
+    }
+    let steps = ((delta.abs() / (std::f32::consts::PI / 24.0)).ceil() as usize).max(2);
+    (0..=steps).map(|i| {
+        let a = a0 + delta * i as f32 / steps as f32;
+        (cx + r * a.cos(), cy + r * a.sin())
+    }).collect()
+}
+
+pub fn path_push_arc(m: &mut Machine, p: Id, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, clockwise: bool) {
+    let pts = arc_samples(cx, cy, r, a0, a1, clockwise);
+    let d = path_of(m, p);
+    for (i, pt) in pts.into_iter().enumerate() {
+        if i == 0 && d.current.is_none() {
+            d.subpaths.push(vec![pt]);
+            d.current = Some(pt);
+        } else {
+            path_line_to_point(d, pt);
+        }
+    }
+}
+
+pub fn path_push_curve(m: &mut Machine, p: Id, c1: (f32, f32), c2: (f32, f32), end: (f32, f32)) {
+    let d = path_of(m, p);
+    let (x0, y0) = d.current.unwrap_or(c1);
+    let n = 20;
+    for i in 1..=n {
+        let t = i as f32 / n as f32;
+        let mt = 1.0 - t;
+        let px = mt * mt * mt * x0 + 3.0 * mt * mt * t * c1.0 + 3.0 * mt * t * t * c2.0 + t * t * t * end.0;
+        let py = mt * mt * mt * y0 + 3.0 * mt * mt * t * c1.1 + 3.0 * mt * t * t * c2.1 + t * t * t * end.1;
+        path_line_to_point(d, (px, py));
+    }
+}
+
+pub fn path_push_quad(m: &mut Machine, p: Id, c: (f32, f32), end: (f32, f32)) {
+    let d = path_of(m, p);
+    let (x0, y0) = d.current.unwrap_or(c);
+    let n = 16;
+    for i in 1..=n {
+        let t = i as f32 / n as f32;
+        let mt = 1.0 - t;
+        path_line_to_point(d, (mt * mt * x0 + 2.0 * mt * t * c.0 + t * t * end.0, mt * mt * y0 + 2.0 * mt * t * c.1 + t * t * end.1));
+    }
+}
+
+pub fn path_close_sub(m: &mut Machine, p: Id) {
+    let d = path_of(m, p);
+    if let Some(sp) = d.subpaths.last_mut() {
+        if let Some(first) = sp.first().copied() {
+            if sp.len() > 1 && sp.last().copied() != Some(first) {
+                sp.push(first);
+            }
+            d.current = Some(first);
+        }
+    }
+}
+
+pub fn path_push_subpath(m: &mut Machine, p: Id, pts: Vec<(f32, f32)>) {
+    let d = path_of(m, p);
+    d.current = pts.last().copied();
+    d.subpaths.push(pts);
+}
+
+pub fn path_push_rect(m: &mut Machine, p: Id, r: Rect) {
+    let pts = vec![(r.min_x(), r.min_y()), (r.max_x(), r.min_y()), (r.max_x(), r.max_y()), (r.min_x(), r.max_y()), (r.min_x(), r.min_y())];
+    path_push_subpath(m, p, pts);
+}
+
+pub fn path_push_ellipse(m: &mut Machine, p: Id, r: Rect) {
+    let pts = ellipse_points(r);
+    path_push_subpath(m, p, pts);
+}
+
+pub fn path_append(m: &mut Machine, p: Id, other: Id, t: Affine) {
+    let src = path_of(m, other).subpaths.clone();
+    for sp in src {
+        let v: Vec<(f32, f32)> = sp.iter().map(|q| t.apply(q.0, q.1)).collect();
+        path_push_subpath(m, p, v);
+    }
+}
+
+pub fn path_apply_transform(m: &mut Machine, p: Id, t: Affine) {
+    let d = path_of(m, p);
+    for sp in &mut d.subpaths {
+        for q in sp.iter_mut() {
+            *q = t.apply(q.0, q.1);
+        }
+    }
+    d.current = d.current.map(|q| t.apply(q.0, q.1));
+}
+
+pub fn path_copy(m: &mut Machine, p: Id) -> Id {
+    let (subpaths, current) = {
+        let d = path_of(m, p);
+        (d.subpaths.clone(), d.current)
+    };
+    let o = path_new(m);
+    let d = path_of(m, o);
+    d.subpaths = subpaths;
+    d.current = current;
+    o
+}
+
+pub fn path_bounds(m: &mut Machine, p: Id) -> Rect {
+    let d = path_of(m, p);
+    let mut it = d.subpaths.iter().flatten();
+    let Some(first) = it.next() else { return null_rect() };
+    let (mut x0, mut y0, mut x1, mut y1) = (first.0, first.1, first.0, first.1);
+    for q in it {
+        x0 = x0.min(q.0);
+        y0 = y0.min(q.1);
+        x1 = x1.max(q.0);
+        y1 = y1.max(q.1);
+    }
+    Rect::new(x0, y0, x1 - x0, y1 - y0)
+}
+
+pub fn path_contains(m: &mut Machine, p: Id, x: f32, y: f32, even_odd: bool) -> bool {
+    let d = path_of(m, p);
+    let mut winding = 0i32;
+    let mut crossings = 0u32;
+    for sp in &d.subpaths {
+        let n = sp.len();
+        if n < 2 {
+            continue;
+        }
+        for i in 0..n {
+            let a = sp[i];
+            let b = sp[(i + 1) % n];
+            if (a.1 <= y) != (b.1 <= y) {
+                let t = (y - a.1) / (b.1 - a.1);
+                if x < a.0 + t * (b.0 - a.0) {
+                    crossings += 1;
+                    winding += if b.1 > a.1 { 1 } else { -1 };
+                }
+            }
+        }
+    }
+    if even_odd { crossings % 2 == 1 } else { winding != 0 }
+}
+
+fn add_path_to_context(m: &mut Machine, c: Id, p: Id) {
+    let src = path_of(m, p).subpaths.clone();
+    let ctx = ctx_mut(m, c);
+    let ctm = ctx.g().ctm;
+    for sp in src {
+        let v: Vec<(f32, f32)> = sp.iter().map(|q| ctm.apply(q.0, q.1)).collect();
+        ctx.path.push(v);
+    }
+}
+
+pub fn context_fill_rgba(m: &mut Machine, c: Id) -> [f32; 4] {
+    ctx_mut(m, c).g().fill
+}
+
+pub fn context_fill_path_obj(m: &mut Machine, c: Id, p: Id, rgba: Option<[f32; 4]>) {
+    add_path_to_context(m, c, p);
+    let lines = take_path(m, c);
+    let color = {
+        let ctx = ctx_mut(m, c);
+        let f = rgba.unwrap_or(ctx.g().fill);
+        [f[0], f[1], f[2], f[3] * ctx.g().alpha]
+    };
+    fill_polys(m, c, &lines, color);
+}
+
+pub fn context_stroke_path_obj(m: &mut Machine, c: Id, p: Id, rgba: Option<[f32; 4]>, width: f32, join: u32) {
+    add_path_to_context(m, c, p);
+    let lines = take_path(m, c);
+    let saved = {
+        let ctx = ctx_mut(m, c);
+        let g = ctx.g_mut();
+        let saved = (g.stroke, g.line_width, g.line_join);
+        if let Some(col) = rgba {
+            g.stroke = col;
+        }
+        g.line_width = width;
+        g.line_join = join;
+        saved
+    };
+    stroke_device(m, c, &lines);
+    let g = ctx_mut(m, c).g_mut();
+    g.stroke = saved.0;
+    g.line_width = saved.1;
+    g.line_join = saved.2;
+}
+
+pub fn context_clip_path_obj(m: &mut Machine, c: Id, p: Id) {
+    add_path_to_context(m, c, p);
+    let lines = take_path(m, c);
+    clip_with(m, c, &lines);
+}
+
+fn cg_path_add_arc(m: &mut Machine) {
+    let (p, t, cx, cy, r, a0, a1, cw): (Id, GuestPtr, f32, f32, f32, f32, f32, u32) = m.args();
+    let tr = path_transform(m, t);
+    let pts = arc_samples(cx, cy, r, a0, a1, cw & 0xff != 0);
+    let d = path_of(m, p);
+    for (i, q) in pts.into_iter().enumerate() {
+        let q = tr.apply(q.0, q.1);
+        if i == 0 && d.current.is_none() {
+            d.subpaths.push(vec![q]);
+            d.current = Some(q);
+        } else {
+            path_line_to_point(d, q);
+        }
+    }
+}
+
+fn cg_path_add_curve(m: &mut Machine) {
+    let (p, t, x1, y1, x2, y2, x, y): (Id, GuestPtr, f32, f32, f32, f32, f32, f32) = m.args();
+    let tr = path_transform(m, t);
+    path_push_curve(m, p, tr.apply(x1, y1), tr.apply(x2, y2), tr.apply(x, y));
+}
+
+fn cg_path_add_quad(m: &mut Machine) {
+    let (p, t, cx, cy, x, y): (Id, GuestPtr, f32, f32, f32, f32) = m.args();
+    let tr = path_transform(m, t);
+    path_push_quad(m, p, tr.apply(cx, cy), tr.apply(x, y));
+}
+
+fn cg_path_add_rect(m: &mut Machine) {
+    let (p, t, r): (Id, GuestPtr, Rect) = m.args();
+    let tr = path_transform(m, t);
+    let pts: Vec<(f32, f32)> = [(r.min_x(), r.min_y()), (r.max_x(), r.min_y()), (r.max_x(), r.max_y()), (r.min_x(), r.max_y()), (r.min_x(), r.min_y())].iter().map(|q| tr.apply(q.0, q.1)).collect();
+    path_push_subpath(m, p, pts);
+}
+
+fn cg_path_add_ellipse(m: &mut Machine) {
+    let (p, t, r): (Id, GuestPtr, Rect) = m.args();
+    let tr = path_transform(m, t);
+    let pts: Vec<(f32, f32)> = ellipse_points(r).iter().map(|q| tr.apply(q.0, q.1)).collect();
+    path_push_subpath(m, p, pts);
+}
+
+fn cg_path_bounding_box(m: &mut Machine) {
+    let (dest, p): (GuestPtr, Id) = m.args();
+    let r = path_bounds(m, p);
+    m.ret_struct(dest, r);
+}
+
+fn cg_path_contains(m: &mut Machine) {
+    let (p, t, pt, eo): (Id, GuestPtr, Point, u32) = m.args();
+    let tr = path_transform(m, t);
+    let (x, y) = tr.apply(pt.x, pt.y);
+    let r = path_contains(m, p, x, y, eo & 0xff != 0);
+    m.ret_bool(r);
+}
+
+fn cg_path_copy(m: &mut Machine) {
+    let (p,): (Id,) = m.args();
+    let r = path_copy(m, p);
+    m.ret_u32(r);
+}
+
+fn cg_path_is_empty(m: &mut Machine) {
+    let (p,): (Id,) = m.args();
+    let r = p == NIL || path_of(m, p).subpaths.is_empty();
+    m.ret_bool(r);
+}
+
+fn cg_path_create_with_rect(m: &mut Machine) {
+    let (r, t): (Rect, GuestPtr) = m.args();
+    let tr = path_transform(m, t);
+    let o = path_new(m);
+    let pts: Vec<(f32, f32)> = [(r.min_x(), r.min_y()), (r.max_x(), r.min_y()), (r.max_x(), r.max_y()), (r.min_x(), r.max_y()), (r.min_x(), r.min_y())].iter().map(|q| tr.apply(q.0, q.1)).collect();
+    path_push_subpath(m, o, pts);
+    m.ret_u32(o);
+}
+
+fn cg_path_get_current(m: &mut Machine) {
+    let (dest, p): (GuestPtr, Id) = m.args();
+    let c = path_of(m, p).current.unwrap_or((0.0, 0.0));
+    m.ret_struct(dest, Point { x: c.0, y: c.1 });
+}
+
+fn set_antialias(m: &mut Machine) {
+    let (c, on): (Id, bool) = m.args();
+    ctx_mut(m, c);
+    if !on {
+        m.crash(&format!("{}: aliased (non-antialiased) drawing is not implemented yet", m.current_fn_name()));
+    }
+}
+
+fn set_font_rendering_option(m: &mut Machine) {
+    let (c, _on): (Id, bool) = m.args();
+    ctx_mut(m, c);
+}
+
+fn context_flush(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    ctx_mut(m, c);
+}
+
+fn set_line_cap(m: &mut Machine) {
+    let (c, cap): (Id, u32) = m.args();
+    if cap > 2 {
+        m.crash(&format!("CGContextSetLineCap with invalid cap {cap}"));
+    }
+    ctx_mut(m, c).g_mut().line_cap = cap;
+}
+
+fn set_blend_mode(m: &mut Machine) {
+    let (c, mode): (Id, i32) = m.args();
+    ctx_mut(m, c);
+    if mode != 0 {
+        m.crash(&format!("CGContextSetBlendMode: blend mode {mode} is not implemented yet (only kCGBlendModeNormal)"));
+    }
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_CGContextSetBlendMode", set_blend_mode),
+    ("_CGContextSetShouldAntialias", set_antialias),
+    ("_CGContextSetAllowsAntialiasing", set_antialias),
+    ("_CGContextSetAllowsFontSmoothing", set_font_rendering_option),
+    ("_CGContextSetShouldSmoothFonts", set_font_rendering_option),
+    ("_CGContextSetAllowsFontSubpixelPositioning", set_font_rendering_option),
+    ("_CGContextSetShouldSubpixelPositionFonts", set_font_rendering_option),
+    ("_CGContextSetAllowsFontSubpixelQuantization", set_font_rendering_option),
+    ("_CGContextSetShouldSubpixelQuantizeFonts", set_font_rendering_option),
+    ("_CGContextFlush", context_flush),
+    ("_CGContextSetLineCap", set_line_cap),
+    ("_CGColorSpaceCreateDeviceRGB", create_device_rgb),
+    ("_CGColorSpaceCreateDeviceGray", create_device_gray),
+    ("_CGColorSpaceGetNumberOfComponents", space_components),
+    ("_CGColorSpaceRelease", cf_release_fn),
+    ("_CGColorSpaceRetain", cf_retain_fn),
+    ("_CGImageGetWidth", image_width),
+    ("_CGImageGetHeight", image_height),
+    ("_CGImageGetBitsPerComponent", image_bpc),
+    ("_CGImageGetBitsPerPixel", image_bpp),
+    ("_CGImageGetBytesPerRow", image_bpr),
+    ("_CGImageGetAlphaInfo", image_alpha_info),
+    ("_CGImageGetColorSpace", image_color_space),
+    ("_CGImageRelease", cf_release_fn),
+    ("_CGImageRetain", cf_retain_fn),
+    ("_CGBitmapContextCreate", bitmap_context_create),
+    ("_CGContextRelease", cf_release_fn),
+    ("_CGContextRetain", cf_retain_fn),
+    ("_CGContextDrawImage", draw_image),
+    ("_CGContextFillRect", fill_rect),
+    ("_CGContextClearRect", clear_rect),
+    ("_CGContextSetFillColor", set_fill_color),
+    ("_CGContextSetStrokeColor", set_stroke_color),
+    ("_CGContextSetStrokeColorSpace", set_stroke_color_space),
+    ("_CGContextSetFillColorSpace", set_fill_color_space),
+    ("_CGContextSetLineWidth", set_line_width),
+    ("_CGContextSetAlpha", set_alpha),
+    ("_CGContextSaveGState", save_gstate),
+    ("_CGContextRestoreGState", restore_gstate),
+    ("_CGContextTranslateCTM", translate_ctm),
+    ("_CGContextScaleCTM", scale_ctm),
+    ("_CGContextRotateCTM", rotate_ctm),
+    ("_CGContextConcatCTM", concat_ctm),
+    ("_CGContextBeginPath", begin_path),
+    ("_CGContextMoveToPoint", move_to),
+    ("_CGContextAddLineToPoint", add_line_to),
+    ("_CGContextAddRect", add_rect),
+    ("_CGContextAddArcToPoint", add_arc_to_point),
+    ("_CGContextClosePath", close_path),
+    ("_CGContextFillPath", fill_path),
+    ("_CGContextStrokeLineSegments", stroke_line_segments),
+    ("_CGRectGetHeight", rect_get_height),
+    ("_CGRectGetWidth", rect_get_width),
+    ("_CGRectGetMidX", rect_get_mid_x),
+    ("_CGRectGetMidY", rect_get_mid_y),
+    ("_CGRectGetMinX", rect_get_min_x),
+    ("_CGRectGetMinY", rect_get_min_y),
+    ("_CGRectGetMaxX", rect_get_max_x),
+    ("_CGRectGetMaxY", rect_get_max_y),
+    ("_CGRectInset", rect_inset),
+    ("_CGRectOffset", rect_offset),
+    ("_CGRectContainsPoint", rect_contains_point),
+    ("_CGRectIntersectsRect", rect_intersects),
+    ("_CGAffineTransformMakeRotation", affine_make_rotation),
+    ("_CGAffineTransformMakeScale", affine_make_scale),
+    ("_CGAffineTransformMakeTranslation", affine_make_translation),
+    ("_CGAffineTransformScale", affine_scale),
+    ("_CGAffineTransformRotate", affine_rotate),
+    ("_CGAffineTransformTranslate", affine_translate),
+    ("_CGAffineTransformConcat", affine_concat),
+    ("_CGAffineTransformIsIdentity", affine_is_identity),
+    ("_CGRectApplyAffineTransform", rect_apply_affine),
+    ("_CGRectEqualToRect", rect_equal),
+    ("_CGRectIntersection", rect_intersection),
+    ("_CGRectUnion", rect_union),
+    ("_CGRectIsEmpty", rect_is_empty),
+    ("_CGRectIsNull", rect_is_null),
+    ("_CGColorGetNumberOfComponents", color_number_of_components),
+    ("_CGColorGetColorSpace", color_get_space),
+    ("_CGColorSpaceGetModel", space_model),
+    ("_CGContextSetRGBFillColor", set_rgb_fill),
+    ("_CGContextSetRGBStrokeColor", set_rgb_stroke),
+    ("_CGContextSetGrayFillColor", set_gray_fill),
+    ("_CGContextSetGrayStrokeColor", set_gray_stroke),
+    ("_CGContextSetFillColorWithColor", set_fill_with_color),
+    ("_CGContextSetStrokeColorWithColor", set_stroke_with_color),
+    ("_CGContextSetShadowWithColor", set_shadow_with_color),
+    ("_CGContextSetShadow", set_shadow),
+    ("_CGContextAddArc", add_arc),
+    ("_CGContextAddCurveToPoint", add_curve),
+    ("_CGContextAddQuadCurveToPoint", add_quad_curve),
+    ("_CGContextAddEllipseInRect", add_ellipse),
+    ("_CGContextFillEllipseInRect", fill_ellipse),
+    ("_CGContextStrokeEllipseInRect", stroke_ellipse),
+    ("_CGContextStrokeRect", stroke_rect),
+    ("_CGContextStrokeRectWithWidth", stroke_rect_with_width),
+    ("_CGContextStrokePath", stroke_path),
+    ("_CGContextDrawPath", draw_path),
+    ("_CGContextEOFillPath", fill_path),
+    ("_CGContextClip", clip_path),
+    ("_CGContextClipToRect", clip_to_rect),
+    ("_CGContextGetClipBoundingBox", clip_bounding_box),
+    ("_CGContextGetCTM", get_ctm),
+    ("_CGGradientCreateWithColorComponents", gradient_create),
+    ("_CGGradientRelease", cf_release_fn),
+    ("_CGGradientRetain", cf_retain_fn),
+    ("_CGContextDrawLinearGradient", draw_linear_gradient),
+    ("_CGContextDrawRadialGradient", draw_radial_gradient),
+    ("_CGDataProviderCreateWithData", provider_create_with_data),
+    ("_CGDataProviderCreateWithCFData", provider_create_with_cfdata),
+    ("_CGDataProviderCreateSequential", provider_create_sequential),
+    ("_CGImageCreateWithPNGDataProvider", image_create_with_png_provider),
+    ("_CGImageCreateWithJPEGDataProvider", image_create_with_jpeg_provider),
+    ("_CGDataProviderRelease", cf_release_fn),
+    ("_CGDataProviderRetain", cf_retain_fn),
+    ("_CGDataProviderCopyData", provider_copy_data),
+    ("_CGImageCreate", image_create),
+    ("_CGImageCreateWithImageInRect", image_create_in_rect),
+    ("_CGBitmapContextCreateImage", bitmap_context_create_image),
+    ("_CGBitmapContextGetData", bitmap_context_get_data),
+    ("_CGBitmapContextGetWidth", bitmap_context_get_width),
+    ("_CGBitmapContextGetHeight", bitmap_context_get_height),
+    ("_CGBitmapContextGetBytesPerRow", bitmap_context_get_bpr),
+    ("_CGLayerCreateWithContext", layer_create),
+    ("_CGLayerGetContext", layer_get_context),
+    ("_CGLayerGetSize", layer_get_size),
+    ("_CGLayerRelease", cf_release_fn),
+    ("_CGLayerRetain", cf_retain_fn),
+    ("_CGContextDrawLayerAtPoint", draw_layer_at_point),
+    ("_CGContextDrawLayerInRect", draw_layer_in_rect),
+    ("_CGFontCreateWithDataProvider", font_create_with_provider),
+    ("_CGFontCreateWithFontName", font_create_with_name),
+    ("_CGFontRelease", cf_release_fn),
+    ("_CGFontRetain", cf_retain_fn),
+    ("_CGFontGetUnitsPerEm", font_units_per_em),
+    ("_CGFontGetAscent", font_ascent),
+    ("_CGFontGetDescent", font_descent),
+    ("_CGFontGetLeading", font_leading),
+    ("_CGFontGetNumberOfGlyphs", font_number_of_glyphs),
+    ("_CGFontGetGlyphAdvances", font_glyph_advances),
+    ("_CGFontCopyTableForTag", font_copy_table),
+    ("_CGContextSetFont", set_font),
+    ("_CGContextSetFontSize", set_font_size),
+    ("_CGContextSetCharacterSpacing", set_character_spacing),
+    ("_CGContextSetTextMatrix", set_text_matrix),
+    ("_CGContextGetTextMatrix", get_text_matrix),
+    ("_CGContextSetTextPosition", set_text_position),
+    ("_CGContextGetTextPosition", get_text_position),
+    ("_CGContextSetTextDrawingMode", set_text_mode),
+    ("_CGContextShowGlyphs", show_glyphs),
+    ("_CGContextShowGlyphsAtPoint", show_glyphs_at_point),
+    ("_CGPathCreateMutable", path_create_mutable),
+    ("_CGPathMoveToPoint", path_move_to),
+    ("_CGPathAddLineToPoint", path_add_line_to),
+    ("_CGPathAddArcToPoint", path_add_arc_to),
+    ("_CGPathCloseSubpath", path_close),
+    ("_CGPathAddPath", path_add_path),
+    ("_CGPathRelease", color_release),
+    ("_CGPathRetain", color_retain),
+    ("_CGContextAddPath", context_add_path),
+    ("_CGContextAddLines", context_add_lines),
+    ("_CGContextSetLineJoin", set_line_join),
+    ("_CGContextSetInterpolationQuality", set_interpolation_quality),
+    ("_CGImageGetBitmapInfo", image_bitmap_info),
+    ("_CGColorCreate", color_create),
+    ("_CGColorRetain", color_retain),
+    ("_CGColorRelease", color_release),
+    ("_CGGradientCreateWithColors", gradient_create_with_colors),
+    ("_CGRectStandardize", rect_standardize),
+    ("_CGRectIntegral", rect_integral),
+    ("_CGRectContainsRect", rect_contains_rect),
+    ("_CGPathAddArc", cg_path_add_arc),
+    ("_CGPathAddCurveToPoint", cg_path_add_curve),
+    ("_CGPathAddQuadCurveToPoint", cg_path_add_quad),
+    ("_CGPathAddRect", cg_path_add_rect),
+    ("_CGPathAddEllipseInRect", cg_path_add_ellipse),
+    ("_CGPathGetBoundingBox", cg_path_bounding_box),
+    ("_CGPathContainsPoint", cg_path_contains),
+    ("_CGPathCreateCopy", cg_path_copy),
+    ("_CGPathCreateMutableCopy", cg_path_copy),
+    ("_CGPathIsEmpty", cg_path_is_empty),
+    ("_CGPathCreateWithRect", cg_path_create_with_rect),
+    ("_CGPathGetCurrentPoint", cg_path_get_current),
+];
+
+pub const DATA: &[(&str, DataFn)] = &[
+    ("_CGAffineTransformIdentity", affine_identity),
+    ("_CGRectZero", rect_zero),
+    ("_CGRectNull", rect_null),
+    ("_CGPointZero", point_zero),
+    ("_CGSizeZero", point_zero),
+];
+
+pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[&[
+    ClassTemplate {
+        name: "CGImage",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[],
+    },
+    ClassTemplate {
+        name: "CGColorSpace",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[],
+    },
+    ClassTemplate {
+        name: "CGContext",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[("dealloc", context_dealloc)],
+    },
+    ClassTemplate { name: "CGGradient", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "CGPath", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "CGFont", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "CGLayer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", layer_dealloc)] },
+    ClassTemplate { name: "CGDataProvider", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", provider_dealloc)] },
+]];

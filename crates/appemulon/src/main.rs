@@ -1,0 +1,166 @@
+use appemulon::load;
+use appemulon_runtime::Machine;
+use clap::{Parser, Subcommand};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+#[derive(Parser, Debug)]
+#[command(name = "appemulon", about = "AppEmulon: high-level emulator for 32-bit iPhone OS apps")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand, Debug)]
+enum Cmd {
+    Info {
+        input: PathBuf,
+        #[arg(long, default_value = ".appemulon-work")]
+        work: PathBuf,
+    },
+    Check {
+        input: PathBuf,
+        #[arg(long, default_value = ".appemulon-work")]
+        work: PathBuf,
+    },
+    Run {
+        input: PathBuf,
+        #[arg(long, default_value = ".appemulon-work")]
+        work: PathBuf,
+        #[arg(long)]
+        trace: bool,
+        #[arg(long)]
+        stats: bool,
+        #[arg(long)]
+        profile: bool,
+        #[arg(long)]
+        screenshot: Option<PathBuf>,
+        #[arg(long, default_value_t = 120)]
+        screenshot_frame: u64,
+        #[arg(long = "tap", value_parser = parse_tap)]
+        taps: Vec<(f32, f32, f64)>,
+    },
+}
+
+fn main() -> ExitCode {
+    std::panic::set_hook(Box::new(|info| {
+        let msg = if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else if let Some(s) = info.payload().downcast_ref::<&str>() {
+            s.to_string()
+        } else {
+            "unknown panic".to_string()
+        };
+        let loc = info
+            .location()
+            .map(|l| format!(" ({}:{})", l.file(), l.line()))
+            .unwrap_or_default();
+        eprintln!("appemulon: {msg}{loc}");
+        let bt = std::backtrace::Backtrace::capture();
+        if bt.status() == std::backtrace::BacktraceStatus::Captured {
+            eprintln!("{bt}");
+        }
+    }));
+    let cli = Cli::parse();
+    let res = match cli.cmd {
+        Cmd::Info { input, work } => do_info(&input, &work),
+        Cmd::Check { input, work } => do_check(&input, &work),
+        Cmd::Run {
+            input,
+            work,
+            trace,
+            stats,
+            profile,
+            screenshot,
+            screenshot_frame,
+            taps,
+        } => do_run(&input, &work, trace, stats, profile, screenshot, screenshot_frame, taps),
+    };
+    match res {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn parse_tap(s: &str) -> Result<(f32, f32, f64), String> {
+    let parts: Vec<&str> = s.split(',').collect();
+    if parts.len() != 3 {
+        return Err("expected x,y,seconds in screen points".into());
+    }
+    let x = parts[0].trim().parse::<f32>().map_err(|e| e.to_string())?;
+    let y = parts[1].trim().parse::<f32>().map_err(|e| e.to_string())?;
+    let t = parts[2].trim().parse::<f64>().map_err(|e| e.to_string())?;
+    Ok((x, y, t))
+}
+
+fn do_info(input: &Path, work: &Path) -> Result<(), String> {
+    let (bundle, image) = load(input, work)?;
+    println!("bundle: {}", bundle.root.display());
+    println!("identifier: {}", bundle.identifier());
+    println!(
+        "version: {}",
+        bundle.string("CFBundleVersion").unwrap_or("")
+    );
+    println!(
+        "minimum os: {}",
+        bundle.string("MinimumOSVersion").unwrap_or("")
+    );
+    println!("executable: {}", bundle.executable.display());
+    println!("cpu: {:?}", image.cpu);
+    println!("entry: {:#x}", image.entry_pc);
+    for s in &image.segments {
+        println!("segment {:<16} {:#010x} size {:#x}", s.name, s.vmaddr, s.vmsize);
+    }
+    for d in &image.dylibs {
+        println!("dylib {}", d.name);
+    }
+    let undefined = image.symbols.iter().filter(|s| s.is_undefined()).count();
+    println!(
+        "symbols: {} ({} imported), binds {}, lazy binds {}",
+        image.symbols.len(),
+        undefined,
+        image.binds.len(),
+        image.lazy_binds.len()
+    );
+    match image.ensure_decrypted() {
+        Ok(()) => println!("encryption: none"),
+        Err(e) => println!("encryption: {e}"),
+    }
+    Ok(())
+}
+
+fn do_check(input: &Path, work: &Path) -> Result<(), String> {
+    let (bundle, image) = load(input, work)?;
+    let machine = Machine::new(bundle, image).map_err(|e| e.to_string())?;
+    for name in machine.unimplemented_imports() {
+        println!("not implemented: {name}");
+    }
+    println!("ok: the app loads");
+    Ok(())
+}
+
+fn do_run(
+    input: &Path,
+    work: &Path,
+    trace: bool,
+    stats: bool,
+    profile: bool,
+    screenshot: Option<PathBuf>,
+    screenshot_frame: u64,
+    taps: Vec<(f32, f32, f64)>,
+) -> Result<(), String> {
+    let (bundle, image) = load(input, work)?;
+    let mut machine = Machine::new(bundle, image).map_err(|e| e.to_string())?;
+    machine.options.trace = trace;
+    machine.options.stats = stats || profile;
+    if profile {
+        machine.cpu.enable_profile().map_err(|e| format!("{e:?}"))?;
+    }
+    machine.options.screenshot = screenshot;
+    machine.options.screenshot_after_frames = screenshot_frame;
+    machine.options.taps = taps;
+    machine.run_entry()
+}

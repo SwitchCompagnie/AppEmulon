@@ -1,0 +1,229 @@
+use super::{current_binding, host_gl};
+use crate::frameworks::DataFn;
+use crate::objc::{self, alloc_object, free_object, ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+use appemulon_host::gl;
+
+pub struct ContextData {
+    pub api: u32,
+    pub sharegroup: Id,
+}
+
+fn init_with_api(m: &mut Machine) {
+    let (this, _sel, api): (Id, Sel, u32) = m.args();
+    if api != super::ES1 && api != super::ES2 {
+        free_object(m, this);
+        m.ret_u32(0);
+        return;
+    }
+    let group = msg_new_sharegroup(m);
+    m.objc.set_host(this, ContextData { api, sharegroup: group });
+    m.ret_u32(this);
+}
+
+fn init_with_api_sharegroup(m: &mut Machine) {
+    let (this, _sel, api, group): (Id, Sel, u32, Id) = m.args();
+    if api != super::ES1 && api != super::ES2 {
+        free_object(m, this);
+        m.ret_u32(0);
+        return;
+    }
+    let group = if group == NIL { msg_new_sharegroup(m) } else { objc::retain(m, group) };
+    m.objc.set_host(this, ContextData { api, sharegroup: group });
+    m.ret_u32(this);
+}
+
+fn msg_new_sharegroup(m: &mut Machine) -> Id {
+    let cls = objc::class_named(m, "EAGLSharegroup");
+    alloc_object(m, cls)
+}
+
+fn api(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ContextData>(this).map(|c| c.api).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn sharegroup(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ContextData>(this).map(|c| c.sharegroup).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn set_current_context(m: &mut Machine) {
+    let (_cls, _sel, ctx): (Class, Sel, Id) = m.args();
+    let old = m.fw.gles.current_context;
+    if old != ctx {
+        let ctx = objc::retain(m, ctx);
+        m.fw.gles.current_context = ctx;
+        m.fw.gles.api = m.objc.host::<ContextData>(ctx).map(|c| c.api).unwrap_or(0);
+        objc::release(m, old);
+    }
+    if ctx != NIL && m.fw.uikit.host.is_some() {
+        super::sync_context(m);
+    }
+    if m.fw.uikit.host.is_none() {
+        m.crash("EAGLContext setCurrentContext: before the host window exists");
+    }
+    m.ret_bool(true);
+}
+
+fn current_context(m: &mut Machine) {
+    let r = m.fw.gles.current_context;
+    m.ret_u32(r);
+}
+
+fn dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(g) = m.objc.host::<ContextData>(this).map(|c| c.sharegroup) {
+        objc::release(m, g);
+    }
+    super::forget_context(m, this);
+    if let Some(state) = m.fw.gles.es1.remove(&this) {
+        if m.fw.uikit.host.is_some() {
+            for p in state.program_ids() {
+                unsafe { host_gl(m).DeleteProgram(p) };
+            }
+        }
+    }
+    free_object(m, this);
+}
+
+fn renderbuffer_storage_from_drawable(m: &mut Machine) {
+    let (_this, _sel, target, drawable): (Id, Sel, u32, Id) = m.args();
+    if m.fw.gles.current_context == 0 {
+        m.crash("renderbufferStorage:fromDrawable: without a current context");
+    }
+    super::sync_context(m);
+    let layer_cls = objc::class_named(m, "CAEAGLLayer");
+    if drawable == NIL || !m.objc.is_subclass(objc::isa(m, drawable), layer_cls) {
+        m.ret_bool(false);
+        return;
+    }
+    let (view, scale, props) = m
+        .objc
+        .host::<crate::uikit::view::LayerData>(drawable)
+        .map(|l| (l.view, l.contents_scale, l.drawable_properties))
+        .unwrap_or((NIL, 1.0, NIL));
+    let b = crate::uikit::view::bounds_of(m, view);
+    let w = (b.w * scale).round() as i32;
+    let h = (b.h * scale).round() as i32;
+    let mut fmt = gl::RGBA8;
+    if props != NIL {
+        let v = crate::foundation::dictionary::get_str(m, props, "EAGLDrawablePropertyColorFormat");
+        if v != NIL && crate::foundation::string::to_rust(m, v) == "EAGLColorFormatRGB565" {
+            fmt = gl::RGB565;
+        }
+    }
+    unsafe { host_gl(m).RenderbufferStorage(target, fmt, w, h) };
+    let rb = current_binding(m, gl::RENDERBUFFER_BINDING) as u32;
+    m.fw.gles.rb_size.insert(rb, (w, h));
+    crate::uikit::compositor::register_drawable(m, rb, drawable);
+    m.ret_bool(w > 0 && h > 0);
+}
+
+pub fn capture(m: &mut Machine) {
+    m.options.frames_presented += 1;
+    let Some(path) = m.options.screenshot.clone() else {
+        return;
+    };
+    if m.options.frames_presented != m.options.screenshot_after_frames.max(1) {
+        return;
+    }
+    let (w, h) = m.fw.uikit.host.as_ref().map(|h| h.size()).unwrap_or((0, 0));
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    let g = host_gl(m);
+    unsafe {
+        let mut prev = 0i32;
+        g.GetIntegerv(gl::READ_FRAMEBUFFER_BINDING, &mut prev);
+        g.BindFramebuffer(gl::READ_FRAMEBUFFER, 0);
+        g.PixelStorei(gl::PACK_ALIGNMENT, 1);
+        g.ReadPixels(0, 0, w as i32, h as i32, gl::RGBA, gl::UNSIGNED_BYTE, px.as_mut_ptr().cast());
+        g.BindFramebuffer(gl::READ_FRAMEBUFFER, prev as u32);
+    }
+    let mut flipped = Vec::with_capacity(px.len());
+    for row in (0..h as usize).rev() {
+        flipped.extend_from_slice(&px[row * w as usize * 4..(row + 1) * w as usize * 4]);
+    }
+    for p in flipped.chunks_exact_mut(4) {
+        p[3] = 255;
+    }
+    let png = crate::uikit::png::encode(w, h, &flipped);
+    let _ = std::fs::write(&path, png);
+    if m.options.trace {
+        crate::uikit::view::dump_tree(m);
+    }
+}
+
+fn present_renderbuffer(m: &mut Machine) {
+    let (_this, _sel, _target): (Id, Sel, u32) = m.args();
+    if m.fw.gles.current_context == 0 {
+        m.ret_bool(false);
+        return;
+    }
+    let rb = current_binding(m, gl::RENDERBUFFER_BINDING) as u32;
+    let Some(&fbo) = m.fw.gles.rb_attachment.get(&rb) else {
+        m.ret_bool(false);
+        return;
+    };
+    let (w, h) = m.fw.gles.rb_size.get(&rb).copied().unwrap_or((0, 0));
+    let r = crate::uikit::compositor::present_gl(m, rb, fbo, w, h);
+    m.ret_bool(r);
+}
+
+fn string_cell(m: &mut Machine, s: &str) -> GuestPtr {
+    let o = crate::foundation::string::get_or_constant(m, s);
+    let cell = m.alloc_static(4);
+    m.mem_mut().write_u32(cell, o);
+    cell
+}
+
+fn k_color_format(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "EAGLDrawablePropertyColorFormat")
+}
+
+fn k_retained_backing(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "EAGLDrawablePropertyRetainedBacking")
+}
+
+fn k_rgba8(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "EAGLColorFormatRGBA8")
+}
+
+fn k_rgb565(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "EAGLColorFormatRGB565")
+}
+
+pub const DATA: &[(&str, DataFn)] = &[
+    ("_kEAGLDrawablePropertyColorFormat", k_color_format),
+    ("_kEAGLDrawablePropertyRetainedBacking", k_retained_backing),
+    ("_kEAGLColorFormatRGBA8", k_rgba8),
+    ("_kEAGLColorFormatRGB565", k_rgb565),
+];
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "EAGLSharegroup",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[],
+    },
+    ClassTemplate {
+        name: "EAGLContext",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("setCurrentContext:", set_current_context),
+            ("currentContext", current_context),
+        ],
+        instance_methods: &[
+            ("initWithAPI:", init_with_api),
+            ("initWithAPI:sharegroup:", init_with_api_sharegroup),
+            ("API", api),
+            ("sharegroup", sharegroup),
+            ("renderbufferStorage:fromDrawable:", renderbuffer_storage_from_drawable),
+            ("presentRenderbuffer:", present_renderbuffer),
+            ("dealloc", dealloc),
+        ],
+    },
+];

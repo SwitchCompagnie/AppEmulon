@@ -1,0 +1,714 @@
+use super::string as cxxstr;
+use crate::dyld::host_fn_trampoline;
+use crate::frameworks::DataFn;
+use crate::objc::exceptions::{make_exception_object, Thrown};
+use crate::{HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+use std::collections::HashMap;
+
+pub const BLOCK_TYPE: u32 = 36;
+pub const BLOCK_DTOR: u32 = 40;
+pub const BLOCK_ADJUSTED: u32 = 44;
+
+#[derive(Default)]
+pub struct State {
+    pub vtables: HashMap<&'static str, GuestPtr>,
+    infos: HashMap<&'static str, GuestPtr>,
+    nothrow: GuestPtr,
+}
+
+fn cstr_static(m: &mut Machine, s: &str) -> GuestPtr {
+    m.alloc_static_cstr(s)
+}
+
+fn abi_vtable(m: &mut Machine, key: &'static str) -> GuestPtr {
+    if let Some(v) = m.fw.cxx.except.vtables.get(key) {
+        return *v;
+    }
+    let p = match key {
+        "class" => super::class_ti_vtable(m),
+        "si" => super::si_ti_vtable(m),
+        "vmi" => super::vmi_ti_vtable(m),
+        _ => {
+            let p = m.alloc_static(32);
+            m.mem_mut().fill(p, 0, 32);
+            p
+        }
+    };
+    m.fw.cxx.except.vtables.insert(key, p);
+    p
+}
+
+pub fn type_info(m: &mut Machine, key: &'static str) -> GuestPtr {
+    if let Some(p) = m.fw.cxx.except.infos.get(key) {
+        return *p;
+    }
+    let (kind, extra): (&'static str, Vec<u32>) = match key {
+        "St9exception" | "St8bad_cast" | "St9bad_alloc" => {
+            if key == "St9exception" {
+                ("class", vec![])
+            } else {
+                let b = type_info(m, "St9exception");
+                ("si", vec![b])
+            }
+        }
+        "St11logic_error" | "St13runtime_error" => {
+            let b = type_info(m, "St9exception");
+            ("si", vec![b])
+        }
+        "St12out_of_range" | "St12length_error" | "St16invalid_argument" | "St12domain_error" => {
+            let b = type_info(m, "St11logic_error");
+            ("si", vec![b])
+        }
+        "PKc" => {
+            let b = type_info(m, "c");
+            ("pointer", vec![1, b])
+        }
+        "Pc" => {
+            let b = type_info(m, "c");
+            ("pointer", vec![0, b])
+        }
+        _ => match super::libcxx_io::type_info_shape(key) {
+            Some((kind, bases, flags)) => {
+                let mut extra = Vec::new();
+                if kind == "vmi" {
+                    extra.push(flags);
+                    extra.push(bases.len() as u32);
+                }
+                for (b, off) in bases {
+                    let bt = type_info(m, b);
+                    extra.push(bt);
+                    if kind == "vmi" {
+                        extra.push(off as u32);
+                    }
+                }
+                (kind, extra)
+            }
+            None => ("fundamental", vec![]),
+        },
+    };
+    let vt = abi_vtable(m, kind);
+    let name = cstr_static(m, key);
+    let p = m.alloc_static(8 + extra.len() as u32 * 4);
+    m.mem_mut().write_u32(p, vt + 8);
+    m.mem_mut().write_u32(p + 4, name);
+    for (i, w) in extra.iter().enumerate() {
+        m.mem_mut().write_u32(p + 8 + i as u32 * 4, *w);
+    }
+    m.fw.cxx.except.infos.insert(key, p);
+    p
+}
+
+fn is_kind(m: &Machine, ti: GuestPtr, kind: &str) -> bool {
+    let vp = m.mem().read_u32(ti);
+    m.fw.cxx.except.vtables.get(kind).is_some_and(|v| *v + 8 == vp)
+        || match kind {
+            "si" => m.fw.cxx.si_ti_vt != 0 && m.fw.cxx.si_ti_vt + 8 == vp,
+            "vmi" => m.fw.cxx.vmi_ti_vt != 0 && m.fw.cxx.vmi_ti_vt + 8 == vp,
+            _ => false,
+        }
+}
+
+fn type_name(m: &Machine, ti: GuestPtr) -> Vec<u8> {
+    let n = m.mem().read_u32(ti + 4);
+    let b = m.mem().cstr_bytes(n);
+    b.strip_prefix(b"*").unwrap_or(b).to_vec()
+}
+
+fn same_type(m: &Machine, a: GuestPtr, b: GuestPtr) -> bool {
+    a == b || type_name(m, a) == type_name(m, b)
+}
+
+fn base_of(m: &Machine, ti: GuestPtr, obj: GuestPtr, target: GuestPtr, depth: u32) -> Option<GuestPtr> {
+    if depth > 64 {
+        return None;
+    }
+    if same_type(m, ti, target) {
+        return Some(obj);
+    }
+    if is_kind(m, ti, "si") {
+        let base = m.mem().read_u32(ti + 8);
+        return base_of(m, base, obj, target, depth + 1);
+    }
+    if is_kind(m, ti, "vmi") {
+        let count = m.mem().read_u32(ti + 12);
+        for i in 0..count {
+            let base = m.mem().read_u32(ti + 16 + i * 8);
+            let off_flags = m.mem().read_i32(ti + 20 + i * 8);
+            if off_flags & 2 == 0 {
+                continue;
+            }
+            let off = off_flags >> 8;
+            let sub = if obj == 0 {
+                0
+            } else if off_flags & 1 != 0 {
+                let vptr = m.mem().read_u32(obj);
+                let vbo = m.mem().read_i32((vptr as i32 + off) as u32);
+                (obj as i32 + vbo) as u32
+            } else {
+                (obj as i32 + off) as u32
+            };
+            if let Some(r) = base_of(m, base, sub, target, depth + 1) {
+                return Some(r);
+            }
+        }
+    }
+    None
+}
+
+pub fn catch_adjust(m: &Machine, block: GuestPtr, catch_ti: GuestPtr) -> Option<GuestPtr> {
+    let obj = m.mem().read_u32(block + 32);
+    if catch_ti == 0 {
+        return Some(obj);
+    }
+    let thrown_ti = m.mem().read_u32(block + BLOCK_TYPE);
+    if thrown_ti == 0 {
+        return None;
+    }
+    if same_type(m, thrown_ti, catch_ti) {
+        return Some(obj);
+    }
+    let pointer = |ti: GuestPtr| is_kind(m, ti, "pointer");
+    if pointer(thrown_ti) && pointer(catch_ti) {
+        let value = m.mem().read_u32(obj);
+        let tp = m.mem().read_u32(thrown_ti + 12);
+        let cp = m.mem().read_u32(catch_ti + 12);
+        let cflags = m.mem().read_u32(catch_ti + 8);
+        let tflags = m.mem().read_u32(thrown_ti + 8);
+        if tflags & !cflags & 1 != 0 {
+            return None;
+        }
+        if same_type(m, tp, cp) || type_name(m, cp) == b"v" {
+            return Some(value);
+        }
+        return base_of(m, tp, value, cp, 0);
+    }
+    if pointer(thrown_ti) || pointer(catch_ti) {
+        return None;
+    }
+    base_of(m, thrown_ti, obj, catch_ti, 0)
+}
+
+pub fn describe(m: &Machine, block: GuestPtr) -> String {
+    let ti = m.mem().read_u32(block + BLOCK_TYPE);
+    if ti == 0 {
+        return "unknown C++ exception".into();
+    }
+    let raw = String::from_utf8_lossy(&type_name(m, ti)).to_string();
+    let name = cpp_demangle::Symbol::new(format!("_Z{raw}").as_bytes())
+        .ok()
+        .and_then(|s| s.demangle(&cpp_demangle::DemangleOptions::default()).ok())
+        .unwrap_or(raw.clone());
+    let exc = m.fw.cxx.except.infos.get("St9exception").copied().unwrap_or(0);
+    let obj = m.mem().read_u32(block + 32);
+    if exc != 0 && base_of(m, ti, obj, exc, 0).is_some() {
+        if let Some(s) = std_what(m, obj) {
+            return format!("an instance of '{name}': {s}");
+        }
+    }
+    format!("an instance of '{name}'")
+}
+
+fn std_what(m: &Machine, obj: GuestPtr) -> Option<String> {
+    let vptr = m.mem().read_u32(obj);
+    let what = m.mem().read_u32(vptr + 8);
+    let ours = m.fw.cxx.except.vtables.get("what").copied()?;
+    if what != ours {
+        return None;
+    }
+    let s = m.mem().read_u32(obj + 4);
+    Some(m.mem().cstr(s))
+}
+
+fn allocate_exception(m: &mut Machine) {
+    let (size,): (u32,) = m.args();
+    let p = m.heap.alloc(size.max(4));
+    m.mem_mut().fill(p, 0, size.max(4));
+    m.ret_u32(p);
+}
+
+fn free_exception(m: &mut Machine) {
+    let (p,): (GuestPtr,) = m.args();
+    m.heap.free(p);
+}
+
+pub fn throw_object(m: &mut Machine, obj: GuestPtr, ti: GuestPtr, dtor: GuestPtr) -> ! {
+    super::class_ti_vtable(m);
+    super::si_ti_vtable(m);
+    super::vmi_ti_vtable(m);
+    abi_vtable(m, "pointer");
+    let block = make_exception_object(m, Thrown::Cxx(obj));
+    m.mem_mut().write_u32(block + BLOCK_TYPE, ti);
+    m.mem_mut().write_u32(block + BLOCK_DTOR, dtor);
+    m.mem_mut().write_u32(block + BLOCK_ADJUSTED, obj);
+    crate::objc::unwind_exception(m, block)
+}
+
+fn cxa_throw(m: &mut Machine) {
+    let (obj, ti, dtor): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    throw_object(m, obj, ti, dtor);
+}
+
+pub fn destroy(m: &mut Machine, block: GuestPtr) {
+    let obj = m.mem().read_u32(block + 32);
+    let dtor = m.mem().read_u32(block + BLOCK_DTOR);
+    if dtor != 0 {
+        m.call_guest(dtor, &[obj]);
+    }
+    m.heap.free(obj);
+    m.heap.free(block);
+}
+
+fn guard_acquire(m: &mut Machine) {
+    let (g,): (GuestPtr,) = m.args();
+    if m.mem().read_u8(g) & 1 != 0 {
+        m.ret_u32(0);
+        return;
+    }
+    if m.mem().read_u8(g + 1) != 0 {
+        m.crash("__cxa_guard_acquire: recursive initialization of a function-local static");
+    }
+    m.mem_mut().write_u8(g + 1, 1);
+    m.ret_u32(1);
+}
+
+fn guard_release(m: &mut Machine) {
+    let (g,): (GuestPtr,) = m.args();
+    m.mem_mut().write_u8(g, 1);
+    m.mem_mut().write_u8(g + 1, 0);
+}
+
+fn guard_abort(m: &mut Machine) {
+    let (g,): (GuestPtr,) = m.args();
+    m.mem_mut().write_u8(g + 1, 0);
+}
+
+fn call_unexpected(m: &mut Machine) {
+    let (block,): (GuestPtr,) = m.args();
+    let d = describe(m, block);
+    m.crash(&format!("std::unexpected() called after throwing {d}"));
+}
+
+fn demangle(m: &mut Machine) {
+    let (name, buf, len, status): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let set_status = |m: &mut Machine, v: i32| {
+        if status != 0 {
+            m.mem_mut().write_u32(status, v as u32);
+        }
+    };
+    if name == 0 || (buf != 0 && len == 0) {
+        set_status(m, -3);
+        m.ret_u32(0);
+        return;
+    }
+    let raw = m.mem().cstr_bytes(name).to_vec();
+    let text = match cpp_demangle::Symbol::new(&raw[..]).ok().and_then(|s| s.demangle(&cpp_demangle::DemangleOptions::default()).ok()) {
+        Some(t) => t,
+        None => {
+            set_status(m, -2);
+            m.ret_u32(0);
+            return;
+        }
+    };
+    let need = text.len() as u32 + 1;
+    let have = if buf != 0 { m.mem().read_u32(len) } else { 0 };
+    let out = if buf != 0 && have >= need {
+        buf
+    } else {
+        if buf != 0 {
+            m.heap.free(buf);
+        }
+        m.heap.alloc(need)
+    };
+    m.mem_mut().write_cstr(out, text.as_bytes());
+    if len != 0 {
+        m.mem_mut().write_u32(len, need.max(have));
+    }
+    set_status(m, 0);
+    m.ret_u32(out);
+}
+
+fn std_vtable(m: &mut Machine, ti_key: &'static str) -> GuestPtr {
+    let key: &'static str = match ti_key {
+        "St9exception" => "vt.exception",
+        "St8bad_cast" => "vt.bad_cast",
+        "St9bad_alloc" => "vt.bad_alloc",
+        "St11logic_error" => "vt.logic_error",
+        "St13runtime_error" => "vt.runtime_error",
+        "St12out_of_range" => "vt.out_of_range",
+        "St12length_error" => "vt.length_error",
+        "St16invalid_argument" => "vt.invalid_argument",
+        "St14overflow_error" => "vt.overflow_error",
+        _ => "vt.domain_error",
+    };
+    if let Some(v) = m.fw.cxx.except.vtables.get(key) {
+        return *v;
+    }
+    let ti = type_info(m, ti_key);
+    let carries = !matches!(ti_key, "St9exception" | "St8bad_cast" | "St9bad_alloc");
+    let (d1, d0, what) = if carries {
+        let w = match m.fw.cxx.except.vtables.get("what") {
+            Some(w) => *w,
+            None => {
+                let w = host_fn_trampoline(m, "std::logic_error::what()", message_what);
+                m.fw.cxx.except.vtables.insert("what", w);
+                w
+            }
+        };
+        (host_fn_trampoline(m, "std::logic_error::~logic_error()", message_error_dtor), host_fn_trampoline(m, "std::logic_error::~logic_error() deleting", msg_dtor_deleting), w)
+    } else {
+        (host_fn_trampoline(m, "std::exception::~exception()", plain_dtor), host_fn_trampoline(m, "std::exception::~exception() deleting", plain_dtor_deleting), host_fn_trampoline(m, "std::exception::what()", plain_what))
+    };
+    let p = m.alloc_static(20);
+    let mem = m.mem_mut();
+    mem.write_u32(p, 0);
+    mem.write_u32(p + 4, ti);
+    mem.write_u32(p + 8, d1);
+    mem.write_u32(p + 12, d0);
+    mem.write_u32(p + 16, what);
+    m.fw.cxx.except.vtables.insert(key, p);
+    p
+}
+
+fn msg_dtor_deleting(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    cxxstr::destroy(m, this + 4);
+    m.heap.free(this);
+}
+
+fn plain_dtor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    m.ret_u32(this);
+}
+
+fn plain_dtor_deleting(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    m.heap.free(this);
+}
+
+fn plain_what(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let vptr = m.mem().read_u32(this);
+    let ti = m.mem().read_u32(vptr - 4);
+    let name = String::from_utf8_lossy(&type_name(m, ti)).to_string();
+    let text = cpp_demangle::Symbol::new(format!("_Z{name}").as_bytes()).ok().and_then(|s| s.demangle(&cpp_demangle::DemangleOptions::default()).ok()).unwrap_or(name);
+    let p = m.alloc_static_cstr(&text);
+    m.ret_u32(p);
+}
+
+pub fn construct_with_message(m: &mut Machine, this: GuestPtr, ti_key: &'static str, text: &[u8]) {
+    let vt = std_vtable(m, ti_key);
+    m.mem_mut().write_u32(this, vt + 8);
+    cxxstr::construct(m, this + 4, text);
+}
+
+pub fn throw_std(m: &mut Machine, ti_key: &'static str, text: &str) -> ! {
+    let obj = m.heap.alloc(8);
+    construct_with_message(m, obj, ti_key, text.as_bytes());
+    let ti = type_info(m, ti_key);
+    let vt = std_vtable(m, ti_key);
+    let d1 = m.mem().read_u32(vt + 8);
+    throw_object(m, obj, ti, d1)
+}
+
+macro_rules! ctor_from_string {
+    ($name:ident, $key:expr) => {
+        fn $name(m: &mut Machine) {
+            let (this, s): (GuestPtr, GuestPtr) = m.args();
+            let text = cxxstr::contents(m, s);
+            construct_with_message(m, this, $key, &text);
+            m.ret_u32(this);
+        }
+    };
+}
+
+ctor_from_string!(runtime_error_ctor, "St13runtime_error");
+ctor_from_string!(length_error_ctor, "St12length_error");
+ctor_from_string!(invalid_argument_ctor, "St16invalid_argument");
+ctor_from_string!(logic_error_ctor, "St11logic_error");
+ctor_from_string!(out_of_range_ctor, "St12out_of_range");
+
+fn message_error_dtor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    cxxstr::destroy(m, this + 4);
+    m.ret_u32(this);
+}
+
+fn message_what(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let r = m.mem().read_u32(this + 4);
+    m.ret_u32(r);
+}
+
+fn exception_dtor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    m.ret_u32(this);
+}
+
+fn exception_what(m: &mut Machine) {
+    let (_this,): (GuestPtr,) = m.args();
+    let p = m.alloc_static_cstr("std::exception");
+    m.ret_u32(p);
+}
+
+fn throw_logic_error(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let text = m.mem().cstr(s);
+    throw_std(m, "St11logic_error", &text);
+}
+
+macro_rules! ctor_from_cstr {
+    ($name:ident, $key:expr) => {
+        fn $name(m: &mut Machine) {
+            let (this, s): (GuestPtr, GuestPtr) = m.args();
+            let text = m.mem().cstr_bytes(s).to_vec();
+            construct_with_message(m, this, $key, &text);
+            m.ret_u32(this);
+        }
+    };
+}
+
+macro_rules! copy_ctor {
+    ($name:ident, $key:expr) => {
+        fn $name(m: &mut Machine) {
+            let (this, other): (GuestPtr, GuestPtr) = m.args();
+            let text = cxxstr::contents(m, other + 4);
+            construct_with_message(m, this, $key, &text);
+            m.ret_u32(this);
+        }
+    };
+}
+
+ctor_from_cstr!(logic_error_ctor_cstr, "St11logic_error");
+ctor_from_cstr!(runtime_error_ctor_cstr, "St13runtime_error");
+copy_ctor!(logic_error_copy, "St11logic_error");
+copy_ctor!(runtime_error_copy, "St13runtime_error");
+
+fn bad_cast_ctor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let vt = std_vtable(m, "St8bad_cast");
+    m.mem_mut().write_u32(this, vt + 8);
+    m.ret_u32(this);
+}
+
+fn throw_out_of_range(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let text = m.mem().cstr(s);
+    throw_std(m, "St12out_of_range", &text);
+}
+
+fn throw_length_error(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let text = m.mem().cstr(s);
+    throw_std(m, "St12length_error", &text);
+}
+
+fn throw_invalid_argument(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let text = m.mem().cstr(s);
+    throw_std(m, "St16invalid_argument", &text);
+}
+
+fn throw_bad_alloc(m: &mut Machine) {
+    let obj = m.heap.alloc(4);
+    let vt = std_vtable(m, "St9bad_alloc");
+    m.mem_mut().write_u32(obj, vt + 8);
+    let ti = type_info(m, "St9bad_alloc");
+    throw_object(m, obj, ti, 0);
+}
+
+pub fn bad_cast_vtable(m: &mut Machine) -> GuestPtr {
+    std_vtable(m, "St8bad_cast")
+}
+
+fn throw_bad_cast(m: &mut Machine) {
+    let obj = m.heap.alloc(4);
+    let vt = std_vtable(m, "St8bad_cast");
+    m.mem_mut().write_u32(obj, vt + 8);
+    let ti = type_info(m, "St8bad_cast");
+    throw_object(m, obj, ti, 0);
+}
+
+fn new_nothrow(m: &mut Machine) {
+    let (size, _nt): (u32, GuestPtr) = m.args();
+    let p = m.heap.alloc(size.max(1));
+    m.ret_u32(p);
+}
+
+fn delete_nothrow(m: &mut Machine) {
+    let (p, _nt): (GuestPtr, GuestPtr) = m.args();
+    crate::libc::stdlib::release_block(m, p, "operator delete");
+}
+
+macro_rules! ti_data {
+    ($name:ident, $key:expr) => {
+        fn $name(m: &mut Machine) -> GuestPtr {
+            type_info(m, $key)
+        }
+    };
+}
+
+ti_data!(ti_exception, "St9exception");
+ti_data!(ti_logic_error, "St11logic_error");
+ti_data!(ti_runtime_error, "St13runtime_error");
+ti_data!(ti_bad_cast, "St8bad_cast");
+ti_data!(ti_pkc, "PKc");
+ti_data!(ti_pc, "Pc");
+ti_data!(ti_b, "b");
+ti_data!(ti_c, "c");
+ti_data!(ti_d, "d");
+ti_data!(ti_f, "f");
+ti_data!(ti_i, "i");
+ti_data!(ti_j, "j");
+ti_data!(ti_l, "l");
+ti_data!(ti_m, "m");
+ti_data!(ti_s, "s");
+ti_data!(ti_t, "t");
+ti_data!(ti_v, "v");
+ti_data!(ti_x, "x");
+ti_data!(ti_y, "y");
+
+fn vt_pointer(m: &mut Machine) -> GuestPtr {
+    abi_vtable(m, "pointer")
+}
+
+fn vt_enum(m: &mut Machine) -> GuestPtr {
+    abi_vtable(m, "enum")
+}
+
+fn vt_function(m: &mut Machine) -> GuestPtr {
+    abi_vtable(m, "function")
+}
+
+fn vt_fundamental(m: &mut Machine) -> GuestPtr {
+    abi_vtable(m, "fundamental")
+}
+
+fn vt_logic_error(m: &mut Machine) -> GuestPtr {
+    std_vtable(m, "St11logic_error")
+}
+
+fn vt_runtime_error(m: &mut Machine) -> GuestPtr {
+    std_vtable(m, "St13runtime_error")
+}
+
+fn vt_out_of_range(m: &mut Machine) -> GuestPtr {
+    std_vtable(m, "St12out_of_range")
+}
+
+fn vt_invalid_argument(m: &mut Machine) -> GuestPtr {
+    std_vtable(m, "St16invalid_argument")
+}
+
+fn vt_length_error(m: &mut Machine) -> GuestPtr {
+    std_vtable(m, "St12length_error")
+}
+
+ti_data!(ti_out_of_range, "St12out_of_range");
+ti_data!(ti_invalid_argument, "St16invalid_argument");
+ti_data!(ti_length_error, "St12length_error");
+
+fn vt_exception(m: &mut Machine) -> GuestPtr {
+    std_vtable(m, "St9exception")
+}
+
+fn nothrow_tag(m: &mut Machine) -> GuestPtr {
+    if m.fw.cxx.except.nothrow == 0 {
+        m.fw.cxx.except.nothrow = m.alloc_static(4);
+    }
+    m.fw.cxx.except.nothrow
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("___cxa_allocate_exception", allocate_exception),
+    ("___cxa_free_exception", free_exception),
+    ("___cxa_throw", cxa_throw),
+    ("___cxa_guard_acquire", guard_acquire),
+    ("___cxa_guard_release", guard_release),
+    ("___cxa_guard_abort", guard_abort),
+    ("___cxa_call_unexpected", call_unexpected),
+    ("___cxa_demangle", demangle),
+    ("__ZNSt13runtime_errorC1ERKSs", runtime_error_ctor),
+    ("__ZNSt13runtime_errorC2ERKSs", runtime_error_ctor),
+    ("__ZNSt11logic_errorC1ERKSs", logic_error_ctor),
+    ("__ZNSt11logic_errorC2ERKSs", logic_error_ctor),
+    ("__ZNSt12length_errorC1ERKSs", length_error_ctor),
+    ("__ZNSt12length_errorC2ERKSs", length_error_ctor),
+    ("__ZNSt16invalid_argumentC1ERKSs", invalid_argument_ctor),
+    ("__ZNSt16invalid_argumentC2ERKSs", invalid_argument_ctor),
+    ("__ZNSt12out_of_rangeC1ERKSs", out_of_range_ctor),
+    ("__ZNSt12out_of_rangeC2ERKSs", out_of_range_ctor),
+    ("__ZNSt13runtime_errorD1Ev", message_error_dtor),
+    ("__ZNSt13runtime_errorD2Ev", message_error_dtor),
+    ("__ZNSt11logic_errorD1Ev", message_error_dtor),
+    ("__ZNSt11logic_errorD2Ev", message_error_dtor),
+    ("__ZNKSt13runtime_error4whatEv", message_what),
+    ("__ZNKSt11logic_error4whatEv", message_what),
+    ("__ZNSt11logic_errorC1EPKc", logic_error_ctor_cstr),
+    ("__ZNSt11logic_errorC2EPKc", logic_error_ctor_cstr),
+    ("__ZNSt11logic_errorC1ERKS_", logic_error_copy),
+    ("__ZNSt11logic_errorC2ERKS_", logic_error_copy),
+    ("__ZNSt13runtime_errorC1EPKc", runtime_error_ctor_cstr),
+    ("__ZNSt13runtime_errorC2EPKc", runtime_error_ctor_cstr),
+    ("__ZNSt13runtime_errorC1ERKS_", runtime_error_copy),
+    ("__ZNSt13runtime_errorC2ERKS_", runtime_error_copy),
+    ("__ZNSt12out_of_rangeD1Ev", message_error_dtor),
+    ("__ZNSt12out_of_rangeD2Ev", message_error_dtor),
+    ("__ZNSt16invalid_argumentD1Ev", message_error_dtor),
+    ("__ZNSt16invalid_argumentD2Ev", message_error_dtor),
+    ("__ZNSt12length_errorD1Ev", message_error_dtor),
+    ("__ZNSt12length_errorD2Ev", message_error_dtor),
+    ("__ZNSt8bad_castC1Ev", bad_cast_ctor),
+    ("__ZNSt8bad_castC2Ev", bad_cast_ctor),
+    ("__ZNSt9exceptionD1Ev", exception_dtor),
+    ("__ZNSt9exceptionD2Ev", exception_dtor),
+    ("__ZNKSt9exception4whatEv", exception_what),
+    ("__ZNSt8bad_castD1Ev", exception_dtor),
+    ("__ZNSt8bad_castD2Ev", exception_dtor),
+    ("__ZSt19__throw_logic_errorPKc", throw_logic_error),
+    ("__ZSt20__throw_out_of_rangePKc", throw_out_of_range),
+    ("__ZSt20__throw_length_errorPKc", throw_length_error),
+    ("__ZSt24__throw_invalid_argumentPKc", throw_invalid_argument),
+    ("__ZSt17__throw_bad_allocv", throw_bad_alloc),
+    ("__ZSt16__throw_bad_castv", throw_bad_cast),
+    ("__ZnwmRKSt9nothrow_t", new_nothrow),
+    ("__ZnamRKSt9nothrow_t", new_nothrow),
+    ("__ZdlPvRKSt9nothrow_t", delete_nothrow),
+    ("__ZdaPvRKSt9nothrow_t", delete_nothrow),
+];
+
+pub const DATA: &[(&str, DataFn)] = &[
+    ("__ZTISt9exception", ti_exception),
+    ("__ZTISt11logic_error", ti_logic_error),
+    ("__ZTISt13runtime_error", ti_runtime_error),
+    ("__ZTISt8bad_cast", ti_bad_cast),
+    ("__ZTIPKc", ti_pkc),
+    ("__ZTIPc", ti_pc),
+    ("__ZTIb", ti_b),
+    ("__ZTIc", ti_c),
+    ("__ZTId", ti_d),
+    ("__ZTIf", ti_f),
+    ("__ZTIi", ti_i),
+    ("__ZTIj", ti_j),
+    ("__ZTIl", ti_l),
+    ("__ZTIm", ti_m),
+    ("__ZTIs", ti_s),
+    ("__ZTIt", ti_t),
+    ("__ZTIv", ti_v),
+    ("__ZTIx", ti_x),
+    ("__ZTIy", ti_y),
+    ("__ZTVN10__cxxabiv119__pointer_type_infoE", vt_pointer),
+    ("__ZTVN10__cxxabiv120__function_type_infoE", vt_function),
+    ("__ZTVN10__cxxabiv116__enum_type_infoE", vt_enum),
+    ("__ZTVN10__cxxabiv123__fundamental_type_infoE", vt_fundamental),
+    ("__ZTVSt11logic_error", vt_logic_error),
+    ("__ZTVSt13runtime_error", vt_runtime_error),
+    ("__ZTVSt9exception", vt_exception),
+    ("__ZTVSt12out_of_range", vt_out_of_range),
+    ("__ZTVSt16invalid_argument", vt_invalid_argument),
+    ("__ZTVSt12length_error", vt_length_error),
+    ("__ZTISt12out_of_range", ti_out_of_range),
+    ("__ZTISt16invalid_argument", ti_invalid_argument),
+    ("__ZTISt12length_error", ti_length_error),
+    ("__ZSt7nothrow", nothrow_tag),
+];

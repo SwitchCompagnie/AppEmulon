@@ -1,0 +1,1285 @@
+use super::geometry::{Affine, Point, Rect, Size};
+use crate::objc::{self, alloc_object, free_object, isa, msg, msg_class, ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+
+pub struct ViewData {
+    pub bounds: Rect,
+    pub center: Point,
+    pub transform: Affine,
+    pub superview: Id,
+    pub subviews: Vec<Id>,
+    pub layer: Id,
+    pub hidden: bool,
+    pub alpha: f32,
+    pub opaque: bool,
+    pub interaction: bool,
+    pub multitouch: bool,
+    pub background: Id,
+    pub tag: i32,
+    pub autoresizing: u32,
+    pub autoresizes: bool,
+    pub content_mode: i32,
+    pub controller: Id,
+    pub clips: bool,
+    pub needs_layout: bool,
+    pub needs_display: bool,
+}
+
+pub struct LayerData {
+    pub view: Id,
+    pub contents_scale: f32,
+    pub drawable_properties: Id,
+    pub opaque: bool,
+    pub contents: Id,
+}
+
+pub struct ControllerData {
+    pub view: Id,
+    pub nib_name: Id,
+    pub title: Id,
+}
+
+pub struct ScreenData;
+
+pub fn view_data(m: &Machine, v: Id) -> Option<&ViewData> {
+    m.objc.host::<ViewData>(v)
+}
+
+fn view_mut(m: &mut Machine, v: Id) -> &mut ViewData {
+    if m.objc.host::<ViewData>(v).is_none() {
+        m.crash(&format!("UIView method on uninitialised view {v:#x}"));
+    }
+    m.objc.host_mut::<ViewData>(v).expect("view")
+}
+
+pub fn frame_of(m: &Machine, v: Id) -> Rect {
+    match view_data(m, v) {
+        Some(d) => {
+            let w = d.bounds.w;
+            let h = d.bounds.h;
+            if d.transform.is_identity() {
+                Rect::new(d.center.x - w / 2.0, d.center.y - h / 2.0, w, h)
+            } else {
+                let pts = [
+                    (-w / 2.0, -h / 2.0),
+                    (w / 2.0, -h / 2.0),
+                    (-w / 2.0, h / 2.0),
+                    (w / 2.0, h / 2.0),
+                ];
+                let mut minx = f32::MAX;
+                let mut miny = f32::MAX;
+                let mut maxx = f32::MIN;
+                let mut maxy = f32::MIN;
+                for (x, y) in pts {
+                    let (tx, ty) = d.transform.apply(x, y);
+                    minx = minx.min(tx);
+                    maxx = maxx.max(tx);
+                    miny = miny.min(ty);
+                    maxy = maxy.max(ty);
+                }
+                Rect::new(d.center.x + minx, d.center.y + miny, maxx - minx, maxy - miny)
+            }
+        }
+        None => Rect::default(),
+    }
+}
+
+pub fn bounds_of(m: &Machine, v: Id) -> Rect {
+    view_data(m, v).map(|d| d.bounds).unwrap_or_default()
+}
+
+pub fn set_geometry(m: &mut Machine, v: Id, bounds: Rect, center: Point, transform: Affine) {
+    let old = bounds_of(m, v);
+    {
+        let d = view_mut(m, v);
+        d.bounds = bounds;
+        d.center = center;
+        d.transform = transform;
+        d.needs_layout = true;
+    }
+    if old.w != bounds.w || old.h != bounds.h {
+        resize_subviews(m, v, old);
+    }
+}
+
+pub fn set_frame(m: &mut Machine, v: Id, f: Rect) {
+    super::animation::record(m, v, super::animation::Value::Center(Point { x: f.x + f.w / 2.0, y: f.y + f.h / 2.0 }));
+    super::animation::record(m, v, super::animation::Value::Size(f.w, f.h));
+    let old = bounds_of(m, v);
+    let d = view_mut(m, v);
+    d.center = Point { x: f.x + f.w / 2.0, y: f.y + f.h / 2.0 };
+    d.bounds.w = f.w;
+    d.bounds.h = f.h;
+    if old.w != f.w || old.h != f.h {
+        d.needs_layout = true;
+        resize_subviews(m, v, old);
+    }
+}
+
+fn resize_subviews(m: &mut Machine, v: Id, old: Rect) {
+    let (subs, autores, new) = match view_data(m, v) {
+        Some(d) => (d.subviews.clone(), d.autoresizes, d.bounds),
+        None => return,
+    };
+    if !autores {
+        return;
+    }
+    let dw = new.w - old.w;
+    let dh = new.h - old.h;
+    for s in subs {
+        let mask = view_data(m, s).map(|d| d.autoresizing).unwrap_or(0);
+        if mask == 0 {
+            continue;
+        }
+        let mut f = frame_of(m, s);
+        let (fl, fw, fr) = (mask & 1 != 0, mask & 2 != 0, mask & 4 != 0);
+        let (ft, fh, fb) = (mask & 8 != 0, mask & 16 != 0, mask & 32 != 0);
+        let distribute = |flex: [bool; 3], sizes: [f32; 3], delta: f32| -> [f32; 3] {
+            let total: f32 = flex.iter().zip(sizes.iter()).filter(|(f, _)| **f).map(|(_, s)| s.max(0.0)).sum();
+            let count = flex.iter().filter(|f| **f).count() as f32;
+            let mut out = [0.0; 3];
+            for i in 0..3 {
+                if flex[i] {
+                    out[i] = if total > 0.0 { delta * sizes[i].max(0.0) / total } else { delta / count };
+                }
+            }
+            out
+        };
+        let h = distribute([fl, fw, fr], [f.x, f.w, old.w - f.x - f.w], dw);
+        let vv = distribute([ft, fh, fb], [f.y, f.h, old.h - f.y - f.h], dh);
+        f.x += h[0];
+        f.w += h[1];
+        f.y += vv[0];
+        f.h += vv[1];
+        set_frame(m, s, f);
+    }
+}
+
+pub fn layer_class_for(m: &mut Machine, cls: Class) -> Class {
+    let r = msg(m, cls, "layerClass", &[]);
+    if r == NIL {
+        objc::class_named(m, "CALayer")
+    } else {
+        r
+    }
+}
+
+pub fn init_view(m: &mut Machine, this: Id, frame: Rect) {
+    let cls = isa(m, this);
+    let lc = layer_class_for(m, cls);
+    let layer = alloc_object(m, lc);
+    m.objc.set_host(layer, LayerData { view: this, contents_scale: 1.0, drawable_properties: NIL, opaque: false, contents: NIL });
+    m.objc.set_host(
+        this,
+        ViewData {
+            bounds: Rect::new(0.0, 0.0, frame.w, frame.h),
+            center: Point { x: frame.x + frame.w / 2.0, y: frame.y + frame.h / 2.0 },
+            transform: Affine::IDENTITY,
+            superview: NIL,
+            subviews: Vec::new(),
+            layer,
+            hidden: false,
+            alpha: 1.0,
+            opaque: true,
+            interaction: true,
+            multitouch: false,
+            background: NIL,
+            tag: 0,
+            autoresizing: 0,
+            autoresizes: true,
+            content_mode: 0,
+            controller: NIL,
+            clips: false,
+            needs_layout: true,
+            needs_display: true,
+        },
+    );
+}
+
+fn view_layer_class(m: &mut Machine) {
+    let c = objc::class_named(m, "CALayer");
+    m.ret_u32(c);
+}
+
+fn view_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = msg(m, this, "initWithFrame:", &[0, 0, 0, 0]);
+    m.ret_u32(r);
+}
+
+fn view_init_with_frame(m: &mut Machine) {
+    let (this, _sel, f): (Id, Sel, Rect) = m.args();
+    init_view(m, this, f);
+    m.ret_u32(this);
+}
+
+fn view_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((subs, layer, bg)) = view_data(m, this).map(|d| (d.subviews.clone(), d.layer, d.background)) {
+        for s in subs {
+            if let Some(sd) = m.objc.host_mut::<ViewData>(s) {
+                sd.superview = NIL;
+            }
+            objc::release(m, s);
+        }
+        objc::release(m, layer);
+        objc::release(m, bg);
+    }
+    crate::uikit::compositor::forget_view(m, this);
+    super::more2::forget(m, this);
+    super::animation::forget_view(m, this);
+    super::gesture::view_forget(m, this);
+    super::more::view_forget(m, this);
+    super::more::button_forget(m, this);
+    super::ext_forget(m, this);
+    free_object(m, this);
+}
+
+fn view_frame(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let f = frame_of(m, this);
+    m.ret_struct(dest, f);
+}
+
+fn view_set_frame(m: &mut Machine) {
+    let (this, _sel, f): (Id, Sel, Rect) = m.args();
+    set_frame(m, this, f);
+}
+
+fn view_bounds(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let b = bounds_of(m, this);
+    m.ret_struct(dest, b);
+}
+
+fn view_set_bounds(m: &mut Machine) {
+    let (this, _sel, b): (Id, Sel, Rect) = m.args();
+    super::animation::record(m, this, super::animation::Value::Size(b.w, b.h));
+    let old = bounds_of(m, this);
+    view_mut(m, this).bounds = b;
+    if old.w != b.w || old.h != b.h {
+        view_mut(m, this).needs_layout = true;
+        resize_subviews(m, this, old);
+    }
+}
+
+fn view_center(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let c = view_data(m, this).map(|d| d.center).unwrap_or_default();
+    m.ret_struct(dest, c);
+}
+
+fn view_set_center(m: &mut Machine) {
+    let (this, _sel, p): (Id, Sel, Point) = m.args();
+    super::animation::record(m, this, super::animation::Value::Center(p));
+    view_mut(m, this).center = p;
+}
+
+fn view_transform(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let t = view_data(m, this).map(|d| d.transform).unwrap_or_default();
+    m.ret_struct(dest, t);
+}
+
+fn view_set_transform(m: &mut Machine) {
+    let (this, _sel, t): (Id, Sel, Affine) = m.args();
+    super::animation::record(m, this, super::animation::Value::Transform(t));
+    view_mut(m, this).transform = t;
+}
+
+pub fn add_subview(m: &mut Machine, this: Id, sub: Id) {
+    if sub == NIL || sub == this {
+        return;
+    }
+    objc::retain(m, sub);
+    remove_from_superview(m, sub);
+    view_mut(m, sub).superview = this;
+    view_mut(m, sub).needs_layout = true;
+    view_mut(m, this).subviews.push(sub);
+    view_mut(m, this).needs_layout = true;
+    let win = window_of(m, this);
+    if win != NIL {
+        msg(m, sub, "didMoveToWindow", &[]);
+    }
+    msg(m, sub, "didMoveToSuperview", &[]);
+}
+
+pub fn remove_from_superview(m: &mut Machine, v: Id) {
+    let sup = view_data(m, v).map(|d| d.superview).unwrap_or(NIL);
+    if sup == NIL {
+        return;
+    }
+    if let Some(sd) = m.objc.host_mut::<ViewData>(sup) {
+        sd.subviews.retain(|x| *x != v);
+    }
+    view_mut(m, v).superview = NIL;
+    objc::release(m, v);
+}
+
+fn view_add_subview(m: &mut Machine) {
+    let (this, _sel, sub): (Id, Sel, Id) = m.args();
+    add_subview(m, this, sub);
+}
+
+fn view_insert_subview_at(m: &mut Machine) {
+    let (this, _sel, sub, idx): (Id, Sel, Id, u32) = m.args();
+    add_subview(m, this, sub);
+    let d = view_mut(m, this);
+    if let Some(p) = d.subviews.iter().position(|x| *x == sub) {
+        d.subviews.remove(p);
+        let i = (idx as usize).min(d.subviews.len());
+        d.subviews.insert(i, sub);
+    }
+}
+
+fn view_bring_to_front(m: &mut Machine) {
+    let (this, _sel, sub): (Id, Sel, Id) = m.args();
+    let d = view_mut(m, this);
+    if let Some(p) = d.subviews.iter().position(|x| *x == sub) {
+        d.subviews.remove(p);
+        d.subviews.push(sub);
+    }
+}
+
+fn view_send_to_back(m: &mut Machine) {
+    let (this, _sel, sub): (Id, Sel, Id) = m.args();
+    let d = view_mut(m, this);
+    if let Some(p) = d.subviews.iter().position(|x| *x == sub) {
+        d.subviews.remove(p);
+        d.subviews.insert(0, sub);
+    }
+}
+
+fn view_remove_from_superview(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    remove_from_superview(m, this);
+}
+
+fn view_superview(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = view_data(m, this).map(|d| d.superview).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn view_subviews(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let subs = view_data(m, this).map(|d| d.subviews.clone()).unwrap_or_default();
+    let r = crate::foundation::array::new_array_autoreleased(m, &subs);
+    m.ret_u32(r);
+}
+
+pub fn window_of(m: &Machine, mut v: Id) -> Id {
+    let win_cls = objc::class_named(m, "UIWindow");
+    while v != NIL {
+        if m.objc.is_subclass(isa(m, v), win_cls) {
+            return v;
+        }
+        v = view_data(m, v).map(|d| d.superview).unwrap_or(NIL);
+    }
+    NIL
+}
+
+fn view_window(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = window_of(m, this);
+    m.ret_u32(r);
+}
+
+fn view_layer(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = view_data(m, this).map(|d| d.layer).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+macro_rules! view_bool_prop {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = view_data(m, this).map(|d| d.$field).unwrap_or(false);
+            m.ret_bool(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, bool) = m.args();
+            view_mut(m, this).$field = v;
+        }
+    };
+}
+
+view_bool_prop!(view_is_hidden, view_set_hidden, hidden);
+view_bool_prop!(view_is_opaque, view_set_opaque, opaque);
+view_bool_prop!(view_interaction, view_set_interaction, interaction);
+view_bool_prop!(view_multitouch, view_set_multitouch, multitouch);
+view_bool_prop!(view_autoresizes, view_set_autoresizes, autoresizes);
+view_bool_prop!(view_clips, view_set_clips, clips);
+
+fn view_alpha(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = view_data(m, this).map(|d| d.alpha).unwrap_or(1.0);
+    m.ret_f32(r);
+}
+
+fn view_set_alpha(m: &mut Machine) {
+    let (this, _sel, a): (Id, Sel, f32) = m.args();
+    super::animation::record(m, this, super::animation::Value::Alpha(a));
+    view_mut(m, this).alpha = a;
+}
+
+fn view_background(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = view_data(m, this).map(|d| d.background).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn view_set_background(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    super::animation::record_color(m, this, c);
+    let c = objc::retain(m, c);
+    let old = std::mem::replace(&mut view_mut(m, this).background, c);
+    objc::release(m, old);
+}
+
+fn view_tag(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = view_data(m, this).map(|d| d.tag).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn view_set_tag(m: &mut Machine) {
+    let (this, _sel, t): (Id, Sel, i32) = m.args();
+    view_mut(m, this).tag = t;
+}
+
+fn view_with_tag(m: &mut Machine) {
+    let (this, _sel, t): (Id, Sel, i32) = m.args();
+    fn find(m: &Machine, v: Id, t: i32) -> Id {
+        let Some(d) = view_data(m, v) else {
+            return NIL;
+        };
+        if d.tag == t {
+            return v;
+        }
+        for s in d.subviews.clone() {
+            let r = find(m, s, t);
+            if r != NIL {
+                return r;
+            }
+        }
+        NIL
+    }
+    let r = find(m, this, t);
+    m.ret_u32(r);
+}
+
+fn view_set_autoresizing(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, u32) = m.args();
+    view_mut(m, this).autoresizing = v;
+}
+
+fn view_autoresizing(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = view_data(m, this).map(|d| d.autoresizing).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn view_set_content_mode(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    view_mut(m, this).content_mode = v;
+}
+
+fn view_content_mode(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = view_data(m, this).map(|d| d.content_mode).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn view_content_scale(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let layer = view_data(m, this).map(|d| d.layer).unwrap_or(NIL);
+    let r = m.objc.host::<LayerData>(layer).map(|l| l.contents_scale).unwrap_or(1.0);
+    m.ret_f32(r);
+}
+
+fn view_set_content_scale(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, f32) = m.args();
+    let layer = view_data(m, this).map(|d| d.layer).unwrap_or(NIL);
+    if let Some(l) = m.objc.host_mut::<LayerData>(layer) {
+        l.contents_scale = s;
+    }
+}
+
+pub fn to_window(m: &Machine, mut v: Id, mut p: Point) -> Point {
+    while v != NIL {
+        let Some(d) = view_data(m, v) else {
+            break;
+        };
+        let lx = p.x - d.bounds.x - d.bounds.w / 2.0;
+        let ly = p.y - d.bounds.y - d.bounds.h / 2.0;
+        let (tx, ty) = d.transform.apply(lx, ly);
+        p = Point { x: d.center.x + tx, y: d.center.y + ty };
+        if d.superview == NIL {
+            break;
+        }
+        v = d.superview;
+    }
+    p
+}
+
+pub fn from_window(m: &Machine, v: Id, p: Point) -> Point {
+    let mut chain = Vec::new();
+    let mut c = v;
+    while c != NIL {
+        chain.push(c);
+        c = view_data(m, c).map(|d| d.superview).unwrap_or(NIL);
+    }
+    let mut p = p;
+    let win_cls = objc::class_named(m, "UIWindow");
+    for c in chain.into_iter().rev() {
+        let Some(d) = view_data(m, c) else {
+            continue;
+        };
+        if d.superview == NIL && m.objc.is_subclass(isa(m, c), win_cls) && d.center.x == d.bounds.w / 2.0 && d.center.y == d.bounds.h / 2.0 && d.transform.is_identity() {
+            p = Point { x: p.x + d.bounds.x, y: p.y + d.bounds.y };
+            continue;
+        }
+        let inv = d.transform.invert().unwrap_or(Affine::IDENTITY);
+        let (lx, ly) = inv.apply(p.x - d.center.x, p.y - d.center.y);
+        p = Point { x: lx + d.bounds.x + d.bounds.w / 2.0, y: ly + d.bounds.y + d.bounds.h / 2.0 };
+    }
+    p
+}
+
+fn view_convert_point_from(m: &mut Machine) {
+    let (dest, (this, _sel, p, from)): (GuestPtr, (Id, Sel, Point, Id)) = m.args_stret();
+    let w = if from == NIL { p } else { to_window(m, from, p) };
+    let r = from_window(m, this, w);
+    m.ret_struct(dest, r);
+}
+
+fn view_convert_point_to(m: &mut Machine) {
+    let (dest, (this, _sel, p, to)): (GuestPtr, (Id, Sel, Point, Id)) = m.args_stret();
+    let w = to_window(m, this, p);
+    let r = if to == NIL { w } else { from_window(m, to, w) };
+    m.ret_struct(dest, r);
+}
+
+fn view_convert_rect_to(m: &mut Machine) {
+    let (dest, (this, _sel, r, to)): (GuestPtr, (Id, Sel, Rect, Id)) = m.args_stret();
+    let a = to_window(m, this, Point { x: r.x, y: r.y });
+    let b = to_window(m, this, Point { x: r.x + r.w, y: r.y + r.h });
+    let (a, b) = if to == NIL { (a, b) } else { (from_window(m, to, a), from_window(m, to, b)) };
+    let out = Rect::new(a.x.min(b.x), a.y.min(b.y), (b.x - a.x).abs(), (b.y - a.y).abs());
+    m.ret_struct(dest, out);
+}
+
+fn view_point_inside(m: &mut Machine) {
+    let (this, _sel, p, _event): (Id, Sel, Point, Id) = m.args();
+    let b = bounds_of(m, this);
+    m.ret_bool(b.contains(p));
+}
+
+pub fn hit_test(m: &mut Machine, v: Id, p: Point, event: Id) -> Id {
+    let Some((hidden, alpha, interaction, subs)) = view_data(m, v).map(|d| (d.hidden, d.alpha, d.interaction, d.subviews.clone())) else {
+        return NIL;
+    };
+    if hidden || alpha < 0.01 || !interaction {
+        return NIL;
+    }
+    if msg(m, v, "pointInside:withEvent:", &[p.x.to_bits(), p.y.to_bits(), event]) & 0xff == 0 {
+        return NIL;
+    }
+    for s in subs.iter().rev() {
+        let Some(sd) = view_data(m, *s) else {
+            continue;
+        };
+        let inv = sd.transform.invert().unwrap_or(Affine::IDENTITY);
+        let (lx, ly) = inv.apply(p.x - sd.center.x, p.y - sd.center.y);
+        let sp = Point { x: lx + sd.bounds.x + sd.bounds.w / 2.0, y: ly + sd.bounds.y + sd.bounds.h / 2.0 };
+        let r = msg(m, *s, "hitTest:withEvent:", &[sp.x.to_bits(), sp.y.to_bits(), event]);
+        if r != NIL {
+            return r;
+        }
+    }
+    v
+}
+
+fn view_hit_test(m: &mut Machine) {
+    let (this, _sel, p, event): (Id, Sel, Point, Id) = m.args();
+    let r = hit_test(m, this, p, event);
+    m.ret_u32(r);
+}
+
+fn view_size_that_fits(m: &mut Machine) {
+    let (dest, (this, _sel, _size)): (GuestPtr, (Id, Sel, Size)) = m.args_stret();
+    let b = bounds_of(m, this);
+    m.ret_struct(dest, Size { w: b.w, h: b.h });
+}
+
+fn view_size_to_fit(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let b = bounds_of(m, this);
+    let size_ptr = m.heap.alloc(8);
+    let s = objc::sel(m, "sizeThatFits:");
+    objc::msg_send_stret(m, size_ptr, this, s, &[b.w.to_bits(), b.h.to_bits()]);
+    let w = m.mem().read_f32(size_ptr);
+    let h = m.mem().read_f32(size_ptr + 4);
+    m.heap.free(size_ptr);
+    let f = frame_of(m, this);
+    set_frame(m, this, Rect::new(f.x, f.y, w, h));
+}
+
+fn noop(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+}
+
+fn noop1(m: &mut Machine) {
+    let (_this, _sel, _a): (Id, Sel, u32) = m.args();
+}
+
+fn view_layout_if_needed(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    layout_tree(m, this);
+}
+
+pub fn set_needs_layout(m: &mut Machine, v: Id) {
+    if m.objc.host::<ViewData>(v).is_some() {
+        view_mut(m, v).needs_layout = true;
+    }
+}
+
+fn view_set_needs_layout(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    view_mut(m, this).needs_layout = true;
+}
+
+pub fn layout_tree(m: &mut Machine, v: Id) {
+    let Some(needs) = m.objc.host::<ViewData>(v).map(|d| d.needs_layout) else {
+        return;
+    };
+    if needs {
+        view_mut(m, v).needs_layout = false;
+        if super::more2::take_needs_constraints(m, v) {
+            msg(m, v, "updateConstraints", &[]);
+        }
+        msg(m, v, "layoutSubviews", &[]);
+    }
+    let subs = view_data(m, v).map(|d| d.subviews.clone()).unwrap_or_default();
+    for s in subs {
+        layout_tree(m, s);
+    }
+}
+
+fn view_next_responder(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = match view_data(m, this) {
+        Some(d) if d.controller != NIL => d.controller,
+        Some(d) if d.superview != NIL => d.superview,
+        Some(_) => {
+            let win_cls = objc::class_named(m, "UIWindow");
+            if m.objc.is_subclass(isa(m, this), win_cls) {
+                m.fw.uikit.application
+            } else {
+                NIL
+            }
+        }
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn class_begin_animations(m: &mut Machine) {
+    let (_cls, _sel, _id, ctx): (Class, Sel, Id, GuestPtr) = m.args();
+    m.fw.uikit.animation_stack.push(super::Animation { duration: 0.2, delegate: NIL, did_stop: 0, will_start: 0, context: ctx, delay: 0.0, curve: 0, repeat: 1.0, autoreverse: false, from_current: false });
+}
+
+fn class_commit_animations(m: &mut Machine) {
+    let Some(a) = m.fw.uikit.animation_stack.pop() else {
+        return;
+    };
+    if a.delegate != NIL && a.will_start != 0 && { let n = objc::sel_name(m, a.will_start); objc::responds_to(m, a.delegate, &n) } {
+        objc::msg_send(m, a.delegate, a.will_start, &[NIL, a.context]);
+    }
+    if a.delegate != NIL && a.did_stop != 0 {
+        let finished = crate::foundation::number::new_number_autoreleased(m, crate::foundation::number::NumberData::Bool(true));
+        let anim_id = NIL;
+        let total = a.delay + if a.repeat > 1.0 { a.duration * a.repeat as f64 } else { a.duration } * if a.autoreverse { 2.0 } else { 1.0 };
+        super::schedule_animation_stop(m, a.delegate, a.did_stop, anim_id, finished, a.context, total);
+    }
+}
+
+fn class_set_animation_duration(m: &mut Machine) {
+    let (_cls, _sel, d): (Class, Sel, f64) = m.args();
+    if let Some(a) = m.fw.uikit.animation_stack.last_mut() {
+        a.duration = d;
+    }
+}
+
+fn class_set_animation_delegate(m: &mut Machine) {
+    let (_cls, _sel, d): (Class, Sel, Id) = m.args();
+    if let Some(a) = m.fw.uikit.animation_stack.last_mut() {
+        a.delegate = d;
+    }
+}
+
+fn class_set_animation_did_stop(m: &mut Machine) {
+    let (_cls, _sel, s): (Class, Sel, Sel) = m.args();
+    if let Some(a) = m.fw.uikit.animation_stack.last_mut() {
+        a.did_stop = s;
+    }
+}
+
+fn class_noop1(m: &mut Machine) {
+    let (_cls, _sel, _a): (Class, Sel, u32) = m.args();
+}
+
+fn responder_next(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn responder_forward(m: &mut Machine) {
+    let (this, s, touches, event): (Id, Sel, Id, Id) = m.args();
+    let next = msg(m, this, "nextResponder", &[]);
+    if next != NIL {
+        objc::msg_send(m, next, s, &[touches, event]);
+    }
+}
+
+fn responder_become(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if m.fw.uikit.first_responder == this {
+        m.ret_bool(true);
+        return;
+    }
+    if msg(m, this, "canBecomeFirstResponder", &[]) & 0xff == 0 {
+        m.ret_bool(false);
+        return;
+    }
+    let cur = m.fw.uikit.first_responder;
+    if cur != NIL && msg(m, cur, "resignFirstResponder", &[]) & 0xff == 0 {
+        m.ret_bool(false);
+        return;
+    }
+    m.fw.uikit.first_responder = this;
+    m.ret_bool(true);
+}
+
+fn responder_resign(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if m.fw.uikit.first_responder == this {
+        m.fw.uikit.first_responder = NIL;
+    }
+    m.ret_bool(true);
+}
+
+fn responder_is_first(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.fw.uikit.first_responder == this;
+    m.ret_bool(r);
+}
+
+fn responder_bool_no(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(false);
+}
+
+fn window_make_key_and_visible(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if !m.fw.uikit.windows.contains(&this) {
+        objc::retain(m, this);
+        m.fw.uikit.windows.push(this);
+    }
+    m.fw.uikit.key_window = this;
+    view_mut(m, this).hidden = false;
+}
+
+fn window_init_with_frame(m: &mut Machine) {
+    let (this, _sel, f): (Id, Sel, Rect) = m.args();
+    init_view(m, this, f);
+    if super::linked_sdk_major(m) < 4 && !m.fw.uikit.windows.contains(&this) {
+        objc::retain(m, this);
+        m.fw.uikit.windows.push(this);
+    }
+    m.ret_u32(this);
+}
+
+fn window_make_key(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.fw.uikit.key_window = this;
+}
+
+fn window_root_vc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.fw.uikit.root_controllers.get(&this).copied().unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn window_set_root_vc(m: &mut Machine) {
+    let (this, _sel, vc): (Id, Sel, Id) = m.args();
+    let vc = objc::retain(m, vc);
+    if let Some(old) = m.fw.uikit.root_controllers.insert(this, vc) {
+        let ov = m.objc.host::<ControllerData>(old).map(|c| c.view).unwrap_or(NIL);
+        if ov != NIL {
+            remove_from_superview(m, ov);
+        }
+        objc::release(m, old);
+    }
+    if vc != NIL {
+        super::controller::install_root(m, this, vc);
+    }
+}
+
+fn window_send_event(m: &mut Machine) {
+    let (_this, _sel, event): (Id, Sel, Id) = m.args();
+    super::touch::dispatch_event(m, event);
+}
+
+fn vc_init_with_nib(m: &mut Machine) {
+    let (this, _sel, nib, _bundle): (Id, Sel, Id, Id) = m.args();
+    let nib = objc::retain(m, nib);
+    m.objc.set_host(this, ControllerData { view: NIL, nib_name: nib, title: NIL });
+    m.ret_u32(this);
+}
+
+fn vc_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = msg(m, this, "initWithNibName:bundle:", &[NIL, NIL]);
+    m.ret_u32(r);
+}
+
+fn vc_data(m: &mut Machine, this: Id) -> &mut ControllerData {
+    if m.objc.host::<ControllerData>(this).is_none() {
+        m.objc.set_host(this, ControllerData { view: NIL, nib_name: NIL, title: NIL });
+    }
+    m.objc.host_mut::<ControllerData>(this).expect("controller")
+}
+
+fn vc_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if vc_data(m, this).view == NIL {
+        msg(m, this, "loadView", &[]);
+        if vc_data(m, this).view == NIL {
+            m.crash("-[UIViewController loadView] did not set a view");
+        }
+        msg(m, this, "viewDidLoad", &[]);
+    }
+    let r = vc_data(m, this).view;
+    m.ret_u32(r);
+}
+
+fn vc_load_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let nib = vc_data(m, this).nib_name;
+    let name = if nib != NIL { Some(crate::foundation::string::to_rust(m, nib)) } else { super::nib::controller_nib_name(m, this) };
+    if let Some(n) = name {
+        let dir = super::storyboard::nib_dir_of(m, this).unwrap_or_default();
+        if !super::nib::load_into_owner_in(m, &n, &dir, this) {
+            let reason = format!("Could not load NIB in bundle with name '{n}'");
+            objc::raise_exception(m, "NSInternalInconsistencyException", &reason);
+        }
+        return;
+    }
+    let b = super::screen_bounds();
+    let v = msg_class(m, "UIView", "alloc", &[]);
+    let v = msg(m, v, "initWithFrame:", &[b.x.to_bits(), b.y.to_bits(), b.w.to_bits(), b.h.to_bits()]);
+    set_vc_view(m, this, v);
+    objc::release(m, v);
+}
+
+fn screen_display_link(m: &mut Machine) {
+    let (_this, _sel, target, action): (Id, Sel, Id, Sel) = m.args();
+    let r = msg_class(m, "CADisplayLink", "displayLinkWithTarget:selector:", &[target, action]);
+    m.ret_u32(r);
+}
+
+pub fn set_vc_view(m: &mut Machine, this: Id, v: Id) {
+    let v = objc::retain(m, v);
+    let old = std::mem::replace(&mut vc_data(m, this).view, v);
+    if old != NIL {
+        if let Some(d) = m.objc.host_mut::<ViewData>(old) {
+            d.controller = NIL;
+        }
+        objc::release(m, old);
+    }
+    if v != NIL {
+        view_mut(m, v).controller = this;
+    }
+}
+
+fn vc_set_view(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    set_vc_view(m, this, v);
+}
+
+fn vc_is_view_loaded(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = vc_data(m, this).view != NIL;
+    m.ret_bool(r);
+}
+
+fn vc_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((v, n, t)) = m.objc.host::<ControllerData>(this).map(|c| (c.view, c.nib_name, c.title)) {
+        if v != NIL {
+            if let Some(d) = m.objc.host_mut::<ViewData>(v) {
+                d.controller = NIL;
+            }
+        }
+        objc::release(m, v);
+        objc::release(m, n);
+        objc::release(m, t);
+    }
+    super::controller::release_links(m, this);
+    super::storyboard::forget_controller(m, this);
+    super::more::controller_forget(m, this);
+    super::ext_forget(m, this);
+    free_object(m, this);
+}
+
+fn vc_title(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = vc_data(m, this).title;
+    m.ret_u32(r);
+}
+
+fn vc_set_title(m: &mut Machine) {
+    let (this, _sel, t): (Id, Sel, Id) = m.args();
+    let t = msg(m, t, "copy", &[]);
+    let old = std::mem::replace(&mut vc_data(m, this).title, t);
+    objc::release(m, old);
+    super::controller::title_changed(m, this, t);
+}
+
+fn screen_main(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    if m.fw.uikit.main_screen == NIL {
+        let o = alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        m.objc.set_host(o, ScreenData);
+        m.fw.uikit.main_screen = o;
+    }
+    let r = m.fw.uikit.main_screen;
+    m.ret_u32(r);
+}
+
+fn screen_screens(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let s = msg(m, cls, "mainScreen", &[]);
+    let r = crate::foundation::array::new_array_autoreleased(m, &[s]);
+    m.ret_u32(r);
+}
+
+fn screen_bounds(m: &mut Machine) {
+    let (dest, (_this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    m.ret_struct(dest, super::screen_bounds());
+}
+
+fn screen_application_frame(m: &mut Machine) {
+    let (dest, (_this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let b = super::screen_bounds();
+    let hidden = m.fw.uikit.status_bar_hidden;
+    let f = if hidden { b } else { Rect::new(0.0, 20.0, b.w, b.h - 20.0) };
+    m.ret_struct(dest, f);
+}
+
+fn screen_scale(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_f32(super::screen_scale());
+}
+
+fn layer_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if m.objc.host::<LayerData>(this).is_none() {
+        m.objc.set_host(this, LayerData { view: NIL, contents_scale: 1.0, drawable_properties: NIL, opaque: false, contents: NIL });
+    }
+    m.ret_u32(this);
+}
+
+fn layer_data(m: &mut Machine, this: Id) -> &mut LayerData {
+    if m.objc.host::<LayerData>(this).is_none() {
+        m.objc.set_host(this, LayerData { view: NIL, contents_scale: 1.0, drawable_properties: NIL, opaque: false, contents: NIL });
+    }
+    m.objc.host_mut::<LayerData>(this).expect("layer")
+}
+
+fn layer_set_opaque(m: &mut Machine) {
+    let (this, _sel, o): (Id, Sel, bool) = m.args();
+    layer_data(m, this).opaque = o;
+}
+
+fn layer_is_opaque(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = layer_data(m, this).opaque;
+    m.ret_bool(r);
+}
+
+fn layer_contents_scale(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = layer_data(m, this).contents_scale;
+    m.ret_f32(r);
+}
+
+fn layer_set_contents_scale(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, f32) = m.args();
+    layer_data(m, this).contents_scale = s;
+}
+
+fn layer_set_drawable_properties(m: &mut Machine) {
+    let (this, _sel, d): (Id, Sel, Id) = m.args();
+    let d = msg(m, d, "copy", &[]);
+    let old = std::mem::replace(&mut layer_data(m, this).drawable_properties, d);
+    objc::release(m, old);
+}
+
+fn layer_drawable_properties(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = layer_data(m, this).drawable_properties;
+    m.ret_u32(r);
+}
+
+fn layer_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((d, c)) = m.objc.host::<LayerData>(this).map(|l| (l.drawable_properties, l.contents)) {
+        objc::release(m, d);
+        objc::release(m, c);
+    }
+    super::layer::release_geom(m, this);
+    crate::uikit::compositor::forget_layer(m, this);
+    free_object(m, this);
+}
+
+pub fn set_layer_contents(m: &mut Machine, layer: Id, c: Id) {
+    let c = objc::retain(m, c);
+    let old = std::mem::replace(&mut layer_data(m, layer).contents, c);
+    objc::release(m, old);
+}
+
+fn layer_contents(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = layer_data(m, this).contents;
+    m.ret_u32(r);
+}
+
+fn layer_set_contents(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    set_layer_contents(m, this, c);
+}
+
+fn layer_set_needs_display(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let v = layer_data(m, this).view;
+    if let Some(d) = m.objc.host_mut::<ViewData>(v) {
+        d.needs_display = true;
+    } else if v == NIL {
+        crate::uikit::compositor::invalidate_layer(m, this);
+    }
+}
+
+pub fn set_needs_display(m: &mut Machine, v: Id) {
+    if let Some(d) = m.objc.host_mut::<ViewData>(v) {
+        d.needs_display = true;
+    }
+}
+
+fn view_set_needs_display(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    set_needs_display(m, this);
+}
+
+fn view_set_needs_display_in_rect(m: &mut Machine) {
+    let (this, _sel, _r): (Id, Sel, Rect) = m.args();
+    set_needs_display(m, this);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "UIResponder",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("nextResponder", responder_next),
+            ("touchesBegan:withEvent:", responder_forward),
+            ("touchesMoved:withEvent:", responder_forward),
+            ("touchesEnded:withEvent:", responder_forward),
+            ("touchesCancelled:withEvent:", responder_forward),
+            ("canBecomeFirstResponder", responder_bool_no),
+            ("becomeFirstResponder", responder_become),
+            ("resignFirstResponder", responder_resign),
+            ("isFirstResponder", responder_is_first),
+        ],
+    },
+    ClassTemplate {
+        name: "UIView",
+        superclass: Some("UIResponder"),
+        class_methods: &[
+            ("layerClass", view_layer_class),
+            ("beginAnimations:context:", class_begin_animations),
+            ("commitAnimations", class_commit_animations),
+            ("setAnimationDuration:", class_set_animation_duration),
+            ("setAnimationDelegate:", class_set_animation_delegate),
+            ("setAnimationDidStopSelector:", class_set_animation_did_stop),
+            ("setAnimationTransition:forView:cache:", class_noop1),
+        ],
+        instance_methods: &[
+            ("init", view_init),
+            ("initWithFrame:", view_init_with_frame),
+            ("initWithCoder:", super::nib::view_init_with_coder),
+            ("dealloc", view_dealloc),
+            ("frame", view_frame),
+            ("setFrame:", view_set_frame),
+            ("bounds", view_bounds),
+            ("setBounds:", view_set_bounds),
+            ("center", view_center),
+            ("setCenter:", view_set_center),
+            ("transform", view_transform),
+            ("setTransform:", view_set_transform),
+            ("addSubview:", view_add_subview),
+            ("insertSubview:atIndex:", view_insert_subview_at),
+            ("bringSubviewToFront:", view_bring_to_front),
+            ("sendSubviewToBack:", view_send_to_back),
+            ("removeFromSuperview", view_remove_from_superview),
+            ("superview", view_superview),
+            ("subviews", view_subviews),
+            ("window", view_window),
+            ("layer", view_layer),
+            ("isHidden", view_is_hidden),
+            ("setHidden:", view_set_hidden),
+            ("isOpaque", view_is_opaque),
+            ("setOpaque:", view_set_opaque),
+            ("isUserInteractionEnabled", view_interaction),
+            ("setUserInteractionEnabled:", view_set_interaction),
+            ("isMultipleTouchEnabled", view_multitouch),
+            ("setMultipleTouchEnabled:", view_set_multitouch),
+            ("autoresizesSubviews", view_autoresizes),
+            ("setAutoresizesSubviews:", view_set_autoresizes),
+            ("clipsToBounds", view_clips),
+            ("setClipsToBounds:", view_set_clips),
+            ("alpha", view_alpha),
+            ("setAlpha:", view_set_alpha),
+            ("backgroundColor", view_background),
+            ("setBackgroundColor:", view_set_background),
+            ("tag", view_tag),
+            ("setTag:", view_set_tag),
+            ("viewWithTag:", view_with_tag),
+            ("autoresizingMask", view_autoresizing),
+            ("setAutoresizingMask:", view_set_autoresizing),
+            ("contentMode", view_content_mode),
+            ("setContentMode:", view_set_content_mode),
+            ("contentScaleFactor", view_content_scale),
+            ("setContentScaleFactor:", view_set_content_scale),
+            ("convertPoint:fromView:", view_convert_point_from),
+            ("convertPoint:toView:", view_convert_point_to),
+            ("convertRect:toView:", view_convert_rect_to),
+            ("pointInside:withEvent:", view_point_inside),
+            ("hitTest:withEvent:", view_hit_test),
+            ("sizeThatFits:", view_size_that_fits),
+            ("sizeToFit", view_size_to_fit),
+            ("setNeedsDisplay", view_set_needs_display),
+            ("setNeedsDisplayInRect:", view_set_needs_display_in_rect),
+            ("setNeedsLayout", view_set_needs_layout),
+            ("layoutSubviews", noop),
+            ("layoutIfNeeded", view_layout_if_needed),
+            ("didMoveToWindow", noop),
+            ("didMoveToSuperview", noop),
+            ("drawRect:", noop1),
+            ("nextResponder", view_next_responder),
+        ],
+    },
+    ClassTemplate {
+        name: "UIWindow",
+        superclass: Some("UIView"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithFrame:", window_init_with_frame),
+            ("makeKeyAndVisible", window_make_key_and_visible),
+            ("makeKeyWindow", window_make_key),
+            ("rootViewController", window_root_vc),
+            ("setRootViewController:", window_set_root_vc),
+            ("sendEvent:", window_send_event),
+        ],
+    },
+    ClassTemplate {
+        name: "UIViewController",
+        superclass: Some("UIResponder"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithCoder:", super::nib::vc_init_with_coder),
+            ("init", vc_init),
+            ("initWithNibName:bundle:", vc_init_with_nib),
+            ("view", vc_view),
+            ("loadView", vc_load_view),
+            ("setView:", vc_set_view),
+            ("isViewLoaded", vc_is_view_loaded),
+            ("viewDidLoad", noop),
+            ("viewDidUnload", noop),
+            ("viewWillAppear:", noop1),
+            ("viewDidAppear:", noop1),
+            ("viewWillDisappear:", noop1),
+            ("viewDidDisappear:", noop1),
+            ("didReceiveMemoryWarning", noop),
+            ("title", vc_title),
+            ("setTitle:", vc_set_title),
+            ("dealloc", vc_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "UIScreen",
+        superclass: Some("NSObject"),
+        class_methods: &[("mainScreen", screen_main), ("screens", screen_screens)],
+        instance_methods: &[
+            ("bounds", screen_bounds),
+            ("applicationFrame", screen_application_frame),
+            ("displayLinkWithTarget:selector:", screen_display_link),
+            ("scale", screen_scale),
+        ],
+    },
+    ClassTemplate {
+        name: "CALayer",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", layer_init),
+            ("bounds", super::layer::bounds),
+            ("frame", super::layer::frame),
+            ("isOpaque", layer_is_opaque),
+            ("setOpaque:", layer_set_opaque),
+            ("contentsScale", layer_contents_scale),
+            ("setContentsScale:", layer_set_contents_scale),
+            ("delegate", super::layer::delegate),
+            ("contents", layer_contents),
+            ("setContents:", layer_set_contents),
+            ("setNeedsDisplay", layer_set_needs_display),
+            ("dealloc", layer_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "CAEAGLLayer",
+        superclass: Some("CALayer"),
+        class_methods: &[],
+        instance_methods: &[
+            ("setDrawableProperties:", layer_set_drawable_properties),
+            ("drawableProperties", layer_drawable_properties),
+        ],
+    },
+];
+
+pub fn dump_tree(m: &mut Machine) {
+    let windows = m.fw.uikit.windows.clone();
+    for w in windows {
+        dump_view(m, w, 0);
+    }
+}
+
+fn dump_view(m: &mut Machine, v: Id, depth: usize) {
+    let Some(d) = m.objc.host::<ViewData>(v) else { return };
+    let (b, c, hidden, alpha, bg, subs) = (d.bounds, d.center, d.hidden, d.alpha, d.background, d.subviews.clone());
+    let cls = objc::isa(m, v);
+    let name = m.objc.class_name(cls).to_string();
+    let color = m.objc.host::<super::misc::ColorData>(bg).map(|c| format!(" bg=({:.2},{:.2},{:.2},{:.2})", c.r, c.g, c.b, c.a)).unwrap_or_default();
+    let line = format!("[views] {}{name} {v:#x} center=({:.0},{:.0}) size=({:.0}x{:.0}){}{}{}
+", "  ".repeat(depth), c.x, c.y, b.w, b.h, if hidden { " hidden" } else { "" }, if alpha < 1.0 { format!(" alpha={alpha:.2}") } else { String::new() }, color);
+    crate::libc::write_stderr(line.as_bytes());
+    for s in subs {
+        dump_view(m, s, depth + 1);
+    }
+}

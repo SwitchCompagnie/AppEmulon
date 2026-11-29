@@ -1,0 +1,445 @@
+pub mod array;
+pub mod bundle;
+pub mod cache;
+pub mod archiver;
+pub mod charset;
+pub mod coredata;
+pub mod coder;
+pub mod data;
+pub mod date;
+pub mod defaults;
+pub mod dictionary;
+pub mod enumerator;
+pub mod error;
+pub mod extras;
+pub mod exception;
+pub mod fileman;
+pub mod invocation;
+pub mod scanner;
+pub mod urlcache;
+pub mod formatter;
+pub mod kvo;
+pub mod locale;
+pub mod lock;
+pub mod notification;
+pub mod number;
+pub mod object;
+pub mod plist;
+pub mod predicate;
+pub mod runloop;
+pub mod set;
+pub mod sort;
+pub mod string;
+pub mod thread;
+pub mod io;
+pub mod kvc;
+pub mod more;
+pub mod more2;
+pub mod more3;
+pub mod more4;
+pub mod orderedset;
+pub mod json;
+pub mod regex;
+pub mod tables;
+pub mod attributed;
+pub mod urlprotocol;
+pub mod netobj;
+pub mod ops;
+pub mod timezone;
+pub mod url;
+pub mod util;
+pub mod value;
+pub mod xmlparser;
+
+use crate::abi::VaList;
+use crate::frameworks::DataFn;
+use crate::objc::{self, ClassTemplate, Id, Sel, NIL};
+use crate::{HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub struct State {
+    pub urlprotocol: urlprotocol::State,
+    pub ops: ops::State,
+    pub netobj: netobj::State,
+    pub io: io::State,
+    pub uncaught_handler: GuestPtr,
+    pub interned: HashMap<String, Id>,
+    pub deferred_free: Vec<GuestPtr>,
+    pub pool_objects: Vec<Id>,
+    pub observers: Vec<kvo::Observer>,
+    pub performs: Vec<runloop::Perform>,
+    pub perform_seq: u64,
+    pub performs_running: Vec<u64>,
+    pub pending_waits: HashMap<(u32, Id, Sel), u64>,
+    pub runloop_deadlines: HashMap<u32, f64>,
+    pub thread_runloops: HashMap<u32, Id>,
+    pub url_resources: HashMap<(String, String), Id>,
+    pub bundles: HashMap<String, Id>,
+    pub timers: Vec<Id>,
+    pub main_queue: Vec<runloop::MainWork>,
+    pub main_enqueued: u64,
+    pub main_executed: u64,
+    pub main_runloop: Id,
+    pub nsthread_entry: GuestPtr,
+    pub nsthread_done: GuestPtr,
+    pub main_bundle: Id,
+    pub info_dictionary: Id,
+    pub file_manager: Id,
+    pub defaults: Id,
+    pub defaults_store: Id,
+    pub kvs_store: Id,
+    pub preference_domains: HashMap<String, Id>,
+    pub defaults_registered: Id,
+    pub defaults_global: Id,
+    pub notification_center: Id,
+    pub notification_observers: Vec<notification::ObserverEntry>,
+    pub locale: Id,
+    pub null_object: Id,
+    pub assertion_handler: Id,
+    pub cookie_storage: Id,
+    pub system_time_zone: Id,
+    pub default_time_zone: Id,
+    pub sync: lock::SyncState,
+    pub url_cache: Id,
+}
+
+pub fn log_line(m: &mut Machine, s: &str) {
+    let name = m.bundle.executable_name().to_string();
+    let line = format!("{name}[4242] {s}\n");
+    crate::libc::write_stderr(line.as_bytes());
+}
+
+fn ns_log(m: &mut Machine) {
+    let (fmt, mut va): (Id, VaList) = m.args();
+    let s = string::format_objc(m, fmt, &mut va);
+    log_line(m, &s);
+}
+
+fn ns_logv(m: &mut Machine) {
+    let (fmt, ap): (Id, GuestPtr) = m.args();
+    let mut va = VaList::from_pointer(ap);
+    let s = string::format_objc(m, fmt, &mut va);
+    log_line(m, &s);
+}
+
+fn ns_string_from_class(m: &mut Machine) {
+    let (cls,): (u32,) = m.args();
+    let r = if cls == 0 {
+        NIL
+    } else {
+        let n = m.objc.class_name(cls).to_string();
+        string::new_autoreleased(m, &n)
+    };
+    m.ret_u32(r);
+}
+
+fn ns_string_from_selector(m: &mut Machine) {
+    let (s,): (Sel,) = m.args();
+    let r = if s == 0 {
+        NIL
+    } else {
+        let n = objc::sel_name(m, s);
+        string::new_autoreleased(m, &n)
+    };
+    m.ret_u32(r);
+}
+
+fn ns_selector_from_string(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let r = if s == NIL {
+        0
+    } else {
+        let n = string::to_rust(m, s);
+        objc::sel(m, &n)
+    };
+    m.ret_u32(r);
+}
+
+fn ns_class_from_string(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let r = if s == NIL {
+        0
+    } else {
+        let n = string::to_rust(m, s);
+        m.objc.class_named(&n).unwrap_or(0)
+    };
+    m.ret_u32(r);
+}
+
+pub fn search_path(m: &Machine, dir: u32) -> Option<String> {
+    let home = m.fs.guest_home().to_string();
+    Some(match dir {
+        9 => format!("{home}/Documents"),
+        5 => format!("{home}/Library"),
+        13 => format!("{home}/Library/Caches"),
+        14 => format!("{home}/Library/Application Support"),
+        1 => format!("{home}/Applications"),
+        _ => return None,
+    })
+}
+
+fn ns_search_path(m: &mut Machine) {
+    let (dir, _mask, expand): (u32, u32, bool) = m.args();
+    let mut items = Vec::new();
+    if let Some(p) = search_path(m, dir) {
+        if dir == 14 {
+            if let Some(hp) = m.fs.resolve(&p) {
+                let _ = std::fs::create_dir_all(hp.host);
+            }
+        }
+        let p = if expand {
+            p
+        } else {
+            p.replacen(m.fs.guest_home(), "~", 1)
+        };
+        items.push(string::new_autoreleased(m, &p));
+    }
+    let r = array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
+fn ns_home_directory(m: &mut Machine) {
+    let h = m.fs.guest_home().to_string();
+    let r = string::new_autoreleased(m, &h);
+    m.ret_u32(r);
+}
+
+fn ns_temporary_directory(m: &mut Machine) {
+    let h = format!("{}/tmp/", m.fs.guest_home());
+    let r = string::new_autoreleased(m, &h);
+    m.ret_u32(r);
+}
+
+fn ns_set_uncaught_exception_handler(m: &mut Machine) {
+    let (f,): (GuestPtr,) = m.args();
+    m.fw.foundation.uncaught_handler = f;
+}
+
+fn ns_get_uncaught_exception_handler(m: &mut Machine) {
+    let r = m.fw.foundation.uncaught_handler;
+    m.ret_u32(r);
+}
+
+fn fmt_f(v: f32) -> String {
+    number::format_g(v as f64, 6)
+}
+
+fn ns_string_from_cgpoint(m: &mut Machine) {
+    let (x, y): (f32, f32) = m.args();
+    let r = string::new_autoreleased(m, &format!("{{{}, {}}}", fmt_f(x), fmt_f(y)));
+    m.ret_u32(r);
+}
+
+fn ns_string_from_cgrect(m: &mut Machine) {
+    let (x, y, w, h): (f32, f32, f32, f32) = m.args();
+    let r = string::new_autoreleased(
+        m,
+        &format!("{{{{{}, {}}}, {{{}, {}}}}}", fmt_f(x), fmt_f(y), fmt_f(w), fmt_f(h)),
+    );
+    m.ret_u32(r);
+}
+
+fn ns_string_from_range(m: &mut Machine) {
+    let (loc, len): (u32, u32) = m.args();
+    let r = string::new_autoreleased(m, &format!("{{{loc}, {len}}}"));
+    m.ret_u32(r);
+}
+
+fn parse_floats(s: &str) -> Vec<f32> {
+    s.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == 'e' || c == '+'))
+        .filter(|p| !p.is_empty())
+        .filter_map(|p| p.parse::<f32>().ok())
+        .collect()
+}
+
+fn cgpoint_from_string(m: &mut Machine) {
+    let (dest, (s,)): (GuestPtr, (Id,)) = m.args_stret();
+    let t = string::to_rust(m, s);
+    let v = parse_floats(&t);
+    m.mem_mut().write_f32(dest, v.first().copied().unwrap_or(0.0));
+    m.mem_mut().write_f32(dest + 4, v.get(1).copied().unwrap_or(0.0));
+}
+
+fn cgrect_from_string(m: &mut Machine) {
+    let (dest, (s,)): (GuestPtr, (Id,)) = m.args_stret();
+    let t = string::to_rust(m, s);
+    let v = parse_floats(&t);
+    for i in 0..4 {
+        m.mem_mut().write_f32(dest + i * 4, v.get(i as usize).copied().unwrap_or(0.0));
+    }
+}
+
+fn ns_get_size_and_alignment(m: &mut Machine) {
+    let (ty, size, align): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let t = m.mem().cstr_bytes(ty).to_vec();
+    let mut i = 0;
+    let (s, a) = value::parse_type(&t, &mut i);
+    if size != 0 {
+        m.mem_mut().write_u32(size, s);
+    }
+    if align != 0 {
+        m.mem_mut().write_u32(align, a);
+    }
+    m.ret_u32(ty + i as u32);
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_NSLog", ns_log),
+    ("_NSLogv", ns_logv),
+    ("_NSStringFromClass", ns_string_from_class),
+    ("_NSStringFromSelector", ns_string_from_selector),
+    ("_NSSelectorFromString", ns_selector_from_string),
+    ("_NSClassFromString", ns_class_from_string),
+    ("_NSSearchPathForDirectoriesInDomains", ns_search_path),
+    ("_NSHomeDirectory", ns_home_directory),
+    ("_NSTemporaryDirectory", ns_temporary_directory),
+    ("_NSSetUncaughtExceptionHandler", ns_set_uncaught_exception_handler),
+    ("_NSGetUncaughtExceptionHandler", ns_get_uncaught_exception_handler),
+    ("_NSStringFromCGPoint", ns_string_from_cgpoint),
+    ("_NSStringFromCGSize", ns_string_from_cgpoint),
+    ("_NSStringFromCGRect", ns_string_from_cgrect),
+    ("_NSStringFromRange", ns_string_from_range),
+    ("_CGPointFromString", cgpoint_from_string),
+    ("_CGSizeFromString", cgpoint_from_string),
+    ("_CGRectFromString", cgrect_from_string),
+    ("_NSGetSizeAndAlignment", ns_get_size_and_alignment),
+];
+
+fn string_constant(m: &mut Machine, value: &str) -> GuestPtr {
+    let s = string::get_or_constant(m, value);
+    let cell = m.alloc_static(4);
+    m.mem_mut().write_u32(cell, s);
+    cell
+}
+
+macro_rules! string_symbols {
+    ($($fname:ident => $value:expr),* $(,)?) => {
+        $(fn $fname(m: &mut Machine) -> GuestPtr { string_constant(m, $value) })*
+    };
+}
+
+string_symbols! {
+    default_run_loop_mode => "kCFRunLoopDefaultMode",
+    run_loop_common_modes => "kCFRunLoopCommonModes",
+    gregorian_calendar => "gregorian",
+    internal_inconsistency => "NSInternalInconsistencyException",
+    invalid_argument => "NSInvalidArgumentException",
+    range_exception => "NSRangeException",
+    generic_exception => "NSGenericException",
+    kvo_prior => "notificationIsPrior",
+    kvo_new => "new",
+    kvo_old => "old",
+    kvo_kind => "kind",
+    locale_country => "locale:countryCode",
+    locale_language => "locale:languageCode",
+    locale_currency => "locale:currencyCode",
+    localized_description => "NSLocalizedDescription",
+    underlying_error => "NSUnderlyingError",
+    url_error_domain => "NSURLErrorDomain",
+    cocoa_error_domain => "NSCocoaErrorDomain",
+    file_size => "NSFileSize",
+    file_type => "NSFileType",
+    file_type_directory => "NSFileTypeDirectory",
+    file_type_regular => "NSFileTypeRegular",
+    file_type_symlink => "NSFileTypeSymbolicLink",
+    file_modification_date => "NSFileModificationDate",
+    failure_reason => "NSLocalizedFailureReason",
+    recovery_suggestion => "NSLocalizedRecoverySuggestion",
+    osstatus_domain => "NSOSStatusErrorDomain",
+    posix_domain => "NSPOSIXErrorDomain",
+    mach_domain => "NSMachErrorDomain",
+    file_path_error => "NSFilePath",
+    gk_error_domain => "GKErrorDomain",
+    sk_error_domain => "SKErrorDomain",
+}
+
+fn constant_string_class_ref(m: &mut Machine) -> GuestPtr {
+    string::constant_string_class(m)
+}
+
+pub const DATA: &[(&str, DataFn)] = &[
+    ("_NSDefaultRunLoopMode", default_run_loop_mode),
+    ("_NSRunLoopCommonModes", run_loop_common_modes),
+    ("_NSGregorianCalendar", gregorian_calendar),
+    ("_NSInternalInconsistencyException", internal_inconsistency),
+    ("_NSInvalidArgumentException", invalid_argument),
+    ("_NSRangeException", range_exception),
+    ("_NSGenericException", generic_exception),
+    ("_NSKeyValueChangeNotificationIsPriorKey", kvo_prior),
+    ("_NSKeyValueChangeNewKey", kvo_new),
+    ("_NSKeyValueChangeOldKey", kvo_old),
+    ("_NSKeyValueChangeKindKey", kvo_kind),
+    ("_NSLocaleCountryCode", locale_country),
+    ("_NSLocaleLanguageCode", locale_language),
+    ("_NSLocaleCurrencyCode", locale_currency),
+    ("_NSLocalizedDescriptionKey", localized_description),
+    ("_NSUnderlyingErrorKey", underlying_error),
+    ("_NSURLErrorDomain", url_error_domain),
+    ("_NSCocoaErrorDomain", cocoa_error_domain),
+    ("_NSFileSize", file_size),
+    ("_NSFileType", file_type),
+    ("_NSFileTypeDirectory", file_type_directory),
+    ("_NSFileTypeRegular", file_type_regular),
+    ("_NSFileTypeSymbolicLink", file_type_symlink),
+    ("_NSFileModificationDate", file_modification_date),
+    ("_NSLocalizedFailureReasonErrorKey", failure_reason),
+    ("_NSLocalizedRecoverySuggestionErrorKey", recovery_suggestion),
+    ("_NSOSStatusErrorDomain", osstatus_domain),
+    ("_NSPOSIXErrorDomain", posix_domain),
+    ("_NSMachErrorDomain", mach_domain),
+    ("_NSFilePathErrorKey", file_path_error),
+    ("_GKErrorDomain", gk_error_domain),
+    ("_SKErrorDomain", sk_error_domain),
+    ("___CFConstantStringClassReference", constant_string_class_ref),
+];
+
+pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
+    object::CLASSES,
+    defaults::KVS_CLASSES,
+    coder::CLASSES,
+    string::CLASSES,
+    array::CLASSES,
+    dictionary::CLASSES,
+    set::CLASSES,
+    number::CLASSES,
+    value::CLASSES,
+    data::CLASSES,
+    enumerator::CLASSES,
+    exception::CLASSES,
+    error::CLASSES,
+    charset::CLASSES,
+    plist::CLASSES,
+    sort::CLASSES,
+    runloop::CLASSES,
+    thread::CLASSES,
+    date::CLASSES,
+    bundle::CLASSES,
+    fileman::CLASSES,
+    defaults::CLASSES,
+    notification::CLASSES,
+    locale::CLASSES,
+    cache::CLASSES,
+    url::CLASSES,
+    lock::CLASSES,
+    timezone::CLASSES,
+    formatter::CLASSES,
+    invocation::CLASSES,
+    scanner::CLASSES,
+    urlcache::CLASSES,
+    archiver::CLASSES,
+    xmlparser::CLASSES,
+    predicate::CLASSES,
+    ops::CLASSES,
+    netobj::CLASSES,
+    io::CLASSES,
+    more::CLASSES,
+    orderedset::CLASSES,
+    json::CLASSES,
+    regex::CLASSES,
+    tables::CLASSES,
+    attributed::CLASSES,
+    urlprotocol::CLASSES,
+    coredata::CLASSES,
+];

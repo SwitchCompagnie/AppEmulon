@@ -1,0 +1,541 @@
+use super::set_errno;
+use super::stdio::{open_host, OpenFlags};
+use crate::{HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::Path;
+
+pub enum Fd {
+    File(File),
+    Socket(SocketState),
+}
+
+pub struct SocketState {
+    pub domain: i32,
+    pub kind: i32,
+    pub options: Vec<(i32, i32, Vec<u8>)>,
+    pub nonblocking: bool,
+}
+
+const O_WRONLY: i32 = 1;
+const O_RDWR: i32 = 2;
+const O_APPEND: i32 = 0x8;
+const O_CREAT: i32 = 0x200;
+const O_TRUNC: i32 = 0x400;
+const O_EXCL: i32 = 0x800;
+const ENETUNREACH: i32 = 51;
+
+pub fn alloc_fd(m: &mut Machine, fd: Fd) -> i32 {
+    if m.fw.libc.next_fd < 3 {
+        m.fw.libc.next_fd = 3;
+    }
+    let mut n = m.fw.libc.next_fd;
+    while m.fw.libc.fds.contains_key(&n) {
+        n += 1;
+    }
+    m.fw.libc.fds.insert(n, fd);
+    n
+}
+
+fn open(m: &mut Machine) {
+    let (path, flags, _mode): (GuestPtr, i32, u32) = m.args();
+    let Some(path) = super::user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    let acc = flags & 3;
+    let f = OpenFlags {
+        read: acc != O_WRONLY,
+        write: acc == O_WRONLY || acc == O_RDWR,
+        append: flags & O_APPEND != 0,
+        create: flags & O_CREAT != 0,
+        truncate: flags & O_TRUNC != 0,
+        exclusive: flags & O_EXCL != 0,
+    };
+    if m.fs.is_dir(&path) && !f.write {
+        if let Some(hp) = m.fs.resolve(&path) {
+            if let Ok(file) = File::open(&hp.host) {
+                let fd = alloc_fd(m, Fd::File(file));
+                m.ret_i32(fd);
+                return;
+            }
+        }
+    }
+    match open_host(m, &path, &f) {
+        Ok(file) => {
+            let fd = alloc_fd(m, Fd::File(file));
+            m.ret_i32(fd);
+        }
+        Err(e) => {
+            set_errno(m, e);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn close(m: &mut Machine) {
+    let (fd,): (i32,) = m.args();
+    if m.fw.libc.fds.remove(&fd).is_some() {
+        m.ret_i32(0);
+    } else {
+        set_errno(m, 9);
+        m.ret_i32(-1);
+    }
+}
+
+pub fn pread_fd(m: &mut Machine, fd: i32, buf: GuestPtr, n: u32, off: i64) -> Result<usize, i32> {
+    let mut tmp = vec![0u8; n as usize];
+    let r = match m.fw.libc.fds.get_mut(&fd) {
+        Some(Fd::File(f)) => {
+            let cur = f.stream_position().map_err(|_| 9)?;
+            f.seek(std::io::SeekFrom::Start(off.max(0) as u64)).map_err(|_| 22)?;
+            let k = f.read(&mut tmp).map_err(|_| 5)?;
+            f.seek(std::io::SeekFrom::Start(cur)).map_err(|_| 22)?;
+            k
+        }
+        Some(Fd::Socket(_)) => return Err(29),
+        None => return Err(9),
+    };
+    m.mem_mut().write_bytes(buf, &tmp[..r]);
+    Ok(r)
+}
+
+fn read(m: &mut Machine) {
+    let (fd, buf, n): (i32, GuestPtr, u32) = m.args();
+    let mut tmp = vec![0u8; n as usize];
+    let r = match m.fw.libc.fds.get_mut(&fd) {
+        Some(Fd::File(f)) => f.read(&mut tmp).map(|k| k as i32).unwrap_or(-1),
+        Some(Fd::Socket(_)) => {
+            set_errno(m, 57);
+            -1
+        }
+        None if fd == 0 => 0,
+        None => {
+            set_errno(m, 9);
+            -1
+        }
+    };
+    if r > 0 {
+        m.mem_mut().write_bytes(buf, &tmp[..r as usize]);
+    }
+    m.ret_i32(r);
+}
+
+fn write(m: &mut Machine) {
+    let (fd, buf, n): (i32, GuestPtr, u32) = m.args();
+    let data = m.mem().bytes(buf, n).to_vec();
+    let r = write_fd(m, fd, &data);
+    m.ret_i32(r);
+}
+
+pub fn write_fd(m: &mut Machine, fd: i32, data: &[u8]) -> i32 {
+    let n = data.len() as u32;
+    match fd {
+        1 => {
+            let _ = std::io::stdout().write_all(data);
+            n as i32
+        }
+        2 => {
+            super::write_stderr(data);
+            n as i32
+        }
+        _ => match m.fw.libc.fds.get_mut(&fd) {
+            Some(Fd::File(f)) => f.write(data).map(|k| k as i32).unwrap_or(-1),
+            Some(Fd::Socket(_)) => {
+                set_errno(m, 57);
+                -1
+            }
+            None => {
+                set_errno(m, 9);
+                -1
+            }
+        },
+    }
+}
+
+fn lseek(m: &mut Machine) {
+    let (fd, off, whence): (i32, i64, i32) = m.args();
+    let pos = match whence {
+        0 => SeekFrom::Start(off.max(0) as u64),
+        1 => SeekFrom::Current(off),
+        _ => SeekFrom::End(off),
+    };
+    let r = match m.fw.libc.fds.get_mut(&fd) {
+        Some(Fd::File(f)) => f.seek(pos).map(|p| p as i64).unwrap_or(-1),
+        _ => {
+            set_errno(m, 9);
+            -1
+        }
+    };
+    m.ret_u64(r as u64);
+}
+
+fn write_stat(m: &mut Machine, out: GuestPtr, meta: &std::fs::Metadata) {
+    m.mem_mut().fill(out, 0, 108);
+    let mode: u16 = if meta.is_dir() { 0o040755 } else { 0o100644 };
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as u32)
+        .unwrap_or(0);
+    let mem = m.mem_mut();
+    mem.write_u32(out, 1);
+    mem.write_u16(out + 4, mode);
+    mem.write_u16(out + 6, 1);
+    mem.write_u64(out + 8, 1);
+    mem.write_u32(out + 16, 501);
+    mem.write_u32(out + 20, 501);
+    for ts in [28, 36, 44, 52] {
+        mem.write_u32(out + ts, mtime);
+    }
+    mem.write_u64(out + 60, meta.len());
+    mem.write_u64(out + 68, meta.len().div_ceil(512));
+    mem.write_u32(out + 76, 4096);
+}
+
+fn stat_path(m: &mut Machine, path: &str, out: GuestPtr) -> i32 {
+    if let Some(hp) = m.fs.resolve(path) {
+        if let Ok(meta) = std::fs::metadata(&hp.host) {
+            write_stat(m, out, &meta);
+            return 0;
+        }
+    }
+    if m.fs.is_dir(path) {
+        let meta = std::fs::metadata(Path::new(".")).ok();
+        if let Some(meta) = meta {
+            write_stat(m, out, &meta);
+            return 0;
+        }
+    }
+    set_errno(m, 2);
+    -1
+}
+
+fn stat(m: &mut Machine) {
+    let (path, out): (GuestPtr, GuestPtr) = m.args();
+    let Some(path) = super::user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    let r = stat_path(m, &path, out);
+    if m.options.trace {
+        super::write_stderr(format!("[trace]   stat {path} -> {r}
+").as_bytes());
+    }
+    m.ret_i32(r);
+}
+
+fn fstat(m: &mut Machine) {
+    let (fd, out): (i32, GuestPtr) = m.args();
+    let meta = match m.fw.libc.fds.get(&fd) {
+        Some(Fd::File(f)) => f.metadata().ok(),
+        _ => None,
+    };
+    match meta {
+        Some(meta) => {
+            write_stat(m, out, &meta);
+            m.ret_i32(0);
+        }
+        None => {
+            set_errno(m, 9);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn access(m: &mut Machine) {
+    let (path, mode): (GuestPtr, i32) = m.args();
+    let Some(path) = super::user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    let r = match m.fs.resolve(&path) {
+        Some(hp) if hp.host.exists() => {
+            if mode & 2 != 0 && !hp.writable {
+                set_errno(m, 13);
+                -1
+            } else {
+                0
+            }
+        }
+        _ if m.fs.is_dir(&path) => 0,
+        _ => {
+            set_errno(m, 2);
+            -1
+        }
+    };
+    m.ret_i32(r);
+}
+
+fn mkdir(m: &mut Machine) {
+    let (path, _mode): (GuestPtr, u32) = m.args();
+    let Some(path) = super::user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    let r = match m.fs.resolve(&path) {
+        Some(hp) if hp.writable => {
+            if hp.host.exists() {
+                set_errno(m, 17);
+                -1
+            } else if std::fs::create_dir(&hp.host).is_ok() {
+                0
+            } else {
+                set_errno(m, 2);
+                -1
+            }
+        }
+        _ => {
+            set_errno(m, 13);
+            -1
+        }
+    };
+    m.ret_i32(r);
+}
+
+fn getcwd(m: &mut Machine) {
+    let (buf, size): (GuestPtr, u32) = m.args();
+    let cwd = m.fs.cwd.clone();
+    if cwd.len() as u32 + 1 > size {
+        set_errno(m, 34);
+        m.ret_u32(0);
+        return;
+    }
+    m.mem_mut().write_cstr(buf, cwd.as_bytes());
+    m.ret_u32(buf);
+}
+
+fn chdir(m: &mut Machine) {
+    let (path,): (GuestPtr,) = m.args();
+    let Some(path) = super::user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    if m.fs.is_dir(&path) {
+        m.fs.cwd = m.fs.normalize(&path);
+        m.ret_i32(0);
+    } else {
+        set_errno(m, 2);
+        m.ret_i32(-1);
+    }
+}
+
+fn getpid(m: &mut Machine) {
+    m.ret_i32(4242);
+}
+
+fn getuid(m: &mut Machine) {
+    m.ret_u32(501);
+}
+
+fn socket(m: &mut Machine) {
+    let (domain, kind, _proto): (i32, i32, i32) = m.args();
+    if domain != 2 && domain != 30 && domain != 1 {
+        set_errno(m, 47);
+        m.ret_i32(-1);
+        return;
+    }
+    let fd = alloc_fd(
+        m,
+        Fd::Socket(SocketState {
+            domain,
+            kind,
+            options: Vec::new(),
+            nonblocking: false,
+        }),
+    );
+    m.ret_i32(fd);
+}
+
+fn with_socket(m: &mut Machine, fd: i32) -> Option<&mut SocketState> {
+    match m.fw.libc.fds.get_mut(&fd) {
+        Some(Fd::Socket(s)) => Some(s),
+        _ => None,
+    }
+}
+
+fn connect(m: &mut Machine) {
+    let (fd, _addr, _len): (i32, GuestPtr, u32) = m.args();
+    if with_socket(m, fd).is_none() {
+        set_errno(m, 38);
+        m.ret_i32(-1);
+        return;
+    }
+    set_errno(m, ENETUNREACH);
+    m.ret_i32(-1);
+}
+
+fn setsockopt(m: &mut Machine) {
+    let (fd, level, name, val, len): (i32, i32, i32, GuestPtr, u32) = m.args();
+    let data = if val != 0 { m.mem().bytes(val, len).to_vec() } else { Vec::new() };
+    match with_socket(m, fd) {
+        Some(s) => {
+            s.options.retain(|(l, n, _)| !(*l == level && *n == name));
+            s.options.push((level, name, data));
+            m.ret_i32(0);
+        }
+        None => {
+            set_errno(m, 38);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn getsockopt(m: &mut Machine) {
+    let (fd, level, name, val, lenp): (i32, i32, i32, GuestPtr, GuestPtr) = m.args();
+    let Some(s) = with_socket(m, fd) else {
+        set_errno(m, 38);
+        m.ret_i32(-1);
+        return;
+    };
+    let kind = s.kind;
+    let stored = s
+        .options
+        .iter()
+        .find(|(l, n, _)| *l == level && *n == name)
+        .map(|(_, _, d)| d.clone());
+    let data = match (level, name, stored) {
+        (0xffff, 0x1007, _) => ENETUNREACH.to_le_bytes().to_vec(),
+        (0xffff, 0x1008, _) => kind.to_le_bytes().to_vec(),
+        (_, _, Some(d)) => d,
+        _ => 0i32.to_le_bytes().to_vec(),
+    };
+    let cap = m.mem().read_u32(lenp) as usize;
+    let n = data.len().min(cap);
+    m.mem_mut().write_bytes(val, &data[..n]);
+    m.mem_mut().write_u32(lenp, n as u32);
+    m.ret_i32(0);
+}
+
+fn shutdown(m: &mut Machine) {
+    let (fd, _how): (i32, i32) = m.args();
+    if with_socket(m, fd).is_some() {
+        set_errno(m, 57);
+    } else {
+        set_errno(m, 38);
+    }
+    m.ret_i32(-1);
+}
+
+fn fcntl(m: &mut Machine) {
+    let (fd, cmd, arg): (i32, i32, i32) = m.args();
+    let nonblock = 0x4;
+    match (cmd, m.fw.libc.fds.get_mut(&fd)) {
+        (3, Some(Fd::Socket(s))) => {
+            let r = if s.nonblocking { nonblock } else { 0 } | 2;
+            m.ret_i32(r);
+        }
+        (4, Some(Fd::Socket(s))) => {
+            s.nonblocking = arg & nonblock != 0;
+            m.ret_i32(0);
+        }
+        (3, Some(Fd::File(_))) => m.ret_i32(2),
+        (_, Some(_)) => m.ret_i32(0),
+        (_, None) => {
+            set_errno(m, 9);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn ioctl(m: &mut Machine) {
+    let (fd, req, arg): (i32, u32, GuestPtr) = m.args();
+    let argv = if arg != 0 && m.mem().is_valid(arg, 4) { m.mem().read_u32(arg) } else { 0 };
+    match (req, m.fw.libc.fds.get_mut(&fd)) {
+        (0x8004667e, Some(Fd::Socket(s))) => {
+            s.nonblocking = argv != 0;
+            m.ret_i32(0);
+        }
+        (0x4004667f, Some(Fd::Socket(_))) => {
+            m.mem_mut().write_u32(arg, 0);
+            m.ret_i32(0);
+        }
+        (_, Some(_)) => {
+            set_errno(m, 25);
+            m.ret_i32(-1);
+        }
+        (_, None) => {
+            set_errno(m, 9);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn fd_set_clear(m: &mut Machine, set: GuestPtr, nfds: i32) {
+    if set != 0 {
+        let words = (nfds as u32).div_ceil(32);
+        m.mem_mut().fill(set, 0, words * 4);
+    }
+}
+
+fn select(m: &mut Machine) {
+    let (nfds, r, w, e, timeout): (i32, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    fd_set_clear(m, r, nfds);
+    fd_set_clear(m, w, nfds);
+    fd_set_clear(m, e, nfds);
+    if timeout != 0 {
+        let secs = m.mem().read_u32(timeout) as u64;
+        let us = m.mem().read_u32(timeout + 4) as u64;
+        super::time::sleep_for(m, std::time::Duration::from_micros(secs * 1_000_000 + us));
+    }
+    m.ret_i32(0);
+}
+
+fn gethostbyname(m: &mut Machine) {
+    let (_name,): (GuestPtr,) = m.args();
+    m.ret_u32(0);
+}
+
+fn getservbyname(m: &mut Machine) {
+    let (name, _proto): (GuestPtr, GuestPtr) = m.args();
+    let n = m.mem().cstr(name);
+    let port: u16 = match n.as_str() {
+        "http" => 80,
+        "https" => 443,
+        "ftp" => 21,
+        _ => {
+            m.ret_u32(0);
+            return;
+        }
+    };
+    let ent = m.alloc_static(16);
+    let name_ptr = m.alloc_static_cstr(&n);
+    let aliases = m.alloc_static(4);
+    let proto_ptr = m.alloc_static_cstr("tcp");
+    let mem = m.mem_mut();
+    mem.write_u32(ent, name_ptr);
+    mem.write_u32(ent + 4, aliases);
+    mem.write_u32(ent + 8, port.to_be() as u32);
+    mem.write_u32(ent + 12, proto_ptr);
+    m.ret_u32(ent);
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_open", open),
+    ("_close", close),
+    ("_read", read),
+    ("_write", write),
+    ("_lseek", lseek),
+    ("_stat", stat),
+    ("_lstat", stat),
+    ("_fstat", fstat),
+    ("_access", access),
+    ("_mkdir", mkdir),
+    ("_getcwd", getcwd),
+    ("_chdir", chdir),
+    ("_getpid", getpid),
+    ("_getuid", getuid),
+    ("_geteuid", getuid),
+    ("_socket", socket),
+    ("_connect", connect),
+    ("_setsockopt", setsockopt),
+    ("_getsockopt", getsockopt),
+    ("_shutdown", shutdown),
+    ("_fcntl", fcntl),
+    ("_ioctl", ioctl),
+    ("_select", select),
+    ("_gethostbyname", gethostbyname),
+    ("_getservbyname", getservbyname),
+];

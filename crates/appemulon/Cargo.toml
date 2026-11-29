@@ -1,0 +1,30 @@
+[package]
+name = "appemulon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "appemulon"
+path = "src/main.rs"
+
+[[bin]]
+name = "appemulon-launcher"
+path = "src/launcher/main.rs"
+
+[dependencies]
+appemulon-macho.workspace = true
+appemulon-runtime.workspace = true
+appemulon-host.workspace = true
+clap.workspace = true
+plist.workspace = true
+thiserror.workspace = true
+zip.workspace = true
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "accesskit", "wayland", "x11"] }
+rfd = "0.15"
+
+[lints]
+workspace = true

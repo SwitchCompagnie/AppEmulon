@@ -1,0 +1,195 @@
+use crate::foundation::string::new_autoreleased;
+use crate::objc::{self, free_object, msg, msg_class, ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+
+pub struct NetworkInfoData {
+    notifier: GuestPtr,
+}
+
+fn network_info_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.objc.set_host(this, NetworkInfoData { notifier: 0 });
+    m.ret_u32(this);
+}
+
+fn cellular_provider(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn notifier(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<NetworkInfoData>(this).map(|d| d.notifier).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn set_notifier(m: &mut Machine) {
+    let (this, _sel, b): (Id, Sel, GuestPtr) = m.args();
+    let b = if b == 0 { 0 } else { crate::libc::blocks::copy_block(m, b) };
+    let old = m.objc.host::<NetworkInfoData>(this).map(|d| d.notifier).unwrap_or(0);
+    if old != 0 {
+        crate::libc::blocks::release_block(m, old);
+    }
+    m.objc.set_host(this, NetworkInfoData { notifier: b });
+}
+
+fn network_info_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(b) = m.objc.host::<NetworkInfoData>(this).map(|d| d.notifier) {
+        if b != 0 {
+            crate::libc::blocks::release_block(m, b);
+        }
+    }
+    free_object(m, this);
+}
+
+fn nil_getter(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn bool_no(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(false);
+}
+
+fn can_send_tweet(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    m.ret_bool(false);
+}
+
+fn call_vc_impl(m: &mut Machine, this: Id, sel: &str, args: &[u32]) -> u32 {
+    let s = objc::sel(m, sel);
+    let cls = objc::class_named(m, "UIViewController");
+    let imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
+    let mut all = vec![this, s];
+    all.extend_from_slice(args);
+    objc::call_imp(m, imp, &all).0
+}
+
+fn tweet_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = call_vc_impl(m, this, "initWithNibName:bundle:", &[NIL, NIL]);
+    m.ret_u32(r);
+}
+
+fn tweet_set_text(m: &mut Machine) {
+    let (_this, _sel, _t): (Id, Sel, Id) = m.args();
+    m.ret_bool(true);
+}
+
+fn tweet_add(m: &mut Machine) {
+    let (_this, _sel, _o): (Id, Sel, Id) = m.args();
+    m.ret_bool(true);
+}
+
+fn tweet_remove_all(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(true);
+}
+
+fn tweet_handler(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.fw.media.tweet_sheets.get(&this).copied().unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn tweet_set_handler(m: &mut Machine) {
+    let (this, _sel, b): (Id, Sel, GuestPtr) = m.args();
+    let b = if b == 0 { 0 } else { crate::libc::blocks::copy_block(m, b) };
+    if let Some(old) = m.fw.media.tweet_sheets.insert(this, b) {
+        if old != 0 {
+            crate::libc::blocks::release_block(m, old);
+        }
+    }
+}
+
+fn tweet_load_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let b = crate::uikit::screen_bounds();
+    let v = msg_class(m, "UIView", "alloc", &[]);
+    let v = msg(m, v, "initWithFrame:", &[0, 0, b.w.to_bits(), b.h.to_bits()]);
+    let clear = msg_class(m, "UIColor", "clearColor", &[]);
+    msg(m, v, "setBackgroundColor:", &[clear]);
+    msg(m, this, "setView:", &[v]);
+    objc::release(m, v);
+}
+
+fn tweet_did_appear(m: &mut Machine) {
+    let (this, _sel, _animated): (Id, Sel, bool) = m.args();
+    let a = msg_class(m, "UIAlertView", "alloc", &[]);
+    let title = new_autoreleased(m, "No Twitter Accounts");
+    let body = new_autoreleased(m, "There are no Twitter accounts configured. You can add or create a Twitter account in Settings.");
+    let cancel = new_autoreleased(m, "Cancel");
+    let a = msg(m, a, "initWithTitle:message:delegate:cancelButtonTitle:otherButtonTitles:", &[title, body, this, cancel, NIL]);
+    msg(m, a, "show", &[]);
+    objc::release(m, a);
+}
+
+fn tweet_alert_clicked(m: &mut Machine) {
+    let (this, _sel, _alert, _index): (Id, Sel, Id, i32) = m.args();
+    let handler = m.fw.media.tweet_sheets.get(&this).copied().unwrap_or(0);
+    if handler != 0 {
+        let invoke = m.mem().read_u32(handler + 12);
+        m.call_guest(invoke, &[handler, 0]);
+    } else {
+        msg(m, this, "dismissModalViewControllerAnimated:", &[1]);
+    }
+}
+
+fn tweet_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(b) = m.fw.media.tweet_sheets.remove(&this) {
+        if b != 0 {
+            crate::libc::blocks::release_block(m, b);
+        }
+    }
+    call_vc_impl(m, this, "dealloc", &[]);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "CTTelephonyNetworkInfo",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", network_info_init),
+            ("subscriberCellularProvider", cellular_provider),
+            ("subscriberCellularProviderDidUpdateNotifier", notifier),
+            ("setSubscriberCellularProviderDidUpdateNotifier:", set_notifier),
+            ("dealloc", network_info_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "CTCarrier",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("carrierName", nil_getter),
+            ("mobileCountryCode", nil_getter),
+            ("mobileNetworkCode", nil_getter),
+            ("isoCountryCode", nil_getter),
+            ("allowsVOIP", bool_no),
+        ],
+    },
+    ClassTemplate {
+        name: "TWTweetComposeViewController",
+        superclass: Some("UIViewController"),
+        class_methods: &[("canSendTweet", can_send_tweet)],
+        instance_methods: &[
+            ("init", tweet_init),
+            ("setInitialText:", tweet_set_text),
+            ("addImage:", tweet_add),
+            ("addURL:", tweet_add),
+            ("removeAllImages", tweet_remove_all),
+            ("removeAllURLs", tweet_remove_all),
+            ("completionHandler", tweet_handler),
+            ("setCompletionHandler:", tweet_set_handler),
+            ("loadView", tweet_load_view),
+            ("viewDidAppear:", tweet_did_appear),
+            ("alertView:clickedButtonAtIndex:", tweet_alert_clicked),
+            ("dealloc", tweet_dealloc),
+        ],
+    },
+];

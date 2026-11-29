@@ -1,0 +1,825 @@
+use crate::foundation::number::{new_number, number_of, NumberData};
+use crate::foundation::runloop::{RunLoopData, TimerData};
+use crate::foundation::string::{get_or_constant, new_string, to_rust};
+use crate::frameworks::DataFn;
+use crate::objc::{self, alloc_object, free_object, msg, ClassTemplate, Id, Sel, NIL};
+use crate::{HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+
+#[derive(Default)]
+pub struct State {
+    null_allocator: GuestPtr,
+}
+
+const T_NULL: u32 = 16;
+const T_SET: u32 = 17;
+const T_DICTIONARY: u32 = 18;
+const T_ARRAY: u32 = 19;
+const T_DATA: u32 = 20;
+const T_BOOLEAN: u32 = 21;
+const T_NUMBER: u32 = 22;
+const T_STRING: u32 = 7;
+const T_URL: u32 = 29;
+const T_UUID: u32 = 31;
+const T_ERROR: u32 = 34;
+const T_DATE: u32 = 42;
+const T_TIMER: u32 = 47;
+
+fn type_id_of(m: &mut Machine, o: Id) -> u32 {
+    if o == NIL {
+        m.crash("CFGetTypeID called with NULL");
+    }
+    if objc::is_kind_of(m, o, "NSNumber") {
+        return match number_of(m, o) {
+            Some(NumberData::Bool(_)) => T_BOOLEAN,
+            _ => T_NUMBER,
+        };
+    }
+    let table: &[(&str, u32)] = &[
+        ("NSString", T_STRING),
+        ("NSArray", T_ARRAY),
+        ("NSDictionary", T_DICTIONARY),
+        ("NSData", T_DATA),
+        ("NSDate", T_DATE),
+        ("NSURL", T_URL),
+        ("NSNull", T_NULL),
+        ("NSSet", T_SET),
+        ("__NSCFUUID", T_UUID),
+        ("NSError", T_ERROR),
+        ("NSTimer", T_TIMER),
+    ];
+    for (cls, id) in table {
+        if objc::is_kind_of(m, o, cls) {
+            return *id;
+        }
+    }
+    let isa = objc::isa(m, o);
+    let name = m.objc.class_name(isa).to_string();
+    m.crash(&format!("CFGetTypeID on an instance of {name} is not implemented"))
+}
+
+fn get_type_id(m: &mut Machine) {
+    let (o,): (Id,) = m.args();
+    let r = type_id_of(m, o);
+    m.ret_u32(r);
+}
+
+macro_rules! type_id_fn {
+    ($f:ident, $v:expr) => {
+        fn $f(m: &mut Machine) {
+            m.ret_u32($v);
+        }
+    };
+}
+
+type_id_fn!(boolean_type_id, T_BOOLEAN);
+type_id_fn!(data_type_id, T_DATA);
+type_id_fn!(number_type_id, T_NUMBER);
+type_id_fn!(string_type_id, T_STRING);
+
+fn boolean_get_value(m: &mut Machine) {
+    let (b,): (Id,) = m.args();
+    let v = match number_of(m, b) {
+        Some(n) => n.as_f64() != 0.0,
+        None => m.crash(&format!("CFBooleanGetValue on non-boolean {b:#x}")),
+    };
+    m.ret_bool(v);
+}
+
+fn dictionary_create(m: &mut Machine) {
+    let (_alloc, keys, values, n, kcb, vcb): (GuestPtr, GuestPtr, GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    if !super::cf2::callbacks_supported(m, kcb, vcb) {
+        m.crash("CFDictionaryCreate with custom (non-CFType) callbacks is not supported");
+    }
+    let mut pairs = Vec::new();
+    for i in 0..n {
+        let k = m.mem().read_u32(keys + i * 4);
+        let v = m.mem().read_u32(values + i * 4);
+        pairs.push((k, v));
+    }
+    let r = crate::foundation::dictionary::new_dict(m, &pairs);
+    m.ret_u32(r);
+}
+
+fn dictionary_get_count(m: &mut Machine) {
+    let (d,): (Id,) = m.args();
+    let r = msg(m, d, "count", &[]);
+    m.ret_u32(r);
+}
+
+fn error_create(m: &mut Machine) {
+    let (_alloc, domain, code, keys, values, n): (GuestPtr, Id, i32, GuestPtr, GuestPtr, u32) = m.args();
+    let pairs: Vec<(Id, Id)> = (0..n).map(|i| (m.mem().read_u32(keys + i * 4), m.mem().read_u32(values + i * 4))).collect();
+    let info = crate::foundation::dictionary::new_dict(m, &pairs);
+    let cls = objc::class_named(m, "NSError");
+    let e = msg(m, cls, "alloc", &[]);
+    let e = msg(m, e, "initWithDomain:code:userInfo:", &[domain, code as u32, info]);
+    objc::release(m, info);
+    m.ret_u32(e);
+}
+
+fn error_get_code(m: &mut Machine) {
+    let (e,): (Id,) = m.args();
+    let r = msg(m, e, "code", &[]);
+    m.ret_u32(r);
+}
+
+fn error_get_domain(m: &mut Machine) {
+    let (e,): (Id,) = m.args();
+    let r = msg(m, e, "domain", &[]);
+    m.ret_u32(r);
+}
+
+fn error_copy_description(m: &mut Machine) {
+    let (e,): (Id,) = m.args();
+    let d = msg(m, e, "localizedDescription", &[]);
+    let r = objc::retain(m, d);
+    m.ret_u32(r);
+}
+
+fn error_copy_user_info(m: &mut Machine) {
+    let (e,): (Id,) = m.args();
+    let d = msg(m, e, "userInfo", &[]);
+    let r = if d == NIL { crate::foundation::dictionary::new_dict(m, &[]) } else { objc::retain(m, d) };
+    m.ret_u32(r);
+}
+
+fn locale_get_system(m: &mut Machine) {
+    let cls = objc::class_named(m, "NSLocale");
+    let r = msg(m, cls, "systemLocale", &[]);
+    m.ret_u32(r);
+}
+
+fn notification_remove_every(m: &mut Machine) {
+    let (_center, observer): (Id, Id) = m.args();
+    crate::foundation::notification::remove_c_observers(m, observer);
+}
+
+fn read_number(m: &mut Machine, ty: u32, p: GuestPtr) -> NumberData {
+    let mem = m.mem();
+    match ty {
+        1 | 7 => NumberData::Int(mem.read_u8(p) as i8 as i64),
+        2 | 8 => NumberData::Int(mem.read_u16(p) as i16 as i64),
+        3 | 9 | 10 | 14 | 15 => NumberData::Int(mem.read_i32(p) as i64),
+        4 | 11 => NumberData::Int(mem.read_u64(p) as i64),
+        5 | 12 | 16 => NumberData::Float(mem.read_f32(p)),
+        6 | 13 => NumberData::Double(mem.read_f64(p)),
+        _ => m.crash(&format!("CFNumberCreate with invalid CFNumberType {ty}")),
+    }
+}
+
+fn number_create(m: &mut Machine) {
+    let (_alloc, ty, p): (GuestPtr, u32, GuestPtr) = m.args();
+    let v = read_number(m, ty, p);
+    let r = new_number(m, v);
+    m.ret_u32(r);
+}
+
+fn number_formatter_create(m: &mut Machine) {
+    let (_alloc, locale, style): (GuestPtr, Id, u32) = m.args();
+    let cls = objc::class_named(m, "NSNumberFormatter");
+    let f = msg(m, cls, "alloc", &[]);
+    let f = msg(m, f, "init", &[]);
+    msg(m, f, "setNumberStyle:", &[style]);
+    if locale != NIL {
+        msg(m, f, "setLocale:", &[locale]);
+    }
+    m.ret_u32(f);
+}
+
+fn number_formatter_value(m: &mut Machine) {
+    let (f, s, rangep, ty, out): (Id, Id, GuestPtr, u32, GuestPtr) = m.args();
+    let text = to_rust(m, s);
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let (loc, len) = if rangep != 0 { (m.mem().read_u32(rangep) as usize, m.mem().read_u32(rangep + 4) as usize) } else { (0, units.len()) };
+    let end = (loc + len).min(units.len());
+    let sub = String::from_utf16_lossy(&units[loc.min(end)..end]);
+    let subs = new_string(m, &sub);
+    let n = msg(m, f, "numberFromString:", &[subs]);
+    objc::release(m, subs);
+    let Some(v) = (if n == NIL { None } else { number_of(m, n) }) else {
+        m.ret_bool(false);
+        return;
+    };
+    let ok = super::cf2::store_number(m, v, ty as i32, out);
+    if ok && rangep != 0 {
+        m.mem_mut().write_u32(rangep + 4, (end - loc) as u32);
+    }
+    m.ret_bool(ok);
+}
+
+fn app_name(m: &mut Machine, app: Id) -> String {
+    let a = to_rust(m, app);
+    if a == "kCFPreferencesCurrentApplication" { m.bundle.identifier().to_string() } else { a }
+}
+
+fn check_user_host(m: &mut Machine, user: Id, host: Id, what: &str) {
+    let u = to_rust(m, user);
+    let h = to_rust(m, host);
+    if u != "kCFPreferencesCurrentUser" || (h != "kCFPreferencesAnyHost" && h != "kCFPreferencesCurrentHost") {
+        m.crash(&format!("{what} for user {u} / host {h} is not implemented (only the current user)"));
+    }
+}
+
+fn prefs_copy_app_value(m: &mut Machine) {
+    let (key, app): (Id, Id) = m.args();
+    let name = app_name(m, app);
+    let store = crate::foundation::defaults::named_domain(m, &name);
+    let v = crate::foundation::dictionary::get(m, store, key);
+    let r = objc::retain(m, v);
+    m.ret_u32(r);
+}
+
+fn prefs_copy_key_list(m: &mut Machine) {
+    let (app, user, host): (Id, Id, Id) = m.args();
+    check_user_host(m, user, host, "CFPreferencesCopyKeyList");
+    let name = app_name(m, app);
+    let domain = crate::foundation::defaults::named_domain(m, &name);
+    let store = crate::foundation::dictionary::entries(m, domain);
+    if store.is_empty() {
+        m.ret_u32(NIL);
+        return;
+    }
+    let keys: Vec<Id> = store.iter().map(|(k, _)| *k).collect();
+    let r = crate::foundation::array::new_array(m, &keys);
+    m.ret_u32(r);
+}
+
+fn prefs_set_value(m: &mut Machine) {
+    let (key, value, app, user, host): (Id, Id, Id, Id, Id) = m.args();
+    check_user_host(m, user, host, "CFPreferencesSetValue");
+    let name = app_name(m, app);
+    let store = crate::foundation::defaults::named_domain(m, &name);
+    if value == NIL {
+        msg(m, store, "removeObjectForKey:", &[key]);
+    } else {
+        msg(m, store, "setObject:forKey:", &[value, key]);
+    }
+}
+
+fn prefs_synchronize(m: &mut Machine) {
+    let (app, user, host): (Id, Id, Id) = m.args();
+    check_user_host(m, user, host, "CFPreferencesSynchronize");
+    let name = app_name(m, app);
+    let ok = crate::foundation::defaults::synchronize_domain(m, &name);
+    m.ret_bool(ok);
+}
+
+pub struct TimerCallout {
+    callout: GuestPtr,
+    info: GuestPtr,
+    release: GuestPtr,
+}
+
+fn absolute_now() -> f64 {
+    crate::libc::time::unix_now() - crate::foundation::date::REFERENCE_EPOCH
+}
+
+fn timer_create(m: &mut Machine) {
+    let (_alloc, fire, interval, _flags, _order, callout, ctx): (GuestPtr, f64, f64, u32, i32, GuestPtr, GuestPtr) = m.args();
+    let (mut info, retain, release) = if ctx != 0 { (m.mem().read_u32(ctx + 4), m.mem().read_u32(ctx + 8), m.mem().read_u32(ctx + 12)) } else { (0, 0, 0) };
+    if retain != 0 {
+        info = m.call_guest(retain, &[info]).0;
+    }
+    let tcls = objc::class_named(m, "__CFRunLoopTimerCallout");
+    let target = alloc_object(m, tcls);
+    m.objc.set_host(target, TimerCallout { callout, info, release });
+    let cls = objc::class_named(m, "NSTimer");
+    let t = alloc_object(m, cls);
+    let fire_at = m.now_seconds() + (fire - absolute_now()).max(0.0);
+    let sel = objc::sel(m, "fire:");
+    m.objc.set_host(
+        t,
+        TimerData {
+            fire_at,
+            interval: if interval <= 0.0 { 0.0001 } else { interval },
+            repeats: interval > 0.0,
+            target,
+            selector: sel,
+            user_info: NIL,
+            valid: true,
+            scheduled: false,
+            thread: 0,
+        },
+    );
+    m.ret_u32(t);
+}
+
+fn callout_fire(m: &mut Machine) {
+    let (this, _sel, timer): (Id, Sel, Id) = m.args();
+    let Some((f, info)) = m.objc.host::<TimerCallout>(this).map(|c| (c.callout, c.info)) else { return };
+    m.call_guest(f, &[timer, info]);
+}
+
+fn callout_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((info, release)) = m.objc.host::<TimerCallout>(this).map(|c| (c.info, c.release)) {
+        if release != 0 {
+            m.call_guest(release, &[info]);
+        }
+    }
+    free_object(m, this);
+}
+
+fn run_loop_add_timer(m: &mut Machine) {
+    let (rl, t, _mode): (Id, Id, Id) = m.args();
+    let tid = match m.objc.host::<RunLoopData>(rl) {
+        Some(d) => d.thread,
+        None => m.crash(&format!("CFRunLoopAddTimer on invalid run loop {rl:#x}")),
+    };
+    crate::foundation::runloop::add_timer_on(m, t, tid);
+}
+
+fn timer_invalidate(m: &mut Machine) {
+    let (t,): (Id,) = m.args();
+    msg(m, t, "invalidate", &[]);
+}
+
+fn timer_set_next_fire(m: &mut Machine) {
+    let (t, fire): (Id, f64) = m.args();
+    let at = m.now_seconds() + (fire - absolute_now()).max(0.0);
+    match m.objc.host_mut::<TimerData>(t) {
+        Some(d) => d.fire_at = at,
+        None => m.crash(&format!("CFRunLoopTimerSetNextFireDate on invalid timer {t:#x}")),
+    }
+}
+
+const MAC_ROMAN_HIGH: [u16; 128] = [
+    0x00C4, 0x00C5, 0x00C7, 0x00C9, 0x00D1, 0x00D6, 0x00DC, 0x00E1, 0x00E0, 0x00E2, 0x00E4, 0x00E3, 0x00E5, 0x00E7, 0x00E9, 0x00E8, 0x00EA, 0x00EB, 0x00ED, 0x00EC, 0x00EE, 0x00EF, 0x00F1, 0x00F3, 0x00F2, 0x00F4, 0x00F6, 0x00F5, 0x00FA, 0x00F9, 0x00FB, 0x00FC, 0x2020, 0x00B0, 0x00A2, 0x00A3, 0x00A7, 0x2022, 0x00B6, 0x00DF, 0x00AE, 0x00A9, 0x2122, 0x00B4, 0x00A8, 0x2260, 0x00C6, 0x00D8, 0x221E, 0x00B1, 0x2264, 0x2265, 0x00A5, 0x00B5, 0x2202, 0x2211, 0x220F, 0x03C0, 0x222B, 0x00AA, 0x00BA, 0x03A9, 0x00E6, 0x00F8, 0x00BF, 0x00A1, 0x00AC, 0x221A, 0x0192, 0x2248, 0x2206, 0x00AB, 0x00BB, 0x2026, 0x00A0, 0x00C0, 0x00C3, 0x00D5, 0x0152, 0x0153, 0x2013, 0x2014, 0x201C, 0x201D, 0x2018, 0x2019, 0x00F7, 0x25CA, 0x00FF, 0x0178, 0x2044, 0x20AC, 0x2039, 0x203A, 0xFB01, 0xFB02, 0x2021, 0x00B7, 0x201A, 0x201E, 0x2030, 0x00C2, 0x00CA, 0x00C1, 0x00CB, 0x00C8, 0x00CD, 0x00CE, 0x00CF, 0x00CC, 0x00D3, 0x00D4, 0xF8FF, 0x00D2, 0x00DA, 0x00DB, 0x00D9, 0x0131, 0x02C6, 0x02DC, 0x00AF, 0x02D8, 0x02D9, 0x02DA, 0x00B8, 0x02DD, 0x02DB, 0x02C7,
+];
+
+const ENC_MAC_ROMAN: u32 = 0;
+const ENC_UNICODE: u32 = 0x0100;
+const ENC_LATIN1: u32 = 0x0201;
+const ENC_WIN_LATIN1: u32 = 0x0500;
+const ENC_ASCII: u32 = 0x0600;
+const ENC_UTF8: u32 = 0x0800_0100;
+const ENC_UTF16BE: u32 = 0x1000_0100;
+const ENC_UTF16LE: u32 = 0x1400_0100;
+const ENC_UTF32: u32 = 0x0c00_0100;
+const ENC_UTF32BE: u32 = 0x1800_0100;
+const ENC_UTF32LE: u32 = 0x1c00_0100;
+
+fn encode_char(c: char, enc: u32) -> Option<Vec<u8>> {
+    let u = c as u32;
+    match enc {
+        ENC_UTF8 => Some(c.to_string().into_bytes()),
+        ENC_ASCII => (u < 0x80).then(|| vec![u as u8]),
+        ENC_LATIN1 | ENC_WIN_LATIN1 => (u < 0x100).then(|| vec![u as u8]),
+        ENC_MAC_ROMAN => {
+            if u < 0x80 {
+                Some(vec![u as u8])
+            } else {
+                MAC_ROMAN_HIGH.iter().position(|x| *x as u32 == u).map(|i| vec![0x80 + i as u8])
+            }
+        }
+        ENC_UNICODE | ENC_UTF16LE | ENC_UTF16BE => {
+            let mut buf = [0u16; 2];
+            let units = c.encode_utf16(&mut buf);
+            Some(units.iter().flat_map(|w| if enc == ENC_UTF16BE { w.to_be_bytes() } else { w.to_le_bytes() }).collect())
+        }
+        ENC_UTF32 | ENC_UTF32LE => Some(u.to_le_bytes().to_vec()),
+        ENC_UTF32BE => Some(u.to_be_bytes().to_vec()),
+        _ => None,
+    }
+}
+
+fn known_encoding(enc: u32) -> bool {
+    matches!(enc, ENC_MAC_ROMAN | ENC_UNICODE | ENC_LATIN1 | ENC_WIN_LATIN1 | ENC_ASCII | ENC_UTF8 | ENC_UTF16BE | ENC_UTF16LE | ENC_UTF32 | ENC_UTF32BE | ENC_UTF32LE)
+}
+
+fn decode(bytes: &[u8], enc: u32, external: bool) -> Option<String> {
+    match enc {
+        ENC_UTF8 => {
+            let b = if external && bytes.starts_with(&[0xef, 0xbb, 0xbf]) { &bytes[3..] } else { bytes };
+            String::from_utf8(b.to_vec()).ok()
+        }
+        ENC_ASCII => bytes.iter().map(|b| (*b < 0x80).then_some(*b as char)).collect(),
+        ENC_LATIN1 | ENC_WIN_LATIN1 => Some(bytes.iter().map(|b| *b as char).collect()),
+        ENC_MAC_ROMAN => bytes.iter().map(|b| if *b < 0x80 { Some(*b as char) } else { char::from_u32(MAC_ROMAN_HIGH[(*b - 0x80) as usize] as u32) }).collect(),
+        ENC_UNICODE | ENC_UTF16LE | ENC_UTF16BE => {
+            let mut big = enc == ENC_UTF16BE;
+            let mut b = bytes;
+            if enc == ENC_UNICODE && b.len() >= 2 {
+                if b[0] == 0xfe && b[1] == 0xff {
+                    big = true;
+                    b = &b[2..];
+                } else if b[0] == 0xff && b[1] == 0xfe {
+                    b = &b[2..];
+                }
+            }
+            if b.len() % 2 != 0 {
+                return None;
+            }
+            let units: Vec<u16> = b.chunks(2).map(|c| if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) }).collect();
+            String::from_utf16(&units).ok()
+        }
+        ENC_UTF32 | ENC_UTF32LE | ENC_UTF32BE => {
+            let mut big = enc == ENC_UTF32BE;
+            let mut b = bytes;
+            if enc == ENC_UTF32 && b.len() >= 4 {
+                if b[..4] == [0, 0, 0xfe, 0xff] {
+                    big = true;
+                    b = &b[4..];
+                } else if b[..4] == [0xff, 0xfe, 0, 0] {
+                    b = &b[4..];
+                }
+            }
+            if b.len() % 4 != 0 {
+                return None;
+            }
+            b.chunks(4).map(|c| char::from_u32(if big { u32::from_be_bytes([c[0], c[1], c[2], c[3]]) } else { u32::from_le_bytes([c[0], c[1], c[2], c[3]]) })).collect()
+        }
+        _ => None,
+    }
+}
+
+fn require_encoding(m: &mut Machine, enc: u32, what: &str) {
+    if !known_encoding(enc) {
+        m.crash(&format!("{what} with CFStringEncoding {enc:#x} is not implemented"));
+    }
+}
+
+fn bom(enc: u32) -> &'static [u8] {
+    match enc {
+        ENC_UNICODE => &[0xff, 0xfe],
+        ENC_UTF32 => &[0xff, 0xfe, 0, 0],
+        _ => &[],
+    }
+}
+
+fn string_create_external(m: &mut Machine) {
+    let (_alloc, s, enc, loss): (GuestPtr, Id, u32, u8) = m.args();
+    require_encoding(m, enc, "CFStringCreateExternalRepresentation");
+    let text = to_rust(m, s);
+    let mut out = bom(enc).to_vec();
+    for c in text.chars() {
+        match encode_char(c, enc) {
+            Some(b) => out.extend(b),
+            None if loss != 0 => out.push(loss),
+            None => {
+                m.ret_u32(NIL);
+                return;
+            }
+        }
+    }
+    let r = crate::foundation::data::new_data(m, &out);
+    m.ret_u32(r);
+}
+
+fn string_from_bytes(m: &mut Machine, bytes: &[u8], enc: u32, external: bool, what: &str) -> Id {
+    require_encoding(m, enc, what);
+    match decode(bytes, enc, external) {
+        Some(s) => new_string(m, &s),
+        None => NIL,
+    }
+}
+
+fn string_create_from_external(m: &mut Machine) {
+    let (_alloc, d, enc): (GuestPtr, Id, u32) = m.args();
+    let bytes = crate::foundation::data::bytes_of(m, d);
+    let r = string_from_bytes(m, &bytes, enc, true, "CFStringCreateFromExternalRepresentation");
+    m.ret_u32(r);
+}
+
+fn string_create_with_bytes(m: &mut Machine) {
+    let (_alloc, p, n, enc, external): (GuestPtr, GuestPtr, u32, u32, u8) = m.args();
+    let bytes = if n > 0 { m.mem().bytes(p, n).to_vec() } else { Vec::new() };
+    let r = string_from_bytes(m, &bytes, enc, external != 0, "CFStringCreateWithBytes");
+    m.ret_u32(r);
+}
+
+fn string_create_cstring_no_copy(m: &mut Machine) {
+    let (_alloc, p, enc, dealloc): (GuestPtr, GuestPtr, u32, GuestPtr) = m.args();
+    let bytes = m.mem().cstr_bytes(p).to_vec();
+    let r = string_from_bytes(m, &bytes, enc, false, "CFStringCreateWithCStringNoCopy");
+    let null = null_allocator_value(m);
+    if dealloc != null && m.heap.is_live(p) {
+        m.heap.free(p);
+    }
+    m.ret_u32(r);
+}
+
+fn data_create_no_copy(m: &mut Machine) {
+    let (_alloc, p, n, dealloc): (GuestPtr, GuestPtr, i32, GuestPtr) = m.args();
+    let bytes = if p == 0 || n <= 0 { Vec::new() } else { m.mem().bytes(p, n as u32).to_vec() };
+    let r = crate::foundation::data::new_data(m, &bytes);
+    let null = null_allocator_value(m);
+    if dealloc != null && p != 0 && m.heap.is_live(p) {
+        m.heap.free(p);
+    }
+    m.ret_u32(r);
+}
+
+fn utf16_range(m: &mut Machine, s: Id, loc: u32, len: u32, what: &str) -> Vec<u16> {
+    let text = to_rust(m, s);
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let end = loc as usize + len as usize;
+    if end > units.len() {
+        m.crash(&format!("{what}: range {{{loc}, {len}}} beyond string length {}", units.len()));
+    }
+    units[loc as usize..end].to_vec()
+}
+
+fn string_get_bytes(m: &mut Machine) {
+    let (s, loc, len, enc, loss, external, buf, max, used): (Id, u32, u32, u32, u8, u8, GuestPtr, i32, GuestPtr) = m.args();
+    require_encoding(m, enc, "CFStringGetBytes");
+    let units = utf16_range(m, s, loc, len, "CFStringGetBytes");
+    let mut out: Vec<u8> = if external != 0 { bom(enc).to_vec() } else { Vec::new() };
+    let mut converted = 0usize;
+    let mut i = 0usize;
+    while i < units.len() {
+        let (c, step) = match char::decode_utf16(units[i..].iter().copied()).next() {
+            Some(Ok(c)) => (Some(c), c.len_utf16()),
+            _ => (None, 1),
+        };
+        let bytes = match c.and_then(|c| encode_char(c, enc)) {
+            Some(b) => b,
+            None if loss != 0 => vec![loss],
+            None => break,
+        };
+        if buf != 0 && out.len() + bytes.len() > max.max(0) as usize {
+            break;
+        }
+        out.extend(bytes);
+        converted += step;
+        i += step;
+    }
+    if buf != 0 {
+        m.mem_mut().write_bytes(buf, &out);
+    }
+    if used != 0 {
+        m.mem_mut().write_u32(used, out.len() as u32);
+    }
+    m.ret_u32(converted as u32);
+}
+
+fn string_get_characters(m: &mut Machine) {
+    let (s, loc, len, buf): (Id, u32, u32, GuestPtr) = m.args();
+    let units = utf16_range(m, s, loc, len, "CFStringGetCharacters");
+    for (i, u) in units.iter().enumerate() {
+        m.mem_mut().write_u16(buf + i as u32 * 2, *u);
+    }
+}
+
+fn string_get_characters_ptr(m: &mut Machine) {
+    m.ret_u32(0);
+}
+
+fn string_get_fastest_encoding(m: &mut Machine) {
+    m.ret_u32(ENC_UNICODE);
+}
+
+fn string_lowercase(m: &mut Machine) {
+    let (s, _locale): (Id, Id) = m.args();
+    let text = to_rust(m, s).to_lowercase();
+    let n = new_string(m, &text);
+    msg(m, s, "setString:", &[n]);
+    objc::release(m, n);
+}
+
+fn url_copy_scheme(m: &mut Machine) {
+    let (u,): (Id,) = m.args();
+    let s = msg(m, u, "scheme", &[]);
+    let r = objc::retain(m, s);
+    m.ret_u32(r);
+}
+
+fn url_get_string(m: &mut Machine) {
+    let (u,): (Id,) = m.args();
+    let r = msg(m, u, "relativeString", &[]);
+    m.ret_u32(r);
+}
+
+fn uuid_get_bytes(m: &mut Machine) {
+    let (dest, u): (GuestPtr, Id) = m.args();
+    let b = match m.objc.host::<super::cf::UuidData>(u) {
+        Some(d) => d.0,
+        None => m.crash(&format!("CFUUIDGetUUIDBytes on non-UUID {u:#x}")),
+    };
+    m.mem_mut().write_bytes(dest, &b);
+}
+
+fn stub_binder(m: &mut Machine) {
+    m.crash("dyld_stub_binder was called: lazy symbol pointers are bound at load time, so a lazy stub reached an unbound slot");
+}
+
+fn null_allocator_value(m: &mut Machine) -> GuestPtr {
+    if m.fw.cf5.null_allocator == 0 {
+        let p = m.alloc_static(16);
+        m.mem_mut().fill(p, 0, 16);
+        m.fw.cf5.null_allocator = p;
+    }
+    m.fw.cf5.null_allocator
+}
+
+fn k_allocator_null(m: &mut Machine) -> GuestPtr {
+    let v = null_allocator_value(m);
+    let c = m.alloc_static(4);
+    m.mem_mut().write_u32(c, v);
+    c
+}
+
+fn zero_block(m: &mut Machine, size: u32) -> GuestPtr {
+    let p = m.alloc_static(size);
+    m.mem_mut().fill(p, 0, size);
+    p
+}
+
+fn objc_empty(m: &mut Machine) -> GuestPtr {
+    zero_block(m, 16)
+}
+
+fn edge_insets_zero(m: &mut Machine) -> GuestPtr {
+    zero_block(m, 16)
+}
+
+fn window_level_normal(m: &mut Machine) -> GuestPtr {
+    zero_block(m, 4)
+}
+
+fn cm_time_zero(m: &mut Machine) -> GuestPtr {
+    let p = zero_block(m, 24);
+    m.mem_mut().write_u32(p + 8, 1);
+    m.mem_mut().write_u32(p + 12, 1);
+    p
+}
+
+fn string_cell(m: &mut Machine, v: &str) -> GuestPtr {
+    let o = get_or_constant(m, v);
+    let c = m.alloc_static(4);
+    m.mem_mut().write_u32(c, o);
+    c
+}
+
+macro_rules! strings {
+    ($($f:ident => $v:expr),* $(,)?) => {
+        $(fn $f(m: &mut Machine) -> GuestPtr { string_cell(m, $v) })*
+    };
+}
+
+strings! {
+    s_av_interruption => "AVAudioSessionInterruptionNotification",
+    s_av_interruption_option => "AVAudioSessionInterruptionOptionKey",
+    s_av_interruption_type => "AVAudioSessionInterruptionTypeKey",
+    s_av_port_speaker => "Speaker",
+    s_av_port_headphones => "Headphones",
+    s_av_gravity_aspect => "AVLayerVideoGravityResizeAspect",
+    s_av_did_play_to_end => "AVPlayerItemDidPlayToEndTimeNotification",
+    s_file_creation_date => "NSFileCreationDate",
+    s_file_posix => "NSFilePosixPermissions",
+    s_font_attr => "NSFont",
+    s_fg_color_attr => "NSColor",
+    s_paragraph_attr => "NSParagraphStyle",
+    s_locale_identifier => "locale:identifier",
+    s_url_failing_string => "NSErrorFailingURLStringKey",
+    s_url_error_key => "NSURL",
+    s_url_is_directory => "NSURLIsDirectoryKey",
+    s_url_excluded_backup => "NSURLIsExcludedFromBackupKey",
+    s_url_name => "NSURLNameKey",
+    s_url_parent => "NSURLParentDirectoryURLKey",
+    s_sk_item_id => "id",
+    s_app_status_frame_changed => "UIApplicationDidChangeStatusBarFrameNotification",
+    s_app_status_orientation_changed => "UIApplicationDidChangeStatusBarOrientationNotification",
+    s_app_memory_warning => "UIApplicationDidReceiveMemoryWarningNotification",
+    s_launch_source_app => "UIApplicationLaunchOptionsSourceApplicationKey",
+    s_launch_url => "UIApplicationLaunchOptionsURLKey",
+    s_protected_available => "UIApplicationProtectedDataDidBecomeAvailable",
+    s_protected_unavailable => "UIApplicationProtectedDataWillBecomeUnavailable",
+    s_significant_time => "UIApplicationSignificantTimeChangeNotification",
+    s_status_frame_key => "UIApplicationStatusBarFrameUserInfoKey",
+    s_status_frame_will => "UIApplicationWillChangeStatusBarFrameNotification",
+    s_status_orientation_will => "UIApplicationWillChangeStatusBarOrientationNotification",
+    s_battery_level => "UIDeviceBatteryLevelDidChangeNotification",
+    s_battery_state => "UIDeviceBatteryStateDidChangeNotification",
+    s_proximity => "UIDeviceProximityStateDidChangeNotification",
+    s_kb_did_change_frame => "UIKeyboardDidChangeFrameNotification",
+    s_kb_will_change_frame => "UIKeyboardWillChangeFrameNotification",
+    s_table_selection => "UITableViewSelectionDidChangeNotification",
+    s_window_key => "UIWindowDidBecomeKeyNotification",
+    s_window_visible => "UIWindowDidBecomeVisibleNotification",
+    s_window_resign => "UIWindowDidResignKeyNotification",
+    s_fill_both => "both",
+    s_fill_forwards => "forwards",
+    s_timing_ease_in_out => "easeInEaseOut",
+    s_error_description => "NSDescription",
+    s_addrinfo_failure => "kCFGetAddrInfoFailureKey",
+    s_prefs_any_host => "kCFPreferencesAnyHost",
+    s_prefs_any_user => "kCFPreferencesAnyUser",
+    s_prefs_current_host => "kCFPreferencesCurrentHost",
+    s_prefs_current_user => "kCFPreferencesCurrentUser",
+    s_prefs_current_app => "kCFPreferencesCurrentApplication",
+    s_http_autoredirect => "kCFStreamPropertyHTTPShouldAutoredirect",
+    s_ut_tag_spec => "UTTypeTagSpecification",
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_CFDataCreateWithBytesNoCopy", data_create_no_copy),
+    ("_CFGetTypeID", get_type_id),
+    ("_CFBooleanGetTypeID", boolean_type_id),
+    ("_CFDataGetTypeID", data_type_id),
+    ("_CFNumberGetTypeID", number_type_id),
+    ("_CFStringGetTypeID", string_type_id),
+    ("_CFBooleanGetValue", boolean_get_value),
+    ("_CFDictionaryCreate", dictionary_create),
+    ("_CFDictionaryGetCount", dictionary_get_count),
+    ("_CFErrorCreateWithUserInfoKeysAndValues", error_create),
+    ("_CFErrorGetCode", error_get_code),
+    ("_CFErrorGetDomain", error_get_domain),
+    ("_CFErrorCopyDescription", error_copy_description),
+    ("_CFErrorCopyUserInfo", error_copy_user_info),
+    ("_CFLocaleGetSystem", locale_get_system),
+    ("_CFNotificationCenterRemoveEveryObserver", notification_remove_every),
+    ("_CFNumberCreate", number_create),
+    ("_CFNumberFormatterCreate", number_formatter_create),
+    ("_CFNumberFormatterGetValueFromString", number_formatter_value),
+    ("_CFPreferencesCopyAppValue", prefs_copy_app_value),
+    ("_CFPreferencesCopyKeyList", prefs_copy_key_list),
+    ("_CFPreferencesSetValue", prefs_set_value),
+    ("_CFPreferencesSynchronize", prefs_synchronize),
+    ("_CFRunLoopTimerCreate", timer_create),
+    ("_CFRunLoopAddTimer", run_loop_add_timer),
+    ("_CFRunLoopTimerInvalidate", timer_invalidate),
+    ("_CFRunLoopTimerSetNextFireDate", timer_set_next_fire),
+    ("_CFStringCreateExternalRepresentation", string_create_external),
+    ("_CFStringCreateFromExternalRepresentation", string_create_from_external),
+    ("_CFStringCreateWithBytes", string_create_with_bytes),
+    ("_CFStringCreateWithCStringNoCopy", string_create_cstring_no_copy),
+    ("_CFStringGetBytes", string_get_bytes),
+    ("_CFStringGetCharacters", string_get_characters),
+    ("_CFStringGetCharactersPtr", string_get_characters_ptr),
+    ("_CFStringGetFastestEncoding", string_get_fastest_encoding),
+    ("_CFStringLowercase", string_lowercase),
+    ("_CFURLCopyScheme", url_copy_scheme),
+    ("_CFURLGetString", url_get_string),
+    ("_CFUUIDGetUUIDBytes", uuid_get_bytes),
+    ("dyld_stub_binder", stub_binder),
+];
+
+pub const DATA: &[(&str, DataFn)] = &[
+    ("_kCFAllocatorNull", k_allocator_null),
+    ("__objc_empty_cache", objc_empty),
+    ("__objc_empty_vtable", objc_empty),
+    ("_UIEdgeInsetsZero", edge_insets_zero),
+    ("_UIWindowLevelNormal", window_level_normal),
+    ("_kCMTimeZero", cm_time_zero),
+    ("_AVAudioSessionInterruptionNotification", s_av_interruption),
+    ("_AVAudioSessionInterruptionOptionKey", s_av_interruption_option),
+    ("_AVAudioSessionInterruptionTypeKey", s_av_interruption_type),
+    ("_AVAudioSessionPortBuiltInSpeaker", s_av_port_speaker),
+    ("_AVAudioSessionPortHeadphones", s_av_port_headphones),
+    ("_AVLayerVideoGravityResizeAspect", s_av_gravity_aspect),
+    ("_AVPlayerItemDidPlayToEndTimeNotification", s_av_did_play_to_end),
+    ("_NSFileCreationDate", s_file_creation_date),
+    ("_NSFilePosixPermissions", s_file_posix),
+    ("_NSFontAttributeName", s_font_attr),
+    ("_NSForegroundColorAttributeName", s_fg_color_attr),
+    ("_NSParagraphStyleAttributeName", s_paragraph_attr),
+    ("_NSLocaleIdentifier", s_locale_identifier),
+    ("_NSURLErrorFailingURLStringErrorKey", s_url_failing_string),
+    ("_NSURLErrorKey", s_url_error_key),
+    ("_NSURLIsDirectoryKey", s_url_is_directory),
+    ("_NSURLIsExcludedFromBackupKey", s_url_excluded_backup),
+    ("_NSURLNameKey", s_url_name),
+    ("_NSURLParentDirectoryURLKey", s_url_parent),
+    ("_SKStoreProductParameterITunesItemIdentifier", s_sk_item_id),
+    ("_UIApplicationDidChangeStatusBarFrameNotification", s_app_status_frame_changed),
+    ("_UIApplicationDidChangeStatusBarOrientationNotification", s_app_status_orientation_changed),
+    ("_UIApplicationDidReceiveMemoryWarningNotification", s_app_memory_warning),
+    ("_UIApplicationLaunchOptionsSourceApplicationKey", s_launch_source_app),
+    ("_UIApplicationLaunchOptionsURLKey", s_launch_url),
+    ("_UIApplicationProtectedDataDidBecomeAvailable", s_protected_available),
+    ("_UIApplicationProtectedDataWillBecomeUnavailable", s_protected_unavailable),
+    ("_UIApplicationSignificantTimeChangeNotification", s_significant_time),
+    ("_UIApplicationStatusBarFrameUserInfoKey", s_status_frame_key),
+    ("_UIApplicationWillChangeStatusBarFrameNotification", s_status_frame_will),
+    ("_UIApplicationWillChangeStatusBarOrientationNotification", s_status_orientation_will),
+    ("_UIDeviceBatteryLevelDidChangeNotification", s_battery_level),
+    ("_UIDeviceBatteryStateDidChangeNotification", s_battery_state),
+    ("_UIDeviceProximityStateDidChangeNotification", s_proximity),
+    ("_UIKeyboardDidChangeFrameNotification", s_kb_did_change_frame),
+    ("_UIKeyboardWillChangeFrameNotification", s_kb_will_change_frame),
+    ("_UITableViewSelectionDidChangeNotification", s_table_selection),
+    ("_UIWindowDidBecomeKeyNotification", s_window_key),
+    ("_UIWindowDidBecomeVisibleNotification", s_window_visible),
+    ("_UIWindowDidResignKeyNotification", s_window_resign),
+    ("_kCAFillModeBoth", s_fill_both),
+    ("_kCAFillModeForwards", s_fill_forwards),
+    ("_kCAMediaTimingFunctionEaseInEaseOut", s_timing_ease_in_out),
+    ("_kCFErrorDescriptionKey", s_error_description),
+    ("_kCFGetAddrInfoFailureKey", s_addrinfo_failure),
+    ("_kCFPreferencesAnyHost", s_prefs_any_host),
+    ("_kCFPreferencesAnyUser", s_prefs_any_user),
+    ("_kCFPreferencesCurrentHost", s_prefs_current_host),
+    ("_kCFPreferencesCurrentUser", s_prefs_current_user),
+    ("_kCFPreferencesCurrentApplication", s_prefs_current_app),
+    ("_kCFStreamPropertyHTTPShouldAutoredirect", s_http_autoredirect),
+    ("_kUTTypeTagSpecificationKey", s_ut_tag_spec),
+];
+
+pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
+    name: "__CFRunLoopTimerCallout",
+    superclass: Some("NSObject"),
+    class_methods: &[],
+    instance_methods: &[("fire:", callout_fire), ("dealloc", callout_dealloc)],
+}];

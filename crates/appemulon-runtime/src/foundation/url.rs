@@ -1,0 +1,835 @@
+use super::string::{new_autoreleased, to_rust};
+use crate::objc::{self, alloc_object, autorelease, free_object, msg, ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+
+pub struct UrlData {
+    pub s: String,
+}
+
+pub fn new_url(m: &mut Machine, s: &str) -> Id {
+    let cls = objc::class_named(m, "NSURL");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, UrlData { s: s.to_string() });
+    autorelease(m, o)
+}
+
+pub fn new_file_url(m: &mut Machine, path: &str) -> Id {
+    new_url(m, &format!("file://localhost{}", percent_path(path)))
+}
+
+fn percent_path(p: &str) -> String {
+    let mut out = String::new();
+    for b in p.bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~!$&'()*+,;=:@".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+pub fn url_string(m: &mut Machine, u: Id) -> String {
+    m.objc.host::<UrlData>(u).map(|d| d.s.clone()).unwrap_or_default()
+}
+
+fn valid_url(s: &str) -> bool {
+    !s.is_empty() && !s.contains(' ') && !s.contains('"') && !s.contains('<') && !s.contains('>')
+}
+
+fn url_with_string(m: &mut Machine) {
+    let (_cls, _sel, s): (Class, Sel, Id) = m.args();
+    let text = to_rust(m, s);
+    let r = if valid_url(&text) { new_url(m, &text) } else { NIL };
+    m.ret_u32(r);
+}
+
+fn url_with_string_relative(m: &mut Machine) {
+    let (_cls, _sel, s, base): (Class, Sel, Id, Id) = m.args();
+    let text = to_rust(m, s);
+    let b = if base == NIL { String::new() } else { url_string(m, base) };
+    let full = if text.contains("://") || b.is_empty() {
+        text
+    } else if text.starts_with('/') {
+        match b.find("://").and_then(|i| b[i + 3..].find('/').map(|j| i + 3 + j)) {
+            Some(end) => format!("{}{text}", &b[..end]),
+            None => format!("{b}{text}"),
+        }
+    } else {
+        format!("{}/{text}", b.rsplit_once('/').map(|x| x.0).unwrap_or(&b))
+    };
+    let r = if valid_url(&full) { new_url(m, &full) } else { NIL };
+    m.ret_u32(r);
+}
+
+fn file_url_with_path(m: &mut Machine) {
+    let (_cls, _sel, p): (Class, Sel, Id) = m.args();
+    let path = to_rust(m, p);
+    let r = new_file_url(m, &path);
+    m.ret_u32(r);
+}
+
+fn init_with_string(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, Id) = m.args();
+    let text = to_rust(m, s);
+    if valid_url(&text) {
+        m.objc.set_host(this, UrlData { s: text });
+        m.ret_u32(this);
+    } else {
+        free_object(m, this);
+        m.ret_u32(0);
+    }
+}
+
+fn dir_path(path: String, dir: bool) -> String {
+    if dir && !path.ends_with('/') { format!("{path}/") } else { path }
+}
+
+fn file_url_with_path_dir(m: &mut Machine) {
+    let (_cls, _sel, p, dir): (Class, Sel, Id, bool) = m.args();
+    let path = dir_path(to_rust(m, p), dir);
+    let r = new_file_url(m, &path);
+    m.ret_u32(r);
+}
+
+fn init_file_url_dir(m: &mut Machine) {
+    let (this, _sel, p, dir): (Id, Sel, Id, bool) = m.args();
+    let path = dir_path(to_rust(m, p), dir);
+    m.objc.set_host(this, UrlData { s: format!("file://localhost{}", percent_path(&path)) });
+    m.ret_u32(this);
+}
+
+fn absolute_url(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(this);
+}
+
+fn base_url(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn file_path_of(m: &mut Machine, url: Id) -> Option<String> {
+    let s = url_string(m, url);
+    if !s.starts_with("file:") {
+        return None;
+    }
+    super::string::unescape_percent(&split(&s).2)
+}
+
+fn set_resource_value(m: &mut Machine) {
+    let (this, _sel, value, key, err): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let k = to_rust(m, key);
+    let path = file_path_of(m, this);
+    let exists = path.as_ref().is_some_and(|p| m.fs.is_dir(p) || m.fs.resolve(p).is_some_and(|h| h.host.exists()));
+    if !exists {
+        if err != 0 {
+            let e = super::error::new_error(m, "NSCocoaErrorDomain", 4, "The file doesn't exist.");
+            m.mem_mut().write_u32(err, e);
+        }
+        m.ret_bool(false);
+        return;
+    }
+    let norm = m.fs.normalize(&path.unwrap_or_default());
+    let value = objc::retain(m, value);
+    if let Some(old) = m.fw.foundation.url_resources.insert((norm, k), value) {
+        objc::release(m, old);
+    }
+    m.ret_bool(true);
+}
+
+fn get_resource_value(m: &mut Machine) {
+    let (this, _sel, out, key, err): (Id, Sel, GuestPtr, Id, GuestPtr) = m.args();
+    let k = to_rust(m, key);
+    let Some(path) = file_path_of(m, this) else {
+        if out != 0 {
+            m.mem_mut().write_u32(out, NIL);
+        }
+        m.ret_bool(true);
+        return;
+    };
+    let norm = m.fs.normalize(&path);
+    let host = m.fs.resolve(&norm).map(|h| h.host);
+    let is_dir = m.fs.is_dir(&norm);
+    let exists = is_dir || host.as_ref().is_some_and(|h| h.exists());
+    if !exists {
+        if err != 0 {
+            let e = super::error::new_error(m, "NSCocoaErrorDomain", 260, "The file couldn't be opened because there is no such file.");
+            m.mem_mut().write_u32(err, e);
+        }
+        m.ret_bool(false);
+        return;
+    }
+    let stored = m.fw.foundation.url_resources.get(&(norm.clone(), k.clone())).copied();
+    let v = match (stored, k.as_str()) {
+        (Some(v), _) => v,
+        (None, "NSURLIsDirectoryKey") => super::number::new_number_autoreleased(m, super::number::NumberData::Bool(is_dir)),
+        (None, "NSURLIsRegularFileKey") => super::number::new_number_autoreleased(m, super::number::NumberData::Bool(!is_dir)),
+        (None, "NSURLIsExcludedFromBackupKey") => super::number::new_number_autoreleased(m, super::number::NumberData::Bool(false)),
+        (None, "NSURLNameKey") => {
+            let name = norm.rsplit('/').next().unwrap_or("").to_string();
+            new_autoreleased(m, &name)
+        }
+        (None, "NSURLFileSizeKey") => {
+            let len = host.and_then(|h| std::fs::metadata(h).ok()).filter(|md| md.is_file()).map(|md| md.len());
+            match len {
+                Some(l) => super::number::new_number_autoreleased(m, super::number::NumberData::UInt(l)),
+                None => NIL,
+            }
+        }
+        _ => NIL,
+    };
+    if out != 0 {
+        m.mem_mut().write_u32(out, v);
+    }
+    m.ret_bool(true);
+}
+
+fn init_file_url(m: &mut Machine) {
+    let (this, _sel, p): (Id, Sel, Id) = m.args();
+    let path = to_rust(m, p);
+    m.objc.set_host(this, UrlData { s: format!("file://localhost{}", percent_path(&path)) });
+    m.ret_u32(this);
+}
+
+fn split(s: &str) -> (String, String, String, String, String) {
+    let (scheme, rest) = match s.find("://") {
+        Some(i) => (s[..i].to_string(), &s[i + 3..]),
+        None => match s.find(':') {
+            Some(i) => (s[..i].to_string(), &s[i + 1..]),
+            None => (String::new(), s),
+        },
+    };
+    let (authority, path_q) = match rest.find('/') {
+        Some(i) if s.contains("://") => (&rest[..i], &rest[i..]),
+        _ if s.contains("://") => (rest, ""),
+        _ => ("", rest),
+    };
+    let (path_q, fragment) = match path_q.find('#') {
+        Some(i) => (&path_q[..i], path_q[i + 1..].to_string()),
+        None => (path_q, String::new()),
+    };
+    let (path, query) = match path_q.find('?') {
+        Some(i) => (path_q[..i].to_string(), path_q[i + 1..].to_string()),
+        None => (path_q.to_string(), String::new()),
+    };
+    (scheme, authority.to_string(), path, query, fragment)
+}
+
+fn part(m: &mut Machine, f: fn(&str) -> Option<String>) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = url_string(m, this);
+    let r = match f(&s) {
+        Some(v) => new_autoreleased(m, &v),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn absolute_string(m: &mut Machine) {
+    part(m, |s| Some(s.to_string()))
+}
+
+fn scheme(m: &mut Machine) {
+    part(m, |s| Some(split(s).0))
+}
+
+fn host(m: &mut Machine) {
+    part(m, |s| {
+        let a = split(s).1;
+        let a = a.rsplit('@').next().unwrap_or("").to_string();
+        let h = a.split(':').next().unwrap_or("").to_string();
+        if h.is_empty() { None } else { Some(h) }
+    })
+}
+
+fn path(m: &mut Machine) {
+    part(m, |s| {
+        super::string::unescape_percent(&split(s).2).map(|p| if p.len() > 1 && p.ends_with('/') { p.trim_end_matches('/').to_string() } else { p })
+    })
+}
+
+fn query(m: &mut Machine) {
+    part(m, |s| {
+        let q = split(s).3;
+        if q.is_empty() { None } else { Some(q) }
+    })
+}
+
+fn fragment(m: &mut Machine) {
+    part(m, |s| {
+        let f = split(s).4;
+        if f.is_empty() { None } else { Some(f) }
+    })
+}
+
+fn last_path_component(m: &mut Machine) {
+    part(m, |s| Some(super::string::last_component(&split(s).2)))
+}
+
+fn is_file_url(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = url_string(m, this);
+    m.ret_bool(s.starts_with("file:"));
+}
+
+fn url_by_appending_path_component(m: &mut Machine) {
+    let (this, _sel, comp): (Id, Sel, Id) = m.args();
+    let s = url_string(m, this);
+    let c = to_rust(m, comp);
+    let r = new_url(m, &format!("{}/{}", s.trim_end_matches('/'), percent_path(&c)));
+    m.ret_u32(r);
+}
+
+fn url_is_equal(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let a = url_string(m, this);
+    let b = if other == NIL { None } else { m.objc.host::<UrlData>(other).map(|d| d.s.clone()) };
+    m.ret_bool(b.as_deref() == Some(a.as_str()));
+}
+
+fn url_hash(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = url_string(m, this);
+    m.ret_u32(super::string::hash_str(&s));
+}
+
+fn url_copy(m: &mut Machine) {
+    let (this, _sel, _z): (Id, Sel, u32) = m.args();
+    let r = objc::retain(m, this);
+    m.ret_u32(r);
+}
+
+pub struct RequestData {
+    pub url: Id,
+    pub method: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Id,
+    pub body_stream: Id,
+    pub extra: RequestExtra,
+    pub timeout: f64,
+}
+
+#[derive(Clone, Copy)]
+pub struct RequestExtra {
+    pub cache_policy: u32,
+    pub handle_cookies: bool,
+    pub pipelining: bool,
+    pub service_type: u32,
+    pub main_document: Id,
+}
+
+impl Default for RequestExtra {
+    fn default() -> Self {
+        RequestExtra { cache_policy: 0, handle_cookies: true, pipelining: false, service_type: 0, main_document: NIL }
+    }
+}
+
+fn new_request(m: &mut Machine, cls: Class, url: Id, timeout: f64) -> Id {
+    let o = alloc_object(m, cls);
+    let url = objc::retain(m, url);
+    m.objc.set_host(o, RequestData { url, method: "GET".into(), headers: Vec::new(), body: NIL, body_stream: NIL, extra: RequestExtra::default(), timeout });
+    o
+}
+
+fn request_with_url(m: &mut Machine) {
+    let (cls, _sel, url): (Class, Sel, Id) = m.args();
+    let o = new_request(m, cls, url, 60.0);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn request_with_url_cache(m: &mut Machine) {
+    let (cls, _sel, url, _policy, timeout): (Class, Sel, Id, u32, f64) = m.args();
+    let o = new_request(m, cls, url, timeout);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn init_request(m: &mut Machine) {
+    let (this, _sel, url): (Id, Sel, Id) = m.args();
+    let url = objc::retain(m, url);
+    m.objc.set_host(this, RequestData { url, method: "GET".into(), headers: Vec::new(), body: NIL, body_stream: NIL, extra: RequestExtra::default(), timeout: 60.0 });
+    m.ret_u32(this);
+}
+
+fn init_request_cache(m: &mut Machine) {
+    let (this, _sel, url, _policy, timeout): (Id, Sel, Id, u32, f64) = m.args();
+    let url = objc::retain(m, url);
+    m.objc.set_host(this, RequestData { url, method: "GET".into(), headers: Vec::new(), body: NIL, body_stream: NIL, extra: RequestExtra::default(), timeout });
+    m.ret_u32(this);
+}
+
+fn request_url(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<RequestData>(this).map(|d| d.url).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn request_method(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = m.objc.host::<RequestData>(this).map(|d| d.method.clone()).unwrap_or_default();
+    let r = new_autoreleased(m, &s);
+    m.ret_u32(r);
+}
+
+fn set_http_method(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, Id) = m.args();
+    let v = to_rust(m, s);
+    if let Some(d) = m.objc.host_mut::<RequestData>(this) {
+        d.method = v;
+    }
+}
+
+fn set_http_body(m: &mut Machine) {
+    let (this, _sel, body): (Id, Sel, Id) = m.args();
+    let body = objc::retain(m, body);
+    let old = m.objc.host_mut::<RequestData>(this).map(|d| (std::mem::replace(&mut d.body, body), std::mem::replace(&mut d.body_stream, NIL)));
+    if let Some((a, b)) = old {
+        objc::release(m, a);
+        objc::release(m, b);
+    }
+}
+
+fn set_http_body_stream(m: &mut Machine) {
+    let (this, _sel, stream): (Id, Sel, Id) = m.args();
+    let stream = objc::retain(m, stream);
+    let old = m.objc.host_mut::<RequestData>(this).map(|d| (std::mem::replace(&mut d.body_stream, stream), std::mem::replace(&mut d.body, NIL)));
+    if let Some((a, b)) = old {
+        objc::release(m, a);
+        objc::release(m, b);
+    }
+}
+
+fn http_body_stream(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<RequestData>(this).map(|d| d.body_stream).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn all_header_fields(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let headers = m.objc.host::<RequestData>(this).map(|d| d.headers.clone()).unwrap_or_default();
+    if headers.is_empty() {
+        m.ret_u32(NIL);
+        return;
+    }
+    let pairs: Vec<(Id, Id)> = headers.iter().map(|(k, v)| (new_autoreleased(m, k), new_autoreleased(m, v))).collect();
+    let d = super::dictionary::new_dict(m, &pairs);
+    let r = autorelease(m, d);
+    m.ret_u32(r);
+}
+
+fn http_body(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<RequestData>(this).map(|d| d.body).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn set_header(m: &mut Machine) {
+    let (this, _sel, value, field): (Id, Sel, Id, Id) = m.args();
+    let v = to_rust(m, value);
+    let f = to_rust(m, field);
+    if let Some(d) = m.objc.host_mut::<RequestData>(this) {
+        d.headers.retain(|(k, _)| !k.eq_ignore_ascii_case(&f));
+        d.headers.push((f, v));
+    }
+}
+
+fn add_header(m: &mut Machine) {
+    let (this, _sel, value, field): (Id, Sel, Id, Id) = m.args();
+    let v = to_rust(m, value);
+    let f = to_rust(m, field);
+    if let Some(d) = m.objc.host_mut::<RequestData>(this) {
+        match d.headers.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(&f)) {
+            Some(e) => {
+                e.1 = format!("{},{v}", e.1);
+            }
+            None => d.headers.push((f, v)),
+        }
+    }
+}
+
+fn set_timeout(m: &mut Machine) {
+    let (this, _sel, t): (Id, Sel, f64) = m.args();
+    if let Some(d) = m.objc.host_mut::<RequestData>(this) {
+        d.timeout = t;
+    }
+}
+
+fn with_extra(m: &mut Machine, this: Id, f: impl FnOnce(&mut RequestExtra)) {
+    if let Some(d) = m.objc.host_mut::<RequestData>(this) {
+        f(&mut d.extra);
+    }
+}
+
+fn extra_of(m: &Machine, this: Id) -> RequestExtra {
+    m.objc.host::<RequestData>(this).map(|d| d.extra).unwrap_or_default()
+}
+
+fn set_cache_policy(m: &mut Machine) {
+    let (this, _sel, p): (Id, Sel, u32) = m.args();
+    with_extra(m, this, |e| e.cache_policy = p);
+}
+
+fn cache_policy(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = extra_of(m, this).cache_policy;
+    m.ret_u32(r);
+}
+
+fn set_handle_cookies(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    with_extra(m, this, |e| e.handle_cookies = v);
+}
+
+fn handle_cookies(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = extra_of(m, this).handle_cookies;
+    m.ret_bool(r);
+}
+
+fn set_pipelining(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    with_extra(m, this, |e| e.pipelining = v);
+}
+
+fn pipelining(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = extra_of(m, this).pipelining;
+    m.ret_bool(r);
+}
+
+fn set_service_type(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, u32) = m.args();
+    with_extra(m, this, |e| e.service_type = v);
+}
+
+fn service_type(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = extra_of(m, this).service_type;
+    m.ret_u32(r);
+}
+
+fn set_main_document(m: &mut Machine) {
+    let (this, _sel, u): (Id, Sel, Id) = m.args();
+    let u = objc::retain(m, u);
+    let old = m.objc.host_mut::<RequestData>(this).map(|d| std::mem::replace(&mut d.extra.main_document, u));
+    if let Some(o) = old {
+        objc::release(m, o);
+    }
+}
+
+fn main_document(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = extra_of(m, this).main_document;
+    m.ret_u32(r);
+}
+
+fn timeout_interval(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<RequestData>(this).map(|d| d.timeout).unwrap_or(60.0);
+    m.ret_f64(r);
+}
+
+fn set_request_url(m: &mut Machine) {
+    let (this, _sel, u): (Id, Sel, Id) = m.args();
+    let u = objc::retain(m, u);
+    let old = m.objc.host_mut::<RequestData>(this).map(|d| std::mem::replace(&mut d.url, u));
+    if let Some(o) = old {
+        objc::release(m, o);
+    }
+}
+
+fn header_value(m: &mut Machine) {
+    let (this, _sel, field): (Id, Sel, Id) = m.args();
+    let f = to_rust(m, field);
+    let v = m
+        .objc
+        .host::<RequestData>(this)
+        .and_then(|d| d.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(&f)).map(|x| x.1.clone()));
+    let r = match v {
+        Some(v) => new_autoreleased(m, &v),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn request_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    super::urlprotocol::forget_request(m, this);
+    if let Some((u, b, s, md)) = m.objc.host::<RequestData>(this).map(|d| (d.url, d.body, d.body_stream, d.extra.main_document)) {
+        objc::release(m, u);
+        objc::release(m, b);
+        objc::release(m, s);
+        objc::release(m, md);
+    }
+    free_object(m, this);
+}
+
+fn request_copy(m: &mut Machine) {
+    let (this, _sel, _z): (Id, Sel, u32) = m.args();
+    let Some((url, method, headers, body, body_stream, timeout, extra)) = m
+        .objc
+        .host::<RequestData>(this)
+        .map(|d| (d.url, d.method.clone(), d.headers.clone(), d.body, d.body_stream, d.timeout, d.extra))
+    else {
+        m.ret_u32(0);
+        return;
+    };
+    let cls = objc::isa(m, this);
+    let o = alloc_object(m, cls);
+    let url = objc::retain(m, url);
+    let body = objc::retain(m, body);
+    let body_stream = objc::retain(m, body_stream);
+    objc::retain(m, extra.main_document);
+    m.objc.set_host(o, RequestData { url, method, headers, body, body_stream, extra, timeout });
+    super::urlprotocol::copy_properties(m, this, o);
+    m.ret_u32(o);
+}
+
+pub struct ConnectionData {
+    pub request: Id,
+    pub delegate: Id,
+    pub cancelled: bool,
+}
+
+fn offline_error(m: &mut Machine, url: Id) -> Id {
+    let e = super::error::new_error(m, "NSURLErrorDomain", -1009, "The Internet connection appears to be offline.");
+    let _ = url;
+    e
+}
+
+fn send_async(m: &mut Machine) {
+    let (_cls, _sel, req, queue, handler): (Class, Sel, Id, Id, GuestPtr) = m.args();
+    let url = if req == NIL { NIL } else { msg(m, req, "URL", &[]) };
+    let e = offline_error(m, url);
+    super::ops::enqueue_block_call(m, queue, handler, &[NIL, NIL, e], &[e]);
+}
+
+fn deliver_failure(m: &mut Machine) {
+    let (conn, _sel, _arg): (Id, Sel, Id) = m.args();
+    let Some((req, delegate, cancelled)) = m
+        .objc
+        .host::<ConnectionData>(conn)
+        .map(|d| (d.request, d.delegate, d.cancelled))
+    else {
+        return;
+    };
+    if cancelled {
+        return;
+    }
+    let url = m.objc.host::<RequestData>(req).map(|d| d.url).unwrap_or(0);
+    let err = offline_error(m, url);
+    if objc::responds_to(m, delegate, "connection:didFailWithError:") {
+        msg(m, delegate, "connection:didFailWithError:", &[conn, err]);
+    }
+}
+
+fn start_connection(m: &mut Machine, conn: Id) {
+    let req = m.objc.host::<ConnectionData>(conn).map(|d| d.request).unwrap_or(NIL);
+    if let Some(cls) = super::urlprotocol::protocol_for(m, req) {
+        super::urlprotocol::start_with_protocol(m, conn, cls, req);
+        return;
+    }
+    let s = objc::sel(m, "_appemulonDeliverFailure:");
+    super::runloop::schedule_perform_current(m, conn, s, NIL, 0.0);
+}
+
+fn connection_with_request(m: &mut Machine) {
+    let (cls, _sel, req, delegate): (Class, Sel, Id, Id) = m.args();
+    let o = alloc_object(m, cls);
+    let req = objc::retain(m, req);
+    let delegate = objc::retain(m, delegate);
+    m.objc.set_host(o, ConnectionData { request: req, delegate, cancelled: false });
+    start_connection(m, o);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn init_connection(m: &mut Machine) {
+    let (this, _sel, req, delegate): (Id, Sel, Id, Id) = m.args();
+    let req = objc::retain(m, req);
+    let delegate = objc::retain(m, delegate);
+    m.objc.set_host(this, ConnectionData { request: req, delegate, cancelled: false });
+    start_connection(m, this);
+    m.ret_u32(this);
+}
+
+fn init_connection_start(m: &mut Machine) {
+    let (this, _sel, req, delegate, start): (Id, Sel, Id, Id, bool) = m.args();
+    let req = objc::retain(m, req);
+    let delegate = objc::retain(m, delegate);
+    m.objc.set_host(this, ConnectionData { request: req, delegate, cancelled: false });
+    if start {
+        start_connection(m, this);
+    }
+    m.ret_u32(this);
+}
+
+fn connection_start(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    start_connection(m, this);
+}
+
+fn connection_cancel(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    super::urlprotocol::cancel_connection(m, this);
+    if let Some(d) = m.objc.host_mut::<ConnectionData>(this) {
+        d.cancelled = true;
+    }
+}
+
+fn schedule_in_run_loop(m: &mut Machine) {
+    let (_this, _sel, _rl, _mode): (Id, Sel, Id, Id) = m.args();
+}
+
+fn send_sync(m: &mut Machine) {
+    let (_cls, _sel, req, response, err): (Class, Sel, Id, GuestPtr, GuestPtr) = m.args();
+    if super::urlprotocol::protocol_for(m, req).is_some() {
+        m.crash("+[NSURLConnection sendSynchronousRequest:returningResponse:error:] through a registered NSURLProtocol is not implemented");
+    }
+    if response != 0 {
+        m.mem_mut().write_u32(response, 0);
+    }
+    if err != 0 {
+        let url = m.objc.host::<RequestData>(req).map(|d| d.url).unwrap_or(0);
+        let e = offline_error(m, url);
+        m.mem_mut().write_u32(err, e);
+    }
+    m.ret_u32(0);
+}
+
+fn can_handle_request(m: &mut Machine) {
+    let (_cls, _sel, req): (Class, Sel, Id) = m.args();
+    let url = m.objc.host::<RequestData>(req).map(|d| d.url).unwrap_or(0);
+    let s = url_string(m, url);
+    m.ret_bool(s.starts_with("http:") || s.starts_with("https:") || s.starts_with("file:"));
+}
+
+fn connection_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    super::urlprotocol::forget_connection(m, this);
+    if let Some((r, d)) = m.objc.host::<ConnectionData>(this).map(|d| (d.request, d.delegate)) {
+        objc::release(m, r);
+        objc::release(m, d);
+    }
+    free_object(m, this);
+}
+
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "NSURL",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("URLWithString:", url_with_string),
+            ("URLWithString:relativeToURL:", url_with_string_relative),
+            ("fileURLWithPath:", file_url_with_path),
+            ("fileURLWithPath:isDirectory:", file_url_with_path_dir),
+        ],
+        instance_methods: &[
+            ("initWithString:", init_with_string),
+            ("initFileURLWithPath:", init_file_url),
+            ("initFileURLWithPath:isDirectory:", init_file_url_dir),
+            ("absoluteURL", absolute_url),
+            ("baseURL", base_url),
+            ("relativeString", absolute_string),
+            ("relativePath", path),
+            ("setResourceValue:forKey:error:", set_resource_value),
+            ("getResourceValue:forKey:error:", get_resource_value),
+            ("absoluteString", absolute_string),
+            ("description", absolute_string),
+            ("scheme", scheme),
+            ("host", host),
+            ("path", path),
+            ("query", query),
+            ("fragment", fragment),
+            ("lastPathComponent", last_path_component),
+            ("isFileURL", is_file_url),
+            ("URLByAppendingPathComponent:", url_by_appending_path_component),
+            ("isEqual:", url_is_equal),
+            ("hash", url_hash),
+            ("copyWithZone:", url_copy),
+        ],
+    },
+    ClassTemplate {
+        name: "NSURLRequest",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("requestWithURL:", request_with_url),
+            ("requestWithURL:cachePolicy:timeoutInterval:", request_with_url_cache),
+        ],
+        instance_methods: &[
+            ("initWithURL:", init_request),
+            ("initWithURL:cachePolicy:timeoutInterval:", init_request_cache),
+            ("URL", request_url),
+            ("HTTPMethod", request_method),
+            ("HTTPBody", http_body),
+            ("HTTPBodyStream", http_body_stream),
+            ("allHTTPHeaderFields", all_header_fields),
+            ("valueForHTTPHeaderField:", header_value),
+            ("cachePolicy", cache_policy),
+            ("timeoutInterval", timeout_interval),
+            ("HTTPShouldHandleCookies", handle_cookies),
+            ("HTTPShouldUsePipelining", pipelining),
+            ("networkServiceType", service_type),
+            ("mainDocumentURL", main_document),
+            ("dealloc", request_dealloc),
+            ("copyWithZone:", request_copy),
+            ("mutableCopyWithZone:", request_copy),
+        ],
+    },
+    ClassTemplate {
+        name: "NSMutableURLRequest",
+        superclass: Some("NSURLRequest"),
+        class_methods: &[],
+        instance_methods: &[
+            ("setHTTPMethod:", set_http_method),
+            ("setHTTPBody:", set_http_body),
+            ("setHTTPBodyStream:", set_http_body_stream),
+            ("setValue:forHTTPHeaderField:", set_header),
+            ("addValue:forHTTPHeaderField:", add_header),
+            ("setTimeoutInterval:", set_timeout),
+            ("setCachePolicy:", set_cache_policy),
+            ("setHTTPShouldHandleCookies:", set_handle_cookies),
+            ("setHTTPShouldUsePipelining:", set_pipelining),
+            ("setNetworkServiceType:", set_service_type),
+            ("setMainDocumentURL:", set_main_document),
+            ("setURL:", set_request_url),
+        ],
+    },
+    ClassTemplate {
+        name: "NSURLConnection",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("connectionWithRequest:delegate:", connection_with_request),
+            ("sendSynchronousRequest:returningResponse:error:", send_sync),
+            ("sendAsynchronousRequest:queue:completionHandler:", send_async),
+            ("canHandleRequest:", can_handle_request),
+        ],
+        instance_methods: &[
+            ("initWithRequest:delegate:", init_connection),
+            ("initWithRequest:delegate:startImmediately:", init_connection_start),
+            ("start", connection_start),
+            ("cancel", connection_cancel),
+            ("scheduleInRunLoop:forMode:", schedule_in_run_loop),
+            ("unscheduleFromRunLoop:forMode:", schedule_in_run_loop),
+            ("_appemulonDeliverFailure:", deliver_failure),
+            ("dealloc", connection_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "NSURLResponse",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[],
+    },
+    ClassTemplate {
+        name: "NSHTTPURLResponse",
+        superclass: Some("NSURLResponse"),
+        class_methods: &[],
+        instance_methods: &[],
+    },
+];

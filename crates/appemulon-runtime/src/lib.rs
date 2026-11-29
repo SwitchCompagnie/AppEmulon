@@ -1,0 +1,529 @@
+pub mod abi;
+mod alloc;
+mod bundle;
+mod cxx;
+mod dyld;
+mod foundation;
+mod frameworks;
+mod fs;
+mod gles;
+mod libc;
+pub mod objc;
+mod thread;
+mod uikit;
+
+pub use bundle::Bundle;
+
+pub fn app_icon_rgba(bundle: &Bundle, max_size: u32) -> Option<(u32, Vec<u8>)> {
+    let icon = uikit::icon::find_bundle_icon(bundle)?;
+    let size = icon.width.min(max_size);
+    Some((size, uikit::icon::downscale(&icon, size)))
+}
+
+pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    uikit::png::encode(width, height, rgba)
+}
+
+pub fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    uikit::png::decode(bytes).ok().map(|d| (d.width, d.height, d.rgba))
+}
+
+use abi::{ArgCursor, ArgTuple, GuestArg};
+use alloc::Allocator;
+use appemulon_cpu::{Cpu, CpuState, GuestPtr, RunExit};
+use appemulon_macho::MachOImage;
+use dyld::Dyld;
+use objc::ObjC;
+use std::time::Instant;
+use thiserror::Error;
+
+pub type HostFn = fn(&mut Machine);
+
+const MAIN_SLICE_US: u64 = 4000;
+pub const TRAMPOLINE_BASE: GuestPtr = 0x0f00_0000;
+pub const TRAMPOLINE_SIZE: u32 = 0x0010_0000;
+pub const DATA_BASE: GuestPtr = 0x0f10_0000;
+pub const DATA_END: GuestPtr = 0x1000_0000;
+pub const HEAP_BASE: GuestPtr = 0x1000_0000;
+pub const HEAP_END: GuestPtr = 0x3000_0000;
+pub const STACK_REGION_BASE: GuestPtr = 0x3000_0000;
+pub const MAIN_STACK_SIZE: u32 = 0x0010_0000;
+pub const THREAD_STACK_SIZE: u32 = 0x0008_0000;
+pub const STACK_REGION_END: GuestPtr = 0x4000_0000;
+
+#[derive(Debug, Error)]
+pub enum RuntimeError {
+    #[error(transparent)]
+    Macho(#[from] appemulon_macho::MachoError),
+    #[error(transparent)]
+    Cpu(#[from] appemulon_cpu::CpuError),
+    #[error("{0}")]
+    Msg(String),
+}
+
+pub struct Machine {
+    pub cpu: Cpu,
+    pub heap: Allocator,
+    pub dyld: Dyld,
+    pub objc: ObjC,
+    pub fw: frameworks::State,
+    pub bundle: Bundle,
+    pub fs: fs::Fs,
+    pub start_time: Instant,
+    data_bump: GuestPtr,
+    host_frames: Vec<String>,
+    current_host_fn: Option<u32>,
+    backtrace_shown: bool,
+    preempt_counter: u32,
+    last_preempt: Instant,
+    pub(crate) guest_levels: Vec<u32>,
+    pub threads: thread::Threads,
+    pub options: Options,
+    pub stats: Stats,
+}
+
+#[derive(Default, Clone)]
+pub struct Stats {
+    pub svc: u64,
+    pub guest_time: f64,
+    pub host_time: f64,
+    pub last_print: f64,
+    pub per_fn: std::collections::HashMap<u32, (u64, f64)>,
+    pub last_frames: u64,
+    pub thread_time: f64,
+    pub samples: std::collections::HashMap<u32, u64>,
+}
+
+#[derive(Default, Clone)]
+pub struct Options {
+    pub stats: bool,
+    pub trace: bool,
+    pub screenshot: Option<std::path::PathBuf>,
+    pub screenshot_after_frames: u64,
+    pub frames_presented: u64,
+    pub taps: Vec<(f32, f32, f64)>,
+    pub tap_releases: Vec<(f32, f32, f64)>,
+}
+
+pub struct GuestUnwind {
+    pub sp: u32,
+}
+
+impl Machine {
+    pub fn unimplemented_imports(&self) -> Vec<String> {
+        dyld::unimplemented_imports(self)
+    }
+
+    pub fn new(bundle: Bundle, image: MachOImage) -> Result<Self, RuntimeError> {
+        image.ensure_decrypted()?;
+        uikit::set_device(uikit::device_for_bundle(&bundle.info));
+        if !image.cpu.is_arm32() {
+            return Err(RuntimeError::Msg(format!(
+                "unsupported cpu {:?}: only armv6/armv7 binaries can run",
+                image.cpu
+            )));
+        }
+        let cpu = Cpu::new()?;
+        let fs = fs::Fs::new(&bundle);
+        let mut m = Machine {
+            cpu,
+            heap: Allocator::new(HEAP_BASE, HEAP_END),
+            dyld: Dyld::new(image),
+            objc: ObjC::default(),
+            fw: frameworks::State::default(),
+            bundle,
+            fs,
+            start_time: Instant::now(),
+            data_bump: DATA_BASE,
+            host_frames: Vec::new(),
+            current_host_fn: None,
+            backtrace_shown: false,
+            preempt_counter: 0,
+            last_preempt: Instant::now(),
+            guest_levels: Vec::new(),
+            threads: thread::Threads::default(),
+            options: Options::default(),
+            stats: Stats::default(),
+        };
+        m.dyld_init()?;
+        Ok(m)
+    }
+
+    fn dyld_init(&mut self) -> Result<(), RuntimeError> {
+        dyld::map_image(self);
+        dyld::install_return_trampoline(self);
+        objc::register_host_classes(self);
+        dyld::bind_all(self).map_err(RuntimeError::Msg)?;
+        objc::load_image(self);
+        Ok(())
+    }
+
+    pub fn alloc_static(&mut self, size: u32) -> GuestPtr {
+        let p = (self.data_bump + 15) & !15;
+        let end = p + size.max(1);
+        if end > DATA_END {
+            panic!("runtime static data region exhausted");
+        }
+        self.data_bump = end;
+        p
+    }
+
+    pub fn alloc_static_cstr(&mut self, s: &str) -> GuestPtr {
+        let p = self.alloc_static(s.len() as u32 + 1);
+        self.cpu.mem_mut().write_cstr(p, s.as_bytes());
+        p
+    }
+
+    pub fn mem(&self) -> &appemulon_cpu::Memory {
+        self.cpu.mem()
+    }
+
+    pub fn mem_mut(&mut self) -> &mut appemulon_cpu::Memory {
+        self.cpu.mem_mut()
+    }
+
+    pub fn args<T: ArgTuple>(&self) -> T {
+        let mut c = ArgCursor::new(self, 0);
+        T::read_all(&mut c, self)
+    }
+
+    pub fn args_stret<T: ArgTuple>(&self) -> (GuestPtr, T) {
+        let dest = self.cpu.reg(0);
+        let mut c = ArgCursor::new(self, 1);
+        (dest, T::read_all(&mut c, self))
+    }
+
+    pub fn ret_u32(&mut self, v: u32) {
+        self.cpu.set_reg(0, v);
+    }
+
+    pub fn ret_i32(&mut self, v: i32) {
+        self.cpu.set_reg(0, v as u32);
+    }
+
+    pub fn ret_bool(&mut self, v: bool) {
+        self.cpu.set_reg(0, v as u32);
+    }
+
+    pub fn ret_u64(&mut self, v: u64) {
+        self.cpu.set_reg(0, v as u32);
+        self.cpu.set_reg(1, (v >> 32) as u32);
+    }
+
+    pub fn ret_f32(&mut self, v: f32) {
+        self.cpu.set_reg(0, v.to_bits());
+    }
+
+    pub fn ret_f64(&mut self, v: f64) {
+        self.ret_u64(v.to_bits());
+    }
+
+    pub fn ret_words(&mut self, dest: GuestPtr, words: &[u32]) {
+        for (i, w) in words.iter().enumerate() {
+            self.mem_mut().write_u32(dest + 4 * i as u32, *w);
+        }
+    }
+
+    pub fn ret_struct<T: GuestStruct>(&mut self, dest: GuestPtr, v: T) {
+        v.write(self.mem_mut(), dest);
+    }
+
+    pub fn now_seconds(&self) -> f64 {
+        self.start_time.elapsed().as_secs_f64()
+    }
+
+    pub fn call_guest(&mut self, addr: GuestPtr, args: &[u32]) -> (u32, u32) {
+        let saved = self.cpu.save();
+        let mut sp = saved.regs[13];
+        let stack_words = args.len().saturating_sub(4) as u32;
+        sp = (sp - 64 - stack_words * 4) & !7;
+        for (i, w) in args.iter().enumerate() {
+            if i < 4 {
+                self.cpu.set_reg(i, *w);
+            } else {
+                self.mem_mut().write_u32(sp + (i as u32 - 4) * 4, *w);
+            }
+        }
+        self.cpu.set_reg(13, sp);
+        self.cpu.set_reg(14, self.dyld.return_trampoline);
+        self.cpu.set_pc_with_thumb(addr);
+        self.guest_levels.push(saved.regs[13]);
+        self.run_until_return();
+        self.guest_levels.pop();
+        let r = (self.cpu.reg(0), self.cpu.reg(1));
+        let mut restore = saved;
+        restore.regs[0] = r.0;
+        restore.regs[1] = r.1;
+        self.cpu.restore(&restore);
+        r
+    }
+
+    pub fn call_guest_f32(&mut self, addr: GuestPtr, args: &[u32]) -> f32 {
+        f32::from_bits(self.call_guest(addr, args).0)
+    }
+
+    fn run_until_return(&mut self) {
+        loop {
+            let t0 = if self.options.stats { Some(Instant::now()) } else { None };
+            let sliced = self.options.stats || (self.threads.current.is_none() && !self.threads.list.is_empty());
+            let exit = if sliced { self.cpu.run_for(MAIN_SLICE_US) } else { self.cpu.run() };
+            if let Some(t0) = t0 {
+                self.stats.guest_time += t0.elapsed().as_secs_f64();
+            }
+            match exit {
+                RunExit::Svc(0) => return,
+                RunExit::Svc(n) => {
+                    self.dispatch_svc(n);
+                    self.maybe_preempt_main();
+                }
+                RunExit::Timeout => {
+                    if self.options.stats {
+                        let pc = self.cpu.pc();
+                        *self.stats.samples.entry(pc).or_insert(0) += 1;
+                    }
+                    if self.threads.current.is_none() && !self.threads.list.is_empty() {
+                        self.last_preempt = Instant::now();
+                        thread::run_ready_threads(self);
+                    }
+                }
+                RunExit::Fault(msg) => self.crash(&msg),
+            }
+        }
+    }
+
+    fn maybe_preempt_main(&mut self) {
+        if self.threads.current.is_some() || self.threads.list.is_empty() {
+            return;
+        }
+        self.preempt_counter = self.preempt_counter.wrapping_add(1);
+        if self.preempt_counter & 63 != 0 {
+            return;
+        }
+        let now = Instant::now();
+        if now.duration_since(self.last_preempt) < std::time::Duration::from_millis(4) {
+            return;
+        }
+        self.last_preempt = now;
+        thread::run_ready_threads(self);
+    }
+
+    fn dispatch_svc(&mut self, n: u32) {
+        let Some(entry) = self.dyld.host_fns.get(n as usize) else {
+            self.crash(&format!("svc #{n} has no host function"));
+        };
+        let f = entry.f;
+        if self.options.trace {
+            let line = format!(
+                "[trace{}] {} <- {}
+",
+                self.threads.current.map(|i| format!(" T{}", self.threads.list[i].id)).unwrap_or_default(),
+                entry.name,
+                self.dyld.describe_addr(self.cpu.lr())
+            );
+            libc::write_stderr(line.as_bytes());
+        }
+        let prev = self.current_host_fn.replace(n);
+        let my_level = self.guest_levels.len();
+        let t0 = if self.options.stats { Some(Instant::now()) } else { None };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
+        if let Some(t0) = t0 {
+            let dt = t0.elapsed().as_secs_f64();
+            self.stats.svc += 1;
+            let e = self.stats.per_fn.entry(n).or_insert((0, 0.0));
+            e.0 += 1;
+            e.1 += dt;
+            self.report_stats();
+        }
+        self.current_host_fn = prev;
+        if let Err(payload) = result {
+            if let Some(u) = payload.downcast_ref::<GuestUnwind>() {
+                let boundary = if my_level == 0 {
+                    u32::MAX
+                } else {
+                    self.guest_levels[my_level - 1]
+                };
+                if u.sp < boundary {
+                    self.guest_levels.truncate(my_level);
+                    return;
+                }
+            }
+            let name = self.dyld.host_fns.get(n as usize).map(|e| e.name.clone()).unwrap_or_default();
+            let caller = self.dyld.describe_addr(self.cpu.lr());
+            let thread = self.threads.current.map(|i| format!(" on thread {}", self.threads.list[i].id)).unwrap_or_default();
+            let pc = self.dyld.describe_addr(self.cpu.pc());
+            libc::write_stderr(format!("appemulon:   in {name} called from {caller}{thread} (guest pc {pc})
+").as_bytes());
+            if !self.backtrace_shown {
+                self.backtrace_shown = true;
+                let bt = self.guest_backtrace();
+                libc::write_stderr(bt.as_bytes());
+            }
+            std::panic::resume_unwind(payload);
+        }
+    }
+
+    fn report_stats(&mut self) {
+        let now = self.now_seconds();
+        if now - self.stats.last_print < 5.0 {
+            return;
+        }
+        self.stats.last_print = now;
+        let mut top: Vec<(u32, (u64, f64))> = self.stats.per_fn.iter().map(|(k, v)| (*k, *v)).collect();
+        top.sort_by(|a, b| b.1 .1.total_cmp(&a.1 .1));
+        let fps = (self.options.frames_presented - self.stats.last_frames) as f64 / 5.0;
+        self.stats.last_frames = self.options.frames_presented;
+        let mut s = format!(
+            "[stats] t={now:.1}s calls={} guest={:.2}s threads={} thread_time={:.2}s frames={} fps={fps:.1}
+",
+            self.stats.svc,
+            self.stats.guest_time,
+            self.threads.list.iter().filter(|t| !t.finished).count(),
+            self.stats.thread_time,
+            self.options.frames_presented
+        );
+        for (k, (c, t)) in top.iter().take(12) {
+            let name = self.dyld.host_fns.get(*k as usize).map(|e| e.name.as_str()).unwrap_or("?");
+            s.push_str(&format!("[stats]   {c:>9} calls {t:>8.3}s {name}
+"));
+        }
+        let mut samples: Vec<(u32, u64)> = self.stats.samples.iter().map(|(k, v)| (*k, *v)).collect();
+        samples.sort_by(|a, b| b.1.cmp(&a.1));
+        let total: u64 = samples.iter().map(|x| x.1).sum();
+        for (addr, n) in samples.iter().take(10) {
+            s.push_str(&format!("[sample] {:>5.1}% {addr:#010x} {}
+", *n as f64 * 100.0 / total.max(1) as f64, self.dyld.describe_addr(*addr)));
+        }
+        for (addr, n) in self.cpu.profile_top(25) {
+            s.push_str(&format!("[profile] {n:>12} insn-bytes {addr:#010x} {}
+", self.dyld.describe_addr(addr)));
+        }
+        libc::write_stderr(s.as_bytes());
+    }
+
+    pub fn dispatch_svc_pub(&mut self, n: u32) {
+        self.dispatch_svc(n);
+    }
+
+    pub fn call_host_fn_index(&mut self, n: u32) {
+        self.dispatch_svc(n);
+    }
+
+    pub fn current_fn_name(&self) -> String {
+        self.current_host_fn
+            .and_then(|n| self.dyld.host_fns.get(n as usize))
+            .map(|e| e.name.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn push_frame(&mut self, s: String) {
+        self.host_frames.push(s);
+    }
+
+    pub fn pop_frame(&mut self) {
+        self.host_frames.pop();
+    }
+
+    pub fn guest_backtrace(&self) -> String {
+        let mut out = String::new();
+        let mut fp = self.cpu.reg(7);
+        for _ in 0..24 {
+            if fp == 0 || fp & 3 != 0 || !self.mem().is_valid(fp, 8) {
+                break;
+            }
+            let next = self.mem().read_u32(fp);
+            let lr = self.mem().read_u32(fp + 4);
+            if lr == 0 {
+                break;
+            }
+            out.push_str(&format!("appemulon:   frame {}
+", self.dyld.describe_addr(lr)));
+            if next <= fp {
+                break;
+            }
+            fp = next;
+        }
+        out
+    }
+
+    pub fn crash(&self, msg: &str) -> ! {
+        let st = self.cpu.save();
+        let mut report = String::new();
+        report.push_str(&format!("guest crash: {msg}\n"));
+        for i in 0..16 {
+            report.push_str(&format!("  r{:<2} = {:#010x}", i, st.regs[i]));
+            if i % 4 == 3 {
+                report.push('\n');
+            }
+        }
+        report.push_str(&format!("  cpsr = {:#010x}\n", st.cpsr));
+        let objects: Vec<String> = (0..13)
+            .filter(|i| self.objc.refcounts.contains_key(&st.regs[*i]))
+            .map(|i| format!("r{i}={}", self.objc.class_name(objc::isa(self, st.regs[i]))))
+            .collect();
+        if !objects.is_empty() {
+            report.push_str(&format!("  objects: {}\n", objects.join(" ")));
+        }
+        report.push_str(&format!("  pc   in {}\n", self.dyld.describe_addr(st.regs[15])));
+        report.push_str(&format!("  lr   in {}\n", self.dyld.describe_addr(st.regs[14])));
+        for f in self.host_frames.iter().rev() {
+            report.push_str(&format!("  host frame: {f}\n"));
+        }
+        panic!("{report}");
+    }
+
+    pub fn run_entry(&mut self) -> ! {
+        let (argv, envp, apple, argc) = self.setup_main_stack();
+        objc::run_load_methods(self);
+        let inits = self.dyld.initializers(self.mem());
+        for init in inits {
+            self.call_guest(init, &[argc, argv, envp, apple]);
+        }
+        let entry = self.dyld.image.entry_pc as u32;
+        self.cpu.set_reg(14, self.dyld.return_trampoline);
+        self.cpu.set_pc_with_thumb(entry);
+        self.run_until_return();
+        let code = self.cpu.reg(0);
+        libc::exit_process(self, code as i32)
+    }
+
+    fn setup_main_stack(&mut self) -> (u32, u32, u32, u32) {
+        let top = STACK_REGION_END - 0x1000;
+        let exec_path = self.fs.guest_executable_path();
+        let exec = self.alloc_static_cstr(&exec_path);
+        let apple0 = self.alloc_static_cstr(&format!("executable_path={exec_path}"));
+        let env_home = self.alloc_static_cstr(&format!("HOME={}", self.fs.guest_home()));
+        let env_tmp = self.alloc_static_cstr(&format!("TMPDIR={}/tmp/", self.fs.guest_home()));
+        let env_user = self.alloc_static_cstr("USER=mobile");
+        let env_path = self.alloc_static_cstr("PATH=/usr/bin:/bin:/usr/sbin:/sbin");
+        let words = [1, exec, 0, env_home, env_tmp, env_user, env_path, 0, apple0, 0];
+        let sp = (top - words.len() as u32 * 4) & !15;
+        for (i, w) in words.iter().enumerate() {
+            self.mem_mut().write_u32(sp + i as u32 * 4, *w);
+        }
+        let argv = sp + 4;
+        let envp = sp + 12;
+        let apple = sp + 32;
+        self.cpu.set_reg(13, sp);
+        self.cpu.set_reg(0, 1);
+        self.cpu.set_reg(1, argv);
+        self.cpu.set_reg(2, envp);
+        self.cpu.set_reg(3, apple);
+        self.fw.libc.environ = envp;
+        (argv, envp, apple, 1)
+    }
+
+    pub fn save_cpu(&self) -> CpuState {
+        self.cpu.save()
+    }
+}
+
+pub trait GuestStruct: Sized + Copy {
+    const SIZE: u32;
+    fn read(mem: &appemulon_cpu::Memory, addr: GuestPtr) -> Self;
+    fn write(self, mem: &mut appemulon_cpu::Memory, addr: GuestPtr);
+}
+
+pub fn arg<T: GuestArg>(m: &Machine, index: u32) -> T {
+    let mut c = ArgCursor::new(m, index);
+    T::read(&mut c, m)
+}

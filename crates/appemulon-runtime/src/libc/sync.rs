@@ -1,0 +1,663 @@
+use crate::{thread, HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
+
+const EPERM: i32 = 1;
+const EINVAL: i32 = 22;
+const EBUSY: i32 = 16;
+const EDEADLK: i32 = 11;
+const ETIMEDOUT: i32 = 60;
+const MUTEX_NORMAL: u32 = 0;
+const MUTEX_ERRORCHECK: u32 = 1;
+const MUTEX_RECURSIVE: u32 = 2;
+const MUTEX_SIG_STATIC: u32 = 0x32AA_ABA7;
+const RECURSIVE_SIG_STATIC: u32 = 0x32AA_ABA1;
+const ERRORCHECK_SIG_STATIC: u32 = 0x32AA_ABA2;
+
+#[derive(Default, Clone, Copy)]
+struct Mutex {
+    kind: u32,
+    owner: Option<u32>,
+    depth: u32,
+}
+
+#[derive(Default)]
+struct Cond {
+    next_ticket: u64,
+    waiting: HashMap<u32, (u64, GuestPtr, u32)>,
+    signaled: HashSet<u32>,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Attr {
+    pub detached: bool,
+    pub stack_top: GuestPtr,
+    pub stack_size: u32,
+    pub policy: i32,
+    pub priority: i32,
+}
+
+#[derive(Default)]
+pub struct State {
+    mutexes: HashMap<GuestPtr, Mutex>,
+    mutex_attrs: HashMap<GuestPtr, u32>,
+    conds: HashMap<GuestPtr, Cond>,
+    attrs: HashMap<GuestPtr, Attr>,
+    once_done: HashSet<GuestPtr>,
+    semaphores: HashMap<u32, i64>,
+    pub timed_waits: HashMap<(u32, u32), f64>,
+    next_port: u32,
+    pub thread_ports: HashMap<u32, u32>,
+}
+
+fn mutex_state(m: &mut Machine, mx: GuestPtr) -> &mut Mutex {
+    if !m.fw.libc.sync.mutexes.contains_key(&mx) {
+        let kind = match m.mem().read_u32(mx) {
+            RECURSIVE_SIG_STATIC => MUTEX_RECURSIVE,
+            ERRORCHECK_SIG_STATIC => MUTEX_ERRORCHECK,
+            _ => MUTEX_NORMAL,
+        };
+        m.fw.libc.sync.mutexes.insert(mx, Mutex { kind, owner: None, depth: 0 });
+    }
+    m.fw.libc.sync.mutexes.get_mut(&mx).expect("mutex")
+}
+
+fn mutex_free(m: &Machine, mx: GuestPtr) -> bool {
+    m.fw.libc.sync.mutexes.get(&mx).is_none_or(|x| x.owner.is_none())
+}
+
+fn mutex_take(m: &mut Machine, mx: GuestPtr, depth: u32) {
+    let me = thread::current_id(m);
+    let s = mutex_state(m, mx);
+    s.owner = Some(me);
+    s.depth = depth;
+}
+
+fn mutex_init(m: &mut Machine) {
+    let (mx, attr): (GuestPtr, GuestPtr) = m.args();
+    let kind = if attr == 0 { MUTEX_NORMAL } else { m.fw.libc.sync.mutex_attrs.get(&attr).copied().unwrap_or(MUTEX_NORMAL) };
+    m.mem_mut().write_u32(mx, MUTEX_SIG_STATIC);
+    m.fw.libc.sync.mutexes.insert(mx, Mutex { kind, owner: None, depth: 0 });
+    m.ret_i32(0);
+}
+
+fn mutex_destroy(m: &mut Machine) {
+    let (mx,): (GuestPtr,) = m.args();
+    if !mutex_free(m, mx) {
+        m.ret_i32(EBUSY);
+        return;
+    }
+    m.fw.libc.sync.mutexes.remove(&mx);
+    m.ret_i32(0);
+}
+
+fn mutex_lock(m: &mut Machine) {
+    let (mx,): (GuestPtr,) = m.args();
+    let me = thread::current_id(m);
+    let s = *mutex_state(m, mx);
+    if s.owner == Some(me) {
+        match s.kind {
+            MUTEX_RECURSIVE => {
+                mutex_state(m, mx).depth += 1;
+                m.ret_i32(0);
+            }
+            MUTEX_ERRORCHECK => m.ret_i32(EDEADLK),
+            _ => m.crash(&format!("pthread_mutex_lock: deadlock, mutex {mx:#x} is already held by this thread")),
+        }
+        return;
+    }
+    if !thread::wait_until(m, "a pthread mutex", |m| mutex_free(m, mx)) {
+        return;
+    }
+    mutex_take(m, mx, 1);
+    m.ret_i32(0);
+}
+
+fn mutex_trylock(m: &mut Machine) {
+    let (mx,): (GuestPtr,) = m.args();
+    let me = thread::current_id(m);
+    let s = *mutex_state(m, mx);
+    if s.owner == Some(me) && s.kind == MUTEX_RECURSIVE {
+        mutex_state(m, mx).depth += 1;
+        m.ret_i32(0);
+    } else if s.owner.is_some() {
+        m.ret_i32(EBUSY);
+    } else {
+        mutex_take(m, mx, 1);
+        m.ret_i32(0);
+    }
+}
+
+fn mutex_unlock(m: &mut Machine) {
+    let (mx,): (GuestPtr,) = m.args();
+    let me = thread::current_id(m);
+    let s = *mutex_state(m, mx);
+    if s.owner != Some(me) {
+        if s.kind == MUTEX_NORMAL {
+            s_release(m, mx);
+            m.ret_i32(0);
+        } else {
+            m.ret_i32(EPERM);
+        }
+        return;
+    }
+    let st = mutex_state(m, mx);
+    st.depth = st.depth.saturating_sub(1);
+    if st.depth == 0 {
+        st.owner = None;
+    }
+    m.ret_i32(0);
+}
+
+fn s_release(m: &mut Machine, mx: GuestPtr) {
+    let s = mutex_state(m, mx);
+    s.owner = None;
+    s.depth = 0;
+}
+
+fn mutexattr_init(m: &mut Machine) {
+    let (a,): (GuestPtr,) = m.args();
+    m.fw.libc.sync.mutex_attrs.insert(a, MUTEX_NORMAL);
+    m.ret_i32(0);
+}
+
+fn mutexattr_destroy(m: &mut Machine) {
+    let (a,): (GuestPtr,) = m.args();
+    m.fw.libc.sync.mutex_attrs.remove(&a);
+    m.ret_i32(0);
+}
+
+fn mutexattr_settype(m: &mut Machine) {
+    let (a, t): (GuestPtr, u32) = m.args();
+    if t > MUTEX_RECURSIVE {
+        m.ret_i32(EINVAL);
+        return;
+    }
+    m.fw.libc.sync.mutex_attrs.insert(a, t);
+    m.ret_i32(0);
+}
+
+fn mutexattr_gettype(m: &mut Machine) {
+    let (a, out): (GuestPtr, GuestPtr) = m.args();
+    let t = m.fw.libc.sync.mutex_attrs.get(&a).copied().unwrap_or(MUTEX_NORMAL);
+    m.mem_mut().write_u32(out, t);
+    m.ret_i32(0);
+}
+
+fn cond_init(m: &mut Machine) {
+    let (c, _attr): (GuestPtr, GuestPtr) = m.args();
+    m.fw.libc.sync.conds.insert(c, Cond::default());
+    m.ret_i32(0);
+}
+
+fn cond_destroy(m: &mut Machine) {
+    let (c,): (GuestPtr,) = m.args();
+    let busy = m.fw.libc.sync.conds.get(&c).is_some_and(|x| !x.waiting.is_empty());
+    if busy {
+        m.ret_i32(EBUSY);
+        return;
+    }
+    m.fw.libc.sync.conds.remove(&c);
+    m.ret_i32(0);
+}
+
+fn cond_wait_common(m: &mut Machine, c: GuestPtr, mx: GuestPtr, deadline: Option<f64>) {
+    let me = thread::current_id(m);
+    let registered = m.fw.libc.sync.conds.get(&c).is_some_and(|x| x.waiting.contains_key(&me));
+    if !registered {
+        let s = *mutex_state(m, mx);
+        if s.owner != Some(me) {
+            m.ret_i32(EPERM);
+            return;
+        }
+        let cond = m.fw.libc.sync.conds.entry(c).or_default();
+        cond.next_ticket += 1;
+        let t = cond.next_ticket;
+        cond.waiting.insert(me, (t, mx, s.depth));
+        s_release(m, mx);
+    }
+    let now = m.now_seconds();
+    let start = Instant::now();
+    let limit = deadline.map(|d| (d - now).max(0.0));
+    let timed_out = |s: Instant| limit.is_some_and(|l| s.elapsed().as_secs_f64() >= l);
+    let ready = move |m: &Machine| {
+        let sig = m.fw.libc.sync.conds.get(&c).is_some_and(|x| x.signaled.contains(&me));
+        (sig || timed_out(start) || super::pthread::cancel_requested(m)) && mutex_free(m, mx)
+    };
+    if !thread::wait_until(m, "a pthread condition variable", ready) {
+        return;
+    }
+    let (depth, signaled) = match m.fw.libc.sync.conds.get_mut(&c) {
+        Some(cond) => {
+            let d = cond.waiting.remove(&me).map(|w| w.2).unwrap_or(1);
+            (d, cond.signaled.remove(&me))
+        }
+        None => (1, true),
+    };
+    mutex_take(m, mx, depth.max(1));
+    if !signaled && super::pthread::cancel_requested(m) {
+        super::pthread::act_on_cancel(m);
+        return;
+    }
+    m.ret_i32(if signaled { 0 } else { ETIMEDOUT });
+}
+
+fn cond_wait(m: &mut Machine) {
+    let (c, mx): (GuestPtr, GuestPtr) = m.args();
+    cond_wait_common(m, c, mx, None);
+}
+
+fn cond_timedwait(m: &mut Machine) {
+    let (c, mx, ts): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let secs = m.mem().read_u32(ts) as f64 + m.mem().read_u32(ts + 4) as f64 / 1e9;
+    let unix_now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    let deadline = m.now_seconds() + (secs - unix_now);
+    cond_wait_common(m, c, mx, Some(deadline));
+}
+
+fn cond_timedwait_relative(m: &mut Machine) {
+    let (c, mx, ts): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let secs = m.mem().read_u32(ts) as f64 + m.mem().read_u32(ts + 4) as f64 / 1e9;
+    let deadline = m.now_seconds() + secs;
+    cond_wait_common(m, c, mx, Some(deadline));
+}
+
+fn cond_signal(m: &mut Machine) {
+    let (c,): (GuestPtr,) = m.args();
+    if let Some(cond) = m.fw.libc.sync.conds.get_mut(&c) {
+        let next = cond.waiting.iter().filter(|(t, _)| !cond.signaled.contains(t)).min_by_key(|(_, w)| w.0).map(|(t, _)| *t);
+        if let Some(t) = next {
+            cond.signaled.insert(t);
+        }
+    }
+    m.ret_i32(0);
+}
+
+fn cond_broadcast(m: &mut Machine) {
+    let (c,): (GuestPtr,) = m.args();
+    if let Some(cond) = m.fw.libc.sync.conds.get_mut(&c) {
+        let all: Vec<u32> = cond.waiting.keys().copied().collect();
+        cond.signaled.extend(all);
+    }
+    m.ret_i32(0);
+}
+
+fn condattr_noop(m: &mut Machine) {
+    let (_a,): (GuestPtr,) = m.args();
+    m.ret_i32(0);
+}
+
+fn once(m: &mut Machine) {
+    let (ctl, f): (GuestPtr, GuestPtr) = m.args();
+    if m.fw.libc.sync.once_done.insert(ctl) {
+        m.call_guest(f, &[]);
+    }
+    m.ret_i32(0);
+}
+
+fn attr(m: &mut Machine, a: GuestPtr) -> &mut Attr {
+    m.fw.libc.sync.attrs.entry(a).or_insert(Attr { detached: false, stack_top: 0, stack_size: crate::THREAD_STACK_SIZE, policy: 1, priority: 31 })
+}
+
+pub fn attr_of(m: &Machine, a: GuestPtr) -> Option<Attr> {
+    m.fw.libc.sync.attrs.get(&a).copied()
+}
+
+fn attr_init(m: &mut Machine) {
+    let (a,): (GuestPtr,) = m.args();
+    m.fw.libc.sync.attrs.remove(&a);
+    attr(m, a);
+    m.ret_i32(0);
+}
+
+fn attr_destroy(m: &mut Machine) {
+    let (a,): (GuestPtr,) = m.args();
+    m.fw.libc.sync.attrs.remove(&a);
+    m.ret_i32(0);
+}
+
+fn attr_setdetachstate(m: &mut Machine) {
+    let (a, s): (GuestPtr, u32) = m.args();
+    if s != 1 && s != 2 {
+        m.ret_i32(EINVAL);
+        return;
+    }
+    attr(m, a).detached = s == 2;
+    m.ret_i32(0);
+}
+
+fn attr_getdetachstate(m: &mut Machine) {
+    let (a, out): (GuestPtr, GuestPtr) = m.args();
+    let d = attr(m, a).detached;
+    m.mem_mut().write_u32(out, if d { 2 } else { 1 });
+    m.ret_i32(0);
+}
+
+fn attr_setstacksize(m: &mut Machine) {
+    let (a, n): (GuestPtr, u32) = m.args();
+    if n < 0x4000 {
+        m.ret_i32(EINVAL);
+        return;
+    }
+    if n > crate::THREAD_STACK_SIZE {
+        m.crash(&format!("pthread_attr_setstacksize: stacks larger than {:#x} bytes are not implemented yet (asked {n:#x})", crate::THREAD_STACK_SIZE));
+    }
+    attr(m, a).stack_size = n;
+    m.ret_i32(0);
+}
+
+fn attr_setstack(m: &mut Machine) {
+    let (a, addr, n): (GuestPtr, GuestPtr, u32) = m.args();
+    if n < 0x4000 || addr & 0xfff != 0 {
+        m.ret_i32(EINVAL);
+        return;
+    }
+    let at = attr(m, a);
+    at.stack_top = addr + n;
+    at.stack_size = n;
+    m.ret_i32(0);
+}
+
+fn attr_setstackaddr(m: &mut Machine) {
+    let (a, top): (GuestPtr, GuestPtr) = m.args();
+    if top & 0xfff != 0 {
+        m.ret_i32(EINVAL);
+        return;
+    }
+    attr(m, a).stack_top = top;
+    m.ret_i32(0);
+}
+
+fn attr_getstackaddr(m: &mut Machine) {
+    let (a, out): (GuestPtr, GuestPtr) = m.args();
+    let top = attr(m, a).stack_top;
+    m.mem_mut().write_u32(out, top);
+    m.ret_i32(0);
+}
+
+fn attr_getstack(m: &mut Machine) {
+    let (a, addr_out, size_out): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let at = *attr(m, a);
+    m.mem_mut().write_u32(addr_out, if at.stack_top == 0 { 0 } else { at.stack_top - at.stack_size });
+    m.mem_mut().write_u32(size_out, at.stack_size);
+    m.ret_i32(0);
+}
+
+fn attr_getstacksize(m: &mut Machine) {
+    let (a, out): (GuestPtr, GuestPtr) = m.args();
+    let n = attr(m, a).stack_size;
+    m.mem_mut().write_u32(out, n);
+    m.ret_i32(0);
+}
+
+fn attr_setschedpolicy(m: &mut Machine) {
+    let (a, p): (GuestPtr, i32) = m.args();
+    attr(m, a).policy = p;
+    m.ret_i32(0);
+}
+
+fn attr_setschedparam(m: &mut Machine) {
+    let (a, p): (GuestPtr, GuestPtr) = m.args();
+    let prio = m.mem().read_i32(p);
+    attr(m, a).priority = prio;
+    m.ret_i32(0);
+}
+
+fn attr_getschedparam(m: &mut Machine) {
+    let (a, p): (GuestPtr, GuestPtr) = m.args();
+    let prio = attr(m, a).priority;
+    m.mem_mut().write_u32(p, prio as u32);
+    m.ret_i32(0);
+}
+
+fn yield_np(m: &mut Machine) {
+    thread::block_current_for(m, std::time::Duration::ZERO);
+}
+
+pub fn new_port(m: &mut Machine) -> u32 {
+    if m.fw.libc.sync.next_port == 0 {
+        m.fw.libc.sync.next_port = 0x1003;
+    }
+    m.fw.libc.sync.next_port += 4;
+    m.fw.libc.sync.next_port
+}
+
+fn thread_port(m: &mut Machine, tid: u32) -> u32 {
+    if let Some(p) = m.fw.libc.sync.thread_ports.get(&tid) {
+        return *p;
+    }
+    let p = new_port(m);
+    m.fw.libc.sync.thread_ports.insert(tid, p);
+    p
+}
+
+pub fn thread_port_of(m: &mut Machine, tid: u32) -> u32 {
+    thread_port(m, tid)
+}
+
+fn mach_thread_self(m: &mut Machine) {
+    let tid = thread::current_id(m);
+    let p = thread_port(m, tid);
+    m.ret_u32(p);
+}
+
+fn pthread_mach_thread_np(m: &mut Machine) {
+    let (h,): (GuestPtr,) = m.args();
+    let tid = m.fw.libc.pthread.by_handle.get(&h).copied().unwrap_or(0);
+    let p = thread_port(m, tid);
+    m.ret_u32(p);
+}
+
+fn mach_task_self_data(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(4);
+    m.mem_mut().write_u32(p, 0x103);
+    p
+}
+
+fn semaphore_create(m: &mut Machine) {
+    let (_task, out, _policy, value): (u32, GuestPtr, i32, i32) = m.args();
+    let p = new_port(m);
+    m.fw.libc.sync.semaphores.insert(p, value as i64);
+    m.mem_mut().write_u32(out, p);
+    m.ret_i32(0);
+}
+
+fn semaphore_destroy(m: &mut Machine) {
+    let (_task, s): (u32, u32) = m.args();
+    let r = if m.fw.libc.sync.semaphores.remove(&s).is_some() { 0 } else { 4 };
+    m.ret_i32(r);
+}
+
+fn semaphore_signal(m: &mut Machine) {
+    let (s,): (u32,) = m.args();
+    match m.fw.libc.sync.semaphores.get_mut(&s) {
+        Some(v) => {
+            *v += 1;
+            m.ret_i32(0);
+        }
+        None => m.ret_i32(4),
+    }
+}
+
+fn semaphore_signal_all(m: &mut Machine) {
+    let (s,): (u32,) = m.args();
+    match m.fw.libc.sync.semaphores.get_mut(&s) {
+        Some(v) => {
+            if *v < 0 {
+                *v = 0;
+            }
+            m.ret_i32(0);
+        }
+        None => m.ret_i32(4),
+    }
+}
+
+pub fn semaphore_exists(m: &Machine, s: u32) -> bool {
+    m.fw.libc.sync.semaphores.contains_key(&s)
+}
+
+pub fn semaphore_value(m: &Machine, s: u32) -> Option<i64> {
+    m.fw.libc.sync.semaphores.get(&s).copied()
+}
+
+pub fn semaphore_take(m: &mut Machine, s: u32) {
+    if let Some(v) = m.fw.libc.sync.semaphores.get_mut(&s) {
+        *v -= 1;
+    }
+}
+
+fn semaphore_wait(m: &mut Machine) {
+    let (s,): (u32,) = m.args();
+    if !m.fw.libc.sync.semaphores.contains_key(&s) {
+        m.ret_i32(4);
+        return;
+    }
+    if !thread::wait_until(m, "a mach semaphore", |m| m.fw.libc.sync.semaphores.get(&s).is_none_or(|v| *v > 0)) {
+        return;
+    }
+    if let Some(v) = m.fw.libc.sync.semaphores.get_mut(&s) {
+        *v -= 1;
+    }
+    m.ret_i32(0);
+}
+
+fn atomic_add32(m: &mut Machine) {
+    let (amount, p): (i32, GuestPtr) = m.args();
+    let v = m.mem().read_i32(p).wrapping_add(amount);
+    m.mem_mut().write_u32(p, v as u32);
+    m.ret_i32(v);
+}
+
+fn atomic_add64(m: &mut Machine) {
+    let (amount, p): (i64, GuestPtr) = m.args();
+    let v = (m.mem().read_u64(p) as i64).wrapping_add(amount);
+    m.mem_mut().write_u64(p, v as u64);
+    m.ret_u64(v as u64);
+}
+
+fn atomic_inc32(m: &mut Machine) {
+    let (p,): (GuestPtr,) = m.args();
+    let v = m.mem().read_i32(p).wrapping_add(1);
+    m.mem_mut().write_u32(p, v as u32);
+    m.ret_i32(v);
+}
+
+fn atomic_dec32(m: &mut Machine) {
+    let (p,): (GuestPtr,) = m.args();
+    let v = m.mem().read_i32(p).wrapping_sub(1);
+    m.mem_mut().write_u32(p, v as u32);
+    m.ret_i32(v);
+}
+
+fn atomic_cas32(m: &mut Machine) {
+    let (old, new, p): (u32, u32, GuestPtr) = m.args();
+    let ok = m.mem().read_u32(p) == old;
+    if ok {
+        m.mem_mut().write_u32(p, new);
+    }
+    m.ret_bool(ok);
+}
+
+fn atomic_or32(m: &mut Machine) {
+    let (mask, p): (u32, GuestPtr) = m.args();
+    let v = m.mem().read_u32(p) | mask;
+    m.mem_mut().write_u32(p, v);
+    m.ret_u32(v);
+}
+
+fn atomic_and32(m: &mut Machine) {
+    let (mask, p): (u32, GuestPtr) = m.args();
+    let v = m.mem().read_u32(p) & mask;
+    m.mem_mut().write_u32(p, v);
+    m.ret_u32(v);
+}
+
+fn memory_barrier(_m: &mut Machine) {}
+
+fn thread_policy_set(m: &mut Machine) {
+    let (_thread, _flavor, _info, _count): (u32, u32, GuestPtr, u32) = m.args();
+    m.ret_i32(0);
+}
+
+fn thread_info(m: &mut Machine) {
+    let (_thread, flavor, out, count): (u32, u32, GuestPtr, GuestPtr) = m.args();
+    if flavor != 3 {
+        m.crash(&format!("thread_info: flavor {flavor} is not implemented yet"));
+    }
+    let n = m.mem().read_u32(count).min(10);
+    m.mem_mut().fill(out, 0, n * 4);
+    if n >= 10 {
+        m.mem_mut().write_u32(out + 16, 1);
+        m.mem_mut().write_u32(out + 20, 1);
+        m.mem_mut().write_u32(out + 24, 1);
+    }
+    m.mem_mut().write_u32(count, n);
+    m.ret_i32(0);
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_pthread_mutex_init", mutex_init),
+    ("_pthread_mutex_destroy", mutex_destroy),
+    ("_pthread_mutex_lock", mutex_lock),
+    ("_pthread_mutex_trylock", mutex_trylock),
+    ("_pthread_mutex_unlock", mutex_unlock),
+    ("_pthread_mutexattr_init", mutexattr_init),
+    ("_pthread_mutexattr_destroy", mutexattr_destroy),
+    ("_pthread_mutexattr_settype", mutexattr_settype),
+    ("_pthread_mutexattr_gettype", mutexattr_gettype),
+    ("_pthread_cond_init", cond_init),
+    ("_pthread_cond_destroy", cond_destroy),
+    ("_pthread_cond_wait", cond_wait),
+    ("_pthread_cond_timedwait", cond_timedwait),
+    ("_pthread_cond_timedwait_relative_np", cond_timedwait_relative),
+    ("_pthread_cond_signal", cond_signal),
+    ("_pthread_cond_broadcast", cond_broadcast),
+    ("_pthread_condattr_init", condattr_noop),
+    ("_pthread_condattr_destroy", condattr_noop),
+    ("_pthread_once", once),
+    ("_pthread_attr_init", attr_init),
+    ("_pthread_attr_destroy", attr_destroy),
+    ("_pthread_attr_setdetachstate", attr_setdetachstate),
+    ("_pthread_attr_getdetachstate", attr_getdetachstate),
+    ("_pthread_attr_setstacksize", attr_setstacksize),
+    ("_pthread_attr_setstackaddr", attr_setstackaddr),
+    ("_pthread_attr_getstackaddr", attr_getstackaddr),
+    ("_pthread_attr_getstacksize", attr_getstacksize),
+    ("_pthread_attr_setstack", attr_setstack),
+    ("_pthread_attr_getstack", attr_getstack),
+    ("_pthread_attr_setschedpolicy", attr_setschedpolicy),
+    ("_pthread_attr_setschedparam", attr_setschedparam),
+    ("_pthread_attr_getschedparam", attr_getschedparam),
+    ("_pthread_yield_np", yield_np),
+    ("_pthread_mach_thread_np", pthread_mach_thread_np),
+    ("_mach_thread_self", mach_thread_self),
+    ("_semaphore_create", semaphore_create),
+    ("_semaphore_destroy", semaphore_destroy),
+    ("_semaphore_signal", semaphore_signal),
+    ("_semaphore_signal_all", semaphore_signal_all),
+    ("_semaphore_wait", semaphore_wait),
+    ("_OSAtomicAdd32", atomic_add32),
+    ("_OSAtomicAdd32Barrier", atomic_add32),
+    ("_OSAtomicAdd64", atomic_add64),
+    ("_OSAtomicAdd64Barrier", atomic_add64),
+    ("_OSAtomicIncrement32", atomic_inc32),
+    ("_OSAtomicIncrement32Barrier", atomic_inc32),
+    ("_OSAtomicDecrement32", atomic_dec32),
+    ("_OSAtomicDecrement32Barrier", atomic_dec32),
+    ("_OSAtomicCompareAndSwap32", atomic_cas32),
+    ("_OSAtomicCompareAndSwap32Barrier", atomic_cas32),
+    ("_OSAtomicCompareAndSwapInt", atomic_cas32),
+    ("_OSAtomicCompareAndSwapIntBarrier", atomic_cas32),
+    ("_OSAtomicCompareAndSwapPtr", atomic_cas32),
+    ("_OSAtomicCompareAndSwapPtrBarrier", atomic_cas32),
+    ("_OSAtomicOr32", atomic_or32),
+    ("_OSAtomicOr32Barrier", atomic_or32),
+    ("_OSAtomicAnd32", atomic_and32),
+    ("_OSAtomicAnd32Barrier", atomic_and32),
+    ("_OSMemoryBarrier", memory_barrier),
+    ("_thread_policy_set", thread_policy_set),
+    ("_thread_info", thread_info),
+];
+
+pub const DATA: &[(&str, crate::frameworks::DataFn)] = &[("_mach_task_self_", mach_task_self_data)];

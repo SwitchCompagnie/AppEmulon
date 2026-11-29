@@ -1,0 +1,631 @@
+use crate::library::{self, Entry, Status};
+use crate::runner::{self, Finished, Report, Running};
+use crate::theme::{self, AMBER, BG, FG, GREEN, LINE, MUTED, PINK, PURPLE, SURFACE};
+use eframe::egui::{self, Align, Color32, Layout, RichText, TextureHandle, Vec2};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, Sender};
+
+type ImportResult = Result<Entry, (PathBuf, String)>;
+
+struct CheckResult {
+    path: PathBuf,
+    ok: bool,
+    log: String,
+}
+
+struct ReportView {
+    name: String,
+    report: Report,
+    log: String,
+}
+
+pub struct App {
+    data: PathBuf,
+    entries: Vec<Entry>,
+    icons: HashMap<PathBuf, Option<TextureHandle>>,
+    importing: usize,
+    tx: Sender<ImportResult>,
+    rx: Receiver<ImportResult>,
+    running: Option<Running>,
+    report: Option<ReportView>,
+    notice: Option<String>,
+    filter: String,
+    capture: Option<(PathBuf, u32)>,
+    pending_play: Option<PathBuf>,
+    logo: Option<TextureHandle>,
+    checking: HashSet<PathBuf>,
+    check_tx: Sender<CheckResult>,
+    check_rx: Receiver<CheckResult>,
+    signature: String,
+}
+
+fn window_icon() -> Option<egui::IconData> {
+    let (w, h, rgba) = appemulon_runtime::decode_png(theme::LOGO_PNG)?;
+    let size = w.max(h);
+    let mut out = vec![0u8; (size * size * 4) as usize];
+    let oy = (size - h) / 2;
+    for y in 0..h {
+        let src = (y * w * 4) as usize;
+        let dst = (((y + oy) * size) * 4) as usize;
+        out[dst..dst + (w * 4) as usize].copy_from_slice(&rgba[src..src + (w * 4) as usize]);
+    }
+    Some(egui::IconData { rgba: out, width: size, height: size })
+}
+
+pub fn run() -> eframe::Result {
+    let mut viewport = egui::ViewportBuilder::default().with_title("AppEmulon").with_inner_size([960.0, 660.0]).with_min_inner_size([640.0, 440.0]).with_drag_and_drop(true);
+    if let Some(icon) = window_icon() {
+        viewport = viewport.with_icon(std::sync::Arc::new(icon));
+    }
+    let options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    eframe::run_native("AppEmulon", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}
+
+fn crash_reason(s: &str) -> String {
+    let reason = s.split_once("reason: '").map(|(_, r)| r.trim_end_matches('\'')).unwrap_or(s);
+    let reason = reason.trim_start_matches("*** ");
+    let mut c = reason.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+fn status_from(report: &Report) -> Status {
+    if report.damaged {
+        Status::Damaged
+    } else if report.unsupported {
+        Status::Unsupported(report.missing.first().cloned().unwrap_or_else(|| report.summary.clone()))
+    } else {
+        Status::Crashed(report.summary.clone())
+    }
+}
+
+fn upload_icon(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+    let p = ui.painter();
+    let stroke = egui::Stroke::new(size * 0.075, Color32::WHITE);
+    let c = rect.center();
+    let u = size / 64.0;
+    let top = egui::pos2(c.x, rect.top() + 8.0 * u);
+    p.line_segment([egui::pos2(c.x, rect.top() + 42.0 * u), top], stroke);
+    p.line_segment([egui::pos2(c.x - 13.0 * u, top.y + 13.0 * u), top], stroke);
+    p.line_segment([egui::pos2(c.x + 13.0 * u, top.y + 13.0 * u), top], stroke);
+    let l = rect.left() + 8.0 * u;
+    let r = rect.right() - 8.0 * u;
+    let y0 = rect.top() + 38.0 * u;
+    let y1 = rect.bottom() - 8.0 * u;
+    p.line_segment([egui::pos2(l, y0), egui::pos2(l, y1)], stroke);
+    p.line_segment([egui::pos2(l, y1), egui::pos2(r, y1)], stroke);
+    p.line_segment([egui::pos2(r, y1), egui::pos2(r, y0)], stroke);
+    for corner in [egui::pos2(l, y0), egui::pos2(l, y1), egui::pos2(r, y1), egui::pos2(r, y0), top] {
+        p.circle_filled(corner, stroke.width / 2.0, Color32::WHITE);
+    }
+}
+
+fn relative(ts: u64) -> String {
+    let d = library::now().saturating_sub(ts);
+    match d {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{} min ago", d / 60),
+        3600..=86_399 => format!("{} h ago", d / 3600),
+        _ => format!("{} days ago", d / 86_400),
+    }
+}
+
+impl App {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::install(&cc.egui_ctx);
+        let logo = appemulon_runtime::decode_png(theme::LOGO_PNG).map(|(w, h, rgba)| {
+            let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+            cc.egui_ctx.load_texture("switch-compagnie-logo", img, egui::TextureOptions::LINEAR)
+        });
+        let data = library::data_dir();
+        let entries = library::load(&data);
+        let (tx, rx) = channel();
+        let (check_tx, check_rx) = channel();
+        let signature = runner::emulator_signature();
+        let mut app = App { data, entries, icons: HashMap::new(), importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature };
+        app.start_checks(&cc.egui_ctx);
+        let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+        if args.first().is_some_and(|a| a.as_os_str() == "--play") {
+            args.remove(0);
+            app.pending_play = args.first().cloned();
+        }
+        app.add_paths(args, &cc.egui_ctx);
+        app
+    }
+
+    fn add_paths(&mut self, paths: Vec<PathBuf>, ctx: &egui::Context) {
+        for p in paths {
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            if ext != "ipa" && ext != "app" {
+                self.notice = Some(format!("{} is not an .ipa or .app", p.display()));
+                continue;
+            }
+            self.importing += 1;
+            let tx = self.tx.clone();
+            let data = self.data.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let r = library::inspect(&p, &data).map_err(|e| (p.clone(), e));
+                let _ = tx.send(r);
+                ctx.request_repaint();
+            });
+        }
+    }
+
+    fn start_checks(&mut self, ctx: &egui::Context) {
+        if self.signature.is_empty() {
+            return;
+        }
+        let stale: Vec<PathBuf> = self
+            .entries
+            .iter()
+            .filter(|e| matches!(e.status, Status::Unsupported(_) | Status::Crashed(_) | Status::Damaged) && e.checked_with != self.signature)
+            .map(|e| e.path.clone())
+            .collect();
+        if stale.is_empty() {
+            return;
+        }
+        self.checking.extend(stale.iter().cloned());
+        let tx = self.check_tx.clone();
+        let work = library::work_dir(&self.data);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            for path in stale {
+                let (ok, log) = runner::check(&path, &work);
+                if tx.send(CheckResult { path, ok, log }).is_err() {
+                    break;
+                }
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    fn receive_checks(&mut self) {
+        let mut changed = false;
+        while let Ok(r) = self.check_rx.try_recv() {
+            self.checking.remove(&r.path);
+            let Some(entry) = self.entries.iter_mut().find(|e| e.path == r.path) else { continue };
+            entry.checked_with = self.signature.clone();
+            if r.ok {
+                entry.status = Status::New;
+            } else {
+                let report = runner::analyze(&r.log);
+                entry.status = status_from(&report);
+                let log_path = entry.log_path(&self.data);
+                if let Some(dir) = log_path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = std::fs::write(&log_path, &r.log);
+            }
+            changed = true;
+        }
+        if changed {
+            self.save();
+        }
+    }
+
+    fn save(&mut self) {
+        if let Err(e) = library::save(&self.data, &self.entries) {
+            self.notice = Some(format!("could not save the library: {e}"));
+        }
+    }
+
+    fn receive_imports(&mut self) {
+        while let Ok(r) = self.rx.try_recv() {
+            self.importing = self.importing.saturating_sub(1);
+            match r {
+                Ok(e) => {
+                    if let Some(old) = self.entries.iter_mut().find(|x| x.bundle_id == e.bundle_id || x.path == e.path) {
+                        let last = old.last_played;
+                        let keep = if e.status == Status::Encrypted { Status::Encrypted } else { old.status.clone() };
+                        *old = Entry { last_played: last, status: keep, ..e };
+                        if let Some(icon) = &old.icon {
+                            self.icons.remove(icon);
+                        }
+                    } else {
+                        self.entries.push(e);
+                    }
+                    self.save();
+                    if let Some(want) = self.pending_play.clone() {
+                        if let Some(i) = self.entries.iter().position(|x| x.path == want) {
+                            self.pending_play = None;
+                            if self.entries[i].status == Status::Encrypted {
+                                self.notice = Some(format!("{} is FairPlay-encrypted and cannot run", self.entries[i].name));
+                            } else {
+                                self.launch(i);
+                            }
+                        }
+                    }
+                }
+                Err((p, e)) => {
+                    if self.pending_play.as_ref() == Some(&p) {
+                        self.pending_play = None;
+                    }
+                    self.notice = Some(format!("could not add {}: {e}", p.display()));
+                }
+            }
+        }
+    }
+
+    fn icon(&mut self, ctx: &egui::Context, path: &Option<PathBuf>) -> Option<TextureHandle> {
+        let p = path.as_ref()?;
+        if let Some(t) = self.icons.get(p) {
+            return t.clone();
+        }
+        let tex = std::fs::read(p).ok().and_then(|b| appemulon_runtime::decode_png(&b)).map(|(w, h, rgba)| {
+            let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+            ctx.load_texture(p.to_string_lossy(), img, egui::TextureOptions::LINEAR)
+        });
+        self.icons.insert(p.clone(), tex.clone());
+        tex
+    }
+
+    fn launch(&mut self, index: usize) {
+        if self.running.is_some() {
+            return;
+        }
+        let e = &self.entries[index];
+        match runner::launch(index, &e.path, &library::work_dir(&self.data)) {
+            Ok(r) => {
+                self.running = Some(r);
+                self.entries[index].last_played = library::now();
+                self.save();
+            }
+            Err(err) => self.notice = Some(err),
+        }
+    }
+
+    fn finish(&mut self, f: Finished) {
+        let Some(entry) = self.entries.get_mut(f.index) else { return };
+        let log_path = entry.log_path(&self.data);
+        if let Some(dir) = log_path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&log_path, &f.log);
+        entry.checked_with = self.signature.clone();
+        if f.success || f.stopped_by_user {
+            entry.status = Status::Played;
+        } else {
+            let report = runner::analyze(&f.log);
+            entry.status = status_from(&report);
+            self.report = Some(ReportView { name: entry.name.clone(), report, log: f.log });
+        }
+        self.save();
+    }
+
+    fn show_details(&mut self, index: usize) {
+        let e = &self.entries[index];
+        let log = std::fs::read_to_string(e.log_path(&self.data)).unwrap_or_default();
+        let report = runner::analyze(&log);
+        self.report = Some(ReportView { name: e.name.clone(), report, log });
+    }
+
+    fn header(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("header").exact_height(76.0).frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(22, 0))).show(ctx, |ui| {
+            let full = ui.max_rect();
+            ui.horizontal_centered(|ui| {
+                if let Some(logo) = &self.logo {
+                    ui.add(egui::Image::new((logo.id(), Vec2::new(46.0, 29.0))));
+                }
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.add_space(14.0);
+                    ui.label(RichText::new("APPEMULON").family(theme::title()).size(24.0).color(FG).extra_letter_spacing(3.0));
+                    ui.label(theme::caps("Classic mobile games and apps on your PC", 10.0).color(MUTED));
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(theme::primary("+  Add apps").min_size(Vec2::new(150.0, 36.0))).clicked() {
+                        self.pick_files(ui.ctx());
+                    }
+                    ui.add_sized([220.0, 34.0], egui::TextEdit::singleline(&mut self.filter).hint_text("Search your library").margin(egui::Margin::symmetric(14, 8)));
+                });
+            });
+            let line = egui::Rect::from_min_max(egui::pos2(full.left() - 22.0, full.bottom() - 2.0), egui::pos2(full.right() + 22.0, full.bottom()));
+            theme::gradient_rect(ui.painter(), line, PURPLE, PINK);
+        });
+    }
+
+    fn pick_files(&mut self, ctx: &egui::Context) {
+        if let Some(files) = rfd::FileDialog::new().add_filter("iOS app (.ipa)", &["ipa"]).set_title("Add games and apps").pick_files() {
+            self.notice = None;
+            self.add_paths(files, ctx);
+        }
+    }
+
+    fn footer(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("footer").exact_height(46.0).frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(22, 0)).stroke(egui::Stroke::new(1.0_f32, LINE))).show(ctx, |ui| {
+            ui.horizontal_centered(|ui| {
+                let mut stop = false;
+                if let Some(r) = &self.running {
+                    let name = self.entries.get(r.index).map(|e| e.name.clone()).unwrap_or_default();
+                    ui.spinner();
+                    ui.label(theme::caps(&format!("Running {name}  ·  {}s", r.started.elapsed().as_secs()), 11.0).color(GREEN));
+                    stop = ui.add(theme::secondary("Stop")).clicked();
+                } else if self.importing > 0 {
+                    ui.spinner();
+                    ui.label(theme::caps(&format!("Adding {} app{}…", self.importing, if self.importing == 1 { "" } else { "s" }), 11.0).color(MUTED));
+                } else if let Some(n) = &self.notice {
+                    ui.label(RichText::new(n).color(AMBER));
+                } else {
+                    ui.label(theme::caps("Drop .ipa files anywhere to add them", 10.5).color(MUTED));
+                }
+                if stop {
+                    if let Some(mut r) = self.running.take() {
+                        let f = r.stop();
+                        self.finish(f);
+                    }
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.hyperlink_to(theme::caps("Switch Compagnie", 10.5).color(FG), "https://switchcompagnie.eu");
+                    ui.label(theme::caps("Made by", 10.5).color(MUTED));
+                });
+            });
+        });
+    }
+
+    fn empty_state(&mut self, ui: &mut egui::Ui) {
+        let area = ui.max_rect().shrink(28.0);
+        let hovered = ui.rect_contains_pointer(area);
+        let stroke = egui::Stroke::new(1.5_f32, if hovered { PURPLE } else { LINE });
+        ui.painter().rect(area, 24.0, SURFACE.gamma_multiply(0.6), stroke, egui::StrokeKind::Inside);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(area.height() / 2.0 - 110.0);
+                upload_icon(ui, 64.0);
+                ui.add_space(14.0);
+                ui.label(RichText::new("DROP YOUR GAMES & APPS HERE").family(theme::title()).size(24.0).color(FG).extra_letter_spacing(2.0));
+                ui.add_space(6.0);
+                ui.label(RichText::new("Drag and drop an .ipa file (a game or an app) onto this window to add it to your library.").size(15.0).color(MUTED));
+                ui.add_space(18.0);
+                if ui.add(theme::primary("Choose a file").min_size(Vec2::new(170.0, 38.0))).clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.pick_files(&ctx);
+                }
+            });
+        });
+    }
+
+    fn status_chip(ui: &mut egui::Ui, e: &Entry, checking: bool) {
+        if checking {
+            theme::chip(ui, "Checking…", MUTED);
+            return;
+        }
+        match &e.status {
+            Status::New => theme::chip(ui, "Ready", MUTED),
+            Status::Played => theme::chip(ui, &format!("Opened {}", relative(e.last_played)), GREEN),
+            Status::Encrypted => theme::chip(ui, "Encrypted file", PINK),
+            Status::Unsupported(_) => theme::chip(ui, "Not supported yet", AMBER),
+            Status::Crashed(_) => theme::chip(ui, "Stopped", PINK),
+            Status::Damaged => theme::chip(ui, "Damaged file", PINK),
+        }
+    }
+
+    fn status_text(e: &Entry) -> Option<String> {
+        match &e.status {
+            Status::Encrypted => Some("This copy is protected and cannot be played.".into()),
+            Status::Unsupported(s) => Some(format!("Needs {}", ["Function ", "Class ", "Method "].iter().find_map(|p| s.strip_prefix(p)).unwrap_or(s))),
+            Status::Crashed(s) => Some(crash_reason(s)),
+            Status::Damaged => Some("This copy is damaged and cannot run.".into()),
+            _ => None,
+        }
+    }
+
+    fn list(&mut self, ui: &mut egui::Ui) {
+        let mut order: Vec<usize> = (0..self.entries.len()).collect();
+        order.sort_by_key(|i| std::cmp::Reverse(self.entries[*i].recency()));
+        let needle = self.filter.to_lowercase();
+        let mut play = None;
+        let mut details = None;
+        let mut remove = None;
+        let busy = self.running.is_some();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(14.0);
+            for i in order {
+                let e = self.entries[i].clone();
+                if !needle.is_empty() && !e.name.to_lowercase().contains(&needle) && !e.bundle_id.to_lowercase().contains(&needle) {
+                    continue;
+                }
+                let tex = self.icon(ui.ctx(), &e.icon);
+                let playing = self.running.as_ref().is_some_and(|r| r.index == i);
+                let resp = egui::Frame::new().fill(SURFACE).stroke(egui::Stroke::new(1.0_f32, if playing { GREEN } else { LINE })).corner_radius(18).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        match &tex {
+                            Some(t) => {
+                                ui.add(egui::Image::new((t.id(), Vec2::splat(68.0))).corner_radius(16));
+                            }
+                            None => {
+                                let (r, _) = ui.allocate_exact_size(Vec2::splat(68.0), egui::Sense::hover());
+                                theme::gradient_rect(ui.painter(), r, PURPLE, PINK);
+                                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, e.name.chars().next().unwrap_or('?'), egui::FontId::new(28.0, theme::title()), Color32::WHITE);
+                            }
+                        }
+                        ui.add_space(10.0);
+                        let buttons_w = if e.log_path(&self.data).exists() { 350.0 } else { 250.0 };
+                        let text_w = (ui.available_width() - buttons_w).max(140.0);
+                        ui.allocate_ui_with_layout(Vec2::new(text_w, 68.0), Layout::top_down(Align::Min), |ui| {
+                            ui.set_max_width(text_w);
+                            ui.add_space(2.0);
+                            ui.add(egui::Label::new(RichText::new(&e.name).size(19.0).strong().color(FG)).truncate());
+                            let mut meta = Vec::new();
+                            if !e.version.is_empty() {
+                                meta.push(format!("Version {}", e.version));
+                            }
+                            if !e.min_os.is_empty() {
+                                meta.push(format!("iOS {}+", e.min_os));
+                            }
+                            ui.add(egui::Label::new(theme::caps(&meta.join("   ·   "), 10.0).color(MUTED)).truncate());
+                            ui.horizontal(|ui| {
+                                let checking = self.checking.contains(&e.path);
+                                Self::status_chip(ui, &e, checking);
+                                if let Some(t) = Self::status_text(&e).filter(|_| !checking) {
+                                    ui.add(egui::Label::new(RichText::new(t).size(13.0).color(MUTED)).truncate());
+                                }
+                            });
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.add(theme::secondary("Remove")).on_hover_text("Remove from the library (your .ipa file is kept)").clicked() {
+                                remove = Some(i);
+                            }
+                            if e.log_path(&self.data).exists() && ui.add(theme::secondary("Details")).clicked() {
+                                details = Some(i);
+                            }
+                            let can_play = !busy && e.status != Status::Encrypted;
+                            let label = if playing { "Running" } else { "▶  Launch" };
+                            if ui.add_enabled(can_play, theme::primary(label).min_size(Vec2::new(112.0, 38.0))).clicked() {
+                                play = Some(i);
+                            }
+                        });
+                    });
+                });
+                if resp.response.hovered() && !playing {
+                    ui.painter().rect_stroke(resp.response.rect, 18.0, egui::Stroke::new(1.0_f32, PURPLE.gamma_multiply(0.8)), egui::StrokeKind::Inside);
+                }
+                ui.add_space(10.0);
+            }
+        });
+        if let Some(i) = play {
+            self.launch(i);
+        }
+        if let Some(i) = details {
+            self.show_details(i);
+        }
+        if let Some(i) = remove {
+            if !busy {
+                self.entries.remove(i);
+                self.save();
+            }
+        }
+    }
+
+    fn report_window(&mut self, ctx: &egui::Context) {
+        let Some(view) = &self.report else { return };
+        let mut open = true;
+        let mut close = false;
+        egui::Window::new(RichText::new(view.name.to_uppercase()).family(theme::title()).size(16.0).color(FG)).collapsible(false).resizable(true).default_width(620.0).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(18))).open(&mut open).show(ctx, |ui| {
+            ui.set_min_width(560.0);
+            let line = egui::Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), 2.0));
+            theme::gradient_rect(ui.painter(), line, PURPLE, PINK);
+            ui.add_space(10.0);
+            if view.report.missing.is_empty() {
+                let (label, color) = if view.report.damaged {
+                    ("Damaged file", PINK)
+                } else if view.report.unsupported {
+                    ("Not supported yet", AMBER)
+                } else {
+                    ("Stopped", PINK)
+                };
+                theme::chip(ui, label, color);
+                ui.add_space(6.0);
+                ui.label(RichText::new(&view.report.summary).size(15.0));
+            } else {
+                theme::chip(ui, "Not supported yet", AMBER);
+                ui.add_space(6.0);
+                let n = view.report.missing.len();
+                ui.label(RichText::new(format!("This app uses {n} feature{} that AppEmulon does not support yet:", if n == 1 { "" } else { "s" })).size(15.0));
+                ui.add_space(4.0);
+                egui::Frame::new().fill(BG).corner_radius(12).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
+                    egui::ScrollArea::vertical().id_salt("missing").max_height(220.0).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        for m in &view.report.missing {
+                            ui.label(RichText::new(format!("•  {m}")).monospace().size(13.0).color(FG));
+                        }
+                    });
+                });
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.add(theme::primary("Copy report")).clicked() {
+                    let mut text = format!("{}\n{}\n", view.name, view.report.summary);
+                    for m in &view.report.missing {
+                        text.push_str(&format!("- {m}\n"));
+                    }
+                    ui.ctx().copy_text(text);
+                }
+                if ui.add(theme::secondary("Copy full log")).clicked() {
+                    ui.ctx().copy_text(view.log.clone());
+                }
+                if ui.add(theme::secondary("Close")).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if !open || close {
+            self.report = None;
+        }
+    }
+
+    fn capture(&mut self, ctx: &egui::Context) {
+        let Some((path, frames)) = self.capture.as_mut() else { return };
+        let shot = ctx.input(|i| i.raw.events.iter().find_map(|e| if let egui::Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }));
+        if let Some(img) = shot {
+            let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+            let _ = std::fs::write(&*path, appemulon_runtime::encode_png(img.size[0] as u32, img.size[1] as u32, &rgba));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        *frames += 1;
+        if self.importing == 0 && self.running.is_none() && self.pending_play.is_none() && (30..1000).contains(frames) {
+            *frames = 1000;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+        }
+        ctx.request_repaint();
+    }
+
+    fn drop_overlay(&mut self, ctx: &egui::Context) {
+        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        if !dropped.is_empty() {
+            self.notice = None;
+            self.add_paths(dropped, ctx);
+        }
+        if hovering {
+            let screen = ctx.screen_rect();
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop")));
+            painter.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(3, 3, 8, 225));
+            painter.rect_stroke(screen.shrink(18.0), 24.0, egui::Stroke::new(2.0_f32, PURPLE), egui::StrokeKind::Inside);
+            painter.text(screen.center(), egui::Align2::CENTER_CENTER, "DROP TO ADD", egui::FontId::new(30.0, theme::title()), Color32::WHITE);
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.receive_imports();
+        self.receive_checks();
+        let done = self.running.as_mut().and_then(|r| r.poll());
+        if let Some(f) = done {
+            self.running = None;
+            self.finish(f);
+        }
+        if self.running.is_some() || self.importing > 0 || !self.checking.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        self.header(ctx);
+        self.footer(ctx);
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(22, 0))).show(ctx, |ui| {
+            if self.entries.is_empty() {
+                self.empty_state(ui);
+            } else {
+                self.list(ui);
+            }
+        });
+        self.report_window(ctx);
+        self.drop_overlay(ctx);
+        self.capture(ctx);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(mut r) = self.running.take() {
+            let f = r.stop();
+            self.finish(f);
+        }
+    }
+}

@@ -1,0 +1,101 @@
+use crate::objc::{self, alloc_object, autorelease, free_object, ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+
+pub struct ErrorData {
+    pub domain: Id,
+    pub code: i32,
+    pub user_info: Id,
+}
+
+pub fn new_error(m: &mut Machine, domain: &str, code: i32, desc: &str) -> Id {
+    let cls = objc::class_named(m, "NSError");
+    let d = super::string::new_string(m, domain);
+    let key = super::string::get_or_constant(m, "NSLocalizedDescription");
+    let val = super::string::new_autoreleased(m, desc);
+    let info = super::dictionary::new_dict(m, &[(key, val)]);
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, ErrorData { domain: d, code, user_info: info });
+    autorelease(m, o)
+}
+
+fn error_with_domain(m: &mut Machine) {
+    let (cls, _sel, domain, code, info): (Class, Sel, Id, i32, Id) = m.args();
+    let o = alloc_object(m, cls);
+    let domain = objc::retain(m, domain);
+    let info = objc::retain(m, info);
+    m.objc.set_host(o, ErrorData { domain, code, user_info: info });
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn init_with_domain(m: &mut Machine) {
+    let (this, _sel, domain, code, info): (Id, Sel, Id, i32, Id) = m.args();
+    let domain = objc::retain(m, domain);
+    let info = objc::retain(m, info);
+    m.objc.set_host(this, ErrorData { domain, code, user_info: info });
+    m.ret_u32(this);
+}
+
+fn domain(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ErrorData>(this).map(|d| d.domain).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn code(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ErrorData>(this).map(|d| d.code).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn user_info(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ErrorData>(this).map(|d| d.user_info).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn localized_description(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let info = m.objc.host::<ErrorData>(this).map(|d| d.user_info).unwrap_or(0);
+    let v = if info != NIL {
+        super::dictionary::get_str(m, info, "NSLocalizedDescription")
+    } else {
+        NIL
+    };
+    let r = if v != NIL {
+        v
+    } else {
+        let (dom, code) = {
+            let d = m.objc.host::<ErrorData>(this).map(|d| (d.domain, d.code)).unwrap_or((0, 0));
+            d
+        };
+        let ds = super::string::to_rust(m, dom);
+        super::string::new_autoreleased(m, &format!("The operation couldn't be completed. ({ds} error {code}.)"))
+    };
+    m.ret_u32(r);
+}
+
+fn dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host::<ErrorData>(this) {
+        let (a, b) = (d.domain, d.user_info);
+        objc::release(m, a);
+        objc::release(m, b);
+    }
+    free_object(m, this);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
+    name: "NSError",
+    superclass: Some("NSObject"),
+    class_methods: &[("errorWithDomain:code:userInfo:", error_with_domain)],
+    instance_methods: &[
+        ("initWithDomain:code:userInfo:", init_with_domain),
+        ("domain", domain),
+        ("code", code),
+        ("userInfo", user_info),
+        ("localizedDescription", localized_description),
+        ("description", localized_description),
+        ("dealloc", dealloc),
+    ],
+}];

@@ -1,0 +1,525 @@
+use crate::objc::{
+    self, alloc_object, free_object, isa, msg, msg_send, pop_pool, push_pool, raw_autorelease,
+    raw_release, raw_retain, retain_count, ClassTemplate, Class, Id, Sel, NIL,
+};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+
+fn class_alloc(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let zone_sel = objc::sel(m, "allocWithZone:");
+    let meta = isa(m, cls);
+    let root = objc::class_named(m, "NSObject");
+    let root_meta = isa(m, root);
+    let ours = m.objc.lookup_imp(root_meta, zone_sel);
+    let theirs = m.objc.lookup_imp(meta, zone_sel);
+    if theirs.is_some() && theirs != ours {
+        super::thread::tail_send(m, cls, zone_sel, &[0]);
+        return;
+    }
+    let o = alloc_object(m, cls);
+    m.ret_u32(o);
+}
+
+fn class_alloc_with_zone(m: &mut Machine) {
+    let (cls, _sel, _zone): (Class, Sel, u32) = m.args();
+    let o = alloc_object(m, cls);
+    m.ret_u32(o);
+}
+
+fn class_new(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let o = msg(m, cls, "alloc", &[]);
+    let r = msg(m, o, "init", &[]);
+    m.ret_u32(r);
+}
+
+fn class_self(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    m.ret_u32(cls);
+}
+
+fn class_superclass(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let r = m.objc.superclass_of(cls);
+    m.ret_u32(r);
+}
+
+fn class_description(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let name = m.objc.class_name(cls).to_string();
+    let s = super::string::new_autoreleased(m, &name);
+    m.ret_u32(s);
+}
+
+fn class_instances_respond(m: &mut Machine) {
+    let (cls, _sel, s): (Class, Sel, Sel) = m.args();
+    let r = m.objc.lookup_imp(cls, s).is_some();
+    m.ret_bool(r);
+}
+
+fn class_is_subclass_of(m: &mut Machine) {
+    let (cls, _sel, other): (Class, Sel, Class) = m.args();
+    let r = m.objc.is_subclass(cls, other);
+    m.ret_bool(r);
+}
+
+fn class_conforms(m: &mut Machine) {
+    let (cls, _sel, proto): (Class, Sel, GuestPtr) = m.args();
+    let r = objc::class_conforms_to_protocol(m, cls, proto);
+    m.ret_bool(r);
+}
+
+fn class_noop_initialize(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+}
+
+fn class_instance_method_for(m: &mut Machine) {
+    let (cls, _sel, s): (Class, Sel, Sel) = m.args();
+    let r = m.objc.lookup_imp(cls, s).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn class_retain(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    m.ret_u32(cls);
+}
+
+fn class_release(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+}
+
+fn init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(this);
+}
+
+fn dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    free_object(m, this);
+}
+
+fn retain(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    raw_retain(m, this);
+    m.ret_u32(this);
+}
+
+fn release(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    raw_release(m, this);
+}
+
+fn autorelease_m(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    raw_autorelease(m, this);
+    m.ret_u32(this);
+}
+
+fn retain_count_m(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = retain_count(m, this);
+    m.ret_u32(r);
+}
+
+fn self_m(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(this);
+}
+
+fn class_m(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = isa(m, this);
+    m.ret_u32(r);
+}
+
+fn superclass_m(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let c = isa(m, this);
+    let r = m.objc.superclass_of(c);
+    m.ret_u32(r);
+}
+
+fn zone_m(m: &mut Machine) {
+    m.ret_u32(0);
+}
+
+fn is_kind_of_class(m: &mut Machine) {
+    let (this, _sel, cls): (Id, Sel, Class) = m.args();
+    let c = isa(m, this);
+    let r = m.objc.is_subclass(c, cls);
+    m.ret_bool(r);
+}
+
+fn is_member_of_class(m: &mut Machine) {
+    let (this, _sel, cls): (Id, Sel, Class) = m.args();
+    let r = isa(m, this) == cls;
+    m.ret_bool(r);
+}
+
+fn responds_to_selector(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, Sel) = m.args();
+    let c = isa(m, this);
+    let r = m.objc.lookup_imp(c, s).is_some();
+    m.ret_bool(r);
+}
+
+fn conforms_to_protocol(m: &mut Machine) {
+    let (this, _sel, proto): (Id, Sel, GuestPtr) = m.args();
+    let c = isa(m, this);
+    let r = objc::class_conforms_to_protocol(m, c, proto);
+    m.ret_bool(r);
+}
+
+fn method_for_selector(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, Sel) = m.args();
+    let c = isa(m, this);
+    let r = m.objc.lookup_imp(c, s).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn perform_selector(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, Sel) = m.args();
+    let r = msg_send(m, this, s, &[]);
+    m.ret_u64(r.0 as u64 | ((r.1 as u64) << 32));
+}
+
+fn perform_selector_with(m: &mut Machine) {
+    let (this, _sel, s, a): (Id, Sel, Sel, Id) = m.args();
+    let r = msg_send(m, this, s, &[a]);
+    m.ret_u32(r.0);
+}
+
+fn perform_selector_with_with(m: &mut Machine) {
+    let (this, _sel, s, a, b): (Id, Sel, Sel, Id, Id) = m.args();
+    let r = msg_send(m, this, s, &[a, b]);
+    m.ret_u32(r.0);
+}
+
+fn perform_after_delay(m: &mut Machine) {
+    let (this, _sel, s, arg, delay): (Id, Sel, Sel, Id, f64) = m.args();
+    super::runloop::schedule_perform_current(m, this, s, arg, delay);
+}
+
+fn perform_on_main_thread(m: &mut Machine) {
+    let (this, _sel, s, arg, wait): (Id, Sel, Sel, Id, bool) = m.args();
+    if wait {
+        msg_send(m, this, s, &[arg]);
+    } else {
+        super::runloop::schedule_perform(m, this, s, arg, 0.0);
+    }
+}
+
+fn perform_on_thread(m: &mut Machine) {
+    let (this, _sel, s, thread_obj, arg, wait): (Id, Sel, Sel, Id, Id, bool) = m.args();
+    let main_ns = crate::thread::main_nsthread(m);
+    let tid = if thread_obj == main_ns || thread_obj == NIL { 0 } else { crate::thread::tid_of_nsthread(m, thread_obj).unwrap_or(u32::MAX) };
+    if tid == u32::MAX {
+        objc::raise_exception(m, "NSInvalidArgumentException", "-[NSObject performSelector:onThread:withObject:waitUntilDone:]: target thread exited while waiting for the perform");
+    }
+    let me = crate::thread::current_id(m);
+    if wait && tid == me {
+        msg_send(m, this, s, &[arg]);
+        return;
+    }
+    let key = (me, this, s);
+    let seq = match m.fw.foundation.pending_waits.get(&key) {
+        Some(q) => *q,
+        None => {
+            let q = super::runloop::schedule_perform_on(m, tid, this, s, arg, 0.0);
+            if wait {
+                m.fw.foundation.pending_waits.insert(key, q);
+            }
+            q
+        }
+    };
+    if !wait {
+        return;
+    }
+    if !crate::thread::wait_until(m, "performSelector:onThread:waitUntilDone:", move |m| super::runloop::perform_done(m, seq)) {
+        return;
+    }
+    m.fw.foundation.pending_waits.remove(&key);
+}
+
+fn perform_in_background(m: &mut Machine) {
+    let (this, _sel, s, arg): (Id, Sel, Sel, Id) = m.args();
+    super::thread::spawn_selector(m, this, s, arg);
+}
+
+fn cancel_previous_perform(m: &mut Machine) {
+    let (this, _sel, s, arg): (Id, Sel, Sel, Id) = m.args();
+    super::runloop::cancel_perform(m, this, Some((s, arg)));
+}
+
+fn cancel_previous_perform_all(m: &mut Machine) {
+    let (target, _sel): (Id, Sel) = m.args();
+    super::runloop::cancel_perform(m, target, None);
+}
+
+fn description(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let c = isa(m, this);
+    let name = m.objc.class_name(c).to_string();
+    let s = super::string::new_autoreleased(m, &format!("<{name}: {this:#x}>"));
+    m.ret_u32(s);
+}
+
+fn hash(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(this);
+}
+
+fn is_equal(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    m.ret_bool(this == other);
+}
+
+fn copy(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = msg(m, this, "copyWithZone:", &[0]);
+    m.ret_u32(r);
+}
+
+fn mutable_copy(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = msg(m, this, "mutableCopyWithZone:", &[0]);
+    m.ret_u32(r);
+}
+
+fn class_copy_with_zone(m: &mut Machine) {
+    let (cls, _sel, _zone): (Class, Sel, u32) = m.args();
+    m.ret_u32(cls);
+}
+
+fn awake_from_nib(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+}
+
+fn does_not_recognize(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, Sel) = m.args();
+    let c = isa(m, this);
+    let reason = format!(
+        "-[{} {}]: unrecognized selector sent to instance {this:#x}",
+        m.objc.class_name(c),
+        objc::sel_name(m, s)
+    );
+    objc::raise_exception(m, "NSInvalidArgumentException", &reason);
+}
+
+fn will_change_value(m: &mut Machine) {
+    let (_this, _sel, _key): (Id, Sel, Id) = m.args();
+}
+
+fn did_change_value(m: &mut Machine) {
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    super::kvo::notify(m, this, key);
+}
+
+fn add_observer(m: &mut Machine) {
+    let (this, _sel, observer, key, options, context): (Id, Sel, Id, Id, u32, GuestPtr) = m.args();
+    super::kvo::add(m, this, observer, key, options, context);
+}
+
+fn remove_observer(m: &mut Machine) {
+    let (this, _sel, observer, key): (Id, Sel, Id, Id) = m.args();
+    super::kvo::remove(m, this, observer, key);
+}
+
+fn value_for_key(m: &mut Machine) {
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let r = super::kvo::value_for_key(m, this, key);
+    m.ret_u32(r);
+}
+
+fn set_value_for_key(m: &mut Machine) {
+    let (this, _sel, value, key): (Id, Sel, Id, Id) = m.args();
+    super::kvo::set_value_for_key(m, this, value, key);
+}
+
+fn pool_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    push_pool(m);
+    m.fw.foundation.pool_objects.push(this);
+    m.ret_u32(this);
+}
+
+fn pool_drain(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    while let Some(top) = m.fw.foundation.pool_objects.pop() {
+        pop_pool(m);
+        if top == this {
+            break;
+        }
+    }
+    free_object(m, this);
+}
+
+fn pool_retain(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.crash("-[NSAutoreleasePool retain] is not allowed");
+}
+
+fn pool_autorelease(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.crash("-[NSAutoreleasePool autorelease] is not allowed");
+}
+
+fn pool_add_object(m: &mut Machine) {
+    let (_cls, _sel, obj): (Class, Sel, Id) = m.args();
+    raw_autorelease(m, obj);
+}
+
+pub fn send_init(m: &mut Machine, cls_name: &str) -> Id {
+    let cls = objc::class_named(m, cls_name);
+    let o = msg(m, cls, "alloc", &[]);
+    msg(m, o, "init", &[])
+}
+
+fn proxy_is_proxy(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(true);
+}
+
+fn proxy_abstract(m: &mut Machine) {
+    let (this, sel, _arg): (Id, Sel, u32) = m.args();
+    let c = isa(m, this);
+    let reason = format!("*** -[{} {}] called!", m.objc.class_name(c), objc::sel_name(m, sel));
+    objc::raise_exception(m, "NSInvalidArgumentException", &reason);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "NSProxy",
+        superclass: None,
+        class_methods: &[
+            ("alloc", class_alloc),
+            ("allocWithZone:", class_alloc_with_zone),
+            ("class", class_self),
+            ("self", class_self),
+            ("description", class_description),
+            ("retain", class_retain),
+            ("release", class_release),
+            ("autorelease", class_retain),
+            ("initialize", class_noop_initialize),
+            ("load", class_noop_initialize),
+            ("instancesRespondToSelector:", class_instances_respond),
+            ("conformsToProtocol:", class_conforms),
+        ],
+        instance_methods: &[
+            ("dealloc", dealloc),
+            ("finalize", init),
+            ("retain", retain),
+            ("release", release),
+            ("autorelease", autorelease_m),
+            ("retainCount", retain_count_m),
+            ("self", self_m),
+            ("class", class_m),
+            ("superclass", superclass_m),
+            ("zone", zone_m),
+            ("hash", hash),
+            ("isEqual:", is_equal),
+            ("isProxy", proxy_is_proxy),
+            ("description", description),
+            ("debugDescription", description),
+            ("methodSignatureForSelector:", proxy_abstract),
+            ("forwardInvocation:", proxy_abstract),
+        ],
+    },
+    ClassTemplate {
+        name: "NSObject",
+        superclass: None,
+        class_methods: &[
+            ("instanceMethodSignatureForSelector:", super::invocation::instance_signature),
+            ("methodSignatureForSelector:", super::invocation::object_signature),
+            ("alloc", class_alloc),
+            ("allocWithZone:", class_alloc_with_zone),
+            ("new", class_new),
+            ("self", class_self),
+            ("class", class_self),
+            ("superclass", class_superclass),
+            ("description", class_description),
+            ("instancesRespondToSelector:", class_instances_respond),
+            ("isSubclassOfClass:", class_is_subclass_of),
+            ("conformsToProtocol:", class_conforms),
+            ("initialize", class_noop_initialize),
+            ("load", class_noop_initialize),
+            ("instanceMethodForSelector:", class_instance_method_for),
+            ("retain", class_retain),
+            ("release", class_release),
+            ("autorelease", class_retain),
+            ("copyWithZone:", class_copy_with_zone),
+            ("cancelPreviousPerformRequestsWithTarget:", cancel_previous_perform_all),
+            (
+                "cancelPreviousPerformRequestsWithTarget:selector:object:",
+                cancel_previous_perform,
+            ),
+        ],
+        instance_methods: &[
+            ("methodSignatureForSelector:", super::invocation::object_signature),
+            ("init", init),
+            ("dealloc", dealloc),
+            ("finalize", init),
+            ("retain", retain),
+            ("release", release),
+            ("autorelease", autorelease_m),
+            ("retainCount", retain_count_m),
+            ("self", self_m),
+            ("class", class_m),
+            ("superclass", superclass_m),
+            ("zone", zone_m),
+            ("isKindOfClass:", is_kind_of_class),
+            ("isMemberOfClass:", is_member_of_class),
+            ("respondsToSelector:", responds_to_selector),
+            ("conformsToProtocol:", conforms_to_protocol),
+            ("methodForSelector:", method_for_selector),
+            ("performSelector:", perform_selector),
+            ("performSelector:withObject:", perform_selector_with),
+            ("performSelector:withObject:withObject:", perform_selector_with_with),
+            ("performSelector:withObject:afterDelay:", perform_after_delay),
+            ("performSelector:onThread:withObject:waitUntilDone:", perform_on_thread),
+            (
+                "performSelectorOnMainThread:withObject:waitUntilDone:",
+                perform_on_main_thread,
+            ),
+            ("performSelectorOnMainThread:withObject:waitUntilDone:modes:", perform_on_main_thread),
+            ("performSelectorInBackground:withObject:", perform_in_background),
+            ("description", description),
+            ("debugDescription", description),
+            ("hash", hash),
+            ("isEqual:", is_equal),
+            ("copy", copy),
+            ("mutableCopy", mutable_copy),
+            ("doesNotRecognizeSelector:", does_not_recognize),
+            ("awakeFromNib", awake_from_nib),
+            ("isProxy", zone_m),
+            ("willChangeValueForKey:", will_change_value),
+            ("didChangeValueForKey:", did_change_value),
+            (
+                "addObserver:forKeyPath:options:context:",
+                add_observer,
+            ),
+            ("removeObserver:forKeyPath:", remove_observer),
+            ("valueForKey:", value_for_key),
+            ("setValue:forKey:", set_value_for_key),
+        ],
+    },
+    ClassTemplate {
+        name: "Protocol",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[],
+    },
+    ClassTemplate {
+        name: "NSAutoreleasePool",
+        superclass: Some("NSObject"),
+        class_methods: &[("addObject:", pool_add_object)],
+        instance_methods: &[
+            ("init", pool_init),
+            ("drain", pool_drain),
+            ("release", pool_drain),
+            ("retain", pool_retain),
+            ("autorelease", pool_autorelease),
+        ],
+    },
+];

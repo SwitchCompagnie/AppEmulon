@@ -1,0 +1,922 @@
+use super::blocks::{copy_block, release_block};
+use crate::dyld::host_fn_trampoline;
+use crate::foundation::runloop::MainWork;
+use crate::{thread, HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+use std::collections::{HashMap, VecDeque};
+
+pub enum Work {
+    Block(GuestPtr),
+    Function(GuestPtr, GuestPtr),
+    GroupBlock(GuestPtr, GuestPtr),
+    GroupFunction(GuestPtr, GuestPtr, GuestPtr),
+}
+
+pub struct Source {
+    queue: GuestPtr,
+    handler: GuestPtr,
+    next_fire: Option<f64>,
+    interval: Option<f64>,
+    suspended: u32,
+    cancelled: bool,
+    refcount: u32,
+    cancel_handler: GuestPtr,
+    data: u32,
+}
+
+pub struct Group {
+    count: u32,
+    refcount: u32,
+    notify: Vec<(GuestPtr, Work)>,
+}
+
+pub struct Semaphore {
+    value: i64,
+    refcount: u32,
+}
+
+pub struct Queue {
+    pub label: String,
+    pub serial: bool,
+    pub main: bool,
+    pub pending: VecDeque<Work>,
+    pub worker: Option<u32>,
+    pub refcount: u32,
+    pub target: GuestPtr,
+}
+
+#[derive(Default)]
+pub struct DispatchState {
+    pub queues: HashMap<GuestPtr, Queue>,
+    pub thread_queue: HashMap<u32, GuestPtr>,
+    pub done_trampoline: GuestPtr,
+    pub main_queue: GuestPtr,
+    pub globals: HashMap<i32, GuestPtr>,
+    pub current_work: HashMap<u32, Work>,
+    pub sync_waits: HashMap<u32, u64>,
+    pub sources: HashMap<GuestPtr, Source>,
+    pub groups: HashMap<GuestPtr, Group>,
+    pub delayed: Vec<(f64, GuestPtr, Work)>,
+    pub suspended: HashMap<GuestPtr, u32>,
+    pub timer_type: GuestPtr,
+    pub group_waits: HashMap<u32, f64>,
+    pub semaphores: HashMap<GuestPtr, Semaphore>,
+    pub sema_waits: HashMap<u32, (GuestPtr, Option<f64>)>,
+    pub specific: HashMap<(GuestPtr, GuestPtr), GuestPtr>,
+    pub concurrent_attr: GuestPtr,
+}
+
+fn tag(m: &mut Machine, p: GuestPtr, class: &str) {
+    let Some(c) = m.objc.class_named(class) else {
+        m.crash(&format!("dispatch object class {class} is not registered yet"));
+    };
+    m.mem_mut().write_u32(p, c);
+}
+
+fn new_queue(m: &mut Machine, label: &str, serial: bool, main: bool) -> GuestPtr {
+    let q = m.alloc_static(64);
+    m.mem_mut().fill(q, 0, 64);
+    tag(m, q, "OS_dispatch_queue");
+    m.fw.libc.dispatch.queues.insert(
+        q,
+        Queue {
+            label: label.to_string(),
+            serial,
+            main,
+            pending: VecDeque::new(),
+            worker: None,
+            refcount: 1,
+            target: 0,
+        },
+    );
+    q
+}
+
+pub fn main_queue(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.dispatch.main_queue == 0 {
+        let q = new_queue(m, "com.apple.main-thread", true, true);
+        m.fw.libc.dispatch.main_queue = q;
+    }
+    m.fw.libc.dispatch.main_queue
+}
+
+fn work_entry(m: &Machine, w: &Work) -> (GuestPtr, GuestPtr) {
+    match w {
+        Work::Block(b) | Work::GroupBlock(b, _) => (m.mem().read_u32(*b + 12), *b),
+        Work::Function(f, ctx) | Work::GroupFunction(f, ctx, _) => (*f, *ctx),
+    }
+}
+
+fn finish_work(m: &mut Machine, w: Work) {
+    match w {
+        Work::Block(b) => release_block(m, b),
+        Work::GroupBlock(b, g) => {
+            release_block(m, b);
+            group_leave(m, g);
+        }
+        Work::GroupFunction(_, _, g) => group_leave(m, g),
+        Work::Function(..) => {}
+    }
+}
+
+pub fn group_leave(m: &mut Machine, g: GuestPtr) {
+    let ready = match m.fw.libc.dispatch.groups.get_mut(&g) {
+        Some(x) => {
+            x.count = x.count.saturating_sub(1);
+            if x.count == 0 { std::mem::take(&mut x.notify) } else { Vec::new() }
+        }
+        None => Vec::new(),
+    };
+    for (q, w) in ready {
+        enqueue(m, q, w);
+    }
+}
+
+fn group_notify(m: &mut Machine) {
+    let (g, q, block): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let b = copy_block(m, block);
+    let now = match m.fw.libc.dispatch.groups.get_mut(&g) {
+        Some(x) if x.count > 0 => {
+            x.notify.push((q, Work::Block(b)));
+            false
+        }
+        Some(_) => true,
+        None => m.crash(&format!("dispatch_group_notify on invalid group {g:#x}")),
+    };
+    if now {
+        enqueue(m, q, Work::Block(b));
+    }
+}
+
+fn group_notify_f(m: &mut Machine) {
+    let (g, q, ctx, f): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let now = match m.fw.libc.dispatch.groups.get_mut(&g) {
+        Some(x) if x.count > 0 => {
+            x.notify.push((q, Work::Function(f, ctx)));
+            false
+        }
+        Some(_) => true,
+        None => m.crash(&format!("dispatch_group_notify_f on invalid group {g:#x}")),
+    };
+    if now {
+        enqueue(m, q, Work::Function(f, ctx));
+    }
+}
+
+fn semaphore_create(m: &mut Machine) {
+    let (value,): (i32,) = m.args();
+    if value < 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let sm = m.alloc_static(16);
+    m.mem_mut().fill(sm, 0, 16);
+    tag(m, sm, "OS_dispatch_semaphore");
+    m.fw.libc.dispatch.semaphores.insert(sm, Semaphore { value: value as i64, refcount: 1 });
+    m.ret_u32(sm);
+}
+
+fn semaphore_signal(m: &mut Machine) {
+    let (sm,): (GuestPtr,) = m.args();
+    match m.fw.libc.dispatch.semaphores.get_mut(&sm) {
+        Some(x) => x.value += 1,
+        None => m.crash(&format!("dispatch_semaphore_signal on invalid semaphore {sm:#x}")),
+    }
+    let woke = m.fw.libc.dispatch.sema_waits.values().any(|(s, _)| *s == sm);
+    m.ret_u32(woke as u32);
+}
+
+fn semaphore_take(m: &mut Machine, sm: GuestPtr) -> bool {
+    match m.fw.libc.dispatch.semaphores.get_mut(&sm) {
+        Some(x) if x.value > 0 => {
+            x.value -= 1;
+            true
+        }
+        Some(_) => false,
+        None => m.crash(&format!("dispatch_semaphore_wait on invalid semaphore {sm:#x}")),
+    }
+}
+
+fn semaphore_wait(m: &mut Machine) {
+    let (sm, timeout): (GuestPtr, u64) = m.args();
+    let tid = thread::current_id(m);
+    if semaphore_take(m, sm) {
+        m.fw.libc.dispatch.sema_waits.remove(&tid);
+        m.ret_u32(0);
+        return;
+    }
+    let deadline = match m.fw.libc.dispatch.sema_waits.get(&tid) {
+        Some((_, d)) => *d,
+        None => time_to_secs(m, timeout),
+    };
+    m.fw.libc.dispatch.sema_waits.insert(tid, (sm, deadline));
+    let ready = move |m: &Machine| m.fw.libc.dispatch.semaphores.get(&sm).is_none_or(|x| x.value > 0) || deadline.is_some_and(|d| m.now_seconds() >= d);
+    if !thread::wait_until(m, "dispatch_semaphore_wait", ready) {
+        return;
+    }
+    m.fw.libc.dispatch.sema_waits.remove(&tid);
+    let r = if semaphore_take(m, sm) { 0 } else { 1 };
+    m.ret_u32(r);
+}
+
+fn current_queue(m: &mut Machine) -> GuestPtr {
+    let tid = thread::current_id(m);
+    match m.fw.libc.dispatch.thread_queue.get(&tid) {
+        Some(q) => *q,
+        None if thread::is_main(m) => main_queue(m),
+        None => 0,
+    }
+}
+
+fn lookup_specific(m: &Machine, mut q: GuestPtr, key: GuestPtr) -> GuestPtr {
+    for _ in 0..16 {
+        if q == 0 {
+            break;
+        }
+        if let Some(v) = m.fw.libc.dispatch.specific.get(&(q, key)) {
+            return *v;
+        }
+        q = m.fw.libc.dispatch.queues.get(&q).map(|x| x.target).unwrap_or(0);
+    }
+    0
+}
+
+fn queue_set_specific(m: &mut Machine) {
+    let (q, key, ctx, _dtor): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if key == 0 {
+        return;
+    }
+    if ctx == 0 {
+        m.fw.libc.dispatch.specific.remove(&(q, key));
+    } else {
+        m.fw.libc.dispatch.specific.insert((q, key), ctx);
+    }
+}
+
+fn queue_get_specific(m: &mut Machine) {
+    let (q, key): (GuestPtr, GuestPtr) = m.args();
+    let r = m.fw.libc.dispatch.specific.get(&(q, key)).copied().unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn get_specific(m: &mut Machine) {
+    let (key,): (GuestPtr,) = m.args();
+    let q = current_queue(m);
+    let r = lookup_specific(m, q, key);
+    m.ret_u32(r);
+}
+
+fn dispatch_once_f(m: &mut Machine) {
+    let (pred, ctx, f): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if m.mem().read_u32(pred) == u32::MAX {
+        return;
+    }
+    m.mem_mut().write_u32(pred, 1);
+    m.call_guest(f, &[ctx]);
+    m.mem_mut().write_u32(pred, u32::MAX);
+}
+
+fn queue_attr_concurrent(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.dispatch.concurrent_attr == 0 {
+        let p = m.alloc_static(16);
+        m.mem_mut().fill(p, 0, 16);
+        m.fw.libc.dispatch.concurrent_attr = p;
+    }
+    m.fw.libc.dispatch.concurrent_attr
+}
+
+fn source_get_data(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let r = m.fw.libc.dispatch.sources.get(&s).map(|x| x.data).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn source_set_cancel_handler(m: &mut Machine) {
+    let (s, block): (GuestPtr, GuestPtr) = m.args();
+    let b = if block == 0 { 0 } else { copy_block(m, block) };
+    let old = m.fw.libc.dispatch.sources.get_mut(&s).map(|x| std::mem::replace(&mut x.cancel_handler, b));
+    if let Some(o) = old {
+        if o != 0 {
+            release_block(m, o);
+        }
+    }
+}
+
+fn worker_done(m: &mut Machine) {
+    let tid = thread::current_id(m);
+    let Some(q) = m.fw.libc.dispatch.thread_queue.get(&tid).copied() else {
+        thread::finish_current(m, 0);
+        return;
+    };
+    let cur = m.fw.libc.dispatch.current_work.remove(&tid);
+    if let Some(w) = cur {
+        finish_work(m, w);
+    }
+    let next = m.fw.libc.dispatch.queues.get_mut(&q).and_then(|x| x.pending.pop_front());
+    match next {
+        Some(w) => {
+            let (entry, arg) = work_entry(m, &w);
+            m.fw.libc.dispatch.current_work.insert(tid, w);
+            m.cpu.set_reg(0, arg);
+            let done = m.fw.libc.dispatch.done_trampoline;
+            m.cpu.set_reg(14, done);
+            m.cpu.set_pc_with_thumb(entry);
+        }
+        None => {
+            if let Some(x) = m.fw.libc.dispatch.queues.get_mut(&q) {
+                x.worker = None;
+            }
+            m.fw.libc.dispatch.thread_queue.remove(&tid);
+            thread::finish_current(m, 0);
+        }
+    }
+}
+
+fn start_worker(m: &mut Machine, q: GuestPtr, w: Work) {
+    if m.fw.libc.dispatch.done_trampoline == 0 {
+        m.fw.libc.dispatch.done_trampoline = host_fn_trampoline(m, "<dispatch worker done>", worker_done);
+    }
+    let (entry, arg) = work_entry(m, &w);
+    let id = thread::spawn(m, entry, &[arg], 0);
+    let done = m.fw.libc.dispatch.done_trampoline;
+    if let Some(t) = m.threads.list.iter_mut().find(|t| t.id == id) {
+        t.state.regs[14] = done;
+        t.detached = true;
+    }
+    m.fw.libc.dispatch.thread_queue.insert(id, q);
+    m.fw.libc.dispatch.current_work.insert(id, w);
+    if let Some(x) = m.fw.libc.dispatch.queues.get_mut(&q) {
+        if x.serial {
+            x.worker = Some(id);
+        }
+    }
+}
+
+fn enqueue(m: &mut Machine, q: GuestPtr, w: Work) {
+    let Some(queue) = m.fw.libc.dispatch.queues.get(&q) else {
+        m.crash(&format!("dispatch to invalid queue {q:#x}"));
+    };
+    if queue.main {
+        let mw = match w {
+            Work::Block(b) => MainWork::Block(b),
+            Work::Function(f, c) => MainWork::Function(f, c),
+            Work::GroupBlock(b, g) => MainWork::GroupBlock(b, g),
+            Work::GroupFunction(f, c, g) => MainWork::GroupFunction(f, c, g),
+        };
+        push_main(m, mw);
+        return;
+    }
+    let suspended = m.fw.libc.dispatch.suspended.get(&q).copied().unwrap_or(0) > 0;
+    if (queue.serial && queue.worker.is_some()) || suspended {
+        m.fw.libc.dispatch.queues.get_mut(&q).expect("queue").pending.push_back(w);
+        return;
+    }
+    start_worker(m, q, w);
+}
+
+pub fn push_main(m: &mut Machine, w: MainWork) -> u64 {
+    m.fw.foundation.main_queue.push(w);
+    m.fw.foundation.main_enqueued += 1;
+    m.fw.foundation.main_enqueued
+}
+
+pub fn new_serial_queue(m: &mut Machine, label: &str) -> GuestPtr {
+    new_queue(m, label, true, false)
+}
+
+pub fn async_block(m: &mut Machine, q: GuestPtr, block: GuestPtr) {
+    let b = copy_block(m, block);
+    enqueue(m, q, Work::Block(b));
+}
+
+fn dispatch_async(m: &mut Machine) {
+    let (q, block): (GuestPtr, GuestPtr) = m.args();
+    let b = copy_block(m, block);
+    enqueue(m, q, Work::Block(b));
+}
+
+fn dispatch_async_f(m: &mut Machine) {
+    let (q, ctx, f): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    enqueue(m, q, Work::Function(f, ctx));
+}
+
+fn dispatch_sync(m: &mut Machine) {
+    let (q, block): (GuestPtr, GuestPtr) = m.args();
+    let main = m.fw.libc.dispatch.queues.get(&q).is_some_and(|x| x.main);
+    if main && !thread::is_main(m) && m.guest_levels.is_empty() {
+        let tid = thread::current_id(m);
+        let seq = match m.fw.libc.dispatch.sync_waits.get(&tid).copied() {
+            Some(seq) => seq,
+            None => {
+                let b = copy_block(m, block);
+                let seq = push_main(m, MainWork::Block(b));
+                m.fw.libc.dispatch.sync_waits.insert(tid, seq);
+                seq
+            }
+        };
+        if m.fw.foundation.main_executed >= seq {
+            m.fw.libc.dispatch.sync_waits.remove(&tid);
+            return;
+        }
+        let pc = m.cpu.pc();
+        m.cpu.set_pc_with_thumb(pc - 4);
+        thread::block_current_for(m, std::time::Duration::from_millis(1));
+        return;
+    }
+    let invoke = m.mem().read_u32(block + 12);
+    m.call_guest(invoke, &[block]);
+}
+
+fn dispatch_once(m: &mut Machine) {
+    let (pred, block): (GuestPtr, GuestPtr) = m.args();
+    if m.mem().read_u32(pred) == u32::MAX {
+        return;
+    }
+    m.mem_mut().write_u32(pred, 1);
+    let invoke = m.mem().read_u32(block + 12);
+    m.call_guest(invoke, &[block]);
+    m.mem_mut().write_u32(pred, u32::MAX);
+}
+
+fn dispatch_get_global_queue(m: &mut Machine) {
+    let (prio, _flags): (i32, u32) = m.args();
+    if let Some(q) = m.fw.libc.dispatch.globals.get(&prio).copied() {
+        m.ret_u32(q);
+        return;
+    }
+    let label = match prio {
+        2 => "com.apple.root.high-priority",
+        -2 => "com.apple.root.low-priority",
+        i32::MIN..=-3 => "com.apple.root.background-priority",
+        _ => "com.apple.root.default-priority",
+    };
+    let q = new_queue(m, label, false, false);
+    m.fw.libc.dispatch.globals.insert(prio, q);
+    m.ret_u32(q);
+}
+
+fn dispatch_get_current_queue(m: &mut Machine) {
+    let tid = thread::current_id(m);
+    let r = match m.fw.libc.dispatch.thread_queue.get(&tid) {
+        Some(q) => *q,
+        None if thread::is_main(m) => main_queue(m),
+        None => {
+            let key = 0;
+            match m.fw.libc.dispatch.globals.get(&key).copied() {
+                Some(q) => q,
+                None => {
+                    let q = new_queue(m, "com.apple.root.default-priority", false, false);
+                    m.fw.libc.dispatch.globals.insert(key, q);
+                    q
+                }
+            }
+        }
+    };
+    m.ret_u32(r);
+}
+
+fn dispatch_queue_create(m: &mut Machine) {
+    let (label, attr): (GuestPtr, GuestPtr) = m.args();
+    let l = if label == 0 { String::new() } else { m.mem().cstr(label) };
+    let q = new_queue(m, &l, attr == 0, false);
+    m.ret_u32(q);
+}
+
+fn dispatch_retain(m: &mut Machine) {
+    let (q,): (GuestPtr,) = m.args();
+    retain_obj(m, q);
+}
+
+fn retain_obj(m: &mut Machine, q: GuestPtr) {
+    if let Some(x) = m.fw.libc.dispatch.semaphores.get_mut(&q) {
+        x.refcount += 1;
+    }
+    if let Some(x) = m.fw.libc.dispatch.queues.get_mut(&q) {
+        x.refcount += 1;
+    }
+    if let Some(x) = m.fw.libc.dispatch.sources.get_mut(&q) {
+        x.refcount += 1;
+    }
+    if let Some(x) = m.fw.libc.dispatch.groups.get_mut(&q) {
+        x.refcount += 1;
+    }
+}
+
+fn dispatch_release(m: &mut Machine) {
+    let (q,): (GuestPtr,) = m.args();
+    release_obj(m, q);
+}
+
+pub fn release_obj(m: &mut Machine, q: GuestPtr) {
+    if let Some(x) = m.fw.libc.dispatch.semaphores.get_mut(&q) {
+        x.refcount = x.refcount.saturating_sub(1);
+        if x.refcount == 0 {
+            m.fw.libc.dispatch.semaphores.remove(&q);
+        }
+        return;
+    }
+    if let Some(x) = m.fw.libc.dispatch.sources.get_mut(&q) {
+        x.refcount = x.refcount.saturating_sub(1);
+        if x.refcount == 0 {
+            if let Some(s) = m.fw.libc.dispatch.sources.remove(&q) {
+                if s.handler != 0 {
+                    release_block(m, s.handler);
+                }
+            }
+        }
+        return;
+    }
+    if let Some(x) = m.fw.libc.dispatch.groups.get_mut(&q) {
+        x.refcount = x.refcount.saturating_sub(1);
+        if x.refcount == 0 {
+            m.fw.libc.dispatch.groups.remove(&q);
+        }
+        return;
+    }
+    let remove = match m.fw.libc.dispatch.queues.get_mut(&q) {
+        Some(x) if !x.main && x.refcount <= 1 && x.pending.is_empty() && x.worker.is_none() => {
+            !m.fw.libc.dispatch.globals.values().any(|g| *g == q)
+        }
+        Some(x) => {
+            x.refcount = x.refcount.saturating_sub(1).max(1);
+            false
+        }
+        None => false,
+    };
+    if remove {
+        m.fw.libc.dispatch.queues.remove(&q);
+    }
+}
+
+fn dispatch_set_target_queue(m: &mut Machine) {
+    let (q, target): (GuestPtr, GuestPtr) = m.args();
+    if let Some(x) = m.fw.libc.dispatch.queues.get_mut(&q) {
+        x.target = target;
+    }
+}
+
+fn dispatch_queue_get_label(m: &mut Machine) {
+    let (q,): (GuestPtr,) = m.args();
+    let l = m.fw.libc.dispatch.queues.get(&q).map(|x| x.label.clone()).unwrap_or_default();
+    let p = m.alloc_static_cstr(&l);
+    m.ret_u32(p);
+}
+
+const FOREVER: u64 = u64::MAX;
+
+fn time_to_secs(m: &Machine, t: u64) -> Option<f64> {
+    if t == FOREVER {
+        return None;
+    }
+    let st = t as i64;
+    if st < 0 {
+        let wall_ns = (-st) as f64;
+        let now_wall = super::time::unix_now() * 1e9;
+        Some(m.now_seconds() + (wall_ns - now_wall) / 1e9)
+    } else if t == 0 {
+        Some(m.now_seconds())
+    } else {
+        Some(t as f64 / 1e9)
+    }
+}
+
+fn dispatch_time(m: &mut Machine) {
+    let (when, delta): (u64, i64) = m.args();
+    let r = if when == FOREVER {
+        FOREVER
+    } else {
+        let st = when as i64;
+        if st < 0 {
+            (st - delta) as u64
+        } else {
+            let base = if when == 0 { (m.now_seconds() * 1e9) as i64 } else { st };
+            (base + delta).max(1) as u64
+        }
+    };
+    m.ret_u64(r);
+}
+
+fn dispatch_walltime(m: &mut Machine) {
+    let (ts, delta): (GuestPtr, i64) = m.args();
+    let base = if ts == 0 {
+        (super::time::unix_now() * 1e9) as i64
+    } else {
+        m.mem().read_u32(ts) as i64 * 1_000_000_000 + m.mem().read_u32(ts + 4) as i64
+    };
+    m.ret_u64((-(base + delta)) as u64);
+}
+
+pub fn main_block_at(m: &mut Machine, at: f64, block: GuestPtr) {
+    let q = main_queue(m);
+    let b = copy_block(m, block);
+    m.fw.libc.dispatch.delayed.push((at, q, Work::Block(b)));
+}
+
+fn dispatch_after(m: &mut Machine) {
+    let (when, q, block): (u64, GuestPtr, GuestPtr) = m.args();
+    let b = copy_block(m, block);
+    match time_to_secs(m, when) {
+        Some(t) => m.fw.libc.dispatch.delayed.push((t, q, Work::Block(b))),
+        None => release_block(m, b),
+    }
+}
+
+fn dispatch_after_f(m: &mut Machine) {
+    let (when, q, ctx, f): (u64, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if let Some(t) = time_to_secs(m, when) {
+        m.fw.libc.dispatch.delayed.push((t, q, Work::Function(f, ctx)));
+    }
+}
+
+fn group_create(m: &mut Machine) {
+    let g = m.alloc_static(16);
+    m.mem_mut().fill(g, 0, 16);
+    tag(m, g, "OS_dispatch_group");
+    m.fw.libc.dispatch.groups.insert(g, Group { count: 0, refcount: 1, notify: Vec::new() });
+    m.ret_u32(g);
+}
+
+fn group_enter(m: &mut Machine) {
+    let (g,): (GuestPtr,) = m.args();
+    if let Some(x) = m.fw.libc.dispatch.groups.get_mut(&g) {
+        x.count += 1;
+    }
+}
+
+fn group_leave_fn(m: &mut Machine) {
+    let (g,): (GuestPtr,) = m.args();
+    group_leave(m, g);
+}
+
+fn group_async(m: &mut Machine) {
+    let (g, q, block): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let b = copy_block(m, block);
+    if let Some(x) = m.fw.libc.dispatch.groups.get_mut(&g) {
+        x.count += 1;
+    }
+    enqueue(m, q, Work::GroupBlock(b, g));
+}
+
+fn group_async_f(m: &mut Machine) {
+    let (g, q, ctx, f): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if let Some(x) = m.fw.libc.dispatch.groups.get_mut(&g) {
+        x.count += 1;
+    }
+    enqueue(m, q, Work::GroupFunction(f, ctx, g));
+}
+
+fn group_wait(m: &mut Machine) {
+    let (g, timeout): (GuestPtr, u64) = m.args();
+    let tid = thread::current_id(m);
+    let deadline = match m.fw.libc.dispatch.group_waits.get(&tid) {
+        Some(d) => Some(*d),
+        None => time_to_secs(m, timeout),
+    };
+    if let Some(d) = deadline {
+        m.fw.libc.dispatch.group_waits.insert(tid, d);
+    }
+    let ready = move |m: &Machine| m.fw.libc.dispatch.groups.get(&g).is_none_or(|x| x.count == 0) || deadline.is_some_and(|d| m.now_seconds() >= d);
+    if !thread::wait_until(m, "dispatch_group_wait", ready) {
+        return;
+    }
+    m.fw.libc.dispatch.group_waits.remove(&tid);
+    let done = m.fw.libc.dispatch.groups.get(&g).is_none_or(|x| x.count == 0);
+    m.ret_u32(if done { 0 } else { 1 });
+}
+
+fn timer_type(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.dispatch.timer_type == 0 {
+        m.fw.libc.dispatch.timer_type = m.alloc_static(16);
+    }
+    m.fw.libc.dispatch.timer_type
+}
+
+fn source_create(m: &mut Machine) {
+    let (ty, _handle, _mask, q): (GuestPtr, u32, u32, GuestPtr) = m.args();
+    if ty == 0 || ty != m.fw.libc.dispatch.timer_type {
+        m.crash(&format!("dispatch_source_create with source type {ty:#x} (only DISPATCH_SOURCE_TYPE_TIMER is implemented)"));
+    }
+    let q = if q == 0 {
+        let key = 0;
+        match m.fw.libc.dispatch.globals.get(&key).copied() {
+            Some(g) => g,
+            None => {
+                let g = new_queue(m, "com.apple.root.default-priority", false, false);
+                m.fw.libc.dispatch.globals.insert(key, g);
+                g
+            }
+        }
+    } else {
+        q
+    };
+    let s = m.alloc_static(16);
+    m.mem_mut().fill(s, 0, 16);
+    tag(m, s, "OS_dispatch_source");
+    m.fw.libc.dispatch.sources.insert(s, Source { queue: q, handler: 0, next_fire: None, interval: None, suspended: 1, cancelled: false, refcount: 1, cancel_handler: 0, data: 0 });
+    m.ret_u32(s);
+}
+
+fn source_set_timer(m: &mut Machine) {
+    let (s, start, interval, _leeway): (GuestPtr, u64, u64, u64) = m.args();
+    let first = time_to_secs(m, start);
+    if let Some(x) = m.fw.libc.dispatch.sources.get_mut(&s) {
+        x.next_fire = first;
+        x.interval = if interval == FOREVER { None } else { Some((interval as f64 / 1e9).max(0.0001)) };
+    }
+}
+
+fn source_set_event_handler(m: &mut Machine) {
+    let (s, block): (GuestPtr, GuestPtr) = m.args();
+    let b = if block == 0 { 0 } else { copy_block(m, block) };
+    let old = m.fw.libc.dispatch.sources.get_mut(&s).map(|x| std::mem::replace(&mut x.handler, b));
+    if let Some(o) = old {
+        if o != 0 {
+            release_block(m, o);
+        }
+    }
+}
+
+fn source_cancel(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let fire = match m.fw.libc.dispatch.sources.get_mut(&s) {
+        Some(x) if !x.cancelled => {
+            x.cancelled = true;
+            Some((x.queue, std::mem::replace(&mut x.cancel_handler, 0)))
+        }
+        _ => None,
+    };
+    if let Some((q, h)) = fire {
+        if h != 0 {
+            enqueue(m, q, Work::Block(h));
+        }
+    }
+}
+
+fn dispatch_suspend(m: &mut Machine) {
+    let (o,): (GuestPtr,) = m.args();
+    if let Some(x) = m.fw.libc.dispatch.sources.get_mut(&o) {
+        x.suspended += 1;
+        return;
+    }
+    *m.fw.libc.dispatch.suspended.entry(o).or_insert(0) += 1;
+}
+
+fn dispatch_resume(m: &mut Machine) {
+    let (o,): (GuestPtr,) = m.args();
+    if let Some(x) = m.fw.libc.dispatch.sources.get_mut(&o) {
+        if x.suspended == 0 {
+            m.crash("dispatch_resume on a dispatch source that is not suspended (over-resume)");
+        }
+        x.suspended -= 1;
+        return;
+    }
+    let left = match m.fw.libc.dispatch.suspended.get_mut(&o) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            *n
+        }
+        _ => m.crash(&format!("dispatch_resume on object {o:#x} that is not suspended")),
+    };
+    if left == 0 {
+        m.fw.libc.dispatch.suspended.remove(&o);
+        let pending: Vec<Work> = m.fw.libc.dispatch.queues.get_mut(&o).map(|x| x.pending.drain(..).collect()).unwrap_or_default();
+        for w in pending {
+            enqueue(m, o, w);
+        }
+    }
+}
+
+pub fn pump(m: &mut Machine) {
+    let now = m.now_seconds();
+    let mut i = 0;
+    while i < m.fw.libc.dispatch.delayed.len() {
+        if m.fw.libc.dispatch.delayed[i].0 <= now {
+            let (_, q, w) = m.fw.libc.dispatch.delayed.remove(i);
+            enqueue(m, q, w);
+        } else {
+            i += 1;
+        }
+    }
+    let due: Vec<GuestPtr> = m
+        .fw
+        .libc
+        .dispatch
+        .sources
+        .iter()
+        .filter(|(_, x)| !x.cancelled && x.suspended == 0 && x.handler != 0 && x.next_fire.is_some_and(|t| t <= now))
+        .map(|(s, _)| *s)
+        .collect();
+    for s in due {
+        let Some((q, h, interval, next)) = m.fw.libc.dispatch.sources.get(&s).map(|x| (x.queue, x.handler, x.interval, x.next_fire)) else { continue };
+        let b = copy_block(m, h);
+        let fires = match (interval, next) {
+            (Some(iv), Some(t)) => ((now - t) / iv).floor().max(0.0) as u32 + 1,
+            _ => 1,
+        };
+        if let Some(x) = m.fw.libc.dispatch.sources.get_mut(&s) {
+            x.data = fires;
+        }
+        enqueue(m, q, Work::Block(b));
+        if let Some(x) = m.fw.libc.dispatch.sources.get_mut(&s) {
+            x.next_fire = match (interval, next) {
+                (Some(iv), Some(t)) => Some(if t + iv < now { now + iv } else { t + iv }),
+                _ => None,
+            };
+        }
+    }
+}
+
+pub fn next_deadline(m: &Machine) -> Option<f64> {
+    let a = m.fw.libc.dispatch.delayed.iter().map(|d| d.0).fold(None, |b: Option<f64>, t| Some(b.map_or(t, |x| x.min(t))));
+    let b = m.fw.libc.dispatch.sources.values().filter(|x| !x.cancelled && x.suspended == 0 && x.handler != 0).filter_map(|x| x.next_fire).fold(None, |b: Option<f64>, t| Some(b.map_or(t, |x| x.min(t))));
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (x, y) => x.or(y),
+    }
+}
+
+fn main_q_symbol(m: &mut Machine) -> GuestPtr {
+    main_queue(m)
+}
+
+fn obj_retain(m: &mut Machine) {
+    let (this, _sel): (GuestPtr, crate::objc::Sel) = m.args();
+    retain_obj(m, this);
+    m.ret_u32(this);
+}
+
+fn obj_release(m: &mut Machine) {
+    let (this, _sel): (GuestPtr, crate::objc::Sel) = m.args();
+    release_obj(m, this);
+}
+
+fn obj_autorelease(m: &mut Machine) {
+    let (this, _sel): (GuestPtr, crate::objc::Sel) = m.args();
+    crate::objc::raw_autorelease(m, this);
+    m.ret_u32(this);
+}
+
+fn obj_retain_count(m: &mut Machine) {
+    let (this, _sel): (GuestPtr, crate::objc::Sel) = m.args();
+    let d = &m.fw.libc.dispatch;
+    let r = d.queues.get(&this).map(|q| q.refcount).or_else(|| d.sources.get(&this).map(|s| s.refcount)).or_else(|| d.groups.get(&this).map(|g| g.refcount)).unwrap_or(1);
+    m.ret_u32(r);
+}
+
+fn obj_dealloc(_m: &mut Machine) {}
+
+pub const CLASSES: &[crate::objc::ClassTemplate] = &[
+    crate::objc::ClassTemplate {
+        name: "OS_dispatch_object",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[("retain", obj_retain), ("release", obj_release), ("autorelease", obj_autorelease), ("retainCount", obj_retain_count), ("dealloc", obj_dealloc)],
+    },
+    crate::objc::ClassTemplate { name: "OS_dispatch_queue", superclass: Some("OS_dispatch_object"), class_methods: &[], instance_methods: &[] },
+    crate::objc::ClassTemplate { name: "OS_dispatch_group", superclass: Some("OS_dispatch_object"), class_methods: &[], instance_methods: &[] },
+    crate::objc::ClassTemplate { name: "OS_dispatch_source", superclass: Some("OS_dispatch_object"), class_methods: &[], instance_methods: &[] },
+    crate::objc::ClassTemplate { name: "OS_dispatch_semaphore", superclass: Some("OS_dispatch_object"), class_methods: &[], instance_methods: &[] },
+];
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_dispatch_async", dispatch_async),
+    ("_dispatch_async_f", dispatch_async_f),
+    ("_dispatch_sync", dispatch_sync),
+    ("_dispatch_once", dispatch_once),
+    ("_dispatch_get_global_queue", dispatch_get_global_queue),
+    ("_dispatch_get_current_queue", dispatch_get_current_queue),
+    ("_dispatch_queue_create", dispatch_queue_create),
+    ("_dispatch_retain", dispatch_retain),
+    ("_dispatch_release", dispatch_release),
+    ("_dispatch_set_target_queue", dispatch_set_target_queue),
+    ("_dispatch_queue_get_label", dispatch_queue_get_label),
+    ("_dispatch_time", dispatch_time),
+    ("_dispatch_walltime", dispatch_walltime),
+    ("_dispatch_after", dispatch_after),
+    ("_dispatch_after_f", dispatch_after_f),
+    ("_dispatch_group_create", group_create),
+    ("_dispatch_group_enter", group_enter),
+    ("_dispatch_group_leave", group_leave_fn),
+    ("_dispatch_group_async", group_async),
+    ("_dispatch_group_async_f", group_async_f),
+    ("_dispatch_group_wait", group_wait),
+    ("_dispatch_source_create", source_create),
+    ("_dispatch_source_set_timer", source_set_timer),
+    ("_dispatch_source_set_event_handler", source_set_event_handler),
+    ("_dispatch_source_cancel", source_cancel),
+    ("_dispatch_suspend", dispatch_suspend),
+    ("_dispatch_resume", dispatch_resume),
+    ("_dispatch_group_notify", group_notify),
+    ("_dispatch_group_notify_f", group_notify_f),
+    ("_dispatch_semaphore_create", semaphore_create),
+    ("_dispatch_semaphore_signal", semaphore_signal),
+    ("_dispatch_semaphore_wait", semaphore_wait),
+    ("_dispatch_queue_set_specific", queue_set_specific),
+    ("_dispatch_queue_get_specific", queue_get_specific),
+    ("_dispatch_get_specific", get_specific),
+    ("_dispatch_once_f", dispatch_once_f),
+    ("_dispatch_source_get_data", source_get_data),
+    ("_dispatch_source_set_cancel_handler", source_set_cancel_handler),
+];
+
+pub const DATA: &[(&str, crate::frameworks::DataFn)] = &[("__dispatch_main_q", main_q_symbol), ("__dispatch_source_type_timer", timer_type), ("__dispatch_queue_attr_concurrent", queue_attr_concurrent)];

@@ -1,0 +1,346 @@
+use crate::abi::VaList;
+use crate::foundation::number::NumberData;
+use crate::foundation::string::{get_or_constant, new_mutable_string, new_string, to_rust};
+use crate::frameworks::DataFn;
+use crate::objc::{self, msg, Id, NIL};
+use crate::{HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+
+fn array_get_count(m: &mut Machine) {
+    let (a,): (Id,) = m.args();
+    let r = msg(m, a, "count", &[]);
+    m.ret_u32(r);
+}
+
+fn array_get_value(m: &mut Machine) {
+    let (a, i): (Id, u32) = m.args();
+    let r = msg(m, a, "objectAtIndex:", &[i]);
+    m.ret_u32(r);
+}
+
+pub fn callbacks_supported(m: &mut Machine, keys: GuestPtr, values: GuestPtr) -> bool {
+    let k = m.fw.cf.dict_key_callbacks;
+    let ck = m.fw.cf.copy_string_key_callbacks;
+    let v = m.fw.cf.dict_value_callbacks;
+    (keys == k || keys == ck) && values == v
+}
+
+fn dictionary_create_mutable(m: &mut Machine) {
+    let (_alloc, _cap, keys, values): (GuestPtr, i32, GuestPtr, GuestPtr) = m.args();
+    if !callbacks_supported(m, keys, values) {
+        m.crash("CFDictionaryCreateMutable with custom (non-CFType) callbacks is not supported");
+    }
+    let r = crate::foundation::dictionary::new_mutable_dict(m, &[]);
+    m.ret_u32(r);
+}
+
+fn dictionary_get_value(m: &mut Machine) {
+    let (d, k): (Id, Id) = m.args();
+    let r = msg(m, d, "objectForKey:", &[k]);
+    m.ret_u32(r);
+}
+
+fn dictionary_get_value_if_present(m: &mut Machine) {
+    let (d, k, out): (Id, Id, GuestPtr) = m.args();
+    let r = msg(m, d, "objectForKey:", &[k]);
+    if r != NIL && out != 0 {
+        m.mem_mut().write_u32(out, r);
+    }
+    m.ret_bool(r != NIL);
+}
+
+fn dictionary_set_value(m: &mut Machine) {
+    let (d, k, v): (Id, Id, Id) = m.args();
+    msg(m, d, "setObject:forKey:", &[v, k]);
+}
+
+fn dictionary_remove_value(m: &mut Machine) {
+    let (d, k): (Id, Id) = m.args();
+    msg(m, d, "removeObjectForKey:", &[k]);
+}
+
+pub fn store_number(m: &mut Machine, v: NumberData, ty: i32, out: GuestPtr) -> bool {
+    let f = v.as_f64();
+    let i = match v {
+        NumberData::Int(i) => i,
+        NumberData::UInt(u) => u as i64,
+        NumberData::Bool(b) => b as i64,
+        _ => f as i64,
+    };
+    let exact_int = matches!(v, NumberData::Int(_) | NumberData::UInt(_) | NumberData::Bool(_)) || f.fract() == 0.0;
+    let mem = m.mem_mut();
+    match ty {
+        1 | 7 => {
+            mem.write_u8(out, i as u8);
+            exact_int && i == i as i8 as i64
+        }
+        2 | 8 => {
+            mem.write_u16(out, i as u16);
+            exact_int && i == i as i16 as i64
+        }
+        3 | 9 | 10 | 14 | 15 => {
+            mem.write_u32(out, i as u32);
+            exact_int && i == i as i32 as i64
+        }
+        4 | 11 => {
+            mem.write_u64(out, i as u64);
+            exact_int
+        }
+        5 | 12 | 16 => {
+            mem.write_f32(out, f as f32);
+            (f as f32) as f64 == f
+        }
+        6 | 13 => {
+            mem.write_f64(out, f);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn number_get_value(m: &mut Machine) {
+    let (n, ty, out): (Id, i32, GuestPtr) = m.args();
+    let Some(v) = crate::foundation::number::number_of(m, n) else {
+        m.ret_bool(false);
+        return;
+    };
+    let ok = store_number(m, v, ty, out);
+    m.ret_bool(ok);
+}
+
+fn notification_center_local(m: &mut Machine) {
+    let cls = objc::class_named(m, "NSNotificationCenter");
+    let r = msg(m, cls, "defaultCenter", &[]);
+    m.ret_u32(r);
+}
+
+fn notification_center_add_observer(m: &mut Machine) {
+    let (_center, observer, callback, name, object, _behavior): (Id, Id, GuestPtr, Id, Id, i32) = m.args();
+    crate::foundation::notification::add_c_observer(m, observer, callback, name, object);
+}
+
+fn run_loop_main(m: &mut Machine) {
+    let cls = objc::class_named(m, "NSRunLoop");
+    let r = msg(m, cls, "mainRunLoop", &[]);
+    m.ret_u32(r);
+}
+
+fn run_loop_current(m: &mut Machine) {
+    let cls = objc::class_named(m, "NSRunLoop");
+    let r = msg(m, cls, "currentRunLoop", &[]);
+    m.ret_u32(r);
+}
+
+fn string_append(m: &mut Machine) {
+    let (s, add): (Id, Id) = m.args();
+    msg(m, s, "appendString:", &[add]);
+}
+
+fn string_append_format(m: &mut Machine) {
+    let (s, _opts, fmt, mut va): (Id, Id, Id, VaList) = m.args();
+    let text = crate::foundation::string::format_objc(m, fmt, &mut va);
+    let add = new_string(m, &text);
+    msg(m, s, "appendString:", &[add]);
+    objc::release(m, add);
+}
+
+fn string_create_with_format(m: &mut Machine) {
+    let (_alloc, _opts, fmt, mut va): (GuestPtr, Id, Id, VaList) = m.args();
+    let text = crate::foundation::string::format_objc(m, fmt, &mut va);
+    let r = new_string(m, &text);
+    m.ret_u32(r);
+}
+
+fn string_compare(m: &mut Machine) {
+    let (a, b, opts): (Id, Id, u32) = m.args();
+    let r = msg(m, a, "compare:options:", &[b, opts]);
+    m.ret_u32(r);
+}
+
+fn string_create_array_by_separating(m: &mut Machine) {
+    let (_alloc, s, sep): (GuestPtr, Id, Id) = m.args();
+    let a = msg(m, s, "componentsSeparatedByString:", &[sep]);
+    let r = objc::retain(m, a);
+    m.ret_u32(r);
+}
+
+fn string_create_copy(m: &mut Machine) {
+    let (_alloc, s): (GuestPtr, Id) = m.args();
+    let r = msg(m, s, "copy", &[]);
+    m.ret_u32(r);
+}
+
+fn string_create_mutable_copy(m: &mut Machine) {
+    let (_alloc, _max, s): (GuestPtr, i32, Id) = m.args();
+    let text = if s == NIL { String::new() } else { to_rust(m, s) };
+    let r = new_mutable_string(m, &text);
+    m.ret_u32(r);
+}
+
+fn string_create_with_substring(m: &mut Machine) {
+    let (_alloc, s, loc, len): (GuestPtr, Id, u32, u32) = m.args();
+    let sub = msg(m, s, "substringWithRange:", &[loc, len]);
+    let r = objc::retain(m, sub);
+    m.ret_u32(r);
+}
+
+fn encode(s: &str, enc: u32) -> Option<Vec<u8>> {
+    match enc {
+        0x0800_0100 => Some(s.as_bytes().to_vec()),
+        0x0600 | 0x0000_0001 => s.chars().map(|c| if (c as u32) < 0x80 { Some(c as u8) } else { None }).collect(),
+        0 | 0x0201 | 0x0500 => s.chars().map(|c| if (c as u32) < 0x100 { Some(c as u8) } else { None }).collect(),
+        _ => None,
+    }
+}
+
+fn string_get_cstring(m: &mut Machine) {
+    let (s, buf, size, enc): (Id, GuestPtr, i32, u32) = m.args();
+    let text = to_rust(m, s);
+    let Some(bytes) = encode(&text, enc) else {
+        m.ret_bool(false);
+        return;
+    };
+    if size <= 0 || bytes.len() + 1 > size as usize {
+        m.ret_bool(false);
+        return;
+    }
+    m.mem_mut().write_cstr(buf, &bytes);
+    m.ret_bool(true);
+}
+
+fn string_get_cstring_ptr(m: &mut Machine) {
+    let (s, enc): (Id, u32) = m.args();
+    let text = to_rust(m, s);
+    let ascii = text.is_ascii();
+    let r = if ascii && matches!(enc, 0x0800_0100 | 0x0600 | 0 | 0x0201 | 0x0500) { msg(m, s, "UTF8String", &[]) } else { 0 };
+    m.ret_u32(r);
+}
+
+fn string_max_size(m: &mut Machine) {
+    let (len, enc): (i32, u32) = m.args();
+    let per = match enc {
+        0x0800_0100 => 3,
+        0x0100 | 0x1000_0100 | 0x1400_0100 => 2,
+        0x0c00_0100 | 0x1800_0100 | 0x1c00_0100 => 4,
+        _ => 1,
+    };
+    m.ret_i32(len.saturating_mul(per));
+}
+
+fn string_has_prefix(m: &mut Machine) {
+    let (s, p): (Id, Id) = m.args();
+    let a = to_rust(m, s);
+    let b = to_rust(m, p);
+    m.ret_bool(a.starts_with(&b));
+}
+
+fn string_has_suffix(m: &mut Machine) {
+    let (s, p): (Id, Id) = m.args();
+    let a = to_rust(m, s);
+    let b = to_rust(m, p);
+    m.ret_bool(a.ends_with(&b));
+}
+
+fn reachability_unschedule(m: &mut Machine) {
+    let (_r, _rl, _mode): (Id, GuestPtr, Id) = m.args();
+    m.ret_bool(true);
+}
+
+fn cell(m: &mut Machine, s: &str) -> GuestPtr {
+    let o = get_or_constant(m, s);
+    let c = m.alloc_static(4);
+    m.mem_mut().write_u32(c, o);
+    c
+}
+
+fn bundle_version_key(m: &mut Machine) -> GuestPtr {
+    cell(m, "CFBundleVersion")
+}
+
+fn bundle_identifier_key(m: &mut Machine) -> GuestPtr {
+    cell(m, "CFBundleIdentifier")
+}
+
+fn bundle_name_key(m: &mut Machine) -> GuestPtr {
+    cell(m, "CFBundleName")
+}
+
+fn run_loop_common(m: &mut Machine) -> GuestPtr {
+    cell(m, "kCFRunLoopCommonModes")
+}
+
+fn run_loop_default(m: &mut Machine) -> GuestPtr {
+    cell(m, "kCFRunLoopDefaultMode")
+}
+
+fn failing_url_key(m: &mut Machine) -> GuestPtr {
+    cell(m, "NSErrorFailingURLStringKey")
+}
+
+fn callbacks(m: &mut Machine, size: u32) -> GuestPtr {
+    let p = m.alloc_static(size);
+    m.mem_mut().fill(p, 0, size);
+    p
+}
+
+fn type_key_callbacks(m: &mut Machine) -> GuestPtr {
+    if m.fw.cf.dict_key_callbacks == 0 {
+        m.fw.cf.dict_key_callbacks = callbacks(m, 24);
+    }
+    m.fw.cf.dict_key_callbacks
+}
+
+fn copy_string_key_callbacks(m: &mut Machine) -> GuestPtr {
+    if m.fw.cf.copy_string_key_callbacks == 0 {
+        m.fw.cf.copy_string_key_callbacks = callbacks(m, 24);
+    }
+    m.fw.cf.copy_string_key_callbacks
+}
+
+fn type_value_callbacks(m: &mut Machine) -> GuestPtr {
+    if m.fw.cf.dict_value_callbacks == 0 {
+        m.fw.cf.dict_value_callbacks = callbacks(m, 20);
+    }
+    m.fw.cf.dict_value_callbacks
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_CFArrayGetCount", array_get_count),
+    ("_CFArrayGetValueAtIndex", array_get_value),
+    ("_CFDictionaryCreateMutable", dictionary_create_mutable),
+    ("_CFDictionaryGetValue", dictionary_get_value),
+    ("_CFDictionaryGetValueIfPresent", dictionary_get_value_if_present),
+    ("_CFDictionarySetValue", dictionary_set_value),
+    ("_CFDictionaryRemoveValue", dictionary_remove_value),
+    ("_CFNumberGetValue", number_get_value),
+    ("_CFNotificationCenterGetLocalCenter", notification_center_local),
+    ("_CFNotificationCenterAddObserver", notification_center_add_observer),
+    ("_CFRunLoopGetMain", run_loop_main),
+    ("_CFRunLoopGetCurrent", run_loop_current),
+    ("_CFStringAppend", string_append),
+    ("_CFStringAppendFormat", string_append_format),
+    ("_CFStringCreateWithFormat", string_create_with_format),
+    ("_CFStringCompare", string_compare),
+    ("_CFStringCreateArrayBySeparatingStrings", string_create_array_by_separating),
+    ("_CFStringCreateCopy", string_create_copy),
+    ("_CFStringCreateMutableCopy", string_create_mutable_copy),
+    ("_CFStringCreateWithSubstring", string_create_with_substring),
+    ("_CFStringGetCString", string_get_cstring),
+    ("_CFStringGetCStringPtr", string_get_cstring_ptr),
+    ("_CFStringGetMaximumSizeForEncoding", string_max_size),
+    ("_CFStringHasPrefix", string_has_prefix),
+    ("_CFStringHasSuffix", string_has_suffix),
+    ("_SCNetworkReachabilityUnscheduleFromRunLoop", reachability_unschedule),
+];
+
+pub const DATA: &[(&str, DataFn)] = &[
+    ("_kCFBundleVersionKey", bundle_version_key),
+    ("_kCFBundleIdentifierKey", bundle_identifier_key),
+    ("_kCFBundleNameKey", bundle_name_key),
+    ("_kCFRunLoopCommonModes", run_loop_common),
+    ("_kCFRunLoopDefaultMode", run_loop_default),
+    ("_NSErrorFailingURLStringKey", failing_url_key),
+    ("_kCFTypeDictionaryKeyCallBacks", type_key_callbacks),
+    ("_kCFCopyStringDictionaryKeyCallBacks", copy_string_key_callbacks),
+    ("_kCFTypeDictionaryValueCallBacks", type_value_callbacks),
+];

@@ -1,0 +1,422 @@
+use crate::{HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+
+const NPOS: u32 = u32::MAX;
+const REP: u32 = 12;
+const W: u32 = 4;
+
+fn empty_rep(m: &mut Machine) -> GuestPtr {
+    if m.fw.cxx.empty_wrep == 0 {
+        let p = m.alloc_static(16);
+        m.mem_mut().fill(p, 0, 16);
+        m.fw.cxx.empty_wrep = p;
+    }
+    m.fw.cxx.empty_wrep
+}
+
+fn data_ptr(m: &Machine, s: GuestPtr) -> GuestPtr {
+    m.mem().read_u32(s)
+}
+
+fn rep_of(m: &Machine, s: GuestPtr) -> GuestPtr {
+    data_ptr(m, s) - REP
+}
+
+fn length(m: &Machine, s: GuestPtr) -> u32 {
+    m.mem().read_u32(rep_of(m, s))
+}
+
+fn capacity(m: &Machine, s: GuestPtr) -> u32 {
+    m.mem().read_u32(rep_of(m, s) + 4)
+}
+
+fn refcount(m: &Machine, rep: GuestPtr) -> i32 {
+    m.mem().read_i32(rep + 8)
+}
+
+fn read_chars(m: &Machine, p: GuestPtr, n: u32) -> Vec<u32> {
+    (0..n).map(|i| m.mem().read_u32(p + i * W)).collect()
+}
+
+fn cstr_chars(m: &Machine, p: GuestPtr) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut o = p;
+    loop {
+        let c = m.mem().read_u32(o);
+        if c == 0 || out.len() > 1 << 24 {
+            break;
+        }
+        out.push(c);
+        o += W;
+    }
+    out
+}
+
+fn contents(m: &Machine, s: GuestPtr) -> Vec<u32> {
+    read_chars(m, data_ptr(m, s), length(m, s))
+}
+
+fn write_chars(m: &mut Machine, p: GuestPtr, chars: &[u32]) {
+    for (i, c) in chars.iter().enumerate() {
+        m.mem_mut().write_u32(p + i as u32 * W, *c);
+    }
+}
+
+fn create_rep(m: &mut Machine, len: u32, old_cap: u32) -> GuestPtr {
+    let mut cap = len;
+    if cap > old_cap && cap < 2 * old_cap {
+        cap = 2 * old_cap;
+    }
+    if cap > 0x0fff_fff0 {
+        super::except::throw_std(m, "St12length_error", "basic_string::_S_create");
+    }
+    let rep = m.heap.alloc(REP + (cap + 1) * W);
+    m.mem_mut().write_u32(rep, 0);
+    m.mem_mut().write_u32(rep + 4, cap);
+    m.mem_mut().write_u32(rep + 8, 0);
+    rep
+}
+
+fn set_length(m: &mut Machine, rep: GuestPtr, len: u32) {
+    let er = empty_rep(m);
+    if rep == er {
+        return;
+    }
+    m.mem_mut().write_u32(rep + 8, 0);
+    m.mem_mut().write_u32(rep, len);
+    m.mem_mut().write_u32(rep + REP + len * W, 0);
+}
+
+fn dispose(m: &mut Machine, rep: GuestPtr) {
+    let er = empty_rep(m);
+    if rep == er {
+        return;
+    }
+    let rc = refcount(m, rep);
+    if rc <= 0 {
+        m.heap.free(rep);
+    } else {
+        m.mem_mut().write_u32(rep + 8, (rc - 1) as u32);
+    }
+}
+
+fn make_rep_from(m: &mut Machine, chars: &[u32]) -> GuestPtr {
+    if chars.is_empty() {
+        return empty_rep(m);
+    }
+    let rep = create_rep(m, chars.len() as u32, 0);
+    write_chars(m, rep + REP, chars);
+    set_length(m, rep, chars.len() as u32);
+    rep
+}
+
+fn construct(m: &mut Machine, s: GuestPtr, chars: &[u32]) {
+    let rep = make_rep_from(m, chars);
+    m.mem_mut().write_u32(s, rep + REP);
+}
+
+pub fn construct_str(m: &mut Machine, s: GuestPtr, text: &str) {
+    let chars: Vec<u32> = text.chars().map(|c| c as u32).collect();
+    construct(m, s, &chars);
+}
+
+fn grab(m: &mut Machine, src: GuestPtr) -> GuestPtr {
+    let rep = rep_of(m, src);
+    let er = empty_rep(m);
+    if rep == er {
+        return er;
+    }
+    let rc = refcount(m, rep);
+    if rc < 0 {
+        let chars = contents(m, src);
+        make_rep_from(m, &chars)
+    } else {
+        m.mem_mut().write_u32(rep + 8, (rc + 1) as u32);
+        rep
+    }
+}
+
+fn assign_chars(m: &mut Machine, s: GuestPtr, chars: &[u32]) {
+    let old = rep_of(m, s);
+    let rep = make_rep_from(m, chars);
+    m.mem_mut().write_u32(s, rep + REP);
+    dispose(m, old);
+}
+
+fn mutate(m: &mut Machine, s: GuestPtr, pos: u32, len1: u32, len2: u32) {
+    let old_size = length(m, s);
+    let new_size = old_size + len2 - len1;
+    let how_much = old_size - pos - len1;
+    let rep = rep_of(m, s);
+    let cap = capacity(m, s);
+    if new_size > cap || refcount(m, rep) > 0 {
+        let r = create_rep(m, new_size, cap);
+        let src = data_ptr(m, s);
+        if pos > 0 {
+            m.mem_mut().copy_within(src, r + REP, pos * W);
+        }
+        if how_much > 0 {
+            m.mem_mut().copy_within(src + (pos + len1) * W, r + REP + (pos + len2) * W, how_much * W);
+        }
+        dispose(m, rep);
+        m.mem_mut().write_u32(s, r + REP);
+    } else if how_much > 0 && len1 != len2 {
+        let p = data_ptr(m, s);
+        m.mem_mut().copy_within(p + (pos + len1) * W, p + (pos + len2) * W, how_much * W);
+    }
+    let rep = rep_of(m, s);
+    set_length(m, rep, new_size);
+}
+
+fn replace_chars(m: &mut Machine, s: GuestPtr, pos: u32, n1: u32, chars: &[u32]) {
+    let size = length(m, s);
+    if pos > size {
+        super::except::throw_std(m, "St12out_of_range", "basic_string::replace");
+    }
+    let n1 = n1.min(size - pos);
+    mutate(m, s, pos, n1, chars.len() as u32);
+    if !chars.is_empty() {
+        let p = data_ptr(m, s);
+        write_chars(m, p + pos * W, chars);
+    }
+}
+
+fn append_chars(m: &mut Machine, s: GuestPtr, chars: &[u32]) {
+    let len = length(m, s);
+    replace_chars(m, s, len, 0, chars);
+}
+
+fn cmp(a: &[u32], b: &[u32]) -> i32 {
+    for (x, y) in a.iter().zip(b.iter()) {
+        if x != y {
+            return if (*x as i32) < (*y as i32) { -1 } else { 1 };
+        }
+    }
+    (a.len() as i32 - b.len() as i32).signum()
+}
+
+fn find_chars(hay: &[u32], nd: &[u32], pos: u32) -> u32 {
+    if pos as usize > hay.len() {
+        return NPOS;
+    }
+    if nd.is_empty() {
+        return pos;
+    }
+    hay[pos as usize..].windows(nd.len()).position(|w| w == nd).map(|i| i as u32 + pos).unwrap_or(NPOS)
+}
+
+fn find_ptr_n(m: &mut Machine) {
+    let (s, p, pos, n): (GuestPtr, GuestPtr, u32, u32) = m.args();
+    let hay = contents(m, s);
+    let nd = read_chars(m, p, n);
+    m.ret_u32(find_chars(&hay, &nd, pos));
+}
+
+fn find_char(m: &mut Machine) {
+    let (s, c, pos): (GuestPtr, u32, u32) = m.args();
+    let hay = contents(m, s);
+    let r = (pos as usize..hay.len()).find(|&i| hay[i] == c).map(|i| i as u32).unwrap_or(NPOS);
+    m.ret_u32(r);
+}
+
+fn rfind_char(m: &mut Machine) {
+    let (s, c, pos): (GuestPtr, u32, u32) = m.args();
+    let hay = contents(m, s);
+    let r = if hay.is_empty() {
+        NPOS
+    } else {
+        let start = (pos as usize).min(hay.len() - 1);
+        (0..=start).rev().find(|&i| hay[i] == c).map(|i| i as u32).unwrap_or(NPOS)
+    };
+    m.ret_u32(r);
+}
+
+fn compare_ptr(m: &mut Machine) {
+    let (s, p): (GuestPtr, GuestPtr) = m.args();
+    let a = contents(m, s);
+    let b = cstr_chars(m, p);
+    m.ret_i32(cmp(&a, &b));
+}
+
+fn leak_hard(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let rep = rep_of(m, s);
+    let er = empty_rep(m);
+    if rep == er {
+        return;
+    }
+    if refcount(m, rep) > 0 {
+        mutate(m, s, 0, 0, 0);
+    }
+    let rep = rep_of(m, s);
+    m.mem_mut().write_u32(rep + 8, u32::MAX);
+}
+
+fn rep_destroy(m: &mut Machine) {
+    let (rep, _alloc): (GuestPtr, GuestPtr) = m.args();
+    let er = empty_rep(m);
+    if rep != er && !m.heap.free(rep) {
+        m.crash(&format!("std::wstring::_Rep::_M_destroy of invalid rep {rep:#x}"));
+    }
+}
+
+fn swap(m: &mut Machine) {
+    let (s, o): (GuestPtr, GuestPtr) = m.args();
+    let er = empty_rep(m);
+    for x in [s, o] {
+        let rep = rep_of(m, x);
+        if rep != er && refcount(m, rep) < 0 {
+            m.mem_mut().write_u32(rep + 8, 0);
+        }
+    }
+    let a = m.mem().read_u32(s);
+    let b = m.mem().read_u32(o);
+    m.mem_mut().write_u32(s, b);
+    m.mem_mut().write_u32(o, a);
+}
+
+fn append_ptr_n(m: &mut Machine) {
+    let (s, p, n): (GuestPtr, GuestPtr, u32) = m.args();
+    let chars = read_chars(m, p, n);
+    append_chars(m, s, &chars);
+    m.ret_u32(s);
+}
+
+fn append_str(m: &mut Machine) {
+    let (s, o): (GuestPtr, GuestPtr) = m.args();
+    let chars = contents(m, o);
+    append_chars(m, s, &chars);
+    m.ret_u32(s);
+}
+
+fn assign_ptr_n(m: &mut Machine) {
+    let (s, p, n): (GuestPtr, GuestPtr, u32) = m.args();
+    let chars = read_chars(m, p, n);
+    assign_chars(m, s, &chars);
+    m.ret_u32(s);
+}
+
+fn assign_str(m: &mut Machine) {
+    let (s, o): (GuestPtr, GuestPtr) = m.args();
+    if rep_of(m, s) != rep_of(m, o) {
+        let old = rep_of(m, s);
+        let rep = grab(m, o);
+        m.mem_mut().write_u32(s, rep + REP);
+        dispose(m, old);
+    }
+    m.ret_u32(s);
+}
+
+fn reserve(m: &mut Machine) {
+    let (s, res): (GuestPtr, u32) = m.args();
+    let cap = capacity(m, s);
+    let rep = rep_of(m, s);
+    if res != cap || refcount(m, rep) > 0 {
+        let len = length(m, s);
+        let want = res.max(len);
+        let r = create_rep(m, want, cap);
+        let p = data_ptr(m, s);
+        m.mem_mut().copy_within(p, r + REP, len * W);
+        set_length(m, r, len);
+        dispose(m, rep);
+        m.mem_mut().write_u32(s, r + REP);
+    }
+}
+
+fn mutate_fn(m: &mut Machine) {
+    let (s, pos, len1, len2): (GuestPtr, u32, u32, u32) = m.args();
+    mutate(m, s, pos, len1, len2);
+}
+
+fn ctor_ptr(m: &mut Machine) {
+    let (s, p, _alloc): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if p == 0 {
+        super::except::throw_std(m, "St11logic_error", "basic_string::_S_construct NULL not valid");
+    }
+    let chars = cstr_chars(m, p);
+    construct(m, s, &chars);
+    m.ret_u32(s);
+}
+
+fn ctor_ptr_n(m: &mut Machine) {
+    let (s, p, n, _alloc): (GuestPtr, GuestPtr, u32, GuestPtr) = m.args();
+    let chars = read_chars(m, p, n);
+    construct(m, s, &chars);
+    m.ret_u32(s);
+}
+
+fn ctor_copy(m: &mut Machine) {
+    let (s, o): (GuestPtr, GuestPtr) = m.args();
+    let rep = grab(m, o);
+    m.mem_mut().write_u32(s, rep + REP);
+    m.ret_u32(s);
+}
+
+fn ctor_substr(m: &mut Machine) {
+    let (s, o, pos, n): (GuestPtr, GuestPtr, u32, u32) = m.args();
+    let all = contents(m, o);
+    if pos as usize > all.len() {
+        super::except::throw_std(m, "St12out_of_range", "basic_string::basic_string");
+    }
+    let end = (pos as usize).saturating_add(n as usize).min(all.len());
+    let part = all[pos as usize..end].to_vec();
+    construct(m, s, &part);
+    m.ret_u32(s);
+}
+
+fn ctor_fill(m: &mut Machine) {
+    let (s, n, c, _alloc): (GuestPtr, u32, u32, GuestPtr) = m.args();
+    let chars = vec![c; n as usize];
+    construct(m, s, &chars);
+    m.ret_u32(s);
+}
+
+fn dtor(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let rep = rep_of(m, s);
+    dispose(m, rep);
+    m.ret_u32(s);
+}
+
+fn empty_rep_data(m: &mut Machine) -> GuestPtr {
+    empty_rep(m)
+}
+
+fn s_terminal(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(4);
+    m.mem_mut().fill(p, 0, 4);
+    p
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE4findEPKwmm", find_ptr_n),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE4findEwm", find_char),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE5rfindEwm", rfind_char),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE7compareEPKw", compare_ptr),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE12_M_leak_hardEv", leak_hard),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE4_Rep10_M_destroyERKS1_", rep_destroy),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE4swapERS2_", swap),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE6appendEPKwm", append_ptr_n),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE6appendERKS2_", append_str),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE6assignEPKwm", assign_ptr_n),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE6assignERKS2_", assign_str),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE7reserveEm", reserve),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE9_M_mutateEmmm", mutate_fn),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEC1EPKwRKS1_", ctor_ptr),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEC2EPKwRKS1_", ctor_ptr),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEC1EPKwmRKS1_", ctor_ptr_n),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEC2EPKwmRKS1_", ctor_ptr_n),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEC1ERKS2_", ctor_copy),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEC2ERKS2_", ctor_copy),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEC1ERKS2_mm", ctor_substr),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEC2ERKS2_mm", ctor_substr),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEC1EmwRKS1_", ctor_fill),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEC2EmwRKS1_", ctor_fill),
+    ("__ZNSbIwSt11char_traitsIwESaIwEED1Ev", dtor),
+    ("__ZNSbIwSt11char_traitsIwESaIwEED2Ev", dtor),
+];
+
+pub const DATA: &[(&str, crate::frameworks::DataFn)] = &[
+    ("__ZNSbIwSt11char_traitsIwESaIwEE4_Rep20_S_empty_rep_storageE", empty_rep_data),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE4_Rep11_S_terminalE", s_terminal),
+];

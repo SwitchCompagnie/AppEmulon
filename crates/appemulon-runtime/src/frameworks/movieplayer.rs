@@ -1,0 +1,783 @@
+use super::movie::{self, Video};
+use crate::foundation::number::{new_number_autoreleased, NumberData};
+use crate::foundation::string::{get_or_constant, to_rust};
+use crate::objc::{self, free_object, msg, msg_class, ClassTemplate, Id, Sel, NIL};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+use std::sync::Arc;
+
+struct Playback {
+    file: Vec<u8>,
+    video: Option<Video>,
+    voice: Option<u64>,
+    audio_rate: f64,
+    duration: f64,
+    frame: Vec<u8>,
+}
+
+pub struct MovieData {
+    url: Id,
+    control_mode: i32,
+    scaling_mode: i32,
+    control_style: i32,
+    repeat_mode: i32,
+    view: Id,
+    autoplay: bool,
+    fullscreen: bool,
+    app_session: bool,
+    presented: bool,
+    state: i32,
+    load_state: u32,
+    position: f64,
+    clock: f64,
+    initial_time: f64,
+    end_time: f64,
+    natural: (f32, f32),
+    playback: Option<Box<Playback>>,
+    owner_vc: Id,
+    restore_orientation: Option<i32>,
+}
+
+fn movie(m: &mut Machine, this: Id) -> &mut MovieData {
+    if m.objc.host::<MovieData>(this).is_none() {
+        m.objc.set_host(
+            this,
+            MovieData {
+                url: NIL,
+                control_mode: 0,
+                scaling_mode: 1,
+                control_style: 2,
+                repeat_mode: 0,
+                view: NIL,
+                autoplay: true,
+                fullscreen: false,
+                app_session: true,
+                presented: false,
+                state: 0,
+                load_state: 0,
+                position: 0.0,
+                clock: 0.0,
+                initial_time: 0.0,
+                end_time: -1.0,
+                natural: (0.0, 0.0),
+                owner_vc: NIL,
+                restore_orientation: None,
+                playback: None,
+            },
+        );
+    }
+    m.objc.host_mut::<MovieData>(this).expect("movie player")
+}
+
+fn post(m: &mut Machine, obj: Id, name: &str, info: Id) {
+    let n = get_or_constant(m, name);
+    let note = crate::foundation::notification::new_notification(m, n, obj, info);
+    crate::foundation::notification::post(m, note);
+}
+
+fn rect_words(x: f32, y: f32, w: f32, h: f32) -> [u32; 4] {
+    [x.to_bits(), y.to_bits(), w.to_bits(), h.to_bits()]
+}
+
+fn finish(m: &mut Machine, this: Id, reason: i64, error: Id) {
+    let key = get_or_constant(m, "MPMoviePlayerPlaybackDidFinishReasonUserInfoKey");
+    let n = new_number_autoreleased(m, NumberData::Int(reason));
+    let mut pairs = vec![(key, n)];
+    if error != NIL {
+        let k = get_or_constant(m, "error");
+        pairs.push((k, error));
+    }
+    let info = crate::foundation::dictionary::new_dict(m, &pairs);
+    let info = objc::autorelease(m, info);
+    post(m, this, "MPMoviePlayerPlaybackDidFinishNotification", info);
+    let owner = movie(m, this).owner_vc;
+    if owner != NIL {
+        msg(m, owner, "dismissModalViewControllerAnimated:", &[1]);
+    }
+}
+
+fn vc_super(m: &mut Machine, this: Id, sel: &str, args: &[u32]) -> u32 {
+    let s = objc::sel(m, sel);
+    let cls = objc::class_named(m, "UIViewController");
+    let imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
+    let mut all = vec![this, s];
+    all.extend_from_slice(args);
+    objc::call_imp(m, imp, &all).0
+}
+
+#[derive(Default)]
+pub struct MovieVcData {
+    player: Id,
+}
+
+fn mvc_init(m: &mut Machine) {
+    let (this, _sel, url): (Id, Sel, Id) = m.args();
+    let r = vc_super(m, this, "initWithNibName:bundle:", &[NIL, NIL]);
+    if r != NIL {
+        let p = msg_class(m, "MPMoviePlayerController", "alloc", &[]);
+        let p = msg(m, p, "initWithContentURL:", &[url]);
+        movie(m, p).owner_vc = r;
+        movie(m, p).presented = false;
+        crate::uikit::ext::<MovieVcData>(m, r).player = p;
+    }
+    m.ret_u32(r);
+}
+
+fn mvc_player(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = crate::uikit::ext::<MovieVcData>(m, this).player;
+    m.ret_u32(r);
+}
+
+fn mvc_load_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let p = crate::uikit::ext::<MovieVcData>(m, this).player;
+    let v = ensure_view(m, p);
+    let b = crate::uikit::screen_bounds();
+    msg(m, v, "setFrame:", &rect_words(0.0, 0.0, b.w, b.h));
+    msg(m, v, "setAutoresizingMask:", &[18]);
+    msg(m, this, "setView:", &[v]);
+}
+
+fn mvc_did_appear(m: &mut Machine) {
+    let (this, _sel, animated): (Id, Sel, bool) = m.args();
+    vc_super(m, this, "viewDidAppear:", &[animated as u32]);
+    let p = crate::uikit::ext::<MovieVcData>(m, this).player;
+    if movie(m, p).autoplay {
+        start(m, p);
+    }
+}
+
+fn mvc_did_disappear(m: &mut Machine) {
+    let (this, _sel, animated): (Id, Sel, bool) = m.args();
+    vc_super(m, this, "viewDidDisappear:", &[animated as u32]);
+    let p = crate::uikit::ext::<MovieVcData>(m, this).player;
+    if movie(m, p).state != 0 {
+        halt(m, p, 0);
+    }
+}
+
+fn mvc_rotate(m: &mut Machine) {
+    let (_this, _sel, _o): (Id, Sel, i32) = m.args();
+    m.ret_bool(true);
+}
+
+fn mvc_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = crate::uikit::ext_take::<MovieVcData>(m, this) {
+        if d.player != NIL {
+            movie(m, d.player).owner_vc = NIL;
+            objc::release(m, d.player);
+        }
+    }
+    vc_super(m, this, "dealloc", &[]);
+}
+
+fn present_movie_vc(m: &mut Machine) {
+    let (this, _sel, vc): (Id, Sel, Id) = m.args();
+    msg(m, this, "presentModalViewController:animated:", &[vc, 1]);
+}
+
+fn dismiss_movie_vc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    msg(m, this, "dismissModalViewControllerAnimated:", &[1]);
+}
+
+pub const CATEGORIES: &[crate::objc::CategoryTemplate] = &[crate::objc::CategoryTemplate {
+    class: "UIViewController",
+    class_methods: &[],
+    instance_methods: &[("presentMoviePlayerViewControllerAnimated:", present_movie_vc), ("dismissMoviePlayerViewControllerAnimated", dismiss_movie_vc)],
+}];
+
+pub const VC_CLASSES: &[ClassTemplate] = &[ClassTemplate {
+    name: "MPMoviePlayerViewController",
+    superclass: Some("UIViewController"),
+    class_methods: &[],
+    instance_methods: &[
+        ("initWithContentURL:", mvc_init),
+        ("moviePlayer", mvc_player),
+        ("loadView", mvc_load_view),
+        ("viewDidAppear:", mvc_did_appear),
+        ("viewDidDisappear:", mvc_did_disappear),
+        ("shouldAutorotateToInterfaceOrientation:", mvc_rotate),
+        ("dealloc", mvc_dealloc),
+    ],
+}];
+
+fn fail(m: &mut Machine, this: Id, desc: &str) {
+    let e = crate::foundation::error::new_error(m, "MPMoviePlayerErrorDomain", 1, desc);
+    let e = objc::autorelease(m, e);
+    movie(m, this).load_state = 0;
+    post(m, this, "MPMoviePlayerLoadStateDidChangeNotification", NIL);
+    finish(m, this, 1, e);
+}
+
+fn host_file(m: &mut Machine, url: Id) -> Result<Vec<u8>, String> {
+    if url == NIL {
+        return Err("no content URL".into());
+    }
+    let is_file = msg(m, url, "isFileURL", &[]) & 0xff != 0;
+    if !is_file {
+        return Err("The Internet connection appears to be offline.".into());
+    }
+    let p = msg(m, url, "path", &[]);
+    let path = if p == NIL { String::new() } else { to_rust(m, p) };
+    let host = m.fs.resolve(&path).map(|h| h.host).ok_or_else(|| format!("cannot open {path}"))?;
+    std::fs::read(&host).map_err(|e| format!("cannot open {path}: {e}"))
+}
+
+fn prepare(m: &mut Machine, this: Id) -> bool {
+    if movie(m, this).playback.is_some() {
+        return true;
+    }
+    let url = movie(m, this).url;
+    let file = match host_file(m, url) {
+        Ok(f) => f,
+        Err(e) => {
+            fail(m, this, &e);
+            return false;
+        }
+    };
+    let tracks = match movie::parse(&file) {
+        Ok(t) => t,
+        Err(e) => {
+            fail(m, this, &e);
+            return false;
+        }
+    };
+    let mut video = None;
+    let mut sound = None;
+    for t in &tracks {
+        if &t.handler == b"vide" && video.is_none() && !t.samples.is_empty() {
+            match Video::new(t, &file) {
+                Ok(v) => video = Some(v),
+                Err(e) => m.crash(&format!("MPMoviePlayerController: {e}")),
+            }
+        } else if &t.handler == b"soun" && sound.is_none() && !t.samples.is_empty() {
+            match movie::decode_audio(t, &file) {
+                Ok(s) => sound = Some(s),
+                Err(e) => m.crash(&format!("MPMoviePlayerController: {e}")),
+            }
+        }
+    }
+    if video.is_none() && sound.is_none() {
+        fail(m, this, "The movie contains no playable tracks.");
+        return false;
+    }
+    let audio_duration = sound.as_ref().map(|s| s.duration()).unwrap_or(0.0);
+    let video_duration = video.as_ref().map(|v| v.duration()).unwrap_or(0.0);
+    let audio_rate = sound.as_ref().map(|s| s.rate as f64).unwrap_or(0.0);
+    let natural = video.as_ref().map(|v| (v.width as f32, v.height as f32)).unwrap_or((0.0, 0.0));
+    let voice = sound.map(|s| super::audio::mixer(m).add(Arc::new(s)));
+    let d = movie(m, this);
+    d.natural = natural;
+    d.load_state = 3;
+    d.playback = Some(Box::new(Playback { file, video, voice, audio_rate, duration: audio_duration.max(video_duration), frame: Vec::new() }));
+    post(m, this, "MPMovieNaturalSizeAvailableNotification", NIL);
+    post(m, this, "MPMovieDurationAvailableNotification", NIL);
+    post(m, this, "MPMoviePlayerLoadStateDidChangeNotification", NIL);
+    post(m, this, "MPMoviePlayerContentPreloadDidFinishNotification", NIL);
+    true
+}
+
+fn ensure_view(m: &mut Machine, this: Id) -> Id {
+    if movie(m, this).view == NIL {
+        let b = crate::uikit::screen_bounds();
+        let v = msg_class(m, "UIView", "alloc", &[]);
+        let v = msg(m, v, "initWithFrame:", &rect_words(0.0, 0.0, b.w, b.h));
+        let black = msg_class(m, "UIColor", "blackColor", &[]);
+        msg(m, v, "setBackgroundColor:", &[black]);
+        movie(m, this).view = v;
+    }
+    movie(m, this).view
+}
+
+fn present(m: &mut Machine, this: Id) {
+    let v = ensure_view(m, this);
+    if crate::uikit::view::window_of(m, v) != NIL {
+        return;
+    }
+    let app = msg_class(m, "UIApplication", "sharedApplication", &[]);
+    let win = msg(m, app, "keyWindow", &[]);
+    if win == NIL {
+        return;
+    }
+    let b = crate::uikit::screen_bounds();
+    let orientation = fullscreen_orientation(m);
+    let angle = crate::uikit::orientation_angle(orientation);
+    let (w, h) = if matches!(orientation, 3 | 4) { (b.h, b.w) } else { (b.w, b.h) };
+    msg(m, v, "setTransform:", &[1f32.to_bits(), 0, 0, 1f32.to_bits(), 0, 0]);
+    msg(m, v, "setFrame:", &rect_words(0.0, 0.0, w, h));
+    msg(m, v, "setCenter:", &[(b.w / 2.0).to_bits(), (b.h / 2.0).to_bits()]);
+    let (sin, cos) = angle.sin_cos();
+    msg(m, v, "setTransform:", &[cos.to_bits(), sin.to_bits(), (-sin).to_bits(), cos.to_bits(), 0, 0]);
+    msg(m, win, "addSubview:", &[v]);
+    movie(m, this).presented = true;
+    let device = m.fw.uikit.device_orientation;
+    if matches!(orientation, 3 | 4) && !matches!(device, 3 | 4) {
+        movie(m, this).restore_orientation = Some(device);
+        crate::uikit::set_device_orientation(m, orientation);
+    }
+}
+
+fn fullscreen_orientation(m: &Machine) -> i32 {
+    let current = m.fw.uikit.status_bar_orientation;
+    let min_os = m.bundle.info.get("MinimumOSVersion").and_then(|v| v.as_string()).unwrap_or("3.2");
+    let mut parts = min_os.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    let version = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    if version < (3, 2) && !matches!(current, 3 | 4) {
+        3
+    } else {
+        current
+    }
+}
+
+fn dismiss(m: &mut Machine, this: Id) {
+    if std::mem::replace(&mut movie(m, this).presented, false) {
+        let v = movie(m, this).view;
+        msg(m, v, "removeFromSuperview", &[]);
+        if let Some(o) = movie(m, this).restore_orientation.take() {
+            crate::uikit::set_device_orientation(m, o);
+        }
+    }
+}
+
+fn set_state(m: &mut Machine, this: Id, state: i32) {
+    if std::mem::replace(&mut movie(m, this).state, state) != state {
+        post(m, this, "MPMoviePlayerPlaybackStateDidChangeNotification", NIL);
+    }
+}
+
+fn current_time(m: &mut Machine, this: Id) -> f64 {
+    let now = m.now_seconds();
+    let d = movie(m, this);
+    if d.state == 1 {
+        now - d.clock
+    } else {
+        d.position
+    }
+}
+
+fn seek_to(m: &mut Machine, this: Id, t: f64) {
+    let now = m.now_seconds();
+    let d = movie(m, this);
+    let t = t.max(0.0);
+    d.position = t;
+    d.clock = now - t;
+    let Some(p) = d.playback.as_mut() else { return };
+    if let Some(v) = p.video.as_mut() {
+        if let Err(e) = v.seek(t) {
+            m.crash(&format!("MPMoviePlayerController: {e}"));
+        }
+    }
+    let (voice, rate) = (p.voice, p.audio_rate);
+    if let Some(id) = voice {
+        super::audio::mixer(m).with(id, |vc| vc.pos = t * rate);
+    }
+}
+
+fn set_voice_playing(m: &mut Machine, this: Id, on: bool) {
+    let voice = movie(m, this).playback.as_ref().and_then(|p| p.voice);
+    if let Some(id) = voice {
+        super::audio::mixer(m).with(id, |v| {
+            v.playing = on;
+            v.finished = false;
+        });
+    }
+}
+
+fn start(m: &mut Machine, this: Id) {
+    if !prepare(m, this) {
+        return;
+    }
+    if movie(m, this).state == 1 {
+        return;
+    }
+    if movie(m, this).state == 0 {
+        let t = movie(m, this).initial_time;
+        seek_to(m, this, t);
+    }
+    let pos = movie(m, this).position;
+    let now = m.now_seconds();
+    movie(m, this).clock = now - pos;
+    set_voice_playing(m, this, true);
+    if !m.fw.media.movies.contains(&this) {
+        let r = objc::retain(m, this);
+        m.fw.media.movies.push(r);
+    }
+    present(m, this);
+    set_state(m, this, 1);
+    tick_one(m, this);
+}
+
+fn halt(m: &mut Machine, this: Id, state: i32) {
+    let t = current_time(m, this);
+    movie(m, this).position = if state == 0 { 0.0 } else { t };
+    set_voice_playing(m, this, false);
+    if let Some(i) = m.fw.media.movies.iter().position(|x| *x == this) {
+        m.fw.media.movies.remove(i);
+        objc::autorelease(m, this);
+    }
+    set_state(m, this, state);
+}
+
+fn tick_one(m: &mut Machine, this: Id) {
+    let t = current_time(m, this);
+    let mode = match movie(m, this).scaling_mode {
+        0 => 4,
+        2 => 2,
+        3 => 0,
+        _ => 1,
+    };
+    let end_time = movie(m, this).end_time;
+    let view = ensure_view(m, this);
+    let Some(mut p) = movie(m, this).playback.take() else { return };
+    let mut fresh = false;
+    if let Some(v) = p.video.as_mut() {
+        while v.frame_due(t) {
+            match v.decode_next(&p.file, &mut p.frame) {
+                Ok(true) => fresh = true,
+                Ok(false) => break,
+                Err(e) => m.crash(&format!("MPMoviePlayerController: {e}")),
+            }
+        }
+        if fresh {
+            let (w, h) = (v.width, v.height);
+            crate::uikit::compositor::set_video_frame(m, view, &p.frame, w, h, mode);
+        }
+    }
+    let duration = p.duration;
+    movie(m, this).playback = Some(p);
+    let limit = if end_time > 0.0 { end_time.min(duration) } else { duration };
+    if t >= limit {
+        if movie(m, this).repeat_mode == 1 {
+            seek_to(m, this, 0.0);
+            set_voice_playing(m, this, true);
+            return;
+        }
+        halt(m, this, 0);
+        dismiss(m, this);
+        finish(m, this, 0, NIL);
+    }
+}
+
+pub fn tick_movies(m: &mut Machine) {
+    let list = m.fw.media.movies.clone();
+    for p in list {
+        if m.fw.media.movies.contains(&p) && movie(m, p).state == 1 {
+            tick_one(m, p);
+        }
+    }
+}
+
+fn init_with_url(m: &mut Machine) {
+    let (this, _sel, url): (Id, Sel, Id) = m.args();
+    let url = objc::retain(m, url);
+    movie(m, this).url = url;
+    if url != NIL {
+        crate::foundation::runloop::send_later(m, this, "_preloadContent", &[], &[this]);
+    }
+    m.ret_u32(this);
+}
+
+fn preload_content(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if movie(m, this).url == NIL || !prepare(m, this) {
+        return;
+    }
+    let autoplay = crate::uikit::linked_sdk_version(m) >= (3, 2) && movie(m, this).autoplay && movie(m, this).state == 0 && movie(m, this).position == 0.0;
+    if autoplay {
+        start(m, this);
+    }
+}
+
+fn content_url(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = movie(m, this).url;
+    m.ret_u32(r);
+}
+
+fn set_content_url(m: &mut Machine) {
+    let (this, _sel, url): (Id, Sel, Id) = m.args();
+    halt(m, this, 0);
+    let url = objc::retain(m, url);
+    let old = std::mem::replace(&mut movie(m, this).url, url);
+    objc::release(m, old);
+    release_playback(m, this);
+    if url != NIL {
+        crate::foundation::runloop::send_later(m, this, "_preloadContent", &[], &[this]);
+    }
+}
+
+fn release_playback(m: &mut Machine, this: Id) {
+    let voice = movie(m, this).playback.take().and_then(|p| p.voice);
+    if let Some(id) = voice {
+        super::audio::mixer(m).remove(id);
+    }
+    let v = movie(m, this).view;
+    if v != NIL {
+        crate::uikit::compositor::forget_video(m, v);
+    }
+    movie(m, this).load_state = 0;
+}
+
+macro_rules! movie_int {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = movie(m, this).$field;
+            m.ret_i32(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, i32) = m.args();
+            movie(m, this).$field = v;
+        }
+    };
+}
+
+movie_int!(control_mode, set_control_mode, control_mode);
+movie_int!(control_style, set_control_style, control_style);
+movie_int!(repeat_mode, set_repeat_mode, repeat_mode);
+
+fn scaling_mode(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = movie(m, this).scaling_mode;
+    m.ret_i32(r);
+}
+
+fn set_scaling_mode(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    movie(m, this).scaling_mode = v;
+    post(m, this, "MPMoviePlayerScalingModeDidChangeNotification", NIL);
+}
+
+fn autoplay(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = movie(m, this).autoplay;
+    m.ret_bool(r);
+}
+
+fn set_autoplay(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    movie(m, this).autoplay = v;
+}
+
+fn app_session(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = movie(m, this).app_session;
+    m.ret_bool(r);
+}
+
+fn set_app_session(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    movie(m, this).app_session = v;
+}
+
+fn view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ensure_view(m, this);
+    m.ret_u32(r);
+}
+
+fn background_color(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let v = ensure_view(m, this);
+    let r = msg(m, v, "backgroundColor", &[]);
+    m.ret_u32(r);
+}
+
+fn set_background_color(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    let v = ensure_view(m, this);
+    msg(m, v, "setBackgroundColor:", &[c]);
+}
+
+fn fullscreen(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = movie(m, this).fullscreen;
+    m.ret_bool(r);
+}
+
+fn set_fullscreen(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    set_fullscreen_to(m, this, v);
+}
+
+fn set_fullscreen_animated(m: &mut Machine) {
+    let (this, _sel, v, _animated): (Id, Sel, bool, bool) = m.args();
+    set_fullscreen_to(m, this, v);
+}
+
+fn set_fullscreen_to(m: &mut Machine, this: Id, v: bool) {
+    if std::mem::replace(&mut movie(m, this).fullscreen, v) == v {
+        return;
+    }
+    let (will, did) = if v {
+        ("MPMoviePlayerWillEnterFullscreenNotification", "MPMoviePlayerDidEnterFullscreenNotification")
+    } else {
+        ("MPMoviePlayerWillExitFullscreenNotification", "MPMoviePlayerDidExitFullscreenNotification")
+    };
+    post(m, this, will, NIL);
+    if v {
+        let view = ensure_view(m, this);
+        if crate::uikit::view::window_of(m, view) == NIL {
+            present(m, this);
+        }
+    } else {
+        dismiss(m, this);
+    }
+    post(m, this, did, NIL);
+}
+
+fn play(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    start(m, this);
+}
+
+fn prepare_to_play(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    prepare(m, this);
+}
+
+fn is_prepared(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = movie(m, this).playback.is_some();
+    m.ret_bool(r);
+}
+
+fn pause(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if movie(m, this).state == 1 {
+        halt(m, this, 2);
+    }
+}
+
+fn stop(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if movie(m, this).playback.is_some() {
+        halt(m, this, 0);
+        dismiss(m, this);
+    }
+}
+
+fn playback_state(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = movie(m, this).state;
+    m.ret_i32(r);
+}
+
+fn load_state(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = movie(m, this).load_state;
+    m.ret_u32(r);
+}
+
+fn playback_time(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = current_time(m, this);
+    m.ret_f64(r);
+}
+
+fn set_playback_time(m: &mut Machine) {
+    let (this, _sel, t): (Id, Sel, f64) = m.args();
+    if prepare(m, this) {
+        seek_to(m, this, t);
+    }
+}
+
+fn duration(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = movie(m, this).playback.as_ref().map(|p| p.duration).unwrap_or(0.0);
+    m.ret_f64(r);
+}
+
+fn initial_time(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = movie(m, this).initial_time;
+    m.ret_f64(r);
+}
+
+fn set_initial_time(m: &mut Machine) {
+    let (this, _sel, t): (Id, Sel, f64) = m.args();
+    movie(m, this).initial_time = t.max(0.0);
+}
+
+fn end_time(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = movie(m, this).end_time;
+    m.ret_f64(r);
+}
+
+fn set_end_time(m: &mut Machine) {
+    let (this, _sel, t): (Id, Sel, f64) = m.args();
+    movie(m, this).end_time = t;
+}
+
+fn natural_size(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let (w, h) = movie(m, this).natural;
+    m.ret_struct(dest, crate::uikit::geometry::Size { w, h });
+}
+
+fn thumbnail_at(m: &mut Machine) {
+    let (_this, _sel, _t, _opt): (Id, Sel, f64, i32) = m.args();
+    m.crash("MPMoviePlayerController thumbnailImageAtTime:timeOption: is not implemented yet");
+}
+
+fn dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    release_playback(m, this);
+    if let Some(d) = m.objc.host::<MovieData>(this) {
+        let all = [d.url, d.view];
+        crate::foundation::util::release_all(m, &all);
+    }
+    free_object(m, this);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
+    name: "MPMoviePlayerController",
+    superclass: Some("NSObject"),
+    class_methods: &[],
+    instance_methods: &[
+        ("initWithContentURL:", init_with_url),
+        ("_preloadContent", preload_content),
+        ("contentURL", content_url),
+        ("setContentURL:", set_content_url),
+        ("movieControlMode", control_mode),
+        ("setMovieControlMode:", set_control_mode),
+        ("controlStyle", control_style),
+        ("setControlStyle:", set_control_style),
+        ("repeatMode", repeat_mode),
+        ("setRepeatMode:", set_repeat_mode),
+        ("scalingMode", scaling_mode),
+        ("setScalingMode:", set_scaling_mode),
+        ("shouldAutoplay", autoplay),
+        ("setShouldAutoplay:", set_autoplay),
+        ("useApplicationAudioSession", app_session),
+        ("setUseApplicationAudioSession:", set_app_session),
+        ("view", view),
+        ("backgroundColor", background_color),
+        ("setBackgroundColor:", set_background_color),
+        ("isFullscreen", fullscreen),
+        ("setFullscreen:", set_fullscreen),
+        ("setFullscreen:animated:", set_fullscreen_animated),
+        ("play", play),
+        ("prepareToPlay", prepare_to_play),
+        ("isPreparedToPlay", is_prepared),
+        ("pause", pause),
+        ("stop", stop),
+        ("playbackState", playback_state),
+        ("loadState", load_state),
+        ("currentPlaybackTime", playback_time),
+        ("setCurrentPlaybackTime:", set_playback_time),
+        ("duration", duration),
+        ("playableDuration", duration),
+        ("initialPlaybackTime", initial_time),
+        ("setInitialPlaybackTime:", set_initial_time),
+        ("endPlaybackTime", end_time),
+        ("setEndPlaybackTime:", set_end_time),
+        ("naturalSize", natural_size),
+        ("thumbnailImageAtTime:timeOption:", thumbnail_at),
+        ("dealloc", dealloc),
+    ],
+}];

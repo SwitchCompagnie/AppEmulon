@@ -1,0 +1,222 @@
+use crate::objc::{self, alloc_object, autorelease, ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+use std::collections::BTreeSet;
+
+#[derive(Clone)]
+pub enum CharSet {
+    Whitespace,
+    WhitespaceNewline,
+    Newline,
+    Decimal,
+    Letters,
+    Alphanumeric,
+    Punctuation,
+    Uppercase,
+    Lowercase,
+    Explicit(BTreeSet<u32>),
+    Inverted(Box<CharSet>),
+    Union(Vec<CharSet>),
+    Intersection(Vec<CharSet>),
+}
+
+impl CharSet {
+    pub fn contains(&self, c: u32) -> bool {
+        let ch = char::from_u32(c);
+        match self {
+            CharSet::Whitespace => c == 0x20 || c == 0x09 || ch.is_some_and(|x| x.is_whitespace() && !"\n\r\u{2028}\u{2029}\u{0b}\u{0c}\u{85}".contains(x)),
+            CharSet::WhitespaceNewline => ch.is_some_and(|x| x.is_whitespace()),
+            CharSet::Newline => matches!(c, 0x0a..=0x0d | 0x85 | 0x2028 | 0x2029),
+            CharSet::Decimal => ch.is_some_and(|x| x.is_numeric()),
+            CharSet::Letters => ch.is_some_and(|x| x.is_alphabetic()),
+            CharSet::Alphanumeric => ch.is_some_and(|x| x.is_alphanumeric()),
+            CharSet::Punctuation => ch.is_some_and(|x| x.is_ascii_punctuation()),
+            CharSet::Uppercase => ch.is_some_and(|x| x.is_uppercase()),
+            CharSet::Lowercase => ch.is_some_and(|x| x.is_lowercase()),
+            CharSet::Explicit(s) => s.contains(&c),
+            CharSet::Inverted(inner) => !inner.contains(c),
+            CharSet::Union(v) => v.iter().any(|s| s.contains(c)),
+            CharSet::Intersection(v) => v.iter().all(|s| s.contains(c)),
+        }
+    }
+}
+
+pub fn contains(m: &mut Machine, set: Id, c: u32) -> bool {
+    if set == NIL {
+        return false;
+    }
+    match m.objc.host::<CharSet>(set) {
+        Some(s) => s.contains(c),
+        None => objc::msg(m, set, "characterIsMember:", &[c]) & 0xff != 0,
+    }
+}
+
+fn make(m: &mut Machine, recv: Class, s: CharSet) -> Id {
+    let o = alloc_object(m, recv);
+    m.objc.set_host(o, s);
+    autorelease(m, o)
+}
+
+macro_rules! predefined {
+    ($name:ident, $v:expr) => {
+        fn $name(m: &mut Machine) {
+            let (cls, _sel): (Class, Sel) = m.args();
+            let r = make(m, cls, $v);
+            m.ret_u32(r);
+        }
+    };
+}
+
+predefined!(whitespace, CharSet::Whitespace);
+predefined!(whitespace_newline, CharSet::WhitespaceNewline);
+predefined!(newline, CharSet::Newline);
+predefined!(decimal, CharSet::Decimal);
+predefined!(letters, CharSet::Letters);
+predefined!(alphanumeric, CharSet::Alphanumeric);
+predefined!(punctuation, CharSet::Punctuation);
+predefined!(uppercase, CharSet::Uppercase);
+predefined!(lowercase, CharSet::Lowercase);
+
+fn with_characters_in_string(m: &mut Machine) {
+    let (cls, _sel, s): (Class, Sel, Id) = m.args();
+    let text = super::string::to_rust(m, s);
+    let set: BTreeSet<u32> = text.encode_utf16().map(|u| u as u32).collect();
+    let r = make(m, cls, CharSet::Explicit(set));
+    m.ret_u32(r);
+}
+
+fn with_range(m: &mut Machine) {
+    let (cls, _sel, loc, len): (Class, Sel, u32, u32) = m.args();
+    let set: BTreeSet<u32> = (loc..loc + len).collect();
+    let r = make(m, cls, CharSet::Explicit(set));
+    m.ret_u32(r);
+}
+
+fn character_is_member(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, u32) = m.args();
+    let r = m.objc.host::<CharSet>(this).map(|s| s.contains(c & 0xffff)).unwrap_or(false);
+    m.ret_bool(r);
+}
+
+fn inverted_set(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = m.objc.host::<CharSet>(this).cloned().unwrap_or(CharSet::Explicit(BTreeSet::new()));
+    let cls = objc::class_named(m, "NSCharacterSet");
+    let r = make(m, cls, CharSet::Inverted(Box::new(s)));
+    m.ret_u32(r);
+}
+
+fn add_characters_in_string(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, Id) = m.args();
+    let text = super::string::to_rust(m, s);
+    let add: BTreeSet<u32> = text.encode_utf16().map(|u| u as u32).collect();
+    let cur = m.objc.host::<CharSet>(this).cloned().unwrap_or(CharSet::Explicit(BTreeSet::new()));
+    let new = match cur {
+        CharSet::Explicit(mut e) => {
+            e.extend(add);
+            CharSet::Explicit(e)
+        }
+        other => CharSet::Union(vec![other, CharSet::Explicit(add)]),
+    };
+    m.objc.set_host(this, new);
+}
+
+fn add_characters_in_range(m: &mut Machine) {
+    let (this, _sel, loc, len): (Id, Sel, u32, u32) = m.args();
+    let add: BTreeSet<u32> = (loc..loc + len).collect();
+    let cur = m.objc.host::<CharSet>(this).cloned().unwrap_or(CharSet::Explicit(BTreeSet::new()));
+    let new = match cur {
+        CharSet::Explicit(mut e) => {
+            e.extend(add);
+            CharSet::Explicit(e)
+        }
+        other => CharSet::Union(vec![other, CharSet::Explicit(add)]),
+    };
+    m.objc.set_host(this, new);
+}
+
+fn form_union(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let a = m.objc.host::<CharSet>(this).cloned().unwrap_or(CharSet::Explicit(BTreeSet::new()));
+    let b = m.objc.host::<CharSet>(other).cloned().unwrap_or(CharSet::Explicit(BTreeSet::new()));
+    m.objc.set_host(this, CharSet::Union(vec![a, b]));
+}
+
+fn form_intersection(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let a = m.objc.host::<CharSet>(this).cloned().unwrap_or(CharSet::Explicit(BTreeSet::new()));
+    let Some(b) = m.objc.host::<CharSet>(other).cloned() else {
+        m.crash(&format!("formIntersectionWithCharacterSet: with a character set {other:#x} that is not an NSCharacterSet"));
+    };
+    m.objc.set_host(this, CharSet::Intersection(vec![a, b]));
+}
+
+fn invert(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let a = m.objc.host::<CharSet>(this).cloned().unwrap_or(CharSet::Explicit(BTreeSet::new()));
+    m.objc.set_host(this, CharSet::Inverted(Box::new(a)));
+}
+
+fn init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.objc.set_host(this, CharSet::Explicit(BTreeSet::new()));
+    m.ret_u32(this);
+}
+
+fn copy_with_zone(m: &mut Machine) {
+    let (this, _sel, _z): (Id, Sel, u32) = m.args();
+    let s = m.objc.host::<CharSet>(this).cloned().unwrap_or(CharSet::Explicit(BTreeSet::new()));
+    let cls = objc::class_named(m, "NSCharacterSet");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, s);
+    m.ret_u32(o);
+}
+
+fn mutable_copy_with_zone(m: &mut Machine) {
+    let (this, _sel, _z): (Id, Sel, u32) = m.args();
+    let s = m.objc.host::<CharSet>(this).cloned().unwrap_or(CharSet::Explicit(BTreeSet::new()));
+    let cls = objc::class_named(m, "NSMutableCharacterSet");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, s);
+    m.ret_u32(o);
+}
+
+const PREDEFINED: &[(&str, crate::HostFn)] = &[
+    ("whitespaceCharacterSet", whitespace),
+    ("whitespaceAndNewlineCharacterSet", whitespace_newline),
+    ("newlineCharacterSet", newline),
+    ("decimalDigitCharacterSet", decimal),
+    ("letterCharacterSet", letters),
+    ("alphanumericCharacterSet", alphanumeric),
+    ("punctuationCharacterSet", punctuation),
+    ("uppercaseLetterCharacterSet", uppercase),
+    ("lowercaseLetterCharacterSet", lowercase),
+    ("characterSetWithCharactersInString:", with_characters_in_string),
+    ("characterSetWithRange:", with_range),
+];
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "NSCharacterSet",
+        superclass: Some("NSObject"),
+        class_methods: PREDEFINED,
+        instance_methods: &[
+            ("init", init),
+            ("characterIsMember:", character_is_member),
+            ("invertedSet", inverted_set),
+            ("copyWithZone:", copy_with_zone),
+            ("mutableCopyWithZone:", mutable_copy_with_zone),
+        ],
+    },
+    ClassTemplate {
+        name: "NSMutableCharacterSet",
+        superclass: Some("NSCharacterSet"),
+        class_methods: &[],
+        instance_methods: &[
+            ("addCharactersInString:", add_characters_in_string),
+            ("addCharactersInRange:", add_characters_in_range),
+            ("formUnionWithCharacterSet:", form_union),
+            ("formIntersectionWithCharacterSet:", form_intersection),
+            ("invert", invert),
+        ],
+    },
+];

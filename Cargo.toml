@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/appemulon",
+    "crates/appemulon-macho",
+    "crates/appemulon-cpu",
+    "crates/appemulon-runtime",
+    "crates/appemulon-host",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.lints.rust]
+warnings = "deny"
+
+[workspace.dependencies]
+appemulon-macho = { path = "crates/appemulon-macho" }
+appemulon-cpu = { path = "crates/appemulon-cpu" }
+appemulon-runtime = { path = "crates/appemulon-runtime" }
+appemulon-host = { path = "crates/appemulon-host" }
+thiserror = "2"
+plist = "1"
+zip = "2"
+clap = { version = "4", features = ["derive"] }
+unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_arm"] }
+unicorn-engine-sys = { version = "2.1.5", default-features = false, features = ["arch_arm"] }
+
+[patch.crates-io]
+unicorn-engine-sys = { path = "third_party/unicorn-engine-sys" }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

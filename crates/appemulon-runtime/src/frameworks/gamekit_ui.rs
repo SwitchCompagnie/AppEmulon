@@ -1,0 +1,255 @@
+use crate::foundation::runloop::call_block_later;
+use crate::foundation::string::new_autoreleased;
+use crate::libc::blocks::copy_block;
+use crate::objc::{self, msg, msg_class, ClassTemplate, Class, Id, Sel, NIL};
+use crate::uikit::{ext, ext_get, ext_take};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+
+#[derive(Default)]
+pub struct GkVcData {
+    delegate: Id,
+    category: Id,
+    time_scope: i32,
+}
+
+fn nav_super(m: &mut Machine, this: Id, sel: &str, args: &[u32]) -> u32 {
+    let s = objc::sel(m, sel);
+    let cls = objc::class_named(m, "UINavigationController");
+    let imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
+    let mut all = vec![this, s];
+    all.extend_from_slice(args);
+    objc::call_imp(m, imp, &all).0
+}
+
+fn not_signed_in(m: &mut Machine) -> Id {
+    crate::foundation::error::new_error(m, "GKErrorDomain", 6, "The requested operation could not be completed because local player has not been authenticated.")
+}
+
+fn desc_load_all(m: &mut Machine) {
+    let (_cls, _sel, handler): (Class, Sel, GuestPtr) = m.args();
+    if handler == 0 {
+        return;
+    }
+    let b = copy_block(m, handler);
+    let e = not_signed_in(m);
+    let e = objc::retain(m, e);
+    call_block_later(m, b, &[NIL, e]);
+}
+
+fn desc_nil(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn desc_zero(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(0);
+}
+
+fn desc_load_image(m: &mut Machine) {
+    let (_this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    if handler == 0 {
+        return;
+    }
+    let b = copy_block(m, handler);
+    let e = not_signed_in(m);
+    let e = objc::retain(m, e);
+    call_block_later(m, b, &[NIL, e]);
+}
+
+fn unavailable_root(m: &mut Machine, owner: Id, title: &str) -> Id {
+    let vc = msg_class(m, "UIViewController", "alloc", &[]);
+    let vc = msg(m, vc, "init", &[]);
+    let b = crate::uikit::screen_bounds();
+    let v = msg_class(m, "UIView", "alloc", &[]);
+    let v = msg(m, v, "initWithFrame:", &[0, 0, b.w.to_bits(), b.h.to_bits()]);
+    let bg = msg_class(m, "UIColor", "groupTableViewBackgroundColor", &[]);
+    msg(m, v, "setBackgroundColor:", &[bg]);
+    let l = msg_class(m, "UILabel", "alloc", &[]);
+    let l = msg(m, l, "initWithFrame:", &[20f32.to_bits(), 120f32.to_bits(), (b.w - 40.0).to_bits(), 120f32.to_bits()]);
+    let text = new_autoreleased(m, "Game Center Unavailable\nPlayer is not signed in");
+    msg(m, l, "setText:", &[text]);
+    msg(m, l, "setNumberOfLines:", &[0]);
+    msg(m, l, "setTextAlignment:", &[1]);
+    let clear = msg_class(m, "UIColor", "clearColor", &[]);
+    msg(m, l, "setBackgroundColor:", &[clear]);
+    msg(m, v, "addSubview:", &[l]);
+    objc::release(m, l);
+    msg(m, vc, "setView:", &[v]);
+    objc::release(m, v);
+    let t = new_autoreleased(m, title);
+    msg(m, vc, "setTitle:", &[t]);
+    let done = msg_class(m, "UIBarButtonItem", "alloc", &[]);
+    let s = objc::sel(m, "_appemulonDone:");
+    let done = msg(m, done, "initWithBarButtonSystemItem:target:action:", &[0, owner, s]);
+    let item = msg(m, vc, "navigationItem", &[]);
+    msg(m, item, "setRightBarButtonItem:", &[done]);
+    objc::release(m, done);
+    vc
+}
+
+fn achievements_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let root = unavailable_root(m, this, "Achievements");
+    let r = nav_super(m, this, "initWithRootViewController:", &[root]);
+    objc::release(m, root);
+    if r != NIL {
+        ext::<GkVcData>(m, r);
+    }
+    m.ret_u32(r);
+}
+
+fn leaderboard_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let root = unavailable_root(m, this, "Leaderboards");
+    let r = nav_super(m, this, "initWithRootViewController:", &[root]);
+    objc::release(m, root);
+    if r != NIL {
+        ext::<GkVcData>(m, r);
+    }
+    m.ret_u32(r);
+}
+
+fn vc_delegate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<GkVcData>(m, this).delegate;
+    m.ret_u32(r);
+}
+
+fn vc_set_delegate(m: &mut Machine) {
+    let (this, _sel, d): (Id, Sel, Id) = m.args();
+    ext::<GkVcData>(m, this).delegate = d;
+}
+
+fn vc_category(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<GkVcData>(m, this).category;
+    m.ret_u32(r);
+}
+
+fn vc_set_category(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    let c = if c == NIL { NIL } else { msg(m, c, "copy", &[]) };
+    let old = std::mem::replace(&mut ext::<GkVcData>(m, this).category, c);
+    objc::release(m, old);
+}
+
+fn vc_time_scope(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<GkVcData>(m, this).time_scope;
+    m.ret_i32(r);
+}
+
+fn vc_set_time_scope(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    ext::<GkVcData>(m, this).time_scope = v;
+}
+
+fn done(m: &mut Machine, this: Id, sel: &str) {
+    let d = ext_get::<GkVcData>(m, this).map(|d| d.delegate).unwrap_or(NIL);
+    if d != NIL && objc::responds_to(m, d, sel) {
+        msg(m, d, sel, &[this]);
+    } else {
+        msg(m, this, "dismissModalViewControllerAnimated:", &[1]);
+    }
+}
+
+fn achievements_done(m: &mut Machine) {
+    let (this, _sel, _sender): (Id, Sel, Id) = m.args();
+    done(m, this, "achievementViewControllerDidFinish:");
+}
+
+fn leaderboard_done(m: &mut Machine) {
+    let (this, _sel, _sender): (Id, Sel, Id) = m.args();
+    done(m, this, "leaderboardViewControllerDidFinish:");
+}
+
+fn friend_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let root = unavailable_root(m, this, "Friend Request");
+    let r = nav_super(m, this, "initWithRootViewController:", &[root]);
+    objc::release(m, root);
+    if r != NIL {
+        ext::<GkVcData>(m, r);
+    }
+    m.ret_u32(r);
+}
+
+fn friend_ignore_arg(m: &mut Machine) {
+    let (_this, _sel, _arg): (Id, Sel, Id) = m.args();
+}
+
+fn friend_done(m: &mut Machine) {
+    let (this, _sel, _sender): (Id, Sel, Id) = m.args();
+    done(m, this, "friendRequestComposeViewControllerDidFinish:");
+}
+
+fn vc_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = ext_take::<GkVcData>(m, this) {
+        objc::release(m, d.category);
+    }
+    nav_super(m, this, "dealloc", &[]);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "GKAchievementDescription",
+        superclass: Some("NSObject"),
+        class_methods: &[("loadAchievementDescriptionsWithCompletionHandler:", desc_load_all)],
+        instance_methods: &[
+            ("identifier", desc_nil),
+            ("title", desc_nil),
+            ("achievedDescription", desc_nil),
+            ("unachievedDescription", desc_nil),
+            ("image", desc_nil),
+            ("maximumPoints", desc_zero),
+            ("isHidden", desc_zero),
+            ("loadImageWithCompletionHandler:", desc_load_image),
+        ],
+    },
+    ClassTemplate {
+        name: "GKFriendRequestComposeViewController",
+        superclass: Some("UINavigationController"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", friend_init),
+            ("composeViewDelegate", vc_delegate),
+            ("setComposeViewDelegate:", vc_set_delegate),
+            ("setMessage:", friend_ignore_arg),
+            ("addRecipientsWithEmailAddresses:", friend_ignore_arg),
+            ("addRecipientsWithPlayerIDs:", friend_ignore_arg),
+            ("_appemulonDone:", friend_done),
+            ("dealloc", vc_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "GKAchievementViewController",
+        superclass: Some("UINavigationController"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", achievements_init),
+            ("achievementDelegate", vc_delegate),
+            ("setAchievementDelegate:", vc_set_delegate),
+            ("_appemulonDone:", achievements_done),
+            ("dealloc", vc_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "GKLeaderboardViewController",
+        superclass: Some("UINavigationController"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", leaderboard_init),
+            ("leaderboardDelegate", vc_delegate),
+            ("setLeaderboardDelegate:", vc_set_delegate),
+            ("category", vc_category),
+            ("setCategory:", vc_set_category),
+            ("timeScope", vc_time_scope),
+            ("setTimeScope:", vc_set_time_scope),
+            ("_appemulonDone:", leaderboard_done),
+            ("dealloc", vc_dealloc),
+        ],
+    },
+];

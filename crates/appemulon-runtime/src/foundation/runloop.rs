@@ -1,0 +1,632 @@
+use crate::objc::{self, alloc_object, autorelease, free_object, msg_send, ClassTemplate, Class, Id, Sel, NIL};
+use crate::{thread, Machine};
+use appemulon_cpu::GuestPtr;
+use std::time::{Duration, Instant};
+
+pub struct TimerData {
+    pub fire_at: f64,
+    pub interval: f64,
+    pub repeats: bool,
+    pub target: Id,
+    pub selector: Sel,
+    pub user_info: Id,
+    pub valid: bool,
+    pub scheduled: bool,
+    pub thread: u32,
+}
+
+pub struct RunLoopData {
+    pub thread: u32,
+}
+
+pub struct Perform {
+    pub target: Id,
+    pub selector: Sel,
+    pub arg: Id,
+    pub at: f64,
+    pub seq: u64,
+    pub thread: u32,
+}
+
+pub enum MainWork {
+    Block(GuestPtr),
+    Function(GuestPtr, GuestPtr),
+    BlockWith(GuestPtr, Vec<Id>),
+    GroupBlock(GuestPtr, GuestPtr),
+    GroupFunction(GuestPtr, GuestPtr, GuestPtr),
+    BlockArgs(GuestPtr, Vec<u32>, Vec<Id>),
+    Message(Id, Sel, Vec<u32>, Vec<Id>),
+}
+
+pub fn send_later(m: &mut Machine, target: Id, sel: &str, args: &[u32], keep: &[Id]) {
+    if target == NIL {
+        return;
+    }
+    let s = objc::sel(m, sel);
+    objc::retain(m, target);
+    for k in keep {
+        objc::retain(m, *k);
+    }
+    let mut keep = keep.to_vec();
+    keep.push(target);
+    crate::libc::dispatch::push_main(m, MainWork::Message(target, s, args.to_vec(), keep));
+}
+
+pub fn call_block_later(m: &mut Machine, block: GuestPtr, args: &[Id]) {
+    if block == 0 {
+        return;
+    }
+    let b = crate::libc::blocks::copy_block(m, block);
+    for a in args {
+        objc::retain(m, *a);
+    }
+    crate::libc::dispatch::push_main(m, MainWork::BlockWith(b, args.to_vec()));
+}
+
+pub fn call_block_later_raw(m: &mut Machine, block: GuestPtr, raw: &[u32], keep: &[Id]) {
+    if block == 0 {
+        return;
+    }
+    let b = crate::libc::blocks::copy_block(m, block);
+    for a in keep {
+        objc::retain(m, *a);
+    }
+    crate::libc::dispatch::push_main(m, MainWork::BlockArgs(b, raw.to_vec(), keep.to_vec()));
+}
+
+pub fn schedule_perform(m: &mut Machine, target: Id, s: Sel, arg: Id, delay: f64) {
+    schedule_perform_on(m, 0, target, s, arg, delay);
+}
+
+pub fn schedule_perform_current(m: &mut Machine, target: Id, s: Sel, arg: Id, delay: f64) {
+    let tid = thread::current_id(m);
+    schedule_perform_on(m, tid, target, s, arg, delay);
+}
+
+pub fn schedule_perform_on(m: &mut Machine, tid: u32, target: Id, s: Sel, arg: Id, delay: f64) -> u64 {
+    objc::retain(m, target);
+    objc::retain(m, arg);
+    let at = m.now_seconds() + delay.max(0.0);
+    m.fw.foundation.perform_seq += 1;
+    let seq = m.fw.foundation.perform_seq;
+    m.fw.foundation.performs.push(Perform { target, selector: s, arg, at, seq, thread: tid });
+    seq
+}
+
+pub fn perform_done(m: &Machine, seq: u64) -> bool {
+    !m.fw.foundation.performs.iter().any(|p| p.seq == seq) && !m.fw.foundation.performs_running.contains(&seq)
+}
+
+fn run_thread_items(m: &mut Machine, tid: u32) -> bool {
+    let now = m.now_seconds();
+    let mut did = false;
+    let due: Vec<Id> = m
+        .fw
+        .foundation
+        .timers
+        .iter()
+        .copied()
+        .filter(|t| m.objc.host::<TimerData>(*t).is_some_and(|d| d.valid && d.thread == tid && d.fire_at <= now))
+        .collect();
+    for t in due {
+        fire_timer(m, t);
+        did = true;
+    }
+    let perform_limit = m.fw.foundation.perform_seq;
+    while let Some(i) = m.fw.foundation.performs.iter().position(|p| p.thread == tid && p.at <= now && p.seq <= perform_limit) {
+        let p = m.fw.foundation.performs.remove(i);
+        m.fw.foundation.performs_running.push(p.seq);
+        msg_send(m, p.target, p.selector, &[p.arg]);
+        m.fw.foundation.performs_running.retain(|x| *x != p.seq);
+        objc::release(m, p.target);
+        objc::release(m, p.arg);
+        did = true;
+    }
+    did
+}
+
+fn thread_has_work(m: &Machine, tid: u32, now: f64) -> bool {
+    m.fw.foundation.timers.iter().any(|t| m.objc.host::<TimerData>(*t).is_some_and(|d| d.valid && d.thread == tid && d.fire_at <= now))
+        || m.fw.foundation.performs.iter().any(|p| p.thread == tid && p.at <= now)
+}
+
+fn secondary_run(m: &mut Machine, limit: f64, single: bool) -> Option<bool> {
+    let tid = thread::current_id(m);
+    let deadline = *m.fw.foundation.runloop_deadlines.entry(tid).or_insert(limit);
+    objc::push_pool(m);
+    let did = run_thread_items(m, tid);
+    objc::pop_pool(m);
+    let now = m.now_seconds();
+    if (did && single) || now >= deadline {
+        m.fw.foundation.runloop_deadlines.remove(&tid);
+        return Some(did);
+    }
+    let ready = move |m: &Machine| {
+        let now = m.now_seconds();
+        now >= deadline || thread_has_work(m, tid, now)
+    };
+    if !thread::wait_until(m, "a background run loop", ready) {
+        return None;
+    }
+    let pc = m.cpu.pc();
+    m.cpu.set_pc_with_thumb(pc - 4);
+    if !thread::block_current_for(m, Duration::ZERO) {
+        m.cpu.set_pc_with_thumb(pc);
+        m.crash("a background run loop cannot wait inside a nested guest call");
+    }
+    None
+}
+
+pub fn cancel_perform(m: &mut Machine, target: Id, which: Option<(Sel, Id)>) {
+    let mut removed = Vec::new();
+    m.fw.foundation.performs.retain(|p| {
+        let hit = p.target == target && which.is_none_or(|(s, a)| p.selector == s && p.arg == a);
+        if hit {
+            removed.push((p.target, p.arg));
+        }
+        !hit
+    });
+    for (t, a) in removed {
+        objc::release(m, t);
+        objc::release(m, a);
+    }
+}
+
+pub fn wait_host(m: &mut Machine, d: Duration) {
+    if thread::block_current_for(m, d) {
+        return;
+    }
+    let until = Instant::now() + d;
+    loop {
+        crate::frameworks::audiounit::pump_audio_threads(m);
+        thread::run_ready_threads(m);
+        let now = Instant::now();
+        if now >= until {
+            return;
+        }
+        let next = thread::next_wake(m).map(|w| w.min(until)).unwrap_or(until);
+        let nap = next.saturating_duration_since(now).min(Duration::from_millis(2));
+        if !nap.is_zero() {
+            std::thread::sleep(nap);
+        }
+    }
+}
+
+fn fire_timer(m: &mut Machine, t: Id) {
+    let Some((target, sel, repeats, interval)) = m
+        .objc
+        .host::<TimerData>(t)
+        .filter(|d| d.valid)
+        .map(|d| (d.target, d.selector, d.repeats, d.interval))
+    else {
+        return;
+    };
+    objc::retain(m, t);
+    msg_send(m, target, sel, &[t]);
+    let now = m.now_seconds();
+    if let Some(d) = m.objc.host_mut::<TimerData>(t) {
+        if repeats && d.valid {
+            let step = interval.max(0.0001);
+            d.fire_at += step;
+            if d.fire_at < now {
+                d.fire_at = now + step;
+            }
+        } else if d.valid {
+            d.valid = false;
+        }
+    }
+    let still_valid = m.objc.host::<TimerData>(t).is_some_and(|d| d.valid);
+    if !still_valid {
+        invalidate(m, t);
+    }
+    objc::release(m, t);
+}
+
+fn invalidate(m: &mut Machine, t: Id) {
+    let info = m.objc.host_mut::<TimerData>(t).map(|d| {
+        let was = d.scheduled;
+        d.valid = false;
+        d.scheduled = false;
+        (was, d.target, d.user_info)
+    });
+    if let Some((was, target, info)) = info {
+        if let Some(d) = m.objc.host_mut::<TimerData>(t) {
+            d.target = NIL;
+            d.user_info = NIL;
+        }
+        objc::release(m, target);
+        objc::release(m, info);
+        if was {
+            m.fw.foundation.timers.retain(|x| *x != t);
+            objc::release(m, t);
+        }
+    }
+}
+
+pub fn run_due(m: &mut Machine) -> bool {
+    if !thread::is_main(m) {
+        let tid = thread::current_id(m);
+        return run_thread_items(m, tid);
+    }
+    let mut did = run_thread_items(m, 0);
+    let work_limit = m.fw.foundation.main_enqueued;
+    while m.fw.foundation.main_executed < work_limit && !m.fw.foundation.main_queue.is_empty() {
+        let w = m.fw.foundation.main_queue.remove(0);
+        m.fw.foundation.main_executed += 1;
+        match w {
+            MainWork::Block(b) => {
+                let invoke = m.mem().read_u32(b + 12);
+                m.call_guest(invoke, &[b]);
+                crate::libc::blocks::release_block(m, b);
+            }
+            MainWork::Function(f, ctx) => {
+                m.call_guest(f, &[ctx]);
+            }
+            MainWork::GroupBlock(b, g) => {
+                let invoke = m.mem().read_u32(b + 12);
+                m.call_guest(invoke, &[b]);
+                crate::libc::blocks::release_block(m, b);
+                crate::libc::dispatch::group_leave(m, g);
+            }
+            MainWork::GroupFunction(f, ctx, g) => {
+                m.call_guest(f, &[ctx]);
+                crate::libc::dispatch::group_leave(m, g);
+            }
+            MainWork::BlockArgs(b, raw, keep) => {
+                let invoke = m.mem().read_u32(b + 12);
+                let mut all = vec![b];
+                all.extend_from_slice(&raw);
+                m.call_guest(invoke, &all);
+                crate::libc::blocks::release_block(m, b);
+                crate::foundation::util::release_all(m, &keep);
+            }
+            MainWork::Message(target, s, args, keep) => {
+                objc::msg_send(m, target, s, &args);
+                crate::foundation::util::release_all(m, &keep);
+            }
+            MainWork::BlockWith(b, args) => {
+                let invoke = m.mem().read_u32(b + 12);
+                let mut all = vec![b];
+                all.extend_from_slice(&args);
+                m.call_guest(invoke, &all);
+                crate::libc::blocks::release_block(m, b);
+                crate::foundation::util::release_all(m, &args);
+            }
+        }
+        did = true;
+    }
+    crate::libc::dispatch::pump(m);
+    super::ops::pump(m);
+    super::io::pump(m);
+    if crate::frameworks::cf3::pump(m) {
+        did = true;
+    }
+    crate::frameworks::devices::pump(m);
+    if thread::run_ready_threads(m) {
+        did = true;
+    }
+    let pending = std::mem::take(&mut m.fw.foundation.deferred_free);
+    for p in pending {
+        m.heap.free(p);
+    }
+    did
+}
+
+pub fn next_event_time(m: &Machine) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for t in &m.fw.foundation.timers {
+        if let Some(d) = m.objc.host::<TimerData>(*t).filter(|d| d.valid && d.thread == 0) {
+            best = Some(best.map_or(d.fire_at, |b| b.min(d.fire_at)));
+        }
+    }
+    for p in m.fw.foundation.performs.iter().filter(|p| p.thread == 0) {
+        best = Some(best.map_or(p.at, |b| b.min(p.at)));
+    }
+    if !m.fw.foundation.main_queue.is_empty() {
+        best = Some(m.now_seconds());
+    }
+    if let Some(t) = crate::libc::dispatch::next_deadline(m) {
+        best = Some(best.map_or(t, |b| b.min(t)));
+    }
+    if let Some(t) = crate::uikit::misc::next_display_link_time(m) {
+        best = Some(best.map_or(t, |b| b.min(t)));
+    }
+    if let Some(t) = crate::uikit::glkit::next_time(m) {
+        best = Some(best.map_or(t, |b| b.min(t)));
+    }
+    if let Some(w) = thread::next_wake(m) {
+        let secs = m.now_seconds() + w.saturating_duration_since(Instant::now()).as_secs_f64();
+        best = Some(best.map_or(secs, |b| b.min(secs)));
+    }
+    best
+}
+
+pub fn run_until(m: &mut Machine, limit: f64) {
+    if !thread::is_main(m) {
+        secondary_run(m, limit, false);
+        return;
+    }
+    loop {
+        objc::push_pool(m);
+        let did = run_due(m);
+        crate::uikit::app::pump_host(m);
+        objc::pop_pool(m);
+        let now = m.now_seconds();
+        if now >= limit || std::mem::replace(&mut m.fw.cf3.stop_requested, false) {
+            return;
+        }
+        if did {
+            continue;
+        }
+        let next = next_event_time(m).unwrap_or(limit).min(limit);
+        let wait = (next - now).clamp(0.0, 0.004);
+        if wait > 0.0 {
+            std::thread::sleep(Duration::from_secs_f64(wait));
+        }
+    }
+}
+
+fn create_timer(m: &mut Machine, cls: Class, interval: f64, target: Id, s: Sel, info: Id, repeats: bool, schedule: bool) -> Id {
+    if m.options.trace {
+        let name = objc::sel_name(m, s);
+        crate::libc::write_stderr(format!("[trace]   NSTimer interval={interval} selector={name} repeats={repeats}
+").as_bytes());
+    }
+    let t = alloc_object(m, cls);
+    let target = objc::retain(m, target);
+    let info = objc::retain(m, info);
+    let fire_at = m.now_seconds() + interval.max(0.0);
+    m.objc.set_host(
+        t,
+        TimerData {
+            fire_at,
+            interval: if interval <= 0.0 { 0.0001 } else { interval },
+            repeats,
+            target,
+            selector: s,
+            user_info: info,
+            valid: true,
+            scheduled: false,
+            thread: 0,
+        },
+    );
+    if schedule {
+        add_timer(m, t);
+    }
+    autorelease(m, t)
+}
+
+pub fn add_timer(m: &mut Machine, t: Id) {
+    let tid = thread::current_id(m);
+    add_timer_on(m, t, tid);
+}
+
+pub fn add_timer_on(m: &mut Machine, t: Id, tid: u32) {
+    if let Some(d) = m.objc.host_mut::<TimerData>(t) {
+        if !d.scheduled {
+            d.thread = tid;
+        }
+    }
+    let ok = m.objc.host_mut::<TimerData>(t).map(|d| {
+        let was = d.scheduled;
+        d.scheduled = true;
+        d.valid && !was
+    });
+    if ok == Some(true) {
+        objc::retain(m, t);
+        m.fw.foundation.timers.push(t);
+    }
+}
+
+fn scheduled_timer(m: &mut Machine) {
+    let (cls, _sel, interval, target, s, info, repeats): (Class, Sel, f64, Id, Sel, Id, bool) = m.args();
+    let r = create_timer(m, cls, interval, target, s, info, repeats, true);
+    m.ret_u32(r);
+}
+
+fn timer_with_interval(m: &mut Machine) {
+    let (cls, _sel, interval, target, s, info, repeats): (Class, Sel, f64, Id, Sel, Id, bool) = m.args();
+    let r = create_timer(m, cls, interval, target, s, info, repeats, false);
+    m.ret_u32(r);
+}
+
+fn timer_invalidate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    invalidate(m, this);
+}
+
+fn timer_is_valid(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<TimerData>(this).is_some_and(|d| d.valid);
+    m.ret_bool(r);
+}
+
+fn timer_fire(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let Some((target, sel, repeats)) = m
+        .objc
+        .host::<TimerData>(this)
+        .filter(|d| d.valid)
+        .map(|d| (d.target, d.selector, d.repeats))
+    else {
+        return;
+    };
+    msg_send(m, target, sel, &[this]);
+    if !repeats {
+        invalidate(m, this);
+    }
+}
+
+fn timer_user_info(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<TimerData>(this).map(|d| d.user_info).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn timer_interval(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m
+        .objc
+        .host::<TimerData>(this)
+        .map(|d| if d.repeats { d.interval } else { 0.0 })
+        .unwrap_or(0.0);
+    m.ret_f64(r);
+}
+
+fn timer_fire_date(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let at = m.objc.host::<TimerData>(this).map(|d| d.fire_at).unwrap_or(0.0);
+    let abs = super::date::now_reference() + (at - m.now_seconds());
+    let r = super::date::new_date(m, abs);
+    let r = autorelease(m, r);
+    m.ret_u32(r);
+}
+
+fn timer_set_fire_date(m: &mut Machine) {
+    let (this, _sel, date): (Id, Sel, Id) = m.args();
+    let abs = super::date::interval_of(m, date);
+    let rel = abs - super::date::now_reference();
+    let at = m.now_seconds() + rel;
+    if let Some(d) = m.objc.host_mut::<TimerData>(this) {
+        d.fire_at = at;
+    }
+}
+
+fn timer_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((t, i)) = m.objc.host::<TimerData>(this).map(|d| (d.target, d.user_info)) {
+        objc::release(m, t);
+        objc::release(m, i);
+    }
+    free_object(m, this);
+}
+
+fn singleton_runloop(m: &mut Machine, cls: Class) -> Id {
+    if m.fw.foundation.main_runloop == 0 {
+        let o = alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        m.objc.set_host(o, RunLoopData { thread: 0 });
+        m.fw.foundation.main_runloop = o;
+    }
+    m.fw.foundation.main_runloop
+}
+
+pub fn run_loop_for_thread(m: &mut Machine, tid: u32) -> Id {
+    let cls = objc::class_named(m, "NSRunLoop");
+    if tid == 0 {
+        return singleton_runloop(m, cls);
+    }
+    if let Some(r) = m.fw.foundation.thread_runloops.get(&tid) {
+        return *r;
+    }
+    let o = alloc_object(m, cls);
+    m.objc.refcounts.remove(&o);
+    m.objc.set_host(o, RunLoopData { thread: tid });
+    m.fw.foundation.thread_runloops.insert(tid, o);
+    o
+}
+
+fn runloop_thread(m: &Machine, rl: Id) -> u32 {
+    m.objc.host::<RunLoopData>(rl).map(|r| r.thread).unwrap_or(0)
+}
+
+fn current_run_loop(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    let tid = thread::current_id(m);
+    let r = run_loop_for_thread(m, tid);
+    m.ret_u32(r);
+}
+
+fn main_run_loop(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let r = singleton_runloop(m, cls);
+    m.ret_u32(r);
+}
+
+fn add_timer_for_mode(m: &mut Machine) {
+    let (this, _sel, timer, _mode): (Id, Sel, Id, Id) = m.args();
+    let tid = runloop_thread(m, this);
+    add_timer_on(m, timer, tid);
+}
+
+fn run_forever(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    run_until(m, f64::INFINITY);
+}
+
+fn run_until_date(m: &mut Machine) {
+    let (_this, _sel, date): (Id, Sel, Id) = m.args();
+    let abs = super::date::interval_of(m, date);
+    let limit = m.now_seconds() + (abs - super::date::now_reference());
+    run_until(m, limit);
+}
+
+fn run_mode_before_date(m: &mut Machine) {
+    let (_this, _sel, _mode, date): (Id, Sel, Id, Id) = m.args();
+    let abs = super::date::interval_of(m, date);
+    let limit = m.now_seconds() + (abs - super::date::now_reference()).max(0.0);
+    if !thread::is_main(m) {
+        if secondary_run(m, limit, true).is_some() {
+            m.ret_bool(true);
+        }
+        return;
+    }
+    objc::push_pool(m);
+    let mut did = run_due(m);
+    crate::uikit::app::pump_host(m);
+    objc::pop_pool(m);
+    while !did && m.now_seconds() < limit {
+        let next = next_event_time(m).unwrap_or(limit).min(limit);
+        let wait = (next - m.now_seconds()).clamp(0.0, 0.004);
+        std::thread::sleep(Duration::from_secs_f64(wait));
+        objc::push_pool(m);
+        did = run_due(m);
+        crate::uikit::app::pump_host(m);
+        objc::pop_pool(m);
+    }
+    m.ret_bool(true);
+}
+
+fn current_mode(m: &mut Machine) {
+    let r = super::string::get_or_constant(m, "kCFRunLoopDefaultMode");
+    m.ret_u32(r);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "NSTimer",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            (
+                "scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:",
+                scheduled_timer,
+            ),
+            ("timerWithTimeInterval:target:selector:userInfo:repeats:", timer_with_interval),
+        ],
+        instance_methods: &[
+            ("invalidate", timer_invalidate),
+            ("isValid", timer_is_valid),
+            ("fire", timer_fire),
+            ("userInfo", timer_user_info),
+            ("timeInterval", timer_interval),
+            ("fireDate", timer_fire_date),
+            ("setFireDate:", timer_set_fire_date),
+            ("dealloc", timer_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "NSRunLoop",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("currentRunLoop", current_run_loop),
+            ("mainRunLoop", main_run_loop),
+        ],
+        instance_methods: &[
+            ("addTimer:forMode:", add_timer_for_mode),
+            ("run", run_forever),
+            ("runUntilDate:", run_until_date),
+            ("runMode:beforeDate:", run_mode_before_date),
+            ("currentMode", current_mode),
+        ],
+    },
+];

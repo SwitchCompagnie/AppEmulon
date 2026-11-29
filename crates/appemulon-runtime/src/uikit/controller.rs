@@ -1,0 +1,418 @@
+use super::geometry::{Affine, Point, Rect};
+use super::view::{add_subview, bounds_of, remove_from_superview, set_geometry, window_of};
+use super::{ext, ext_get, ext_take};
+use crate::objc::{self, msg, msg_class, Id, Sel, NIL};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+
+#[derive(Default)]
+pub struct VcLinks {
+    pub parent: Id,
+    pub presented: Id,
+    pub presenting: Id,
+    pub nav_item: Id,
+    pub tab_item: Id,
+    pub children: Vec<Id>,
+    pub full_screen: bool,
+    pub hides_bottom: bool,
+    pub transition: i32,
+    pub presentation: i32,
+    pub editing: bool,
+    pub orientation: i32,
+}
+
+pub fn links(m: &mut Machine, vc: Id) -> &mut VcLinks {
+    ext::<VcLinks>(m, vc)
+}
+
+pub fn view_of(m: &mut Machine, vc: Id) -> Id {
+    msg(m, vc, "view", &[])
+}
+
+pub fn loaded_view(m: &Machine, vc: Id) -> Id {
+    m.objc.host::<super::view::ControllerData>(vc).map(|c| c.view).unwrap_or(NIL)
+}
+
+pub fn supports(m: &mut Machine, vc: Id, o: i32) -> bool {
+    msg(m, vc, "shouldAutorotateToInterfaceOrientation:", &[o as u32]) & 0xff != 0
+}
+
+pub fn interface_rect(m: &Machine, full_screen: bool, landscape: bool) -> Rect {
+    let b = super::screen_bounds();
+    let (w, h) = if landscape { (b.h, b.w) } else { (b.w, b.h) };
+    let top = if m.fw.uikit.status_bar_hidden || full_screen { 0.0 } else { 20.0 };
+    Rect::new(0.0, top, w, h - top)
+}
+
+pub fn place_in_interface(m: &mut Machine, v: Id, r: Rect, orientation: i32, within: Rect) {
+    let landscape = matches!(orientation, 3 | 4);
+    let (iw, ih) = if landscape { (within.h, within.w) } else { (within.w, within.h) };
+    let angle = super::orientation_angle(orientation);
+    let t = if orientation == 1 { Affine::IDENTITY } else { Affine::rotate(angle) };
+    let (dx, dy) = (r.x + r.w / 2.0 - iw / 2.0, r.y + r.h / 2.0 - ih / 2.0);
+    let (ox, oy) = t.apply(dx, dy);
+    let center = Point { x: within.x + within.w / 2.0 + ox, y: within.y + within.h / 2.0 + oy };
+    set_geometry(m, v, Rect::new(0.0, 0.0, r.w, r.h), center, t);
+}
+
+pub fn fit_to_window(m: &mut Machine, vc: Id, win: Id) {
+    let v = view_of(m, vc);
+    if v == NIL {
+        return;
+    }
+    let o = m.fw.uikit.status_bar_orientation;
+    let o = if o != 1 && supports(m, vc, o) { o } else { 1 };
+    links(m, vc).orientation = o;
+    let full = links(m, vc).full_screen;
+    let r = interface_rect(m, full, matches!(o, 3 | 4));
+    let within = if win != NIL { bounds_of(m, win) } else { super::screen_bounds() };
+    place_in_interface(m, v, r, o, within);
+}
+
+fn appear(m: &mut Machine, vc: Id, will: bool, animated: bool) {
+    let s = if will { "viewWillAppear:" } else { "viewDidAppear:" };
+    msg(m, vc, s, &[animated as u32]);
+}
+
+fn disappear(m: &mut Machine, vc: Id, will: bool, animated: bool) {
+    let s = if will { "viewWillDisappear:" } else { "viewDidDisappear:" };
+    msg(m, vc, s, &[animated as u32]);
+}
+
+pub fn install_root(m: &mut Machine, win: Id, vc: Id) {
+    let v = view_of(m, vc);
+    if v == NIL {
+        return;
+    }
+    appear(m, vc, true, false);
+    fit_to_window(m, vc, win);
+    add_subview(m, win, v);
+    appear(m, vc, false, false);
+}
+
+fn present(m: &mut Machine, this: Id, vc: Id, animated: bool, completion: GuestPtr) {
+    if vc == NIL || links(m, this).presented != NIL {
+        return;
+    }
+    let vc = objc::retain(m, vc);
+    links(m, this).presented = vc;
+    links(m, vc).presenting = this;
+    let mine = loaded_view(m, this);
+    let win = if mine != NIL { window_of(m, mine) } else { NIL };
+    let win = if win == NIL { m.fw.uikit.key_window } else { win };
+    let v = view_of(m, vc);
+    appear(m, vc, true, animated);
+    disappear(m, this, true, animated);
+    if win != NIL && v != NIL {
+        fit_to_window(m, vc, win);
+        add_subview(m, win, v);
+    }
+    disappear(m, this, false, animated);
+    appear(m, vc, false, animated);
+    crate::foundation::runloop::call_block_later(m, completion, &[]);
+}
+
+fn dismiss(m: &mut Machine, this: Id, animated: bool, completion: GuestPtr) {
+    let target = if links(m, this).presented != NIL { this } else { links(m, this).presenting };
+    if target == NIL {
+        return;
+    }
+    let p = links(m, target).presented;
+    if p == NIL {
+        return;
+    }
+    if links(m, p).presented != NIL {
+        dismiss(m, p, false, 0);
+    }
+    disappear(m, p, true, animated);
+    appear(m, target, true, animated);
+    let v = loaded_view(m, p);
+    if v != NIL {
+        remove_from_superview(m, v);
+    }
+    links(m, p).presenting = NIL;
+    links(m, target).presented = NIL;
+    disappear(m, p, false, animated);
+    appear(m, target, false, animated);
+    objc::release(m, p);
+    crate::foundation::runloop::call_block_later(m, completion, &[]);
+}
+
+fn present_modal(m: &mut Machine) {
+    let (this, _sel, vc, animated): (Id, Sel, Id, bool) = m.args();
+    present(m, this, vc, animated, 0);
+}
+
+fn present_with_completion(m: &mut Machine) {
+    let (this, _sel, vc, animated, completion): (Id, Sel, Id, bool, GuestPtr) = m.args();
+    present(m, this, vc, animated, completion);
+}
+
+fn dismiss_modal(m: &mut Machine) {
+    let (this, _sel, animated): (Id, Sel, bool) = m.args();
+    dismiss(m, this, animated, 0);
+}
+
+fn dismiss_with_completion(m: &mut Machine) {
+    let (this, _sel, animated, completion): (Id, Sel, bool, GuestPtr) = m.args();
+    dismiss(m, this, animated, completion);
+}
+
+fn presented(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<VcLinks>(m, this).map(|l| l.presented).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn presenting(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<VcLinks>(m, this).map(|l| l.presenting).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn parent(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<VcLinks>(m, this).map(|l| if l.parent != NIL { l.parent } else { l.presenting }).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn ancestor_of_kind(m: &mut Machine, vc: Id, class: &str) -> Id {
+    let mut cur = ext_get::<VcLinks>(m, vc).map(|l| l.parent).unwrap_or(NIL);
+    while cur != NIL {
+        if objc::is_kind_of(m, cur, class) {
+            return cur;
+        }
+        cur = ext_get::<VcLinks>(m, cur).map(|l| l.parent).unwrap_or(NIL);
+    }
+    NIL
+}
+
+fn navigation_controller(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ancestor_of_kind(m, this, "UINavigationController");
+    m.ret_u32(r);
+}
+
+fn tab_bar_controller(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ancestor_of_kind(m, this, "UITabBarController");
+    m.ret_u32(r);
+}
+
+pub fn navigation_item_of(m: &mut Machine, vc: Id) -> Id {
+    if links(m, vc).nav_item == NIL {
+        let title = m.objc.host::<super::view::ControllerData>(vc).map(|c| c.title).unwrap_or(NIL);
+        let item = msg_class(m, "UINavigationItem", "alloc", &[]);
+        let item = msg(m, item, "initWithTitle:", &[title]);
+        links(m, vc).nav_item = item;
+    }
+    links(m, vc).nav_item
+}
+
+fn navigation_item(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = navigation_item_of(m, this);
+    m.ret_u32(r);
+}
+
+fn tab_bar_item(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if links(m, this).tab_item == NIL {
+        let title = m.objc.host::<super::view::ControllerData>(this).map(|c| c.title).unwrap_or(NIL);
+        let item = msg_class(m, "UITabBarItem", "alloc", &[]);
+        let item = msg(m, item, "initWithTitle:image:tag:", &[title, NIL, 0]);
+        links(m, this).tab_item = item;
+    }
+    let r = links(m, this).tab_item;
+    m.ret_u32(r);
+}
+
+fn set_tab_bar_item(m: &mut Machine) {
+    let (this, _sel, item): (Id, Sel, Id) = m.args();
+    let item = objc::retain(m, item);
+    let old = std::mem::replace(&mut links(m, this).tab_item, item);
+    objc::release(m, old);
+}
+
+fn interface_orientation(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let o = ext_get::<VcLinks>(m, this).map(|l| l.orientation).filter(|o| *o != 0);
+    let r = match o {
+        Some(o) => o,
+        None => {
+            let cur = m.fw.uikit.status_bar_orientation;
+            if cur != 1 && supports(m, this, cur) {
+                cur
+            } else {
+                1
+            }
+        }
+    };
+    m.ret_i32(r);
+}
+
+fn should_autorotate(m: &mut Machine) {
+    let (_this, _sel, o): (Id, Sel, i32) = m.args();
+    m.ret_bool(o == 1);
+}
+
+fn add_child(m: &mut Machine) {
+    let (this, _sel, child): (Id, Sel, Id) = m.args();
+    if child == NIL || links(m, this).children.contains(&child) {
+        return;
+    }
+    let old_parent = links(m, child).parent;
+    if old_parent != NIL {
+        links(m, old_parent).children.retain(|c| *c != child);
+        objc::release(m, child);
+    }
+    msg(m, child, "willMoveToParentViewController:", &[this]);
+    let child = objc::retain(m, child);
+    links(m, this).children.push(child);
+    links(m, child).parent = this;
+}
+
+fn remove_from_parent(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let p = links(m, this).parent;
+    if p == NIL {
+        return;
+    }
+    links(m, p).children.retain(|c| *c != this);
+    links(m, this).parent = NIL;
+    msg(m, this, "didMoveToParentViewController:", &[NIL]);
+    objc::release(m, this);
+}
+
+pub fn set_parent(m: &mut Machine, child: Id, parent: Id) {
+    links(m, child).parent = parent;
+}
+
+fn children(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let c = links(m, this).children.clone();
+    let r = crate::foundation::array::new_array_autoreleased(m, &c);
+    m.ret_u32(r);
+}
+
+fn noop1(m: &mut Machine) {
+    let (_this, _sel, _a): (Id, Sel, u32) = m.args();
+}
+
+fn noop3(m: &mut Machine) {
+    let (_this, _sel, _a, _b): (Id, Sel, u32, u32) = m.args();
+}
+
+macro_rules! link_bool {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = links(m, this).$field;
+            m.ret_bool(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, bool) = m.args();
+            links(m, this).$field = v;
+        }
+    };
+}
+
+macro_rules! link_int {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = links(m, this).$field;
+            m.ret_i32(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, i32) = m.args();
+            links(m, this).$field = v;
+        }
+    };
+}
+
+link_bool!(wants_full_screen, set_wants_full_screen, full_screen);
+link_bool!(hides_bottom, set_hides_bottom, hides_bottom);
+link_bool!(is_editing, set_editing_plain, editing);
+link_int!(transition_style, set_transition_style, transition);
+link_int!(presentation_style, set_presentation_style, presentation);
+
+fn set_editing(m: &mut Machine) {
+    let (this, _sel, v, _animated): (Id, Sel, bool, bool) = m.args();
+    links(m, this).editing = v;
+}
+
+pub fn title_changed(m: &mut Machine, vc: Id, title: Id) {
+    let item = ext_get::<VcLinks>(m, vc).map(|l| l.nav_item).unwrap_or(NIL);
+    if item != NIL {
+        msg(m, item, "setTitle:", &[title]);
+    }
+}
+
+pub fn release_links(m: &mut Machine, vc: Id) {
+    if let Some(l) = ext_take::<VcLinks>(m, vc) {
+        for c in &l.children {
+            if let Some(cl) = m.fw.uikit.ext.get_mut(&(*c, std::any::TypeId::of::<VcLinks>())).and_then(|b| b.downcast_mut::<VcLinks>()) {
+                cl.parent = NIL;
+            }
+        }
+        let mut all = l.children.clone();
+        all.extend([l.presented, l.nav_item, l.tab_item]);
+        crate::foundation::util::release_all(m, &all);
+    }
+}
+
+fn next_responder(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let view = m.objc.host::<super::view::ControllerData>(this).map(|c| c.view).unwrap_or(NIL);
+    let sup = if view == NIL { NIL } else { super::view::view_data(m, view).map(|d| d.superview).unwrap_or(NIL) };
+    let r = if sup != NIL {
+        sup
+    } else {
+        let links = ext_get::<VcLinks>(m, this).map(|l| (l.parent, l.presenting)).unwrap_or((NIL, NIL));
+        if links.0 != NIL {
+            links.0
+        } else {
+            links.1
+        }
+    };
+    m.ret_u32(r);
+}
+
+pub const METHODS: &[(&str, crate::HostFn)] = &[
+    ("nextResponder", next_responder),
+    ("presentModalViewController:animated:", present_modal),
+    ("presentViewController:animated:completion:", present_with_completion),
+    ("dismissModalViewControllerAnimated:", dismiss_modal),
+    ("dismissViewControllerAnimated:completion:", dismiss_with_completion),
+    ("modalViewController", presented),
+    ("presentedViewController", presented),
+    ("presentingViewController", presenting),
+    ("parentViewController", parent),
+    ("navigationController", navigation_controller),
+    ("tabBarController", tab_bar_controller),
+    ("navigationItem", navigation_item),
+    ("tabBarItem", tab_bar_item),
+    ("setTabBarItem:", set_tab_bar_item),
+    ("interfaceOrientation", interface_orientation),
+    ("shouldAutorotateToInterfaceOrientation:", should_autorotate),
+    ("willRotateToInterfaceOrientation:duration:", noop3),
+    ("willAnimateRotationToInterfaceOrientation:duration:", noop3),
+    ("didRotateFromInterfaceOrientation:", noop1),
+    ("addChildViewController:", add_child),
+    ("removeFromParentViewController", remove_from_parent),
+    ("childViewControllers", children),
+    ("willMoveToParentViewController:", noop1),
+    ("didMoveToParentViewController:", noop1),
+    ("wantsFullScreenLayout", wants_full_screen),
+    ("setWantsFullScreenLayout:", set_wants_full_screen),
+    ("hidesBottomBarWhenPushed", hides_bottom),
+    ("setHidesBottomBarWhenPushed:", set_hides_bottom),
+    ("isEditing", is_editing),
+    ("setEditing:", set_editing_plain),
+    ("setEditing:animated:", set_editing),
+    ("modalTransitionStyle", transition_style),
+    ("setModalTransitionStyle:", set_transition_style),
+    ("modalPresentationStyle", presentation_style),
+    ("setModalPresentationStyle:", set_presentation_style),
+];

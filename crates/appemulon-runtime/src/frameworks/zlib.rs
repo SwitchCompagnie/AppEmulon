@@ -1,0 +1,574 @@
+use crate::{HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
+use std::collections::HashMap;
+
+const Z_OK: i32 = 0;
+const Z_STREAM_END: i32 = 1;
+const Z_STREAM_ERROR: i32 = -2;
+const Z_DATA_ERROR: i32 = -3;
+const Z_BUF_ERROR: i32 = -5;
+const Z_FINISH: i32 = 4;
+
+const NEXT_IN: u32 = 0;
+const AVAIL_IN: u32 = 4;
+const TOTAL_IN: u32 = 8;
+const NEXT_OUT: u32 = 12;
+const AVAIL_OUT: u32 = 16;
+const TOTAL_OUT: u32 = 20;
+const MSG: u32 = 24;
+const STATE: u32 = 28;
+const ADLER: u32 = 48;
+
+#[derive(PartialEq, Clone, Copy)]
+enum Wrap {
+    Zlib,
+    Raw,
+    Gzip,
+    Auto,
+}
+
+enum Gz {
+    Header(Vec<u8>),
+    Body,
+    Trailer(Vec<u8>),
+    Done,
+}
+
+struct Inflate {
+    dec: Decompress,
+    wrap: Wrap,
+    window: u8,
+    gz: Gz,
+    crc: crc32fast::Hasher,
+    pending: Vec<u8>,
+    ended: bool,
+}
+
+struct Deflate {
+    comp: Compress,
+    wrap: Wrap,
+    header_sent: bool,
+    trailer: Vec<u8>,
+    finished: bool,
+    crc: crc32fast::Hasher,
+    size: u32,
+    adler: u32,
+}
+
+enum Z {
+    In(Box<Inflate>),
+    Out(Box<Deflate>),
+}
+
+#[derive(Default)]
+pub struct State {
+    streams: HashMap<GuestPtr, Z>,
+    crc_table: GuestPtr,
+}
+
+fn adler32(mut a: u32, data: &[u8]) -> u32 {
+    let mut s1 = a & 0xffff;
+    let mut s2 = a >> 16;
+    for chunk in data.chunks(5552) {
+        for b in chunk {
+            s1 += *b as u32;
+            s2 += s1;
+        }
+        s1 %= 65521;
+        s2 %= 65521;
+    }
+    a = (s2 << 16) | s1;
+    a
+}
+
+fn wrap_for(bits: i32) -> (Wrap, u8) {
+    if bits < 0 {
+        (Wrap::Raw, (-bits).clamp(9, 15) as u8)
+    } else if bits > 31 {
+        (Wrap::Auto, (bits - 32).clamp(9, 15) as u8)
+    } else if bits > 15 {
+        (Wrap::Gzip, (bits - 16).clamp(9, 15) as u8)
+    } else {
+        (Wrap::Zlib, bits.clamp(9, 15) as u8)
+    }
+}
+
+fn new_inflate(wrap: Wrap, window: u8) -> Inflate {
+    let dec = match wrap {
+        Wrap::Zlib => Decompress::new(true),
+        _ => Decompress::new(false),
+    };
+    Inflate { dec, wrap, window, gz: Gz::Header(Vec::new()), crc: crc32fast::Hasher::new(), pending: Vec::new(), ended: false }
+}
+
+fn inflate_init_with(m: &mut Machine, strm: GuestPtr, bits: i32) {
+    let (wrap, window) = wrap_for(bits);
+    m.fw.zlib.streams.insert(strm, Z::In(Box::new(new_inflate(wrap, window))));
+    m.mem_mut().write_u32(strm + STATE, strm);
+    m.mem_mut().write_u32(strm + MSG, 0);
+    m.mem_mut().write_u32(strm + TOTAL_IN, 0);
+    m.mem_mut().write_u32(strm + TOTAL_OUT, 0);
+    m.mem_mut().write_u32(strm + ADLER, 1);
+    m.ret_i32(Z_OK);
+}
+
+fn inflate_init(m: &mut Machine) {
+    let (strm, _v, _size): (GuestPtr, GuestPtr, i32) = m.args();
+    inflate_init_with(m, strm, 15);
+}
+
+fn inflate_init2(m: &mut Machine) {
+    let (strm, bits, _v, _size): (GuestPtr, i32, GuestPtr, i32) = m.args();
+    inflate_init_with(m, strm, bits);
+}
+
+fn gzip_header_len(h: &[u8]) -> Option<Result<usize, ()>> {
+    if h.len() < 10 {
+        return None;
+    }
+    if h[0] != 0x1f || h[1] != 0x8b || h[2] != 8 {
+        return Some(Err(()));
+    }
+    let flags = h[3];
+    let mut p = 10usize;
+    if flags & 4 != 0 {
+        if h.len() < p + 2 {
+            return None;
+        }
+        p += 2 + (h[p] as usize | (h[p + 1] as usize) << 8);
+    }
+    for bit in [8u8, 16u8] {
+        if flags & bit != 0 {
+            let rest = h.get(p..)?;
+            let z = rest.iter().position(|b| *b == 0)?;
+            p += z + 1;
+        }
+    }
+    if flags & 2 != 0 {
+        p += 2;
+    }
+    if h.len() < p {
+        return None;
+    }
+    Some(Ok(p))
+}
+
+fn inflate(m: &mut Machine) {
+    let (strm, flush): (GuestPtr, i32) = m.args();
+    let next_in = m.mem().read_u32(strm + NEXT_IN);
+    let avail_in = m.mem().read_u32(strm + AVAIL_IN);
+    let next_out = m.mem().read_u32(strm + NEXT_OUT);
+    let avail_out = m.mem().read_u32(strm + AVAIL_OUT);
+    let input = m.mem().bytes(next_in, avail_in).to_vec();
+    let Some(Z::In(st)) = m.fw.zlib.streams.get_mut(&strm) else {
+        m.ret_i32(Z_STREAM_ERROR);
+        return;
+    };
+    let mut consumed = 0usize;
+    let mut out = vec![0u8; avail_out as usize];
+    let mut produced = 0usize;
+    let mut result = Z_OK;
+    if st.wrap == Wrap::Auto {
+        if input.is_empty() {
+            m.ret_i32(Z_BUF_ERROR);
+            return;
+        }
+        let gz = input[0] == 0x1f;
+        st.wrap = if gz { Wrap::Gzip } else { Wrap::Zlib };
+        st.dec = Decompress::new(!gz);
+    }
+    loop {
+        match &mut st.gz {
+            Gz::Header(buf) if st.wrap == Wrap::Gzip => {
+                let need = input.len() - consumed;
+                buf.extend_from_slice(&input[consumed..]);
+                consumed += need;
+                match gzip_header_len(buf) {
+                    None => break,
+                    Some(Err(())) => {
+                        result = Z_DATA_ERROR;
+                        break;
+                    }
+                    Some(Ok(n)) => {
+                        let extra = buf.len() - n;
+                        consumed -= extra;
+                        st.gz = Gz::Body;
+                    }
+                }
+            }
+            Gz::Trailer(t) => {
+                let take = (8 - t.len()).min(input.len() - consumed);
+                t.extend_from_slice(&input[consumed..consumed + take]);
+                consumed += take;
+                if t.len() == 8 {
+                    let crc = u32::from_le_bytes([t[0], t[1], t[2], t[3]]);
+                    let ok = crc == st.crc.clone().finalize();
+                    st.gz = Gz::Done;
+                    result = if ok { Z_STREAM_END } else { Z_DATA_ERROR };
+                }
+                break;
+            }
+            Gz::Done => {
+                result = Z_STREAM_END;
+                break;
+            }
+            _ => {
+                let take = st.pending.len().min(out.len() - produced);
+                out[produced..produced + take].copy_from_slice(&st.pending[..take]);
+                st.pending.drain(..take);
+                let mut delivered = take;
+                let mut used = 0usize;
+                let mut made = 0usize;
+                if !st.ended && st.pending.is_empty() {
+                    let mut start = produced + take;
+                    let mut status = Ok(Status::Ok);
+                    while start < out.len() {
+                        let from = consumed + used;
+                        let remaining = input.len() - from;
+                        let chunk = if remaining > 1 { (remaining - 1).min(256) } else { remaining };
+                        let last = from + chunk == input.len();
+                        let mode = if flush == Z_FINISH && last { FlushDecompress::Finish } else { FlushDecompress::None };
+                        let before_in = st.dec.total_in();
+                        let before_out = st.dec.total_out();
+                        status = st.dec.decompress(&input[from..from + chunk], &mut out[start..], mode);
+                        let u = (st.dec.total_in() - before_in) as usize;
+                        let k = (st.dec.total_out() - before_out) as usize;
+                        used += u;
+                        made += k;
+                        start += k;
+                        if matches!(status, Ok(Status::StreamEnd) | Err(_)) || (u == 0 && k == 0) {
+                            break;
+                        }
+                    }
+                    delivered += made;
+                    let mode = FlushDecompress::None;
+                    if matches!(status, Ok(Status::Ok) | Ok(Status::BufError)) && start == out.len() {
+                        let mut probe = [0u8; 64];
+                        let before_out = st.dec.total_out();
+                        let p = st.dec.decompress(&[], &mut probe, mode);
+                        let extra = (st.dec.total_out() - before_out) as usize;
+                        st.pending.extend_from_slice(&probe[..extra]);
+                        if let Ok(Status::StreamEnd) = p {
+                            status = Ok(Status::StreamEnd);
+                        }
+                    }
+                    match status {
+                        Ok(Status::StreamEnd) => st.ended = true,
+                        Ok(Status::BufError) | Ok(Status::Ok) => {}
+                        Err(_) => result = Z_DATA_ERROR,
+                    }
+                }
+                if st.wrap == Wrap::Gzip {
+                    st.crc.update(&out[produced..produced + delivered]);
+                }
+                consumed += used;
+                produced += delivered;
+                if result == Z_DATA_ERROR {
+                    break;
+                }
+                if st.ended && st.pending.is_empty() {
+                    if st.wrap == Wrap::Gzip {
+                        st.gz = Gz::Trailer(Vec::new());
+                        continue;
+                    }
+                    result = Z_STREAM_END;
+                } else if used == 0 && made == 0 && delivered == 0 {
+                    result = Z_BUF_ERROR;
+                }
+                break;
+            }
+        }
+    }
+    let out = out[..produced].to_vec();
+    m.mem_mut().write_bytes(next_out, &out);
+    let mem = m.mem_mut();
+    mem.write_u32(strm + NEXT_IN, next_in + consumed as u32);
+    mem.write_u32(strm + AVAIL_IN, avail_in - consumed as u32);
+    mem.write_u32(strm + NEXT_OUT, next_out + produced as u32);
+    mem.write_u32(strm + AVAIL_OUT, avail_out - produced as u32);
+    let ti = mem.read_u32(strm + TOTAL_IN);
+    let to = mem.read_u32(strm + TOTAL_OUT);
+    mem.write_u32(strm + TOTAL_IN, ti + consumed as u32);
+    mem.write_u32(strm + TOTAL_OUT, to + produced as u32);
+    let ad = mem.read_u32(strm + ADLER);
+    mem.write_u32(strm + ADLER, adler32(ad, &out));
+    if result == Z_DATA_ERROR {
+        let msg = m.alloc_static_cstr("invalid compressed data");
+        m.mem_mut().write_u32(strm + MSG, msg);
+    }
+    m.ret_i32(result);
+}
+
+fn inflate_end(m: &mut Machine) {
+    let (strm,): (GuestPtr,) = m.args();
+    let r = if m.fw.zlib.streams.remove(&strm).is_some() { Z_OK } else { Z_STREAM_ERROR };
+    m.mem_mut().write_u32(strm + STATE, 0);
+    m.ret_i32(r);
+}
+
+fn inflate_reset(m: &mut Machine) {
+    let (strm,): (GuestPtr,) = m.args();
+    let Some(Z::In(st)) = m.fw.zlib.streams.get_mut(&strm) else {
+        m.ret_i32(Z_STREAM_ERROR);
+        return;
+    };
+    let (wrap, window) = (st.wrap, st.window);
+    **st = new_inflate(wrap, window);
+    m.mem_mut().write_u32(strm + TOTAL_IN, 0);
+    m.mem_mut().write_u32(strm + TOTAL_OUT, 0);
+    m.mem_mut().write_u32(strm + ADLER, 1);
+    m.ret_i32(Z_OK);
+}
+
+fn deflate_init_with(m: &mut Machine, strm: GuestPtr, level: i32, bits: i32) {
+    let (wrap, _) = wrap_for(bits);
+    if wrap == Wrap::Auto {
+        m.ret_i32(Z_STREAM_ERROR);
+        return;
+    }
+    let lvl = if level < 0 { Compression::default() } else { Compression::new(level.clamp(0, 9) as u32) };
+    let comp = Compress::new(lvl, wrap == Wrap::Zlib);
+    m.fw.zlib.streams.insert(
+        strm,
+        Z::Out(Box::new(Deflate { comp, wrap, header_sent: false, trailer: Vec::new(), finished: false, crc: crc32fast::Hasher::new(), size: 0, adler: 1 })),
+    );
+    let mem = m.mem_mut();
+    mem.write_u32(strm + STATE, strm);
+    mem.write_u32(strm + MSG, 0);
+    mem.write_u32(strm + TOTAL_IN, 0);
+    mem.write_u32(strm + TOTAL_OUT, 0);
+    mem.write_u32(strm + ADLER, 1);
+    m.ret_i32(Z_OK);
+}
+
+fn deflate_init(m: &mut Machine) {
+    let (strm, level, _v, _size): (GuestPtr, i32, GuestPtr, i32) = m.args();
+    deflate_init_with(m, strm, level, 15);
+}
+
+fn deflate_init2(m: &mut Machine) {
+    let (strm, level, _method, bits, _mem, _strategy, _v, _size): (GuestPtr, i32, i32, i32, i32, i32, GuestPtr, i32) = m.args();
+    deflate_init_with(m, strm, level, bits);
+}
+
+fn deflate(m: &mut Machine) {
+    let (strm, flush): (GuestPtr, i32) = m.args();
+    let next_in = m.mem().read_u32(strm + NEXT_IN);
+    let avail_in = m.mem().read_u32(strm + AVAIL_IN);
+    let next_out = m.mem().read_u32(strm + NEXT_OUT);
+    let avail_out = m.mem().read_u32(strm + AVAIL_OUT);
+    let input = m.mem().bytes(next_in, avail_in).to_vec();
+    let Some(Z::Out(st)) = m.fw.zlib.streams.get_mut(&strm) else {
+        m.ret_i32(Z_STREAM_ERROR);
+        return;
+    };
+    let mut out = vec![0u8; avail_out as usize];
+    let mut produced = 0usize;
+    if st.wrap == Wrap::Gzip && !st.header_sent {
+        let h = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3];
+        if out.len() < h.len() {
+            m.ret_i32(Z_BUF_ERROR);
+            return;
+        }
+        out[..10].copy_from_slice(&h);
+        produced = 10;
+        st.header_sent = true;
+    }
+    let mode = match flush {
+        0 => FlushCompress::None,
+        1 | 2 => FlushCompress::Sync,
+        3 => FlushCompress::Full,
+        _ => FlushCompress::Finish,
+    };
+    let mut consumed = 0usize;
+    let mut result = Z_OK;
+    if !st.finished {
+        let bi = st.comp.total_in();
+        let bo = st.comp.total_out();
+        let status = st.comp.compress(&input, &mut out[produced..], mode);
+        consumed = (st.comp.total_in() - bi) as usize;
+        produced += (st.comp.total_out() - bo) as usize;
+        st.crc.update(&input[..consumed]);
+        st.adler = adler32(st.adler, &input[..consumed]);
+        st.size = st.size.wrapping_add(consumed as u32);
+        match status {
+            Ok(Status::StreamEnd) => {
+                st.finished = true;
+                if st.wrap == Wrap::Gzip {
+                    let crc = st.crc.clone().finalize();
+                    st.trailer = [crc.to_le_bytes(), st.size.to_le_bytes()].concat();
+                }
+            }
+            Ok(Status::BufError) => result = Z_BUF_ERROR,
+            Ok(Status::Ok) => {}
+            Err(_) => result = Z_STREAM_ERROR,
+        }
+    }
+    if st.finished {
+        let take = st.trailer.len().min(out.len() - produced);
+        let part: Vec<u8> = st.trailer.drain(..take).collect();
+        out[produced..produced + take].copy_from_slice(&part);
+        produced += take;
+        if st.trailer.is_empty() {
+            result = Z_STREAM_END;
+        }
+    }
+    let adler = if st.wrap == Wrap::Gzip { st.crc.clone().finalize() } else { st.adler };
+    m.mem_mut().write_bytes(next_out, &out[..produced]);
+    let mem = m.mem_mut();
+    mem.write_u32(strm + NEXT_IN, next_in + consumed as u32);
+    mem.write_u32(strm + AVAIL_IN, avail_in - consumed as u32);
+    mem.write_u32(strm + NEXT_OUT, next_out + produced as u32);
+    mem.write_u32(strm + AVAIL_OUT, avail_out - produced as u32);
+    let ti = mem.read_u32(strm + TOTAL_IN);
+    let to = mem.read_u32(strm + TOTAL_OUT);
+    mem.write_u32(strm + TOTAL_IN, ti + consumed as u32);
+    mem.write_u32(strm + TOTAL_OUT, to + produced as u32);
+    mem.write_u32(strm + ADLER, adler);
+    m.ret_i32(result);
+}
+
+fn deflate_reset(m: &mut Machine) {
+    let (strm,): (GuestPtr,) = m.args();
+    let Some(Z::Out(st)) = m.fw.zlib.streams.get_mut(&strm) else {
+        m.ret_i32(Z_STREAM_ERROR);
+        return;
+    };
+    st.comp.reset();
+    st.header_sent = false;
+    st.trailer.clear();
+    st.finished = false;
+    st.crc = crc32fast::Hasher::new();
+    st.size = 0;
+    st.adler = 1;
+    let mem = m.mem_mut();
+    mem.write_u32(strm + TOTAL_IN, 0);
+    mem.write_u32(strm + TOTAL_OUT, 0);
+    mem.write_u32(strm + ADLER, 1);
+    m.ret_i32(Z_OK);
+}
+
+fn deflate_end(m: &mut Machine) {
+    let (strm,): (GuestPtr,) = m.args();
+    let r = if m.fw.zlib.streams.remove(&strm).is_some() { Z_OK } else { Z_STREAM_ERROR };
+    m.mem_mut().write_u32(strm + STATE, 0);
+    m.ret_i32(r);
+}
+
+fn compress_level(m: &mut Machine, dest: GuestPtr, dest_len: GuestPtr, src: GuestPtr, src_len: u32, level: i32) {
+    let input = m.mem().bytes(src, src_len).to_vec();
+    let lvl = if level < 0 { Compression::default() } else { Compression::new(level.clamp(0, 9) as u32) };
+    let mut e = flate2::write::ZlibEncoder::new(Vec::new(), lvl);
+    use std::io::Write;
+    let data = e.write_all(&input).and_then(|_| e.finish());
+    let Ok(data) = data else {
+        m.ret_i32(Z_STREAM_ERROR);
+        return;
+    };
+    let cap = m.mem().read_u32(dest_len) as usize;
+    if data.len() > cap {
+        m.ret_i32(Z_BUF_ERROR);
+        return;
+    }
+    m.mem_mut().write_bytes(dest, &data);
+    m.mem_mut().write_u32(dest_len, data.len() as u32);
+    m.ret_i32(Z_OK);
+}
+
+fn compress(m: &mut Machine) {
+    let (dest, dest_len, src, src_len): (GuestPtr, GuestPtr, GuestPtr, u32) = m.args();
+    compress_level(m, dest, dest_len, src, src_len, -1);
+}
+
+fn compress2(m: &mut Machine) {
+    let (dest, dest_len, src, src_len, level): (GuestPtr, GuestPtr, GuestPtr, u32, i32) = m.args();
+    compress_level(m, dest, dest_len, src, src_len, level);
+}
+
+fn compress_bound(m: &mut Machine) {
+    let (n,): (u32,) = m.args();
+    m.ret_u32(n + (n >> 12) + (n >> 14) + (n >> 25) + 13);
+}
+
+fn uncompress(m: &mut Machine) {
+    let (dest, dest_len, src, src_len): (GuestPtr, GuestPtr, GuestPtr, u32) = m.args();
+    let input = m.mem().bytes(src, src_len).to_vec();
+    let cap = m.mem().read_u32(dest_len) as usize;
+    let mut d = Decompress::new(true);
+    let mut out = vec![0u8; cap];
+    match d.decompress(&input, &mut out, FlushDecompress::Finish) {
+        Ok(Status::StreamEnd) => {
+            let n = d.total_out() as usize;
+            m.mem_mut().write_bytes(dest, &out[..n]);
+            m.mem_mut().write_u32(dest_len, n as u32);
+            m.ret_i32(Z_OK);
+        }
+        Ok(_) => m.ret_i32(Z_BUF_ERROR),
+        Err(_) => m.ret_i32(Z_DATA_ERROR),
+    }
+}
+
+fn crc32(m: &mut Machine) {
+    let (crc, buf, len): (u32, GuestPtr, u32) = m.args();
+    if buf == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let data = m.mem().bytes(buf, len).to_vec();
+    let mut h = crc32fast::Hasher::new_with_initial(crc);
+    h.update(&data);
+    m.ret_u32(h.finalize());
+}
+
+fn adler32_fn(m: &mut Machine) {
+    let (a, buf, len): (u32, GuestPtr, u32) = m.args();
+    if buf == 0 {
+        m.ret_u32(1);
+        return;
+    }
+    let data = m.mem().bytes(buf, len).to_vec();
+    m.ret_u32(adler32(a, &data));
+}
+
+fn get_crc_table(m: &mut Machine) {
+    if m.fw.zlib.crc_table == 0 {
+        let p = m.alloc_static(1024);
+        for n in 0..256u32 {
+            let mut c = n;
+            for _ in 0..8 {
+                c = if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 };
+            }
+            m.mem_mut().write_u32(p + n * 4, c);
+        }
+        m.fw.zlib.crc_table = p;
+    }
+    let r = m.fw.zlib.crc_table;
+    m.ret_u32(r);
+}
+
+fn zlib_version(m: &mut Machine) {
+    let p = m.alloc_static_cstr("1.2.5");
+    m.ret_u32(p);
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_inflateInit_", inflate_init),
+    ("_inflateInit2_", inflate_init2),
+    ("_inflate", inflate),
+    ("_inflateEnd", inflate_end),
+    ("_inflateReset", inflate_reset),
+    ("_deflateInit_", deflate_init),
+    ("_deflateInit2_", deflate_init2),
+    ("_deflate", deflate),
+    ("_deflateReset", deflate_reset),
+    ("_deflateEnd", deflate_end),
+    ("_compress", compress),
+    ("_compress2", compress2),
+    ("_compressBound", compress_bound),
+    ("_uncompress", uncompress),
+    ("_crc32", crc32),
+    ("_adler32", adler32_fn),
+    ("_get_crc_table", get_crc_table),
+    ("_zlibVersion", zlib_version),
+];

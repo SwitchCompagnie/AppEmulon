@@ -1,0 +1,352 @@
+use crate::{HostFn, Machine};
+use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
+use appemulon_cpu::GuestPtr;
+use md5::Digest;
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub struct State {
+    sha1: HashMap<GuestPtr, sha1::Sha1>,
+    sha256: HashMap<GuestPtr, sha2::Sha256>,
+    md5: HashMap<GuestPtr, md5::Md5>,
+}
+
+fn one_shot<D: Digest>(m: &mut Machine) {
+    let (data, len, out): (GuestPtr, u32, GuestPtr) = m.args();
+    let bytes = if len == 0 { Vec::new() } else { m.mem().bytes(data, len).to_vec() };
+    let digest = D::digest(&bytes);
+    m.mem_mut().write_bytes(out, &digest);
+    m.ret_u32(out);
+}
+
+fn cc_md5(m: &mut Machine) {
+    one_shot::<md5::Md5>(m)
+}
+
+fn cc_sha1(m: &mut Machine) {
+    one_shot::<sha1::Sha1>(m)
+}
+
+fn cc_sha256(m: &mut Machine) {
+    one_shot::<sha2::Sha256>(m)
+}
+
+fn sha1_init(m: &mut Machine) {
+    let (ctx,): (GuestPtr,) = m.args();
+    m.fw.crypto.sha1.insert(ctx, sha1::Sha1::new());
+    m.ret_i32(1);
+}
+
+fn sha1_update(m: &mut Machine) {
+    let (ctx, data, len): (GuestPtr, GuestPtr, u32) = m.args();
+    let bytes = if len == 0 { Vec::new() } else { m.mem().bytes(data, len).to_vec() };
+    match m.fw.crypto.sha1.get_mut(&ctx) {
+        Some(h) => h.update(&bytes),
+        None => m.crash("CC_SHA1_Update on a context that was not initialised with CC_SHA1_Init"),
+    }
+    m.ret_i32(1);
+}
+
+fn sha1_final(m: &mut Machine) {
+    let (out, ctx): (GuestPtr, GuestPtr) = m.args();
+    let Some(h) = m.fw.crypto.sha1.remove(&ctx) else {
+        m.crash("CC_SHA1_Final on a context that was not initialised with CC_SHA1_Init");
+    };
+    let d = h.finalize();
+    m.mem_mut().write_bytes(out, &d);
+    m.ret_i32(1);
+}
+
+fn sha256_init(m: &mut Machine) {
+    let (ctx,): (GuestPtr,) = m.args();
+    m.fw.crypto.sha256.insert(ctx, sha2::Sha256::new());
+    m.ret_i32(1);
+}
+
+fn sha256_update(m: &mut Machine) {
+    let (ctx, data, len): (GuestPtr, GuestPtr, u32) = m.args();
+    let bytes = if len == 0 { Vec::new() } else { m.mem().bytes(data, len).to_vec() };
+    match m.fw.crypto.sha256.get_mut(&ctx) {
+        Some(h) => h.update(&bytes),
+        None => m.crash("CC_SHA256_Update on a context that was not initialised with CC_SHA256_Init"),
+    }
+    m.ret_i32(1);
+}
+
+fn sha256_final(m: &mut Machine) {
+    let (out, ctx): (GuestPtr, GuestPtr) = m.args();
+    let Some(h) = m.fw.crypto.sha256.remove(&ctx) else {
+        m.crash("CC_SHA256_Final on a context that was not initialised with CC_SHA256_Init");
+    };
+    let d = h.finalize();
+    m.mem_mut().write_bytes(out, &d);
+    m.ret_i32(1);
+}
+
+fn md5_init(m: &mut Machine) {
+    let (ctx,): (GuestPtr,) = m.args();
+    m.fw.crypto.md5.insert(ctx, md5::Md5::new());
+    m.ret_i32(1);
+}
+
+fn md5_update(m: &mut Machine) {
+    let (ctx, data, len): (GuestPtr, GuestPtr, u32) = m.args();
+    let bytes = if len == 0 { Vec::new() } else { m.mem().bytes(data, len).to_vec() };
+    match m.fw.crypto.md5.get_mut(&ctx) {
+        Some(h) => h.update(&bytes),
+        None => m.crash("CC_MD5_Update on a context that was not initialised with CC_MD5_Init"),
+    }
+    m.ret_i32(1);
+}
+
+fn md5_final(m: &mut Machine) {
+    let (out, ctx): (GuestPtr, GuestPtr) = m.args();
+    let Some(h) = m.fw.crypto.md5.remove(&ctx) else {
+        m.crash("CC_MD5_Final on a context that was not initialised with CC_MD5_Init");
+    };
+    let d = h.finalize();
+    m.mem_mut().write_bytes(out, &d);
+    m.ret_i32(1);
+}
+
+const PARAM_ERROR: i32 = -4300;
+const BUFFER_TOO_SMALL: i32 = -4301;
+const ALIGNMENT_ERROR: i32 = -4303;
+const DECODE_ERROR: i32 = -4304;
+
+enum Cipher {
+    Aes(Box<dyn Fn(&mut [u8; 16], bool)>),
+    Des(Box<dyn Fn(&mut [u8; 8], bool)>),
+}
+
+fn block_cipher(alg: u32, key: &[u8]) -> Option<Cipher> {
+    match alg {
+        0 => {
+            let k = key.to_vec();
+            match k.len() {
+                16 => {
+                    let c = aes::Aes128::new_from_slice(&k).ok()?;
+                    Some(Cipher::Aes(Box::new(move |b: &mut [u8; 16], enc| {
+                        let ga = aes::Block::from_mut_slice(b);
+                        if enc {
+                            c.encrypt_block(ga)
+                        } else {
+                            c.decrypt_block(ga)
+                        }
+                    })))
+                }
+                24 => {
+                    let c = aes::Aes192::new_from_slice(&k).ok()?;
+                    Some(Cipher::Aes(Box::new(move |b: &mut [u8; 16], enc| {
+                        let ga = aes::Block::from_mut_slice(b);
+                        if enc {
+                            c.encrypt_block(ga)
+                        } else {
+                            c.decrypt_block(ga)
+                        }
+                    })))
+                }
+                32 => {
+                    let c = aes::Aes256::new_from_slice(&k).ok()?;
+                    Some(Cipher::Aes(Box::new(move |b: &mut [u8; 16], enc| {
+                        let ga = aes::Block::from_mut_slice(b);
+                        if enc {
+                            c.encrypt_block(ga)
+                        } else {
+                            c.decrypt_block(ga)
+                        }
+                    })))
+                }
+                _ => None,
+            }
+        }
+        1 if key.len() == 8 => {
+            let c = des::Des::new_from_slice(key).ok()?;
+            Some(Cipher::Des(Box::new(move |b: &mut [u8; 8], enc| {
+                let ga = des::cipher::Block::<des::Des>::from_mut_slice(b);
+                if enc {
+                    c.encrypt_block(ga)
+                } else {
+                    c.decrypt_block(ga)
+                }
+            })))
+        }
+        2 if key.len() == 24 => {
+            let c = des::TdesEde3::new_from_slice(key).ok()?;
+            Some(Cipher::Des(Box::new(move |b: &mut [u8; 8], enc| {
+                let ga = des::cipher::Block::<des::TdesEde3>::from_mut_slice(b);
+                if enc {
+                    c.encrypt_block(ga)
+                } else {
+                    c.decrypt_block(ga)
+                }
+            })))
+        }
+        _ => None,
+    }
+}
+
+fn run_blocks(cipher: &Cipher, data: &mut [u8], iv: &[u8], encrypt: bool, ecb: bool) {
+    let bs = match cipher {
+        Cipher::Aes(_) => 16,
+        Cipher::Des(_) => 8,
+    };
+    let mut prev = iv.to_vec();
+    prev.resize(bs, 0);
+    for chunk in data.chunks_exact_mut(bs) {
+        let input = chunk.to_vec();
+        if encrypt && !ecb {
+            for (c, p) in chunk.iter_mut().zip(&prev) {
+                *c ^= p;
+            }
+        }
+        match cipher {
+            Cipher::Aes(f) => {
+                let mut b = [0u8; 16];
+                b.copy_from_slice(chunk);
+                f(&mut b, encrypt);
+                chunk.copy_from_slice(&b);
+            }
+            Cipher::Des(f) => {
+                let mut b = [0u8; 8];
+                b.copy_from_slice(chunk);
+                f(&mut b, encrypt);
+                chunk.copy_from_slice(&b);
+            }
+        }
+        if !encrypt && !ecb {
+            for (c, p) in chunk.iter_mut().zip(&prev) {
+                *c ^= p;
+            }
+        }
+        prev = if encrypt { chunk.to_vec() } else { input };
+    }
+}
+
+fn rc4(key: &[u8], data: &mut [u8]) {
+    let mut s: Vec<u8> = (0..=255).collect();
+    let mut j = 0usize;
+    for i in 0..256 {
+        j = (j + s[i] as usize + key[i % key.len()] as usize) & 255;
+        s.swap(i, j);
+    }
+    let (mut i, mut j) = (0usize, 0usize);
+    for b in data.iter_mut() {
+        i = (i + 1) & 255;
+        j = (j + s[i] as usize) & 255;
+        s.swap(i, j);
+        *b ^= s[(s[i] as usize + s[j] as usize) & 255];
+    }
+}
+
+fn crypt(m: &mut Machine) {
+    let (op, alg, options, key, key_len, iv, input, in_len, out, out_avail, moved): (u32, u32, u32, GuestPtr, u32, GuestPtr, GuestPtr, u32, GuestPtr, u32, GuestPtr) = m.args();
+    let key_bytes = m.mem().bytes(key, key_len.max(1)).to_vec()[..key_len as usize].to_vec();
+    let mut data = if in_len == 0 { Vec::new() } else { m.mem().bytes(input, in_len).to_vec() };
+    let encrypt = op == 0;
+    let result: Result<Vec<u8>, i32> = if alg == 4 {
+        if key_bytes.is_empty() {
+            Err(PARAM_ERROR)
+        } else {
+            rc4(&key_bytes, &mut data);
+            Ok(data)
+        }
+    } else {
+        match block_cipher(alg, &key_bytes) {
+            None if matches!(alg, 0..=2) => Err(PARAM_ERROR),
+            None => m.crash(&format!("CCCrypt algorithm {alg} (CAST/RC2/Blowfish) is not implemented")),
+            Some(c) => {
+                let bs = if alg == 0 { 16 } else { 8 };
+                let pad = options & 1 != 0;
+                let ecb = options & 2 != 0;
+                let iv_bytes = if iv == 0 || ecb { vec![0u8; bs] } else { m.mem().bytes(iv, bs as u32).to_vec() };
+                if encrypt {
+                    if pad {
+                        let n = bs - data.len() % bs;
+                        data.extend(std::iter::repeat_n(n as u8, n));
+                    }
+                    if data.len() % bs != 0 {
+                        Err(ALIGNMENT_ERROR)
+                    } else {
+                        run_blocks(&c, &mut data, &iv_bytes, true, ecb);
+                        Ok(data)
+                    }
+                } else if data.len() % bs != 0 {
+                    Err(ALIGNMENT_ERROR)
+                } else {
+                    run_blocks(&c, &mut data, &iv_bytes, false, ecb);
+                    if pad {
+                        let n = data.last().copied().unwrap_or(0) as usize;
+                        if n == 0 || n > bs || n > data.len() || !data[data.len() - n..].iter().all(|b| *b as usize == n) {
+                            Err(DECODE_ERROR)
+                        } else {
+                            data.truncate(data.len() - n);
+                            Ok(data)
+                        }
+                    } else {
+                        Ok(data)
+                    }
+                }
+            }
+        }
+    };
+    match result {
+        Ok(bytes) => {
+            if moved != 0 {
+                m.mem_mut().write_u32(moved, bytes.len() as u32);
+            }
+            if bytes.len() as u32 > out_avail {
+                m.ret_i32(BUFFER_TOO_SMALL);
+                return;
+            }
+            m.mem_mut().write_bytes(out, &bytes);
+            m.ret_i32(0);
+        }
+        Err(e) => {
+            if moved != 0 {
+                m.mem_mut().write_u32(moved, 0);
+            }
+            m.ret_i32(e);
+        }
+    }
+}
+
+fn hmac_bytes<D: Digest + hmac::digest::core_api::BlockSizeUser>(key: &[u8], data: &[u8]) -> Vec<u8> {
+    use hmac::Mac;
+    let mut mac = <hmac::SimpleHmac<D> as Mac>::new_from_slice(key).expect("hmac accepts any key length");
+    mac.update(data);
+    mac.finalize().into_bytes().to_vec()
+}
+
+fn cc_hmac(m: &mut Machine) {
+    let (alg, key, key_len, data, data_len, out): (u32, GuestPtr, u32, GuestPtr, u32, GuestPtr) = m.args();
+    let k = m.mem().bytes(key, key_len).to_vec();
+    let d = m.mem().bytes(data, data_len).to_vec();
+    let mac = match alg {
+        0 => hmac_bytes::<sha1::Sha1>(&k, &d),
+        1 => hmac_bytes::<md5::Md5>(&k, &d),
+        2 => hmac_bytes::<sha2::Sha256>(&k, &d),
+        3 => hmac_bytes::<sha2::Sha384>(&k, &d),
+        4 => hmac_bytes::<sha2::Sha512>(&k, &d),
+        5 => hmac_bytes::<sha2::Sha224>(&k, &d),
+        a => m.crash(&format!("CCHmac: algorithm {a} does not exist")),
+    };
+    m.mem_mut().write_bytes(out, &mac);
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_CCHmac", cc_hmac),
+    ("_CC_MD5", cc_md5),
+    ("_CC_MD5_Init", md5_init),
+    ("_CC_MD5_Update", md5_update),
+    ("_CC_MD5_Final", md5_final),
+    ("_CC_SHA1", cc_sha1),
+    ("_CC_SHA1_Init", sha1_init),
+    ("_CC_SHA1_Update", sha1_update),
+    ("_CC_SHA1_Final", sha1_final),
+    ("_CC_SHA256", cc_sha256),
+    ("_CC_SHA256_Init", sha256_init),
+    ("_CC_SHA256_Update", sha256_update),
+    ("_CC_SHA256_Final", sha256_final),
+    ("_CCCrypt", crypt),
+];

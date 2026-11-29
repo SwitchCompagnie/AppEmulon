@@ -1,0 +1,199 @@
+use crate::Bundle;
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+
+const APP_UUID: &str = "A1B2C3D4-0000-4000-8000-A9910E5C0DE5";
+
+pub struct Fs {
+    home: String,
+    bundle_guest: String,
+    bundle_host: PathBuf,
+    sandbox_host: PathBuf,
+    exec_name: String,
+    pub cwd: String,
+    links: BTreeMap<String, String>,
+    links_file: PathBuf,
+}
+
+impl Fs {
+    pub fn new(bundle: &Bundle) -> Self {
+        let home = format!("/var/mobile/Applications/{APP_UUID}");
+        let bundle_guest = format!("{home}/{}", bundle.dir_name());
+        for sub in ["Documents", "Library/Caches", "Library/Preferences", "tmp"] {
+            let _ = std::fs::create_dir_all(bundle.sandbox.join(sub));
+        }
+        let links_file = bundle.sandbox.with_extension("symlinks");
+        let links = std::fs::read_to_string(&links_file)
+            .map(|t| t.lines().filter_map(|l| l.split_once('\t')).map(|(a, b)| (a.to_string(), b.to_string())).collect())
+            .unwrap_or_default();
+        Fs {
+            links,
+            links_file,
+            home,
+            bundle_guest,
+            bundle_host: bundle.root.clone(),
+            sandbox_host: bundle.sandbox.clone(),
+            exec_name: bundle.executable_name().to_string(),
+            cwd: "/".to_string(),
+        }
+    }
+
+    pub fn guest_home(&self) -> &str {
+        &self.home
+    }
+
+    pub fn guest_bundle_path(&self) -> &str {
+        &self.bundle_guest
+    }
+
+    pub fn guest_executable_path(&self) -> String {
+        format!("{}/{}", self.bundle_guest, self.exec_name)
+    }
+
+    pub fn normalize(&self, path: &str) -> String {
+        let joined = if path.starts_with('/') {
+            path.to_string()
+        } else {
+            format!("{}/{}", self.cwd.trim_end_matches('/'), path)
+        };
+        let mut parts: Vec<&str> = Vec::new();
+        for c in Path::new(&joined).components() {
+            match c {
+                Component::Normal(s) => parts.push(s.to_str().unwrap_or("")),
+                Component::ParentDir => {
+                    parts.pop();
+                }
+                _ => {}
+            }
+        }
+        let mut out = String::new();
+        for p in parts {
+            out.push('/');
+            out.push_str(p);
+        }
+        if out.is_empty() {
+            out.push('/');
+        }
+        out
+    }
+
+    fn follow(&self, mut norm: String) -> String {
+        for _ in 0..32 {
+            let hit = self.links.iter().find(|(k, _)| norm == **k || (norm.starts_with(k.as_str()) && norm.as_bytes().get(k.len()) == Some(&b'/')));
+            let Some((k, dest)) = hit else { return norm };
+            let rest = &norm[k.len()..];
+            let base = if dest.starts_with('/') { dest.clone() } else { format!("{}/{dest}", parent_of(k)) };
+            norm = self.normalize(&format!("{base}{rest}"));
+        }
+        norm
+    }
+
+    fn link_key(&self, path: &str) -> String {
+        let norm = self.normalize(path);
+        match norm.rsplit_once('/') {
+            Some((parent, name)) if !name.is_empty() => {
+                let p = self.follow(if parent.is_empty() { "/".to_string() } else { parent.to_string() });
+                format!("{}/{name}", p.trim_end_matches('/'))
+            }
+            _ => norm,
+        }
+    }
+
+    pub fn link_target(&self, path: &str) -> Option<String> {
+        self.links.get(&self.link_key(path)).cloned()
+    }
+
+    pub fn links_in(&self, dir: &str) -> Vec<String> {
+        let d = self.follow(self.normalize(dir));
+        self.links.keys().filter(|k| parent_of(k) == d.trim_end_matches('/') || (d == "/" && parent_of(k).is_empty())).map(|k| k.rsplit('/').next().unwrap_or("").to_string()).collect()
+    }
+
+    pub fn add_link(&mut self, path: &str, dest: &str) -> bool {
+        let key = self.link_key(path);
+        if self.links.contains_key(&key) || self.resolve_raw(&key).is_none_or(|h| !h.writable || h.host.exists()) {
+            return false;
+        }
+        self.links.insert(key, dest.to_string());
+        self.save_links();
+        true
+    }
+
+    pub fn remove_link(&mut self, path: &str) -> bool {
+        let key = self.link_key(path);
+        let had = self.links.remove(&key).is_some();
+        if had {
+            self.save_links();
+        }
+        had
+    }
+
+    fn save_links(&self) {
+        let text: String = self.links.iter().map(|(k, v)| format!("{k}\t{v}\n")).collect();
+        let _ = std::fs::write(&self.links_file, text);
+    }
+
+    pub fn resolve(&self, path: &str) -> Option<HostPath> {
+        if path.is_empty() {
+            return None;
+        }
+        let norm = self.follow(self.normalize(path));
+        self.resolve_raw(&norm)
+    }
+
+    fn resolve_raw(&self, norm: &str) -> Option<HostPath> {
+        let norm = norm.to_string();
+        if let Some(rest) = strip_dir(&norm, &self.bundle_guest) {
+            return Some(HostPath {
+                host: join_rel(&self.bundle_host, rest),
+                writable: false,
+            });
+        }
+        if let Some(rest) = strip_dir(&norm, &self.home) {
+            return Some(HostPath {
+                host: join_rel(&self.sandbox_host, rest),
+                writable: true,
+            });
+        }
+        None
+    }
+
+    pub fn is_dir(&self, path: &str) -> bool {
+        if path.is_empty() {
+            return false;
+        }
+        let norm = self.follow(self.normalize(path));
+        if norm == "/" {
+            return true;
+        }
+        for prefix in [self.home.as_str(), self.bundle_guest.as_str()] {
+            if prefix.starts_with(&norm) && prefix.as_bytes().get(norm.len()) == Some(&b'/') {
+                return true;
+            }
+        }
+        self.resolve(path).is_some_and(|h| h.host.is_dir())
+    }
+}
+
+pub struct HostPath {
+    pub host: PathBuf,
+    pub writable: bool,
+}
+
+fn parent_of(p: &str) -> &str {
+    p.rsplit_once('/').map(|x| x.0).unwrap_or("")
+}
+
+fn strip_dir<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    if path == dir {
+        return Some("");
+    }
+    path.strip_prefix(dir).and_then(|r| r.strip_prefix('/'))
+}
+
+fn join_rel(base: &Path, rest: &str) -> PathBuf {
+    let mut p = base.to_path_buf();
+    for part in rest.split('/').filter(|s| !s.is_empty()) {
+        p.push(part);
+    }
+    p
+}

@@ -1,0 +1,494 @@
+pub mod alert_dialog;
+pub mod animation;
+pub mod more;
+pub mod app;
+pub mod compositor;
+pub mod controller;
+pub mod controls;
+pub mod extras;
+pub mod geometry;
+pub mod gesture;
+pub mod icon;
+pub mod image;
+pub mod imageview;
+pub mod layer;
+pub mod misc;
+pub mod navigation;
+pub mod nib;
+pub mod picker;
+pub mod scroll;
+pub mod notifications;
+pub mod png;
+pub mod quartz;
+pub mod more2;
+pub mod more3;
+pub mod searchbar;
+pub mod strings;
+pub mod table;
+pub mod textinput;
+pub mod text;
+pub mod touch;
+pub mod view;
+pub mod storyboard;
+pub mod glkit;
+
+use crate::frameworks::DataFn;
+use crate::objc::{self, ClassTemplate, Id, Sel, NIL};
+use crate::{HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+use geometry::Rect;
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Device {
+    IPhone4,
+    IPad,
+}
+
+static DEVICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_device(d: Device) {
+    DEVICE.store(if d == Device::IPad { 1 } else { 0 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn device() -> Device {
+    if DEVICE.load(std::sync::atomic::Ordering::Relaxed) == 1 {
+        Device::IPad
+    } else {
+        Device::IPhone4
+    }
+}
+
+pub fn device_for_bundle(info: &plist::Dictionary) -> Device {
+    let families: Vec<u64> = match info.get("UIDeviceFamily") {
+        Some(plist::Value::Array(a)) => a.iter().filter_map(|v| v.as_unsigned_integer().or_else(|| v.as_string().and_then(|s| s.parse().ok()))).collect(),
+        Some(v) => v.as_unsigned_integer().or_else(|| v.as_string().and_then(|s| s.parse().ok())).into_iter().collect(),
+        None => Vec::new(),
+    };
+    if families.contains(&2) && !families.contains(&1) {
+        Device::IPad
+    } else {
+        Device::IPhone4
+    }
+}
+
+pub fn screen_scale() -> f32 {
+    match device() {
+        Device::IPad => 1.0,
+        Device::IPhone4 => 2.0,
+    }
+}
+
+pub fn device_model() -> &'static str {
+    match device() {
+        Device::IPad => "iPad",
+        Device::IPhone4 => "iPhone",
+    }
+}
+
+pub fn machine_id() -> &'static str {
+    match device() {
+        Device::IPad => "iPad2,1",
+        Device::IPhone4 => "iPhone3,1",
+    }
+}
+
+pub fn hardware_model() -> &'static str {
+    match device() {
+        Device::IPad => "K93AP",
+        Device::IPhone4 => "N90AP",
+    }
+}
+pub const SYSTEM_VERSION: &str = "5.1.1";
+
+pub fn screen_application_frame(m: &Machine) -> Rect {
+    let b = screen_bounds();
+    if m.fw.uikit.status_bar_hidden {
+        b
+    } else {
+        Rect::new(0.0, 20.0, b.w, b.h - 20.0)
+    }
+}
+
+pub fn screen_bounds() -> Rect {
+    match device() {
+        Device::IPad => Rect::new(0.0, 0.0, 768.0, 1024.0),
+        Device::IPhone4 => Rect::new(0.0, 0.0, 320.0, 480.0),
+    }
+}
+
+#[derive(Clone)]
+pub struct Animation {
+    pub duration: f64,
+    pub delegate: Id,
+    pub did_stop: Sel,
+    pub will_start: Sel,
+    pub context: GuestPtr,
+    pub delay: f64,
+    pub curve: i32,
+    pub repeat: f32,
+    pub autoreverse: bool,
+    pub from_current: bool,
+}
+
+#[derive(Default)]
+pub struct State {
+    pub host: Option<appemulon_host::Host>,
+    pub application: Id,
+    pub delegate: Id,
+    pub key_window: Id,
+    pub windows: Vec<Id>,
+    pub root_controllers: HashMap<Id, Id>,
+    pub main_screen: Id,
+    pub device: Id,
+    pub accelerometer: Id,
+    pub display_links: Vec<Id>,
+    pub pasteboards: HashMap<String, Id>,
+    pub image_cache: HashMap<String, Id>,
+    pub control_data: HashMap<Id, misc::ControlData>,
+    pub label_data: HashMap<Id, misc::LabelData>,
+    pub spinner_data: HashMap<Id, misc::SpinnerData>,
+    pub webview_data: HashMap<Id, misc::WebViewData>,
+    pub alert_data: HashMap<Id, misc::AlertData>,
+    pub animation_stack: Vec<Animation>,
+    pub status_bar_hidden: bool,
+    pub status_bar_orientation: i32,
+    pub idle_timer_disabled: bool,
+    pub badge: i32,
+    pub active_touch: Option<Id>,
+    pub last_tap_time: f64,
+    pub last_tap_count: u32,
+    pub overlay: alert_dialog::Overlay,
+    pub graphics_stack: Vec<Id>,
+    pub quartz: quartz::State,
+    pub pending_stops: Vec<(f64, Id, Sel, Vec<u32>)>,
+    pub icon_path: Option<std::path::PathBuf>,
+    pub local_notifications: Vec<notifications::Scheduled>,
+    pub imageview_data: HashMap<Id, imageview::ImageViewData>,
+    pub image_contexts: Vec<image::ImageContext>,
+    pub main_nib_objects: Vec<Id>,
+    pub ext: HashMap<(Id, std::any::TypeId), Box<dyn std::any::Any>>,
+    pub glk_controllers: Vec<Id>,
+    pub glk_pending: Vec<Id>,
+    pub first_responder: Id,
+    pub device_orientation: i32,
+    pub scrolling: Vec<Id>,
+    pub keyboard: textinput::Keyboard,
+    pub touch_scroll: Option<(Id, bool)>,
+    pub compositor: compositor::Compositor,
+    pub next_background_task: u32,
+    pub background_tasks: Vec<(u32, GuestPtr)>,
+    pub network_indicator: bool,
+    pub gestures: gesture::State,
+    pub animations: animation::State,
+    pub screen_mode: Id,
+    pub brightness: f32,
+}
+
+pub fn schedule_animation_stop(m: &mut Machine, delegate: Id, s: Sel, anim_id: Id, finished: Id, context: GuestPtr, delay: f64) {
+    let name = objc::sel_name(m, s);
+    let argc = name.matches(':').count();
+    let target = objc::retain(m, delegate);
+    let args = match argc {
+        0 => vec![],
+        1 => vec![anim_id],
+        2 => vec![anim_id, finished],
+        _ => vec![anim_id, finished, context],
+    };
+    let at = m.now_seconds() + delay;
+    m.fw.uikit.pending_stops.push((at, target, s, args));
+}
+
+fn ui_graphics_get_current_context(m: &mut Machine) {
+    let r = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn graphics_push(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let c = objc::retain(m, c);
+    m.fw.uikit.graphics_stack.push(c);
+}
+
+fn graphics_pop(m: &mut Machine) {
+    if let Some(c) = m.fw.uikit.graphics_stack.pop() {
+        objc::release(m, c);
+    }
+}
+
+fn string_cell(m: &mut Machine, s: &str) -> GuestPtr {
+    let o = crate::foundation::string::get_or_constant(m, s);
+    let cell = m.alloc_static(4);
+    m.mem_mut().write_u32(cell, o);
+    cell
+}
+
+macro_rules! notification_symbols {
+    ($($f:ident => $v:expr),* $(,)?) => {
+        $(fn $f(m: &mut Machine) -> GuestPtr { string_cell(m, $v) })*
+    };
+}
+
+notification_symbols! {
+    keyboard_did_show => "UIKeyboardDidShowNotification",
+    keyboard_did_hide => "UIKeyboardDidHideNotification",
+    kb_frame_begin => "UIKeyboardFrameBeginUserInfoKey",
+    kb_frame_end => "UIKeyboardFrameEndUserInfoKey",
+    kb_bounds => "UIKeyboardBoundsUserInfoKey",
+    kb_center_begin => "UIKeyboardCenterBeginUserInfoKey",
+    kb_center_end => "UIKeyboardCenterEndUserInfoKey",
+    kb_duration => "UIKeyboardAnimationDurationUserInfoKey",
+    kb_curve => "UIKeyboardAnimationCurveUserInfoKey",
+    tf_did_change => "UITextFieldTextDidChangeNotification",
+    tf_did_begin => "UITextFieldTextDidBeginEditingNotification",
+    tf_did_end => "UITextFieldTextDidEndEditingNotification",
+    tv_did_change => "UITextViewTextDidChangeNotification",
+    tv_did_begin => "UITextViewTextDidBeginEditingNotification",
+    tv_did_end => "UITextViewTextDidEndEditingNotification",
+    window_hidden => "UIWindowDidBecomeHiddenNotification",
+    launch_local => "UIApplicationLaunchOptionsLocalNotificationKey",
+    launch_remote => "UIApplicationLaunchOptionsRemoteNotificationKey",
+    default_sound => "UILocalNotificationDefaultSoundName",
+    orientation_did_change => "UIDeviceOrientationDidChangeNotification",
+    status_bar_orientation_key => "UIApplicationStatusBarOrientationUserInfoKey",
+    ca_disable_actions => "disableActions",
+    did_become_active => "UIApplicationDidBecomeActiveNotification",
+    will_resign_active => "UIApplicationWillResignActiveNotification",
+    did_enter_background => "UIApplicationDidEnterBackgroundNotification",
+    will_enter_foreground => "UIApplicationWillEnterForegroundNotification",
+    will_terminate => "UIApplicationWillTerminateNotification",
+    did_finish_launching => "UIApplicationDidFinishLaunchingNotification",
+    keyboard_will_show => "UIKeyboardWillShowNotification",
+    keyboard_will_hide => "UIKeyboardWillHideNotification",
+    screen_did_connect => "UIScreenDidConnectNotification",
+    screen_did_disconnect => "UIScreenDidDisconnectNotification",
+    screen_mode_did_change => "UIScreenModeDidChangeNotification",
+    ca_fade => "fade",
+    ca_move_in => "moveIn",
+    ca_push => "push",
+    ca_reveal => "reveal",
+    ca_from_left => "fromLeft",
+    ca_from_right => "fromRight",
+    ca_from_top => "fromTop",
+    ca_from_bottom => "fromBottom",
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_UIApplicationMain", app::ui_application_main),
+    ("_UIGraphicsGetCurrentContext", ui_graphics_get_current_context),
+    ("_UIImagePNGRepresentation", image::png_representation),
+    ("_UIImageJPEGRepresentation", image::jpeg_representation),
+    ("_CGColorGetComponents", misc::color_components),
+    ("_UIRectFill", ui_rect_fill),
+    ("_CGColorEqualToColor", misc::color_equal),
+    ("_UIGraphicsPushContext", graphics_push),
+    ("_UIGraphicsPopContext", graphics_pop),
+];
+
+pub const DATA: &[(&str, DataFn)] = &[
+    ("_UIDeviceOrientationDidChangeNotification", orientation_did_change),
+    ("_UIApplicationStatusBarOrientationUserInfoKey", status_bar_orientation_key),
+    ("_kCATransactionDisableActions", ca_disable_actions),
+    ("_UIApplicationDidBecomeActiveNotification", did_become_active),
+    ("_UIApplicationWillResignActiveNotification", will_resign_active),
+    ("_UIApplicationDidEnterBackgroundNotification", did_enter_background),
+    ("_UIApplicationWillEnterForegroundNotification", will_enter_foreground),
+    ("_UIApplicationWillTerminateNotification", will_terminate),
+    ("_UIApplicationDidFinishLaunchingNotification", did_finish_launching),
+    ("_UIKeyboardWillShowNotification", keyboard_will_show),
+    ("_UIKeyboardWillHideNotification", keyboard_will_hide),
+    ("_UIKeyboardDidShowNotification", keyboard_did_show),
+    ("_UIKeyboardDidHideNotification", keyboard_did_hide),
+    ("_UIKeyboardFrameBeginUserInfoKey", kb_frame_begin),
+    ("_UIKeyboardFrameEndUserInfoKey", kb_frame_end),
+    ("_UIKeyboardBoundsUserInfoKey", kb_bounds),
+    ("_UIKeyboardCenterBeginUserInfoKey", kb_center_begin),
+    ("_UIKeyboardCenterEndUserInfoKey", kb_center_end),
+    ("_UIKeyboardAnimationDurationUserInfoKey", kb_duration),
+    ("_UIKeyboardAnimationCurveUserInfoKey", kb_curve),
+    ("_UITextFieldTextDidChangeNotification", tf_did_change),
+    ("_UITextFieldTextDidBeginEditingNotification", tf_did_begin),
+    ("_UITextFieldTextDidEndEditingNotification", tf_did_end),
+    ("_UITextViewTextDidChangeNotification", tv_did_change),
+    ("_UITextViewTextDidBeginEditingNotification", tv_did_begin),
+    ("_UITextViewTextDidEndEditingNotification", tv_did_end),
+    ("_UIWindowDidBecomeHiddenNotification", window_hidden),
+    ("_UIApplicationLaunchOptionsLocalNotificationKey", launch_local),
+    ("_UIApplicationLaunchOptionsRemoteNotificationKey", launch_remote),
+    ("_UILocalNotificationDefaultSoundName", default_sound),
+    ("_UIBackgroundTaskInvalid", background_task_invalid),
+    ("_UIWindowLevelStatusBar", window_level_status_bar),
+    ("_UIScreenDidConnectNotification", screen_did_connect),
+    ("_UIScreenDidDisconnectNotification", screen_did_disconnect),
+    ("_UIScreenModeDidChangeNotification", screen_mode_did_change),
+    ("_kCATransitionFade", ca_fade),
+    ("_kCATransitionMoveIn", ca_move_in),
+    ("_kCATransitionPush", ca_push),
+    ("_kCATransitionReveal", ca_reveal),
+    ("_kCATransitionFromLeft", ca_from_left),
+    ("_kCATransitionFromRight", ca_from_right),
+    ("_kCATransitionFromTop", ca_from_top),
+    ("_kCATransitionFromBottom", ca_from_bottom),
+];
+
+fn background_task_invalid(m: &mut Machine) -> GuestPtr {
+    let cell = m.alloc_static(4);
+    m.mem_mut().write_u32(cell, 0);
+    cell
+}
+
+fn window_level_status_bar(m: &mut Machine) -> GuestPtr {
+    let cell = m.alloc_static(4);
+    m.mem_mut().write_f32(cell, 1000.0);
+    cell
+}
+
+pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
+    view::CLASSES,
+    more3::CLASSES,
+    quartz::CLASSES,
+    searchbar::CLASSES,
+    app::CLASSES,
+    touch::CLASSES,
+    misc::CLASSES,
+    image::CLASSES,
+    imageview::CLASSES,
+    nib::CLASSES,
+    scroll::CLASSES,
+    table::CLASSES,
+    navigation::CLASSES,
+    picker::CLASSES,
+    textinput::CLASSES,
+    notifications::CLASSES,
+    gesture::CLASSES,
+    controls::CLASSES,
+    layer::CLASSES,
+    extras::CLASSES,
+    more::CLASSES,
+    storyboard::CLASSES,
+    glkit::CLASSES,
+];
+
+fn ui_rect_fill(m: &mut Machine) {
+    let (r,): (geometry::Rect,) = m.args();
+    let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
+    if ctx != NIL {
+        crate::frameworks::cg::fill_rect_current(m, ctx, r);
+    }
+}
+
+pub fn linked_sdk_version(m: &Machine) -> (u32, u32) {
+    let parse = |v: &str| -> Option<(u32, u32)> {
+        let mut it = v.split('.');
+        let major = it.next()?.parse().ok()?;
+        let minor = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+        Some((major, minor))
+    };
+    let from_sdk = m.bundle.string("DTSDKName").and_then(|n| parse(n.trim_start_matches(|c: char| c.is_ascii_alphabetic())));
+    from_sdk.or_else(|| m.bundle.string("MinimumOSVersion").and_then(parse)).unwrap_or((u32::MAX, 0))
+}
+
+pub fn linked_sdk_major(m: &Machine) -> u32 {
+    linked_sdk_version(m).0
+}
+
+pub fn ext<T: Default + 'static>(m: &mut Machine, id: Id) -> &mut T {
+    m.fw
+        .uikit
+        .ext
+        .entry((id, std::any::TypeId::of::<T>()))
+        .or_insert_with(|| Box::new(T::default()))
+        .downcast_mut::<T>()
+        .expect("ext type")
+}
+
+pub fn ext_get_mut<T: 'static>(m: &mut Machine, id: Id) -> Option<&mut T> {
+    m.fw.uikit.ext.get_mut(&(id, std::any::TypeId::of::<T>())).and_then(|b| b.downcast_mut::<T>())
+}
+
+pub fn ext_get<T: 'static>(m: &Machine, id: Id) -> Option<&T> {
+    m.fw.uikit.ext.get(&(id, std::any::TypeId::of::<T>())).and_then(|b| b.downcast_ref::<T>())
+}
+
+pub fn ext_take<T: 'static>(m: &mut Machine, id: Id) -> Option<T> {
+    m.fw.uikit.ext.remove(&(id, std::any::TypeId::of::<T>())).and_then(|b| b.downcast::<T>().ok()).map(|b| *b)
+}
+
+pub fn ext_forget(m: &mut Machine, id: Id) {
+    m.fw.uikit.ext.retain(|(k, _), _| *k != id);
+}
+
+pub fn is_landscape(m: &Machine) -> bool {
+    matches!(m.fw.uikit.device_orientation, 3 | 4)
+}
+
+pub fn set_device_orientation(m: &mut Machine, o: i32) {
+    if m.fw.uikit.device_orientation == o {
+        return;
+    }
+    m.fw.uikit.device_orientation = o;
+    let (dw, dh) = display_size(m);
+    let s = screen_scale();
+    if let Some(h) = m.fw.uikit.host.as_mut() {
+        h.set_size((dw * s) as u32, (dh * s) as u32);
+    }
+}
+
+pub fn display_size(m: &Machine) -> (f32, f32) {
+    let b = screen_bounds();
+    if is_landscape(m) {
+        (b.h, b.w)
+    } else {
+        (b.w, b.h)
+    }
+}
+
+pub fn screen_to_display(m: &Machine, x: f32, y: f32) -> (f32, f32) {
+    let b = screen_bounds();
+    match m.fw.uikit.device_orientation {
+        3 => (y, b.w - x),
+        4 => (b.h - y, x),
+        2 => (b.w - x, b.h - y),
+        _ => (x, y),
+    }
+}
+
+pub fn display_to_screen(m: &Machine, x: f32, y: f32) -> (f32, f32) {
+    let b = screen_bounds();
+    match m.fw.uikit.device_orientation {
+        3 => (b.w - y, x),
+        4 => (y, b.h - x),
+        2 => (b.w - x, b.h - y),
+        _ => (x, y),
+    }
+}
+
+pub fn orientation_angle(o: i32) -> f32 {
+    match o {
+        3 => std::f32::consts::FRAC_PI_2,
+        4 => -std::f32::consts::FRAC_PI_2,
+        2 => std::f32::consts::PI,
+        _ => 0.0,
+    }
+}
+
+pub const CATEGORIES: &[objc::CategoryTemplate] = &[
+    more2::CATEGORIES[0],
+    quartz::CATEGORIES[0],
+    objc::CategoryTemplate { class: "UIViewController", class_methods: &[], instance_methods: controller::METHODS },
+    objc::CategoryTemplate { class: "UIView", class_methods: &[], instance_methods: textinput::VIEW_CATEGORY },
+    textinput::CATEGORIES[0],
+    textinput::CATEGORIES[1],
+    gesture::CATEGORIES[0],
+    animation::CATEGORIES[0],
+    more::CATEGORIES[0],
+    more::CATEGORIES[1],
+    more::CATEGORIES[2],
+    more::CATEGORIES[3],
+    more::CATEGORIES[4],
+    more::CATEGORIES[5],
+    more::CATEGORIES[6],
+    controls::CATEGORIES[0],
+    objc::CategoryTemplate { class: "CALayer", class_methods: layer::CLASS_METHODS, instance_methods: layer::METHODS },
+    objc::CategoryTemplate { class: "UIViewController", class_methods: &[], instance_methods: storyboard::VC_METHODS },
+];

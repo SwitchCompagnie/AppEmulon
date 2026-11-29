@@ -1,0 +1,1485 @@
+use super::geometry::{Point, Rect, Size};
+use super::scroll;
+use super::view::{add_subview, bounds_of, remove_from_superview, set_frame, set_needs_display, ViewData};
+use super::{ext, ext_get, ext_take};
+use crate::foundation::coder;
+use crate::foundation::string::{new_autoreleased, to_rust};
+use crate::objc::{self, alloc_object, autorelease, msg, msg_class, responds_to, ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+use std::collections::HashMap;
+
+pub struct IndexPathData(pub Vec<u32>);
+
+fn new_index_path(m: &mut Machine, cls: Class, v: Vec<u32>) -> Id {
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, IndexPathData(v));
+    autorelease(m, o)
+}
+
+pub fn index_path(m: &mut Machine, section: u32, row: u32) -> Id {
+    let cls = objc::class_named(m, "NSIndexPath");
+    new_index_path(m, cls, vec![section, row])
+}
+
+pub fn path_of(m: &Machine, p: Id) -> (u32, u32) {
+    match m.objc.host::<IndexPathData>(p) {
+        Some(d) => (d.0.first().copied().unwrap_or(0), d.0.get(1).copied().unwrap_or(0)),
+        None => (0, 0),
+    }
+}
+
+fn ip_for_row(m: &mut Machine) {
+    let (cls, _sel, row, section): (Class, Sel, u32, u32) = m.args();
+    let r = new_index_path(m, cls, vec![section, row]);
+    m.ret_u32(r);
+}
+
+fn ip_with_index(m: &mut Machine) {
+    let (cls, _sel, i): (Class, Sel, u32) = m.args();
+    let r = new_index_path(m, cls, vec![i]);
+    m.ret_u32(r);
+}
+
+fn ip_with_indexes(m: &mut Machine) {
+    let (cls, _sel, p, n): (Class, Sel, GuestPtr, u32) = m.args();
+    let v = (0..n).map(|i| m.mem().read_u32(p + i * 4)).collect();
+    let r = new_index_path(m, cls, v);
+    m.ret_u32(r);
+}
+
+fn ip_row(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = path_of(m, this).1;
+    m.ret_u32(r);
+}
+
+fn ip_section(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = path_of(m, this).0;
+    m.ret_u32(r);
+}
+
+fn ip_length(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<IndexPathData>(this).map(|d| d.0.len()).unwrap_or(0) as u32;
+    m.ret_u32(r);
+}
+
+fn ip_index_at(m: &mut Machine) {
+    let (this, _sel, i): (Id, Sel, u32) = m.args();
+    let r = m.objc.host::<IndexPathData>(this).and_then(|d| d.0.get(i as usize).copied()).unwrap_or(u32::MAX);
+    m.ret_u32(r);
+}
+
+fn ip_values(m: &Machine, p: Id) -> Vec<u32> {
+    m.objc.host::<IndexPathData>(p).map(|d| d.0.clone()).unwrap_or_default()
+}
+
+fn ip_is_equal(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let r = other != NIL && m.objc.host::<IndexPathData>(other).is_some() && ip_values(m, this) == ip_values(m, other);
+    m.ret_bool(r);
+}
+
+fn ip_hash(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ip_values(m, this).iter().fold(17u32, |h, v| h.wrapping_mul(31).wrapping_add(*v));
+    m.ret_u32(r);
+}
+
+fn ip_compare(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let r = match ip_values(m, this).cmp(&ip_values(m, other)) {
+        std::cmp::Ordering::Less => -1i32,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    };
+    m.ret_i32(r);
+}
+
+fn ip_copy(m: &mut Machine) {
+    let (this, _sel, _z): (Id, Sel, u32) = m.args();
+    let r = objc::retain(m, this);
+    m.ret_u32(r);
+}
+
+fn ip_description(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let v = ip_values(m, this);
+    let s = format!("<NSIndexPath {this:#x}> 2 indexes [{}]", v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "));
+    let r = new_autoreleased(m, &s);
+    m.ret_u32(r);
+}
+
+#[derive(Clone, Default)]
+struct Section {
+    rows: u32,
+    heights: Vec<f32>,
+    header: f32,
+    footer: f32,
+    title: Option<String>,
+    header_view: Id,
+}
+
+pub struct TableData {
+    style: i32,
+    data_source: Id,
+    delegate: Id,
+    row_height: f32,
+    header_height: f32,
+    footer_height: f32,
+    separator_style: i32,
+    separator_color: Id,
+    sections: Vec<Section>,
+    visible: Vec<((u32, u32), Id)>,
+    reuse: HashMap<String, Vec<Id>>,
+    selected: Option<(u32, u32)>,
+    table_header: Id,
+    table_footer: Id,
+    header_views: Vec<Id>,
+    allows_selection: bool,
+    loaded: bool,
+    pressed: Option<(u32, u32)>,
+}
+
+impl Default for TableData {
+    fn default() -> Self {
+        TableData {
+            style: 0,
+            data_source: NIL,
+            delegate: NIL,
+            row_height: 44.0,
+            header_height: 22.0,
+            footer_height: 22.0,
+            separator_style: 1,
+            separator_color: NIL,
+            sections: Vec::new(),
+            visible: Vec::new(),
+            reuse: HashMap::new(),
+            selected: None,
+            table_header: NIL,
+            table_footer: NIL,
+            header_views: Vec::new(),
+            allows_selection: true,
+            loaded: false,
+            pressed: None,
+        }
+    }
+}
+
+fn table(m: &mut Machine, v: Id) -> &mut TableData {
+    ext::<TableData>(m, v)
+}
+
+fn ask_u32(m: &mut Machine, target: Id, sel: &str, args: &[u32], default: u32) -> u32 {
+    if target != NIL && responds_to(m, target, sel) {
+        msg(m, target, sel, args)
+    } else {
+        default
+    }
+}
+
+fn ask_f32(m: &mut Machine, target: Id, sel: &str, args: &[u32]) -> Option<f32> {
+    if target != NIL && responds_to(m, target, sel) {
+        let s = objc::sel(m, sel);
+        let imp = {
+            let cls = objc::isa(m, target);
+            m.objc.lookup_imp(cls, s).unwrap_or(0)
+        };
+        let mut all = vec![target, s];
+        all.extend_from_slice(args);
+        Some(m.call_guest_f32(imp, &all))
+    } else {
+        None
+    }
+}
+
+fn cell_reuse_id(m: &Machine, cell: Id) -> Option<String> {
+    ext_get::<CellData>(m, cell).and_then(|c| c.reuse.clone())
+}
+
+fn recycle(m: &mut Machine, this: Id, cell: Id) {
+    remove_from_superview(m, cell);
+    match cell_reuse_id(m, cell) {
+        Some(id) => table(m, this).reuse.entry(id).or_default().push(cell),
+        None => objc::release(m, cell),
+    }
+}
+
+pub fn reload(m: &mut Machine, this: Id) {
+    let (ds, dl, rh, hh, fh, style) = {
+        let t = table(m, this);
+        (t.data_source, t.delegate, t.row_height, t.header_height, t.footer_height, t.style)
+    };
+    let visible = std::mem::take(&mut table(m, this).visible);
+    for (_, c) in visible {
+        recycle(m, this, c);
+    }
+    let headers = std::mem::take(&mut table(m, this).header_views);
+    for h in headers {
+        remove_from_superview(m, h);
+        objc::release(m, h);
+    }
+    let n = ask_u32(m, ds, "numberOfSectionsInTableView:", &[this], 1);
+    let mut sections = Vec::new();
+    for s in 0..n {
+        let rows = ask_u32(m, ds, "tableView:numberOfRowsInSection:", &[this, s], 0);
+        let mut heights = Vec::with_capacity(rows as usize);
+        let per_row = dl != NIL && responds_to(m, dl, "tableView:heightForRowAtIndexPath:");
+        for r in 0..rows {
+            let h = if per_row {
+                let ip = index_path(m, s, r);
+                ask_f32(m, dl, "tableView:heightForRowAtIndexPath:", &[this, ip]).unwrap_or(rh)
+            } else {
+                rh
+            };
+            heights.push(h);
+        }
+        let title = if ds != NIL && responds_to(m, ds, "tableView:titleForHeaderInSection:") {
+            let t = msg(m, ds, "tableView:titleForHeaderInSection:", &[this, s]);
+            if t == NIL { None } else { Some(to_rust(m, t)) }
+        } else {
+            None
+        };
+        let header_view = if dl != NIL && responds_to(m, dl, "tableView:viewForHeaderInSection:") {
+            let v = msg(m, dl, "tableView:viewForHeaderInSection:", &[this, s]);
+            objc::retain(m, v)
+        } else {
+            NIL
+        };
+        let default_header = if title.is_some() || header_view != NIL { hh } else if style == 1 { 10.0 } else { 0.0 };
+        let header = ask_f32(m, dl, "tableView:heightForHeaderInSection:", &[this, s]).unwrap_or(default_header);
+        let footer = ask_f32(m, dl, "tableView:heightForFooterInSection:", &[this, s]).unwrap_or(if style == 1 { 10.0 } else { 0.0 });
+        let _ = fh;
+        sections.push(Section { rows, heights, header, footer, title, header_view });
+    }
+    let old = std::mem::replace(&mut table(m, this).sections, sections);
+    for s in old {
+        objc::release(m, s.header_view);
+    }
+    table(m, this).loaded = true;
+    let h = content_height(m, this);
+    let w = bounds_of(m, this).w;
+    scroll::data(m, this).content = Size { w, h };
+    layout_cells(m, this);
+}
+
+fn header_height_of(m: &Machine, v: Id) -> f32 {
+    if v == NIL {
+        0.0
+    } else {
+        super::view::frame_of(m, v).h
+    }
+}
+
+fn content_height(m: &mut Machine, this: Id) -> f32 {
+    let (th, tf, secs) = {
+        let t = table(m, this);
+        (t.table_header, t.table_footer, t.sections.clone())
+    };
+    let mut h = header_height_of(m, th);
+    for s in &secs {
+        h += s.header + s.heights.iter().sum::<f32>() + s.footer;
+    }
+    h + header_height_of(m, tf)
+}
+
+fn row_rect(m: &mut Machine, this: Id, sec: u32, row: u32) -> Option<Rect> {
+    let w = bounds_of(m, this).w;
+    let (th, secs) = {
+        let t = table(m, this);
+        (t.table_header, t.sections.clone())
+    };
+    let mut y = header_height_of(m, th);
+    for (si, s) in secs.iter().enumerate() {
+        y += s.header;
+        for (ri, h) in s.heights.iter().enumerate() {
+            if si as u32 == sec && ri as u32 == row {
+                return Some(Rect::new(0.0, y, w, *h));
+            }
+            y += h;
+        }
+        y += s.footer;
+    }
+    None
+}
+
+fn row_at(m: &mut Machine, this: Id, p: Point) -> Option<(u32, u32)> {
+    let (th, secs) = {
+        let t = table(m, this);
+        (t.table_header, t.sections.clone())
+    };
+    let mut y = header_height_of(m, th);
+    for (si, s) in secs.iter().enumerate() {
+        y += s.header;
+        for (ri, h) in s.heights.iter().enumerate() {
+            if p.y >= y && p.y < y + h {
+                return Some((si as u32, ri as u32));
+            }
+            y += h;
+        }
+        y += s.footer;
+    }
+    None
+}
+
+fn make_header(m: &mut Machine, title: &str, r: Rect) -> Id {
+    let l = msg_class(m, "UILabel", "alloc", &[]);
+    let l = msg(m, l, "initWithFrame:", &[r.x.to_bits(), r.y.to_bits(), r.w.to_bits(), r.h.to_bits()]);
+    let bg = msg_class(m, "UIColor", "colorWithRed:green:blue:alpha:", &[0.56f32.to_bits(), 0.62f32.to_bits(), 0.67f32.to_bits(), 1f32.to_bits()]);
+    msg(m, l, "setBackgroundColor:", &[bg]);
+    let white = msg_class(m, "UIColor", "whiteColor", &[]);
+    msg(m, l, "setTextColor:", &[white]);
+    let font = msg_class(m, "UIFont", "boldSystemFontOfSize:", &[17f32.to_bits()]);
+    msg(m, l, "setFont:", &[font]);
+    let t = new_autoreleased(m, &format!("  {title}"));
+    msg(m, l, "setText:", &[t]);
+    l
+}
+
+pub fn layout_cells(m: &mut Machine, this: Id) {
+    if !table(m, this).loaded {
+        reload(m, this);
+        return;
+    }
+    let b = bounds_of(m, this);
+    let (ds, th, tf, secs, selected, sep) = {
+        let t = table(m, this);
+        (t.data_source, t.table_header, t.table_footer, t.sections.clone(), t.selected, t.separator_style)
+    };
+    let mut y = 0.0;
+    if th != NIL {
+        let h = header_height_of(m, th);
+        set_frame(m, th, Rect::new(0.0, 0.0, b.w, h));
+        add_subview(m, this, th);
+        y += h;
+    }
+    let mut wanted: Vec<((u32, u32), Rect)> = Vec::new();
+    let mut headers: Vec<(Rect, Option<String>, Id)> = Vec::new();
+    for (si, s) in secs.iter().enumerate() {
+        if s.header > 0.0 && (s.title.is_some() || s.header_view != NIL) {
+            headers.push((Rect::new(0.0, y, b.w, s.header), s.title.clone(), s.header_view));
+        }
+        y += s.header;
+        for (ri, h) in s.heights.iter().enumerate() {
+            let r = Rect::new(0.0, y, b.w, *h);
+            if r.y + r.h > b.y && r.y < b.y + b.h {
+                wanted.push(((si as u32, ri as u32), r));
+            }
+            y += h;
+        }
+        y += s.footer;
+    }
+    if tf != NIL {
+        let h = header_height_of(m, tf);
+        set_frame(m, tf, Rect::new(0.0, y, b.w, h));
+        add_subview(m, this, tf);
+    }
+    let visible = std::mem::take(&mut table(m, this).visible);
+    let mut keep = Vec::new();
+    for (key, cell) in visible {
+        if wanted.iter().any(|(k, _)| *k == key) {
+            keep.push((key, cell));
+        } else {
+            recycle(m, this, cell);
+        }
+    }
+    table(m, this).visible = keep;
+    for (key, r) in wanted {
+        let existing = table(m, this).visible.iter().find(|(k, _)| *k == key).map(|x| x.1);
+        let cell = match existing {
+            Some(c) => c,
+            None => {
+                let ip = index_path(m, key.0, key.1);
+                let c = msg(m, ds, "tableView:cellForRowAtIndexPath:", &[this, ip]);
+                if c == NIL {
+                    m.crash("UITableView dataSource returned a nil cell from tableView:cellForRowAtIndexPath:");
+                }
+                let c = objc::retain(m, c);
+                let dl = table(m, this).delegate;
+                if dl != NIL && responds_to(m, dl, "tableView:willDisplayCell:forRowAtIndexPath:") {
+                    msg(m, dl, "tableView:willDisplayCell:forRowAtIndexPath:", &[this, c, ip]);
+                }
+                table(m, this).visible.push((key, c));
+                c
+            }
+        };
+        set_frame(m, cell, r);
+        cell_data(m, cell).separator = sep != 0;
+        let sel = selected == Some(key);
+        set_cell_selected(m, cell, sel);
+        add_subview(m, this, cell);
+    }
+    for (r, title, view) in headers {
+        let hv = if view != NIL {
+            objc::retain(m, view)
+        } else {
+            make_header(m, title.as_deref().unwrap_or(""), r)
+        };
+        set_frame(m, hv, r);
+        add_subview(m, this, hv);
+        table(m, this).header_views.push(hv);
+    }
+}
+
+fn set_cell_selected(m: &mut Machine, cell: Id, v: bool) {
+    if cell_data(m, cell).selected != v {
+        cell_data(m, cell).selected = v;
+        set_needs_display(m, cell);
+        let (t, d) = {
+            let c = cell_data(m, cell);
+            (c.text_label, c.detail_label)
+        };
+        for l in [t, d] {
+            if l != NIL {
+                msg(m, l, "setHighlighted:", &[v as u32]);
+            }
+        }
+    }
+}
+
+fn select_row(m: &mut Machine, this: Id, key: Option<(u32, u32)>) {
+    let old = table(m, this).selected;
+    table(m, this).selected = key;
+    let vis = table(m, this).visible.clone();
+    for (k, c) in vis {
+        let s = Some(k) == key;
+        if Some(k) == old || s {
+            set_cell_selected(m, c, s);
+        }
+    }
+}
+
+fn user_select(m: &mut Machine, this: Id, key: (u32, u32)) {
+    if !table(m, this).allows_selection {
+        return;
+    }
+    let dl = table(m, this).delegate;
+    let mut target = key;
+    let ip = index_path(m, key.0, key.1);
+    if dl != NIL && responds_to(m, dl, "tableView:willSelectRowAtIndexPath:") {
+        let r = msg(m, dl, "tableView:willSelectRowAtIndexPath:", &[this, ip]);
+        if r == NIL {
+            return;
+        }
+        target = path_of(m, r);
+    }
+    if let Some(prev) = table(m, this).selected.filter(|p| *p != target) {
+        let pip = index_path(m, prev.0, prev.1);
+        if dl != NIL && responds_to(m, dl, "tableView:willDeselectRowAtIndexPath:") {
+            msg(m, dl, "tableView:willDeselectRowAtIndexPath:", &[this, pip]);
+        }
+        select_row(m, this, None);
+        if dl != NIL && responds_to(m, dl, "tableView:didDeselectRowAtIndexPath:") {
+            msg(m, dl, "tableView:didDeselectRowAtIndexPath:", &[this, pip]);
+        }
+    }
+    select_row(m, this, Some(target));
+    let tip = index_path(m, target.0, target.1);
+    if dl != NIL && responds_to(m, dl, "tableView:didSelectRowAtIndexPath:") {
+        msg(m, dl, "tableView:didSelectRowAtIndexPath:", &[this, tip]);
+    }
+}
+
+fn local(m: &mut Machine, this: Id, touches: Id) -> Option<Point> {
+    let t = crate::foundation::set::items_of(m, touches).first().copied()?;
+    let wp = m.objc.host::<super::touch::TouchData>(t).map(|d| d.location)?;
+    Some(super::view::from_window(m, this, wp))
+}
+
+fn t_touches_began(m: &mut Machine) {
+    let (this, _sel, touches, _event): (Id, Sel, Id, Id) = m.args();
+    if let Some(p) = local(m, this, touches) {
+        let o = scroll::offset(m, this);
+        scroll::begin_drag(m, this, Point { x: p.x - o.x, y: p.y - o.y });
+        table(m, this).pressed = row_at(m, this, p);
+    }
+}
+
+fn t_touches_moved(m: &mut Machine) {
+    let (this, _sel, touches, _event): (Id, Sel, Id, Id) = m.args();
+    if let Some(p) = local(m, this, touches) {
+        let o = scroll::offset(m, this);
+        if scroll::drag_to(m, this, Point { x: p.x - o.x, y: p.y - o.y }) {
+            table(m, this).pressed = None;
+        }
+    }
+}
+
+fn t_touches_ended(m: &mut Machine) {
+    let (this, _sel, _touches, _event): (Id, Sel, Id, Id) = m.args();
+    let dragged = scroll::end_drag(m, this);
+    let pressed = table(m, this).pressed.take();
+    if !dragged {
+        if let Some(k) = pressed {
+            user_select(m, this, k);
+        }
+    }
+}
+
+fn t_touches_cancelled(m: &mut Machine) {
+    let (this, _sel, _touches, _event): (Id, Sel, Id, Id) = m.args();
+    scroll::end_drag(m, this);
+    table(m, this).pressed = None;
+}
+
+fn init_table(m: &mut Machine, this: Id, style: i32) {
+    let t = table(m, this);
+    t.style = style;
+    t.header_height = if style == 1 { 44.0 } else { 22.0 };
+    scroll::data(m, this);
+    if let Some(d) = m.objc.host_mut::<ViewData>(this) {
+        d.clips = true;
+    }
+    if style == 1 && m.objc.host::<ViewData>(this).is_some_and(|d| d.background == NIL) {
+        let bg = super::misc::new_color(m, super::misc::ColorData { r: 0.84, g: 0.86, b: 0.9, a: 1.0 });
+        if let Some(d) = m.objc.host_mut::<ViewData>(this) {
+            d.background = bg;
+        }
+    } else if m.objc.host::<ViewData>(this).is_some_and(|d| d.background == NIL) {
+        let bg = super::misc::new_color(m, super::misc::ColorData { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
+        if let Some(d) = m.objc.host_mut::<ViewData>(this) {
+            d.background = bg;
+        }
+    }
+}
+
+fn init_with_frame_style(m: &mut Machine) {
+    let (this, _sel, f, style): (Id, Sel, Rect, i32) = m.args();
+    let r = scroll::call_view(m, this, "initWithFrame:", &[f.x.to_bits(), f.y.to_bits(), f.w.to_bits(), f.h.to_bits()]);
+    init_table(m, r, style);
+    m.ret_u32(r);
+}
+
+fn init_with_frame(m: &mut Machine) {
+    let (this, _sel, f): (Id, Sel, Rect) = m.args();
+    let r = scroll::call_view(m, this, "initWithFrame:", &[f.x.to_bits(), f.y.to_bits(), f.w.to_bits(), f.h.to_bits()]);
+    init_table(m, r, 0);
+    m.ret_u32(r);
+}
+
+fn init_with_coder(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    super::nib::decode_view(m, this, c);
+    scroll::decode_scroll(m, this, c);
+    let style = coder::decode_int(m, c, "UIStyle") as i32;
+    init_table(m, this, style);
+    let sep = coder::decode_int(m, c, "UISeparatorStyle") as i32;
+    table(m, this).separator_style = sep;
+    if coder::value(m, c, "UIRowHeight").is_some() {
+        let rh = coder::decode_f64(m, c, "UIRowHeight") as f32;
+        table(m, this).row_height = rh;
+    }
+    let ds = coder::decode_object(m, c, "UIDataSource");
+    let dl = coder::decode_object(m, c, "UIDelegate");
+    let t = table(m, this);
+    t.data_source = ds;
+    t.delegate = dl;
+    scroll::data(m, this).delegate = dl;
+    m.ret_u32(this);
+}
+
+fn reload_data(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    reload(m, this);
+}
+
+fn reload_with_animation(m: &mut Machine) {
+    let (this, _sel, _a, _b): (Id, Sel, Id, i32) = m.args();
+    reload(m, this);
+}
+
+fn end_updates(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    reload(m, this);
+}
+
+fn begin_updates(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+}
+
+fn layout_subviews(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    layout_cells(m, this);
+}
+
+fn dequeue(m: &mut Machine) {
+    let (this, _sel, ident): (Id, Sel, Id) = m.args();
+    let key = to_rust(m, ident);
+    let cell = table(m, this).reuse.get_mut(&key).and_then(|v| v.pop());
+    let r = match cell {
+        Some(c) => {
+            msg(m, c, "prepareForReuse", &[]);
+            autorelease(m, c)
+        }
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn cell_for_row(m: &mut Machine) {
+    let (this, _sel, ip): (Id, Sel, Id) = m.args();
+    let key = path_of(m, ip);
+    let r = table(m, this).visible.iter().find(|(k, _)| *k == key).map(|x| x.1).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn index_path_for_cell(m: &mut Machine) {
+    let (this, _sel, cell): (Id, Sel, Id) = m.args();
+    let key = table(m, this).visible.iter().find(|(_, c)| *c == cell).map(|x| x.0);
+    let r = match key {
+        Some(k) => index_path(m, k.0, k.1),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn index_path_for_point(m: &mut Machine) {
+    let (this, _sel, p): (Id, Sel, Point) = m.args();
+    let r = match row_at(m, this, p) {
+        Some(k) => index_path(m, k.0, k.1),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn selected_path(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = match table(m, this).selected {
+        Some(k) => index_path(m, k.0, k.1),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn select_row_at(m: &mut Machine) {
+    let (this, _sel, ip, _animated, position): (Id, Sel, Id, bool, i32) = m.args();
+    let key = if ip == NIL { None } else { Some(path_of(m, ip)) };
+    select_row(m, this, key);
+    if let (Some(k), true) = (key, position != 0) {
+        scroll_to(m, this, k, position);
+    }
+}
+
+fn deselect_row_at(m: &mut Machine) {
+    let (this, _sel, ip, _animated): (Id, Sel, Id, bool) = m.args();
+    let key = path_of(m, ip);
+    if table(m, this).selected == Some(key) {
+        select_row(m, this, None);
+    }
+}
+
+fn scroll_to(m: &mut Machine, this: Id, key: (u32, u32), position: i32) {
+    let Some(r) = row_rect(m, this, key.0, key.1) else {
+        return;
+    };
+    let b = bounds_of(m, this);
+    let y = match position {
+        1 => r.y,
+        2 => r.y + r.h / 2.0 - b.h / 2.0,
+        3 => r.y + r.h - b.h,
+        _ => {
+            if r.y < b.y {
+                r.y
+            } else if r.y + r.h > b.y + b.h {
+                r.y + r.h - b.h
+            } else {
+                b.y
+            }
+        }
+    };
+    let maxy = (scroll::data(m, this).content.h - b.h).max(0.0);
+    scroll::set_offset(m, this, Point { x: b.x, y: y.clamp(0.0, maxy) });
+    layout_cells(m, this);
+}
+
+fn scroll_to_row(m: &mut Machine) {
+    let (this, _sel, ip, position, _animated): (Id, Sel, Id, i32, bool) = m.args();
+    let key = path_of(m, ip);
+    scroll_to(m, this, key, position);
+}
+
+fn visible_cells(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let cells: Vec<Id> = table(m, this).visible.iter().map(|x| x.1).collect();
+    let r = crate::foundation::array::new_array_autoreleased(m, &cells);
+    m.ret_u32(r);
+}
+
+fn visible_paths(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let keys: Vec<(u32, u32)> = table(m, this).visible.iter().map(|x| x.0).collect();
+    let paths: Vec<Id> = keys.iter().map(|k| index_path(m, k.0, k.1)).collect();
+    let r = crate::foundation::array::new_array_autoreleased(m, &paths);
+    m.ret_u32(r);
+}
+
+fn number_of_sections(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = table(m, this).sections.len() as u32;
+    m.ret_u32(r);
+}
+
+fn number_of_rows(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, u32) = m.args();
+    let r = table(m, this).sections.get(s as usize).map(|x| x.rows).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn rect_for_row(m: &mut Machine) {
+    let (dest, (this, _sel, ip)): (GuestPtr, (Id, Sel, Id)) = m.args_stret();
+    let k = path_of(m, ip);
+    let r = row_rect(m, this, k.0, k.1).unwrap_or_default();
+    m.ret_struct(dest, r);
+}
+
+macro_rules! table_obj {
+    ($get:ident, $set:ident, $field:ident, retain) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = table(m, this).$field;
+            m.ret_u32(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, Id) = m.args();
+            let v = objc::retain(m, v);
+            let old = std::mem::replace(&mut table(m, this).$field, v);
+            if old != NIL && old != v {
+                remove_from_superview(m, old);
+            }
+            objc::release(m, old);
+            if table(m, this).loaded {
+                reload(m, this);
+            }
+        }
+    };
+    ($get:ident, $set:ident, $field:ident, weak) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = table(m, this).$field;
+            m.ret_u32(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, Id) = m.args();
+            table(m, this).$field = v;
+        }
+    };
+}
+
+table_obj!(table_header, set_table_header, table_header, retain);
+table_obj!(table_footer, set_table_footer, table_footer, retain);
+table_obj!(data_source, set_data_source, data_source, weak);
+
+fn delegate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = table(m, this).delegate;
+    m.ret_u32(r);
+}
+
+fn set_delegate(m: &mut Machine) {
+    let (this, _sel, d): (Id, Sel, Id) = m.args();
+    table(m, this).delegate = d;
+    scroll::data(m, this).delegate = d;
+}
+
+macro_rules! table_float {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = table(m, this).$field;
+            m.ret_f32(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, f32) = m.args();
+            table(m, this).$field = v;
+        }
+    };
+}
+
+table_float!(row_height, set_row_height, row_height);
+table_float!(section_header_height, set_section_header_height, header_height);
+table_float!(section_footer_height, set_section_footer_height, footer_height);
+
+fn separator_style(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = table(m, this).separator_style;
+    m.ret_i32(r);
+}
+
+fn set_separator_style(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    table(m, this).separator_style = v;
+}
+
+fn separator_color(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = table(m, this).separator_color;
+    m.ret_u32(r);
+}
+
+fn set_separator_color(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = objc::retain(m, v);
+    let old = std::mem::replace(&mut table(m, this).separator_color, v);
+    objc::release(m, old);
+}
+
+fn allows_selection(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = table(m, this).allows_selection;
+    m.ret_bool(r);
+}
+
+fn set_allows_selection(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    table(m, this).allows_selection = v;
+}
+
+fn style(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = table(m, this).style;
+    m.ret_i32(r);
+}
+
+fn table_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(t) = ext_take::<TableData>(m, this) {
+        let mut all: Vec<Id> = t.visible.iter().map(|x| x.1).collect();
+        for v in t.reuse.values() {
+            all.extend(v.iter().copied());
+        }
+        all.extend(t.header_views.iter().copied());
+        all.extend(t.sections.iter().map(|s| s.header_view));
+        all.extend([t.table_header, t.table_footer, t.separator_color]);
+        crate::foundation::util::release_all(m, &all);
+    }
+    ext_take::<scroll::ScrollData>(m, this);
+    scroll::call_view(m, this, "dealloc", &[]);
+}
+
+#[derive(Default)]
+pub struct CellData {
+    style: i32,
+    reuse: Option<String>,
+    content_view: Id,
+    text_label: Id,
+    detail_label: Id,
+    image_view: Id,
+    accessory_type: i32,
+    accessory_view: Id,
+    selection_style: i32,
+    selected: bool,
+    highlighted: bool,
+    background_view: Id,
+    selected_background_view: Id,
+    separator: bool,
+}
+
+fn cell_data(m: &mut Machine, c: Id) -> &mut CellData {
+    ext::<CellData>(m, c)
+}
+
+fn new_view(m: &mut Machine, class: &str, r: Rect) -> Id {
+    let v = msg_class(m, class, "alloc", &[]);
+    msg(m, v, "initWithFrame:", &[r.x.to_bits(), r.y.to_bits(), r.w.to_bits(), r.h.to_bits()])
+}
+
+fn init_cell(m: &mut Machine, this: Id, style: i32, reuse: Id) {
+    let b = bounds_of(m, this);
+    let content = new_view(m, "UITableViewCellContentView", b);
+    msg(m, content, "setAutoresizingMask:", &[18]);
+    add_subview(m, this, content);
+    let reuse = if reuse == NIL { None } else { Some(to_rust(m, reuse)) };
+    let d = cell_data(m, this);
+    d.style = style;
+    d.reuse = reuse;
+    d.content_view = content;
+    d.selection_style = 1;
+    let white = super::misc::new_color(m, super::misc::ColorData { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
+    if let Some(v) = m.objc.host_mut::<ViewData>(this) {
+        if v.background == NIL {
+            v.background = white;
+        } else {
+            objc::release(m, white);
+        }
+    }
+}
+
+fn cell_init_with_style(m: &mut Machine) {
+    let (this, _sel, style, reuse): (Id, Sel, i32, Id) = m.args();
+    let r = scroll::call_view(m, this, "initWithFrame:", &[0, 0, 320f32.to_bits(), 44f32.to_bits()]);
+    init_cell(m, r, style, reuse);
+    m.ret_u32(r);
+}
+
+fn cell_init_with_frame_reuse(m: &mut Machine) {
+    let (this, _sel, f, reuse): (Id, Sel, Rect, Id) = m.args();
+    let r = scroll::call_view(m, this, "initWithFrame:", &[f.x.to_bits(), f.y.to_bits(), f.w.to_bits(), f.h.to_bits()]);
+    init_cell(m, r, 0, reuse);
+    m.ret_u32(r);
+}
+
+fn cell_init_with_frame(m: &mut Machine) {
+    let (this, _sel, f): (Id, Sel, Rect) = m.args();
+    let r = scroll::call_view(m, this, "initWithFrame:", &[f.x.to_bits(), f.y.to_bits(), f.w.to_bits(), f.h.to_bits()]);
+    init_cell(m, r, 0, NIL);
+    m.ret_u32(r);
+}
+
+fn cell_init_with_coder(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    super::nib::decode_view(m, this, c);
+    let content = coder::decode_object(m, c, "UIContentView");
+    let reuse = coder::decode_string(m, c, "UIReuseIdentifier");
+    let accessory = coder::decode_int(m, c, "UIAccessoryType") as i32;
+    let selection = if coder::value(m, c, "UISelectionStyle").is_some() { coder::decode_int(m, c, "UISelectionStyle") as i32 } else { 1 };
+    let style = coder::decode_int(m, c, "UITableViewCellStyle") as i32;
+    let tl = coder::decode_object(m, c, "UITextLabel");
+    let dlab = coder::decode_object(m, c, "UIDetailTextLabel");
+    let iv = coder::decode_object(m, c, "UIImageView");
+    let content = objc::retain(m, content);
+    let tl = objc::retain(m, tl);
+    let dlab = objc::retain(m, dlab);
+    let iv = objc::retain(m, iv);
+    let d = cell_data(m, this);
+    d.content_view = content;
+    d.reuse = reuse;
+    d.accessory_type = accessory;
+    d.selection_style = selection;
+    d.style = style;
+    d.text_label = tl;
+    d.detail_label = dlab;
+    d.image_view = iv;
+    m.ret_u32(this);
+}
+
+fn lazy_label(m: &mut Machine, this: Id, detail: bool) -> Id {
+    let existing = if detail { cell_data(m, this).detail_label } else { cell_data(m, this).text_label };
+    if existing != NIL {
+        return existing;
+    }
+    let style = cell_data(m, this).style;
+    if detail && style == 0 {
+        return NIL;
+    }
+    let content = cell_data(m, this).content_view;
+    let l = new_view(m, "UILabel", Rect::new(10.0, 0.0, 280.0, 44.0));
+    let clear = msg_class(m, "UIColor", "clearColor", &[]);
+    msg(m, l, "setBackgroundColor:", &[clear]);
+    let (size, bold) = match (style, detail) {
+        (_, false) if style == 2 => (12.0f32, true),
+        (_, false) => (if style == 3 { 18.0 } else { 20.0 }, true),
+        (3, true) => (14.0, false),
+        (2, true) => (15.0, true),
+        _ => (17.0, false),
+    };
+    let font = if bold { msg_class(m, "UIFont", "boldSystemFontOfSize:", &[size.to_bits()]) } else { msg_class(m, "UIFont", "systemFontOfSize:", &[size.to_bits()]) };
+    msg(m, l, "setFont:", &[font]);
+    let color = match (style, detail) {
+        (1, true) | (2, false) => msg_class(m, "UIColor", "colorWithRed:green:blue:alpha:", &[0.22f32.to_bits(), 0.33f32.to_bits(), 0.53f32.to_bits(), 1f32.to_bits()]),
+        (3, true) => msg_class(m, "UIColor", "grayColor", &[]),
+        _ => msg_class(m, "UIColor", "blackColor", &[]),
+    };
+    msg(m, l, "setTextColor:", &[color]);
+    let white = msg_class(m, "UIColor", "whiteColor", &[]);
+    msg(m, l, "setHighlightedTextColor:", &[white]);
+    if content != NIL {
+        add_subview(m, content, l);
+    }
+    if detail {
+        cell_data(m, this).detail_label = l;
+    } else {
+        cell_data(m, this).text_label = l;
+    }
+    m.objc.host_mut::<ViewData>(this).map(|d| d.needs_layout = true);
+    l
+}
+
+fn cell_text_label(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = lazy_label(m, this, false);
+    m.ret_u32(r);
+}
+
+fn cell_detail_label(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = lazy_label(m, this, true);
+    m.ret_u32(r);
+}
+
+fn cell_image_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if cell_data(m, this).image_view == NIL {
+        let iv = new_view(m, "UIImageView", Rect::new(0.0, 0.0, 0.0, 0.0));
+        let content = cell_data(m, this).content_view;
+        if content != NIL {
+            add_subview(m, content, iv);
+        }
+        cell_data(m, this).image_view = iv;
+    }
+    let r = cell_data(m, this).image_view;
+    m.ret_u32(r);
+}
+
+fn cell_content_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = cell_data(m, this).content_view;
+    m.ret_u32(r);
+}
+
+fn cell_layout(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let b = bounds_of(m, this);
+    let (content, tl, dl, iv, acc, acc_view, style) = {
+        let d = cell_data(m, this);
+        (d.content_view, d.text_label, d.detail_label, d.image_view, d.accessory_type, d.accessory_view, d.style)
+    };
+    let acc_w = if acc_view != NIL {
+        super::view::frame_of(m, acc_view).w + 10.0
+    } else if acc != 0 {
+        30.0
+    } else {
+        0.0
+    };
+    if acc_view != NIL {
+        let f = super::view::frame_of(m, acc_view);
+        set_frame(m, acc_view, Rect::new(b.w - f.w - 10.0, (b.h - f.h) / 2.0, f.w, f.h));
+        add_subview(m, this, acc_view);
+    }
+    let cw = b.w - acc_w;
+    if content != NIL {
+        set_frame(m, content, Rect::new(0.0, 0.0, cw, b.h));
+    }
+    let mut x = 10.0;
+    if iv != NIL {
+        let img = msg(m, iv, "image", &[]);
+        if img != NIL {
+            let s = super::image::cg_and_scale(m, img)
+                .and_then(|(cg, sc)| crate::frameworks::cg::image_of(m, cg).map(|i| (i.width as f32 / sc, i.height as f32 / sc)))
+                .unwrap_or((0.0, 0.0));
+            let h = s.1.min(b.h);
+            let w = if s.1 > 0.0 { s.0 * h / s.1 } else { 0.0 };
+            set_frame(m, iv, Rect::new(x, (b.h - h) / 2.0, w, h));
+            x += w + 10.0;
+        }
+    }
+    let avail = (cw - x - 10.0).max(0.0);
+    match style {
+        1 => {
+            if tl != NIL {
+                set_frame(m, tl, Rect::new(x, 0.0, avail * 0.6, b.h));
+            }
+            if dl != NIL {
+                set_frame(m, dl, Rect::new(x + avail * 0.4, 0.0, avail * 0.6, b.h));
+                msg(m, dl, "setTextAlignment:", &[2]);
+            }
+        }
+        2 => {
+            if tl != NIL {
+                set_frame(m, tl, Rect::new(x, 0.0, 70.0, b.h));
+                msg(m, tl, "setTextAlignment:", &[2]);
+            }
+            if dl != NIL {
+                set_frame(m, dl, Rect::new(x + 80.0, 0.0, (avail - 80.0).max(0.0), b.h));
+            }
+        }
+        3 => {
+            if tl != NIL {
+                set_frame(m, tl, Rect::new(x, 2.0, avail, b.h * 0.55));
+            }
+            if dl != NIL {
+                set_frame(m, dl, Rect::new(x, b.h * 0.55, avail, b.h * 0.42));
+            }
+        }
+        _ => {
+            if tl != NIL {
+                set_frame(m, tl, Rect::new(x, 0.0, avail, b.h));
+            }
+        }
+    }
+}
+
+fn cell_draw(m: &mut Machine) {
+    let (this, _sel, _r): (Id, Sel, Rect) = m.args();
+    let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
+    if ctx == NIL {
+        return;
+    }
+    let b = bounds_of(m, this);
+    let (selected, highlighted, sel_style, acc, sep) = {
+        let d = cell_data(m, this);
+        (d.selected, d.highlighted, d.selection_style, d.accessory_type, d.separator)
+    };
+    if (selected || highlighted) && sel_style != 0 {
+        let (top, bottom) = if sel_style == 2 { ([0.75, 0.75, 0.75], [0.55, 0.55, 0.55]) } else { ([0.02, 0.55, 0.96], [0.01, 0.37, 0.9]) };
+        let steps = 12;
+        for i in 0..steps {
+            let t = i as f32 / (steps - 1) as f32;
+            let c = [top[0] + (bottom[0] - top[0]) * t, top[1] + (bottom[1] - top[1]) * t, top[2] + (bottom[2] - top[2]) * t, 1.0];
+            crate::frameworks::cg::fill_rect_rgba(m, ctx, Rect::new(b.x, b.y + b.h * i as f32 / steps as f32, b.w, b.h / steps as f32 + 0.5), c);
+        }
+    }
+    let white = selected && sel_style != 0;
+    let glyph = match acc {
+        1 => Some((">", if white { [1.0, 1.0, 1.0, 1.0] } else { [0.5, 0.5, 0.5, 1.0] })),
+        2 => Some(("\u{24d8}", [0.15, 0.45, 0.95, 1.0])),
+        3 => Some(("\u{2713}", if white { [1.0, 1.0, 1.0, 1.0] } else { [0.2, 0.3, 0.55, 1.0] })),
+        _ => None,
+    };
+    if let Some((g, c)) = glyph {
+        crate::frameworks::cg::set_fill_rgba(m, ctx, c);
+        let font = msg_class(m, "UIFont", "boldSystemFontOfSize:", &[18f32.to_bits()]);
+        super::strings::draw_text_block(m, ctx, g, font, Rect::new(b.w - 28.0, b.y, 20.0, b.h), 1, 1, true);
+    }
+    if sep {
+        crate::frameworks::cg::fill_rect_rgba(m, ctx, Rect::new(b.x, b.y + b.h - 1.0, b.w, 1.0), [0.88, 0.88, 0.88, 1.0]);
+    }
+}
+
+macro_rules! cell_int {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = cell_data(m, this).$field;
+            m.ret_i32(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, i32) = m.args();
+            cell_data(m, this).$field = v;
+            set_needs_display(m, this);
+            m.objc.host_mut::<ViewData>(this).map(|d| d.needs_layout = true);
+        }
+    };
+}
+
+cell_int!(accessory_type, set_accessory_type, accessory_type);
+cell_int!(selection_style, set_selection_style, selection_style);
+
+macro_rules! cell_obj {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = cell_data(m, this).$field;
+            m.ret_u32(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, Id) = m.args();
+            let v = objc::retain(m, v);
+            let old = std::mem::replace(&mut cell_data(m, this).$field, v);
+            if old != NIL && old != v {
+                remove_from_superview(m, old);
+            }
+            objc::release(m, old);
+            m.objc.host_mut::<ViewData>(this).map(|d| d.needs_layout = true);
+        }
+    };
+}
+
+cell_obj!(accessory_view, set_accessory_view, accessory_view);
+cell_obj!(background_view, set_background_view, background_view);
+cell_obj!(selected_background_view, set_selected_background_view, selected_background_view);
+
+fn cell_reuse_identifier(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = cell_data(m, this).reuse.clone();
+    let r = match s {
+        Some(s) => new_autoreleased(m, &s),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn cell_is_selected(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = cell_data(m, this).selected;
+    m.ret_bool(r);
+}
+
+fn cell_set_selected(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    set_cell_selected(m, this, v);
+}
+
+fn cell_set_selected_animated(m: &mut Machine) {
+    let (this, _sel, v, _a): (Id, Sel, bool, bool) = m.args();
+    set_cell_selected(m, this, v);
+}
+
+fn cell_is_highlighted(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = cell_data(m, this).highlighted;
+    m.ret_bool(r);
+}
+
+fn cell_set_highlighted(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    cell_data(m, this).highlighted = v;
+    set_needs_display(m, this);
+}
+
+fn cell_set_highlighted_animated(m: &mut Machine) {
+    let (this, _sel, v, _a): (Id, Sel, bool, bool) = m.args();
+    cell_data(m, this).highlighted = v;
+    set_needs_display(m, this);
+}
+
+fn cell_prepare_for_reuse(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let d = cell_data(m, this);
+    d.selected = false;
+    d.highlighted = false;
+}
+
+fn cell_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = ext_take::<CellData>(m, this) {
+        let all = [d.content_view, d.text_label, d.detail_label, d.image_view, d.accessory_view, d.background_view, d.selected_background_view];
+        crate::foundation::util::release_all(m, &all);
+    }
+    scroll::call_view(m, this, "dealloc", &[]);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "NSIndexPath",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("indexPathForRow:inSection:", ip_for_row),
+            ("indexPathWithIndex:", ip_with_index),
+            ("indexPathWithIndexes:length:", ip_with_indexes),
+        ],
+        instance_methods: &[
+            ("row", ip_row),
+            ("section", ip_section),
+            ("length", ip_length),
+            ("indexAtPosition:", ip_index_at),
+            ("isEqual:", ip_is_equal),
+            ("hash", ip_hash),
+            ("compare:", ip_compare),
+            ("copyWithZone:", ip_copy),
+            ("description", ip_description),
+        ],
+    },
+    ClassTemplate {
+        name: "UITableView",
+        superclass: Some("UIScrollView"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithFrame:", init_with_frame),
+            ("initWithFrame:style:", init_with_frame_style),
+            ("initWithCoder:", init_with_coder),
+            ("style", style),
+            ("dataSource", data_source),
+            ("setDataSource:", set_data_source),
+            ("delegate", delegate),
+            ("setDelegate:", set_delegate),
+            ("setEditing:animated:", table_set_editing_animated),
+            ("setEditing:", table_set_editing),
+            ("isEditing", table_is_editing),
+            ("editing", table_is_editing),
+            ("reloadData", reload_data),
+            ("reloadSections:withRowAnimation:", reload_with_animation),
+            ("reloadRowsAtIndexPaths:withRowAnimation:", reload_with_animation),
+            ("insertRowsAtIndexPaths:withRowAnimation:", reload_with_animation),
+            ("deleteRowsAtIndexPaths:withRowAnimation:", reload_with_animation),
+            ("insertSections:withRowAnimation:", reload_with_animation),
+            ("deleteSections:withRowAnimation:", reload_with_animation),
+            ("beginUpdates", begin_updates),
+            ("endUpdates", end_updates),
+            ("layoutSubviews", layout_subviews),
+            ("dequeueReusableCellWithIdentifier:", dequeue),
+            ("cellForRowAtIndexPath:", cell_for_row),
+            ("indexPathForCell:", index_path_for_cell),
+            ("indexPathForRowAtPoint:", index_path_for_point),
+            ("indexPathForSelectedRow", selected_path),
+            ("selectRowAtIndexPath:animated:scrollPosition:", select_row_at),
+            ("deselectRowAtIndexPath:animated:", deselect_row_at),
+            ("scrollToRowAtIndexPath:atScrollPosition:animated:", scroll_to_row),
+            ("visibleCells", visible_cells),
+            ("indexPathsForVisibleRows", visible_paths),
+            ("numberOfSections", number_of_sections),
+            ("numberOfRowsInSection:", number_of_rows),
+            ("rectForRowAtIndexPath:", rect_for_row),
+            ("tableHeaderView", table_header),
+            ("setTableHeaderView:", set_table_header),
+            ("tableFooterView", table_footer),
+            ("setTableFooterView:", set_table_footer),
+            ("rowHeight", row_height),
+            ("setRowHeight:", set_row_height),
+            ("sectionHeaderHeight", section_header_height),
+            ("setSectionHeaderHeight:", set_section_header_height),
+            ("sectionFooterHeight", section_footer_height),
+            ("setSectionFooterHeight:", set_section_footer_height),
+            ("separatorStyle", separator_style),
+            ("setSeparatorStyle:", set_separator_style),
+            ("separatorColor", separator_color),
+            ("setSeparatorColor:", set_separator_color),
+            ("allowsSelection", allows_selection),
+            ("setAllowsSelection:", set_allows_selection),
+            ("touchesBegan:withEvent:", t_touches_began),
+            ("touchesMoved:withEvent:", t_touches_moved),
+            ("touchesEnded:withEvent:", t_touches_ended),
+            ("touchesCancelled:withEvent:", t_touches_cancelled),
+            ("dealloc", table_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "UITableViewCell",
+        superclass: Some("UIView"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithStyle:reuseIdentifier:", cell_init_with_style),
+            ("initWithFrame:reuseIdentifier:", cell_init_with_frame_reuse),
+            ("initWithFrame:", cell_init_with_frame),
+            ("initWithCoder:", cell_init_with_coder),
+            ("textLabel", cell_text_label),
+            ("text", legacy_text),
+            ("setText:", legacy_set_text),
+            ("font", legacy_font),
+            ("setFont:", legacy_set_font),
+            ("textColor", legacy_text_color),
+            ("setTextColor:", legacy_set_text_color),
+            ("selectedTextColor", legacy_selected_text_color),
+            ("setSelectedTextColor:", legacy_set_selected_text_color),
+            ("textAlignment", legacy_alignment),
+            ("setTextAlignment:", legacy_set_alignment),
+            ("lineBreakMode", legacy_line_break),
+            ("setLineBreakMode:", legacy_set_line_break),
+            ("image", legacy_image),
+            ("setImage:", legacy_set_image),
+            ("selectedImage", legacy_selected_image),
+            ("setSelectedImage:", legacy_set_selected_image),
+            ("detailTextLabel", cell_detail_label),
+            ("imageView", cell_image_view),
+            ("contentView", cell_content_view),
+            ("reuseIdentifier", cell_reuse_identifier),
+            ("accessoryType", accessory_type),
+            ("setAccessoryType:", set_accessory_type),
+            ("selectionStyle", selection_style),
+            ("setSelectionStyle:", set_selection_style),
+            ("accessoryView", accessory_view),
+            ("setAccessoryView:", set_accessory_view),
+            ("backgroundView", background_view),
+            ("setBackgroundView:", set_background_view),
+            ("selectedBackgroundView", selected_background_view),
+            ("setSelectedBackgroundView:", set_selected_background_view),
+            ("isSelected", cell_is_selected),
+            ("setSelected:", cell_set_selected),
+            ("setSelected:animated:", cell_set_selected_animated),
+            ("isHighlighted", cell_is_highlighted),
+            ("setHighlighted:", cell_set_highlighted),
+            ("setHighlighted:animated:", cell_set_highlighted_animated),
+            ("prepareForReuse", cell_prepare_for_reuse),
+            ("layoutSubviews", cell_layout),
+            ("drawRect:", cell_draw),
+            ("dealloc", cell_dealloc),
+        ],
+    },
+    ClassTemplate { name: "UITableViewCellContentView", superclass: Some("UIView"), class_methods: &[], instance_methods: &[] },
+];
+
+#[derive(Default)]
+struct TableEditing(bool);
+
+fn apply_editing(m: &mut Machine, this: Id, on: bool) {
+    if on {
+        m.crash("UITableView editing mode (delete and reorder controls) is not implemented");
+    }
+    super::ext::<TableEditing>(m, this).0 = false;
+}
+
+fn table_set_editing_animated(m: &mut Machine) {
+    let (this, _sel, on, _animated): (Id, Sel, bool, bool) = m.args();
+    apply_editing(m, this, on);
+}
+
+fn table_set_editing(m: &mut Machine) {
+    let (this, _sel, on): (Id, Sel, bool) = m.args();
+    apply_editing(m, this, on);
+}
+
+fn table_is_editing(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<TableEditing>(m, this).is_some_and(|e| e.0);
+    m.ret_bool(r);
+}
+
+fn legacy_get(m: &mut Machine, part: &str, sel: &str) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let target = msg(m, this, part, &[]);
+    let r = if target == NIL { NIL } else { msg(m, target, sel, &[]) };
+    m.ret_u32(r);
+}
+
+fn legacy_set(m: &mut Machine, part: &str, sel: &str) {
+    let (this, _sel, v): (Id, Sel, u32) = m.args();
+    let target = msg(m, this, part, &[]);
+    if target != NIL {
+        msg(m, target, sel, &[v]);
+    }
+}
+
+fn legacy_text(m: &mut Machine) {
+    legacy_get(m, "textLabel", "text");
+}
+
+fn legacy_set_text(m: &mut Machine) {
+    legacy_set(m, "textLabel", "setText:");
+}
+
+fn legacy_font(m: &mut Machine) {
+    legacy_get(m, "textLabel", "font");
+}
+
+fn legacy_set_font(m: &mut Machine) {
+    legacy_set(m, "textLabel", "setFont:");
+}
+
+fn legacy_text_color(m: &mut Machine) {
+    legacy_get(m, "textLabel", "textColor");
+}
+
+fn legacy_set_text_color(m: &mut Machine) {
+    legacy_set(m, "textLabel", "setTextColor:");
+}
+
+fn legacy_selected_text_color(m: &mut Machine) {
+    legacy_get(m, "textLabel", "highlightedTextColor");
+}
+
+fn legacy_set_selected_text_color(m: &mut Machine) {
+    legacy_set(m, "textLabel", "setHighlightedTextColor:");
+}
+
+fn legacy_alignment(m: &mut Machine) {
+    legacy_get(m, "textLabel", "textAlignment");
+}
+
+fn legacy_set_alignment(m: &mut Machine) {
+    legacy_set(m, "textLabel", "setTextAlignment:");
+}
+
+fn legacy_line_break(m: &mut Machine) {
+    legacy_get(m, "textLabel", "lineBreakMode");
+}
+
+fn legacy_set_line_break(m: &mut Machine) {
+    legacy_set(m, "textLabel", "setLineBreakMode:");
+}
+
+fn legacy_image(m: &mut Machine) {
+    legacy_get(m, "imageView", "image");
+}
+
+fn legacy_set_image(m: &mut Machine) {
+    legacy_set(m, "imageView", "setImage:");
+}
+
+fn legacy_selected_image(m: &mut Machine) {
+    legacy_get(m, "imageView", "highlightedImage");
+}
+
+fn legacy_set_selected_image(m: &mut Machine) {
+    legacy_set(m, "imageView", "setHighlightedImage:");
+}

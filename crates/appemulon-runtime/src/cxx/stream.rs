@@ -1,0 +1,2354 @@
+use super::string as cxxstr;
+use crate::dyld::host_fn_trampoline;
+use crate::{HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom, Write};
+
+pub const IOS_SIZE: u32 = 136;
+pub const FILEBUF_SIZE: u32 = 516;
+pub const STRINGBUF_SIZE: u32 = 40;
+
+const IOS_PRECISION: u32 = 4;
+const IOS_WIDTH: u32 = 8;
+const IOS_FLAGS: u32 = 12;
+const IOS_EXCEPTIONS: u32 = 16;
+const IOS_STATE: u32 = 20;
+const IOS_FILL: u32 = 116;
+const IOS_FILL_INIT: u32 = 117;
+const IOS_STREAMBUF: u32 = 120;
+
+const BADBIT: u32 = 1;
+const EOFBIT: u32 = 2;
+const FAILBIT: u32 = 4;
+
+const F_BOOLALPHA: u32 = 1;
+const F_DEC: u32 = 2;
+const F_HEX: u32 = 8;
+const F_LEFT: u32 = 32;
+const F_OCT: u32 = 64;
+const F_SHOWBASE: u32 = 512;
+const F_SHOWPOS: u32 = 2048;
+const F_SKIPWS: u32 = 4096;
+const F_UPPERCASE: u32 = 16384;
+const F_FIXED: u32 = 4;
+const F_SCIENTIFIC: u32 = 256;
+const F_SHOWPOINT: u32 = 1024;
+
+const MODE_APP: u32 = 1;
+const MODE_ATE: u32 = 2;
+const MODE_IN: u32 = 8;
+const MODE_OUT: u32 = 16;
+const MODE_TRUNC: u32 = 32;
+
+pub enum Backing {
+    Stdout,
+    Stderr,
+    Text { data: Vec<u8>, read: usize, write: usize },
+    File { file: Option<std::fs::File> },
+}
+
+pub struct StreamState {
+    pub object: GuestPtr,
+    pub buf: GuestPtr,
+    pub backing: Backing,
+}
+
+#[derive(Default)]
+pub struct Streams {
+    pub by_ios: HashMap<GuestPtr, StreamState>,
+    pub buf_to_ios: HashMap<GuestPtr, GuestPtr>,
+    vtables: HashMap<&'static str, GuestPtr>,
+    pub cout: GuestPtr,
+    pub cerr: GuestPtr,
+    locale_impl: GuestPtr,
+    locale_ids: u32,
+    ctype_char: GuestPtr,
+    ctype_wchar: GuestPtr,
+}
+
+fn ios_of(m: &Machine, p: GuestPtr) -> GuestPtr {
+    let vptr = m.mem().read_u32(p);
+    let off = m.mem().read_i32(vptr - 12);
+    (p as i32 + off) as u32
+}
+
+fn dtor_complete(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    destroy(m, this);
+    m.ret_u32(this);
+}
+
+fn dtor_deleting(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let vptr = m.mem().read_u32(this);
+    let top = m.mem().read_i32(vptr - 8);
+    let whole = (this as i32 + top) as u32;
+    destroy(m, this);
+    m.heap.free(whole);
+}
+
+fn vtable(m: &mut Machine, key: &'static str, vbase: i32, top: i32) -> GuestPtr {
+    if let Some(v) = m.fw.cxx.streams.vtables.get(key) {
+        return *v;
+    }
+    let base = m.alloc_static(64);
+    let d1 = host_fn_trampoline(m, "std::stream::~stream()", dtor_complete);
+    let d0 = host_fn_trampoline(m, "std::stream::~stream() deleting", dtor_deleting);
+    let mem = m.mem_mut();
+    mem.write_u32(base, vbase as u32);
+    mem.write_u32(base + 4, top as u32);
+    mem.write_u32(base + 8, 0);
+    mem.write_u32(base + 12, d1);
+    mem.write_u32(base + 16, d0);
+    let v = base + 12;
+    m.fw.cxx.streams.vtables.insert(key, v);
+    v
+}
+
+fn streambuf_vtable(m: &mut Machine) -> GuestPtr {
+    if let Some(v) = m.fw.cxx.streams.vtables.get("streambuf") {
+        return *v;
+    }
+    let slots: [(&str, HostFn); 14] = [
+        ("std::stringbuf::~stringbuf()", hsb_d1),
+        ("std::stringbuf::~stringbuf() deleting", hsb_d0),
+        ("std::stringbuf::imbue", hsb_imbue),
+        ("std::stringbuf::setbuf", hsb_setbuf),
+        ("std::stringbuf::seekoff", hsb_seekoff),
+        ("std::stringbuf::seekpos", hsb_seekpos),
+        ("std::stringbuf::sync", hsb_sync),
+        ("std::stringbuf::showmanyc", hsb_showmanyc),
+        ("std::stringbuf::xsgetn", hsb_xsgetn),
+        ("std::stringbuf::underflow", hsb_underflow),
+        ("std::stringbuf::uflow", hsb_uflow),
+        ("std::stringbuf::pbackfail", hsb_pbackfail),
+        ("std::stringbuf::xsputn", hsb_xsputn),
+        ("std::stringbuf::overflow", hsb_overflow),
+    ];
+    let v = slot_vtable(m, &slots);
+    m.fw.cxx.streams.vtables.insert("streambuf", v);
+    v
+}
+
+fn slot_vtable(m: &mut Machine, slots: &[(&str, HostFn)]) -> GuestPtr {
+    let base = m.alloc_static(8 + slots.len() as u32 * 4);
+    m.mem_mut().write_u32(base, 0);
+    m.mem_mut().write_u32(base + 4, 0);
+    for (i, (name, f)) in slots.iter().enumerate() {
+        let t = host_fn_trampoline(m, name, *f);
+        m.mem_mut().write_u32(base + 8 + i as u32 * 4, t);
+    }
+    base + 8
+}
+
+fn base_streambuf_vtable(m: &mut Machine) -> GuestPtr {
+    if let Some(v) = m.fw.cxx.streams.vtables.get("basic_streambuf") {
+        return *v;
+    }
+    let slots: [(&str, HostFn); 14] = [
+        ("std::streambuf::~streambuf()", base_d1),
+        ("std::streambuf::~streambuf() deleting", base_d0),
+        ("std::streambuf::imbue", base_imbue),
+        ("std::streambuf::setbuf", base_setbuf),
+        ("std::streambuf::seekoff", base_seek_fail),
+        ("std::streambuf::seekpos", base_seek_fail),
+        ("std::streambuf::sync", base_sync),
+        ("std::streambuf::showmanyc", base_showmanyc),
+        ("std::streambuf::xsgetn", base_xsgetn),
+        ("std::streambuf::underflow", base_eof),
+        ("std::streambuf::uflow", base_uflow),
+        ("std::streambuf::pbackfail", base_eof1),
+        ("std::streambuf::xsputn", base_xsputn),
+        ("std::streambuf::overflow", base_eof1),
+    ];
+    let v = slot_vtable(m, &slots);
+    m.fw.cxx.streams.vtables.insert("basic_streambuf", v);
+    v
+}
+
+const EOF: i32 = -1;
+const SB_EBACK: u32 = 4;
+const SB_GPTR: u32 = 8;
+const SB_EGPTR: u32 = 12;
+const SB_PBASE: u32 = 16;
+const SB_PPTR: u32 = 20;
+const SB_EPPTR: u32 = 24;
+const SLOT_SEEKOFF: u32 = 4;
+const SLOT_SYNC: u32 = 6;
+const SLOT_UNDERFLOW: u32 = 9;
+const SLOT_UFLOW: u32 = 10;
+const SLOT_PBACKFAIL: u32 = 11;
+const SLOT_XSPUTN: u32 = 12;
+const SLOT_OVERFLOW: u32 = 13;
+const FPOS_SIZE: u32 = 136;
+
+fn slot_fn(m: &Machine, buf: GuestPtr, slot: u32) -> GuestPtr {
+    let vt = m.mem().read_u32(buf);
+    m.mem().read_u32(vt + slot * 4)
+}
+
+fn vcall(m: &mut Machine, buf: GuestPtr, slot: u32, args: &[u32]) -> u32 {
+    let f = slot_fn(m, buf, slot);
+    let mut all = vec![buf];
+    all.extend_from_slice(args);
+    m.call_guest(f, &all).0
+}
+
+fn sb_bump(m: &mut Machine, buf: GuestPtr) -> i32 {
+    let g = m.mem().read_u32(buf + SB_GPTR);
+    let e = m.mem().read_u32(buf + SB_EGPTR);
+    if g < e {
+        let c = m.mem().read_u8(g);
+        m.mem_mut().write_u32(buf + SB_GPTR, g + 1);
+        return c as i32;
+    }
+    vcall(m, buf, SLOT_UFLOW, &[]) as i32
+}
+
+fn sb_unget(m: &mut Machine, buf: GuestPtr) -> bool {
+    let b = m.mem().read_u32(buf + SB_EBACK);
+    let g = m.mem().read_u32(buf + SB_GPTR);
+    if b < g {
+        m.mem_mut().write_u32(buf + SB_GPTR, g - 1);
+        return true;
+    }
+    vcall(m, buf, SLOT_PBACKFAIL, &[EOF as u32]) as i32 != EOF
+}
+
+fn sb_putn(m: &mut Machine, buf: GuestPtr, bytes: &[u8]) -> bool {
+    let p = m.mem().read_u32(buf + SB_PPTR);
+    let e = m.mem().read_u32(buf + SB_EPPTR);
+    let n = bytes.len() as u32;
+    if p != 0 && e >= p && e - p >= n {
+        m.mem_mut().write_bytes(p, bytes);
+        m.mem_mut().write_u32(buf + SB_PPTR, p + n);
+        return true;
+    }
+    let tmp = m.heap.alloc(n.max(1));
+    m.mem_mut().write_bytes(tmp, bytes);
+    let r = vcall(m, buf, SLOT_XSPUTN, &[tmp, n]);
+    m.heap.free(tmp);
+    r == n
+}
+
+fn sb_seek(m: &mut Machine, buf: GuestPtr, off: i64, dir: u32, mode: u32) -> i64 {
+    let f = slot_fn(m, buf, SLOT_SEEKOFF);
+    let dest = m.heap.alloc(FPOS_SIZE);
+    m.mem_mut().fill(dest, 0, FPOS_SIZE);
+    m.call_guest(f, &[dest, buf, off as u64 as u32, (off as u64 >> 32) as u32, dir, mode]);
+    let r = m.mem().read_u64(dest) as i64;
+    m.heap.free(dest);
+    r
+}
+
+fn registered(m: &Machine, ios: GuestPtr) -> bool {
+    m.fw.cxx.streams.by_ios.contains_key(&ios)
+}
+
+fn guest_buf(m: &Machine, ios: GuestPtr) -> GuestPtr {
+    m.mem().read_u32(ios + IOS_STREAMBUF)
+}
+
+fn host_ios_of_buf(m: &mut Machine, buf: GuestPtr, what: &str) -> GuestPtr {
+    match m.fw.cxx.streams.buf_to_ios.get(&buf).copied() {
+        Some(i) => i,
+        None => m.crash(&format!("std::{what} on a stream buffer that was constructed inline by the app (inline std::basic_stringbuf/basic_filebuf construction is not implemented)")),
+    }
+}
+
+fn hsb_d1(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    m.ret_u32(this);
+}
+
+fn hsb_d0(m: &mut Machine) {
+    m.crash("deleting a std::basic_stringbuf/basic_filebuf that is embedded in a stream object");
+}
+
+fn hsb_imbue(m: &mut Machine) {
+    let (_this, _loc): (GuestPtr, GuestPtr) = m.args();
+}
+
+fn hsb_setbuf(m: &mut Machine) {
+    let (this, _s, _n): (GuestPtr, GuestPtr, i32) = m.args();
+    m.ret_u32(this);
+}
+
+fn write_fpos(m: &mut Machine, dest: GuestPtr, v: i64) {
+    m.mem_mut().fill(dest, 0, FPOS_SIZE);
+    m.mem_mut().write_u64(dest, v as u64);
+}
+
+fn hsb_seekoff(m: &mut Machine) {
+    let (dest, (this, off, dir, _mode)): (GuestPtr, (GuestPtr, i64, u32, u32)) = m.args_stret();
+    let ios = host_ios_of_buf(m, this, "basic_streambuf::pubseekoff");
+    let to = match dir {
+        0 => SeekFrom::Start(off.max(0) as u64),
+        1 => SeekFrom::Current(off),
+        _ => SeekFrom::End(off),
+    };
+    let r = if seek_to(m, ios, to) { file_position(m, ios).map(|p| p as i64).unwrap_or(-1) } else { -1 };
+    write_fpos(m, dest, r);
+}
+
+fn hsb_seekpos(m: &mut Machine) {
+    let (dest, (this, off)): (GuestPtr, (GuestPtr, i64)) = m.args_stret();
+    let ios = host_ios_of_buf(m, this, "basic_streambuf::pubseekpos");
+    let r = if seek_to(m, ios, SeekFrom::Start(off.max(0) as u64)) { off } else { -1 };
+    write_fpos(m, dest, r);
+}
+
+fn flush_backing(m: &mut Machine, ios: GuestPtr) {
+    match m.fw.cxx.streams.by_ios.get_mut(&ios).map(|s| &mut s.backing) {
+        Some(Backing::Stdout) => {
+            let _ = std::io::stdout().flush();
+        }
+        Some(Backing::File { file: Some(f) }) => {
+            let _ = f.flush();
+        }
+        _ => {}
+    }
+}
+
+fn hsb_sync(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let ios = host_ios_of_buf(m, this, "basic_streambuf::pubsync");
+    flush_backing(m, ios);
+    m.ret_i32(0);
+}
+
+fn hsb_showmanyc(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let ios = host_ios_of_buf(m, this, "basic_streambuf::in_avail");
+    let r = match m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing) {
+        Some(Backing::Text { data, read, .. }) => {
+            if *read >= data.len() {
+                -1
+            } else {
+                (data.len() - *read) as i32
+            }
+        }
+        _ => 0,
+    };
+    m.ret_i32(r);
+}
+
+fn hsb_xsgetn(m: &mut Machine) {
+    let (this, s, n): (GuestPtr, GuestPtr, i32) = m.args();
+    let ios = host_ios_of_buf(m, this, "basic_streambuf::sgetn");
+    let mut got = 0;
+    while got < n.max(0) {
+        match read_byte(m, ios) {
+            Some(c) => {
+                m.mem_mut().write_u8(s + got as u32, c);
+                got += 1;
+            }
+            None => break,
+        }
+    }
+    m.ret_i32(got);
+}
+
+fn hsb_underflow(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let ios = host_ios_of_buf(m, this, "basic_streambuf::sgetc");
+    let r = match read_byte(m, ios) {
+        Some(c) => {
+            unread(m, ios);
+            c as i32
+        }
+        None => EOF,
+    };
+    m.ret_i32(r);
+}
+
+fn hsb_uflow(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let ios = host_ios_of_buf(m, this, "basic_streambuf::sbumpc");
+    let r = read_byte(m, ios).map(|c| c as i32).unwrap_or(EOF);
+    m.ret_i32(r);
+}
+
+fn hsb_pbackfail(m: &mut Machine) {
+    let (this, c): (GuestPtr, i32) = m.args();
+    let ios = host_ios_of_buf(m, this, "basic_streambuf::sputbackc");
+    let can = match m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing) {
+        Some(Backing::Text { read, .. }) => *read > 0,
+        Some(Backing::File { file: Some(_) }) => true,
+        _ => false,
+    };
+    if !can {
+        m.ret_i32(EOF);
+        return;
+    }
+    unread(m, ios);
+    m.ret_i32(if c == EOF { 0 } else { c });
+}
+
+fn hsb_xsputn(m: &mut Machine) {
+    let (this, s, n): (GuestPtr, GuestPtr, i32) = m.args();
+    let ios = host_ios_of_buf(m, this, "basic_streambuf::sputn");
+    let bytes = m.mem().bytes(s, n.max(0) as u32).to_vec();
+    let before = state(m, ios) & BADBIT;
+    write_out(m, ios, &bytes);
+    let failed = before == 0 && state(m, ios) & BADBIT != 0;
+    m.ret_i32(if failed { 0 } else { n.max(0) });
+}
+
+fn hsb_overflow(m: &mut Machine) {
+    let (this, c): (GuestPtr, i32) = m.args();
+    let ios = host_ios_of_buf(m, this, "basic_streambuf::overflow");
+    if c == EOF {
+        m.ret_i32(0);
+        return;
+    }
+    write_out(m, ios, &[c as u8]);
+    m.ret_i32(c);
+}
+
+fn base_d1(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    m.ret_u32(this);
+}
+
+fn base_d0(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    if !m.heap.free(this) {
+        m.crash(&format!("deleting std::basic_streambuf {this:#x} that was not allocated with operator new"));
+    }
+}
+
+fn base_imbue(m: &mut Machine) {
+    let (_this, _loc): (GuestPtr, GuestPtr) = m.args();
+}
+
+fn base_setbuf(m: &mut Machine) {
+    let (this, _s, _n): (GuestPtr, GuestPtr, i32) = m.args();
+    m.ret_u32(this);
+}
+
+fn base_seek_fail(m: &mut Machine) {
+    let dest = m.cpu.reg(0);
+    write_fpos(m, dest, -1);
+}
+
+fn base_sync(m: &mut Machine) {
+    let (_this,): (GuestPtr,) = m.args();
+    m.ret_i32(0);
+}
+
+fn base_showmanyc(m: &mut Machine) {
+    let (_this,): (GuestPtr,) = m.args();
+    m.ret_i32(0);
+}
+
+fn base_eof(m: &mut Machine) {
+    let (_this,): (GuestPtr,) = m.args();
+    m.ret_i32(EOF);
+}
+
+fn base_eof1(m: &mut Machine) {
+    let (_this, _c): (GuestPtr, i32) = m.args();
+    m.ret_i32(EOF);
+}
+
+fn base_uflow(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let c = vcall(m, this, SLOT_UNDERFLOW, &[]) as i32;
+    if c == EOF {
+        m.ret_i32(EOF);
+        return;
+    }
+    let g = m.mem().read_u32(this + SB_GPTR);
+    let ch = m.mem().read_u8(g);
+    m.mem_mut().write_u32(this + SB_GPTR, g + 1);
+    m.ret_i32(ch as i32);
+}
+
+fn base_xsgetn(m: &mut Machine) {
+    let (this, s, n): (GuestPtr, GuestPtr, i32) = m.args();
+    let n = n.max(0) as u32;
+    let mut done = 0u32;
+    while done < n {
+        let g = m.mem().read_u32(this + SB_GPTR);
+        let e = m.mem().read_u32(this + SB_EGPTR);
+        if g < e {
+            let k = (e - g).min(n - done);
+            m.mem_mut().copy_within(g, s + done, k);
+            m.mem_mut().write_u32(this + SB_GPTR, g + k);
+            done += k;
+            continue;
+        }
+        let c = vcall(m, this, SLOT_UFLOW, &[]) as i32;
+        if c == EOF {
+            break;
+        }
+        m.mem_mut().write_u8(s + done, c as u8);
+        done += 1;
+    }
+    m.ret_i32(done as i32);
+}
+
+fn base_xsputn(m: &mut Machine) {
+    let (this, s, n): (GuestPtr, GuestPtr, i32) = m.args();
+    let n = n.max(0) as u32;
+    let mut done = 0u32;
+    while done < n {
+        let p = m.mem().read_u32(this + SB_PPTR);
+        let e = m.mem().read_u32(this + SB_EPPTR);
+        if p < e {
+            let k = (e - p).min(n - done);
+            m.mem_mut().copy_within(s + done, p, k);
+            m.mem_mut().write_u32(this + SB_PPTR, p + k);
+            done += k;
+            continue;
+        }
+        let c = m.mem().read_u8(s + done) as u32;
+        if vcall(m, this, SLOT_OVERFLOW, &[c]) as i32 == EOF {
+            break;
+        }
+        done += 1;
+    }
+    m.ret_i32(done as i32);
+}
+
+fn stringbuf_m_sync(m: &mut Machine) {
+    let (this, base, i, o): (GuestPtr, GuestPtr, u32, u32) = m.args();
+    let mode = m.mem().read_u32(this + 32);
+    let s = this + 36;
+    let data = m.mem().read_u32(s);
+    let len = cxxstr::length(m, s);
+    let cap = m.mem().read_u32(data - 12 + 4);
+    let mut endg = base + len;
+    let mut endp = base + cap;
+    let mut i = i;
+    if base != data {
+        endg += i;
+        i = 0;
+        endp = endg;
+    }
+    if mode & MODE_IN != 0 {
+        m.mem_mut().write_u32(this + SB_EBACK, base);
+        m.mem_mut().write_u32(this + SB_GPTR, base + i);
+        m.mem_mut().write_u32(this + SB_EGPTR, endg);
+    }
+    if mode & MODE_OUT != 0 {
+        m.mem_mut().write_u32(this + SB_PBASE, base);
+        m.mem_mut().write_u32(this + SB_PPTR, base + o);
+        m.mem_mut().write_u32(this + SB_EPPTR, endp);
+        if mode & MODE_IN == 0 {
+            m.mem_mut().write_u32(this + SB_EBACK, endg);
+            m.mem_mut().write_u32(this + SB_GPTR, endg);
+            m.mem_mut().write_u32(this + SB_EGPTR, endg);
+        }
+    }
+}
+
+const LOCALE_FACETS: u32 = 64;
+
+fn locale_impl(m: &mut Machine) -> GuestPtr {
+    if m.fw.cxx.streams.locale_impl == 0 {
+        let p = m.alloc_static(64);
+        m.mem_mut().fill(p, 0, 64);
+        let facets = m.alloc_static(LOCALE_FACETS * 4);
+        m.mem_mut().fill(facets, 0, LOCALE_FACETS * 4);
+        let caches = m.alloc_static(LOCALE_FACETS * 4);
+        m.mem_mut().fill(caches, 0, LOCALE_FACETS * 4);
+        m.mem_mut().write_u32(p, 0x4000_0000);
+        m.mem_mut().write_u32(p + 4, facets);
+        m.mem_mut().write_u32(p + 8, LOCALE_FACETS);
+        m.mem_mut().write_u32(p + 12, caches);
+        m.fw.cxx.streams.locale_impl = p;
+    }
+    m.fw.cxx.streams.locale_impl
+}
+
+fn facet_index(m: &mut Machine, id: GuestPtr) -> u32 {
+    if m.mem().read_u32(id) == 0 {
+        m.fw.cxx.streams.locale_ids += 1;
+        let n = m.fw.cxx.streams.locale_ids;
+        if n > LOCALE_FACETS {
+            m.crash("std::locale: more facet kinds than the emulated locale table holds");
+        }
+        m.mem_mut().write_u32(id, n);
+    }
+    m.mem().read_u32(id) - 1
+}
+
+fn install_facet(m: &mut Machine, id: GuestPtr, facet: GuestPtr) {
+    let idx = facet_index(m, id);
+    let imp = locale_impl(m);
+    let facets = m.mem().read_u32(imp + 4);
+    m.mem_mut().write_u32(facets + idx * 4, facet);
+}
+
+fn locale_id_m_id(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let r = facet_index(m, this);
+    m.ret_u32(r);
+}
+
+fn locale_named(m: &mut Machine) {
+    let (this, name): (GuestPtr, GuestPtr) = m.args();
+    if name == 0 {
+        super::except::throw_std(m, "St13runtime_error", "locale::locale NULL not valid");
+    }
+    let n = m.mem().cstr(name);
+    if !matches!(n.as_str(), "C" | "" | "POSIX") {
+        super::except::throw_std(m, "St13runtime_error", "locale::facet::_S_create_c_locale name not valid");
+    }
+    let imp = locale_impl(m);
+    m.mem_mut().write_u32(this, imp);
+    m.ret_u32(this);
+}
+
+fn facet_d1(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    m.ret_u32(this);
+}
+
+fn facet_d0(m: &mut Machine) {
+    m.crash("deleting a standard std::locale facet");
+}
+
+fn upper_char(c: u32) -> u32 {
+    if c < 128 { (c as u8).to_ascii_uppercase() as u32 } else { c }
+}
+
+fn lower_char(c: u32) -> u32 {
+    if c < 128 { (c as u8).to_ascii_lowercase() as u32 } else { c }
+}
+
+fn ct_toupper(m: &mut Machine) {
+    let (_this, c): (GuestPtr, u32) = m.args();
+    m.ret_u32(upper_char(c & 0xff) as u8 as i8 as i32 as u32);
+}
+
+fn ct_tolower(m: &mut Machine) {
+    let (_this, c): (GuestPtr, u32) = m.args();
+    m.ret_u32(lower_char(c & 0xff) as u8 as i8 as i32 as u32);
+}
+
+fn ct_map_range(m: &mut Machine, f: fn(u32) -> u32, width: u32) {
+    let (_this, lo, hi): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let mut p = lo;
+    while p < hi {
+        if width == 1 {
+            let c = m.mem().read_u8(p) as u32;
+            m.mem_mut().write_u8(p, f(c) as u8);
+        } else {
+            let c = m.mem().read_u32(p);
+            m.mem_mut().write_u32(p, f(c));
+        }
+        p += width;
+    }
+    m.ret_u32(hi);
+}
+
+fn ct_toupper_range(m: &mut Machine) {
+    ct_map_range(m, upper_char, 1);
+}
+
+fn ct_tolower_range(m: &mut Machine) {
+    ct_map_range(m, lower_char, 1);
+}
+
+fn ct_widen(m: &mut Machine) {
+    let (_this, c): (GuestPtr, u32) = m.args();
+    m.ret_u32(c & 0xff);
+}
+
+fn ct_copy_range(m: &mut Machine) {
+    let (_this, lo, hi, dest): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if hi > lo {
+        m.mem_mut().copy_within(lo, dest, hi - lo);
+    }
+    m.ret_u32(hi);
+}
+
+fn ct_narrow(m: &mut Machine) {
+    let (_this, c, _dfault): (GuestPtr, u32, u32) = m.args();
+    m.ret_u32(c & 0xff);
+}
+
+fn ct_narrow_range(m: &mut Machine) {
+    let (_this, lo, hi, _dfault, dest): (GuestPtr, GuestPtr, GuestPtr, u32, GuestPtr) = m.args();
+    if hi > lo {
+        m.mem_mut().copy_within(lo, dest, hi - lo);
+    }
+    m.ret_u32(hi);
+}
+
+fn ctype_char_facet(m: &mut Machine) -> GuestPtr {
+    if m.fw.cxx.streams.ctype_char != 0 {
+        return m.fw.cxx.streams.ctype_char;
+    }
+    let slots: [(&str, HostFn); 10] = [
+        ("std::ctype<char>::~ctype()", facet_d1),
+        ("std::ctype<char>::~ctype() deleting", facet_d0),
+        ("std::ctype<char>::do_toupper", ct_toupper),
+        ("std::ctype<char>::do_toupper(range)", ct_toupper_range),
+        ("std::ctype<char>::do_tolower", ct_tolower),
+        ("std::ctype<char>::do_tolower(range)", ct_tolower_range),
+        ("std::ctype<char>::do_widen", ct_widen),
+        ("std::ctype<char>::do_widen(range)", ct_copy_range),
+        ("std::ctype<char>::do_narrow", ct_narrow),
+        ("std::ctype<char>::do_narrow(range)", ct_narrow_range),
+    ];
+    let vt = slot_vtable(m, &slots);
+    let rune = crate::libc::ctype::rune_locale(m);
+    let runetype = rune + 0x34;
+    let maplower = runetype + 1024;
+    let mapupper = maplower + 1024;
+    let f = m.alloc_static(548);
+    m.mem_mut().fill(f, 0, 548);
+    m.mem_mut().write_u32(f, vt);
+    m.mem_mut().write_u32(f + 4, 0x4000_0000);
+    m.mem_mut().write_u32(f + 16, mapupper);
+    m.mem_mut().write_u32(f + 20, maplower);
+    m.mem_mut().write_u32(f + 24, runetype);
+    m.mem_mut().write_u8(f + 28, 1);
+    for i in 0..256u32 {
+        m.mem_mut().write_u8(f + 29 + i, i as u8);
+        m.mem_mut().write_u8(f + 285 + i, i as u8);
+    }
+    m.mem_mut().write_u8(f + 541, 1);
+    m.fw.cxx.streams.ctype_char = f;
+    f
+}
+
+fn wide_class(c: u32) -> u32 {
+    if c < 256 { crate::libc::ctype::class_bits(c) } else { 0 }
+}
+
+fn wct_is(m: &mut Machine) {
+    let (_this, mask, c): (GuestPtr, u32, u32) = m.args();
+    m.ret_bool(wide_class(c) & mask != 0);
+}
+
+fn wct_is_range(m: &mut Machine) {
+    let (_this, lo, hi, out): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let mut p = lo;
+    let mut o = out;
+    while p < hi {
+        let c = m.mem().read_u32(p);
+        m.mem_mut().write_u32(o, wide_class(c));
+        p += 4;
+        o += 4;
+    }
+    m.ret_u32(hi);
+}
+
+fn wct_scan(m: &mut Machine, want: bool) {
+    let (_this, mask, lo, hi): (GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    let mut p = lo;
+    while p < hi {
+        let c = m.mem().read_u32(p);
+        if (wide_class(c) & mask != 0) == want {
+            break;
+        }
+        p += 4;
+    }
+    m.ret_u32(p);
+}
+
+fn wct_scan_is(m: &mut Machine) {
+    wct_scan(m, true);
+}
+
+fn wct_scan_not(m: &mut Machine) {
+    wct_scan(m, false);
+}
+
+fn wide_upper(c: u32) -> u32 {
+    char::from_u32(c).map(|ch| {
+        let mut u = ch.to_uppercase();
+        match (u.next(), u.next()) {
+            (Some(x), None) => x as u32,
+            _ => c,
+        }
+    }).unwrap_or(c)
+}
+
+fn wide_lower(c: u32) -> u32 {
+    char::from_u32(c).map(|ch| {
+        let mut l = ch.to_lowercase();
+        match (l.next(), l.next()) {
+            (Some(x), None) => x as u32,
+            _ => c,
+        }
+    }).unwrap_or(c)
+}
+
+fn wct_toupper(m: &mut Machine) {
+    let (_this, c): (GuestPtr, u32) = m.args();
+    m.ret_u32(wide_upper(c));
+}
+
+fn wct_tolower(m: &mut Machine) {
+    let (_this, c): (GuestPtr, u32) = m.args();
+    m.ret_u32(wide_lower(c));
+}
+
+fn wct_toupper_range(m: &mut Machine) {
+    ct_map_range(m, wide_upper, 4);
+}
+
+fn wct_tolower_range(m: &mut Machine) {
+    ct_map_range(m, wide_lower, 4);
+}
+
+fn wct_widen(m: &mut Machine) {
+    let (_this, c): (GuestPtr, u32) = m.args();
+    m.ret_u32(c & 0xff);
+}
+
+fn wct_widen_range(m: &mut Machine) {
+    let (_this, lo, hi, dest): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let mut p = lo;
+    let mut o = dest;
+    while p < hi {
+        let c = m.mem().read_u8(p) as u32;
+        m.mem_mut().write_u32(o, c);
+        p += 1;
+        o += 4;
+    }
+    m.ret_u32(hi);
+}
+
+fn wct_narrow(m: &mut Machine) {
+    let (_this, c, dfault): (GuestPtr, u32, u32) = m.args();
+    m.ret_u32(if c < 128 { c } else { dfault & 0xff });
+}
+
+fn wct_narrow_range(m: &mut Machine) {
+    let (_this, lo, hi, dfault, dest): (GuestPtr, GuestPtr, GuestPtr, u32, GuestPtr) = m.args();
+    let mut p = lo;
+    let mut o = dest;
+    while p < hi {
+        let c = m.mem().read_u32(p);
+        m.mem_mut().write_u8(o, if c < 128 { c as u8 } else { dfault as u8 });
+        p += 4;
+        o += 1;
+    }
+    m.ret_u32(hi);
+}
+
+fn ctype_wchar_facet(m: &mut Machine) -> GuestPtr {
+    if m.fw.cxx.streams.ctype_wchar != 0 {
+        return m.fw.cxx.streams.ctype_wchar;
+    }
+    let slots: [(&str, HostFn); 14] = [
+        ("std::ctype<wchar_t>::~ctype()", facet_d1),
+        ("std::ctype<wchar_t>::~ctype() deleting", facet_d0),
+        ("std::ctype<wchar_t>::do_is", wct_is),
+        ("std::ctype<wchar_t>::do_is(range)", wct_is_range),
+        ("std::ctype<wchar_t>::do_scan_is", wct_scan_is),
+        ("std::ctype<wchar_t>::do_scan_not", wct_scan_not),
+        ("std::ctype<wchar_t>::do_toupper", wct_toupper),
+        ("std::ctype<wchar_t>::do_toupper(range)", wct_toupper_range),
+        ("std::ctype<wchar_t>::do_tolower", wct_tolower),
+        ("std::ctype<wchar_t>::do_tolower(range)", wct_tolower_range),
+        ("std::ctype<wchar_t>::do_widen", wct_widen),
+        ("std::ctype<wchar_t>::do_widen(range)", wct_widen_range),
+        ("std::ctype<wchar_t>::do_narrow", wct_narrow),
+        ("std::ctype<wchar_t>::do_narrow(range)", wct_narrow_range),
+    ];
+    let vt = slot_vtable(m, &slots);
+    let f = m.alloc_static(2048);
+    m.mem_mut().fill(f, 0, 2048);
+    m.mem_mut().write_u32(f, vt);
+    m.mem_mut().write_u32(f + 4, 0x4000_0000);
+    m.fw.cxx.streams.ctype_wchar = f;
+    f
+}
+
+fn np_decimal(m: &mut Machine) {
+    let (_this,): (GuestPtr,) = m.args();
+    m.ret_u32('.' as u32);
+}
+
+fn np_thousands(m: &mut Machine) {
+    let (_this,): (GuestPtr,) = m.args();
+    m.ret_u32(',' as u32);
+}
+
+fn np_grouping(m: &mut Machine) {
+    let (dest, (_this,)): (GuestPtr, (GuestPtr,)) = m.args_stret();
+    cxxstr::construct(m, dest, b"");
+}
+
+fn np_truename(m: &mut Machine) {
+    let (dest, (_this,)): (GuestPtr, (GuestPtr,)) = m.args_stret();
+    super::wstring::construct_str(m, dest, "true");
+}
+
+fn np_falsename(m: &mut Machine) {
+    let (dest, (_this,)): (GuestPtr, (GuestPtr,)) = m.args_stret();
+    super::wstring::construct_str(m, dest, "false");
+}
+
+fn numpunct_wchar_facet(m: &mut Machine) -> GuestPtr {
+    let slots: [(&str, HostFn); 7] = [
+        ("std::numpunct<wchar_t>::~numpunct()", facet_d1),
+        ("std::numpunct<wchar_t>::~numpunct() deleting", facet_d0),
+        ("std::numpunct<wchar_t>::do_decimal_point", np_decimal),
+        ("std::numpunct<wchar_t>::do_thousands_sep", np_thousands),
+        ("std::numpunct<wchar_t>::do_grouping", np_grouping),
+        ("std::numpunct<wchar_t>::do_truename", np_truename),
+        ("std::numpunct<wchar_t>::do_falsename", np_falsename),
+    ];
+    let vt = slot_vtable(m, &slots);
+    let f = m.alloc_static(64);
+    m.mem_mut().fill(f, 0, 64);
+    m.mem_mut().write_u32(f, vt);
+    m.mem_mut().write_u32(f + 4, 0x4000_0000);
+    f
+}
+
+fn numpunct_wchar_id(m: &mut Machine) -> GuestPtr {
+    let id = m.alloc_static(4);
+    m.mem_mut().write_u32(id, 0);
+    let f = numpunct_wchar_facet(m);
+    install_facet(m, id, f);
+    id
+}
+
+fn use_facet_ctype_char(m: &mut Machine) {
+    let (_loc,): (GuestPtr,) = m.args();
+    let r = ctype_char_facet(m);
+    m.ret_u32(r);
+}
+
+fn use_facet_ctype_wchar(m: &mut Machine) {
+    let (_loc,): (GuestPtr,) = m.args();
+    let r = ctype_wchar_facet(m);
+    m.ret_u32(r);
+}
+
+fn locale_ctor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let imp = locale_impl(m);
+    m.mem_mut().write_u32(this, imp);
+    m.ret_u32(this);
+}
+
+fn locale_dtor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    m.ret_u32(this);
+}
+
+const IOS_BASE_SIZE: u32 = 112;
+
+fn ios_base_ctor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let vt = vtable(m, "ios_base", 0, 0);
+    let imp = locale_impl(m);
+    let mem = m.mem_mut();
+    mem.fill(this, 0, IOS_BASE_SIZE);
+    mem.write_u32(this, vt);
+    mem.write_u32(this + IOS_PRECISION, 6);
+    mem.write_u32(this + IOS_FLAGS, F_SKIPWS | F_DEC);
+    mem.write_u32(this + 100, 8);
+    mem.write_u32(this + 104, this + 36);
+    mem.write_u32(this + 108, imp);
+    m.ret_u32(this);
+}
+
+fn basic_ios_init(m: &mut Machine) {
+    let (this, sb): (GuestPtr, GuestPtr) = m.args();
+    let mem = m.mem_mut();
+    mem.write_u32(this + IOS_PRECISION, 6);
+    mem.write_u32(this + IOS_WIDTH, 0);
+    mem.write_u32(this + IOS_FLAGS, F_SKIPWS | F_DEC);
+    mem.write_u32(this + IOS_EXCEPTIONS, 0);
+    mem.write_u32(this + IOS_STATE, if sb == 0 { BADBIT } else { 0 });
+    mem.write_u32(this + IOS_BASE_SIZE, 0);
+    mem.write_u8(this + IOS_FILL, b' ');
+    mem.write_u8(this + IOS_FILL_INIT, 1);
+    mem.write_u32(this + IOS_STREAMBUF, sb);
+    mem.fill(this + 124, 0, 12);
+}
+
+fn unregister_ios(m: &mut Machine, ios: GuestPtr) {
+    if let Some(st) = m.fw.cxx.streams.by_ios.remove(&ios) {
+        m.fw.cxx.streams.buf_to_ios.remove(&st.buf);
+        if let Backing::File { file: Some(mut f) } = st.backing {
+            let _ = f.flush();
+        }
+    }
+}
+
+fn istream_d1(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let ios = ios_of(m, this);
+    unregister_ios(m, ios);
+    m.ret_u32(this);
+}
+
+fn istream_d0(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let ios = ios_of(m, this);
+    unregister_ios(m, ios);
+    if !m.heap.free(this) {
+        m.crash(&format!("deleting std::istream {this:#x} that was not allocated with operator new"));
+    }
+}
+
+fn thunk_target(m: &Machine, this: GuestPtr) -> GuestPtr {
+    let vt = m.mem().read_u32(this);
+    let adj = m.mem().read_i32(vt - 12);
+    (this as i32 + adj) as u32
+}
+
+fn istream_thunk_d1(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let full = thunk_target(m, this);
+    let ios = ios_of(m, full);
+    unregister_ios(m, ios);
+    m.ret_u32(full);
+}
+
+fn istream_thunk_d0(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let full = thunk_target(m, this);
+    let ios = ios_of(m, full);
+    unregister_ios(m, ios);
+    if !m.heap.free(full) {
+        m.crash(&format!("deleting std::istream {full:#x} that was not allocated with operator new"));
+    }
+}
+
+fn is_get_int(m: &mut Machine) {
+    let (is,): (GuestPtr,) = m.args();
+    let ios = ios_of(m, is);
+    set_gcount(m, is, 0);
+    if state(m, ios) & (BADBIT | FAILBIT | EOFBIT) != 0 {
+        add_state(m, ios, FAILBIT);
+        m.ret_i32(EOF);
+        return;
+    }
+    match read_byte(m, ios) {
+        Some(c) => {
+            set_gcount(m, is, 1);
+            m.ret_i32(c as i32);
+        }
+        None => {
+            add_state(m, ios, EOFBIT | FAILBIT);
+            m.ret_i32(EOF);
+        }
+    }
+}
+
+fn is_peek(m: &mut Machine) {
+    let (is,): (GuestPtr,) = m.args();
+    let ios = ios_of(m, is);
+    set_gcount(m, is, 0);
+    if state(m, ios) & (BADBIT | FAILBIT | EOFBIT) != 0 {
+        m.ret_i32(EOF);
+        return;
+    }
+    match read_byte(m, ios) {
+        Some(c) => {
+            unread(m, ios);
+            m.ret_i32(c as i32);
+        }
+        None => {
+            add_state(m, ios, EOFBIT);
+            m.ret_i32(EOF);
+        }
+    }
+}
+
+fn is_extract_int(m: &mut Machine) {
+    let (is, out): (GuestPtr, GuestPtr) = m.args();
+    if let Some(t) = extract_token(m, is, |t, c| number_char(t, c, false)) {
+        match t.parse::<i32>() {
+            Ok(v) => m.mem_mut().write_u32(out, v as u32),
+            Err(_) => {
+                let ios = ios_of(m, is);
+                add_state(m, ios, FAILBIT);
+            }
+        }
+    }
+    m.ret_u32(is);
+}
+
+fn is_extract_float(m: &mut Machine) {
+    let (is, out): (GuestPtr, GuestPtr) = m.args();
+    if let Some(t) = extract_token(m, is, |t, c| number_char(t, c, true)) {
+        match t.parse::<f32>() {
+            Ok(v) => m.mem_mut().write_u32(out, v.to_bits()),
+            Err(_) => {
+                let ios = ios_of(m, is);
+                add_state(m, ios, FAILBIT);
+            }
+        }
+    }
+    m.ret_u32(is);
+}
+
+fn is_extract_string(m: &mut Machine) {
+    let (is, out): (GuestPtr, GuestPtr) = m.args();
+    let ios = ios_of(m, is);
+    if state(m, ios) & (BADBIT | FAILBIT | EOFBIT) != 0 {
+        add_state(m, ios, FAILBIT);
+        m.ret_u32(is);
+        return;
+    }
+    let width = m.mem().read_i32(ios + IOS_WIDTH);
+    let limit = if width > 0 { width as usize } else { usize::MAX };
+    let skip = m.mem().read_u32(ios + IOS_FLAGS) & F_SKIPWS != 0;
+    let mut tok = Vec::new();
+    loop {
+        if tok.len() >= limit {
+            break;
+        }
+        match read_byte(m, ios) {
+            None => {
+                add_state(m, ios, EOFBIT);
+                break;
+            }
+            Some(c) if tok.is_empty() && skip && c.is_ascii_whitespace() => continue,
+            Some(c) if c.is_ascii_whitespace() => {
+                unread(m, ios);
+                break;
+            }
+            Some(c) => tok.push(c),
+        }
+    }
+    m.mem_mut().write_u32(ios + IOS_WIDTH, 0);
+    if tok.is_empty() {
+        add_state(m, ios, FAILBIT);
+    } else {
+        cxxstr::assign_bytes(m, out, &tok);
+    }
+    m.ret_u32(is);
+}
+
+const ISSTREAM: Layout = Layout { key: "istringstream", key2: None, buf: 8, ios: 8 + STRINGBUF_SIZE, default_mode: MODE_IN };
+
+fn isstream_ctor_str(m: &mut Machine) {
+    let (this, s, mode): (GuestPtr, GuestPtr, u32) = m.args();
+    let data = cxxstr::contents(m, s);
+    let write = if mode & (MODE_APP | MODE_ATE) != 0 { data.len() } else { 0 };
+    construct(m, this, &ISSTREAM, STRINGBUF_SIZE, Backing::Text { data, read: 0, write });
+    m.mem_mut().write_u32(this + ISSTREAM.buf + 32, mode | MODE_IN);
+    let er = cxxstr::empty_rep(m);
+    m.mem_mut().write_u32(this + ISSTREAM.buf + 36, er + 12);
+    m.ret_u32(this);
+}
+
+fn vtt(m: &mut Machine, entries: &[(&'static str, i32, i32)]) -> GuestPtr {
+    let p = m.alloc_static(entries.len() as u32 * 4);
+    for (i, (k, vb, top)) in entries.iter().enumerate() {
+        let v = vtable(m, k, *vb, *top);
+        m.mem_mut().write_u32(p + i as u32 * 4, v);
+    }
+    p
+}
+
+fn osstream_vtt(m: &mut Machine) -> GuestPtr {
+    let i = OSSTREAM.ios as i32;
+    vtt(m, &[(OSSTREAM.key, i, 0), ("ostringstream.cv", i, 0), ("ostringstream.cv.ios", 0, -i), ("ostringstream.ios", 0, -i)])
+}
+
+fn isstream_vtt(m: &mut Machine) -> GuestPtr {
+    let i = ISSTREAM.ios as i32;
+    vtt(m, &[(ISSTREAM.key, i, 0), ("istringstream.cv", i, 0), ("istringstream.cv.ios", 0, -i), ("istringstream.ios", 0, -i)])
+}
+
+fn sstream_vtt(m: &mut Machine) -> GuestPtr {
+    let i = SSTREAM.ios as i32;
+    vtt(
+        m,
+        &[
+            (SSTREAM.key, i, 0),
+            ("stringstream.cv", i, 0),
+            ("stringstream.cv.is", i, 0),
+            ("stringstream.cv.is.ios", 0, -i),
+            ("stringstream.cv.os", i - 8, 0),
+            ("stringstream.cv.os.ios", 0, -(i - 8)),
+            ("stringstream.cv.ios", 0, -i),
+            ("stringstream.cv.os2", i - 8, -8),
+            ("stringstream.ios", 0, -i),
+            ("stringstream.os", i - 8, -8),
+        ],
+    )
+}
+
+fn streambuf_base_symbol(m: &mut Machine) -> GuestPtr {
+    base_streambuf_vtable(m) - 8
+}
+
+fn stringbuf_symbol(m: &mut Machine) -> GuestPtr {
+    streambuf_vtable(m) - 8
+}
+
+fn basic_ios_symbol(m: &mut Machine) -> GuestPtr {
+    vtable(m, "basic_ios", 0, 0) - 8
+}
+
+fn ti_iostream(m: &mut Machine) -> GuestPtr {
+    super::except::type_info(m, "Sd")
+}
+
+fn ti_istream(m: &mut Machine) -> GuestPtr {
+    super::except::type_info(m, "Si")
+}
+
+fn ti_streambuf(m: &mut Machine) -> GuestPtr {
+    super::except::type_info(m, "St15basic_streambufIcSt11char_traitsIcEE")
+}
+
+fn init_ios(m: &mut Machine, ios: GuestPtr, top: i32, buf: GuestPtr) {
+    let vt = vtable(m, "ios", 0, top);
+    let mem = m.mem_mut();
+    mem.fill(ios, 0, IOS_SIZE);
+    mem.write_u32(ios, vt);
+    mem.write_u32(ios + IOS_PRECISION, 6);
+    mem.write_u32(ios + IOS_FLAGS, F_SKIPWS | F_DEC);
+    mem.write_u8(ios + IOS_FILL, b' ');
+    mem.write_u8(ios + IOS_FILL_INIT, 1);
+    mem.write_u32(ios + IOS_STREAMBUF, buf);
+}
+
+fn init_streambuf(m: &mut Machine, buf: GuestPtr, size: u32) {
+    let vt = streambuf_vtable(m);
+    m.mem_mut().fill(buf, 0, size);
+    m.mem_mut().write_u32(buf, vt);
+}
+
+fn register(m: &mut Machine, object: GuestPtr, ios: GuestPtr, buf: GuestPtr, backing: Backing) {
+    m.fw.cxx.streams.buf_to_ios.insert(buf, ios);
+    m.fw.cxx.streams.by_ios.insert(ios, StreamState { object, buf, backing });
+}
+
+fn destroy(m: &mut Machine, p: GuestPtr) {
+    let ios = ios_of(m, p);
+    if let Some(st) = m.fw.cxx.streams.by_ios.remove(&ios) {
+        m.fw.cxx.streams.buf_to_ios.remove(&st.buf);
+        if let Backing::File { file: Some(mut f) } = st.backing {
+            let _ = f.flush();
+        }
+    }
+}
+
+fn state(m: &Machine, ios: GuestPtr) -> u32 {
+    m.mem().read_u32(ios + IOS_STATE)
+}
+
+fn set_state(m: &mut Machine, ios: GuestPtr, st: u32) {
+    let buf = m.mem().read_u32(ios + IOS_STREAMBUF);
+    let st = if buf == 0 { st | BADBIT } else { st };
+    m.mem_mut().write_u32(ios + IOS_STATE, st);
+    let ex = m.mem().read_u32(ios + IOS_EXCEPTIONS);
+    if ex & st != 0 {
+        m.crash("std::ios_base::failure raised by stream state (exceptions mask set)");
+    }
+}
+
+fn add_state(m: &mut Machine, ios: GuestPtr, bits: u32) {
+    let s = state(m, ios) | bits;
+    set_state(m, ios, s);
+}
+
+fn ensure_std(m: &mut Machine) {
+    if m.fw.cxx.streams.cout != 0 {
+        return;
+    }
+    for (is_err, key) in [(false, "cout"), (true, "cerr")] {
+        let obj = m.alloc_static(4 + IOS_SIZE + 4 + 32);
+        let ios = obj + 4;
+        let buf = obj + 4 + IOS_SIZE + 4;
+        init_streambuf(m, buf, 32);
+        let vt = vtable(m, key, 4, 0);
+        m.mem_mut().write_u32(obj, vt);
+        init_ios(m, ios, -4, buf);
+        register(m, obj, ios, buf, if is_err { Backing::Stderr } else { Backing::Stdout });
+        if is_err {
+            m.fw.cxx.streams.cerr = obj;
+        } else {
+            m.fw.cxx.streams.cout = obj;
+        }
+    }
+}
+
+fn cout_sym(m: &mut Machine) -> GuestPtr {
+    ensure_std(m);
+    m.fw.cxx.streams.cout
+}
+
+fn cerr_sym(m: &mut Machine) -> GuestPtr {
+    ensure_std(m);
+    m.fw.cxx.streams.cerr
+}
+
+fn ios_init_ctor(m: &mut Machine) {
+    ensure_std(m);
+}
+
+fn ios_init_dtor(_m: &mut Machine) {
+    let _ = std::io::stdout().flush();
+}
+
+fn write_out(m: &mut Machine, ios: GuestPtr, bytes: &[u8]) {
+    if state(m, ios) & (BADBIT | FAILBIT) != 0 {
+        return;
+    }
+    if !registered(m, ios) {
+        let buf = guest_buf(m, ios);
+        if buf == 0 || !sb_putn(m, buf, bytes) {
+            add_state(m, ios, BADBIT);
+        }
+        return;
+    }
+    let ok = match m.fw.cxx.streams.by_ios.get_mut(&ios).map(|s| &mut s.backing) {
+        Some(Backing::Stdout) => std::io::stdout().write_all(bytes).is_ok(),
+        Some(Backing::Stderr) => {
+            crate::libc::write_stderr(bytes);
+            true
+        }
+        Some(Backing::Text { data, write, .. }) => {
+            let end = *write + bytes.len();
+            if data.len() < end {
+                data.resize(end, 0);
+            }
+            data[*write..end].copy_from_slice(bytes);
+            *write = end;
+            true
+        }
+        Some(Backing::File { file: Some(f) }) => f.write_all(bytes).is_ok(),
+        _ => false,
+    };
+    if !ok {
+        add_state(m, ios, BADBIT);
+    }
+}
+
+fn padded(m: &mut Machine, ios: GuestPtr, body: Vec<u8>) -> Vec<u8> {
+    let width = m.mem().read_i32(ios + IOS_WIDTH);
+    m.mem_mut().write_u32(ios + IOS_WIDTH, 0);
+    if width <= 0 || body.len() >= width as usize {
+        return body;
+    }
+    let fill = m.mem().read_u8(ios + IOS_FILL);
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let pad = vec![fill; width as usize - body.len()];
+    if flags & F_LEFT != 0 {
+        [body, pad].concat()
+    } else {
+        [pad, body].concat()
+    }
+}
+
+fn format_integer(m: &Machine, ios: GuestPtr, v: i128, unsigned_view: Option<u64>) -> Vec<u8> {
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let upper = flags & F_UPPERCASE != 0;
+    let base_hex = flags & F_HEX != 0;
+    let base_oct = flags & F_OCT != 0;
+    if base_hex || base_oct {
+        let u = unsigned_view.unwrap_or(v as u64);
+        let mut s = if base_hex {
+            if upper { format!("{u:X}") } else { format!("{u:x}") }
+        } else {
+            format!("{u:o}")
+        };
+        if flags & F_SHOWBASE != 0 && u != 0 {
+            s = if base_hex {
+                format!("{}{s}", if upper { "0X" } else { "0x" })
+            } else {
+                format!("0{s}")
+            };
+        }
+        return s.into_bytes();
+    }
+    let mut s = v.to_string();
+    if flags & F_SHOWPOS != 0 && v >= 0 {
+        s.insert(0, '+');
+    }
+    s.into_bytes()
+}
+
+fn os_put(m: &mut Machine) {
+    let (os, c): (GuestPtr, u8) = m.args();
+    let ios = ios_of(m, os);
+    write_out(m, ios, &[c]);
+    m.ret_u32(os);
+}
+
+fn os_flush(m: &mut Machine) {
+    let (os,): (GuestPtr,) = m.args();
+    let ios = ios_of(m, os);
+    if registered(m, ios) {
+        flush_backing(m, ios);
+    } else {
+        let buf = guest_buf(m, ios);
+        if buf != 0 && vcall(m, buf, SLOT_SYNC, &[]) as i32 == -1 {
+            add_state(m, ios, BADBIT);
+        }
+    }
+    m.ret_u32(os);
+}
+
+fn os_write(m: &mut Machine) {
+    let (os, p, n): (GuestPtr, GuestPtr, i32) = m.args();
+    let ios = ios_of(m, os);
+    let bytes = m.mem().bytes(p, n.max(0) as u32).to_vec();
+    write_out(m, ios, &bytes);
+    m.ret_u32(os);
+}
+
+fn os_insert_bool(m: &mut Machine) {
+    let (os, b): (GuestPtr, bool) = m.args();
+    let ios = ios_of(m, os);
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let body = if flags & F_BOOLALPHA != 0 {
+        (if b { "true" } else { "false" }).as_bytes().to_vec()
+    } else {
+        format_integer(m, ios, b as i128, None)
+    };
+    let out = padded(m, ios, body);
+    write_out(m, ios, &out);
+    m.ret_u32(os);
+}
+
+fn os_insert_long(m: &mut Machine) {
+    let (os, v): (GuestPtr, i32) = m.args();
+    let ios = ios_of(m, os);
+    let body = format_integer(m, ios, v as i128, Some(v as u32 as u64));
+    let out = padded(m, ios, body);
+    write_out(m, ios, &out);
+    m.ret_u32(os);
+}
+
+fn os_insert_ulong(m: &mut Machine) {
+    let (os, v): (GuestPtr, u32) = m.args();
+    let ios = ios_of(m, os);
+    let body = format_integer(m, ios, v as i128, Some(v as u64));
+    let out = padded(m, ios, body);
+    write_out(m, ios, &out);
+    m.ret_u32(os);
+}
+
+fn os_insert_longlong(m: &mut Machine) {
+    let (os, v): (GuestPtr, i64) = m.args();
+    let ios = ios_of(m, os);
+    let body = format_integer(m, ios, v as i128, Some(v as u64));
+    let out = padded(m, ios, body);
+    write_out(m, ios, &out);
+    m.ret_u32(os);
+}
+
+fn os_insert_int(m: &mut Machine) {
+    let (os, v): (GuestPtr, i32) = m.args();
+    let ios = ios_of(m, os);
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let unsigned = if flags & (F_HEX | F_OCT) != 0 { Some(v as u32 as u64) } else { None };
+    let body = format_integer(m, ios, v as i128, unsigned);
+    let out = padded(m, ios, body);
+    write_out(m, ios, &out);
+    m.ret_u32(os);
+}
+
+fn ostream_insert(m: &mut Machine) {
+    let (os, p, n): (GuestPtr, GuestPtr, i32) = m.args();
+    let ios = ios_of(m, os);
+    let bytes = m.mem().bytes(p, n.max(0) as u32).to_vec();
+    let out = padded(m, ios, bytes);
+    write_out(m, ios, &out);
+    m.ret_u32(os);
+}
+
+fn ios_widen(m: &mut Machine) {
+    let (_ios, c): (GuestPtr, u8) = m.args();
+    m.ret_u32(c as u32);
+}
+
+fn ios_clear(m: &mut Machine) {
+    let (ios, st): (GuestPtr, u32) = m.args();
+    set_state(m, ios, st);
+}
+
+fn read_byte(m: &mut Machine, ios: GuestPtr) -> Option<u8> {
+    if !registered(m, ios) {
+        let buf = guest_buf(m, ios);
+        if buf == 0 {
+            return None;
+        }
+        let c = sb_bump(m, buf);
+        return if c < 0 { None } else { Some(c as u8) };
+    }
+    match m.fw.cxx.streams.by_ios.get_mut(&ios).map(|s| &mut s.backing) {
+        Some(Backing::Text { data, read, .. }) => {
+            let b = data.get(*read).copied();
+            if b.is_some() {
+                *read += 1;
+            }
+            b
+        }
+        Some(Backing::File { file: Some(f) }) => {
+            let mut b = [0u8; 1];
+            match f.read(&mut b) {
+                Ok(1) => Some(b[0]),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn set_gcount(m: &mut Machine, is: GuestPtr, n: u32) {
+    m.mem_mut().write_u32(is + 4, n);
+}
+
+fn is_getline(m: &mut Machine) {
+    let (is, buf, n, delim): (GuestPtr, GuestPtr, i32, u8) = m.args();
+    let ios = ios_of(m, is);
+    let mut out = Vec::new();
+    let mut extracted = 0u32;
+    let mut st = 0;
+    if state(m, ios) & (BADBIT | FAILBIT | EOFBIT) != 0 {
+        st |= FAILBIT;
+    } else {
+        loop {
+            if (out.len() as i32) >= n - 1 {
+                st |= FAILBIT;
+                break;
+            }
+            match read_byte(m, ios) {
+                None => {
+                    st |= EOFBIT;
+                    break;
+                }
+                Some(c) if c == delim => {
+                    extracted += 1;
+                    break;
+                }
+                Some(c) => {
+                    out.push(c);
+                    extracted += 1;
+                }
+            }
+        }
+    }
+    if n > 0 {
+        m.mem_mut().write_cstr(buf, &out);
+    }
+    if extracted == 0 {
+        st |= FAILBIT;
+    }
+    set_gcount(m, is, extracted);
+    if st != 0 {
+        add_state(m, ios, st);
+    }
+    m.ret_u32(is);
+}
+
+fn std_getline(m: &mut Machine) {
+    let (is, s, delim): (GuestPtr, GuestPtr, u8) = m.args();
+    let ios = ios_of(m, is);
+    let mut out = Vec::new();
+    let mut extracted = 0;
+    let mut st = 0;
+    if state(m, ios) & (BADBIT | FAILBIT | EOFBIT) != 0 {
+        st |= FAILBIT;
+    } else {
+        loop {
+            match read_byte(m, ios) {
+                None => {
+                    st |= EOFBIT;
+                    break;
+                }
+                Some(c) if c == delim => {
+                    extracted += 1;
+                    break;
+                }
+                Some(c) => {
+                    out.push(c);
+                    extracted += 1;
+                }
+            }
+        }
+    }
+    cxxstr::assign_bytes(m, s, &out);
+    if extracted == 0 {
+        st |= FAILBIT;
+    }
+    if st != 0 {
+        add_state(m, ios, st);
+    }
+    m.ret_u32(is);
+}
+
+fn open_file(m: &mut Machine, name: GuestPtr, mode: u32) -> Option<std::fs::File> {
+    let path = m.mem().cstr(name);
+    let flags = crate::libc::stdio::OpenFlags {
+        read: mode & MODE_IN != 0,
+        write: mode & (MODE_OUT | MODE_APP) != 0,
+        append: mode & MODE_APP != 0,
+        create: mode & (MODE_OUT | MODE_APP) != 0,
+        truncate: mode & MODE_TRUNC != 0 || (mode & MODE_OUT != 0 && mode & (MODE_IN | MODE_APP) == 0),
+        exclusive: false,
+    };
+    if mode & MODE_IN != 0 && mode & MODE_OUT != 0 && mode & MODE_TRUNC == 0 {
+        let hp = m.fs.resolve(&path)?;
+        if !hp.host.exists() {
+            return None;
+        }
+    }
+    let mut f = crate::libc::stdio::open_host(m, &path, &flags).ok()?;
+    if mode & MODE_ATE != 0 {
+        let _ = f.seek(SeekFrom::End(0));
+    }
+    Some(f)
+}
+
+fn do_open(m: &mut Machine, ios: GuestPtr, name: GuestPtr, mode: u32) {
+    let already = matches!(
+        m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing),
+        Some(Backing::File { file: Some(_) })
+    );
+    if already {
+        add_state(m, ios, FAILBIT);
+        return;
+    }
+    let f = open_file(m, name, mode);
+    let ok = f.is_some();
+    if let Some(st) = m.fw.cxx.streams.by_ios.get_mut(&ios) {
+        st.backing = Backing::File { file: f };
+    }
+    if ok {
+        set_state(m, ios, 0);
+    } else {
+        add_state(m, ios, FAILBIT);
+    }
+}
+
+struct Layout {
+    key: &'static str,
+    key2: Option<&'static str>,
+    buf: u32,
+    ios: u32,
+    default_mode: u32,
+}
+
+const IFSTREAM: Layout = Layout { key: "ifstream", key2: None, buf: 8, ios: 8 + FILEBUF_SIZE, default_mode: MODE_IN };
+const OFSTREAM: Layout = Layout { key: "ofstream", key2: None, buf: 4, ios: 4 + FILEBUF_SIZE, default_mode: MODE_OUT };
+const FSTREAM: Layout = Layout { key: "fstream", key2: Some("fstream.os"), buf: 12, ios: 12 + FILEBUF_SIZE, default_mode: 0 };
+const OSSTREAM: Layout = Layout { key: "ostringstream", key2: None, buf: 4, ios: 4 + STRINGBUF_SIZE, default_mode: MODE_OUT };
+const SSTREAM: Layout = Layout { key: "stringstream", key2: Some("stringstream.os"), buf: 12, ios: 12 + STRINGBUF_SIZE, default_mode: 0 };
+
+fn construct(m: &mut Machine, this: GuestPtr, l: &Layout, buf_size: u32, backing: Backing) -> GuestPtr {
+    let ios = this + l.ios;
+    let buf = this + l.buf;
+    let vt = vtable(m, l.key, l.ios as i32, 0);
+    m.mem_mut().write_u32(this, vt);
+    if l.buf >= 8 && l.key != "ofstream" && l.key != "ostringstream" {
+        m.mem_mut().write_u32(this + 4, 0);
+    }
+    if let Some(k2) = l.key2 {
+        let vt2 = vtable(m, k2, l.ios as i32 - 8, -8);
+        m.mem_mut().write_u32(this + 8, vt2);
+    }
+    init_streambuf(m, buf, buf_size);
+    init_ios(m, ios, -(l.ios as i32), buf);
+    register(m, this, ios, buf, backing);
+    ios
+}
+
+fn fstream_ctor(m: &mut Machine, l: &Layout) {
+    let (this, name, mode): (GuestPtr, GuestPtr, u32) = m.args();
+    let ios = construct(m, this, l, FILEBUF_SIZE, Backing::File { file: None });
+    do_open(m, ios, name, mode | l.default_mode);
+    m.ret_u32(this);
+}
+
+fn fstream_open(m: &mut Machine, l: &Layout) {
+    let (this, name, mode): (GuestPtr, GuestPtr, u32) = m.args();
+    let ios = this + l.ios;
+    do_open(m, ios, name, mode | l.default_mode);
+}
+
+fn fstream_close(m: &mut Machine, l: &Layout) {
+    let (this,): (GuestPtr,) = m.args();
+    let ios = this + l.ios;
+    let had = match m.fw.cxx.streams.by_ios.get_mut(&ios).map(|s| &mut s.backing) {
+        Some(Backing::File { file }) => file.take().is_some(),
+        _ => false,
+    };
+    if !had {
+        add_state(m, ios, FAILBIT);
+    }
+}
+
+fn fstream_dtor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    destroy(m, this);
+    m.ret_u32(this);
+}
+
+fn ifstream_ctor(m: &mut Machine) {
+    fstream_ctor(m, &IFSTREAM)
+}
+fn ofstream_ctor(m: &mut Machine) {
+    fstream_ctor(m, &OFSTREAM)
+}
+fn fstream_ctor_rw(m: &mut Machine) {
+    fstream_ctor(m, &FSTREAM)
+}
+fn ifstream_open(m: &mut Machine) {
+    fstream_open(m, &IFSTREAM)
+}
+fn fstream_open_rw(m: &mut Machine) {
+    fstream_open(m, &FSTREAM)
+}
+fn ifstream_close(m: &mut Machine) {
+    fstream_close(m, &IFSTREAM)
+}
+fn ofstream_close(m: &mut Machine) {
+    fstream_close(m, &OFSTREAM)
+}
+fn fstream_close_rw(m: &mut Machine) {
+    fstream_close(m, &FSTREAM)
+}
+
+fn ifstream_ctor_default(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    construct(m, this, &IFSTREAM, FILEBUF_SIZE, Backing::File { file: None });
+    m.ret_u32(this);
+}
+
+fn ios_base_dtor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    unregister_ios(m, this);
+    m.ret_u32(this);
+}
+
+fn filebuf_open(m: &mut Machine) {
+    let (buf, name, mode): (GuestPtr, GuestPtr, u32) = m.args();
+    let Some(ios) = m.fw.cxx.streams.buf_to_ios.get(&buf).copied() else {
+        m.crash(&format!("std::filebuf::open on an unknown filebuf {buf:#x}"));
+    };
+    let open = matches!(m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing), Some(Backing::File { file: Some(_) }));
+    if open {
+        m.ret_u32(0);
+        return;
+    }
+    let f = open_file(m, name, mode);
+    let ok = f.is_some();
+    if let Some(st) = m.fw.cxx.streams.by_ios.get_mut(&ios) {
+        st.backing = Backing::File { file: f };
+    }
+    m.ret_u32(if ok { buf } else { 0 });
+}
+
+fn filebuf_close(m: &mut Machine) {
+    let (buf,): (GuestPtr,) = m.args();
+    let ios = m.fw.cxx.streams.buf_to_ios.get(&buf).copied().unwrap_or(0);
+    let had = match m.fw.cxx.streams.by_ios.get_mut(&ios).map(|s| &mut s.backing) {
+        Some(Backing::File { file }) => file.take().is_some(),
+        _ => false,
+    };
+    m.ret_u32(if had { buf } else { 0 });
+}
+
+fn is_get_char(m: &mut Machine) {
+    let (is, out): (GuestPtr, GuestPtr) = m.args();
+    let ios = ios_of(m, is);
+    set_gcount(m, is, 0);
+    if state(m, ios) & (BADBIT | FAILBIT | EOFBIT) != 0 {
+        add_state(m, ios, FAILBIT);
+        m.ret_u32(is);
+        return;
+    }
+    match read_byte(m, ios) {
+        Some(c) => {
+            m.mem_mut().write_u8(out, c);
+            set_gcount(m, is, 1);
+        }
+        None => add_state(m, ios, EOFBIT | FAILBIT),
+    }
+    m.ret_u32(is);
+}
+
+fn file_position(m: &mut Machine, ios: GuestPtr) -> Option<u64> {
+    if !registered(m, ios) {
+        let buf = guest_buf(m, ios);
+        if buf == 0 {
+            return None;
+        }
+        let r = sb_seek(m, buf, 0, 1, MODE_IN);
+        return if r < 0 { None } else { Some(r as u64) };
+    }
+    match m.fw.cxx.streams.by_ios.get_mut(&ios).map(|s| &mut s.backing) {
+        Some(Backing::File { file: Some(f) }) => f.stream_position().ok(),
+        Some(Backing::Text { read, .. }) => Some(*read as u64),
+        _ => None,
+    }
+}
+
+fn seek_to(m: &mut Machine, ios: GuestPtr, to: SeekFrom) -> bool {
+    if !registered(m, ios) {
+        let buf = guest_buf(m, ios);
+        if buf == 0 {
+            return false;
+        }
+        let (off, dir) = match to {
+            SeekFrom::Start(o) => (o as i64, 0),
+            SeekFrom::Current(o) => (o, 1),
+            SeekFrom::End(o) => (o, 2),
+        };
+        return sb_seek(m, buf, off, dir, MODE_IN) >= 0;
+    }
+    match m.fw.cxx.streams.by_ios.get_mut(&ios).map(|s| &mut s.backing) {
+        Some(Backing::File { file: Some(f) }) => f.seek(to).is_ok(),
+        Some(Backing::Text { data, read, .. }) => {
+            let target = match to {
+                SeekFrom::Start(o) => o as i64,
+                SeekFrom::Current(o) => *read as i64 + o,
+                SeekFrom::End(o) => data.len() as i64 + o,
+            };
+            if target < 0 || target as usize > data.len() {
+                return false;
+            }
+            *read = target as usize;
+            true
+        }
+        _ => false,
+    }
+}
+
+fn seekg_common(m: &mut Machine, is: GuestPtr, to: SeekFrom) {
+    let ios = ios_of(m, is);
+    let st = state(m, ios) & !EOFBIT;
+    set_state(m, ios, st);
+    if st & (BADBIT | FAILBIT) == 0 && !seek_to(m, ios, to) {
+        add_state(m, ios, FAILBIT);
+    }
+    m.ret_u32(is);
+}
+
+fn is_seekg_dir(m: &mut Machine) {
+    let is = m.cpu.reg(0);
+    let off = (m.cpu.reg(1) as u64 | ((m.cpu.reg(2) as u64) << 32)) as i64;
+    let dir = m.cpu.reg(3);
+    let to = match dir {
+        0 => SeekFrom::Start(off.max(0) as u64),
+        1 => SeekFrom::Current(off),
+        _ => SeekFrom::End(off),
+    };
+    seekg_common(m, is, to);
+}
+
+fn is_seekg_pos(m: &mut Machine) {
+    let is = m.cpu.reg(0);
+    let off = (m.cpu.reg(1) as u64 | ((m.cpu.reg(2) as u64) << 32)) as i64;
+    seekg_common(m, is, SeekFrom::Start(off.max(0) as u64));
+}
+
+fn os_tellp(m: &mut Machine) {
+    let (dest, os): (GuestPtr, GuestPtr) = m.args();
+    let ios = ios_of(m, os);
+    let pos = if state(m, ios) & (BADBIT | FAILBIT) != 0 {
+        None
+    } else if !registered(m, ios) {
+        let buf = guest_buf(m, ios);
+        if buf == 0 {
+            None
+        } else {
+            let r = sb_seek(m, buf, 0, 1, MODE_OUT);
+            if r < 0 { None } else { Some(r as u64) }
+        }
+    } else {
+        match m.fw.cxx.streams.by_ios.get_mut(&ios).map(|s| &mut s.backing) {
+            Some(Backing::File { file: Some(f) }) => f.stream_position().ok(),
+            Some(Backing::Text { write, .. }) => Some(*write as u64),
+            _ => None,
+        }
+    };
+    let v = pos.map(|p| p as i64).unwrap_or(-1);
+    m.mem_mut().write_u64(dest, v as u64);
+    m.mem_mut().fill(dest + 8, 0, 128);
+}
+
+fn os_insert_pointer(m: &mut Machine) {
+    let (os, v): (GuestPtr, u32) = m.args();
+    let ios = ios_of(m, os);
+    let body = format!("{v:#x}").into_bytes();
+    let out = padded(m, ios, body);
+    write_out(m, ios, &out);
+    m.ret_u32(os);
+}
+
+fn is_tellg(m: &mut Machine) {
+    let (dest, is): (GuestPtr, GuestPtr) = m.args();
+    let ios = ios_of(m, is);
+    let pos = if state(m, ios) & (BADBIT | FAILBIT) != 0 { None } else { file_position(m, ios) };
+    let v = pos.map(|p| p as i64).unwrap_or(-1);
+    m.mem_mut().write_u64(dest, v as u64);
+    m.mem_mut().fill(dest + 8, 0, 128);
+}
+
+fn ifstream_dtor_base(m: &mut Machine) {
+    let (this, _vtt): (GuestPtr, GuestPtr) = m.args();
+    let ios = this + IFSTREAM.ios;
+    if let Some(st) = m.fw.cxx.streams.by_ios.remove(&ios) {
+        m.fw.cxx.streams.buf_to_ios.remove(&st.buf);
+    }
+    m.ret_u32(this);
+}
+
+fn ifstream_vtt(m: &mut Machine) -> GuestPtr {
+    let vt = vtable(m, IFSTREAM.key, IFSTREAM.ios as i32, 0);
+    let ios_vt = vtable(m, "ios", 0, -(IFSTREAM.ios as i32));
+    let p = m.alloc_static(16);
+    m.mem_mut().write_u32(p, vt);
+    m.mem_mut().write_u32(p + 4, vt);
+    m.mem_mut().write_u32(p + 8, ios_vt);
+    m.mem_mut().write_u32(p + 12, ios_vt);
+    p
+}
+
+fn filebuf_is_open(m: &mut Machine) {
+    let (buf,): (GuestPtr,) = m.args();
+    let ios = m.fw.cxx.streams.buf_to_ios.get(&buf).copied().unwrap_or(0);
+    let r = matches!(
+        m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing),
+        Some(Backing::File { file: Some(_) })
+    );
+    m.ret_bool(r);
+}
+
+fn sstream_ctor_str(m: &mut Machine) {
+    let (this, s, mode): (GuestPtr, GuestPtr, u32) = m.args();
+    let data = cxxstr::contents(m, s);
+    let write = if mode & (MODE_APP | MODE_ATE) != 0 { data.len() } else { 0 };
+    construct(m, this, &SSTREAM, STRINGBUF_SIZE, Backing::Text { data, read: 0, write });
+    m.mem_mut().write_u32(this + SSTREAM.buf + 32, mode);
+    let er = cxxstr::empty_rep(m);
+    m.mem_mut().write_u32(this + SSTREAM.buf + 36, er + 12);
+    m.ret_u32(this);
+}
+
+fn sstream_ctor_mode(m: &mut Machine) {
+    let (this, mode): (GuestPtr, u32) = m.args();
+    construct(m, this, &SSTREAM, STRINGBUF_SIZE, Backing::Text { data: Vec::new(), read: 0, write: 0 });
+    m.mem_mut().write_u32(this + SSTREAM.buf + 32, mode);
+    let er = cxxstr::empty_rep(m);
+    m.mem_mut().write_u32(this + SSTREAM.buf + 36, er + 12);
+    m.ret_u32(this);
+}
+
+fn text_of_buf(m: &Machine, buf: GuestPtr) -> Vec<u8> {
+    let ios = m.fw.cxx.streams.buf_to_ios.get(&buf).copied().unwrap_or(0);
+    match m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing) {
+        Some(Backing::Text { data, .. }) => data.clone(),
+        _ => Vec::new(),
+    }
+}
+
+fn sstream_str(m: &mut Machine) {
+    let (dest, this): (GuestPtr, GuestPtr) = m.args();
+    let data = text_of_buf(m, this + SSTREAM.buf);
+    cxxstr::construct(m, dest, &data);
+    m.ret_u32(dest);
+}
+
+fn osstream_str(m: &mut Machine) {
+    let (dest, this): (GuestPtr, GuestPtr) = m.args();
+    let data = text_of_buf(m, this + OSSTREAM.buf);
+    cxxstr::construct(m, dest, &data);
+    m.ret_u32(dest);
+}
+
+fn sstream_set_str(m: &mut Machine) {
+    let (this, s): (GuestPtr, GuestPtr) = m.args();
+    let bytes = cxxstr::contents(m, s);
+    let mode = m.mem().read_u32(this + SSTREAM.buf + 32);
+    let ios = this + SSTREAM.ios;
+    if let Some(Backing::Text { data, read, write }) = m.fw.cxx.streams.by_ios.get_mut(&ios).map(|s| &mut s.backing) {
+        *write = if mode & (MODE_APP | MODE_ATE) != 0 { bytes.len() } else { 0 };
+        *data = bytes;
+        *read = 0;
+    }
+}
+
+fn osstream_ctor(m: &mut Machine) {
+    let (this, mode): (GuestPtr, u32) = m.args();
+    construct(m, this, &OSSTREAM, STRINGBUF_SIZE, Backing::Text { data: Vec::new(), read: 0, write: 0 });
+    m.mem_mut().write_u32(this + OSSTREAM.buf + 32, mode | MODE_OUT);
+    let er = cxxstr::empty_rep(m);
+    m.mem_mut().write_u32(this + OSSTREAM.buf + 36, er + 12);
+    m.ret_u32(this);
+}
+
+fn write_formatted(m: &mut Machine, os: GuestPtr, body: Vec<u8>) {
+    let ios = ios_of(m, os);
+    let out = padded(m, ios, body);
+    write_out(m, ios, &out);
+    m.ret_u32(os);
+}
+
+fn format_float_for(m: &Machine, ios: GuestPtr, v: f64) -> Vec<u8> {
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let prec = m.mem().read_i32(ios + IOS_PRECISION);
+    let upper = flags & F_UPPERCASE != 0;
+    let fixed = flags & F_FIXED != 0;
+    let sci = flags & F_SCIENTIFIC != 0;
+    let (conv, precision) = match (fixed, sci) {
+        (true, false) => (b'f', Some(prec.max(0) as usize)),
+        (false, true) => (b'e', Some(prec.max(0) as usize)),
+        (true, true) => (b'a', None),
+        _ => (b'g', Some(if prec < 0 { 6 } else { prec as usize })),
+    };
+    let conv = if upper { conv.to_ascii_uppercase() } else { conv };
+    crate::libc::printf::format_double(v, conv, precision, flags & F_SHOWPOINT != 0, flags & F_SHOWPOS != 0)
+}
+
+fn os_insert_double(m: &mut Machine) {
+    let (os, v): (GuestPtr, f64) = m.args();
+    let ios = ios_of(m, os);
+    let body = format_float_for(m, ios, v);
+    write_formatted(m, os, body);
+}
+
+fn os_insert_float(m: &mut Machine) {
+    let (os, v): (GuestPtr, f32) = m.args();
+    let ios = ios_of(m, os);
+    let body = format_float_for(m, ios, v as f64);
+    write_formatted(m, os, body);
+}
+
+fn os_insert_ushort(m: &mut Machine) {
+    let (os, v): (GuestPtr, u16) = m.args();
+    let ios = ios_of(m, os);
+    let body = format_integer(m, ios, v as i128, Some(v as u64));
+    write_formatted(m, os, body);
+}
+
+fn os_insert_short(m: &mut Machine) {
+    let (os, v): (GuestPtr, i16) = m.args();
+    let ios = ios_of(m, os);
+    let body = format_integer(m, ios, v as i128, Some(v as u16 as u64));
+    write_formatted(m, os, body);
+}
+
+fn os_insert_ulonglong(m: &mut Machine) {
+    let (os, v): (GuestPtr, u64) = m.args();
+    let ios = ios_of(m, os);
+    let body = format_integer(m, ios, v as i128, Some(v));
+    write_formatted(m, os, body);
+}
+
+fn os_insert_manip(m: &mut Machine) {
+    let (os, f): (GuestPtr, GuestPtr) = m.args();
+    let (r, _) = m.call_guest(f, &[os]);
+    m.ret_u32(r);
+}
+
+fn std_endl(m: &mut Machine) {
+    let (os,): (GuestPtr,) = m.args();
+    let ios = ios_of(m, os);
+    write_out(m, ios, b"\n");
+    if let Some(Backing::Stdout) = m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing) {
+        let _ = std::io::stdout().flush();
+    }
+    if let Some(Backing::File { file: Some(f) }) = m.fw.cxx.streams.by_ios.get_mut(&ios).map(|s| &mut s.backing) {
+        let _ = f.flush();
+    }
+    m.ret_u32(os);
+}
+
+fn os_insert_cstr(m: &mut Machine) {
+    let (os, p): (GuestPtr, GuestPtr) = m.args();
+    if p == 0 {
+        let ios = ios_of(m, os);
+        add_state(m, ios, BADBIT);
+        m.ret_u32(os);
+        return;
+    }
+    let bytes = m.mem().cstr_bytes(p).to_vec();
+    write_formatted(m, os, bytes);
+}
+
+fn os_insert_char(m: &mut Machine) {
+    let (os, c): (GuestPtr, u8) = m.args();
+    write_formatted(m, os, vec![c]);
+}
+
+fn os_insert_string(m: &mut Machine) {
+    let (os, s): (GuestPtr, GuestPtr) = m.args();
+    let bytes = cxxstr::contents(m, s);
+    write_formatted(m, os, bytes);
+}
+
+fn unread(m: &mut Machine, ios: GuestPtr) {
+    if !registered(m, ios) {
+        let buf = guest_buf(m, ios);
+        if buf != 0 && !sb_unget(m, buf) {
+            add_state(m, ios, BADBIT);
+        }
+        return;
+    }
+    match m.fw.cxx.streams.by_ios.get_mut(&ios).map(|s| &mut s.backing) {
+        Some(Backing::Text { read, .. }) => *read = read.saturating_sub(1),
+        Some(Backing::File { file: Some(f) }) => {
+            let _ = f.seek(SeekFrom::Current(-1));
+        }
+        _ => {}
+    }
+}
+
+fn extract_token(m: &mut Machine, is: GuestPtr, accept: impl Fn(&[u8], u8) -> bool) -> Option<String> {
+    let ios = ios_of(m, is);
+    if state(m, ios) & (BADBIT | FAILBIT | EOFBIT) != 0 {
+        add_state(m, ios, FAILBIT);
+        return None;
+    }
+    let skip = m.mem().read_u32(ios + IOS_FLAGS) & F_SKIPWS != 0;
+    let mut tok = Vec::new();
+    loop {
+        match read_byte(m, ios) {
+            None => {
+                add_state(m, ios, EOFBIT);
+                break;
+            }
+            Some(c) if tok.is_empty() && skip && c.is_ascii_whitespace() => continue,
+            Some(c) if accept(&tok, c) => tok.push(c),
+            Some(_) => {
+                unread(m, ios);
+                break;
+            }
+        }
+    }
+    if tok.is_empty() {
+        add_state(m, ios, FAILBIT);
+        return None;
+    }
+    Some(String::from_utf8_lossy(&tok).to_string())
+}
+
+fn number_char(tok: &[u8], c: u8, float: bool) -> bool {
+    if c.is_ascii_digit() {
+        return true;
+    }
+    if (c == b'-' || c == b'+') && (tok.is_empty() || (float && matches!(tok.last(), Some(b'e') | Some(b'E')))) {
+        return true;
+    }
+    float && ((c == b'.' && !tok.contains(&b'.')) || ((c == b'e' || c == b'E') && !tok.iter().any(|x| *x == b'e' || *x == b'E') && tok.iter().any(|x| x.is_ascii_digit())))
+}
+
+fn is_extract_double(m: &mut Machine) {
+    let (is, out): (GuestPtr, GuestPtr) = m.args();
+    if let Some(t) = extract_token(m, is, |t, c| number_char(t, c, true)) {
+        match t.parse::<f64>() {
+            Ok(v) => m.mem_mut().write_f64(out, v),
+            Err(_) => {
+                let ios = ios_of(m, is);
+                add_state(m, ios, FAILBIT);
+            }
+        }
+    }
+    m.ret_u32(is);
+}
+
+fn is_extract_uint(m: &mut Machine) {
+    let (is, out): (GuestPtr, GuestPtr) = m.args();
+    if let Some(t) = extract_token(m, is, |t, c| number_char(t, c, false)) {
+        let v = t.parse::<i64>().ok().filter(|v| *v >= -(u32::MAX as i64) && *v <= u32::MAX as i64);
+        match v {
+            Some(v) => m.mem_mut().write_u32(out, v as u32),
+            None => {
+                let ios = ios_of(m, is);
+                add_state(m, ios, FAILBIT);
+            }
+        }
+    }
+    m.ret_u32(is);
+}
+
+fn is_extract_longlong(m: &mut Machine) {
+    let (is, out): (GuestPtr, GuestPtr) = m.args();
+    if let Some(t) = extract_token(m, is, |t, c| number_char(t, c, false)) {
+        match t.parse::<i64>() {
+            Ok(v) => m.mem_mut().write_u64(out, v as u64),
+            Err(_) => {
+                let ios = ios_of(m, is);
+                add_state(m, ios, FAILBIT);
+            }
+        }
+    }
+    m.ret_u32(is);
+}
+
+fn ios_fixed(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(4);
+    m.mem_mut().write_u32(p, F_FIXED);
+    p
+}
+
+fn ios_scientific(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(4);
+    m.mem_mut().write_u32(p, F_SCIENTIFIC);
+    p
+}
+
+fn stringbuf_str(m: &mut Machine) {
+    let (dest, buf): (GuestPtr, GuestPtr) = m.args();
+    let ios = m.fw.cxx.streams.buf_to_ios.get(&buf).copied().unwrap_or(0);
+    let data = match m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing) {
+        Some(Backing::Text { data, .. }) => data.clone(),
+        _ => Vec::new(),
+    };
+    cxxstr::construct(m, dest, &data);
+    m.ret_u32(dest);
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("__ZNSt8ios_base4InitC1Ev", ios_init_ctor),
+    ("__ZNSt8ios_base4InitD1Ev", ios_init_dtor),
+    ("__ZNSo3putEc", os_put),
+    ("__ZNSo5flushEv", os_flush),
+    ("__ZNSo5writeEPKci", os_write),
+    ("__ZNSo9_M_insertIbEERSoT_", os_insert_bool),
+    ("__ZNSo9_M_insertIlEERSoT_", os_insert_long),
+    ("__ZNSo9_M_insertImEERSoT_", os_insert_ulong),
+    ("__ZNSo9_M_insertIxEERSoT_", os_insert_longlong),
+    ("__ZNSolsEi", os_insert_int),
+    (
+        "__ZSt16__ostream_insertIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_PKS3_i",
+        ostream_insert,
+    ),
+    ("__ZNKSt9basic_iosIcSt11char_traitsIcEE5widenEc", ios_widen),
+    ("__ZNSt9basic_iosIcSt11char_traitsIcEE5clearESt12_Ios_Iostate", ios_clear),
+    ("__ZNSi7getlineEPcic", is_getline),
+    (
+        "__ZSt7getlineIcSt11char_traitsIcESaIcEERSt13basic_istreamIT_T0_ES7_RSbIS4_S5_T1_ES4_",
+        std_getline,
+    ),
+    ("__ZNKSt13basic_filebufIcSt11char_traitsIcEE7is_openEv", filebuf_is_open),
+    (
+        "__ZNSt13basic_fstreamIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode",
+        fstream_open_rw,
+    ),
+    ("__ZNSt13basic_fstreamIcSt11char_traitsIcEE5closeEv", fstream_close_rw),
+    (
+        "__ZNSt13basic_fstreamIcSt11char_traitsIcEEC1EPKcSt13_Ios_Openmode",
+        fstream_ctor_rw,
+    ),
+    ("__ZNSt13basic_fstreamIcSt11char_traitsIcEED1Ev", fstream_dtor),
+    ("__ZNSt14basic_ifstreamIcSt11char_traitsIcEE5closeEv", ifstream_close),
+    (
+        "__ZNSt14basic_ifstreamIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode",
+        ifstream_open,
+    ),
+    (
+        "__ZNSt14basic_ifstreamIcSt11char_traitsIcEEC1EPKcSt13_Ios_Openmode",
+        ifstream_ctor,
+    ),
+    ("__ZNSt14basic_ifstreamIcSt11char_traitsIcEED1Ev", fstream_dtor),
+    ("__ZNSt14basic_ifstreamIcSt11char_traitsIcEED2Ev", ifstream_dtor_base),
+    ("__ZNSt14basic_ifstreamIcSt11char_traitsIcEEC1Ev", ifstream_ctor_default),
+    ("__ZNSt8ios_baseD2Ev", ios_base_dtor),
+    ("__ZNSt13basic_filebufIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode", filebuf_open),
+    ("__ZNSt13basic_filebufIcSt11char_traitsIcEE5closeEv", filebuf_close),
+    ("__ZNSi3getERc", is_get_char),
+    ("__ZNSi5seekgExSt12_Ios_Seekdir", is_seekg_dir),
+    ("__ZNSi5seekgESt4fposI11__mbstate_tE", is_seekg_pos),
+    ("__ZNSi5tellgEv", is_tellg),
+    ("__ZNSo5tellpEv", os_tellp),
+    ("__ZNSo9_M_insertIPKvEERSoT_", os_insert_pointer),
+    ("__ZNSt14basic_ofstreamIcSt11char_traitsIcEE5closeEv", ofstream_close),
+    (
+        "__ZNSt14basic_ofstreamIcSt11char_traitsIcEEC1EPKcSt13_Ios_Openmode",
+        ofstream_ctor,
+    ),
+    ("__ZNSt14basic_ofstreamIcSt11char_traitsIcEED1Ev", fstream_dtor),
+    (
+        "__ZNSt18basic_stringstreamIcSt11char_traitsIcESaIcEEC1ERKSsSt13_Ios_Openmode",
+        sstream_ctor_str,
+    ),
+    (
+        "__ZNSt18basic_stringstreamIcSt11char_traitsIcESaIcEEC1ESt13_Ios_Openmode",
+        sstream_ctor_mode,
+    ),
+    ("__ZNSt18basic_stringstreamIcSt11char_traitsIcESaIcEED1Ev", fstream_dtor),
+    ("__ZNKSt15basic_stringbufIcSt11char_traitsIcESaIcEE3strEv", stringbuf_str),
+    ("__ZNKSt18basic_stringstreamIcSt11char_traitsIcESaIcEE3strEv", sstream_str),
+    ("__ZNKSt19basic_ostringstreamIcSt11char_traitsIcESaIcEE3strEv", osstream_str),
+    ("__ZNSt18basic_stringstreamIcSt11char_traitsIcESaIcEE3strERKSs", sstream_set_str),
+    ("__ZNSt19basic_ostringstreamIcSt11char_traitsIcESaIcEEC1ESt13_Ios_Openmode", osstream_ctor),
+    ("__ZNSt19basic_ostringstreamIcSt11char_traitsIcESaIcEEC2ESt13_Ios_Openmode", osstream_ctor),
+    ("__ZNSt19basic_ostringstreamIcSt11char_traitsIcESaIcEED1Ev", fstream_dtor),
+    ("__ZNSt19basic_ostringstreamIcSt11char_traitsIcESaIcEED2Ev", fstream_dtor),
+    ("__ZNSolsEd", os_insert_double),
+    ("__ZNSolsEf", os_insert_float),
+    ("__ZNSolsEj", os_insert_ulong),
+    ("__ZNSolsEm", os_insert_ulong),
+    ("__ZNSolsEs", os_insert_short),
+    ("__ZNSolsEt", os_insert_ushort),
+    ("__ZNSolsEx", os_insert_longlong),
+    ("__ZNSolsEy", os_insert_ulonglong),
+    ("__ZNSolsEPFRSoS_E", os_insert_manip),
+    ("__ZSt4endlIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_", std_endl),
+    ("__ZStlsISt11char_traitsIcEERSt13basic_ostreamIcT_ES5_PKc", os_insert_cstr),
+    ("__ZStlsISt11char_traitsIcEERSt13basic_ostreamIcT_ES5_c", os_insert_char),
+    ("__ZStlsIcSt11char_traitsIcESaIcEERSt13basic_ostreamIT_T0_ES7_RKSbIS4_S5_T1_E", os_insert_string),
+    ("__ZNSirsERd", is_extract_double),
+    ("__ZNSirsERj", is_extract_uint),
+    ("__ZNSirsERx", is_extract_longlong),
+    ("__ZNSirsERi", is_extract_int),
+    ("__ZNSi10_M_extractIdEERSiRT_", is_extract_double),
+    ("__ZNSi10_M_extractIfEERSiRT_", is_extract_float),
+    ("__ZNSi10_M_extractIjEERSiRT_", is_extract_uint),
+    ("__ZNSi3getEv", is_get_int),
+    ("__ZNSi4peekEv", is_peek),
+    ("__ZNSiD1Ev", istream_d1),
+    ("__ZNSiD0Ev", istream_d0),
+    ("__ZTv0_n12_NSiD1Ev", istream_thunk_d1),
+    ("__ZTv0_n12_NSiD0Ev", istream_thunk_d0),
+    ("__ZStrsIcSt11char_traitsIcESaIcEERSt13basic_istreamIT_T0_ES7_RSbIS4_S5_T1_E", is_extract_string),
+    ("__ZNSo9_M_insertIdEERSoT_", os_insert_double),
+    ("__ZNSo9_M_insertIyEERSoT_", os_insert_ulonglong),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE4syncEv", base_sync),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE5imbueERKSt6locale", base_imbue),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE5uflowEv", base_uflow),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE6setbufEPci", base_setbuf),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE6xsgetnEPci", base_xsgetn),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE6xsputnEPKci", base_xsputn),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE7seekoffExSt12_Ios_SeekdirSt13_Ios_Openmode", base_seek_fail),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE7seekposESt4fposI11__mbstate_tESt13_Ios_Openmode", base_seek_fail),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE8overflowEi", base_eof1),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE9pbackfailEi", base_eof1),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE9showmanycEv", base_showmanyc),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE9underflowEv", base_eof),
+    ("__ZNSt15basic_stringbufIcSt11char_traitsIcESaIcEE7_M_syncEPcmm", stringbuf_m_sync),
+    ("__ZNSt19basic_istringstreamIcSt11char_traitsIcESaIcEEC1ERKSsSt13_Ios_Openmode", isstream_ctor_str),
+    ("__ZNSt19basic_istringstreamIcSt11char_traitsIcESaIcEEC2ERKSsSt13_Ios_Openmode", isstream_ctor_str),
+    ("__ZNSt6localeC1Ev", locale_ctor),
+    ("__ZNSt6localeC1EPKc", locale_named),
+    ("__ZNSt6localeC2EPKc", locale_named),
+    ("__ZNKSt6locale2id5_M_idEv", locale_id_m_id),
+    ("__ZSt9use_facetISt5ctypeIcEERKT_RKSt6locale", use_facet_ctype_char),
+    ("__ZSt9use_facetISt5ctypeIwEERKT_RKSt6locale", use_facet_ctype_wchar),
+    ("__ZNSt6localeC2Ev", locale_ctor),
+    ("__ZNSt6localeD1Ev", locale_dtor),
+    ("__ZNSt6localeD2Ev", locale_dtor),
+    ("__ZNSt8ios_baseC2Ev", ios_base_ctor),
+    ("__ZNSt9basic_iosIcSt11char_traitsIcEE4initEPSt15basic_streambufIcS1_E", basic_ios_init),
+];
+
+pub const DATA: &[(&str, crate::frameworks::DataFn)] =
+    &[("__ZSt4cout", cout_sym), ("__ZSt4cerr", cerr_sym), ("__ZNSt8ios_base5fixedE", ios_fixed), ("__ZNSt8ios_base10scientificE", ios_scientific), ("__ZTTSt14basic_ifstreamIcSt11char_traitsIcEE", ifstream_vtt),
+    ("__ZTTSt19basic_ostringstreamIcSt11char_traitsIcESaIcEE", osstream_vtt),
+    ("__ZTTSt19basic_istringstreamIcSt11char_traitsIcESaIcEE", isstream_vtt),
+    ("__ZTTSt18basic_stringstreamIcSt11char_traitsIcESaIcEE", sstream_vtt),
+    ("__ZTVSt15basic_streambufIcSt11char_traitsIcEE", streambuf_base_symbol),
+    ("__ZTVSt15basic_stringbufIcSt11char_traitsIcESaIcEE", stringbuf_symbol),
+    ("__ZTVSt9basic_iosIcSt11char_traitsIcEE", basic_ios_symbol),
+    ("__ZTISd", ti_iostream),
+    ("__ZNSt8numpunctIwE2idE", numpunct_wchar_id),
+    ("__ZTISi", ti_istream),
+    ("__ZTISt15basic_streambufIcSt11char_traitsIcEE", ti_streambuf)];

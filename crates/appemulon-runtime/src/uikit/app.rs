@@ -1,0 +1,417 @@
+use crate::foundation::{notification, string};
+use crate::objc::{self, alloc_object, msg, msg_class, responds_to, ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+
+fn fire_animation_stops(m: &mut Machine) {
+    let now = m.now_seconds();
+    let mut due = Vec::new();
+    let mut i = 0;
+    while i < m.fw.uikit.pending_stops.len() {
+        if m.fw.uikit.pending_stops[i].0 <= now {
+            due.push(m.fw.uikit.pending_stops.remove(i));
+        } else {
+            i += 1;
+        }
+    }
+    for (_, target, s, args) in due {
+        objc::msg_send(m, target, s, &args);
+        objc::release(m, target);
+    }
+}
+
+pub fn pump_host(m: &mut Machine) {
+    fire_animation_stops(m);
+    super::notifications::deliver_due(m);
+    let windows = m.fw.uikit.windows.clone();
+    for w in windows {
+        super::view::layout_tree(m, w);
+    }
+    crate::frameworks::audio::deliver_finished(m);
+    crate::frameworks::audiounit::pump_audio_threads(m);
+    super::misc::fire_display_links(m);
+    super::glkit::tick(m);
+    super::misc::deliver_accelerometer(m);
+    super::scroll::animate_scroll_views(m);
+    crate::frameworks::movieplayer::tick_movies(m);
+    super::textinput::tick(m);
+    super::gesture::tick(m);
+    super::animation::tick(m);
+    super::quartz::tick(m);
+    super::compositor::tick(m);
+    let Some(host) = m.fw.uikit.host.as_mut() else {
+        return;
+    };
+    let mut events = host.pump();
+    let now = m.now_seconds();
+    let mut i = 0;
+    let (dw, dh) = super::display_size(m);
+    while i < m.options.taps.len() {
+        let (x, y, t) = m.options.taps[i];
+        if now >= t {
+            m.options.taps.remove(i);
+            events.push(appemulon_host::HostEvent::Touch { phase: appemulon_host::TouchPhase::Began, x: x / dw, y: y / dh });
+            m.options.tap_releases.push((x, y, now + 0.1));
+        } else {
+            i += 1;
+        }
+    }
+    let mut i = 0;
+    while i < m.options.tap_releases.len() {
+        let (x, y, t) = m.options.tap_releases[i];
+        if now >= t {
+            m.options.tap_releases.remove(i);
+            events.push(appemulon_host::HostEvent::Touch { phase: appemulon_host::TouchPhase::Ended, x: x / dw, y: y / dh });
+        } else {
+            i += 1;
+        }
+    }
+    for e in events {
+        match e {
+            appemulon_host::HostEvent::Touch { phase, x, y } => super::touch::handle_host_touch(m, phase, x, y),
+            appemulon_host::HostEvent::Text(t) => super::textinput::insert_text(m, &t),
+            appemulon_host::HostEvent::Key(k) => super::textinput::key(m, k),
+            appemulon_host::HostEvent::RotateDevice => rotate_device(m),
+            appemulon_host::HostEvent::Quit => terminate(m),
+        }
+    }
+}
+
+fn orientation_file(m: &Machine) -> std::path::PathBuf {
+    let mut name = m.bundle.sandbox.as_os_str().to_owned();
+    name.push(".orientation");
+    std::path::PathBuf::from(name)
+}
+
+fn saved_orientation(m: &Machine) -> Option<i32> {
+    let v: i32 = std::fs::read_to_string(orientation_file(m)).ok()?.trim().parse().ok()?;
+    (1..=4).contains(&v).then_some(v)
+}
+
+fn rotate_device(m: &mut Machine) {
+    let next = match m.fw.uikit.device_orientation {
+        1 => 4,
+        4 => 2,
+        2 => 3,
+        _ => 1,
+    };
+    super::set_device_orientation(m, next);
+    let _ = std::fs::write(orientation_file(m), next.to_string());
+    let device = msg_class(m, "UIDevice", "currentDevice", &[]);
+    let n = string::get_or_constant(m, "UIDeviceOrientationDidChangeNotification");
+    let note = notification::new_notification(m, n, device, NIL);
+    notification::post(m, note);
+}
+
+fn post(m: &mut Machine, name: &str) {
+    let app = m.fw.uikit.application;
+    let n = string::get_or_constant(m, name);
+    let note = notification::new_notification(m, n, app, NIL);
+    notification::post(m, note);
+}
+
+fn terminate(m: &mut Machine) -> ! {
+    let app = m.fw.uikit.application;
+    let delegate = m.fw.uikit.delegate;
+    if responds_to(m, delegate, "applicationWillResignActive:") {
+        msg(m, delegate, "applicationWillResignActive:", &[app]);
+    }
+    post(m, "UIApplicationWillResignActiveNotification");
+    if responds_to(m, delegate, "applicationDidEnterBackground:") {
+        msg(m, delegate, "applicationDidEnterBackground:", &[app]);
+    }
+    post(m, "UIApplicationDidEnterBackgroundNotification");
+    if responds_to(m, delegate, "applicationWillTerminate:") {
+        msg(m, delegate, "applicationWillTerminate:", &[app]);
+    }
+    post(m, "UIApplicationWillTerminateNotification");
+    crate::foundation::defaults::synchronize(m);
+    crate::libc::exit_process(m, 0)
+}
+
+pub fn display_name(m: &Machine) -> String {
+    m.bundle
+        .string("CFBundleDisplayName")
+        .or(m.bundle.string("CFBundleName"))
+        .unwrap_or("AppEmulon")
+        .to_string()
+}
+
+pub fn set_badge(m: &mut Machine, n: i32) {
+    m.fw.uikit.badge = n;
+    let name = display_name(m);
+    let title = if n > 0 { format!("{name} ({n})") } else { name };
+    if let Some(h) = m.fw.uikit.host.as_ref() {
+        h.set_title(&title);
+    }
+}
+
+fn initial_orientation(m: &Machine) -> i32 {
+    let list = m
+        .bundle
+        .info
+        .get("UISupportedInterfaceOrientations~iphone")
+        .or_else(|| m.bundle.info.get("UISupportedInterfaceOrientations"))
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_string().map(str::to_string)).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let initial = m.bundle.string("UIInterfaceOrientation").map(str::to_string);
+    let pick = initial.or_else(|| if list.iter().any(|o| o == "UIInterfaceOrientationPortrait") { None } else { list.first().cloned() });
+    match pick.as_deref() {
+        Some("UIInterfaceOrientationLandscapeRight") => 3,
+        Some("UIInterfaceOrientationLandscapeLeft") => 4,
+        Some("UIInterfaceOrientationPortraitUpsideDown") => 2,
+        _ => 1,
+    }
+}
+
+pub fn ui_application_main(m: &mut Machine) {
+    let (_argc, _argv, principal, delegate_name): (i32, GuestPtr, Id, Id) = m.args();
+    let title = display_name(m);
+    let orientation = initial_orientation(m);
+    m.fw.uikit.device_orientation = saved_orientation(m).unwrap_or(orientation);
+    m.fw.uikit.status_bar_orientation = orientation;
+    let (dw, dh) = super::display_size(m);
+    let w = (dw * super::screen_scale()) as u32;
+    let h = (dh * super::screen_scale()) as u32;
+    match appemulon_host::Host::new(&title, w, h) {
+        Ok(host) => m.fw.uikit.host = Some(host),
+        Err(e) => m.crash(&format!("cannot open host window: {e}")),
+    }
+    super::icon::install(m);
+    m.fw.uikit.status_bar_hidden = m
+        .bundle
+        .info
+        .get("UIStatusBarHidden")
+        .and_then(|v| v.as_boolean())
+        .unwrap_or(false);
+    let app_cls = if principal != NIL {
+        let n = string::to_rust(m, principal);
+        m.objc
+            .class_named(&n)
+            .unwrap_or_else(|| m.crash(&format!("principal class {n} not found")))
+    } else {
+        objc::class_named(m, "UIApplication")
+    };
+    let app = msg(m, app_cls, "alloc", &[]);
+    m.objc.refcounts.remove(&app);
+    m.fw.uikit.application = app;
+    let app = msg(m, app, "init", &[]);
+    m.fw.uikit.application = app;
+    let main_nib = m.bundle.string("NSMainNibFile").or_else(|| m.bundle.string("NSMainNibFile~iphone")).map(str::to_string);
+    if delegate_name == NIL && main_nib.is_none() {
+        m.crash("UIApplicationMain called without a delegate class name or main nib");
+    }
+    if delegate_name != NIL {
+        let dn = string::to_rust(m, delegate_name);
+        let dcls = m
+            .objc
+            .class_named(&dn)
+            .unwrap_or_else(|| m.crash(&format!("application delegate class {dn} not found")));
+        let delegate = msg(m, dcls, "alloc", &[]);
+        let delegate = msg(m, delegate, "init", &[]);
+        m.fw.uikit.delegate = delegate;
+    }
+    if let Some(nib) = main_nib {
+        objc::push_pool(m);
+        super::nib::load_main_nib(m, &nib, app);
+        objc::pop_pool(m);
+    }
+    let delegate = m.fw.uikit.delegate;
+    if delegate == NIL {
+        m.crash("the main nib did not connect an application delegate");
+    }
+    let storyboard_window = match super::storyboard::main_storyboard_name(m) {
+        Some(name) if m.bundle.string("NSMainNibFile").is_none() && m.bundle.string("NSMainNibFile~iphone").is_none() => {
+            objc::push_pool(m);
+            let w = super::storyboard::load_main_interface(m, &name, delegate);
+            objc::pop_pool(m);
+            w
+        }
+        _ => NIL,
+    };
+    objc::push_pool(m);
+    if responds_to(m, delegate, "application:didFinishLaunchingWithOptions:") {
+        msg(m, delegate, "application:didFinishLaunchingWithOptions:", &[app, NIL]);
+    } else if responds_to(m, delegate, "applicationDidFinishLaunching:") {
+        msg(m, delegate, "applicationDidFinishLaunching:", &[app]);
+    }
+    if storyboard_window != NIL && !m.fw.uikit.windows.contains(&storyboard_window) {
+        msg(m, storyboard_window, "makeKeyAndVisible", &[]);
+    }
+    post(m, "UIApplicationDidFinishLaunchingNotification");
+    if responds_to(m, delegate, "applicationDidBecomeActive:") {
+        msg(m, delegate, "applicationDidBecomeActive:", &[app]);
+    }
+    post(m, "UIApplicationDidBecomeActiveNotification");
+    objc::pop_pool(m);
+    crate::foundation::runloop::run_until(m, f64::INFINITY);
+    terminate(m);
+}
+
+fn shared_application(m: &mut Machine) {
+    let r = m.fw.uikit.application;
+    m.ret_u32(r);
+}
+
+fn app_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(this);
+}
+
+fn app_delegate(m: &mut Machine) {
+    let r = m.fw.uikit.delegate;
+    m.ret_u32(r);
+}
+
+fn app_set_delegate(m: &mut Machine) {
+    let (_this, _sel, d): (Id, Sel, Id) = m.args();
+    m.fw.uikit.delegate = d;
+}
+
+fn app_key_window(m: &mut Machine) {
+    let r = m.fw.uikit.key_window;
+    m.ret_u32(r);
+}
+
+fn app_windows(m: &mut Machine) {
+    let w = m.fw.uikit.windows.clone();
+    let r = crate::foundation::array::new_array_autoreleased(m, &w);
+    m.ret_u32(r);
+}
+
+fn app_status_bar_orientation(m: &mut Machine) {
+    m.ret_i32(m.fw.uikit.status_bar_orientation);
+}
+
+fn app_set_status_bar_orientation(m: &mut Machine) {
+    let (_this, _sel, o, _animated): (Id, Sel, i32, bool) = m.args();
+    m.fw.uikit.status_bar_orientation = o;
+}
+
+fn app_status_bar_orientation_duration(m: &mut Machine) {
+    m.ret_f64(0.3);
+}
+
+fn app_set_status_bar_hidden(m: &mut Machine) {
+    let (_this, _sel, h): (Id, Sel, bool) = m.args();
+    m.fw.uikit.status_bar_hidden = h;
+}
+
+fn app_is_status_bar_hidden(m: &mut Machine) {
+    m.ret_bool(m.fw.uikit.status_bar_hidden);
+}
+
+fn app_set_idle_timer_disabled(m: &mut Machine) {
+    let (_this, _sel, v): (Id, Sel, bool) = m.args();
+    m.fw.uikit.idle_timer_disabled = v;
+}
+
+fn app_idle_timer_disabled(m: &mut Machine) {
+    m.ret_bool(m.fw.uikit.idle_timer_disabled);
+}
+
+fn app_application_state(m: &mut Machine) {
+    m.ret_i32(0);
+}
+
+fn app_open_url(m: &mut Machine) {
+    let (_this, _sel, _url): (Id, Sel, Id) = m.args();
+    m.ret_bool(false);
+}
+
+fn app_register_remote(m: &mut Machine) {
+    let (this, _sel, _types): (Id, Sel, u32) = m.args();
+    fail_remote_registration(m, this);
+}
+
+pub fn fail_remote_registration(m: &mut Machine, this: Id) {
+    let delegate = m.fw.uikit.delegate;
+    if responds_to(m, delegate, "application:didFailToRegisterForRemoteNotificationsWithError:") {
+        let e = crate::foundation::error::new_error(m, "NSCocoaErrorDomain", 3010, "remote notifications are not supported on this device");
+        msg(m, delegate, "application:didFailToRegisterForRemoteNotificationsWithError:", &[this, e]);
+    }
+}
+
+fn app_set_badge(m: &mut Machine) {
+    let (_this, _sel, n): (Id, Sel, i32) = m.args();
+    set_badge(m, n);
+}
+
+fn app_badge(m: &mut Machine) {
+    m.ret_i32(m.fw.uikit.badge);
+}
+
+fn app_noop(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+}
+
+fn app_set_network_indicator(m: &mut Machine) {
+    let (_this, _sel, v): (Id, Sel, bool) = m.args();
+    m.fw.uikit.network_indicator = v;
+}
+
+fn app_is_ignoring(m: &mut Machine) {
+    m.ret_bool(false);
+}
+
+fn app_send_action(m: &mut Machine) {
+    let (_this, _sel, action, target, sender, event): (Id, Sel, Sel, Id, Id, Id) = m.args();
+    if target != NIL {
+        objc::msg_send(m, target, action, &[sender, event]);
+        m.ret_bool(true);
+    } else {
+        m.ret_bool(false);
+    }
+}
+
+fn app_class_alloc(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    if m.fw.uikit.application != NIL {
+        objc::raise_exception(m, "NSInternalInconsistencyException", "There can only be one UIApplication instance.");
+    }
+    let o = alloc_object(m, cls);
+    m.ret_u32(o);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
+    name: "UIApplication",
+    superclass: Some("UIResponder"),
+    class_methods: &[
+        ("sharedApplication", shared_application),
+        ("alloc", app_class_alloc),
+    ],
+    instance_methods: &[
+        ("init", app_init),
+        ("delegate", app_delegate),
+        ("setDelegate:", app_set_delegate),
+        ("keyWindow", app_key_window),
+        ("windows", app_windows),
+        ("statusBarOrientation", app_status_bar_orientation),
+        ("setStatusBarOrientation:animated:", app_set_status_bar_orientation),
+        ("statusBarOrientationAnimationDuration", app_status_bar_orientation_duration),
+        ("setStatusBarHidden:", app_set_status_bar_hidden),
+        ("setStatusBarHidden:animated:", app_set_status_bar_hidden),
+        ("setStatusBarHidden:withAnimation:", app_set_status_bar_hidden),
+        ("isStatusBarHidden", app_is_status_bar_hidden),
+        ("setIdleTimerDisabled:", app_set_idle_timer_disabled),
+        ("isIdleTimerDisabled", app_idle_timer_disabled),
+        ("applicationState", app_application_state),
+        ("openURL:", app_open_url),
+        ("canOpenURL:", app_open_url),
+        ("registerForRemoteNotificationTypes:", app_register_remote),
+        ("setApplicationIconBadgeNumber:", app_set_badge),
+        ("applicationIconBadgeNumber", app_badge),
+        ("scheduleLocalNotification:", super::notifications::app_schedule),
+        ("presentLocalNotificationNow:", super::notifications::app_present_now),
+        ("cancelLocalNotification:", super::notifications::app_cancel),
+        ("cancelAllLocalNotifications", super::notifications::app_cancel_all),
+        ("scheduledLocalNotifications", super::notifications::app_scheduled),
+        ("setScheduledLocalNotifications:", super::notifications::app_set_scheduled),
+        ("beginIgnoringInteractionEvents", app_noop),
+        ("endIgnoringInteractionEvents", app_noop),
+        ("isIgnoringInteractionEvents", app_is_ignoring),
+        ("setNetworkActivityIndicatorVisible:", app_set_network_indicator),
+        ("sendAction:to:from:forEvent:", app_send_action),
+    ],
+}];

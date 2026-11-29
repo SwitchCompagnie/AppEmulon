@@ -1,0 +1,537 @@
+use super::number::NumberData;
+use super::string::{new_autoreleased, to_rust};
+use crate::libc::time::civil_from_days;
+use crate::objc::{self, alloc_object, autorelease, ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+
+pub const LOCALE_ID: &str = "en_US";
+
+fn singleton_locale(m: &mut Machine, cls: Class) -> Id {
+    if m.fw.foundation.locale == 0 {
+        let o = alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        m.fw.foundation.locale = o;
+    }
+    m.fw.foundation.locale
+}
+
+fn current_locale(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let r = singleton_locale(m, cls);
+    m.ret_u32(r);
+}
+
+fn init_with_identifier(m: &mut Machine) {
+    let (this, _sel, _id): (Id, Sel, Id) = m.args();
+    m.ret_u32(this);
+}
+
+fn preferred_languages(m: &mut Machine) {
+    let en = new_autoreleased(m, "en");
+    let r = super::array::new_array_autoreleased(m, &[en]);
+    m.ret_u32(r);
+}
+
+fn locale_identifier(m: &mut Machine) {
+    let r = new_autoreleased(m, LOCALE_ID);
+    m.ret_u32(r);
+}
+
+pub fn locale_value(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "locale:countryCode" | "NSLocaleCountryCode" | "kCFLocaleCountryCodeKey" => "US",
+        "locale:languageCode" | "NSLocaleLanguageCode" | "kCFLocaleLanguageCodeKey" => "en",
+        "locale:currencyCode" | "NSLocaleCurrencyCode" | "currency" => "USD",
+        "locale:currencySymbol" | "NSLocaleCurrencySymbol" => "$",
+        "locale:decimalSeparator" | "NSLocaleDecimalSeparator" | "decimal" => ".",
+        "locale:groupingSeparator" | "NSLocaleGroupingSeparator" | "grouping" => ",",
+        "locale:identifier" | "NSLocaleIdentifier" => LOCALE_ID,
+        "locale:usesMetricSystem" | "NSLocaleUsesMetricSystem" => "0",
+        _ => return None,
+    })
+}
+
+fn object_for_key(m: &mut Machine) {
+    let (_this, _sel, key): (Id, Sel, Id) = m.args();
+    let k = to_rust(m, key);
+    let r = match locale_value(&k) {
+        Some("0") => super::number::new_number_autoreleased(m, NumberData::Bool(false)),
+        Some(v) => new_autoreleased(m, v),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn display_name(m: &mut Machine) {
+    let (_this, _sel, key, value): (Id, Sel, Id, Id) = m.args();
+    let k = to_rust(m, key);
+    let v = to_rust(m, value);
+    let name = match (k.as_str(), v.as_str()) {
+        (_, "en") => "English".to_string(),
+        (_, "US") => "United States".to_string(),
+        (_, "en_US") => "English (United States)".to_string(),
+        (_, "USD") => "US Dollar".to_string(),
+        _ => v,
+    };
+    let r = new_autoreleased(m, &name);
+    m.ret_u32(r);
+}
+
+pub struct CalendarData;
+
+#[derive(Default, Clone, Copy)]
+pub struct Components {
+    pub year: i64,
+    pub month: i64,
+    pub day: i64,
+    pub hour: i64,
+    pub minute: i64,
+    pub second: i64,
+    pub weekday: i64,
+    pub era: i64,
+    pub week: i64,
+    pub weekday_ordinal: i64,
+}
+
+const UNDEFINED: i64 = 0x7fff_ffff;
+
+fn current_calendar(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, CalendarData);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn init_calendar(m: &mut Machine) {
+    let (this, _sel, _ident): (Id, Sel, Id) = m.args();
+    m.objc.set_host(this, CalendarData);
+    m.ret_u32(this);
+}
+
+fn days_from_civil(y: i64, mo: i64, d: i64) -> i64 {
+    let y = if mo <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn components_from_date(m: &mut Machine) {
+    let (_this, _sel, _units, date): (Id, Sel, u32, Id) = m.args();
+    let t = super::date::interval_of(m, date) + super::date::REFERENCE_EPOCH;
+    let secs = t.floor() as i64;
+    let days = secs.div_euclid(86400);
+    let rem = secs.rem_euclid(86400);
+    let (y, mo, d) = civil_from_days(days);
+    let comps = Components {
+        year: y,
+        month: mo,
+        day: d,
+        hour: rem / 3600,
+        minute: (rem / 60) % 60,
+        second: rem % 60,
+        weekday: (days + 4).rem_euclid(7) + 1,
+        era: 1,
+        week: week_of_year(y, days),
+        weekday_ordinal: (d - 1) / 7 + 1,
+    };
+    let cls = objc::class_named(m, "NSDateComponents");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, comps);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn date_from_components(m: &mut Machine) {
+    let (_this, _sel, comps): (Id, Sel, Id) = m.args();
+    let c = m.objc.host::<Components>(comps).copied().unwrap_or_default();
+    let fix = |v: i64, d: i64| if v == UNDEFINED { d } else { v };
+    let days = days_from_civil(fix(c.year, 2001), fix(c.month, 1), fix(c.day, 1));
+    let t = days * 86400 + fix(c.hour, 0) * 3600 + fix(c.minute, 0) * 60 + fix(c.second, 0);
+    let d = super::date::new_date(m, t as f64 - super::date::REFERENCE_EPOCH);
+    let r = autorelease(m, d);
+    m.ret_u32(r);
+}
+
+fn comps_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.objc.set_host(
+        this,
+        Components {
+            year: UNDEFINED,
+            month: UNDEFINED,
+            day: UNDEFINED,
+            hour: UNDEFINED,
+            minute: UNDEFINED,
+            second: UNDEFINED,
+            weekday: UNDEFINED,
+            era: UNDEFINED,
+            week: UNDEFINED,
+            weekday_ordinal: UNDEFINED,
+        },
+    );
+    m.ret_u32(this);
+}
+
+macro_rules! comp_accessors {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = m.objc.host::<Components>(this).map(|c| c.$field).unwrap_or(UNDEFINED);
+            m.ret_i32(r as i32);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, i32) = m.args();
+            if let Some(c) = m.objc.host_mut::<Components>(this) {
+                c.$field = v as i64;
+            }
+        }
+    };
+}
+
+comp_accessors!(year, set_year, year);
+comp_accessors!(month, set_month, month);
+comp_accessors!(day, set_day, day);
+comp_accessors!(hour, set_hour, hour);
+comp_accessors!(minute, set_minute, minute);
+comp_accessors!(second, set_second, second);
+comp_accessors!(weekday, set_weekday, weekday);
+comp_accessors!(era, set_era, era);
+comp_accessors!(week, set_week, week);
+comp_accessors!(weekday_ordinal, set_weekday_ordinal, weekday_ordinal);
+
+fn week_of_year(y: i64, days: i64) -> i64 {
+    let jan1 = days_from_civil(y, 1, 1);
+    let jan1_wd = (jan1 + 4).rem_euclid(7);
+    (days - jan1 + jan1_wd) / 7 + 1
+}
+
+fn split_time(t: f64) -> (i64, i64, i64, i64) {
+    let secs = t.floor() as i64;
+    let days = secs.div_euclid(86400);
+    let (y, mo, d) = civil_from_days(days);
+    (y, mo, d, secs.rem_euclid(86400))
+}
+
+fn add_months(t: f64, months: i64) -> f64 {
+    let (y, mo, d, rem) = split_time(t);
+    let total = y * 12 + (mo - 1) + months;
+    let ny = total.div_euclid(12);
+    let nm = total.rem_euclid(12) + 1;
+    let dim = days_from_civil(if nm == 12 { ny + 1 } else { ny }, if nm == 12 { 1 } else { nm + 1 }, 1) - days_from_civil(ny, nm, 1);
+    let nd = d.min(dim);
+    (days_from_civil(ny, nm, nd) * 86400 + rem) as f64 + (t - t.floor())
+}
+
+fn components_between(m: &mut Machine) {
+    let (_this, _sel, units, from, to, _opts): (Id, Sel, u32, Id, Id, u32) = m.args();
+    let a = super::date::interval_of(m, from) + super::date::REFERENCE_EPOCH;
+    let b = super::date::interval_of(m, to) + super::date::REFERENCE_EPOCH;
+    let mut c = Components { year: UNDEFINED, month: UNDEFINED, day: UNDEFINED, hour: UNDEFINED, minute: UNDEFINED, second: UNDEFINED, weekday: UNDEFINED, era: UNDEFINED, week: UNDEFINED, weekday_ordinal: UNDEFINED };
+    let mut anchor = a;
+    if units & (4 | 8) != 0 {
+        let (y1, m1, _, _) = split_time(a);
+        let (y2, m2, _, _) = split_time(b);
+        let mut months = (y2 * 12 + m2) - (y1 * 12 + m1);
+        if months > 0 && add_months(a, months) > b {
+            months -= 1;
+        } else if months < 0 && add_months(a, months) < b {
+            months += 1;
+        }
+        if units & 4 != 0 {
+            c.year = months / 12;
+            if units & 8 != 0 {
+                c.month = months % 12;
+            } else {
+                months = c.year * 12;
+            }
+        } else {
+            c.month = months;
+        }
+        anchor = add_months(a, months);
+    }
+    let mut rem = (b - anchor).trunc() as i64;
+    if units & 256 != 0 {
+        c.week = rem / (7 * 86400);
+        rem -= c.week * 7 * 86400;
+    }
+    if units & 16 != 0 {
+        c.day = rem / 86400;
+        rem -= c.day * 86400;
+    }
+    if units & 32 != 0 {
+        c.hour = rem / 3600;
+        rem -= c.hour * 3600;
+    }
+    if units & 64 != 0 {
+        c.minute = rem / 60;
+        rem -= c.minute * 60;
+    }
+    if units & 128 != 0 {
+        c.second = rem;
+    }
+    if units & 2 != 0 {
+        c.era = 1;
+    }
+    let cls = objc::class_named(m, "NSDateComponents");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, c);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn date_by_adding(m: &mut Machine) {
+    let (_this, _sel, comps, date, _opts): (Id, Sel, Id, Id, u32) = m.args();
+    let c = m.objc.host::<Components>(comps).copied().unwrap_or_default();
+    let v = |x: i64| if x == UNDEFINED { 0 } else { x };
+    let mut t = super::date::interval_of(m, date) + super::date::REFERENCE_EPOCH;
+    let months = v(c.year) * 12 + v(c.month);
+    if months != 0 {
+        t = add_months(t, months);
+    }
+    t += ((v(c.week) * 7 + v(c.day)) * 86400 + v(c.hour) * 3600 + v(c.minute) * 60 + v(c.second)) as f64;
+    let d = super::date::new_date(m, t - super::date::REFERENCE_EPOCH);
+    let r = autorelease(m, d);
+    m.ret_u32(r);
+}
+
+pub struct FormatterData {
+    style: u32,
+    min_fraction: i32,
+    max_fraction: i32,
+    currency_code: String,
+    currency_symbol: Option<String>,
+    uses_grouping: bool,
+}
+
+fn formatter_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.objc.set_host(
+        this,
+        FormatterData {
+            style: 0,
+            min_fraction: 0,
+            max_fraction: 0,
+            currency_code: "USD".into(),
+            currency_symbol: None,
+            uses_grouping: false,
+        },
+    );
+    m.ret_u32(this);
+}
+
+fn with_formatter(m: &mut Machine, f: impl FnOnce(&mut FormatterData)) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host_mut::<FormatterData>(this) {
+        f(d);
+    }
+}
+
+fn set_number_style(m: &mut Machine) {
+    let v: u32 = crate::arg(m, 2);
+    with_formatter(m, |d| {
+        d.style = v;
+        match v {
+            1 => {
+                d.max_fraction = 3;
+                d.uses_grouping = true;
+            }
+            2 => {
+                d.min_fraction = 2;
+                d.max_fraction = 2;
+                d.uses_grouping = true;
+            }
+            _ => {}
+        }
+    });
+}
+
+fn set_max_fraction(m: &mut Machine) {
+    let v: i32 = crate::arg(m, 2);
+    with_formatter(m, |d| d.max_fraction = v);
+}
+
+fn set_min_fraction(m: &mut Machine) {
+    let v: i32 = crate::arg(m, 2);
+    with_formatter(m, |d| d.min_fraction = v);
+}
+
+fn set_uses_grouping(m: &mut Machine) {
+    let v: bool = crate::arg(m, 2);
+    with_formatter(m, |d| d.uses_grouping = v);
+}
+
+fn set_currency_code(m: &mut Machine) {
+    let s: Id = crate::arg(m, 2);
+    let code = to_rust(m, s);
+    with_formatter(m, |d| d.currency_code = code);
+}
+
+fn set_currency_symbol(m: &mut Machine) {
+    let s: Id = crate::arg(m, 2);
+    let sym = to_rust(m, s);
+    with_formatter(m, |d| d.currency_symbol = Some(sym));
+}
+
+fn set_locale(m: &mut Machine) {
+    let (_this, _sel, _loc): (Id, Sel, Id) = m.args();
+}
+
+fn group(int_part: &str) -> String {
+    let mut out = String::new();
+    let len = int_part.len();
+    for (i, c) in int_part.chars().enumerate() {
+        if i > 0 && (len - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn format_number(d: &FormatterData, v: f64) -> String {
+    let maxf = d.max_fraction.max(d.min_fraction).max(0) as usize;
+    let mut s = format!("{:.*}", maxf, v.abs());
+    if s.contains('.') {
+        let minf = d.min_fraction.max(0) as usize;
+        let (ip, fp) = s.split_once('.').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or_default();
+        let mut fp = fp;
+        while fp.len() > minf && fp.ends_with('0') {
+            fp.pop();
+        }
+        s = if fp.is_empty() { ip } else { format!("{ip}.{fp}") };
+    }
+    let (ip, fp) = match s.split_once('.') {
+        Some((a, b)) => (a.to_string(), format!(".{b}")),
+        None => (s.clone(), String::new()),
+    };
+    let ip = if d.uses_grouping { group(&ip) } else { ip };
+    let body = format!("{ip}{fp}");
+    let sign = if v < 0.0 { "-" } else { "" };
+    match d.style {
+        2 => {
+            let sym = d.currency_symbol.clone().unwrap_or_else(|| match d.currency_code.as_str() {
+                "USD" => "$".into(),
+                "EUR" => "€".into(),
+                "GBP" => "£".into(),
+                c => format!("{c} "),
+            });
+            format!("{sign}{sym}{body}")
+        }
+        3 => format!("{sign}{}%", group(&format!("{:.0}", v.abs() * 100.0))),
+        _ => format!("{sign}{body}"),
+    }
+}
+
+fn string_from_number(m: &mut Machine) {
+    let (this, _sel, num): (Id, Sel, Id) = m.args();
+    let v = super::number::number_of(m, num).map(|n| n.as_f64()).unwrap_or(0.0);
+    let s = match m.objc.host::<FormatterData>(this) {
+        Some(d) => format_number(d, v),
+        None => super::number::format_g(v, 15),
+    };
+    let r = new_autoreleased(m, &s);
+    m.ret_u32(r);
+}
+
+fn number_from_string(m: &mut Machine) {
+    let (_this, _sel, s): (Id, Sel, Id) = m.args();
+    let t: String = to_rust(m, s).chars().filter(|c| *c != ',' && *c != '$').collect();
+    let (v, n) = crate::libc::parse_float_prefix(t.trim().as_bytes());
+    let r = if n == 0 || n != t.trim().len() {
+        NIL
+    } else if v.fract() == 0.0 && v.abs() < 9e15 {
+        super::number::new_number_autoreleased(m, NumberData::Int(v as i64))
+    } else {
+        super::number::new_number_autoreleased(m, NumberData::Double(v))
+    };
+    m.ret_u32(r);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "NSLocale",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("currentLocale", current_locale),
+            ("systemLocale", current_locale),
+            ("autoupdatingCurrentLocale", current_locale),
+            ("preferredLanguages", preferred_languages),
+        ],
+        instance_methods: &[
+            ("initWithLocaleIdentifier:", init_with_identifier),
+            ("localeIdentifier", locale_identifier),
+            ("objectForKey:", object_for_key),
+            ("displayNameForKey:value:", display_name),
+        ],
+    },
+    ClassTemplate {
+        name: "NSCalendar",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("currentCalendar", current_calendar),
+            ("autoupdatingCurrentCalendar", current_calendar),
+        ],
+        instance_methods: &[
+            ("initWithCalendarIdentifier:", init_calendar),
+            ("components:fromDate:", components_from_date),
+            ("components:fromDate:toDate:options:", components_between),
+            ("dateByAddingComponents:toDate:options:", date_by_adding),
+            ("dateFromComponents:", date_from_components),
+        ],
+    },
+    ClassTemplate {
+        name: "NSDateComponents",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", comps_init),
+            ("year", year),
+            ("setYear:", set_year),
+            ("month", month),
+            ("setMonth:", set_month),
+            ("day", day),
+            ("setDay:", set_day),
+            ("hour", hour),
+            ("setHour:", set_hour),
+            ("minute", minute),
+            ("setMinute:", set_minute),
+            ("second", second),
+            ("setSecond:", set_second),
+            ("weekday", weekday),
+            ("setWeekday:", set_weekday),
+            ("era", era),
+            ("setEra:", set_era),
+            ("week", week),
+            ("setWeek:", set_week),
+            ("weekdayOrdinal", weekday_ordinal),
+            ("setWeekdayOrdinal:", set_weekday_ordinal),
+        ],
+    },
+    ClassTemplate {
+        name: "NSFormatter",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[],
+    },
+    ClassTemplate {
+        name: "NSNumberFormatter",
+        superclass: Some("NSFormatter"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", formatter_init),
+            ("setNumberStyle:", set_number_style),
+            ("setMaximumFractionDigits:", set_max_fraction),
+            ("setMinimumFractionDigits:", set_min_fraction),
+            ("setUsesGroupingSeparator:", set_uses_grouping),
+            ("setCurrencyCode:", set_currency_code),
+            ("setCurrencySymbol:", set_currency_symbol),
+            ("setLocale:", set_locale),
+            ("stringFromNumber:", string_from_number),
+            ("numberFromString:", number_from_string),
+        ],
+    },
+];

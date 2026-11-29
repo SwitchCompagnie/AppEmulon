@@ -1,0 +1,623 @@
+use super::util::{describe, obj_equal, obj_hash, quote_if_needed};
+use crate::abi::VaList;
+use crate::objc::{self, alloc_object, autorelease, free_object, isa, msg, ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub struct DictData {
+    pub keys: Vec<Id>,
+    pub values: Vec<Id>,
+    buckets: HashMap<u32, Vec<usize>>,
+    pub mutations: u32,
+}
+
+impl DictData {
+    fn rebuild(&mut self, hashes: &[u32]) {
+        self.buckets.clear();
+        for (i, h) in hashes.iter().enumerate() {
+            self.buckets.entry(*h).or_default().push(i);
+        }
+    }
+}
+
+fn find_index(m: &mut Machine, d: Id, key: Id) -> Option<usize> {
+    let h = obj_hash(m, key);
+    let candidates: Vec<(usize, Id)> = {
+        let data = m.objc.host::<DictData>(d)?;
+        data.buckets
+            .get(&h)
+            .map(|v| v.iter().map(|&i| (i, data.keys[i])).collect())
+            .unwrap_or_default()
+    };
+    for (i, k) in candidates {
+        if obj_equal(m, k, key) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+pub fn get(m: &mut Machine, d: Id, key: Id) -> Id {
+    if d == NIL || key == NIL {
+        return NIL;
+    }
+    if m.objc.host::<DictData>(d).is_none() {
+        return msg(m, d, "objectForKey:", &[key]);
+    }
+    match find_index(m, d, key) {
+        Some(i) => m.objc.host::<DictData>(d).map(|x| x.values[i]).unwrap_or(0),
+        None => NIL,
+    }
+}
+
+pub fn get_str(m: &mut Machine, d: Id, key: &str) -> Id {
+    let k = super::string::new_string(m, key);
+    let r = get(m, d, k);
+    objc::release(m, k);
+    r
+}
+
+pub fn entries(m: &mut Machine, d: Id) -> Vec<(Id, Id)> {
+    if d == NIL {
+        return Vec::new();
+    }
+    if let Some(x) = m.objc.host::<DictData>(d) {
+        return x.keys.iter().copied().zip(x.values.iter().copied()).collect();
+    }
+    let keys = msg(m, d, "allKeys", &[]);
+    let keys = super::array::items_of(m, keys);
+    keys.iter()
+        .map(|k| (*k, msg(m, d, "objectForKey:", &[*k])))
+        .collect()
+}
+
+pub fn set(m: &mut Machine, d: Id, key: Id, value: Id) {
+    let key = msg(m, key, "copy", &[]);
+    objc::retain(m, value);
+    let h = obj_hash(m, key);
+    if m.objc.host::<DictData>(d).is_none() {
+        m.objc.set_host(d, DictData::default());
+    }
+    match find_index(m, d, key) {
+        Some(i) => {
+            let data = m.objc.host_mut::<DictData>(d).expect("dict");
+            let old_v = std::mem::replace(&mut data.values[i], value);
+            data.mutations = data.mutations.wrapping_add(1);
+            objc::release(m, old_v);
+            objc::release(m, key);
+        }
+        None => {
+            let data = m.objc.host_mut::<DictData>(d).expect("dict");
+            let idx = data.keys.len();
+            data.keys.push(key);
+            data.values.push(value);
+            data.buckets.entry(h).or_default().push(idx);
+            data.mutations = data.mutations.wrapping_add(1);
+        }
+    }
+}
+
+fn remove(m: &mut Machine, d: Id, key: Id) {
+    let Some(i) = find_index(m, d, key) else {
+        return;
+    };
+    let (k, v) = {
+        let data = m.objc.host_mut::<DictData>(d).expect("dict");
+        let k = data.keys.remove(i);
+        let v = data.values.remove(i);
+        data.mutations = data.mutations.wrapping_add(1);
+        (k, v)
+    };
+    let keys = m.objc.host::<DictData>(d).map(|x| x.keys.clone()).unwrap_or_default();
+    let hashes: Vec<u32> = keys.iter().map(|k| obj_hash(m, *k)).collect();
+    m.objc.host_mut::<DictData>(d).expect("dict").rebuild(&hashes);
+    objc::release(m, k);
+    objc::release(m, v);
+}
+
+fn clear(m: &mut Machine, d: Id) {
+    let (keys, values) = match m.objc.host_mut::<DictData>(d) {
+        Some(data) => {
+            data.mutations = data.mutations.wrapping_add(1);
+            data.buckets.clear();
+            (std::mem::take(&mut data.keys), std::mem::take(&mut data.values))
+        }
+        None => return,
+    };
+    super::util::release_all(m, &keys);
+    super::util::release_all(m, &values);
+}
+
+pub fn new_dict_of_class(m: &mut Machine, cls: Class, pairs: &[(Id, Id)]) -> Id {
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, DictData::default());
+    for (k, v) in pairs {
+        set(m, o, *k, *v);
+    }
+    o
+}
+
+pub fn new_dict(m: &mut Machine, pairs: &[(Id, Id)]) -> Id {
+    let cls = objc::class_named(m, "NSDictionary");
+    new_dict_of_class(m, cls, pairs)
+}
+
+pub fn new_mutable_dict(m: &mut Machine, pairs: &[(Id, Id)]) -> Id {
+    let cls = objc::class_named(m, "NSMutableDictionary");
+    new_dict_of_class(m, cls, pairs)
+}
+
+fn result_of_class(m: &mut Machine, recv: Id, pairs: &[(Id, Id)]) -> Id {
+    let cls = if m.objc.is_class(recv) { recv } else { isa(m, recv) };
+    let o = new_dict_of_class(m, cls, pairs);
+    autorelease(m, o)
+}
+
+fn init_in_place(m: &mut Machine, this: Id, pairs: &[(Id, Id)]) -> Id {
+    clear(m, this);
+    m.objc.set_host(this, DictData::default());
+    for (k, v) in pairs {
+        if *v == NIL {
+            objc::raise_exception(m, "NSInvalidArgumentException", "*** -[NSDictionary initWithObjects:forKeys:]: attempt to insert nil object");
+        }
+        set(m, this, *k, *v);
+    }
+    this
+}
+
+fn alloc(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, DictData::default());
+    m.ret_u32(o);
+}
+
+fn dictionary(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let r = result_of_class(m, cls, &[]);
+    m.ret_u32(r);
+}
+
+fn dictionary_with_capacity(m: &mut Machine) {
+    let (cls, _sel, _cap): (Class, Sel, u32) = m.args();
+    let r = result_of_class(m, cls, &[]);
+    m.ret_u32(r);
+}
+
+fn dictionary_with_object_for_key(m: &mut Machine) {
+    let (cls, _sel, v, k): (Class, Sel, Id, Id) = m.args();
+    let r = result_of_class(m, cls, &[(k, v)]);
+    m.ret_u32(r);
+}
+
+fn va_pairs(m: &mut Machine, first: Id, va: &mut VaList) -> Vec<(Id, Id)> {
+    let mut pairs = Vec::new();
+    let mut v = first;
+    while v != NIL {
+        let k: Id = va.next(m);
+        pairs.push((k, v));
+        v = va.next(m);
+    }
+    pairs
+}
+
+fn dictionary_with_objects_and_keys(m: &mut Machine) {
+    let (cls, _sel, first, mut va): (Class, Sel, Id, VaList) = m.args();
+    let pairs = va_pairs(m, first, &mut va);
+    let r = result_of_class(m, cls, &pairs);
+    m.ret_u32(r);
+}
+
+fn dictionary_with_objects_for_keys(m: &mut Machine) {
+    let (cls, _sel, objs, keys): (Class, Sel, Id, Id) = m.args();
+    let o = super::array::items_of(m, objs);
+    let k = super::array::items_of(m, keys);
+    if o.len() != k.len() {
+        objc::raise_exception(m, "NSInvalidArgumentException", "*** -[NSDictionary initWithObjects:forKeys:]: count of objects differs from count of keys");
+    }
+    let pairs: Vec<(Id, Id)> = k.into_iter().zip(o).collect();
+    let r = result_of_class(m, cls, &pairs);
+    m.ret_u32(r);
+}
+
+fn dictionary_with_objects_for_keys_count(m: &mut Machine) {
+    let (cls, _sel, objs, keys, n): (Class, Sel, GuestPtr, GuestPtr, u32) = m.args();
+    let pairs: Vec<(Id, Id)> = (0..n)
+        .map(|i| (m.mem().read_u32(keys + i * 4), m.mem().read_u32(objs + i * 4)))
+        .collect();
+    let r = result_of_class(m, cls, &pairs);
+    m.ret_u32(r);
+}
+
+fn dictionary_with_dictionary(m: &mut Machine) {
+    let (cls, _sel, other): (Class, Sel, Id) = m.args();
+    let pairs = entries(m, other);
+    let r = result_of_class(m, cls, &pairs);
+    m.ret_u32(r);
+}
+
+fn read_plist(m: &mut Machine, path: Id) -> Option<Id> {
+    let p = super::string::to_rust(m, path);
+    let hp = m.fs.resolve(&p)?;
+    let v = plist::Value::from_file(&hp.host).ok()?;
+    let o = super::plist::from_plist(m, &v, false);
+    if objc::is_kind_of(m, o, "NSDictionary") {
+        Some(o)
+    } else {
+        objc::release(m, o);
+        None
+    }
+}
+
+fn dictionary_with_contents_of_file(m: &mut Machine) {
+    let (cls, _sel, path): (Class, Sel, Id) = m.args();
+    let r = match read_plist(m, path) {
+        Some(o) => {
+            let pairs = entries(m, o);
+            let r = result_of_class(m, cls, &pairs);
+            objc::release(m, o);
+            r
+        }
+        None => 0,
+    };
+    m.ret_u32(r);
+}
+
+fn init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = init_in_place(m, this, &[]);
+    m.ret_u32(r);
+}
+
+fn init_with_capacity(m: &mut Machine) {
+    let (this, _sel, _cap): (Id, Sel, u32) = m.args();
+    let r = init_in_place(m, this, &[]);
+    m.ret_u32(r);
+}
+
+fn init_with_dictionary(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let pairs = entries(m, other);
+    let r = init_in_place(m, this, &pairs);
+    m.ret_u32(r);
+}
+
+fn init_with_objects_and_keys(m: &mut Machine) {
+    let (this, _sel, first, mut va): (Id, Sel, Id, VaList) = m.args();
+    let pairs = va_pairs(m, first, &mut va);
+    let r = init_in_place(m, this, &pairs);
+    m.ret_u32(r);
+}
+
+fn init_with_objects_for_keys(m: &mut Machine) {
+    let (this, _sel, objs, keys): (Id, Sel, Id, Id) = m.args();
+    let o = super::array::items_of(m, objs);
+    let k = super::array::items_of(m, keys);
+    let pairs: Vec<(Id, Id)> = k.into_iter().zip(o).collect();
+    let r = init_in_place(m, this, &pairs);
+    m.ret_u32(r);
+}
+
+fn init_with_objects_for_keys_count(m: &mut Machine) {
+    let (this, _sel, objs, keys, n): (Id, Sel, GuestPtr, GuestPtr, u32) = m.args();
+    let pairs: Vec<(Id, Id)> = (0..n)
+        .map(|i| (m.mem().read_u32(keys + i * 4), m.mem().read_u32(objs + i * 4)))
+        .collect();
+    let r = init_in_place(m, this, &pairs);
+    m.ret_u32(r);
+}
+
+fn init_with_contents_of_file(m: &mut Machine) {
+    let (this, _sel, path): (Id, Sel, Id) = m.args();
+    match read_plist(m, path) {
+        Some(o) => {
+            let pairs = entries(m, o);
+            let r = init_in_place(m, this, &pairs);
+            objc::release(m, o);
+            m.ret_u32(r);
+        }
+        None => {
+            free_object(m, this);
+            m.ret_u32(0);
+        }
+    }
+}
+
+fn dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    clear(m, this);
+    free_object(m, this);
+}
+
+fn count(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<DictData>(this).map(|d| d.keys.len()).unwrap_or(0);
+    m.ret_u32(r as u32);
+}
+
+fn object_for_key(m: &mut Machine) {
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    if key == NIL {
+        m.ret_u32(0);
+        return;
+    }
+    let r = match find_index(m, this, key) {
+        Some(i) => m.objc.host::<DictData>(this).map(|d| d.values[i]).unwrap_or(0),
+        None => 0,
+    };
+    m.ret_u32(r);
+}
+
+fn all_keys(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let keys = m.objc.host::<DictData>(this).map(|d| d.keys.clone()).unwrap_or_default();
+    let r = super::array::new_array_autoreleased(m, &keys);
+    m.ret_u32(r);
+}
+
+fn all_values(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let v = m.objc.host::<DictData>(this).map(|d| d.values.clone()).unwrap_or_default();
+    let r = super::array::new_array_autoreleased(m, &v);
+    m.ret_u32(r);
+}
+
+fn all_keys_for_object(m: &mut Machine) {
+    let (this, _sel, obj): (Id, Sel, Id) = m.args();
+    let pairs = entries(m, this);
+    let mut keys = Vec::new();
+    for (k, v) in pairs {
+        if obj_equal(m, v, obj) {
+            keys.push(k);
+        }
+    }
+    let r = super::array::new_array_autoreleased(m, &keys);
+    m.ret_u32(r);
+}
+
+fn key_enumerator(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let keys = m.objc.host::<DictData>(this).map(|d| d.keys.clone()).unwrap_or_default();
+    let r = super::enumerator::new_enumerator(m, keys);
+    m.ret_u32(r);
+}
+
+fn object_enumerator(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let v = m.objc.host::<DictData>(this).map(|d| d.values.clone()).unwrap_or_default();
+    let r = super::enumerator::new_enumerator(m, v);
+    m.ret_u32(r);
+}
+
+fn count_by_enumerating(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let (keys, muts) = m
+        .objc
+        .host::<DictData>(this)
+        .map(|d| (d.keys.clone(), d.mutations))
+        .unwrap_or_default();
+    super::array::fast_enumerate(m, this, &keys, muts);
+}
+
+fn enumerate_keys_and_objects(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let pairs = entries(m, this);
+    let stop = m.heap.alloc(4);
+    m.mem_mut().write_u32(stop, 0);
+    let invoke = m.mem().read_u32(block + 12);
+    for (k, v) in pairs {
+        m.call_guest(invoke, &[block, k, v, stop]);
+        if m.mem().read_u8(stop) != 0 {
+            break;
+        }
+    }
+    m.heap.free(stop);
+}
+
+fn value_for_key(m: &mut Machine) {
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let k = super::string::to_rust(m, key);
+    if let Some(rest) = k.strip_prefix('@') {
+        let r = super::kvo::value_for_key_default(m, this, rest);
+        m.ret_u32(r);
+        return;
+    }
+    let r = get(m, this, key);
+    m.ret_u32(r);
+}
+
+fn description(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let pairs = entries(m, this);
+    let mut s = String::from("{\n");
+    for (k, v) in pairs {
+        let ks = describe(m, k);
+        let vs = describe(m, v);
+        s.push_str(&format!("    {} = {};\n", quote_if_needed(&ks), vs));
+    }
+    s.push('}');
+    let r = super::string::new_autoreleased(m, &s);
+    m.ret_u32(r);
+}
+
+fn is_equal_to_dictionary(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    if other == NIL || !objc::is_kind_of(m, other, "NSDictionary") {
+        m.ret_bool(false);
+        return;
+    }
+    let a = entries(m, this);
+    let b = entries(m, other);
+    if a.len() != b.len() {
+        m.ret_bool(false);
+        return;
+    }
+    for (k, v) in a {
+        let ov = get(m, other, k);
+        if !obj_equal(m, v, ov) {
+            m.ret_bool(false);
+            return;
+        }
+    }
+    m.ret_bool(true);
+}
+
+fn copy_with_zone(m: &mut Machine) {
+    let (this, _sel, _z): (Id, Sel, u32) = m.args();
+    let mutable = objc::class_named(m, "NSMutableDictionary");
+    if m.objc.is_subclass(isa(m, this), mutable) {
+        let pairs = entries(m, this);
+        let r = new_dict(m, &pairs);
+        m.ret_u32(r);
+    } else {
+        let r = objc::retain(m, this);
+        m.ret_u32(r);
+    }
+}
+
+fn mutable_copy_with_zone(m: &mut Machine) {
+    let (this, _sel, _z): (Id, Sel, u32) = m.args();
+    let pairs = entries(m, this);
+    let r = new_mutable_dict(m, &pairs);
+    m.ret_u32(r);
+}
+
+fn write_to_file(m: &mut Machine) {
+    let (this, _sel, path, _atomic): (Id, Sel, Id, bool) = m.args();
+    let ok = super::plist::write_object_to_file(m, this, path);
+    m.ret_bool(ok);
+}
+
+fn keys_sorted_by_selector(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, Sel) = m.args();
+    let pairs = entries(m, this);
+    let mut keys: Vec<Id> = pairs.iter().map(|p| p.0).collect();
+    let lookup: HashMap<Id, Id> = pairs.into_iter().collect();
+    super::array::sort_items(m, &mut keys, |m, a, b| {
+        objc::msg_send(m, lookup[&a], s, &[lookup[&b]]).0 as i32
+    });
+    let r = super::array::new_array_autoreleased(m, &keys);
+    m.ret_u32(r);
+}
+
+fn set_object_for_key(m: &mut Machine) {
+    let (this, _sel, v, k): (Id, Sel, Id, Id) = m.args();
+    if k == NIL {
+        objc::raise_exception(m, "NSInvalidArgumentException", "*** -[__NSDictionaryM setObject:forKey:]: key cannot be nil");
+    }
+    if v == NIL {
+        let ks = describe(m, k);
+        objc::raise_exception(m, "NSInvalidArgumentException", &format!("*** -[__NSDictionaryM setObject:forKey:]: object cannot be nil (key: {ks})"));
+    }
+    set(m, this, k, v);
+}
+
+fn set_value_for_key(m: &mut Machine) {
+    let (this, _sel, v, k): (Id, Sel, Id, Id) = m.args();
+    if v == NIL {
+        remove(m, this, k);
+    } else {
+        set(m, this, k, v);
+    }
+}
+
+fn remove_object_for_key(m: &mut Machine) {
+    let (this, _sel, k): (Id, Sel, Id) = m.args();
+    remove(m, this, k);
+}
+
+fn remove_objects_for_keys(m: &mut Machine) {
+    let (this, _sel, keys): (Id, Sel, Id) = m.args();
+    for k in super::array::items_of(m, keys) {
+        remove(m, this, k);
+    }
+}
+
+fn remove_all_objects(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    clear(m, this);
+}
+
+fn add_entries_from_dictionary(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    for (k, v) in entries(m, other) {
+        set(m, this, k, v);
+    }
+}
+
+fn set_dictionary(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let pairs = entries(m, other);
+    for (k, v) in &pairs {
+        objc::retain(m, *k);
+        objc::retain(m, *v);
+    }
+    clear(m, this);
+    for (k, v) in &pairs {
+        set(m, this, *k, *v);
+        objc::release(m, *k);
+        objc::release(m, *v);
+    }
+}
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "NSDictionary",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("alloc", alloc),
+            ("allocWithZone:", alloc),
+            ("dictionary", dictionary),
+            ("dictionaryWithObject:forKey:", dictionary_with_object_for_key),
+            ("dictionaryWithObjectsAndKeys:", dictionary_with_objects_and_keys),
+            ("dictionaryWithObjects:forKeys:", dictionary_with_objects_for_keys),
+            ("dictionaryWithObjects:forKeys:count:", dictionary_with_objects_for_keys_count),
+            ("dictionaryWithDictionary:", dictionary_with_dictionary),
+            ("dictionaryWithContentsOfFile:", dictionary_with_contents_of_file),
+        ],
+        instance_methods: &[
+            ("initWithCoder:", super::coder::dictionary_init_with_coder),
+            ("init", init),
+            ("initWithDictionary:", init_with_dictionary),
+            ("initWithObjectsAndKeys:", init_with_objects_and_keys),
+            ("initWithObjects:forKeys:", init_with_objects_for_keys),
+            ("initWithObjects:forKeys:count:", init_with_objects_for_keys_count),
+            ("initWithContentsOfFile:", init_with_contents_of_file),
+            ("dealloc", dealloc),
+            ("count", count),
+            ("objectForKey:", object_for_key),
+            ("valueForKey:", value_for_key),
+            ("allKeys", all_keys),
+            ("allValues", all_values),
+            ("allKeysForObject:", all_keys_for_object),
+            ("keyEnumerator", key_enumerator),
+            ("objectEnumerator", object_enumerator),
+            ("countByEnumeratingWithState:objects:count:", count_by_enumerating),
+            ("enumerateKeysAndObjectsUsingBlock:", enumerate_keys_and_objects),
+            ("description", description),
+            ("isEqualToDictionary:", is_equal_to_dictionary),
+            ("isEqual:", is_equal_to_dictionary),
+            ("copyWithZone:", copy_with_zone),
+            ("mutableCopyWithZone:", mutable_copy_with_zone),
+            ("writeToFile:atomically:", write_to_file),
+            ("keysSortedByValueUsingSelector:", keys_sorted_by_selector),
+        ],
+    },
+    ClassTemplate {
+        name: "NSMutableDictionary",
+        superclass: Some("NSDictionary"),
+        class_methods: &[("dictionaryWithCapacity:", dictionary_with_capacity)],
+        instance_methods: &[
+            ("initWithCapacity:", init_with_capacity),
+            ("setObject:forKey:", set_object_for_key),
+            ("setValue:forKey:", set_value_for_key),
+            ("removeObjectForKey:", remove_object_for_key),
+            ("removeObjectsForKeys:", remove_objects_for_keys),
+            ("removeAllObjects", remove_all_objects),
+            ("addEntriesFromDictionary:", add_entries_from_dictionary),
+            ("setDictionary:", set_dictionary),
+        ],
+    },
+];

@@ -1,0 +1,286 @@
+use crate::{thread, HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+use std::collections::{HashMap, VecDeque};
+use std::time::Duration;
+
+const KERN_SUCCESS: i32 = 0;
+const KERN_INVALID_ADDRESS: i32 = 1;
+const KERN_INVALID_ARGUMENT: i32 = 4;
+const KERN_INVALID_NAME: i32 = 15;
+const MACH_SEND_MSG: u32 = 1;
+const MACH_RCV_MSG: u32 = 2;
+const MACH_RCV_TIMEOUT: u32 = 0x100;
+const MACH_SEND_INVALID_DEST: i32 = 0x1000_0003;
+const MACH_RCV_TIMED_OUT: i32 = 0x1000_4003;
+const MACH_RCV_TOO_LARGE: i32 = 0x1000_4004;
+const MACH_RCV_INVALID_NAME: i32 = 0x1000_4002;
+const ARM_THREAD_STATE: u32 = 1;
+
+#[derive(Default)]
+pub struct State {
+    queues: HashMap<u32, VecDeque<Vec<u8>>>,
+    handlers: Vec<(u32, u32, u32, u32)>,
+    deadlines: HashMap<(u32, u32), f64>,
+    reply_ports: HashMap<u32, u32>,
+}
+
+fn allocate_port(m: &mut Machine) -> u32 {
+    let p = super::sync::new_port(m);
+    m.fw.libc.mach.queues.insert(p, VecDeque::new());
+    p
+}
+
+fn mach_port_allocate(m: &mut Machine) {
+    let (_task, right, out): (u32, u32, GuestPtr) = m.args();
+    if right > 4 {
+        m.ret_i32(KERN_INVALID_ARGUMENT);
+        return;
+    }
+    let p = allocate_port(m);
+    m.mem_mut().write_u32(out, p);
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn mach_port_insert_right(m: &mut Machine) {
+    let (_task, name, poly, _ty): (u32, u32, u32, u32) = m.args();
+    let known = m.fw.libc.mach.queues.contains_key(&name);
+    m.ret_i32(if known && name == poly { KERN_SUCCESS } else { KERN_INVALID_NAME });
+}
+
+fn task_set_exception_ports(m: &mut Machine) {
+    let (_task, mask, port, behavior, flavor): (u32, u32, u32, u32, u32) = m.args();
+    let h = &mut m.fw.libc.mach.handlers;
+    h.retain(|e| e.0 & !mask != 0);
+    for e in h.iter_mut() {
+        e.0 &= !mask;
+    }
+    h.push((mask, port, behavior, flavor));
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn task_swap_exception_ports(m: &mut Machine) {
+    let (_task, mask, port, behavior, flavor, masks, count, ports, behaviors, flavors): (u32, u32, u32, u32, u32, GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let cap = m.mem().read_u32(count) as usize;
+    let old: Vec<(u32, u32, u32, u32)> = m.fw.libc.mach.handlers.iter().filter(|e| e.0 & mask != 0).map(|e| (e.0 & mask, e.1, e.2, e.3)).collect();
+    let n = old.len().min(cap);
+    for (i, e) in old.iter().take(n).enumerate() {
+        let o = i as u32 * 4;
+        m.mem_mut().write_u32(masks + o, e.0);
+        m.mem_mut().write_u32(ports + o, e.1);
+        m.mem_mut().write_u32(behaviors + o, e.2);
+        m.mem_mut().write_u32(flavors + o, e.3);
+    }
+    m.mem_mut().write_u32(count, n as u32);
+    let h = &mut m.fw.libc.mach.handlers;
+    h.retain(|e| e.0 & !mask != 0);
+    for e in h.iter_mut() {
+        e.0 &= !mask;
+    }
+    h.push((mask, port, behavior, flavor));
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn mach_msg(m: &mut Machine) {
+    let (msg, option, send_size, rcv_size, rcv_name, timeout, _notify): (GuestPtr, u32, u32, u32, u32, u32, u32) = m.args();
+    let tid = thread::current_id(m);
+    let waiting = m.fw.libc.mach.deadlines.contains_key(&(tid, rcv_name));
+    if option & MACH_SEND_MSG != 0 && !waiting {
+        let dest = m.mem().read_u32(msg + 8);
+        let data = m.mem().bytes(msg, send_size).to_vec();
+        match m.fw.libc.mach.queues.get_mut(&dest) {
+            Some(q) => q.push_back(data),
+            None => {
+                m.ret_i32(MACH_SEND_INVALID_DEST);
+                return;
+            }
+        }
+        if option & MACH_RCV_MSG == 0 {
+            m.ret_i32(KERN_SUCCESS);
+            return;
+        }
+    }
+    if option & MACH_RCV_MSG == 0 {
+        m.ret_i32(KERN_SUCCESS);
+        return;
+    }
+    let Some(q) = m.fw.libc.mach.queues.get_mut(&rcv_name) else {
+        m.ret_i32(MACH_RCV_INVALID_NAME);
+        return;
+    };
+    if let Some(front) = q.front() {
+        if front.len() as u32 > rcv_size {
+            m.fw.libc.mach.deadlines.remove(&(tid, rcv_name));
+            m.ret_i32(MACH_RCV_TOO_LARGE);
+            return;
+        }
+        let data = q.pop_front().unwrap_or_default();
+        m.fw.libc.mach.deadlines.remove(&(tid, rcv_name));
+        m.mem_mut().write_bytes(msg, &data);
+        m.mem_mut().write_u32(msg + 4, data.len() as u32);
+        m.ret_i32(KERN_SUCCESS);
+        return;
+    }
+    let now = m.now_seconds();
+    if option & MACH_RCV_TIMEOUT != 0 {
+        let deadline = *m.fw.libc.mach.deadlines.entry((tid, rcv_name)).or_insert(now + timeout as f64 / 1000.0);
+        if now >= deadline {
+            m.fw.libc.mach.deadlines.remove(&(tid, rcv_name));
+            m.ret_i32(MACH_RCV_TIMED_OUT);
+            return;
+        }
+    } else {
+        m.fw.libc.mach.deadlines.entry((tid, rcv_name)).or_insert(f64::INFINITY);
+    }
+    if thread::is_main(m) {
+        m.crash(&format!("mach_msg on the main thread would block waiting for port {rcv_name:#x}"));
+    }
+    let pc = m.cpu.pc();
+    m.cpu.set_pc_with_thumb(pc - 4);
+    if !thread::block_current_for(m, Duration::from_millis(5)) {
+        m.cpu.set_pc_with_thumb(pc);
+        m.crash("mach_msg cannot block from a nested guest call on a secondary thread");
+    }
+}
+
+fn mig_get_reply_port(m: &mut Machine) {
+    let tid = thread::current_id(m);
+    let p = match m.fw.libc.mach.reply_ports.get(&tid) {
+        Some(p) => *p,
+        None => {
+            let p = allocate_port(m);
+            m.fw.libc.mach.reply_ports.insert(tid, p);
+            p
+        }
+    };
+    m.ret_u32(p);
+}
+
+fn mig_dealloc_reply_port(m: &mut Machine) {
+    let (p,): (u32,) = m.args();
+    let tid = thread::current_id(m);
+    if m.fw.libc.mach.reply_ports.get(&tid) == Some(&p) {
+        m.fw.libc.mach.reply_ports.remove(&tid);
+        m.fw.libc.mach.queues.remove(&p);
+    }
+}
+
+fn mig_put_reply_port(_m: &mut Machine) {}
+
+fn tid_of_port(m: &Machine, port: u32) -> Option<u32> {
+    m.fw.libc.sync.thread_ports.iter().find(|(_, p)| **p == port).map(|(t, _)| *t)
+}
+
+fn task_threads(m: &mut Machine) {
+    let (_task, list, count): (u32, GuestPtr, GuestPtr) = m.args();
+    let mut tids = vec![0u32];
+    tids.extend(m.threads.list.iter().filter(|t| !t.finished).map(|t| t.id));
+    let ports: Vec<u32> = tids.into_iter().map(|t| super::sync::thread_port_of(m, t)).collect();
+    let arr = m.heap.alloc((ports.len() as u32 * 4).max(4));
+    for (i, p) in ports.iter().enumerate() {
+        m.mem_mut().write_u32(arr + i as u32 * 4, *p);
+    }
+    m.mem_mut().write_u32(list, arr);
+    m.mem_mut().write_u32(count, ports.len() as u32);
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn thread_suspend(m: &mut Machine) {
+    let (port,): (u32,) = m.args();
+    let Some(tid) = tid_of_port(m, port) else {
+        m.ret_i32(KERN_INVALID_ARGUMENT);
+        return;
+    };
+    if tid == 0 || tid == thread::current_id(m) {
+        m.crash(&format!("thread_suspend of thread {tid} (main or current thread) is not implemented"));
+    }
+    if let Some(t) = m.threads.list.iter_mut().find(|t| t.id == tid) {
+        t.suspended += 1;
+    }
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn thread_resume(m: &mut Machine) {
+    let (port,): (u32,) = m.args();
+    let Some(tid) = tid_of_port(m, port) else {
+        m.ret_i32(KERN_INVALID_ARGUMENT);
+        return;
+    };
+    let mut ok = false;
+    if let Some(t) = m.threads.list.iter_mut().find(|t| t.id == tid) {
+        if t.suspended > 0 {
+            t.suspended -= 1;
+            ok = true;
+        }
+    }
+    m.ret_i32(if ok { KERN_SUCCESS } else { KERN_INVALID_ARGUMENT });
+}
+
+fn thread_get_state(m: &mut Machine) {
+    let (port, flavor, out, count): (u32, u32, GuestPtr, GuestPtr) = m.args();
+    if flavor != ARM_THREAD_STATE {
+        m.crash(&format!("thread_get_state flavor {flavor} is not implemented (only ARM_THREAD_STATE)"));
+    }
+    let Some(tid) = tid_of_port(m, port) else {
+        m.ret_i32(KERN_INVALID_ARGUMENT);
+        return;
+    };
+    let cap = m.mem().read_u32(count);
+    if cap < 17 {
+        m.ret_i32(KERN_INVALID_ARGUMENT);
+        return;
+    }
+    let st = if tid == thread::current_id(m) {
+        m.cpu.save()
+    } else if tid == 0 {
+        m.crash("thread_get_state of the main thread from a secondary thread is not implemented");
+    } else {
+        match m.threads.list.iter().find(|t| t.id == tid) {
+            Some(t) => t.state.clone(),
+            None => {
+                m.ret_i32(KERN_INVALID_ARGUMENT);
+                return;
+            }
+        }
+    };
+    for i in 0..16 {
+        m.mem_mut().write_u32(out + i as u32 * 4, st.regs[i]);
+    }
+    m.mem_mut().write_u32(out + 64, st.cpsr);
+    m.mem_mut().write_u32(count, 17);
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn thread_set_state(m: &mut Machine) {
+    let (port, flavor): (u32, u32) = m.args();
+    m.crash(&format!("thread_set_state(port {port:#x}, flavor {flavor}) is not implemented"));
+}
+
+fn vm_read_overwrite(m: &mut Machine) {
+    let (_task, addr, size, data, out_size): (u32, GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    if size == 0 || !m.mem().is_valid(addr, size) || !m.mem().is_valid(data, size) {
+        m.ret_i32(KERN_INVALID_ADDRESS);
+        return;
+    }
+    m.mem_mut().copy_within(addr, data, size);
+    if out_size != 0 {
+        m.mem_mut().write_u32(out_size, size);
+    }
+    m.ret_i32(KERN_SUCCESS);
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_mach_port_allocate", mach_port_allocate),
+    ("_mach_port_insert_right", mach_port_insert_right),
+    ("_task_set_exception_ports", task_set_exception_ports),
+    ("_task_swap_exception_ports", task_swap_exception_ports),
+    ("_mach_msg", mach_msg),
+    ("_mig_get_reply_port", mig_get_reply_port),
+    ("_mig_dealloc_reply_port", mig_dealloc_reply_port),
+    ("_mig_put_reply_port", mig_put_reply_port),
+    ("_task_threads", task_threads),
+    ("_thread_suspend", thread_suspend),
+    ("_thread_resume", thread_resume),
+    ("_thread_get_state", thread_get_state),
+    ("_thread_set_state", thread_set_state),
+    ("_vm_read_overwrite", vm_read_overwrite),
+];

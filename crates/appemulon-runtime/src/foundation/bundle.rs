@@ -1,0 +1,530 @@
+use super::string::{new_autoreleased, path_append, to_rust};
+use crate::objc::{self, alloc_object, ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+
+pub struct BundleData {
+    path: String,
+    info: Id,
+    loaded: bool,
+}
+
+fn main_bundle_object(m: &mut Machine, cls: Class) -> Id {
+    if m.fw.foundation.main_bundle == 0 {
+        let o = alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        m.fw.foundation.main_bundle = o;
+    }
+    m.fw.foundation.main_bundle
+}
+
+fn class_main_bundle(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let r = main_bundle_object(m, cls);
+    m.ret_u32(r);
+}
+
+fn is_main(m: &Machine, this: Id) -> bool {
+    m.objc.host::<BundleData>(this).is_none()
+}
+
+fn root_of(m: &Machine, this: Id) -> String {
+    match m.objc.host::<BundleData>(this) {
+        Some(d) => d.path.clone(),
+        None => m.fs.guest_bundle_path().to_string(),
+    }
+}
+
+fn bundle_for_path(m: &mut Machine, cls: Class, p: &str) -> Option<Id> {
+    let norm = m.fs.normalize(p);
+    if norm == m.fs.guest_bundle_path() {
+        return Some(main_bundle_object(m, cls));
+    }
+    if !m.fs.is_dir(&norm) {
+        return None;
+    }
+    if let Some(o) = m.fw.foundation.bundles.get(&norm) {
+        return Some(*o);
+    }
+    let o = alloc_object(m, cls);
+    m.objc.refcounts.remove(&o);
+    m.objc.set_host(o, BundleData { path: norm.clone(), info: NIL, loaded: false });
+    m.fw.foundation.bundles.insert(norm, o);
+    Some(o)
+}
+
+fn bundle_with_path(m: &mut Machine) {
+    let (cls, _sel, path): (Class, Sel, Id) = m.args();
+    let p = to_rust(m, path);
+    let r = bundle_for_path(m, cls, &p).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn bundle_with_url(m: &mut Machine) {
+    let (cls, _sel, url): (Class, Sel, Id) = m.args();
+    let pid = objc::msg(m, url, "path", &[]);
+    let p = to_rust(m, pid);
+    let r = bundle_for_path(m, cls, &p).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn init_with_path(m: &mut Machine) {
+    let (this, _sel, path): (Id, Sel, Id) = m.args();
+    let p = to_rust(m, path);
+    let cls = objc::isa(m, this);
+    objc::free_object(m, this);
+    let r = bundle_for_path(m, cls, &p).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn bundle_path(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let p = root_of(m, this);
+    let r = new_autoreleased(m, &p);
+    m.ret_u32(r);
+}
+
+fn bundle_url(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let p = root_of(m, this);
+    let r = super::url::new_file_url(m, &format!("{p}/"));
+    m.ret_u32(r);
+}
+
+fn executable_path(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if is_main(m, this) {
+        let p = m.fs.guest_executable_path();
+        let r = new_autoreleased(m, &p);
+        m.ret_u32(r);
+        return;
+    }
+    let info = bundle_info(m, this);
+    let key = new_autoreleased(m, "CFBundleExecutable");
+    let exe = if info == NIL { NIL } else { super::dictionary::get(m, info, key) };
+    let r = if exe == NIL {
+        NIL
+    } else {
+        let name = to_rust(m, exe);
+        let full = path_append(&root_of(m, this), &name);
+        if m.fs.resolve(&full).is_some_and(|h| h.host.exists()) { new_autoreleased(m, &full) } else { NIL }
+    };
+    m.ret_u32(r);
+}
+
+fn localizations_in(m: &Machine, base: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    if let Some(hp) = m.fs.resolve(base) {
+        if let Ok(rd) = std::fs::read_dir(&hp.host) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if let Some(l) = n.strip_suffix(".lproj") {
+                    v.push(l.to_string());
+                }
+            }
+        }
+    }
+    if base.trim_end_matches('/') == m.fs.guest_bundle_path().trim_end_matches('/') {
+        if let Some(plist::Value::Array(declared)) = m.bundle.info.get("CFBundleLocalizations") {
+            for l in declared.iter().filter_map(|x| x.as_string()) {
+                if !v.iter().any(|x| x == l) {
+                    v.push(l.to_string());
+                }
+            }
+        }
+    }
+    v.sort();
+    v
+}
+
+fn preferred_lproj_in(m: &Machine, base: &str) -> Vec<String> {
+    let locs = localizations_in(m, base);
+    let dev = m.bundle.string("CFBundleDevelopmentRegion").unwrap_or("en").to_string();
+    let mut order = Vec::new();
+    for want in ["en", "English", dev.as_str(), "Base"] {
+        if locs.iter().any(|l| l == want) && !order.contains(&want.to_string()) {
+            order.push(want.to_string());
+        }
+    }
+    order
+}
+
+fn preferred_localizations_of(m: &Machine, base: &str) -> Vec<String> {
+    let order = preferred_lproj_in(m, base);
+    if !order.is_empty() {
+        return order;
+    }
+    if let Some(first) = localizations_in(m, base).into_iter().next() {
+        return vec![first];
+    }
+    vec![m.bundle.string("CFBundleDevelopmentRegion").unwrap_or("en").to_string()]
+}
+
+pub fn find_resource(m: &Machine, name: &str, ext: &str, dir: &str) -> Option<String> {
+    let base = m.fs.guest_bundle_path().to_string();
+    find_resource_in(m, &base, name, ext, dir)
+}
+
+fn find_resource_in(m: &Machine, base: &str, name: &str, ext: &str, dir: &str) -> Option<String> {
+    let file = if ext.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name}.{}", ext.trim_start_matches('.'))
+    };
+    if file.is_empty() {
+        let d = if dir.is_empty() { base.to_string() } else { path_append(base, dir) };
+        return m.fs.resolve(&d).filter(|h| h.host.is_dir()).map(|_| format!("{}/", d.trim_end_matches('/')));
+    }
+    let mut candidates = Vec::new();
+    let in_dir = |d: &str| {
+        if dir.is_empty() {
+            path_append(d, &file)
+        } else {
+            path_append(&path_append(d, dir), &file)
+        }
+    };
+    candidates.push(in_dir(base));
+    for l in preferred_lproj_in(m, base) {
+        candidates.push(in_dir(&path_append(base, &format!("{l}.lproj"))));
+    }
+    let found = candidates.into_iter().find(|c| m.fs.resolve(c).is_some_and(|h| h.host.exists()));
+    if found.is_none() && m.options.trace {
+        eprintln!("[trace] resource not found: {base}/{dir}/{file}");
+    }
+    found
+}
+
+fn resources_of_type(m: &Machine, base: &str, ext: &str, dir: &str) -> Vec<String> {
+    let base = path_append(base, dir);
+    let Some(hp) = m.fs.resolve(&base) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&hp.host) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if ext.is_empty() || super::string::path_extension(&n) == ext.trim_start_matches('.') {
+                out.push(path_append(&base, &n));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn path_for_resource(m: &mut Machine) {
+    let (this, _sel, name, ext): (Id, Sel, Id, Id) = m.args();
+    let n = to_rust(m, name);
+    let e = to_rust(m, ext);
+    let base = root_of(m, this);
+    let r = match find_resource_in(m, &base, &n, &e, "") {
+        Some(p) => new_autoreleased(m, &p),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn path_for_resource_in_directory(m: &mut Machine) {
+    let (this, _sel, name, ext, dir): (Id, Sel, Id, Id, Id) = m.args();
+    let n = to_rust(m, name);
+    let e = to_rust(m, ext);
+    let d = to_rust(m, dir);
+    let base = root_of(m, this);
+    let r = match find_resource_in(m, &base, &n, &e, &d) {
+        Some(p) => new_autoreleased(m, &p),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn paths_for_resources_of_type(m: &mut Machine) {
+    let (this, _sel, ext, dir): (Id, Sel, Id, Id) = m.args();
+    let e = to_rust(m, ext);
+    let d = to_rust(m, dir);
+    let base = root_of(m, this);
+    let paths = resources_of_type(m, &base, &e, &d);
+    let items: Vec<Id> = paths.iter().map(|p| new_autoreleased(m, p)).collect();
+    let r = super::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
+fn url_for_resource(m: &mut Machine) {
+    let (this, _sel, name, ext): (Id, Sel, Id, Id) = m.args();
+    let n = to_rust(m, name);
+    let e = to_rust(m, ext);
+    let base = root_of(m, this);
+    let r = match find_resource_in(m, &base, &n, &e, "") {
+        Some(p) => super::url::new_file_url(m, &p),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+pub fn resource_url(m: &mut Machine, bundle: Id, name: Id, ext: Id, dir: Id) -> Id {
+    if name == NIL {
+        return NIL;
+    }
+    let n = to_rust(m, name);
+    let e = if ext == NIL { String::new() } else { to_rust(m, ext) };
+    let d = if dir == NIL { String::new() } else { to_rust(m, dir) };
+    let base = root_of(m, bundle);
+    match find_resource_in(m, &base, &n, &e, &d) {
+        Some(p) => super::url::new_file_url(m, &p),
+        None => NIL,
+    }
+}
+
+pub fn root_path(m: &Machine, bundle: Id) -> String {
+    root_of(m, bundle)
+}
+
+pub fn info_dictionary(m: &mut Machine) -> Id {
+    if m.fw.foundation.info_dictionary == 0 {
+        let v = plist::Value::Dictionary(m.bundle.info.clone());
+        let d = super::plist::from_plist(m, &v, false);
+        m.objc.refcounts.remove(&d);
+        m.fw.foundation.info_dictionary = d;
+    }
+    m.fw.foundation.info_dictionary
+}
+
+fn bundle_info(m: &mut Machine, this: Id) -> Id {
+    let Some((path, info)) = m.objc.host::<BundleData>(this).map(|d| (d.path.clone(), d.info)) else {
+        return info_dictionary(m);
+    };
+    if info != NIL {
+        return info;
+    }
+    let plist_path = path_append(&path, "Info.plist");
+    let value = m.fs.resolve(&plist_path).and_then(|h| plist::Value::from_file(&h.host).ok());
+    let d = match value {
+        Some(v @ plist::Value::Dictionary(_)) => super::plist::from_plist(m, &v, false),
+        _ => super::dictionary::new_dict(m, &[]),
+    };
+    if let Some(b) = m.objc.host_mut::<BundleData>(this) {
+        b.info = d;
+    }
+    d
+}
+
+fn info_dictionary_m(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = bundle_info(m, this);
+    m.ret_u32(r);
+}
+
+fn object_for_info_key(m: &mut Machine) {
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let d = bundle_info(m, this);
+    let r = super::dictionary::get(m, d, key);
+    m.ret_u32(r);
+}
+
+fn bundle_identifier(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if is_main(m, this) {
+        let id = m.bundle.identifier().to_string();
+        let r = new_autoreleased(m, &id);
+        m.ret_u32(r);
+        return;
+    }
+    let d = bundle_info(m, this);
+    let key = new_autoreleased(m, "CFBundleIdentifier");
+    let r = super::dictionary::get(m, d, key);
+    m.ret_u32(r);
+}
+
+fn load_strings_table(m: &mut Machine, base: &str, table: &str) -> Option<plist::Dictionary> {
+    let path = find_resource_in(m, base, table, "strings", "")?;
+    let hp = m.fs.resolve(&path)?;
+    let bytes = std::fs::read(&hp.host).ok()?;
+    if let Ok(plist::Value::Dictionary(d)) = plist::Value::from_reader(std::io::Cursor::new(&bytes)) {
+        return Some(d);
+    }
+    let text = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+        let be = bytes[0] == 0xfe;
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| if be { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) })
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    Some(parse_strings_file(&text))
+}
+
+pub fn parse_strings_file(text: &str) -> plist::Dictionary {
+    let mut d = plist::Dictionary::new();
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    let skip = |i: &mut usize| loop {
+        while *i < chars.len() && chars[*i].is_whitespace() {
+            *i += 1;
+        }
+        if *i + 1 < chars.len() && chars[*i] == '/' && chars[*i + 1] == '*' {
+            *i += 2;
+            while *i + 1 < chars.len() && !(chars[*i] == '*' && chars[*i + 1] == '/') {
+                *i += 1;
+            }
+            *i += 2;
+        } else if *i + 1 < chars.len() && chars[*i] == '/' && chars[*i + 1] == '/' {
+            while *i < chars.len() && chars[*i] != '\n' {
+                *i += 1;
+            }
+        } else {
+            break;
+        }
+    };
+    let read_token = |i: &mut usize| -> Option<String> {
+        if *i >= chars.len() {
+            return None;
+        }
+        if chars[*i] == '"' {
+            *i += 1;
+            let mut s = String::new();
+            while *i < chars.len() && chars[*i] != '"' {
+                if chars[*i] == '\\' && *i + 1 < chars.len() {
+                    *i += 1;
+                    match chars[*i] {
+                        'n' => s.push('\n'),
+                        't' => s.push('\t'),
+                        'r' => s.push('\r'),
+                        'U' | 'u' => {
+                            let hex: String = chars[*i + 1..(*i + 5).min(chars.len())].iter().collect();
+                            if let Some(c) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                                s.push(c);
+                            }
+                            *i += 4;
+                        }
+                        c => s.push(c),
+                    }
+                } else {
+                    s.push(chars[*i]);
+                }
+                *i += 1;
+            }
+            *i += 1;
+            Some(s)
+        } else {
+            let mut s = String::new();
+            while *i < chars.len() && (chars[*i].is_alphanumeric() || "_.-$/:".contains(chars[*i])) {
+                s.push(chars[*i]);
+                *i += 1;
+            }
+            if s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
+        }
+    };
+    loop {
+        skip(&mut i);
+        let Some(k) = read_token(&mut i) else {
+            break;
+        };
+        skip(&mut i);
+        let v = if i < chars.len() && chars[i] == '=' {
+            i += 1;
+            skip(&mut i);
+            read_token(&mut i).unwrap_or_default()
+        } else {
+            k.clone()
+        };
+        skip(&mut i);
+        if i < chars.len() && chars[i] == ';' {
+            i += 1;
+        }
+        d.insert(k, plist::Value::String(v));
+    }
+    d
+}
+
+fn localized_string(m: &mut Machine) {
+    let (this, _sel, key, value, table): (Id, Sel, Id, Id, Id) = m.args();
+    let t = if table == NIL { "Localizable".to_string() } else { to_rust(m, table) };
+    let k = to_rust(m, key);
+    let base = root_of(m, this);
+    let found = load_strings_table(m, &base, &t)
+        .and_then(|d| d.get(&k).and_then(|v| v.as_string()).map(|s| s.to_string()));
+    let r = match found {
+        Some(s) => new_autoreleased(m, &s),
+        None if value != NIL && !to_rust(m, value).is_empty() => value,
+        None => key,
+    };
+    m.ret_u32(r);
+}
+
+fn preferred_localizations(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let base = root_of(m, this);
+    let locs = preferred_localizations_of(m, &base);
+    let items: Vec<Id> = locs.iter().map(|l| new_autoreleased(m, l)).collect();
+    let r = super::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
+fn all_localizations(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let base = root_of(m, this);
+    let locs = localizations_in(m, &base);
+    let items: Vec<Id> = locs.iter().map(|l| new_autoreleased(m, l)).collect();
+    let r = super::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
+fn load(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if is_main(m, this) {
+        m.ret_bool(true);
+        return;
+    }
+    let info = bundle_info(m, this);
+    let key = new_autoreleased(m, "CFBundleExecutable");
+    let exe = if info == NIL { NIL } else { super::dictionary::get(m, info, key) };
+    if exe != NIL {
+        let name = to_rust(m, exe);
+        m.crash(&format!("-[NSBundle load]: loading executable code from bundle {} ({name}) is not implemented yet", root_of(m, this)));
+    }
+    if let Some(d) = m.objc.host_mut::<BundleData>(this) {
+        d.loaded = true;
+    }
+    m.ret_bool(true);
+}
+
+fn is_loaded(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<BundleData>(this).map(|d| d.loaded).unwrap_or(true);
+    m.ret_bool(r);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
+    name: "NSBundle",
+    superclass: Some("NSObject"),
+    class_methods: &[
+        ("mainBundle", class_main_bundle),
+        ("bundleWithPath:", bundle_with_path),
+        ("bundleWithURL:", bundle_with_url),
+    ],
+    instance_methods: &[
+            ("loadNibNamed:owner:options:", crate::uikit::nib::bundle_load_nib),
+        ("initWithPath:", init_with_path),
+        ("bundlePath", bundle_path),
+        ("bundleURL", bundle_url),
+        ("resourcePath", bundle_path),
+        ("executablePath", executable_path),
+        ("pathForResource:ofType:", path_for_resource),
+        ("pathForResource:ofType:inDirectory:", path_for_resource_in_directory),
+        ("pathsForResourcesOfType:inDirectory:", paths_for_resources_of_type),
+        ("URLForResource:withExtension:", url_for_resource),
+        ("infoDictionary", info_dictionary_m),
+        ("localizedInfoDictionary", info_dictionary_m),
+        ("objectForInfoDictionaryKey:", object_for_info_key),
+        ("bundleIdentifier", bundle_identifier),
+        ("localizedStringForKey:value:table:", localized_string),
+        ("preferredLocalizations", preferred_localizations),
+        ("localizations", all_localizations),
+        ("load", load),
+        ("isLoaded", is_loaded),
+    ],
+}];

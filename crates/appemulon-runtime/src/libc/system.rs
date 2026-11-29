@@ -1,0 +1,595 @@
+use super::set_errno;
+use crate::abi::VaList;
+use crate::{HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom, Write};
+
+const ENOENT: i32 = 2;
+const ESRCH: i32 = 3;
+const ENOMEM: i32 = 12;
+const EINVAL: i32 = 22;
+const PHYSMEM: u64 = 512 * 1024 * 1024;
+
+#[derive(Default)]
+pub struct State {
+    pub handlers: HashMap<i32, u32>,
+    pub mappings: HashMap<GuestPtr, Mapping>,
+    pub raw_allocs: HashMap<GuestPtr, GuestPtr>,
+    pub exe_name: GuestPtr,
+}
+
+pub struct Mapping {
+    len: u32,
+    file: Option<(std::fs::File, u64)>,
+    shared: bool,
+}
+
+enum Value {
+    Str(String),
+    Int(i32),
+    Long(u64),
+    Bytes(Vec<u8>),
+}
+
+fn boottime_bytes(m: &Machine) -> Vec<u8> {
+    let boot = crate::libc::time::unix_now() - m.now_seconds() - 3600.0;
+    let mut v = (boot as i32).to_le_bytes().to_vec();
+    v.extend_from_slice(&0i32.to_le_bytes());
+    v
+}
+
+fn by_name(m: &Machine, name: &str) -> Option<Value> {
+    Some(match name {
+        "hw.machine" => Value::Str(crate::uikit::machine_id().into()),
+        "hw.model" => Value::Str(crate::uikit::hardware_model().into()),
+        "hw.ncpu" | "hw.physicalcpu" | "hw.logicalcpu" | "hw.activecpu" | "hw.physicalcpu_max" | "hw.logicalcpu_max" => Value::Int(1),
+        "hw.byteorder" => Value::Int(1234),
+        "hw.physmem" | "hw.usermem" => Value::Int(PHYSMEM as i32),
+        "hw.memsize" => Value::Long(PHYSMEM),
+        "hw.pagesize" => Value::Int(4096),
+        "hw.cpufrequency" | "hw.cpufrequency_max" => Value::Int(1_000_000_000),
+        "hw.busfrequency" | "hw.busfrequency_max" => Value::Int(100_000_000),
+        "hw.tbfrequency" => Value::Int(24_000_000),
+        "hw.cputype" => Value::Int(12),
+        "hw.cpusubtype" => Value::Int(9),
+        "hw.cachelinesize" => Value::Int(64),
+        "hw.l1icachesize" | "hw.l1dcachesize" => Value::Int(32 * 1024),
+        "hw.l2cachesize" => Value::Int(512 * 1024),
+        "kern.ostype" => Value::Str("Darwin".into()),
+        "kern.osrelease" => Value::Str("11.0.0".into()),
+        "kern.osversion" => Value::Str("9B206".into()),
+        "kern.version" => Value::Str("Darwin Kernel Version 11.0.0: Sun Apr  8 21:52:26 PDT 2012; root:xnu-1878.11.10~1/RELEASE_ARM_S5L8930X".into()),
+        "kern.hostname" => Value::Str(crate::uikit::device_model().into()),
+        "kern.boottime" => Value::Bytes(boottime_bytes(m)),
+        "kern.maxproc" => Value::Int(512),
+        "kern.maxfiles" => Value::Int(12288),
+        "kern.argmax" => Value::Int(262144),
+        _ => return None,
+    })
+}
+
+fn by_mib(m: &Machine, mib: &[i32]) -> Option<Value> {
+    let name = match mib {
+        [6, 1] => "hw.machine",
+        [6, 2] => "hw.model",
+        [6, 3] => "hw.ncpu",
+        [6, 4] => "hw.byteorder",
+        [6, 5] => "hw.physmem",
+        [6, 6] => "hw.usermem",
+        [6, 7] => "hw.pagesize",
+        [6, 14] => "hw.busfrequency",
+        [6, 15] => "hw.cpufrequency",
+        [6, 24] => "hw.memsize",
+        [6, 25] => "hw.availcpu",
+        [1, 1] => "kern.ostype",
+        [1, 2] => "kern.osrelease",
+        [1, 4] => "kern.version",
+        [1, 6] => "kern.maxproc",
+        [1, 7] => "kern.maxfiles",
+        [1, 8] => "kern.argmax",
+        [1, 10] => "kern.hostname",
+        [1, 21] => "kern.boottime",
+        [1, 65] => "kern.osversion",
+        [1, 14, 1, _] => return Some(Value::Bytes(vec![0; 492])),
+        [4, 17, 0, 18, 3, idx] => return net_iflist(*idx),
+        _ => return None,
+    };
+    if name == "hw.availcpu" {
+        return Some(Value::Int(1));
+    }
+    by_name(m, name)
+}
+
+const MAC: [u8; 6] = [0x02, 0x1a, 0x7d, 0x5c, 0x3e, 0x91];
+
+fn net_iflist(idx: i32) -> Option<Value> {
+    let (name, mac): (&str, &[u8]) = match idx {
+        1 => ("lo0", &[]),
+        2 => ("en0", &MAC),
+        3 => ("pdp_ip0", &[]),
+        _ => return None,
+    };
+    let mut sdl = vec![0u8; 8];
+    sdl[1] = 18;
+    sdl[2..4].copy_from_slice(&(idx as u16).to_le_bytes());
+    sdl[4] = if idx == 2 { 6 } else if idx == 1 { 24 } else { 255 };
+    sdl[5] = name.len() as u8;
+    sdl[6] = mac.len() as u8;
+    sdl.extend_from_slice(name.as_bytes());
+    sdl.extend_from_slice(mac);
+    while sdl.len() < 20 || sdl.len() % 4 != 0 {
+        sdl.push(0);
+    }
+    sdl[0] = sdl.len() as u8;
+    let mut hdr = vec![0u8; 112];
+    let total = (hdr.len() + sdl.len()) as u16;
+    hdr[0..2].copy_from_slice(&total.to_le_bytes());
+    hdr[2] = 5;
+    hdr[3] = 14;
+    hdr[4..8].copy_from_slice(&0x10i32.to_le_bytes());
+    let flags: i32 = if idx == 1 { 0x8049 } else { 0x8863 };
+    hdr[8..12].copy_from_slice(&flags.to_le_bytes());
+    hdr[12..14].copy_from_slice(&(idx as u16).to_le_bytes());
+    hdr[16] = sdl[4];
+    hdr[19] = mac.len() as u8;
+    hdr[24..28].copy_from_slice(&(if idx == 1 { 16384u32 } else { 1500u32 }).to_le_bytes());
+    hdr.extend_from_slice(&sdl);
+    Some(Value::Bytes(hdr))
+}
+
+fn bytes_of(v: Value) -> Vec<u8> {
+    match v {
+        Value::Str(s) => {
+            let mut b = s.into_bytes();
+            b.push(0);
+            b
+        }
+        Value::Int(i) => i.to_le_bytes().to_vec(),
+        Value::Long(l) => l.to_le_bytes().to_vec(),
+        Value::Bytes(b) => b,
+    }
+}
+
+fn answer(m: &mut Machine, v: Option<Value>, oldp: GuestPtr, oldlenp: GuestPtr, newp: GuestPtr) {
+    let Some(v) = v else {
+        set_errno(m, ENOENT);
+        m.ret_i32(-1);
+        return;
+    };
+    if newp != 0 {
+        set_errno(m, 1);
+        m.ret_i32(-1);
+        return;
+    }
+    let bytes = bytes_of(v);
+    if oldlenp == 0 {
+        m.ret_i32(0);
+        return;
+    }
+    if oldp == 0 {
+        m.mem_mut().write_u32(oldlenp, bytes.len() as u32);
+        m.ret_i32(0);
+        return;
+    }
+    let cap = m.mem().read_u32(oldlenp) as usize;
+    if cap < bytes.len() {
+        m.mem_mut().write_bytes(oldp, &bytes[..cap]);
+        m.mem_mut().write_u32(oldlenp, cap as u32);
+        set_errno(m, ENOMEM);
+        m.ret_i32(-1);
+        return;
+    }
+    m.mem_mut().write_bytes(oldp, &bytes);
+    m.mem_mut().write_u32(oldlenp, bytes.len() as u32);
+    m.ret_i32(0);
+}
+
+fn sysctl(m: &mut Machine) {
+    let (name, namelen, oldp, oldlenp, newp, _newlen): (GuestPtr, u32, GuestPtr, GuestPtr, GuestPtr, u32) = m.args();
+    let mib: Vec<i32> = (0..namelen.min(12)).map(|i| m.mem().read_i32(name + i * 4)).collect();
+    let v = by_mib(m, &mib);
+    answer(m, v, oldp, oldlenp, newp);
+}
+
+fn sysctlbyname(m: &mut Machine) {
+    let (name, oldp, oldlenp, newp, _newlen): (GuestPtr, GuestPtr, GuestPtr, GuestPtr, u32) = m.args();
+    let n = m.mem().cstr(name);
+    let v = by_name(m, &n);
+    answer(m, v, oldp, oldlenp, newp);
+}
+
+fn uname(m: &mut Machine) {
+    let (buf,): (GuestPtr,) = m.args();
+    let fields = [
+        "Darwin",
+        crate::uikit::device_model(),
+        "11.0.0",
+        "Darwin Kernel Version 11.0.0: Sun Apr  8 21:52:26 PDT 2012; root:xnu-1878.11.10~1/RELEASE_ARM_S5L8930X",
+        crate::uikit::machine_id(),
+    ];
+    m.mem_mut().fill(buf, 0, 256 * 5);
+    for (i, f) in fields.iter().enumerate() {
+        m.mem_mut().write_cstr(buf + i as u32 * 256, f.as_bytes());
+    }
+    m.ret_i32(0);
+}
+
+fn mach_host_self(m: &mut Machine) {
+    m.ret_u32(0x103);
+}
+
+const KERN_INVALID_NAME: i32 = 15;
+const KERN_NO_SPACE: i32 = 3;
+const KERN_INVALID_VALUE: i32 = 18;
+
+fn mach_port_mod_refs(m: &mut Machine) {
+    let (_task, name, right, _delta): (u32, u32, u32, i32) = m.args();
+    if name != 0x103 {
+        m.ret_i32(KERN_INVALID_NAME);
+        return;
+    }
+    m.ret_i32(if right > 4 { KERN_INVALID_VALUE } else { 0 });
+}
+
+fn mach_make_memory_entry_64(m: &mut Machine) {
+    let (_task, _size, _offset_lo, _offset_hi, _perm, out, _parent): (u32, GuestPtr, u32, u32, u32, GuestPtr, u32) = m.args();
+    if out != 0 {
+        m.mem_mut().write_u32(out, 0);
+    }
+    m.ret_i32(KERN_NO_SPACE);
+}
+
+fn mach_port_deallocate(m: &mut Machine) {
+    let (_task, name): (u32, u32) = m.args();
+    m.ret_i32(if name == 0x103 { 0 } else { KERN_INVALID_NAME });
+}
+
+fn host_info(m: &mut Machine) {
+    let (_host, flavor, info, count): (u32, i32, GuestPtr, GuestPtr) = m.args();
+    if flavor != 1 {
+        m.crash(&format!("host_info: flavor {flavor} is not implemented yet (only HOST_BASIC_INFO)"));
+    }
+    let words: [u32; 12] = [1, 1, PHYSMEM as u32, 12, 9, 0, 1, 1, 1, 1, PHYSMEM as u32, (PHYSMEM >> 32) as u32];
+    let cap = m.mem().read_u32(count).min(words.len() as u32);
+    for (i, v) in words.iter().take(cap as usize).enumerate() {
+        m.mem_mut().write_u32(info + i as u32 * 4, *v);
+    }
+    m.mem_mut().write_u32(count, cap);
+    m.ret_i32(0);
+}
+
+fn host_statistics(m: &mut Machine) {
+    let (_host, flavor, info, count): (u32, i32, GuestPtr, GuestPtr) = m.args();
+    if flavor != 2 {
+        m.ret_i32(4);
+        return;
+    }
+    let pages = (PHYSMEM / 4096) as u32;
+    let stats = [pages / 5, pages / 4, pages / 6, pages / 8, 1_200_000, 600_000, 300_000, 20_000, 9_000, 400, 120_000, 90_000, 0, 0, 0];
+    let cap = m.mem().read_u32(count).min(stats.len() as u32);
+    for (i, v) in stats.iter().take(cap as usize).enumerate() {
+        m.mem_mut().write_u32(info + i as u32 * 4, *v);
+    }
+    m.mem_mut().write_u32(count, cap);
+    m.ret_i32(0);
+}
+
+fn signal(m: &mut Machine) {
+    let (sig, handler): (i32, u32) = m.args();
+    if !(1..32).contains(&sig) || sig == 9 || sig == 17 {
+        set_errno(m, EINVAL);
+        m.ret_u32(u32::MAX);
+        return;
+    }
+    let old = m.fw.libc.system.handlers.insert(sig, handler).unwrap_or(0);
+    m.ret_u32(old);
+}
+
+pub fn deliver_signal(m: &mut Machine, sig: i32) {
+    let handler = m.fw.libc.system.handlers.get(&sig).copied().unwrap_or(0);
+    match handler {
+        1 => {}
+        0 => {
+            if matches!(sig, 16 | 18 | 20 | 23 | 28 | 29) {
+                return;
+            }
+            super::exit_process(m, 128 + sig);
+        }
+        h => {
+            m.call_guest(h, &[sig as u32]);
+        }
+    }
+}
+
+fn kill(m: &mut Machine) {
+    let (pid, sig): (i32, i32) = m.args();
+    if pid != 4242 && pid != 0 && pid != -1 {
+        set_errno(m, ESRCH);
+        m.ret_i32(-1);
+        return;
+    }
+    if !(0..32).contains(&sig) {
+        set_errno(m, EINVAL);
+        m.ret_i32(-1);
+        return;
+    }
+    m.ret_i32(0);
+    if sig != 0 {
+        if sig == 9 {
+            super::exit_process(m, 128 + 9);
+        }
+        deliver_signal(m, sig);
+    }
+}
+
+fn mmap(m: &mut Machine) {
+    let (_addr, len, _prot, flags, fd, offset): (u32, u32, i32, i32, i32, i64) = m.args();
+    if len == 0 {
+        set_errno(m, EINVAL);
+        m.ret_u32(u32::MAX);
+        return;
+    }
+    let anon = flags & 0x1000 != 0;
+    let shared = flags & 1 != 0;
+    let file = if anon {
+        None
+    } else {
+        match m.fw.libc.fds.get(&fd) {
+            Some(super::posix::Fd::File(f)) => match f.try_clone() {
+                Ok(c) => Some(c),
+                Err(_) => {
+                    set_errno(m, 9);
+                    m.ret_u32(u32::MAX);
+                    return;
+                }
+            },
+            _ => {
+                set_errno(m, 9);
+                m.ret_u32(u32::MAX);
+                return;
+            }
+        }
+    };
+    let size = len.div_ceil(4096) * 4096;
+    let p = m.heap.alloc(size + 4096);
+    let aligned = p.div_ceil(4096) * 4096;
+    m.mem_mut().fill(aligned, 0, size);
+    let mut kept = None;
+    if let Some(mut f) = file {
+        let mut buf = vec![0u8; len as usize];
+        let n = f.seek(SeekFrom::Start(offset as u64)).and_then(|_| f.read(&mut buf)).unwrap_or(0);
+        m.mem_mut().write_bytes(aligned, &buf[..n]);
+        kept = Some((f, offset as u64));
+    }
+    m.fw.libc.system.raw_allocs.insert(aligned, p);
+    m.fw.libc.system.mappings.insert(aligned, Mapping { len, file: kept, shared });
+    m.ret_u32(aligned);
+}
+
+fn munmap(m: &mut Machine) {
+    let (addr, _len): (GuestPtr, u32) = m.args();
+    let Some(map) = m.fw.libc.system.mappings.remove(&addr) else {
+        set_errno(m, EINVAL);
+        m.ret_i32(-1);
+        return;
+    };
+    if let (true, Some((mut f, off))) = (map.shared, map.file) {
+        let bytes = m.mem().bytes(addr, map.len).to_vec();
+        let _ = f.seek(SeekFrom::Start(off)).and_then(|_| f.write_all(&bytes));
+    }
+    if let Some(raw) = m.fw.libc.system.raw_allocs.remove(&addr) {
+        m.heap.free(raw);
+    }
+    m.ret_i32(0);
+}
+
+fn utimes(m: &mut Machine) {
+    let (path, times): (GuestPtr, GuestPtr) = m.args();
+    let Some(p) = super::user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    let Some(hp) = m.fs.resolve(&p) else {
+        set_errno(m, ENOENT);
+        m.ret_i32(-1);
+        return;
+    };
+    let when = if times == 0 {
+        std::time::SystemTime::now()
+    } else {
+        let secs = m.mem().read_i32(times + 8) as i64;
+        let us = m.mem().read_i32(times + 12) as u64;
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs.max(0) as u64) + std::time::Duration::from_micros(us)
+    };
+    match std::fs::OpenOptions::new().write(true).open(&hp.host).and_then(|f| f.set_modified(when)) {
+        Ok(()) => m.ret_i32(0),
+        Err(_) => {
+            set_errno(m, ENOENT);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn if_nametoindex(m: &mut Machine) {
+    let (name,): (GuestPtr,) = m.args();
+    let r = match m.mem().cstr(name).as_str() {
+        "lo0" => 1,
+        "en0" => 2,
+        "pdp_ip0" => 3,
+        _ => 0,
+    };
+    m.ret_u32(r);
+}
+
+fn frames(m: &Machine, max: usize) -> Vec<u32> {
+    let mut out = vec![m.cpu.lr()];
+    let mut fp = m.cpu.reg(7);
+    while out.len() < max && fp != 0 && fp % 4 == 0 && fp >= crate::STACK_REGION_BASE && fp < crate::STACK_REGION_END {
+        let next = m.mem().read_u32(fp);
+        let lr = m.mem().read_u32(fp + 4);
+        if lr == 0 {
+            break;
+        }
+        out.push(lr);
+        if next <= fp {
+            break;
+        }
+        fp = next;
+    }
+    out.truncate(max);
+    out
+}
+
+fn backtrace(m: &mut Machine) {
+    let (buf, size): (GuestPtr, i32) = m.args();
+    let f = frames(m, size.max(0) as usize);
+    for (i, a) in f.iter().enumerate() {
+        m.mem_mut().write_u32(buf + i as u32 * 4, *a);
+    }
+    m.ret_i32(f.len() as i32);
+}
+
+fn backtrace_symbols(m: &mut Machine) {
+    let (buf, size): (GuestPtr, i32) = m.args();
+    let exe = m.bundle.executable_name().to_string();
+    let lines: Vec<String> = (0..size.max(0) as u32)
+        .map(|i| {
+            let a = m.mem().read_u32(buf + i * 4);
+            let sym = match m.dyld.symbol_at(a) {
+                Some((base, name)) => format!("{} + {}", name.trim_start_matches('_'), (a & !1) - base),
+                None => format!("{a:#x}"),
+            };
+            format!("{i:<4}{exe:<35} {a:#010x} {sym}")
+        })
+        .collect();
+    let table = size.max(0) as u32 * 4;
+    let total: u32 = table + lines.iter().map(|l| l.len() as u32 + 1).sum::<u32>();
+    let p = m.heap.alloc(total.max(4));
+    let mut cur = p + table;
+    for (i, l) in lines.iter().enumerate() {
+        m.mem_mut().write_u32(p + i as u32 * 4, cur);
+        m.mem_mut().write_cstr(cur, l.as_bytes());
+        cur += l.len() as u32 + 1;
+    }
+    m.ret_u32(p);
+}
+
+fn image_base(m: &Machine) -> u32 {
+    m.dyld.image.segments.iter().find(|s| s.name == "__TEXT").map(|s| s.vmaddr as u32).unwrap_or(0x1000)
+}
+
+fn dladdr(m: &mut Machine) {
+    let (addr, info): (GuestPtr, GuestPtr) = m.args();
+    let text_end = m.dyld.image.segments.iter().map(|s| (s.vmaddr + s.vmsize) as u32).max().unwrap_or(0);
+    let base = image_base(m);
+    if addr < base || addr >= text_end {
+        m.ret_i32(0);
+        return;
+    }
+    let path = m.fs.guest_executable_path();
+    let fname = m.alloc_static_cstr(&path);
+    let (sname, saddr) = match m.dyld.symbol_at(addr) {
+        Some((a, n)) => {
+            let s = m.alloc_static_cstr(n.trim_start_matches('_'));
+            (s, a)
+        }
+        None => (0, 0),
+    };
+    let mem = m.mem_mut();
+    mem.write_u32(info, fname);
+    mem.write_u32(info + 4, base);
+    mem.write_u32(info + 8, sname);
+    mem.write_u32(info + 12, saddr);
+    m.ret_i32(1);
+}
+
+fn dyld_image_count(m: &mut Machine) {
+    m.ret_u32(1);
+}
+
+fn dyld_image_header(m: &mut Machine) {
+    let (i,): (u32,) = m.args();
+    let r = if i == 0 { image_base(m) } else { 0 };
+    m.ret_u32(r);
+}
+
+fn dyld_image_name(m: &mut Machine) {
+    let (i,): (u32,) = m.args();
+    if i != 0 {
+        m.ret_u32(0);
+        return;
+    }
+    if m.fw.libc.system.exe_name == 0 {
+        let p = m.fs.guest_executable_path();
+        m.fw.libc.system.exe_name = m.alloc_static_cstr(&p);
+    }
+    let r = m.fw.libc.system.exe_name;
+    m.ret_u32(r);
+}
+
+fn wcslen(m: &mut Machine) {
+    let (p,): (GuestPtr,) = m.args();
+    let mut n = 0;
+    while m.mem().read_u32(p + n * 4) != 0 {
+        n += 1;
+    }
+    m.ret_u32(n);
+}
+
+fn swprintf(m: &mut Machine) {
+    let (out, n, fmt, mut va): (GuestPtr, u32, GuestPtr, VaList) = m.args();
+    let mut f = String::new();
+    let mut q = fmt;
+    loop {
+        let u = m.mem().read_u32(q);
+        if u == 0 {
+            break;
+        }
+        f.push(char::from_u32(u).unwrap_or('?'));
+        q += 4;
+    }
+    let bytes = super::printf::format(m, f.as_bytes(), &mut va, false);
+    let s: Vec<char> = String::from_utf8_lossy(&bytes).chars().collect();
+    if n == 0 {
+        m.ret_i32(-1);
+        return;
+    }
+    let take = s.len().min(n as usize - 1);
+    for (i, c) in s.iter().take(take).enumerate() {
+        m.mem_mut().write_u32(out + i as u32 * 4, *c as u32);
+    }
+    m.mem_mut().write_u32(out + take as u32 * 4, 0);
+    m.ret_i32(if s.len() >= n as usize { -1 } else { s.len() as i32 });
+}
+
+fn cxa_pure_virtual(m: &mut Machine) {
+    m.crash("pure virtual method called (__cxa_pure_virtual)");
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_sysctl", sysctl),
+    ("_sysctlbyname", sysctlbyname),
+    ("_uname", uname),
+    ("_mach_host_self", mach_host_self),
+    ("_host_statistics", host_statistics),
+    ("_host_info", host_info),
+    ("_mach_port_mod_refs", mach_port_mod_refs),
+    ("_mach_make_memory_entry_64", mach_make_memory_entry_64),
+    ("_mach_port_deallocate", mach_port_deallocate),
+    ("_signal", signal),
+    ("_kill", kill),
+    ("_mmap", mmap),
+    ("_munmap", munmap),
+    ("_utimes", utimes),
+    ("_if_nametoindex", if_nametoindex),
+    ("_backtrace", backtrace),
+    ("_backtrace_symbols", backtrace_symbols),
+    ("_dladdr", dladdr),
+    ("__dyld_image_count", dyld_image_count),
+    ("__dyld_get_image_header", dyld_image_header),
+    ("__dyld_get_image_name", dyld_image_name),
+    ("_wcslen", wcslen),
+    ("_swprintf", swprintf),
+    ("___cxa_pure_virtual", cxa_pure_virtual),
+];

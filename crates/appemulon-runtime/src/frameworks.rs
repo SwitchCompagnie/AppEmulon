@@ -1,0 +1,212 @@
+use crate::objc::ClassTemplate;
+use crate::{cxx, foundation, gles, libc, objc, uikit, HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+
+pub mod audio;
+pub mod audiofile;
+pub mod extaudiofile;
+pub mod audioqueue;
+pub mod audioconverter;
+pub mod audiounit;
+pub mod security;
+pub mod avsession;
+pub mod cf4;
+pub mod cf5;
+pub mod avplayer;
+pub mod libxml;
+pub mod xpath;
+pub mod addressbook;
+pub mod cf;
+pub mod cf2;
+pub mod cf3;
+pub mod cg;
+pub mod commoncrypto;
+pub mod devices;
+pub mod localnet;
+pub mod eventkit;
+pub mod gamekit_ui;
+pub mod iad;
+pub mod messageui;
+pub mod gamekit;
+pub mod mediaplayer;
+pub mod movie;
+pub mod nativevideo;
+pub mod movieplayer;
+pub mod misc;
+pub mod mixer;
+pub mod openal;
+pub mod social;
+pub mod sqlite;
+pub mod zlib;
+
+pub type DataFn = fn(&mut Machine) -> GuestPtr;
+
+#[derive(Default)]
+pub struct State {
+    pub libc: libc::State,
+    pub cxx: cxx::State,
+    pub foundation: foundation::State,
+    pub uikit: uikit::State,
+    pub gles: gles::State,
+    pub cg: cg::State,
+    pub audio: audio::State,
+    pub cf: cf::State,
+    pub cf5: cf5::State,
+    pub misc: misc::State,
+    pub openal: openal::State,
+    pub sqlite: sqlite::State,
+    pub gamekit: gamekit::State,
+    pub media: mediaplayer::State,
+    pub crypto: commoncrypto::State,
+    pub audiofile: audiofile::State,
+    pub extaudiofile: extaudiofile::State,
+    pub audioqueue: audioqueue::State,
+    pub audioconverter: audioconverter::State,
+    pub audiounit: audiounit::State,
+    pub security: security::State,
+    pub avsession: avsession::State,
+    pub libxml: libxml::State,
+    pub xpath: xpath::State,
+    pub zlib: zlib::State,
+    pub cf3: cf3::State,
+    pub devices: devices::State,
+    pub localnet: localnet::State,
+    pub eventkit: eventkit::State,
+}
+
+pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
+    objc::FUNCTIONS,
+    libc::FUNCTIONS,
+    libc::extra4::FUNCTIONS,
+    libc::string::FUNCTIONS,
+    libc::stdlib::FUNCTIONS,
+    libc::stdio::FUNCTIONS,
+    libc::posix::FUNCTIONS,
+    libc::system::FUNCTIONS,
+    libc::math::FUNCTIONS,
+    libc::time::FUNCTIONS,
+    libc::ctype::FUNCTIONS,
+    libc::blocks::FUNCTIONS,
+    libc::dispatch::FUNCTIONS,
+    libc::pthread::FUNCTIONS,
+    libc::sync::FUNCTIONS,
+    libc::extra::FUNCTIONS,
+    libc::softfloat::FUNCTIONS,
+    libc::extra2::FUNCTIONS,
+    libc::extra3::FUNCTIONS,
+    libc::mach::FUNCTIONS,
+    cf4::FUNCTIONS,
+    cf5::FUNCTIONS,
+    crate::uikit::quartz::FUNCTIONS,
+    libxml::FUNCTIONS,
+    xpath::FUNCTIONS,
+    addressbook::FUNCTIONS,
+    cxx::FUNCTIONS,
+    cxx::string::FUNCTIONS,
+    cxx::wstring::FUNCTIONS,
+    cxx::stream::FUNCTIONS,
+    cxx::except::FUNCTIONS,
+    cxx::libcxx::FUNCTIONS,
+    cxx::libcxx_io::FUNCTIONS,
+    foundation::FUNCTIONS,
+    foundation::lock::FUNCTIONS,
+    uikit::FUNCTIONS,
+    crate::uikit::image::FUNCTIONS,
+    gles::FUNCTIONS,
+    gles::ES1_FUNCTIONS,
+    cf::FUNCTIONS,
+    cg::FUNCTIONS,
+    audio::FUNCTIONS,
+    audiofile::FUNCTIONS,
+    extaudiofile::FUNCTIONS,
+    audioqueue::FUNCTIONS,
+    audioconverter::FUNCTIONS,
+    audiounit::FUNCTIONS,
+    security::FUNCTIONS,
+    zlib::FUNCTIONS,
+    openal::FUNCTIONS,
+    sqlite::FUNCTIONS,
+    misc::FUNCTIONS,
+    cf2::FUNCTIONS,
+    cf3::FUNCTIONS,
+    commoncrypto::FUNCTIONS,
+];
+
+pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
+    libc::softfloat::DATA,
+    libc::DATA,
+    libc::extra4::DATA,
+    libc::blocks::DATA,
+    libc::dispatch::DATA,
+    cxx::DATA,
+    cxx::string::DATA,
+    cxx::wstring::DATA,
+    cxx::stream::DATA,
+    cxx::except::DATA,
+    cxx::libcxx::DATA,
+    cxx::libcxx_io::DATA,
+    libc::sync::DATA,
+    libc::extra3::DATA,
+    foundation::DATA,
+    foundation::coredata::DATA,
+    foundation::netobj::DATA,
+    devices::DATA,
+    localnet::DATA,
+    iad::DATA,
+    eventkit::DATA,
+    uikit::DATA,
+    gles::DATA,
+    cf::DATA,
+    cg::DATA,
+    audio::DATA,
+    misc::DATA,
+    openal::DATA,
+    sqlite::DATA,
+    gamekit::DATA,
+    cf2::DATA,
+    cf3::DATA,
+    mediaplayer::DATA,
+    security::DATA,
+    avsession::DATA,
+    cf4::DATA,
+    cf5::DATA,
+    libxml::DATA,
+    addressbook::DATA,
+];
+
+pub fn category_lists() -> Vec<&'static [objc::CategoryTemplate]> {
+    vec![foundation::extras::CATEGORIES, foundation::io::CATEGORIES, foundation::kvc::CATEGORIES, foundation::more::CATEGORIES, foundation::more2::CATEGORIES, foundation::more3::CATEGORIES, foundation::more4::CATEGORIES, uikit::more::CATEGORIES2, foundation::fileman::EXTRA_CATEGORIES, uikit::more3::CATEGORIES, uikit::CATEGORIES, uikit::extras::CATEGORIES, movieplayer::CATEGORIES]
+}
+
+pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
+    let mut v: Vec<&'static [ClassTemplate]> = Vec::new();
+    v.extend_from_slice(foundation::CLASS_GROUPS);
+    v.push(libc::blocks::CLASSES);
+    v.extend_from_slice(uikit::CLASS_GROUPS);
+    v.extend_from_slice(gles::CLASS_GROUPS);
+    v.extend_from_slice(misc::CLASS_GROUPS);
+    v.extend_from_slice(audio::CLASS_GROUPS);
+    v.extend_from_slice(cf::CLASS_GROUPS);
+    v.extend_from_slice(cg::CLASS_GROUPS);
+    v.extend_from_slice(openal::CLASS_GROUPS);
+    v.extend_from_slice(sqlite::CLASS_GROUPS);
+    v.push(gamekit::CLASSES);
+    v.push(mediaplayer::CLASSES);
+    v.push(movieplayer::CLASSES);
+    v.push(social::CLASSES);
+    v.push(devices::CLASSES);
+    v.push(localnet::CLASSES);
+    v.push(cf3::CLASSES);
+    v.push(cf5::CLASSES);
+    v.push(avplayer::CLASSES);
+    v.push(libc::dispatch::CLASSES);
+    v.push(iad::CLASSES);
+    v.push(messageui::CLASSES);
+    v.push(eventkit::CLASSES);
+    v.push(gamekit_ui::CLASSES);
+    v.push(movieplayer::VC_CLASSES);
+    v.push(avsession::CLASSES);
+    v.push(cf4::CLASSES);
+    v.push(addressbook::CLASSES);
+    v
+}

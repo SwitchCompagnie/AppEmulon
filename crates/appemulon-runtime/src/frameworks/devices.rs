@@ -1,0 +1,708 @@
+use crate::foundation::string::new_autoreleased;
+use crate::frameworks::DataFn;
+use crate::libc::blocks::{copy_block, release_block};
+use crate::objc::{self, alloc_object, autorelease, free_object, msg, ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+
+const DENIED: i32 = 2;
+
+#[derive(Default)]
+pub struct ManagerData {
+    delegate: Id,
+    accuracy: f64,
+    distance: f64,
+    heading_filter: f64,
+    purpose: Id,
+    updating: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct LocationData {
+    lat: f64,
+    lon: f64,
+    altitude: f64,
+    h_acc: f64,
+    v_acc: f64,
+    course: f64,
+    speed: f64,
+    time: f64,
+}
+
+#[derive(Default)]
+pub struct MotionData {
+    acc_interval: f64,
+    gyro_interval: f64,
+    acc_active: bool,
+    gyro_active: bool,
+    acc_handler: GuestPtr,
+    gyro_handler: GuestPtr,
+    acc_next: f64,
+    gyro_next: f64,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Vec3Data {
+    x: f64,
+    y: f64,
+    z: f64,
+    t: f64,
+}
+
+#[derive(Default)]
+pub struct State {
+    managers: Vec<Id>,
+    pending_fail: Vec<Id>,
+    motion: Vec<Id>,
+}
+
+fn manager(m: &mut Machine, this: Id) -> &mut ManagerData {
+    if m.objc.host::<ManagerData>(this).is_none() {
+        m.objc.set_host(this, ManagerData { accuracy: -1.0, distance: -1.0, heading_filter: 1.0, ..Default::default() });
+    }
+    m.objc.host_mut::<ManagerData>(this).expect("location manager")
+}
+
+fn lm_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    manager(m, this);
+    m.fw.devices.managers.push(this);
+    m.ret_u32(this);
+}
+
+fn lm_services_enabled(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    m.ret_bool(true);
+}
+
+fn lm_authorization(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    m.ret_i32(DENIED);
+}
+
+fn lm_no(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    m.ret_bool(false);
+}
+
+fn lm_delegate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = manager(m, this).delegate;
+    m.ret_u32(r);
+}
+
+fn lm_set_delegate(m: &mut Machine) {
+    let (this, _sel, d): (Id, Sel, Id) = m.args();
+    manager(m, this).delegate = d;
+}
+
+macro_rules! f64_prop {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = manager(m, this).$field;
+            m.ret_f64(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, f64) = m.args();
+            manager(m, this).$field = v;
+        }
+    };
+}
+
+f64_prop!(lm_accuracy, lm_set_accuracy, accuracy);
+f64_prop!(lm_distance, lm_set_distance, distance);
+f64_prop!(lm_heading_filter, lm_set_heading_filter, heading_filter);
+
+fn lm_purpose(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = manager(m, this).purpose;
+    m.ret_u32(r);
+}
+
+fn lm_set_purpose(m: &mut Machine) {
+    let (this, _sel, p): (Id, Sel, Id) = m.args();
+    let p = if p == NIL { NIL } else { msg(m, p, "copy", &[]) };
+    let old = std::mem::replace(&mut manager(m, this).purpose, p);
+    objc::release(m, old);
+}
+
+fn lm_nil(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn lm_start(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    manager(m, this).updating = true;
+    if !m.fw.devices.pending_fail.contains(&this) {
+        m.fw.devices.pending_fail.push(this);
+    }
+}
+
+fn lm_stop(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    manager(m, this).updating = false;
+    m.fw.devices.pending_fail.retain(|x| *x != this);
+}
+
+fn lm_start_heading(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+}
+
+fn lm_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.fw.devices.managers.retain(|x| *x != this);
+    m.fw.devices.pending_fail.retain(|x| *x != this);
+    let p = manager(m, this).purpose;
+    objc::release(m, p);
+    free_object(m, this);
+}
+
+pub fn pump(m: &mut Machine) {
+    let pending = std::mem::take(&mut m.fw.devices.pending_fail);
+    for lm in pending {
+        let delegate = manager(m, lm).delegate;
+        if delegate == NIL {
+            continue;
+        }
+        if objc::responds_to(m, delegate, "locationManager:didChangeAuthorizationStatus:") {
+            msg(m, delegate, "locationManager:didChangeAuthorizationStatus:", &[lm, DENIED as u32]);
+        }
+        if objc::responds_to(m, delegate, "locationManager:didFailWithError:") {
+            let e = crate::foundation::error::new_error(m, "kCLErrorDomain", 1, "The operation couldn’t be completed. (kCLErrorDomain error 1.)");
+            msg(m, delegate, "locationManager:didFailWithError:", &[lm, e]);
+        }
+    }
+    let now = m.now_seconds();
+    let list = m.fw.devices.motion.clone();
+    for mm in list {
+        let Some((acc_on, acc_h, acc_next, acc_iv, gyro_on, gyro_h, gyro_next, gyro_iv)) =
+            m.objc.host::<MotionData>(mm).map(|d| (d.acc_active, d.acc_handler, d.acc_next, d.acc_interval, d.gyro_active, d.gyro_handler, d.gyro_next, d.gyro_interval))
+        else {
+            continue;
+        };
+        if acc_on && acc_h != 0 && now >= acc_next {
+            if let Some(d) = m.objc.host_mut::<MotionData>(mm) {
+                d.acc_next = now + acc_iv.max(0.01);
+            }
+            let data = new_vec3(m, "CMAccelerometerData", true);
+            let b = copy_block(m, acc_h);
+            let data = objc::retain(m, data);
+            crate::foundation::runloop::call_block_later(m, b, &[data, NIL]);
+        }
+        if gyro_on && gyro_h != 0 && now >= gyro_next {
+            if let Some(d) = m.objc.host_mut::<MotionData>(mm) {
+                d.gyro_next = now + gyro_iv.max(0.01);
+            }
+            let data = new_vec3(m, "CMGyroData", false);
+            let b = copy_block(m, gyro_h);
+            let data = objc::retain(m, data);
+            crate::foundation::runloop::call_block_later(m, b, &[data, NIL]);
+        }
+    }
+}
+
+fn location(m: &Machine, this: Id) -> LocationData {
+    m.objc.host::<LocationData>(this).copied().unwrap_or_default()
+}
+
+fn loc_init_coords(m: &mut Machine) {
+    let (this, _sel, lat, lon): (Id, Sel, f64, f64) = m.args();
+    let t = crate::foundation::date::now_reference();
+    m.objc.set_host(this, LocationData { lat, lon, h_acc: 0.0, v_acc: -1.0, course: -1.0, speed: -1.0, time: t, altitude: 0.0 });
+    m.ret_u32(this);
+}
+
+fn loc_init_full(m: &mut Machine) {
+    let (this, _sel, lat, lon, altitude, h_acc, v_acc, date): (Id, Sel, f64, f64, f64, f64, f64, Id) = m.args();
+    let time = if date == NIL { crate::foundation::date::now_reference() } else { crate::foundation::date::interval_of(m, date) };
+    m.objc.set_host(this, LocationData { lat, lon, altitude, h_acc, v_acc, course: -1.0, speed: -1.0, time });
+    m.ret_u32(this);
+}
+
+fn loc_coordinate(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let l = location(m, this);
+    m.mem_mut().write_f64(dest, l.lat);
+    m.mem_mut().write_f64(dest + 8, l.lon);
+}
+
+macro_rules! loc_f64 {
+    ($f:ident, $field:ident) => {
+        fn $f(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = location(m, this).$field;
+            m.ret_f64(r);
+        }
+    };
+}
+
+loc_f64!(loc_altitude, altitude);
+loc_f64!(loc_h_acc, h_acc);
+loc_f64!(loc_v_acc, v_acc);
+loc_f64!(loc_course, course);
+loc_f64!(loc_speed, speed);
+
+fn loc_timestamp(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let t = location(m, this).time;
+    let d = crate::foundation::date::new_date(m, t);
+    let r = autorelease(m, d);
+    m.ret_u32(r);
+}
+
+fn loc_distance(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let a = location(m, this);
+    let b = location(m, other);
+    let (p1, p2) = (a.lat.to_radians(), b.lat.to_radians());
+    let dp = (b.lat - a.lat).to_radians();
+    let dl = (b.lon - a.lon).to_radians();
+    let h = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
+    let r = 2.0 * 6_371_000.0 * h.sqrt().atan2((1.0 - h).sqrt());
+    m.ret_f64(r);
+}
+
+fn loc_description(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let l = location(m, this);
+    let s = format!("<{:+.8}, {:+.8}> +/- {:.2}m (speed {:.2} mps / course {:.2})", l.lat, l.lon, l.h_acc, l.speed, l.course);
+    let r = new_autoreleased(m, &s);
+    m.ret_u32(r);
+}
+
+fn loc_copy(m: &mut Machine) {
+    let (this, _sel, _zone): (Id, Sel, GuestPtr) = m.args();
+    let r = objc::retain(m, this);
+    m.ret_u32(r);
+}
+
+pub fn gravity(m: &Machine) -> (f64, f64, f64) {
+    match m.fw.uikit.device_orientation {
+        2 => (0.0, 1.0, 0.0),
+        3 => (-1.0, 0.0, 0.0),
+        4 => (1.0, 0.0, 0.0),
+        5 => (0.0, 0.0, -1.0),
+        6 => (0.0, 0.0, 1.0),
+        _ => (0.0, -1.0, 0.0),
+    }
+}
+
+fn new_vec3(m: &mut Machine, class: &str, accel: bool) -> Id {
+    let cls = objc::class_named(m, class);
+    let o = alloc_object(m, cls);
+    let (x, y, z) = if accel { gravity(m) } else { (0.0, 0.0, 0.0) };
+    let t = 3600.0 + m.now_seconds();
+    m.objc.set_host(o, Vec3Data { x, y, z, t });
+    autorelease(m, o)
+}
+
+fn vec3_get(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let v = m.objc.host::<Vec3Data>(this).copied().unwrap_or_default();
+    m.mem_mut().write_f64(dest, v.x);
+    m.mem_mut().write_f64(dest + 8, v.y);
+    m.mem_mut().write_f64(dest + 16, v.z);
+}
+
+fn vec3_timestamp(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<Vec3Data>(this).map(|v| v.t).unwrap_or(0.0);
+    m.ret_f64(r);
+}
+
+fn motion(m: &mut Machine, this: Id) -> &mut MotionData {
+    if m.objc.host::<MotionData>(this).is_none() {
+        m.objc.set_host(this, MotionData { acc_interval: 0.01, gyro_interval: 0.01, ..Default::default() });
+    }
+    m.objc.host_mut::<MotionData>(this).expect("motion manager")
+}
+
+fn mm_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    motion(m, this);
+    m.fw.devices.motion.push(this);
+    m.ret_u32(this);
+}
+
+fn mm_yes(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(true);
+}
+
+fn mm_no(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(false);
+}
+
+fn mm_acc_interval(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = motion(m, this).acc_interval;
+    m.ret_f64(r);
+}
+
+fn mm_set_acc_interval(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f64) = m.args();
+    motion(m, this).acc_interval = v;
+}
+
+fn mm_gyro_interval(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = motion(m, this).gyro_interval;
+    m.ret_f64(r);
+}
+
+fn mm_set_gyro_interval(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f64) = m.args();
+    motion(m, this).gyro_interval = v;
+}
+
+fn set_handler(m: &mut Machine, this: Id, accel: bool, h: GuestPtr) {
+    let nb = if h == 0 { 0 } else { copy_block(m, h) };
+    let d = motion(m, this);
+    let old = if accel {
+        d.acc_active = true;
+        std::mem::replace(&mut d.acc_handler, nb)
+    } else {
+        d.gyro_active = true;
+        std::mem::replace(&mut d.gyro_handler, nb)
+    };
+    if old != 0 {
+        release_block(m, old);
+    }
+}
+
+fn mm_start_acc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    motion(m, this).acc_active = true;
+}
+
+fn mm_start_acc_queue(m: &mut Machine) {
+    let (this, _sel, _queue, h): (Id, Sel, Id, GuestPtr) = m.args();
+    set_handler(m, this, true, h);
+}
+
+fn mm_stop_acc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let d = motion(m, this);
+    d.acc_active = false;
+    let h = std::mem::replace(&mut d.acc_handler, 0);
+    if h != 0 {
+        release_block(m, h);
+    }
+}
+
+fn mm_start_gyro(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    motion(m, this).gyro_active = true;
+}
+
+fn mm_start_gyro_queue(m: &mut Machine) {
+    let (this, _sel, _queue, h): (Id, Sel, Id, GuestPtr) = m.args();
+    set_handler(m, this, false, h);
+}
+
+fn mm_stop_gyro(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let d = motion(m, this);
+    d.gyro_active = false;
+    let h = std::mem::replace(&mut d.gyro_handler, 0);
+    if h != 0 {
+        release_block(m, h);
+    }
+}
+
+fn mm_acc_active(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = motion(m, this).acc_active;
+    m.ret_bool(r);
+}
+
+fn mm_gyro_active(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = motion(m, this).gyro_active;
+    m.ret_bool(r);
+}
+
+fn mm_acc_data(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = if motion(m, this).acc_active { new_vec3(m, "CMAccelerometerData", true) } else { NIL };
+    m.ret_u32(r);
+}
+
+fn mm_gyro_data(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = if motion(m, this).gyro_active { new_vec3(m, "CMGyroData", false) } else { NIL };
+    m.ret_u32(r);
+}
+
+fn mm_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.fw.devices.motion.retain(|x| *x != this);
+    let (a, g) = {
+        let d = motion(m, this);
+        (d.acc_handler, d.gyro_handler)
+    };
+    for b in [a, g] {
+        if b != 0 {
+            release_block(m, b);
+        }
+    }
+    free_object(m, this);
+}
+
+fn f64_cell(m: &mut Machine, v: f64) -> GuestPtr {
+    let p = m.alloc_static(8);
+    m.mem_mut().write_f64(p, v);
+    p
+}
+
+fn acc_best_nav(m: &mut Machine) -> GuestPtr {
+    f64_cell(m, -2.0)
+}
+
+fn acc_best(m: &mut Machine) -> GuestPtr {
+    f64_cell(m, -1.0)
+}
+
+fn acc_10(m: &mut Machine) -> GuestPtr {
+    f64_cell(m, 10.0)
+}
+
+fn acc_100(m: &mut Machine) -> GuestPtr {
+    f64_cell(m, 100.0)
+}
+
+fn acc_1k(m: &mut Machine) -> GuestPtr {
+    f64_cell(m, 1000.0)
+}
+
+fn acc_3k(m: &mut Machine) -> GuestPtr {
+    f64_cell(m, 3000.0)
+}
+
+fn distance_none(m: &mut Machine) -> GuestPtr {
+    f64_cell(m, -1.0)
+}
+
+fn error_domain(m: &mut Machine) -> GuestPtr {
+    let s = crate::foundation::string::get_or_constant(m, "kCLErrorDomain");
+    let c = m.alloc_static(4);
+    m.mem_mut().write_u32(c, s);
+    c
+}
+
+pub const DATA: &[(&str, DataFn)] = &[
+    ("_kCLLocationAccuracyBestForNavigation", acc_best_nav),
+    ("_kCLLocationAccuracyBest", acc_best),
+    ("_kCLLocationAccuracyNearestTenMeters", acc_10),
+    ("_kCLLocationAccuracyHundredMeters", acc_100),
+    ("_kCLLocationAccuracyKilometer", acc_1k),
+    ("_kCLLocationAccuracyThreeKilometers", acc_3k),
+    ("_kCLDistanceFilterNone", distance_none),
+    ("_kCLErrorDomain", error_domain),
+];
+
+#[derive(Default)]
+struct ManagerExtras {
+    pauses: Option<bool>,
+    activity: i32,
+    background: bool,
+}
+
+fn lm_set_pauses(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    crate::uikit::ext::<ManagerExtras>(m, this).pauses = Some(v);
+}
+
+fn lm_pauses(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = crate::uikit::ext_get::<ManagerExtras>(m, this).and_then(|e| e.pauses).unwrap_or(true);
+    m.ret_bool(r);
+}
+
+fn lm_set_activity(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    crate::uikit::ext::<ManagerExtras>(m, this).activity = v;
+}
+
+fn lm_activity(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = crate::uikit::ext_get::<ManagerExtras>(m, this).map(|e| e.activity).unwrap_or(1);
+    m.ret_i32(if r == 0 { 1 } else { r });
+}
+
+fn lm_set_background(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    crate::uikit::ext::<ManagerExtras>(m, this).background = v;
+}
+
+fn lm_background(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = crate::uikit::ext_get::<ManagerExtras>(m, this).is_some_and(|e| e.background);
+    m.ret_bool(r);
+}
+
+fn lm_request_authorization(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+}
+
+const CL_ERROR_NETWORK: i32 = 2;
+
+#[derive(Default)]
+struct GeocoderData {
+    pending: u32,
+}
+
+fn geocoder_fail(m: &mut Machine, this: Id, handler: GuestPtr) {
+    let e = crate::foundation::error::new_error(m, "kCLErrorDomain", CL_ERROR_NETWORK, "The geocoding service is not available on this device.");
+    if m.objc.host::<GeocoderData>(this).is_none() {
+        m.objc.set_host(this, GeocoderData::default());
+    }
+    if handler != 0 {
+        crate::foundation::runloop::call_block_later_raw(m, handler, &[NIL, e], &[e]);
+    }
+}
+
+fn geocoder_reverse(m: &mut Machine) {
+    let (this, _sel, _loc, handler): (Id, Sel, Id, GuestPtr) = m.args();
+    geocoder_fail(m, this, handler);
+}
+
+fn geocoder_forward(m: &mut Machine) {
+    let (this, _sel, _addr, handler): (Id, Sel, Id, GuestPtr) = m.args();
+    geocoder_fail(m, this, handler);
+}
+
+fn geocoder_forward_region(m: &mut Machine) {
+    let (this, _sel, _addr, _region, handler): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    geocoder_fail(m, this, handler);
+}
+
+fn geocoder_cancel(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host_mut::<GeocoderData>(this) {
+        d.pending = 0;
+    }
+}
+
+fn geocoder_is_geocoding(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<GeocoderData>(this).is_some_and(|d| d.pending > 0);
+    m.ret_bool(r);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "CLGeocoder",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("reverseGeocodeLocation:completionHandler:", geocoder_reverse),
+            ("geocodeAddressString:completionHandler:", geocoder_forward),
+            ("geocodeAddressString:inRegion:completionHandler:", geocoder_forward_region),
+            ("cancelGeocode", geocoder_cancel),
+            ("isGeocoding", geocoder_is_geocoding),
+        ],
+    },
+    ClassTemplate {
+        name: "CLLocationManager",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("locationServicesEnabled", lm_services_enabled),
+            ("authorizationStatus", lm_authorization),
+            ("headingAvailable", lm_no),
+            ("significantLocationChangeMonitoringAvailable", lm_no),
+            ("regionMonitoringAvailable", lm_no),
+            ("regionMonitoringEnabled", lm_no),
+        ],
+        instance_methods: &[
+            ("init", lm_init),
+            ("delegate", lm_delegate),
+            ("setDelegate:", lm_set_delegate),
+            ("desiredAccuracy", lm_accuracy),
+            ("setDesiredAccuracy:", lm_set_accuracy),
+            ("distanceFilter", lm_distance),
+            ("setDistanceFilter:", lm_set_distance),
+            ("headingFilter", lm_heading_filter),
+            ("setHeadingFilter:", lm_set_heading_filter),
+            ("purpose", lm_purpose),
+            ("setPurpose:", lm_set_purpose),
+            ("location", lm_nil),
+            ("heading", lm_nil),
+            ("headingAvailable", lm_no),
+            ("locationServicesEnabled", lm_services_enabled),
+            ("startUpdatingLocation", lm_start),
+            ("stopUpdatingLocation", lm_stop),
+            ("startMonitoringSignificantLocationChanges", lm_start),
+            ("stopMonitoringSignificantLocationChanges", lm_stop),
+            ("startUpdatingHeading", lm_start_heading),
+            ("stopUpdatingHeading", lm_start_heading),
+            ("setPausesLocationUpdatesAutomatically:", lm_set_pauses),
+            ("pausesLocationUpdatesAutomatically", lm_pauses),
+            ("setActivityType:", lm_set_activity),
+            ("activityType", lm_activity),
+            ("setAllowsBackgroundLocationUpdates:", lm_set_background),
+            ("allowsBackgroundLocationUpdates", lm_background),
+            ("requestWhenInUseAuthorization", lm_request_authorization),
+            ("requestAlwaysAuthorization", lm_request_authorization),
+            ("dealloc", lm_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "CLLocation",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithLatitude:longitude:", loc_init_coords),
+            ("initWithCoordinate:altitude:horizontalAccuracy:verticalAccuracy:timestamp:", loc_init_full),
+            ("coordinate", loc_coordinate),
+            ("altitude", loc_altitude),
+            ("horizontalAccuracy", loc_h_acc),
+            ("verticalAccuracy", loc_v_acc),
+            ("course", loc_course),
+            ("speed", loc_speed),
+            ("timestamp", loc_timestamp),
+            ("distanceFromLocation:", loc_distance),
+            ("getDistanceFrom:", loc_distance),
+            ("description", loc_description),
+            ("copyWithZone:", loc_copy),
+        ],
+    },
+    ClassTemplate {
+        name: "CMMotionManager",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", mm_init),
+            ("isAccelerometerAvailable", mm_yes),
+            ("isGyroAvailable", mm_yes),
+            ("isDeviceMotionAvailable", mm_no),
+            ("isMagnetometerAvailable", mm_no),
+            ("accelerometerUpdateInterval", mm_acc_interval),
+            ("setAccelerometerUpdateInterval:", mm_set_acc_interval),
+            ("gyroUpdateInterval", mm_gyro_interval),
+            ("setGyroUpdateInterval:", mm_set_gyro_interval),
+            ("startAccelerometerUpdates", mm_start_acc),
+            ("startAccelerometerUpdatesToQueue:withHandler:", mm_start_acc_queue),
+            ("stopAccelerometerUpdates", mm_stop_acc),
+            ("isAccelerometerActive", mm_acc_active),
+            ("accelerometerData", mm_acc_data),
+            ("startGyroUpdates", mm_start_gyro),
+            ("startGyroUpdatesToQueue:withHandler:", mm_start_gyro_queue),
+            ("stopGyroUpdates", mm_stop_gyro),
+            ("isGyroActive", mm_gyro_active),
+            ("gyroData", mm_gyro_data),
+            ("dealloc", mm_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "CMLogItem",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[("timestamp", vec3_timestamp)],
+    },
+    ClassTemplate { name: "CMAccelerometerData", superclass: Some("CMLogItem"), class_methods: &[], instance_methods: &[("acceleration", vec3_get)] },
+    ClassTemplate { name: "CMGyroData", superclass: Some("CMLogItem"), class_methods: &[], instance_methods: &[("rotationRate", vec3_get)] },
+];

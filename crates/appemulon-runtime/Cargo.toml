@@ -1,0 +1,38 @@
+[package]
+name = "appemulon-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+appemulon-cpu.workspace = true
+appemulon-macho.workspace = true
+appemulon-host.workspace = true
+flate2 = "1"
+ttf-parser = "0.25"
+jpeg-encoder = "0.6"
+jpeg-decoder = { version = "0.3.2", default-features = false }
+cpal = "0.18"
+symphonia = { version = "0.5.5", default-features = false, features = ["mp3", "wav", "pcm", "aac", "adpcm"] }
+openh264 = "0.9.10"
+cpp_demangle = "0.4"
+crc32fast = "1"
+hmac = "0.12"
+libsqlite3-sys = { version = "0.30", features = ["bundled"] }
+thiserror.workspace = true
+plist.workspace = true
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+chrono-tz = "0.10.4"
+quick-xml = "0.37.5"
+md-5 = "0.10"
+sha1 = "0.10"
+sha2 = "0.10"
+aes = "0.8"
+des = "0.8"
+fancy-regex = "0.14"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell", "Win32_Foundation"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,503 @@
+use super::geometry::{Affine, Point, Rect, Size};
+use crate::foundation::string::to_rust;
+use crate::frameworks::cg;
+use crate::objc::{self, alloc_object, autorelease, free_object, ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+
+pub struct UIImageData {
+    pub cg: Id,
+    pub scale: f32,
+}
+
+pub fn decode_image(bytes: &[u8]) -> Result<super::png::Decoded, String> {
+    if bytes.starts_with(b"\x89PNG") {
+        return super::png::decode(bytes);
+    }
+    if bytes.starts_with(&[0xff, 0xd8]) {
+        return decode_jpeg(bytes);
+    }
+    Err("unrecognised image format".into())
+}
+
+fn decode_jpeg(bytes: &[u8]) -> Result<super::png::Decoded, String> {
+    let mut dec = jpeg_decoder::Decoder::new(std::io::Cursor::new(bytes));
+    let pixels = dec.decode().map_err(|e| format!("JPEG: {e}"))?;
+    let info = dec.info().ok_or("JPEG without header")?;
+    let (w, h) = (info.width as u32, info.height as u32);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    let gray = matches!(info.pixel_format, jpeg_decoder::PixelFormat::L8 | jpeg_decoder::PixelFormat::L16);
+    match info.pixel_format {
+        jpeg_decoder::PixelFormat::L8 => {
+            for v in &pixels {
+                rgba.extend_from_slice(&[*v, *v, *v, 255]);
+            }
+        }
+        jpeg_decoder::PixelFormat::L16 => {
+            for c in pixels.chunks_exact(2) {
+                let v = c[0];
+                rgba.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        jpeg_decoder::PixelFormat::RGB24 => {
+            for c in pixels.chunks_exact(3) {
+                rgba.extend_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+        }
+        jpeg_decoder::PixelFormat::CMYK32 => {
+            for c in pixels.chunks_exact(4) {
+                let k = c[3] as u32;
+                let f = |v: u8| (255 - ((255 - v as u32) * (255 - k) / 255 + k).min(255)) as u8;
+                rgba.extend_from_slice(&[f(c[0]), f(c[1]), f(c[2]), 255]);
+            }
+        }
+    }
+    Ok(super::png::Decoded { width: w, height: h, rgba, has_alpha: false, gray })
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct ImageCaps {
+    left: f32,
+    top: f32,
+}
+
+pub fn caps_of(m: &Machine, img: Id) -> Option<(f32, f32)> {
+    super::ext_get::<ImageCaps>(m, img).map(|c| (c.left, c.top)).filter(|c| c.0 > 0.0 || c.1 > 0.0)
+}
+
+fn stretch_axis(d: usize, dn: usize, sn: usize, cap: usize) -> usize {
+    if sn == 0 {
+        return 0;
+    }
+    if cap == 0 {
+        return (d * sn / dn.max(1)).min(sn - 1);
+    }
+    let cap = cap.min(sn - 1);
+    let far = sn - cap - 1;
+    if d < cap {
+        d
+    } else if dn > d && dn - d <= far {
+        sn - (dn - d)
+    } else {
+        cap
+    }
+}
+
+pub fn stretched(m: &Machine, img: Id, dw: u32, dh: u32) -> Option<super::png::Decoded> {
+    let (left, top) = caps_of(m, img)?;
+    let (cgi, scale) = cg_and_scale(m, img)?;
+    let i = cg::image_of(m, cgi)?;
+    let (sw, sh) = (i.width as usize, i.height as usize);
+    if sw == 0 || sh == 0 || dw == 0 || dh == 0 || i.rgba.len() < sw * sh * 4 {
+        return None;
+    }
+    let (cl, ct) = ((left * scale).round() as usize, (top * scale).round() as usize);
+    let mut rgba = Vec::with_capacity(dw as usize * dh as usize * 4);
+    for y in 0..dh as usize {
+        let sy = stretch_axis(y, dh as usize, sh, ct);
+        for x in 0..dw as usize {
+            let sx = stretch_axis(x, dw as usize, sw, cl);
+            let o = (sy * sw + sx) * 4;
+            rgba.extend_from_slice(&i.rgba[o..o + 4]);
+        }
+    }
+    Some(super::png::Decoded { width: dw, height: dh, rgba, has_alpha: i.has_alpha, gray: i.gray })
+}
+
+fn draw_as_pattern(m: &mut Machine) {
+    let (this, _sel, r): (Id, Sel, Rect) = m.args();
+    let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
+    if ctx == NIL || r.w <= 0.0 || r.h <= 0.0 {
+        return;
+    }
+    let Some((cgi, scale)) = cg_and_scale(m, this) else {
+        return;
+    };
+    let tiled = {
+        let Some(i) = cg::image_of(m, cgi) else {
+            return;
+        };
+        let (sw, sh) = (i.width as usize, i.height as usize);
+        if sw == 0 || sh == 0 || i.rgba.len() < sw * sh * 4 {
+            return;
+        }
+        let (dw, dh) = ((r.w * scale).round().max(1.0) as usize, (r.h * scale).round().max(1.0) as usize);
+        let mut rgba = Vec::with_capacity(dw * dh * 4);
+        for y in 0..dh {
+            let row = (y % sh) * sw;
+            for x in 0..dw {
+                let o = (row + x % sw) * 4;
+                rgba.extend_from_slice(&i.rgba[o..o + 4]);
+            }
+        }
+        super::png::Decoded { width: dw as u32, height: dh as u32, rgba, has_alpha: i.has_alpha, gray: i.gray }
+    };
+    let tmp = cg::new_image(m, tiled);
+    cg::draw_image_uikit(m, ctx, r, tmp, 1.0);
+    objc::release(m, tmp);
+}
+
+fn stretchable(m: &mut Machine) {
+    let (this, _sel, left, top): (Id, Sel, i32, i32) = m.args();
+    let Some((cgi, scale)) = cg_and_scale(m, this) else {
+        m.ret_u32(NIL);
+        return;
+    };
+    let cgi = objc::retain(m, cgi);
+    let cls = objc::isa(m, this);
+    let o = make_uiimage(m, cls, cgi, scale);
+    *super::ext::<ImageCaps>(m, o) = ImageCaps { left: left.max(0) as f32, top: top.max(0) as f32 };
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn left_cap_width(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<ImageCaps>(m, this).map(|c| c.left as i32).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn top_cap_height(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<ImageCaps>(m, this).map(|c| c.top as i32).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn make_uiimage(m: &mut Machine, cls: Class, cg_img: Id, scale: f32) -> Id {
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, UIImageData { cg: cg_img, scale });
+    o
+}
+
+pub fn image_from_bytes(m: &mut Machine, cls: Class, bytes: &[u8], scale: f32) -> Option<Id> {
+    match decode_image(bytes) {
+        Ok(d) => {
+            let cg_img = cg::new_image(m, d);
+            Some(make_uiimage(m, cls, cg_img, scale))
+        }
+        Err(_) => None,
+    }
+}
+
+fn scale_for_path(path: &str) -> f32 {
+    let stem = crate::foundation::string::deleting_extension(path);
+    if stem.ends_with("@2x") {
+        2.0
+    } else {
+        1.0
+    }
+}
+
+fn load_path(m: &mut Machine, cls: Class, path: &str) -> Option<Id> {
+    let hp = m.fs.resolve(path)?;
+    let bytes = std::fs::read(&hp.host).ok()?;
+    image_from_bytes(m, cls, &bytes, scale_for_path(path))
+}
+
+fn image_named(m: &mut Machine) {
+    let (cls, _sel, name): (Class, Sel, Id) = m.args();
+    let n = to_rust(m, name);
+    if let Some(o) = m.fw.uikit.image_cache.get(&n) {
+        let o = *o;
+        m.ret_u32(o);
+        return;
+    }
+    let ext = crate::foundation::string::path_extension(&n);
+    let stem = crate::foundation::string::deleting_extension(&n);
+    let exts: Vec<String> = if ext.is_empty() { vec!["png".into()] } else { vec![ext.clone()] };
+    let mut found = None;
+    for e in &exts {
+        for candidate in [format!("{stem}@2x"), stem.clone()] {
+            if let Some(p) = crate::foundation::bundle::find_resource(m, &candidate, e, "") {
+                found = Some(p);
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+    }
+    let r = match found.and_then(|p| load_path(m, cls, &p)) {
+        Some(o) => {
+            m.objc.refcounts.remove(&o);
+            m.fw.uikit.image_cache.insert(n, o);
+            o
+        }
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn image_with_contents_of_file(m: &mut Machine) {
+    let (cls, _sel, path): (Class, Sel, Id) = m.args();
+    let p = to_rust(m, path);
+    let r = match load_path(m, cls, &p) {
+        Some(o) => autorelease(m, o),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn init_with_contents_of_file(m: &mut Machine) {
+    let (this, _sel, path): (Id, Sel, Id) = m.args();
+    let p = to_rust(m, path);
+    let loaded = m
+        .fs
+        .resolve(&p)
+        .and_then(|h| std::fs::read(h.host).ok())
+        .and_then(|b| decode_image(&b).ok());
+    match loaded {
+        Some(d) => {
+            let cg_img = cg::new_image(m, d);
+            m.objc.set_host(this, UIImageData { cg: cg_img, scale: scale_for_path(&p) });
+            m.ret_u32(this);
+        }
+        None => {
+            free_object(m, this);
+            m.ret_u32(0);
+        }
+    }
+}
+
+fn image_with_data(m: &mut Machine) {
+    let (cls, _sel, data): (Class, Sel, Id) = m.args();
+    let bytes = crate::foundation::data::bytes_of(m, data);
+    let r = match image_from_bytes(m, cls, &bytes, 1.0) {
+        Some(o) => autorelease(m, o),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn init_with_data(m: &mut Machine) {
+    let (this, _sel, data): (Id, Sel, Id) = m.args();
+    let bytes = crate::foundation::data::bytes_of(m, data);
+    match decode_image(&bytes) {
+        Ok(d) => {
+            let cg_img = cg::new_image(m, d);
+            m.objc.set_host(this, UIImageData { cg: cg_img, scale: 1.0 });
+            m.ret_u32(this);
+        }
+        Err(_) => {
+            free_object(m, this);
+            m.ret_u32(0);
+        }
+    }
+}
+
+fn image_with_cgimage(m: &mut Machine) {
+    let (cls, _sel, cgi): (Class, Sel, Id) = m.args();
+    let cgi = objc::retain(m, cgi);
+    let o = make_uiimage(m, cls, cgi, 1.0);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn cg_image(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = match super::more::orientation_of(m, this) {
+        Some((original, _)) => original,
+        None => m.objc.host::<UIImageData>(this).map(|d| d.cg).unwrap_or(NIL),
+    };
+    m.ret_u32(r);
+}
+
+fn size(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let (cgi, scale) = m.objc.host::<UIImageData>(this).map(|d| (d.cg, d.scale)).unwrap_or((NIL, 1.0));
+    let (w, h) = cg::image_of(m, cgi).map(|i| (i.width, i.height)).unwrap_or((0, 0));
+    m.ret_struct(dest, Size { w: w as f32 / scale, h: h as f32 / scale });
+}
+
+fn scale(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<UIImageData>(this).map(|d| d.scale).unwrap_or(1.0);
+    m.ret_f32(r);
+}
+
+fn dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(c) = m.objc.host::<UIImageData>(this).map(|d| d.cg) {
+        objc::release(m, c);
+    }
+    super::more::forget_orientation(m, this);
+    super::ext_take::<ImageCaps>(m, this);
+    free_object(m, this);
+}
+
+pub fn cg_and_scale(m: &Machine, img: Id) -> Option<(Id, f32)> {
+    m.objc.host::<UIImageData>(img).map(|d| (d.cg, d.scale.max(0.01)))
+}
+
+pub fn point_size_pub(m: &Machine, img: Id) -> (f32, f32) {
+    let s = point_size(m, img);
+    (s.w, s.h)
+}
+
+fn point_size(m: &Machine, img: Id) -> Size {
+    let Some((cgi, scale)) = cg_and_scale(m, img) else {
+        return Size::default();
+    };
+    cg::image_of(m, cgi).map(|i| Size { w: i.width as f32 / scale, h: i.height as f32 / scale }).unwrap_or_default()
+}
+
+fn draw_into_current(m: &mut Machine, img: Id, r: Rect, mode: i32, alpha: f32) {
+    if mode != 0 {
+        m.crash(&format!("UIImage drawing with blend mode {mode} is not supported"));
+    }
+    let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
+    let Some((cgi, _)) = cg_and_scale(m, img) else {
+        return;
+    };
+    if ctx == NIL {
+        return;
+    }
+    if caps_of(m, img).is_some() {
+        let scale = cg_and_scale(m, img).map(|x| x.1).unwrap_or(1.0);
+        let (dw, dh) = ((r.w * scale).round().max(0.0) as u32, (r.h * scale).round().max(0.0) as u32);
+        if let Some(d) = stretched(m, img, dw, dh) {
+            let tmp = cg::new_image(m, d);
+            cg::draw_image_uikit(m, ctx, r, tmp, alpha);
+            objc::release(m, tmp);
+        }
+        return;
+    }
+    cg::draw_image_uikit(m, ctx, r, cgi, alpha);
+}
+
+fn draw_in_rect(m: &mut Machine) {
+    let (this, _sel, r): (Id, Sel, Rect) = m.args();
+    draw_into_current(m, this, r, 0, 1.0);
+}
+
+fn draw_in_rect_blend(m: &mut Machine) {
+    let (this, _sel, r, mode, alpha): (Id, Sel, Rect, i32, f32) = m.args();
+    draw_into_current(m, this, r, mode, alpha);
+}
+
+fn draw_at_point(m: &mut Machine) {
+    let (this, _sel, p): (Id, Sel, Point) = m.args();
+    let s = point_size(m, this);
+    draw_into_current(m, this, Rect::new(p.x, p.y, s.w, s.h), 0, 1.0);
+}
+
+fn draw_at_point_blend(m: &mut Machine) {
+    let (this, _sel, p, mode, alpha): (Id, Sel, Point, i32, f32) = m.args();
+    let s = point_size(m, this);
+    draw_into_current(m, this, Rect::new(p.x, p.y, s.w, s.h), mode, alpha);
+}
+
+pub struct ImageContext {
+    pub ctx: Id,
+    pub scale: f32,
+}
+
+fn begin_image_context(m: &mut Machine, size: Size, scale: f32) {
+    let scale = if scale <= 0.0 { super::screen_scale() } else { scale };
+    let w = (size.w * scale).ceil().max(1.0);
+    let h = (size.h * scale).ceil().max(1.0);
+    let ctx = cg::new_bitmap_context(m, w as u32, h as u32);
+    cg::set_ctm(m, ctx, Affine { a: scale, b: 0.0, c: 0.0, d: -scale, tx: 0.0, ty: h });
+    m.fw.uikit.graphics_stack.push(ctx);
+    m.fw.uikit.image_contexts.push(ImageContext { ctx, scale });
+}
+
+fn ui_begin_image_context(m: &mut Machine) {
+    let (size,): (Size,) = m.args();
+    begin_image_context(m, size, 1.0);
+}
+
+fn ui_begin_image_context_options(m: &mut Machine) {
+    let (size, _opaque, scale): (Size, bool, f32) = m.args();
+    begin_image_context(m, size, scale);
+}
+
+fn ui_image_from_context(m: &mut Machine) {
+    let Some((ctx, scale)) = m.fw.uikit.image_contexts.last().map(|c| (c.ctx, c.scale)) else {
+        m.ret_u32(NIL);
+        return;
+    };
+    let r = match cg::image_from_context(m, ctx) {
+        Some(cgi) => {
+            let cls = objc::class_named(m, "UIImage");
+            let o = make_uiimage(m, cls, cgi, scale);
+            autorelease(m, o)
+        }
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn ui_end_image_context(m: &mut Machine) {
+    if let Some(c) = m.fw.uikit.image_contexts.pop() {
+        if let Some(pos) = m.fw.uikit.graphics_stack.iter().rposition(|x| *x == c.ctx) {
+            m.fw.uikit.graphics_stack.remove(pos);
+        }
+        objc::release(m, c.ctx);
+    }
+}
+
+pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[
+    ("_UIGraphicsBeginImageContext", ui_begin_image_context),
+    ("_UIGraphicsBeginImageContextWithOptions", ui_begin_image_context_options),
+    ("_UIGraphicsGetImageFromCurrentImageContext", ui_image_from_context),
+    ("_UIGraphicsEndImageContext", ui_end_image_context),
+];
+
+pub fn png_representation(m: &mut Machine) {
+    let (img,): (Id,) = m.args();
+    let cgi = m.objc.host::<UIImageData>(img).map(|d| d.cg).unwrap_or(NIL);
+    let r = match cg::image_of(m, cgi).map(|i| (i.width, i.height, i.rgba.clone())) {
+        Some((w, h, rgba)) => {
+            let bytes = super::png::encode(w, h, &rgba);
+            crate::foundation::data::new_data_autoreleased(m, &bytes)
+        }
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+pub fn jpeg_representation(m: &mut Machine) {
+    let (img, quality): (Id, f32) = m.args();
+    let cgi = m.objc.host::<UIImageData>(img).map(|d| d.cg).unwrap_or(NIL);
+    let r = match cg::image_of(m, cgi).map(|i| (i.width, i.height, i.rgba.clone())) {
+        Some((w, h, rgba)) if w > 0 && h > 0 && w <= 65535 && h <= 65535 => {
+            let q = (quality.clamp(0.0, 1.0) * 100.0).round().max(1.0) as u8;
+            let mut out = Vec::new();
+            let enc = jpeg_encoder::Encoder::new(&mut out, q);
+            match enc.encode(&rgba, w as u16, h as u16, jpeg_encoder::ColorType::Rgba) {
+                Ok(()) => crate::foundation::data::new_data_autoreleased(m, &out),
+                Err(e) => m.crash(&format!("UIImageJPEGRepresentation: {e}")),
+            }
+        }
+        _ => NIL,
+    };
+    m.ret_u32(r);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
+    name: "UIImage",
+    superclass: Some("NSObject"),
+    class_methods: &[
+        ("imageNamed:", image_named),
+        ("imageWithContentsOfFile:", image_with_contents_of_file),
+        ("imageWithData:", image_with_data),
+        ("imageWithCGImage:", image_with_cgimage),
+    ],
+    instance_methods: &[
+        ("initWithContentsOfFile:", init_with_contents_of_file),
+        ("initWithData:", init_with_data),
+        ("CGImage", cg_image),
+        ("size", size),
+        ("scale", scale),
+        ("drawInRect:", draw_in_rect),
+        ("stretchableImageWithLeftCapWidth:topCapHeight:", stretchable),
+        ("drawAsPatternInRect:", draw_as_pattern),
+        ("leftCapWidth", left_cap_width),
+        ("topCapHeight", top_cap_height),
+        ("drawInRect:blendMode:alpha:", draw_in_rect_blend),
+        ("drawAtPoint:", draw_at_point),
+        ("drawAtPoint:blendMode:alpha:", draw_at_point_blend),
+        ("dealloc", dealloc),
+    ],
+}];
