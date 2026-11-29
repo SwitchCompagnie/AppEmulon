@@ -18,6 +18,35 @@ fn absolute_time_get_current(m: &mut Machine) {
     m.ret_f64(t);
 }
 
+fn time_zone_copy_system(m: &mut Machine) {
+    let z = crate::foundation::timezone::system_zone(m);
+    let r = objc::retain(m, z);
+    m.ret_u32(r);
+}
+
+fn time_zone_copy_default(m: &mut Machine) {
+    let z = crate::foundation::timezone::default_zone(m);
+    let r = objc::retain(m, z);
+    m.ret_u32(r);
+}
+
+fn absolute_time_get_gregorian_date(m: &mut Machine) {
+    use chrono::{Datelike, Timelike};
+    let (dest, (at, tz)): (GuestPtr, (f64, Id)) = m.args_stret();
+    let offset = if tz == NIL { 0 } else { crate::foundation::timezone::data_of(m, tz).offset_at(at) };
+    let local = at + crate::foundation::date::REFERENCE_EPOCH + offset as f64;
+    let whole = local.floor();
+    let Some(dt) = chrono::DateTime::from_timestamp(whole as i64, 0) else {
+        m.crash(&format!("CFAbsoluteTimeGetGregorianDate({at}): the time is out of range"));
+    };
+    m.mem_mut().write_u32(dest, dt.year() as u32);
+    m.mem_mut().write_u8(dest + 4, dt.month() as u8);
+    m.mem_mut().write_u8(dest + 5, dt.day() as u8);
+    m.mem_mut().write_u8(dest + 6, dt.hour() as u8);
+    m.mem_mut().write_u8(dest + 7, dt.minute() as u8);
+    m.mem_mut().write_f64(dest + 8, dt.second() as f64 + (local - whole));
+}
+
 fn cf_release(m: &mut Machine) {
     let (o,): (Id,) = m.args();
     if o == NIL {
@@ -148,6 +177,9 @@ fn allocator_default(m: &mut Machine) -> GuestPtr {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFAbsoluteTimeGetCurrent", absolute_time_get_current),
+    ("_CFAbsoluteTimeGetGregorianDate", absolute_time_get_gregorian_date),
+    ("_CFTimeZoneCopySystem", time_zone_copy_system),
+    ("_CFTimeZoneCopyDefault", time_zone_copy_default),
     ("_CFRelease", cf_release),
     ("_CFRetain", cf_retain),
     ("_CFStringAppendCharacters", string_append_characters),

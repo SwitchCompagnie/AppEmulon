@@ -14,8 +14,14 @@ pub fn new_url(m: &mut Machine, s: &str) -> Id {
     autorelease(m, o)
 }
 
+fn file_url_string(m: &Machine, path: &str) -> String {
+    let absolute = if path.is_empty() || path.starts_with('/') { path.to_string() } else { format!("{}/{}", m.fs.cwd.trim_end_matches('/'), path) };
+    format!("file://localhost{}", percent_path(&absolute))
+}
+
 pub fn new_file_url(m: &mut Machine, path: &str) -> Id {
-    new_url(m, &format!("file://localhost{}", percent_path(path)))
+    let s = file_url_string(m, path);
+    new_url(m, &s)
 }
 
 fn percent_path(p: &str) -> String {
@@ -96,7 +102,8 @@ fn file_url_with_path_dir(m: &mut Machine) {
 fn init_file_url_dir(m: &mut Machine) {
     let (this, _sel, p, dir): (Id, Sel, Id, bool) = m.args();
     let path = dir_path(to_rust(m, p), dir);
-    m.objc.set_host(this, UrlData { s: format!("file://localhost{}", percent_path(&path)) });
+    let s = file_url_string(m, &path);
+    m.objc.set_host(this, UrlData { s });
     m.ret_u32(this);
 }
 
@@ -189,7 +196,8 @@ fn get_resource_value(m: &mut Machine) {
 fn init_file_url(m: &mut Machine) {
     let (this, _sel, p): (Id, Sel, Id) = m.args();
     let path = to_rust(m, p);
-    m.objc.set_host(this, UrlData { s: format!("file://localhost{}", percent_path(&path)) });
+    let s = file_url_string(m, &path);
+    m.objc.set_host(this, UrlData { s });
     m.ret_u32(this);
 }
 

@@ -208,8 +208,13 @@ pub fn ui_application_main(m: &mut Machine) {
             .objc
             .class_named(&dn)
             .unwrap_or_else(|| m.crash(&format!("application delegate class {dn} not found")));
-        let delegate = msg(m, dcls, "alloc", &[]);
-        let delegate = msg(m, delegate, "init", &[]);
+        let app_class = objc::class_of_receiver(m, app);
+        let delegate = if m.objc.is_subclass(app_class, dcls) {
+            app
+        } else {
+            let d = msg(m, dcls, "alloc", &[]);
+            msg(m, d, "init", &[])
+        };
         m.fw.uikit.delegate = delegate;
     }
     if let Some(nib) = main_nib {

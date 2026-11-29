@@ -26,6 +26,7 @@ pub mod localnet;
 pub mod eventkit;
 pub mod gamekit_ui;
 pub mod iad;
+pub mod mapkit;
 pub mod messageui;
 pub mod gamekit;
 pub mod mediaplayer;
@@ -201,6 +202,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(avplayer::CLASSES);
     v.push(libc::dispatch::CLASSES);
     v.push(iad::CLASSES);
+    v.push(mapkit::CLASSES);
     v.push(messageui::CLASSES);
     v.push(eventkit::CLASSES);
     v.push(gamekit_ui::CLASSES);

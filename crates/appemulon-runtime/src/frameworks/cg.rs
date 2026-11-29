@@ -1832,6 +1832,33 @@ fn provider_create_with_cfdata(m: &mut Machine) {
     m.ret_u32(o);
 }
 
+fn provider_from_nsdata(m: &mut Machine, d: Id) -> Id {
+    if d == NIL {
+        return NIL;
+    }
+    let d = objc::retain(m, d);
+    let (data, size) = crate::foundation::data::ptr_len(m, d);
+    let cls = objc::class_named(m, "CGDataProvider");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, ProviderData { data, size, info: 0, release: 0, cfdata: d });
+    o
+}
+
+fn provider_create_with_url(m: &mut Machine) {
+    let (url,): (Id,) = m.args();
+    let d = if url == NIL { NIL } else { objc::msg_class(m, "NSData", "dataWithContentsOfURL:", &[url]) };
+    let o = provider_from_nsdata(m, d);
+    m.ret_u32(o);
+}
+
+fn provider_create_with_filename(m: &mut Machine) {
+    let (name,): (GuestPtr,) = m.args();
+    let path = if name == 0 { NIL } else { objc::msg_class(m, "NSString", "stringWithUTF8String:", &[name]) };
+    let d = if path == NIL { NIL } else { objc::msg_class(m, "NSData", "dataWithContentsOfFile:", &[path]) };
+    let o = provider_from_nsdata(m, d);
+    m.ret_u32(o);
+}
+
 fn provider_create_sequential(m: &mut Machine) {
     let (info, callbacks): (GuestPtr, GuestPtr) = m.args();
     if callbacks == 0 {
@@ -2226,6 +2253,27 @@ fn set_font(m: &mut Machine) {
     let (old, shared) = {
         let ctx = ctx_mut(m, c);
         let old = std::mem::replace(&mut ctx.g_mut().font, f);
+        let shared = ctx.gstack.iter().any(|g| g.font == old);
+        (old, shared)
+    };
+    if !shared {
+        objc::release(m, old);
+    }
+}
+
+fn select_font(m: &mut Machine) {
+    let (c, name, size, _encoding): (Id, GuestPtr, f32, u32) = m.args();
+    let n = if name == 0 { String::new() } else { m.mem().cstr(name).to_string() };
+    let bold = n.contains("Bold") || n.contains("Black") || n.contains("Heavy");
+    let Some(bytes) = crate::uikit::text::font_data(bold) else {
+        m.crash(&format!("CGContextSelectFont({n}): no system font file is available on this computer"));
+    };
+    let f = new_font(m, bytes.to_vec());
+    let (old, shared) = {
+        let ctx = ctx_mut(m, c);
+        let g = ctx.g_mut();
+        g.font_size = size;
+        let old = std::mem::replace(&mut g.font, f);
         let shared = ctx.gstack.iter().any(|g| g.font == old);
         (old, shared)
     };
@@ -3065,6 +3113,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGDataProviderCreateWithData", provider_create_with_data),
     ("_CGDataProviderCreateWithCFData", provider_create_with_cfdata),
     ("_CGDataProviderCreateSequential", provider_create_sequential),
+    ("_CGDataProviderCreateWithURL", provider_create_with_url),
+    ("_CGDataProviderCreateWithFilename", provider_create_with_filename),
     ("_CGImageCreateWithPNGDataProvider", image_create_with_png_provider),
     ("_CGImageCreateWithJPEGDataProvider", image_create_with_jpeg_provider),
     ("_CGDataProviderRelease", cf_release_fn),
@@ -3097,6 +3147,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGFontCopyTableForTag", font_copy_table),
     ("_CGContextSetFont", set_font),
     ("_CGContextSetFontSize", set_font_size),
+    ("_CGContextSelectFont", select_font),
     ("_CGContextSetCharacterSpacing", set_character_spacing),
     ("_CGContextSetTextMatrix", set_text_matrix),
     ("_CGContextGetTextMatrix", get_text_matrix),
