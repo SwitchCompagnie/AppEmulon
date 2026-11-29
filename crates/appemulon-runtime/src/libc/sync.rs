@@ -207,7 +207,8 @@ fn cond_wait_common(m: &mut Machine, c: GuestPtr, mx: GuestPtr, deadline: Option
     let registered = m.fw.libc.sync.conds.get(&c).is_some_and(|x| x.waiting.contains_key(&me));
     if !registered {
         let s = *mutex_state(m, mx);
-        if s.owner != Some(me) {
+        let unlocked_normal = s.kind == MUTEX_NORMAL && s.owner.is_none();
+        if s.owner != Some(me) && !unlocked_normal {
             m.ret_i32(EPERM);
             return;
         }

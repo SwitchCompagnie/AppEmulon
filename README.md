@@ -92,14 +92,14 @@ Each game was tested with the version shown. Another version of the same game ma
 | Candy Crush Saga | 1.0 | Playable |
 | Zombie Lane | 1.2.7 | Playable |
 | Cartoon Wars | 1.0.3 | Playable |
-| Minecraft – Pocket Edition | 0.1.2 | Creates a world and lets you walk around, slow for now |
+| Minecraft – Pocket Edition | 0.1.2 | Playable |
 | TRON: Legacy | 1.31 | Starts and reaches its menus |
 | Jetpack Joyride | 1.6.2 | Reaches the title screen (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Reaches the title screen |
 | Fast & Furious Adrenaline | 1.0.0 | Reaches the race selection |
 | Cube Run II | 1.0 | Reaches the menu |
 | Glow Hockey | 2.2.4 | Reaches the menu (press F2 to hold it upright) |
-| Arkanoid | 1.0 | Reaches the title screen |
+| Arkanoid | 1.0 | Playable |
 
 Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
 
