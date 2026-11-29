@@ -125,9 +125,10 @@ fn alc_close_device(m: &mut Machine) {
 }
 
 fn alc_create_context(m: &mut Machine) {
-    let (_d, _attrs): (GuestPtr, GuestPtr) = m.args();
+    let (d, _attrs): (GuestPtr, GuestPtr) = m.args();
     m.fw.openal.contexts += 1;
     let p = m.alloc_static(16);
+    m.mem_mut().write_u32(p, d);
     m.ret_u32(p);
 }
 
@@ -738,6 +739,12 @@ fn al_get_sourcei(m: &mut Machine) {
     m.mem_mut().write_u32(out, v as u32);
 }
 
+fn alc_get_contexts_device(m: &mut Machine) {
+    let (c,): (GuestPtr,) = m.args();
+    let r = if c == 0 { 0 } else { m.mem().read_u32(c) };
+    m.ret_u32(r);
+}
+
 fn alc_get_current_context(m: &mut Machine) {
     let r = m.fw.openal.current;
     m.ret_u32(r);
@@ -823,6 +830,7 @@ pub fn voice_finished(m: &mut Machine, voice: u64) {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_alcOpenDevice", alc_open_device),
     ("_alcGetCurrentContext", alc_get_current_context),
+    ("_alcGetContextsDevice", alc_get_contexts_device),
     ("_alGetSourcef", al_get_sourcef),
     ("_alSourceRewind", al_source_rewind),
     ("_alGetProcAddress", al_get_proc_address),

@@ -9,6 +9,7 @@ use appemulon_cpu::GuestPtr;
 pub struct State {
     pub rgb_space: Id,
     pub gray_space: Id,
+    pub image_providers: std::collections::HashMap<Id, Id>,
 }
 
 pub struct ImageData {
@@ -1894,6 +1895,47 @@ fn provider_copy_data(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn image_pixel_data(d: &ImageData) -> Vec<u8> {
+    let n = image_pixel_bytes(d) as usize;
+    let mut out = Vec::with_capacity(d.width as usize * d.height as usize * n);
+    for p in d.rgba.chunks_exact(4) {
+        match (d.gray, d.has_alpha) {
+            (true, false) => out.push(p[0]),
+            (true, true) => out.extend_from_slice(&[p[0], p[3]]),
+            (false, true) => out.extend_from_slice(p),
+            (false, false) => out.extend_from_slice(&[p[0], p[1], p[2], 255]),
+        }
+    }
+    out
+}
+
+fn image_get_data_provider(m: &mut Machine) {
+    let (i,): (Id,) = m.args();
+    if let Some(p) = m.fw.cg.image_providers.get(&i).copied() {
+        m.ret_u32(p);
+        return;
+    }
+    let Some(bytes) = image_of(m, i).map(image_pixel_data) else {
+        m.ret_u32(NIL);
+        return;
+    };
+    let d = crate::foundation::data::new_data(m, &bytes);
+    let (data, size) = crate::foundation::data::ptr_len(m, d);
+    let cls = objc::class_named(m, "CGDataProvider");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, ProviderData { data, size, info: 0, release: 0, cfdata: d });
+    m.fw.cg.image_providers.insert(i, o);
+    m.ret_u32(o);
+}
+
+fn image_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(p) = m.fw.cg.image_providers.remove(&this) {
+        objc::release(m, p);
+    }
+    free_object(m, this);
+}
+
 fn provider_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some((data, size, info, release, cfdata)) = m.objc.host::<ProviderData>(this).map(|d| (d.data, d.size, d.info, d.release, d.cfdata)) {
@@ -2932,6 +2974,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGImageGetBitsPerComponent", image_bpc),
     ("_CGImageGetBitsPerPixel", image_bpp),
     ("_CGImageGetBytesPerRow", image_bpr),
+    ("_CGImageGetDataProvider", image_get_data_provider),
     ("_CGImageGetAlphaInfo", image_alpha_info),
     ("_CGImageGetColorSpace", image_color_space),
     ("_CGImageRelease", cf_release_fn),
@@ -3109,7 +3152,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[&[
         name: "CGImage",
         superclass: Some("NSObject"),
         class_methods: &[],
-        instance_methods: &[],
+        instance_methods: &[("dealloc", image_dealloc)],
     },
     ClassTemplate {
         name: "CGColorSpace",

@@ -200,11 +200,19 @@ pub struct RenderedText {
     pub alpha: Vec<u8>,
 }
 
+fn drawable_chars(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars().filter_map(|c| match c {
+        '\t' => Some(' '),
+        c if c.is_control() => None,
+        c => Some(c),
+    })
+}
+
 pub fn measure(text: &str, size: f32, bold: bool) -> Option<(f32, f32)> {
     let face = ttf_parser::Face::parse(font_data(bold)?, 0).ok()?;
     let scale = size / face.units_per_em() as f32;
     let mut w = 0.0;
-    for ch in text.chars() {
+    for ch in drawable_chars(text) {
         let gid = face.glyph_index(ch).unwrap_or(ttf_parser::GlyphId(0));
         w += face.glyph_hor_advance(gid).unwrap_or(0) as f32 * scale;
     }
@@ -221,7 +229,7 @@ pub fn render(text: &str, size: f32, bold: bool) -> Option<RenderedText> {
     let mut cov = Coverage::new(w, h);
     let baseline = face.ascender() as f32 * scale + 1.0;
     let mut x = 1.0f32;
-    for ch in text.chars() {
+    for ch in drawable_chars(text) {
         let gid = face.glyph_index(ch).unwrap_or(ttf_parser::GlyphId(0));
         let mut b = Outline { cov: &mut cov, scale, ox: x, oy: baseline, last: (0.0, 0.0), start: (0.0, 0.0) };
         face.outline_glyph(gid, &mut b);

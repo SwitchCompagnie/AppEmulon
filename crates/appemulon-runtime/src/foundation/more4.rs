@@ -332,6 +332,91 @@ fn fm_no_ubiquity_token(m: &mut Machine) {
     m.ret_u32(NIL);
 }
 
+fn code_point_at(u: &[u16], i: usize) -> (u32, usize) {
+    let a = u[i] as u32;
+    if (0xD800..0xDC00).contains(&a) && i + 1 < u.len() && (0xDC00..0xE000).contains(&(u[i + 1] as u32)) {
+        (0x10000 + ((a - 0xD800) << 10) + (u[i + 1] as u32 - 0xDC00), 2)
+    } else {
+        (a, 1)
+    }
+}
+
+fn is_extender(c: u32) -> bool {
+    matches!(c, 0x0300..=0x036F | 0x0483..=0x0489 | 0x0591..=0x05BD | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06DC
+        | 0x0900..=0x0903 | 0x093A..=0x094F | 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF
+        | 0x200C | 0x20D0..=0x20FF | 0x3099..=0x309A | 0xFE00..=0xFE0F | 0xFE20..=0xFE2F | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F)
+}
+
+fn is_regional(c: u32) -> bool {
+    (0x1F1E6..=0x1F1FF).contains(&c)
+}
+
+fn cluster_bounds(u: &[u16]) -> Vec<usize> {
+    let mut b = vec![0];
+    let mut i = 0;
+    while i < u.len() {
+        let (c, n) = code_point_at(u, i);
+        let mut j = i + n;
+        let mut regional = if is_regional(c) { 1 } else { 0 };
+        while j < u.len() {
+            let (d, k) = code_point_at(u, j);
+            if is_extender(d) {
+                j += k;
+            } else if d == 0x200D {
+                j += k;
+                if j < u.len() {
+                    j += code_point_at(u, j).1;
+                }
+            } else if regional == 1 && is_regional(d) {
+                regional = 2;
+                j += k;
+            } else {
+                break;
+            }
+        }
+        b.push(j);
+        i = j;
+    }
+    b
+}
+
+fn cluster_containing(bounds: &[usize], i: usize) -> (usize, usize) {
+    let k = bounds.partition_point(|&x| x <= i);
+    (bounds[k - 1], bounds[k.min(bounds.len() - 1)])
+}
+
+fn composed_at_index(m: &mut Machine) {
+    let (dest, (this, _sel, idx)): (GuestPtr, (Id, Sel, u32)) = m.args_stret();
+    let u = super::string::utf16(&to_rust(m, this));
+    if idx as usize >= u.len() {
+        let reason = format!("-[NSString rangeOfComposedCharacterSequenceAtIndex:]: index {idx} out of bounds; string length {}", u.len());
+        objc::raise_exception(m, "NSRangeException", &reason);
+    }
+    let (a, b) = cluster_containing(&cluster_bounds(&u), idx as usize);
+    m.mem_mut().write_u32(dest, a as u32);
+    m.mem_mut().write_u32(dest + 4, (b - a) as u32);
+}
+
+fn composed_for_range(m: &mut Machine) {
+    let (dest, (this, _sel, loc, len)): (GuestPtr, (Id, Sel, u32, u32)) = m.args_stret();
+    let u = super::string::utf16(&to_rust(m, this));
+    let (loc, len) = (loc as usize, len as usize);
+    if loc + len > u.len() {
+        let reason = format!("-[NSString rangeOfComposedCharacterSequencesForRange:]: range {{{loc}, {len}}} out of bounds; string length {}", u.len());
+        objc::raise_exception(m, "NSRangeException", &reason);
+    }
+    let bounds = cluster_bounds(&u);
+    let (start, end) = if loc == u.len() {
+        (loc, loc)
+    } else {
+        let start = cluster_containing(&bounds, loc).0;
+        let last = if len == 0 { loc } else { loc + len - 1 };
+        (start, cluster_containing(&bounds, last).1)
+    };
+    m.mem_mut().write_u32(dest, start as u32);
+    m.mem_mut().write_u32(dest + 4, (end - start) as u32);
+}
+
 pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate {
         class: "NSDictionary",
@@ -349,6 +434,8 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         class_methods: &[("stringWithFileSystemRepresentation:length:", string_with_fs_representation)],
         instance_methods: &[
             ("containsString:", string_contains),
+            ("rangeOfComposedCharacterSequenceAtIndex:", composed_at_index),
+            ("rangeOfComposedCharacterSequencesForRange:", composed_for_range),
             ("enumerateLinesUsingBlock:", string_enumerate_lines),
             ("stringByRemovingPercentEncoding", string_removing_percent),
             ("stringByResolvingSymlinksInPath", string_resolving_symlinks),

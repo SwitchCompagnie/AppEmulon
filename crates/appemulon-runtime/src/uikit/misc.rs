@@ -123,9 +123,23 @@ pub struct FontData {
 }
 
 fn make_font(m: &mut Machine, cls: Class, size: f32, bold: bool, name: &str) -> Id {
+    let key = (cls, name.to_string(), size.to_bits(), bold);
+    if let Some(f) = m.fw.uikit.font_cache.get(&key) {
+        return *f;
+    }
     let o = alloc_object(m, cls);
+    m.objc.refcounts.remove(&o);
     m.objc.set_host(o, FontData { size, bold, name: name.to_string() });
-    autorelease(m, o)
+    m.fw.uikit.font_cache.insert(key, o);
+    o
+}
+
+fn font_with_size(m: &mut Machine) {
+    let (this, _sel, size): (Id, Sel, f32) = m.args();
+    let (bold, name) = m.objc.host::<FontData>(this).map(|f| (f.bold, f.name.clone())).unwrap_or((false, "Helvetica".to_string()));
+    let cls = objc::isa(m, this);
+    let r = make_font(m, cls, size, bold, &name);
+    m.ret_u32(r);
 }
 
 fn system_font(m: &mut Machine) {
@@ -1692,6 +1706,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("fontWithName:size:", font_with_name),
         ],
         instance_methods: &[
+            ("fontWithSize:", font_with_size),
             ("initWithCoder:", super::nib::font_init_with_coder),
             ("pointSize", font_point_size),
             ("lineHeight", font_line_height),

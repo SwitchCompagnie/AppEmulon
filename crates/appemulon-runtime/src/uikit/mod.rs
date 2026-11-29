@@ -169,6 +169,7 @@ pub struct State {
     pub main_nib_objects: Vec<Id>,
     pub ext: HashMap<(Id, std::any::TypeId), Box<dyn std::any::Any>>,
     pub glk_controllers: Vec<Id>,
+    pub font_cache: HashMap<(objc::Class, String, u32, bool), Id>,
     pub glk_pending: Vec<Id>,
     pub first_responder: Id,
     pub device_orientation: i32,

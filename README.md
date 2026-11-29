@@ -96,6 +96,7 @@ In **Details**, **Copy report** puts a short summary on your clipboard. Pasting 
 | Fast & Furious Adrenaline | Reaches the race selection |
 | Cube Run II | Reaches the menu |
 | Glow Hockey | Reaches the menu (press F2 to hold it upright) |
+| Arkanoid | Reaches the title screen |
 
 Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
 
