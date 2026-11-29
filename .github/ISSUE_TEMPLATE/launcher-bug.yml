@@ -1,0 +1,49 @@
+name: Problem with AppEmulon itself
+description: The launcher, the window, controls, sound or installation do not work as expected.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for problems that are not specific to one game or app.
+        For a game or app that does not work, use **A game or app does not work** instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the launcher
+        2. Click "+ Add apps"
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Error message or log
+      description: Paste any error message shown on screen, or the report from **Details → Copy report** if a game was involved.
+      render: text
+    validations:
+      required: false
+  - type: input
+    id: system
+    attributes:
+      label: AppEmulon version and computer
+      placeholder: AppEmulon 1.0.0 · Windows 11 · NVIDIA GeForce RTX 3060
+    validations:
+      required: true
+  - type: checkboxes
+    id: legal
+    attributes:
+      label: Before submitting
+      options:
+        - label: This issue contains no download links to apps or `.ipa` files.
+          required: true

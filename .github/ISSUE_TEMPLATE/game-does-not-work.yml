@@ -1,0 +1,89 @@
+name: A game or app does not work
+description: Report a game or app that stops, crashes or shows something wrong in AppEmulon.
+title: "[App] "
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report! Please fill in every field: it tells us exactly what to build next.
+
+        **Never post download links to `.ipa` files or to the apps themselves.** Issues containing such links are closed and the links removed.
+  - type: input
+    id: app
+    attributes:
+      label: Game or app name
+      description: As shown on its card in the launcher.
+      placeholder: Jetpack Joyride
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version and minimum iOS
+      description: Shown under the name on its card in the launcher.
+      placeholder: Version 1.6.2 · iOS 5.0+
+    validations:
+      required: true
+  - type: input
+    id: bundle
+    attributes:
+      label: App identifier (bundle ID)
+      description: Found in the app's Info.plist (CFBundleIdentifier), or in the log. Leave "unknown" if you can't find it.
+      placeholder: com.halfbrick.jetpack
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: Status shown on the card
+      options:
+        - Not supported yet
+        - Stopped
+        - Encrypted file
+        - Damaged file
+        - It runs, but something is wrong
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: In the launcher, click **Details** on the card, then **Copy report**, and paste it here.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What were you doing when it went wrong? What did you expect instead?
+      placeholder: The game reaches the main menu, then stops when I tap "Play".
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Full log (optional)
+      description: In **Details**, click **Copy full log** and paste it here if the report alone is not enough.
+      render: text
+    validations:
+      required: false
+  - type: input
+    id: system
+    attributes:
+      label: AppEmulon version and computer
+      placeholder: AppEmulon 1.0.0 · Windows 11 · NVIDIA GeForce RTX 3060
+    validations:
+      required: true
+  - type: checkboxes
+    id: legal
+    attributes:
+      label: Before submitting
+      options:
+        - label: I obtained this game or app legally.
+          required: true
+        - label: This issue contains no download links to apps or `.ipa` files.
+          required: true
+        - label: I searched the existing issues and this game or app is not already reported.
+          required: true
