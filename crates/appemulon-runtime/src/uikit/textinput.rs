@@ -35,6 +35,10 @@ pub struct TextData {
     accessory: Id,
     is_view: bool,
     caret: u32,
+    left_view: Id,
+    right_view: Id,
+    left_mode: i32,
+    right_mode: i32,
 }
 
 #[derive(Default)]
@@ -278,6 +282,7 @@ pub fn begin_editing(m: &mut Machine, v: Id) -> bool {
     }
     m.fw.uikit.first_responder = v;
     data(m, v).editing = true;
+    layout_side_views(m, v);
     if data(m, v).clears_on_begin {
         data(m, v).text.clear();
     }
@@ -302,6 +307,7 @@ pub fn end_editing(m: &mut Machine, v: Id, force: bool) -> bool {
         return false;
     }
     data(m, v).editing = false;
+    layout_side_views(m, v);
     if m.fw.uikit.first_responder == v {
         m.fw.uikit.first_responder = NIL;
     }
@@ -488,7 +494,10 @@ fn field_draw(m: &mut Machine) {
         (d.align, d.editing, d.placeholder.clone(), d.color)
     };
     let inset = if border == 0 { 0.0 } else { 7.0 };
-    let tr = Rect::new(b.x + inset, b.y, (b.w - 2.0 * inset).max(0.0), b.h);
+    let (left_w, right_w) = side_widths(m, this);
+    let lx = if left_w > 0.0 { left_w } else { inset };
+    let rx = if right_w > 0.0 { right_w } else { inset };
+    let tr = Rect::new(b.x + lx, b.y, (b.w - lx - rx).max(0.0), b.h);
     if text.is_empty() {
         if let Some(p) = placeholder {
             crate::frameworks::cg::set_fill_rgba(m, ctx, [0.7, 0.7, 0.7, 1.0]);
@@ -909,8 +918,115 @@ fn release_text(m: &mut Machine, this: Id) {
         hide_keyboard(m);
     }
     if let Some(d) = ext_take::<TextData>(m, this) {
-        crate::foundation::util::release_all(m, &[d.font, d.color, d.background, d.input_view, d.accessory]);
+        crate::foundation::util::release_all(m, &[d.font, d.color, d.background, d.input_view, d.accessory, d.left_view, d.right_view]);
     }
+}
+
+fn side_visible(mode: i32, editing: bool) -> bool {
+    match mode {
+        1 => editing,
+        2 => !editing,
+        3 => true,
+        _ => false,
+    }
+}
+
+fn side_widths(m: &mut Machine, this: Id) -> (f32, f32) {
+    let (l, r, lm, rm, editing) = {
+        let d = data(m, this);
+        (d.left_view, d.right_view, d.left_mode, d.right_mode, d.editing)
+    };
+    let width = |m: &Machine, v: Id, mode: i32| if v != NIL && side_visible(mode, editing) { super::view::frame_of(m, v).w } else { 0.0 };
+    (width(m, l, lm), width(m, r, rm))
+}
+
+fn layout_side_views(m: &mut Machine, this: Id) {
+    let (l, r, lm, rm, editing) = {
+        let d = data(m, this);
+        (d.left_view, d.right_view, d.left_mode, d.right_mode, d.editing)
+    };
+    let b = bounds_of(m, this);
+    for (v, mode, left) in [(l, lm, true), (r, rm, false)] {
+        if v == NIL {
+            continue;
+        }
+        let f = super::view::frame_of(m, v);
+        let x = if left { b.x } else { b.x + b.w - f.w };
+        let y = b.y + ((b.h - f.h) / 2.0).floor();
+        super::view::set_frame(m, v, Rect::new(x, y, f.w, f.h));
+        if let Some(vd) = m.objc.host_mut::<super::view::ViewData>(v) {
+            vd.hidden = !side_visible(mode, editing);
+        }
+    }
+    set_needs_display(m, this);
+}
+
+fn set_side_view(m: &mut Machine, this: Id, v: Id, left: bool) {
+    let v = objc::retain(m, v);
+    let old = {
+        let d = data(m, this);
+        std::mem::replace(if left { &mut d.left_view } else { &mut d.right_view }, v)
+    };
+    if old != NIL && old != v {
+        super::view::remove_from_superview(m, old);
+    }
+    objc::release(m, old);
+    if v != NIL {
+        super::view::add_subview(m, this, v);
+    }
+    layout_side_views(m, this);
+}
+
+fn left_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = data(m, this).left_view;
+    m.ret_u32(r);
+}
+
+fn set_left_view(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    set_side_view(m, this, v, true);
+}
+
+fn right_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = data(m, this).right_view;
+    m.ret_u32(r);
+}
+
+fn set_right_view(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    set_side_view(m, this, v, false);
+}
+
+fn left_mode(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = data(m, this).left_mode;
+    m.ret_i32(r);
+}
+
+fn set_left_mode(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    data(m, this).left_mode = v;
+    layout_side_views(m, this);
+}
+
+fn right_mode(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = data(m, this).right_mode;
+    m.ret_i32(r);
+}
+
+fn set_right_mode(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    data(m, this).right_mode = v;
+    layout_side_views(m, this);
+}
+
+fn field_layout_subviews(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    call_super(m, "UIControl", this, "layoutSubviews", &[]);
+    layout_side_views(m, this);
 }
 
 fn field_dealloc(m: &mut Machine) {
@@ -1008,6 +1124,15 @@ const FIELD: &[(&str, crate::HostFn)] = &[
     ("setAdjustsFontSizeToFitWidth:", set_adjusts),
     ("minimumFontSize", min_font),
     ("setMinimumFontSize:", set_min_font),
+    ("leftView", left_view),
+    ("setLeftView:", set_left_view),
+    ("rightView", right_view),
+    ("setRightView:", set_right_view),
+    ("leftViewMode", left_mode),
+    ("setLeftViewMode:", set_left_mode),
+    ("rightViewMode", right_mode),
+    ("setRightViewMode:", set_right_mode),
+    ("layoutSubviews", field_layout_subviews),
     ("drawRect:", field_draw),
     ("dealloc", field_dealloc),
 ];

@@ -8,6 +8,7 @@ pub mod posix;
 pub mod printf;
 pub mod stdio;
 pub mod stdlib;
+pub mod loopback;
 pub mod sync;
 pub mod string;
 pub mod system;

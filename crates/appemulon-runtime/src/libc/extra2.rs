@@ -673,6 +673,10 @@ fn poll(m: &mut Machine) {
         let events = m.mem().read_u16(p + 4);
         let revents: u16 = match m.fw.libc.fds.get(&fd) {
             Some(Fd::File(_)) => events & 0x0005,
+            Some(Fd::Socket(s)) if super::loopback::is_udp4(s) => {
+                let r = if s.queue.is_empty() { 0 } else { events & 0x0041 };
+                r | (events & 0x0004)
+            }
             Some(Fd::Socket(_)) => 0,
             None if fd < 0 => 0,
             None => 0x0020,
@@ -695,14 +699,47 @@ fn poll(m: &mut Machine) {
 }
 
 fn sendto(m: &mut Machine) {
-    let (fd, _buf, _len, _flags, _to, _tolen): (i32, GuestPtr, u32, i32, GuestPtr, u32) = m.args();
+    let (fd, buf, len, _flags, to, tolen): (i32, GuestPtr, u32, i32, GuestPtr, u32) = m.args();
+    if super::loopback::is_udp4_fd(m, fd) {
+        let data = m.mem().bytes(buf, len).to_vec();
+        match super::loopback::sendto(m, fd, data, to, tolen) {
+            Ok(n) => m.ret_i32(n as i32),
+            Err(e) => {
+                set_errno(m, e);
+                m.ret_i32(-1);
+            }
+        }
+        return;
+    }
     let e = if socket_nonblocking(m, fd).is_some() { ENETUNREACH } else { ENOTSOCK };
     set_errno(m, e);
     m.ret_i32(-1);
 }
 
 fn recvfrom(m: &mut Machine) {
-    let (fd, _buf, _len, _flags, _from, _fromlen): (i32, GuestPtr, u32, i32, GuestPtr, GuestPtr) = m.args();
+    let (fd, buf, len, flags, from, fromlen): (i32, GuestPtr, u32, i32, GuestPtr, GuestPtr) = m.args();
+    if super::loopback::is_udp4_fd(m, fd) {
+        if !super::loopback::readable(m, fd) {
+            if socket_nonblocking(m, fd) == Some(true) {
+                set_errno(m, EAGAIN);
+                m.ret_i32(-1);
+                return;
+            }
+            if !thread::wait_until(m, "recvfrom() on a UDP socket", move |m| super::loopback::readable(m, fd)) {
+                return;
+            }
+        }
+        let Some(d) = super::loopback::take(m, fd, flags & 2 != 0) else {
+            set_errno(m, EAGAIN);
+            m.ret_i32(-1);
+            return;
+        };
+        let n = d.data.len().min(len as usize);
+        m.mem_mut().write_bytes(buf, &d.data[..n]);
+        super::loopback::write_from(m, from, fromlen, d.from_port);
+        m.ret_i32(n as i32);
+        return;
+    }
     match socket_nonblocking(m, fd) {
         None => {
             set_errno(m, ENOTSOCK);

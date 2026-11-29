@@ -80,23 +80,26 @@ In **Details**, **Copy report** puts a short summary on your clipboard. Pasting 
 
 ## Games that work
 
-| Game | Status |
-| --- | --- |
-| TETRIS | Plays smoothly |
-| Paper Toss 2 | Plays smoothly |
-| Zuma's Revenge HD (iPad) | Playable |
-| Need for Speed Undercover | Playable |
-| Bejeweled Blitz | Playable, a bit slow |
-| Candy Crush Saga (first version) | Playable |
-| Zombie Lane | Playable |
-| Cartoon Wars | Playable |
-| TRON: Legacy | Starts and reaches its menus |
-| Jetpack Joyride | Reaches the title screen (first start takes about 25 seconds) |
-| Cooking Mama | Reaches the title screen |
-| Fast & Furious Adrenaline | Reaches the race selection |
-| Cube Run II | Reaches the menu |
-| Glow Hockey | Reaches the menu (press F2 to hold it upright) |
-| Arkanoid | Reaches the title screen |
+Each game was tested with the version shown. Another version of the same game may behave differently, so use that one if you can.
+
+| Game | Version tested | Status |
+| --- | --- | --- |
+| TETRIS | 1.1.10 | Plays smoothly |
+| Paper Toss 2 | 1.2.2 | Plays smoothly |
+| Zuma's Revenge HD (iPad) | 1.1 | Playable |
+| Need for Speed Undercover | 1.2.5 | Playable |
+| Bejeweled Blitz | 1.11.0 | Playable, a bit slow |
+| Candy Crush Saga | 1.0 | Playable |
+| Zombie Lane | 1.2.7 | Playable |
+| Cartoon Wars | 1.0.3 | Playable |
+| Minecraft – Pocket Edition | 0.1.2 | Creates a world and lets you walk around, slow for now |
+| TRON: Legacy | 1.31 | Starts and reaches its menus |
+| Jetpack Joyride | 1.6.2 | Reaches the title screen (first start takes about 25 seconds) |
+| Cooking Mama | 2.0.0 | Reaches the title screen |
+| Fast & Furious Adrenaline | 1.0.0 | Reaches the race selection |
+| Cube Run II | 1.0 | Reaches the menu |
+| Glow Hockey | 2.2.4 | Reaches the menu (press F2 to hold it upright) |
+| Arkanoid | 1.0 | Reaches the title screen |
 
 Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
 

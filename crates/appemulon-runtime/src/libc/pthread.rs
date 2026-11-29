@@ -24,8 +24,10 @@ pub fn handle_for(m: &mut Machine, tid: u32) -> GuestPtr {
 
 fn pthread_create(m: &mut Machine) {
     let (out, attr, start, arg): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
-    let custom = if attr == 0 { None } else { super::sync::attr_of(m, attr).filter(|a| a.stack_top != 0).map(|a| (a.stack_top - a.stack_size, a.stack_size)) };
-    let tid = thread::spawn_with_stack(m, start, &[arg], 0, custom);
+    let attrs = if attr == 0 { None } else { super::sync::attr_of(m, attr) };
+    let custom = attrs.filter(|a| a.stack_top != 0).map(|a| (a.stack_top - a.stack_size, a.stack_size));
+    let size = attrs.map(|a| a.stack_size).unwrap_or(crate::THREAD_STACK_SIZE);
+    let tid = thread::spawn_with_stack(m, start, &[arg], 0, custom, size);
     if attr != 0 && super::sync::attr_of(m, attr).is_some_and(|a| a.detached) {
         if let Some(t) = m.threads.list.iter_mut().find(|t| t.id == tid) {
             t.detached = true;

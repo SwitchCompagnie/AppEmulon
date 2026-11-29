@@ -34,7 +34,7 @@ pub struct Threads {
     pub current: Option<usize>,
     pub next_id: u32,
     pub yield_requested: bool,
-    free_stacks: Vec<GuestPtr>,
+    free_stacks: Vec<(GuestPtr, u32)>,
     stack_bump: GuestPtr,
     pub exit_trampoline: GuestPtr,
     pub main_nsthread: Id,
@@ -55,32 +55,35 @@ pub fn finish_current(m: &mut Machine, v: u32) {
     m.threads.yield_requested = true;
 }
 
-fn alloc_stack(m: &mut Machine) -> GuestPtr {
-    if let Some(s) = m.threads.free_stacks.pop() {
-        return s;
+fn alloc_stack(m: &mut Machine, size: u32) -> GuestPtr {
+    if let Some(i) = m.threads.free_stacks.iter().position(|(_, s)| *s == size) {
+        return m.threads.free_stacks.swap_remove(i).0;
     }
     if m.threads.stack_bump == 0 {
         m.threads.stack_bump = STACK_REGION_BASE;
     }
     let s = m.threads.stack_bump;
-    if s + THREAD_STACK_SIZE > STACK_REGION_END - crate::MAIN_STACK_SIZE {
+    if s as u64 + size as u64 > (STACK_REGION_END - crate::MAIN_STACK_SIZE) as u64 {
         m.crash("out of guest thread stacks");
     }
-    m.threads.stack_bump += THREAD_STACK_SIZE;
+    m.threads.stack_bump += size;
     s
 }
 
 pub fn spawn(m: &mut Machine, entry: GuestPtr, args: &[u32], nsthread: Id) -> u32 {
-    spawn_with_stack(m, entry, args, nsthread, None)
+    spawn_with_stack(m, entry, args, nsthread, None, THREAD_STACK_SIZE)
 }
 
-pub fn spawn_with_stack(m: &mut Machine, entry: GuestPtr, args: &[u32], nsthread: Id, custom: Option<(GuestPtr, u32)>) -> u32 {
+pub fn spawn_with_stack(m: &mut Machine, entry: GuestPtr, args: &[u32], nsthread: Id, custom: Option<(GuestPtr, u32)>, size: u32) -> u32 {
     if m.threads.exit_trampoline == 0 {
         m.threads.exit_trampoline = host_fn_trampoline(m, "<thread exit>", thread_exit);
     }
     let (stack, stack_size, own_stack) = match custom {
         Some((base, size)) => (base, size, true),
-        None => (alloc_stack(m), THREAD_STACK_SIZE, false),
+        None => {
+            let size = size.max(THREAD_STACK_SIZE).div_ceil(0x1000) * 0x1000;
+            (alloc_stack(m, size), size, false)
+        }
     };
     let mut state = m.cpu.save();
     state.regs = [0; 16];
@@ -227,11 +230,12 @@ fn run_slice(m: &mut Machine, idx: usize) {
         let t = &m.threads.list[idx];
         let ns = t.nsthread;
         let stack = t.stack;
+        let stack_size = t.stack_size;
         let joiners = t.joiners.clone();
         let detached = t.detached;
         let own = t.own_stack;
         if !own {
-            m.threads.free_stacks.push(stack);
+            m.threads.free_stacks.push((stack, stack_size));
         }
         for j in joiners {
             if let Some(w) = m.threads.list.iter_mut().find(|x| x.id == j) {
@@ -282,6 +286,10 @@ pub fn next_wake(m: &Machine) -> Option<Instant> {
 
 
 pub fn wait_until(m: &mut Machine, what: &str, ready: impl Fn(&Machine) -> bool) -> bool {
+    wait_until_deadline(m, what, ready, None)
+}
+
+pub fn wait_until_deadline(m: &mut Machine, what: &str, ready: impl Fn(&Machine) -> bool, deadline: Option<Instant>) -> bool {
     if ready(m) {
         return true;
     }
@@ -292,7 +300,13 @@ pub fn wait_until(m: &mut Machine, what: &str, ready: impl Fn(&Machine) -> bool)
                 return true;
             }
             if !m.threads.list.iter().any(|t| !t.finished) {
-                m.crash(&format!("deadlock: the main thread waits on {what} and no other thread can run"));
+                match deadline {
+                    Some(d) => {
+                        crate::foundation::runloop::wait_host(m, d.saturating_duration_since(Instant::now()));
+                        continue;
+                    }
+                    None => m.crash(&format!("deadlock: the main thread waits on {what} and no other thread can run")),
+                }
             }
             run_ready_threads(m);
             if ready(m) {

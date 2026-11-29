@@ -16,6 +16,8 @@ pub struct SocketState {
     pub kind: i32,
     pub options: Vec<(i32, i32, Vec<u8>)>,
     pub nonblocking: bool,
+    pub port: u16,
+    pub queue: std::collections::VecDeque<super::loopback::Datagram>,
 }
 
 const O_WRONLY: i32 = 1;
@@ -344,6 +346,8 @@ fn socket(m: &mut Machine) {
             kind,
             options: Vec::new(),
             nonblocking: false,
+            port: 0,
+            queue: std::collections::VecDeque::new(),
         }),
     );
     m.ret_i32(fd);
@@ -470,11 +474,53 @@ fn fd_set_clear(m: &mut Machine, set: GuestPtr, nfds: i32) {
     }
 }
 
+fn fd_set_members(m: &Machine, set: GuestPtr, nfds: i32) -> Vec<i32> {
+    if set == 0 {
+        return Vec::new();
+    }
+    (0..nfds.max(0)).filter(|fd| m.mem().read_u32(set + (*fd as u32 / 32) * 4) & (1 << (*fd as u32 % 32)) != 0).collect()
+}
+
+fn fd_set_add(m: &mut Machine, set: GuestPtr, fd: i32) {
+    let a = set + (fd as u32 / 32) * 4;
+    let v = m.mem().read_u32(a) | (1 << (fd as u32 % 32));
+    m.mem_mut().write_u32(a, v);
+}
+
 fn select(m: &mut Machine) {
     let (nfds, r, w, e, timeout): (i32, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let want_r = fd_set_members(m, r, nfds);
+    let want_w = fd_set_members(m, w, nfds);
+    let ready_r: Vec<i32> = want_r.iter().copied().filter(|fd| super::loopback::readable(m, *fd)).collect();
+    let ready_w: Vec<i32> = want_w.iter().copied().filter(|fd| super::loopback::is_udp4_fd(m, *fd)).collect();
+    if ready_r.is_empty() && ready_w.is_empty() && timeout == 0 && !want_r.is_empty() {
+        let watched = want_r.clone();
+        if !crate::thread::wait_until(m, "select() on sockets", move |m| watched.iter().any(|fd| super::loopback::readable(m, *fd))) {
+            return;
+        }
+        let ready: Vec<i32> = want_r.iter().copied().filter(|fd| super::loopback::readable(m, *fd)).collect();
+        fd_set_clear(m, r, nfds);
+        fd_set_clear(m, w, nfds);
+        fd_set_clear(m, e, nfds);
+        for fd in &ready {
+            fd_set_add(m, r, *fd);
+        }
+        m.ret_i32(ready.len() as i32);
+        return;
+    }
     fd_set_clear(m, r, nfds);
     fd_set_clear(m, w, nfds);
     fd_set_clear(m, e, nfds);
+    if !ready_r.is_empty() || !ready_w.is_empty() {
+        for fd in &ready_r {
+            fd_set_add(m, r, *fd);
+        }
+        for fd in &ready_w {
+            fd_set_add(m, w, *fd);
+        }
+        m.ret_i32((ready_r.len() + ready_w.len()) as i32);
+        return;
+    }
     if timeout != 0 {
         let secs = m.mem().read_u32(timeout) as u64;
         let us = m.mem().read_u32(timeout + 4) as u64;
@@ -484,8 +530,39 @@ fn select(m: &mut Machine) {
 }
 
 fn gethostbyname(m: &mut Machine) {
-    let (_name,): (GuestPtr,) = m.args();
-    m.ret_u32(0);
+    let (name,): (GuestPtr,) = m.args();
+    let n = if name == 0 { String::new() } else { m.mem().cstr(name) };
+    let addr = if n.eq_ignore_ascii_case("localhost") || n.eq_ignore_ascii_case(crate::uikit::device_model()) {
+        Some(std::net::Ipv4Addr::LOCALHOST)
+    } else {
+        n.parse::<std::net::Ipv4Addr>().ok()
+    };
+    let Some(addr) = addr else {
+        m.ret_u32(0);
+        return;
+    };
+    if m.fw.libc.hostent == 0 {
+        m.fw.libc.hostent = m.alloc_static(20 + 4 + 8 + 4 + 256);
+    }
+    let h = m.fw.libc.hostent;
+    let aliases = h + 20;
+    let list = aliases + 4;
+    let bytes = list + 8;
+    let name_buf = bytes + 4;
+    let mut name_bytes = n.into_bytes();
+    name_bytes.truncate(255);
+    let mem = m.mem_mut();
+    mem.write_cstr(name_buf, &name_bytes);
+    mem.write_u32(aliases, 0);
+    mem.write_bytes(bytes, &addr.octets());
+    mem.write_u32(list, bytes);
+    mem.write_u32(list + 4, 0);
+    mem.write_u32(h, name_buf);
+    mem.write_u32(h + 4, aliases);
+    mem.write_u32(h + 8, 2);
+    mem.write_u32(h + 12, 4);
+    mem.write_u32(h + 16, list);
+    m.ret_u32(h);
 }
 
 fn getservbyname(m: &mut Machine) {

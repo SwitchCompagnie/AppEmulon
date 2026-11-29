@@ -225,7 +225,8 @@ fn cond_wait_common(m: &mut Machine, c: GuestPtr, mx: GuestPtr, deadline: Option
         let sig = m.fw.libc.sync.conds.get(&c).is_some_and(|x| x.signaled.contains(&me));
         (sig || timed_out(start) || super::pthread::cancel_requested(m)) && mutex_free(m, mx)
     };
-    if !thread::wait_until(m, "a pthread condition variable", ready) {
+    let deadline = limit.map(|l| start + std::time::Duration::from_secs_f64(l));
+    if !thread::wait_until_deadline(m, "a pthread condition variable", ready, deadline) {
         return;
     }
     let (depth, signaled) = match m.fw.libc.sync.conds.get_mut(&c) {
@@ -340,8 +341,8 @@ fn attr_setstacksize(m: &mut Machine) {
         m.ret_i32(EINVAL);
         return;
     }
-    if n > crate::THREAD_STACK_SIZE {
-        m.crash(&format!("pthread_attr_setstacksize: stacks larger than {:#x} bytes are not implemented yet (asked {n:#x})", crate::THREAD_STACK_SIZE));
+    if n > 0x0400_0000 {
+        m.crash(&format!("pthread_attr_setstacksize: stacks larger than 64 MB are not implemented yet (asked {n:#x})"));
     }
     attr(m, a).stack_size = n;
     m.ret_i32(0);
