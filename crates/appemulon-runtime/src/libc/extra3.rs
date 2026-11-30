@@ -18,6 +18,7 @@ pub struct State {
     rand48: u64,
     rand48_seeded: bool,
     inherit_sched: HashMap<GuestPtr, i32>,
+    sched_params: HashMap<GuestPtr, (i32, i32)>,
     thread_names: HashMap<u32, String>,
     sig_mask: u32,
     alt_stack: [u32; 3],
@@ -448,7 +449,25 @@ fn pthread_getname(m: &mut Machine) {
 }
 
 fn pthread_setschedparam(m: &mut Machine) {
-    let (_h, _policy, _param): (GuestPtr, i32, GuestPtr) = m.args();
+    let (h, policy, param): (GuestPtr, i32, GuestPtr) = m.args();
+    if !(1..=4).contains(&policy) || param == 0 {
+        m.ret_i32(EINVAL);
+        return;
+    }
+    let prio = m.mem().read_i32(param);
+    m.fw.libc.extra3.sched_params.insert(h, (policy, prio));
+    m.ret_i32(0);
+}
+
+fn pthread_getschedparam(m: &mut Machine) {
+    let (h, policy, param): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let (p, prio) = m.fw.libc.extra3.sched_params.get(&h).copied().unwrap_or((1, 31));
+    if policy != 0 {
+        m.mem_mut().write_u32(policy, p as u32);
+    }
+    if param != 0 {
+        m.mem_mut().write_u32(param, prio as u32);
+    }
     m.ret_i32(0);
 }
 
@@ -796,6 +815,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_pthread_setname_np", pthread_setname),
     ("_pthread_getname_np", pthread_getname),
     ("_pthread_setschedparam", pthread_setschedparam),
+    ("_pthread_getschedparam", pthread_getschedparam),
     ("_raise", raise),
     ("_readlink", readlink),
     ("_sigaltstack", sigaltstack),

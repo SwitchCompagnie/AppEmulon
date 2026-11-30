@@ -121,17 +121,40 @@ fn modf(m: &mut Machine) {
     m.ret_f64(x - t);
 }
 
+fn split_f64(x: f64) -> (f64, i32) {
+    if x == 0.0 || !x.is_finite() {
+        return (x, 0);
+    }
+    let (x, bias) = if x.abs() < f64::MIN_POSITIVE { (x * 2f64.powi(64), 64) } else { (x, 0) };
+    let bits = x.to_bits();
+    let exp = ((bits >> 52) & 0x7ff) as i32;
+    let mant = f64::from_bits((bits & !(0x7ffu64 << 52)) | (1022u64 << 52));
+    (mant, exp - 1022 - bias)
+}
+
+fn split_f32(x: f32) -> (f32, i32) {
+    if x == 0.0 || !x.is_finite() {
+        return (x, 0);
+    }
+    let (x, bias) = if x.abs() < f32::MIN_POSITIVE { (x * 2f32.powi(32), 32) } else { (x, 0) };
+    let bits = x.to_bits();
+    let exp = ((bits >> 23) & 0xff) as i32;
+    let mant = f32::from_bits((bits & !(0xffu32 << 23)) | (126u32 << 23));
+    (mant, exp - 126 - bias)
+}
+
 fn frexp(m: &mut Machine) {
     let (x, ep): (f64, GuestPtr) = m.args();
-    if x == 0.0 || !x.is_finite() {
-        m.mem_mut().write_u32(ep, 0);
-        m.ret_f64(x);
-        return;
-    }
-    let e = x.abs().log2().floor() as i32 + 1;
-    let mant = x / 2f64.powi(e);
+    let (mant, e) = split_f64(x);
     m.mem_mut().write_u32(ep, e as u32);
     m.ret_f64(mant);
+}
+
+fn frexpf(m: &mut Machine) {
+    let (x, ep): (f32, GuestPtr) = m.args();
+    let (mant, e) = split_f32(x);
+    m.mem_mut().write_u32(ep, e as u32);
+    m.ret_f32(mant);
 }
 
 fn ldexp(m: &mut Machine) {
@@ -305,6 +328,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_lroundf", lroundf),
     ("_modf", modf),
     ("_frexp", frexp),
+    ("_frexpf", frexpf),
     ("_ldexp", ldexp),
     ("_ldexpf", ldexpf),
     ("___udivdi3", udivdi3),
