@@ -1018,8 +1018,6 @@ fn nav_load_view(m: &mut Machine) {
     let v = msg_class(m, "UIView", "alloc", &[]);
     let v = msg(m, v, "initWithFrame:", &rect(b));
     msg(m, v, "setAutoresizingMask:", &[18]);
-    let black = msg_class(m, "UIColor", "blackColor", &[]);
-    msg(m, v, "setBackgroundColor:", &[black]);
     msg(m, this, "setView:", &[v]);
     objc::release(m, v);
     nav_layout(m, this);
