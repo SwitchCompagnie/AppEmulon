@@ -65,6 +65,12 @@ enum Z {
 pub struct State {
     streams: HashMap<GuestPtr, Z>,
     crc_table: GuestPtr,
+    gz_files: HashMap<GuestPtr, GzFile>,
+}
+
+struct GzFile {
+    data: Vec<u8>,
+    pos: usize,
 }
 
 fn adler32(mut a: u32, data: &[u8]) -> u32 {
@@ -547,6 +553,56 @@ fn get_crc_table(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn gz_decode(raw: Vec<u8>) -> Option<Vec<u8>> {
+    if raw.len() < 2 || raw[0] != 0x1f || raw[1] != 0x8b {
+        return Some(raw);
+    }
+    let mut out = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::MultiGzDecoder::new(&raw[..]), &mut out).ok()?;
+    Some(out)
+}
+
+fn gzopen(m: &mut Machine) {
+    let (path, mode): (GuestPtr, GuestPtr) = m.args();
+    let mode = m.mem().cstr(mode);
+    if mode.contains('w') || mode.contains('a') || mode.contains('+') {
+        m.crash(&format!("gzopen with mode \"{mode}\" (writing) is not implemented yet"));
+    }
+    let p = m.mem().cstr(path);
+    let data = m.fs.resolve(&p).and_then(|h| std::fs::read(h.host).ok()).and_then(gz_decode);
+    let Some(data) = data else {
+        m.ret_u32(0);
+        return;
+    };
+    let f = m.heap.alloc(16);
+    m.mem_mut().fill(f, 0, 16);
+    m.fw.zlib.gz_files.insert(f, GzFile { data, pos: 0 });
+    m.ret_u32(f);
+}
+
+fn gzread(m: &mut Machine) {
+    let (f, buf, len): (GuestPtr, GuestPtr, u32) = m.args();
+    let Some(g) = m.fw.zlib.gz_files.get_mut(&f) else {
+        m.ret_i32(-1);
+        return;
+    };
+    let n = (len as usize).min(g.data.len() - g.pos);
+    let chunk = g.data[g.pos..g.pos + n].to_vec();
+    g.pos += n;
+    m.mem_mut().write_bytes(buf, &chunk);
+    m.ret_i32(n as i32);
+}
+
+fn gzclose(m: &mut Machine) {
+    let (f,): (GuestPtr,) = m.args();
+    if m.fw.zlib.gz_files.remove(&f).is_none() {
+        m.ret_i32(Z_STREAM_ERROR);
+        return;
+    }
+    m.heap.free(f);
+    m.ret_i32(Z_OK);
+}
+
 fn zlib_version(m: &mut Machine) {
     let p = m.alloc_static_cstr("1.2.5");
     m.ret_u32(p);
@@ -571,4 +627,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_adler32", adler32_fn),
     ("_get_crc_table", get_crc_table),
     ("_zlibVersion", zlib_version),
+    ("_gzopen", gzopen),
+    ("_gzread", gzread),
+    ("_gzclose", gzclose),
 ];

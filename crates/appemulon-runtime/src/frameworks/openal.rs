@@ -493,6 +493,37 @@ fn al_get_listenerfv(m: &mut Machine) {
     }
 }
 
+fn al_get_listenerf(m: &mut Machine) {
+    let (param, p): (u32, GuestPtr) = m.args();
+    if param != 0x100A {
+        set_error(m, AL_INVALID_ENUM);
+        return;
+    }
+    let g = m.fw.openal.listener.gain;
+    m.mem_mut().write_f32(p, g);
+}
+
+fn al_get_sourcefv(m: &mut Machine) {
+    let (s, param, p): (u32, u32, GuestPtr) = m.args();
+    let Some(x) = m.fw.openal.sources.get(&s) else {
+        set_error(m, AL_INVALID_NAME);
+        return;
+    };
+    let v = match param {
+        0x1004 => x.position,
+        0x1006 => x.velocity,
+        0x1005 => x.direction,
+        _ => {
+            m.cpu.set_reg(3, p);
+            al_get_sourcef(m);
+            return;
+        }
+    };
+    for (i, f) in v.iter().enumerate() {
+        m.mem_mut().write_f32(p + i as u32 * 4, *f);
+    }
+}
+
 fn source_vec(m: &mut Machine, s: u32, param: u32, v: [f32; 3]) {
     let Some(x) = m.fw.openal.sources.get_mut(&s) else {
         set_error(m, AL_INVALID_NAME);
@@ -859,6 +890,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_alListener3f", al_listener3f),
     ("_alListenerfv", al_listenerfv),
     ("_alGetListenerfv", al_get_listenerfv),
+    ("_alGetListenerf", al_get_listenerf),
+    ("_alGetSourcefv", al_get_sourcefv),
     ("_alSource3f", al_source3f),
     ("_alSourcefv", al_sourcefv),
     ("_alIsBuffer", al_is_buffer),

@@ -1281,6 +1281,11 @@ fn stroke_device(m: &mut Machine, c: Id, lines: &[Vec<(f32, f32)>]) {
     fill_polys(m, c, &polys, color);
 }
 
+fn affine_invert(m: &mut Machine) {
+    let (dest, (t,)): (GuestPtr, (Affine,)) = m.args_stret();
+    m.ret_struct(dest, t.invert().unwrap_or(t));
+}
+
 fn affine_is_identity(m: &mut Machine) {
     let (t,): (Affine,) = m.args();
     m.ret_bool(t.is_identity());
@@ -3073,6 +3078,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGAffineTransformTranslate", affine_translate),
     ("_CGAffineTransformConcat", affine_concat),
     ("_CGAffineTransformIsIdentity", affine_is_identity),
+    ("_CGAffineTransformInvert", affine_invert),
     ("_CGRectApplyAffineTransform", rect_apply_affine),
     ("_CGRectEqualToRect", rect_equal),
     ("_CGRectIntersection", rect_intersection),

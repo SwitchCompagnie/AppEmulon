@@ -249,6 +249,29 @@ fn ns_string_from_range(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn write_range(m: &mut Machine, dest: GuestPtr, loc: u32, len: u32) {
+    m.mem_mut().write_u32(dest, loc);
+    m.mem_mut().write_u32(dest + 4, len);
+}
+
+fn ns_union_range(m: &mut Machine) {
+    let (dest, (l1, n1, l2, n2)): (GuestPtr, (u32, u32, u32, u32)) = m.args_stret();
+    let start = l1.min(l2);
+    let end = l1.wrapping_add(n1).max(l2.wrapping_add(n2));
+    write_range(m, dest, start, end.wrapping_sub(start));
+}
+
+fn ns_intersection_range(m: &mut Machine) {
+    let (dest, (l1, n1, l2, n2)): (GuestPtr, (u32, u32, u32, u32)) = m.args_stret();
+    let start = l1.max(l2);
+    let end = l1.wrapping_add(n1).min(l2.wrapping_add(n2));
+    if end < start {
+        write_range(m, dest, 0, 0);
+    } else {
+        write_range(m, dest, start, end - start);
+    }
+}
+
 fn parse_floats(s: &str) -> Vec<f32> {
     s.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == 'e' || c == '+'))
         .filter(|p| !p.is_empty())
@@ -303,6 +326,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_NSStringFromCGSize", ns_string_from_cgpoint),
     ("_NSStringFromCGRect", ns_string_from_cgrect),
     ("_NSStringFromRange", ns_string_from_range),
+    ("_NSUnionRange", ns_union_range),
+    ("_NSIntersectionRange", ns_intersection_range),
     ("_CGPointFromString", cgpoint_from_string),
     ("_CGSizeFromString", cgpoint_from_string),
     ("_CGRectFromString", cgrect_from_string),
