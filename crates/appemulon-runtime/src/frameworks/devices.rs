@@ -39,6 +39,22 @@ pub struct MotionData {
     gyro_handler: GuestPtr,
     acc_next: f64,
     gyro_next: f64,
+    motion_interval: f64,
+    motion_active: bool,
+    motion_handler: GuestPtr,
+    motion_next: f64,
+}
+
+pub struct DeviceMotionData {
+    attitude: Id,
+    gravity: (f64, f64, f64),
+    rate: (f64, f64, f64),
+    t: f64,
+}
+
+#[derive(Clone, Copy)]
+pub struct AttitudeData {
+    q: [f64; 4],
 }
 
 #[derive(Clone, Copy, Default)]
@@ -200,7 +216,176 @@ pub fn pump(m: &mut Machine) {
             let data = objc::retain(m, data);
             crate::foundation::runloop::call_block_later(m, b, &[data, NIL]);
         }
+        let Some((on, h, next, iv)) = m.objc.host::<MotionData>(mm).map(|d| (d.motion_active, d.motion_handler, d.motion_next, d.motion_interval)) else {
+            continue;
+        };
+        if on && h != 0 && now >= next {
+            if let Some(d) = m.objc.host_mut::<MotionData>(mm) {
+                d.motion_next = now + iv.max(0.01);
+            }
+            let data = new_device_motion(m);
+            let b = copy_block(m, h);
+            let data = objc::retain(m, data);
+            crate::foundation::runloop::call_block_later(m, b, &[data, NIL]);
+        }
     }
+}
+
+fn quat_mul(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [
+        a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+        a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+        a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+        a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+    ]
+}
+
+fn quat_from_gravity(g: (f64, f64, f64)) -> [f64; 4] {
+    let len = (g.0 * g.0 + g.1 * g.1 + g.2 * g.2).sqrt();
+    let (x, y, z) = if len > 0.0 { (g.0 / len, g.1 / len, g.2 / len) } else { (0.0, 0.0, -1.0) };
+    let roll = x.atan2(-z);
+    let pitch = (-y).clamp(-1.0, 1.0).asin();
+    let qx = [(pitch / 2.0).cos(), (pitch / 2.0).sin(), 0.0, 0.0];
+    let qy = [(roll / 2.0).cos(), 0.0, (roll / 2.0).sin(), 0.0];
+    quat_mul(qx, qy)
+}
+
+fn quat_matrix(q: [f64; 4]) -> [[f64; 3]; 3] {
+    let [w, x, y, z] = q;
+    [
+        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - w * z), 2.0 * (x * z + w * y)],
+        [2.0 * (x * y + w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - w * x)],
+        [2.0 * (x * z - w * y), 2.0 * (y * z + w * x), 1.0 - 2.0 * (x * x + y * y)],
+    ]
+}
+
+fn new_attitude(m: &mut Machine, q: [f64; 4]) -> Id {
+    let cls = objc::class_named(m, "CMAttitude");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, AttitudeData { q });
+    o
+}
+
+fn new_device_motion(m: &mut Machine) -> Id {
+    let gravity = gravity(m);
+    let rate = m.fw.uikit.phone_rotation;
+    let attitude = new_attitude(m, quat_from_gravity(gravity));
+    let cls = objc::class_named(m, "CMDeviceMotion");
+    let o = alloc_object(m, cls);
+    let t = 3600.0 + m.now_seconds();
+    m.objc.set_host(o, DeviceMotionData { attitude, gravity, rate, t });
+    autorelease(m, o)
+}
+
+fn motion_data(m: &Machine, this: Id) -> (Id, (f64, f64, f64), (f64, f64, f64), f64) {
+    match m.objc.host::<DeviceMotionData>(this) {
+        Some(d) => (d.attitude, d.gravity, d.rate, d.t),
+        None => m.crash("CMDeviceMotion without motion data"),
+    }
+}
+
+fn write_vec3(m: &mut Machine, dest: GuestPtr, v: (f64, f64, f64)) {
+    m.mem_mut().write_f64(dest, v.0);
+    m.mem_mut().write_f64(dest + 8, v.1);
+    m.mem_mut().write_f64(dest + 16, v.2);
+}
+
+fn dm_attitude(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = motion_data(m, this).0;
+    m.ret_u32(r);
+}
+
+fn dm_gravity(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let g = motion_data(m, this).1;
+    write_vec3(m, dest, g);
+}
+
+fn dm_rotation_rate(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let r = motion_data(m, this).2;
+    write_vec3(m, dest, r);
+}
+
+fn dm_user_acceleration(m: &mut Machine) {
+    let (dest, (_this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    write_vec3(m, dest, (0.0, 0.0, 0.0));
+}
+
+fn dm_timestamp(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let t = motion_data(m, this).3;
+    m.ret_f64(t);
+}
+
+fn dm_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let a = motion_data(m, this).0;
+    objc::release(m, a);
+    free_object(m, this);
+}
+
+fn attitude_q(m: &Machine, this: Id) -> [f64; 4] {
+    match m.objc.host::<AttitudeData>(this) {
+        Some(a) => a.q,
+        None => m.crash("CMAttitude without attitude data"),
+    }
+}
+
+fn att_roll(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = quat_matrix(attitude_q(m, this));
+    m.ret_f64((-r[2][0]).atan2(r[2][2]));
+}
+
+fn att_pitch(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = quat_matrix(attitude_q(m, this));
+    m.ret_f64(r[2][1].clamp(-1.0, 1.0).asin());
+}
+
+fn att_yaw(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = quat_matrix(attitude_q(m, this));
+    m.ret_f64((-r[0][1]).atan2(r[1][1]));
+}
+
+fn att_quaternion(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let [w, x, y, z] = attitude_q(m, this);
+    for (i, v) in [x, y, z, w].into_iter().enumerate() {
+        m.mem_mut().write_f64(dest + i as u32 * 8, v);
+    }
+}
+
+fn att_rotation_matrix(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let r = quat_matrix(attitude_q(m, this));
+    for row in 0..3 {
+        for col in 0..3 {
+            m.mem_mut().write_f64(dest + (row * 3 + col) as u32 * 8, r[col][row]);
+        }
+    }
+}
+
+fn att_multiply_by_inverse(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    if other == NIL {
+        return;
+    }
+    let [w, x, y, z] = attitude_q(m, other);
+    let q = quat_mul([w, -x, -y, -z], attitude_q(m, this));
+    if let Some(a) = m.objc.host_mut::<AttitudeData>(this) {
+        a.q = q;
+    }
+}
+
+fn att_copy(m: &mut Machine) {
+    let (this, _sel, _zone): (Id, Sel, GuestPtr) = m.args();
+    let q = attitude_q(m, this);
+    let r = new_attitude(m, q);
+    m.ret_u32(r);
 }
 
 fn location(m: &Machine, this: Id) -> LocationData {
@@ -325,7 +510,7 @@ fn vec3_timestamp(m: &mut Machine) {
 
 fn motion(m: &mut Machine, this: Id) -> &mut MotionData {
     if m.objc.host::<MotionData>(this).is_none() {
-        m.objc.set_host(this, MotionData { acc_interval: 0.01, gyro_interval: 0.01, ..Default::default() });
+        m.objc.set_host(this, MotionData { acc_interval: 0.01, gyro_interval: 0.01, motion_interval: 0.01, ..Default::default() });
     }
     m.objc.host_mut::<MotionData>(this).expect("motion manager")
 }
@@ -448,14 +633,63 @@ fn mm_gyro_data(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn mm_motion_interval(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = motion(m, this).motion_interval;
+    m.ret_f64(r);
+}
+
+fn mm_set_motion_interval(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f64) = m.args();
+    motion(m, this).motion_interval = v;
+}
+
+fn mm_start_motion(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    motion(m, this).motion_active = true;
+}
+
+fn mm_start_motion_queue(m: &mut Machine) {
+    let (this, _sel, _queue, h): (Id, Sel, Id, GuestPtr) = m.args();
+    let nb = if h == 0 { 0 } else { copy_block(m, h) };
+    let d = motion(m, this);
+    d.motion_active = true;
+    let old = std::mem::replace(&mut d.motion_handler, nb);
+    if old != 0 {
+        release_block(m, old);
+    }
+}
+
+fn mm_stop_motion(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let d = motion(m, this);
+    d.motion_active = false;
+    let h = std::mem::replace(&mut d.motion_handler, 0);
+    if h != 0 {
+        release_block(m, h);
+    }
+}
+
+fn mm_motion_active(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = motion(m, this).motion_active;
+    m.ret_bool(r);
+}
+
+fn mm_device_motion(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = if motion(m, this).motion_active { new_device_motion(m) } else { NIL };
+    m.ret_u32(r);
+}
+
 fn mm_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     m.fw.devices.motion.retain(|x| *x != this);
-    let (a, g) = {
+    let (a, g, d) = {
         let d = motion(m, this);
-        (d.acc_handler, d.gyro_handler)
+        (d.acc_handler, d.gyro_handler, d.motion_handler)
     };
-    for b in [a, g] {
+    for b in [a, g, d] {
         if b != 0 {
             release_block(m, b);
         }
@@ -689,7 +923,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("init", mm_init),
             ("isAccelerometerAvailable", mm_yes),
             ("isGyroAvailable", mm_yes),
-            ("isDeviceMotionAvailable", mm_no),
+            ("isDeviceMotionAvailable", mm_yes),
             ("isMagnetometerAvailable", mm_no),
             ("accelerometerUpdateInterval", mm_acc_interval),
             ("setAccelerometerUpdateInterval:", mm_set_acc_interval),
@@ -705,7 +939,41 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("stopGyroUpdates", mm_stop_gyro),
             ("isGyroActive", mm_gyro_active),
             ("gyroData", mm_gyro_data),
+            ("deviceMotionUpdateInterval", mm_motion_interval),
+            ("setDeviceMotionUpdateInterval:", mm_set_motion_interval),
+            ("startDeviceMotionUpdates", mm_start_motion),
+            ("startDeviceMotionUpdatesToQueue:withHandler:", mm_start_motion_queue),
+            ("stopDeviceMotionUpdates", mm_stop_motion),
+            ("isDeviceMotionActive", mm_motion_active),
+            ("deviceMotion", mm_device_motion),
             ("dealloc", mm_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "CMDeviceMotion",
+        superclass: Some("CMLogItem"),
+        class_methods: &[],
+        instance_methods: &[
+            ("attitude", dm_attitude),
+            ("gravity", dm_gravity),
+            ("rotationRate", dm_rotation_rate),
+            ("userAcceleration", dm_user_acceleration),
+            ("timestamp", dm_timestamp),
+            ("dealloc", dm_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "CMAttitude",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("roll", att_roll),
+            ("pitch", att_pitch),
+            ("yaw", att_yaw),
+            ("quaternion", att_quaternion),
+            ("rotationMatrix", att_rotation_matrix),
+            ("multiplyByInverseOfAttitude:", att_multiply_by_inverse),
+            ("copyWithZone:", att_copy),
         ],
     },
     ClassTemplate {

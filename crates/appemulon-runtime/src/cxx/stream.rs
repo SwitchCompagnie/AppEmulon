@@ -1799,6 +1799,12 @@ fn ifstream_ctor_default(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn fstream_ctor_default(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    construct(m, this, &FSTREAM, FILEBUF_SIZE, Backing::File { file: None });
+    m.ret_u32(this);
+}
+
 fn ios_base_dtor(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     unregister_ios(m, this);
@@ -2360,6 +2366,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
         fstream_ctor_rw,
     ),
     ("__ZNSt13basic_fstreamIcSt11char_traitsIcEED1Ev", fstream_dtor),
+    ("__ZNSt13basic_fstreamIcSt11char_traitsIcEEC1Ev", fstream_ctor_default),
     ("__ZNSt14basic_ifstreamIcSt11char_traitsIcEE5closeEv", ifstream_close),
     (
         "__ZNSt14basic_ifstreamIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode",

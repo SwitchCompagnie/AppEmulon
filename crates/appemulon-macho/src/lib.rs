@@ -176,6 +176,7 @@ pub struct MachOImage {
     pub dyld_info: Option<DyldInfo>,
     pub binds: Vec<BindAction>,
     pub lazy_binds: Vec<BindAction>,
+    pub weak_binds: Vec<BindAction>,
     pub rebases: Vec<RebaseAction>,
     pub sections: Vec<Section>,
     pub indirect_syms: Vec<u32>,
@@ -534,6 +535,7 @@ impl MachOImage {
         let ptr_size = if is_64 { 8u64 } else { 4u64 };
         let mut binds = Vec::new();
         let mut lazy_binds = Vec::new();
+        let mut weak_binds = Vec::new();
         let mut rebases = Vec::new();
         if let Some(info) = &dyld_info {
             if info.rebase_size > 0 {
@@ -567,8 +569,7 @@ impl MachOImage {
                     .saturating_add(info.weak_bind_size as usize)
                     .min(data.len());
                 if start < end {
-                    let mut weak = parse_bind_ops(&data[start..end], ptr_size, false)?;
-                    binds.append(&mut weak);
+                    weak_binds = parse_bind_ops(&data[start..end], ptr_size, false)?;
                 }
             }
         }
@@ -590,6 +591,7 @@ impl MachOImage {
             dyld_info,
             binds,
             lazy_binds,
+            weak_binds,
             rebases,
             sections,
             indirect_syms,

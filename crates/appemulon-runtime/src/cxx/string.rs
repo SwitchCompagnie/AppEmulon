@@ -673,6 +673,16 @@ fn insert_cstr(m: &mut Machine) {
     m.ret_u32(s);
 }
 
+fn insert_cstr_n(m: &mut Machine) {
+    let (s, pos, p, n): (GuestPtr, u32, GuestPtr, u32) = m.args();
+    if pos > length(m, s) {
+        super::except::throw_std(m, "St12out_of_range", "basic_string::insert");
+    }
+    let bytes = m.mem().bytes(p, n).to_vec();
+    replace_bytes(m, s, pos, 0, &bytes);
+    m.ret_u32(s);
+}
+
 fn insert_str_range(m: &mut Machine) {
     let (s, pos1, o, pos2, n): (GuestPtr, u32, GuestPtr, u32, u32) = m.args();
     if pos1 > length(m, s) {
@@ -812,6 +822,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSs4_Rep10_M_disposeERKSaIcE", rep_dispose),
     ("__ZNSs15_M_replace_safeEmmPKcm", replace_safe),
     ("__ZNSs6insertEmPKc", insert_cstr),
+    ("__ZNSs6insertEmPKcm", insert_cstr_n),
     ("__ZNSs6insertEmRKSsmm", insert_str_range),
     ("__ZNSs7replaceEN9__gnu_cxx17__normal_iteratorIPcSsEES2_NS0_IPKcSsEES5_", replace_iter_chars),
     ("__ZNSs9push_backEc", push_back),

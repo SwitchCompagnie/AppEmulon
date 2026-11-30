@@ -65,6 +65,21 @@ fn application_player(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn default_library(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    if m.fw.media.library == NIL {
+        let o = alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        m.fw.media.library = o;
+    }
+    let r = m.fw.media.library;
+    m.ret_u32(r);
+}
+
+fn library_notifications(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+}
+
 fn zero_i32(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     m.ret_i32(0);
@@ -514,6 +529,7 @@ string_data!(will_enter_full, "MPMoviePlayerWillEnterFullscreenNotification");
 string_data!(did_enter_full, "MPMoviePlayerDidEnterFullscreenNotification");
 string_data!(will_exit_full, "MPMoviePlayerWillExitFullscreenNotification");
 string_data!(did_exit_full, "MPMoviePlayerDidExitFullscreenNotification");
+string_data!(library_changed, "MPMediaLibraryDidChangeNotification");
 string_data!(prop_title, "title");
 string_data!(prop_artist, "artist");
 string_data!(prop_album, "albumTitle");
@@ -526,6 +542,7 @@ string_data!(prop_asset_url, "assetURL");
 pub struct State {
     pub ipod_player: Id,
     pub app_player: Id,
+    pub library: Id,
     pub pickers: std::collections::HashMap<Id, PickerData>,
     pub tweet_sheets: std::collections::HashMap<Id, GuestPtr>,
     pub movies: Vec<Id>,
@@ -548,6 +565,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_MPMoviePlayerDidEnterFullscreenNotification", did_enter_full),
     ("_MPMoviePlayerWillExitFullscreenNotification", will_exit_full),
     ("_MPMoviePlayerDidExitFullscreenNotification", did_exit_full),
+    ("_MPMediaLibraryDidChangeNotification", library_changed),
     ("_MPMediaItemPropertyTitle", prop_title),
     ("_MPMediaItemPropertyArtist", prop_artist),
     ("_MPMediaItemPropertyAlbumTitle", prop_album),
@@ -558,6 +576,15 @@ pub const DATA: &[(&str, DataFn)] = &[
 ];
 
 pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "MPMediaLibrary",
+        superclass: Some("NSObject"),
+        class_methods: &[("defaultMediaLibrary", default_library)],
+        instance_methods: &[
+            ("beginGeneratingLibraryChangeNotifications", library_notifications),
+            ("endGeneratingLibraryChangeNotifications", library_notifications),
+        ],
+    },
     ClassTemplate {
         name: "MPMusicPlayerController",
         superclass: Some("NSObject"),

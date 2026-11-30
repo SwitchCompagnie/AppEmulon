@@ -236,8 +236,26 @@ fn device_multitasking(m: &mut Machine) {
     m.ret_bool(true);
 }
 
-fn device_noop(m: &mut Machine) {
+fn device_begin_orientation(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.fw.uikit.orientation_notifications += 1;
+    if m.fw.uikit.orientation_notifications == 1 {
+        let name = crate::foundation::string::get_or_constant(m, "UIDeviceOrientationDidChangeNotification");
+        let note = crate::foundation::notification::new_notification(m, name, this, NIL);
+        let center = objc::msg_class(m, "NSNotificationCenter", "defaultCenter", &[]);
+        crate::foundation::runloop::send_later(m, center, "postNotification:", &[note], &[note]);
+    }
+}
+
+fn device_end_orientation(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
+    m.fw.uikit.orientation_notifications = m.fw.uikit.orientation_notifications.saturating_sub(1);
+}
+
+fn device_generating_orientation(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let r = m.fw.uikit.orientation_notifications > 0;
+    m.ret_bool(r);
 }
 
 fn device_battery_level(m: &mut Machine) {
@@ -1806,9 +1824,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("userInterfaceIdiom", device_idiom),
             ("orientation", device_orientation),
             ("isMultitaskingSupported", device_multitasking),
-            ("beginGeneratingDeviceOrientationNotifications", device_noop),
-            ("endGeneratingDeviceOrientationNotifications", device_noop),
-            ("isGeneratingDeviceOrientationNotifications", device_bool_no),
+            ("beginGeneratingDeviceOrientationNotifications", device_begin_orientation),
+            ("endGeneratingDeviceOrientationNotifications", device_end_orientation),
+            ("isGeneratingDeviceOrientationNotifications", device_generating_orientation),
             ("batteryLevel", device_battery_level),
             ("batteryState", device_battery_state),
             ("setBatteryMonitoringEnabled:", device_noop1),

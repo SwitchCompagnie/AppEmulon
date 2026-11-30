@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use thiserror::Error;
-use unicorn_engine::unicorn_const::{uc_error, Arch, Mode, Prot};
+use unicorn_engine::unicorn_const::{uc_error, Arch, HookType, MemType, Mode, Prot};
 use unicorn_engine::{ArmCpuModel, RegisterARM, Unicorn};
 
 pub const GUEST_MEMORY_SIZE: usize = 0x4000_0000;
@@ -152,6 +152,7 @@ pub struct Cpu {
     uc: Unicorn<'static, ()>,
     mem: Memory,
     svc: Rc<Cell<Option<u32>>>,
+    bad_access: Rc<Cell<Option<(bool, u64, usize)>>>,
     profile: Option<Rc<std::cell::RefCell<std::collections::HashMap<u32, u64>>>>,
 }
 
@@ -211,8 +212,15 @@ impl Cpu {
             }
             let _ = uc.emu_stop();
         })?;
+        let bad_access = Rc::new(Cell::new(None));
+        let bad_hook = bad_access.clone();
+        uc.add_mem_hook(HookType::MEM_INVALID, 1, 0, move |_uc, kind, addr, size, _value| {
+            let write = matches!(kind, MemType::WRITE_UNMAPPED | MemType::WRITE_PROT);
+            bad_hook.set(Some((write, addr, size)));
+            false
+        })?;
         let watchdog = Watchdog::new(Handle(uc.get_handle()));
-        Ok(Self { watchdog, uc, mem, svc, profile: None })
+        Ok(Self { watchdog, uc, mem, svc, bad_access, profile: None })
     }
 
     pub fn mem(&self) -> &Memory {
@@ -307,6 +315,7 @@ impl Cpu {
 
     pub fn run_for(&mut self, timeout_us: u64) -> RunExit {
         self.svc.set(None);
+        self.bad_access.set(None);
         let begin = self.pc_with_thumb() as u64;
         if timeout_us != 0 {
             self.watchdog.arm(Duration::from_micros(timeout_us));
@@ -333,7 +342,14 @@ impl Cpu {
         match res {
             Ok(()) if fired => RunExit::Timeout,
             Ok(()) => RunExit::Fault(format!("emulation stopped at pc {:#x}", self.pc())),
-            Err(e) => RunExit::Fault(format!("{e:?} at pc {:#x}", self.pc())),
+            Err(e) => match self.bad_access.take() {
+                Some((write, addr, size)) => RunExit::Fault(format!(
+                    "{e:?} at pc {:#x}: {} of {size} bytes at {addr:#x}",
+                    self.pc(),
+                    if write { "write" } else { "read" }
+                )),
+                None => RunExit::Fault(format!("{e:?} at pc {:#x}", self.pc())),
+            },
         }
     }
 }

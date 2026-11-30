@@ -340,6 +340,57 @@ fn apply_bind(m: &mut Machine, b: &BindAction) -> Result<(), String> {
     Ok(())
 }
 
+fn local_definition(m: &Machine, name: &str) -> Option<GuestPtr> {
+    m.dyld.image.symbols.iter().find(|s| s.name == name && s.is_defined_sect()).map(|s| s.n_value as u32 | ((s.n_desc & 0x0008) != 0) as u32)
+}
+
+fn patch_mov_imm(word: u32, imm: u32) -> Option<u32> {
+    let hw1 = word & 0xffff;
+    if matches!(hw1 & 0xfbf0, 0xf240 | 0xf2c0) {
+        let hw1 = (hw1 & 0xfbf0) | ((imm >> 12) & 0xf) | (((imm >> 11) & 1) << 10);
+        let hw2 = ((word >> 16) & 0x8f00) | (((imm >> 8) & 7) << 12) | (imm & 0xff);
+        return Some(hw1 | (hw2 << 16));
+    }
+    if matches!(word & 0x0ff0_0000, 0x0300_0000 | 0x0340_0000) {
+        return Some((word & 0xfff0_f000) | ((imm >> 12) << 16) | (imm & 0xfff));
+    }
+    None
+}
+
+fn is_mov_high(word: u32) -> bool {
+    (word & 0xfbf0) == 0xf2c0 || (word & 0x0ff0_0000) == 0x0340_0000
+}
+
+fn apply_weak_bind(m: &mut Machine, b: &BindAction) -> Result<(), String> {
+    let seg = m
+        .dyld
+        .image
+        .segments
+        .get(b.segment_index as usize)
+        .ok_or_else(|| format!("weak bind to bad segment {}", b.segment_index))?;
+    let addr = (seg.vmaddr + b.segment_offset) as u32;
+    let own = local_definition(m, &b.symbol);
+    let target = resolve_symbol(m, &b.symbol)?;
+    if own == Some(target) {
+        return Ok(());
+    }
+    let value = (target as i64 + b.addend) as u32;
+    let word = m.mem().read_u32(addr);
+    let points_to_own = own.is_some_and(|o| word == (o as i64 + b.addend) as u32);
+    if own.is_none() || points_to_own {
+        m.mem_mut().write_u32(addr, value);
+        return Ok(());
+    }
+    let half = if is_mov_high(word) { value >> 16 } else { value & 0xffff };
+    match patch_mov_imm(word, half) {
+        Some(patched) => {
+            m.mem_mut().write_u32(addr, patched);
+            Ok(())
+        }
+        None => Err(format!("weak bind of {} at {addr:#x} is neither a pointer nor a movw/movt instruction", b.symbol)),
+    }
+}
+
 pub fn bind_all(m: &mut Machine) -> Result<(), String> {
     let mut errors = Vec::new();
     if m.dyld.image.dyld_info.is_some() {
@@ -353,6 +404,12 @@ pub fn bind_all(m: &mut Machine) -> Result<(), String> {
             .collect();
         for b in &binds {
             if let Err(e) = apply_bind(m, b) {
+                errors.push(e);
+            }
+        }
+        let weak = m.dyld.image.weak_binds.clone();
+        for b in &weak {
+            if let Err(e) = apply_weak_bind(m, b) {
                 errors.push(e);
             }
         }

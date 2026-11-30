@@ -176,6 +176,7 @@ pub struct State {
     pub glk_pending: Vec<Id>,
     pub first_responder: Id,
     pub device_orientation: i32,
+    pub orientation_notifications: u32,
     pub tilt: f32,
     pub tilt_angle: f64,
     pub phone: Option<std::sync::Arc<std::sync::Mutex<crate::phone::Shared>>>,

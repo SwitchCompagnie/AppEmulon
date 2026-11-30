@@ -670,6 +670,26 @@ fn wmemcmp(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn wmemcpy(m: &mut Machine) {
+    let (dst, src, n): (GuestPtr, GuestPtr, u32) = m.args();
+    m.mem_mut().copy_within(src, dst, n * 4);
+    m.ret_u32(dst);
+}
+
+fn wmemset(m: &mut Machine) {
+    let (dst, c, n): (GuestPtr, u32, u32) = m.args();
+    for i in 0..n {
+        m.mem_mut().write_u32(dst + i * 4, c);
+    }
+    m.ret_u32(dst);
+}
+
+fn wmemchr(m: &mut Machine) {
+    let (p, c, n): (GuestPtr, u32, u32) = m.args();
+    let r = (0..n).map(|i| p + i * 4).find(|&a| m.mem().read_u32(a) == c).unwrap_or(0);
+    m.ret_u32(r);
+}
+
 fn wide_number_prefix(m: &Machine, p: GuestPtr) -> (String, u32) {
     let v = read_wide(m, p, Some(256));
     let s = wide_to_string(&v);
@@ -829,6 +849,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_wcsncmp", wcsncmp),
     ("_wcsncpy", wcsncpy),
     ("_wmemcmp", wmemcmp),
+    ("_wmemcpy", wmemcpy),
+    ("_wmemmove", wmemcpy),
+    ("_wmemset", wmemset),
+    ("_wmemchr", wmemchr),
     ("_wcstof", wcstof),
     ("_wcstol", wcstol),
     ("_NXGetArchInfoFromCpuType", arch_info_from_cputype),

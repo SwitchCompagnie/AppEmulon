@@ -101,7 +101,7 @@ fn orientation_file(m: &Machine) -> std::path::PathBuf {
     std::path::PathBuf::from(name)
 }
 
-fn saved_orientation(m: &Machine) -> Option<i32> {
+pub fn saved_orientation(m: &Machine) -> Option<i32> {
     let v: i32 = std::fs::read_to_string(orientation_file(m)).ok()?.trim().parse().ok()?;
     (1..=4).contains(&v).then_some(v)
 }
