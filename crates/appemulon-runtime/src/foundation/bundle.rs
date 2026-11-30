@@ -116,7 +116,7 @@ fn localizations_in(m: &Machine, base: &str) -> Vec<String> {
     if let Some(hp) = m.fs.resolve(base) {
         if let Ok(rd) = std::fs::read_dir(&hp.host) {
             for e in rd.flatten() {
-                let n = e.file_name().to_string_lossy().into_owned();
+                let n = crate::fs::guest_name(&e.file_name().to_string_lossy());
                 if let Some(l) = n.strip_suffix(".lproj") {
                     v.push(l.to_string());
                 }
@@ -201,7 +201,7 @@ fn resources_of_type(m: &Machine, base: &str, ext: &str, dir: &str) -> Vec<Strin
     let mut out = Vec::new();
     if let Ok(rd) = std::fs::read_dir(&hp.host) {
         for e in rd.flatten() {
-            let n = e.file_name().to_string_lossy().into_owned();
+            let n = crate::fs::guest_name(&e.file_name().to_string_lossy());
             if ext.is_empty() || super::string::path_extension(&n) == ext.trim_start_matches('.') {
                 out.push(path_append(&base, &n));
             }

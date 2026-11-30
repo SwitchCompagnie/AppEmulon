@@ -1420,11 +1420,27 @@ pub struct WebViewData {
     pub inline_media: bool,
     pub media_needs_action: bool,
     pub media_airplay: bool,
+    pub scroll: Id,
+}
+
+fn webview_scroll_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if webview(m, this).scroll == NIL {
+        let b = super::view::bounds_of(m, this);
+        let sv = msg(m, objc::class_named(m, "UIScrollView"), "alloc", &[]);
+        let sv = msg(m, sv, "initWithFrame:", &[0f32.to_bits(), 0f32.to_bits(), b.w.to_bits(), b.h.to_bits()]);
+        msg(m, sv, "setAutoresizingMask:", &[18]);
+        super::view::add_subview(m, this, sv);
+        objc::release(m, sv);
+        webview(m, this).scroll = sv;
+    }
+    let r = webview(m, this).scroll;
+    m.ret_u32(r);
 }
 
 fn webview(m: &mut Machine, this: Id) -> &mut WebViewData {
     if !m.fw.uikit.webview_data.contains_key(&this) {
-        m.fw.uikit.webview_data.insert(this, WebViewData { delegate: NIL, loading: false, inline_media: false, media_needs_action: true, media_airplay: true });
+        m.fw.uikit.webview_data.insert(this, WebViewData { delegate: NIL, loading: false, inline_media: false, media_needs_action: true, media_airplay: true, scroll: NIL });
     }
     m.fw.uikit.webview_data.get_mut(&this).expect("webview")
 }
@@ -1965,6 +1981,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setMediaPlaybackAllowsAirPlay:", webview_set_media_airplay),
             ("stringByEvaluatingJavaScriptFromString:", webview_eval_js),
             ("isLoading", webview_is_loading),
+            ("scrollView", webview_scroll_view),
             ("stopLoading", webview_stop),
             ("setScalesPageToFit:", webview_noop1),
             ("setDataDetectorTypes:", webview_noop1),

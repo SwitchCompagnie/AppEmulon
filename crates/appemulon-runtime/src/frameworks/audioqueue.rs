@@ -186,10 +186,32 @@ fn enqueue_with_parameters(m: &mut Machine) {
     if start != 0 && m.mem().read_u32(start + 56) != 0 {
         m.crash("AudioQueueEnqueueBufferWithParameters: a scheduled start time is not implemented yet");
     }
-    if actual != 0 {
-        m.crash("AudioQueueEnqueueBufferWithParameters: reporting the actual start time is not implemented yet");
-    }
+    let ahead = if actual == 0 {
+        None
+    } else {
+        let Some((voice, rate, offline)) = m.fw.audioqueue.queues.get(&q).map(|x| (x.voice, x.format.rate, x.offline.is_some())) else {
+            m.ret_i32(ERR_INVALID_QUEUE);
+            return;
+        };
+        if offline {
+            m.crash("AudioQueueEnqueueBufferWithParameters: reporting the actual start time of an offline queue is not implemented yet");
+        }
+        let (played, queued) = mixer(m)
+            .with_stream(voice, |s| (s.played, (s.chunks.iter().map(|c| c.frames.len() / 2).sum::<usize>() as f64 - s.pos).max(0.0)))
+            .unwrap_or((0.0, 0.0));
+        Some((played * rate + queued, queued / rate.max(1.0)))
+    };
     enqueue_impl(m, q, b, ndesc, descs, trim_start, trim_end);
+    if let Some((sample, delay)) = ahead {
+        if m.cpu.reg(0) == 0 {
+            let host = ((m.now_seconds() + delay) * 1e9) as u64;
+            m.mem_mut().fill(actual, 0, 64);
+            m.mem_mut().write_u64(actual, sample.to_bits());
+            m.mem_mut().write_u64(actual + 8, host);
+            m.mem_mut().write_u64(actual + 16, 1f64.to_bits());
+            m.mem_mut().write_u32(actual + 56, 1 | 2 | 4);
+        }
+    }
 }
 
 fn enqueue_impl(m: &mut Machine, q: GuestPtr, b: GuestPtr, ndesc: u32, descs: GuestPtr, trim_start: u32, trim_end: u32) {

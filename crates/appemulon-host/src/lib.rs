@@ -119,9 +119,9 @@ fn rotate_icon(size: u32) -> Vec<u8> {
 
 #[derive(Default)]
 struct Chrome {
-    frame_fbo: u32,
-    frame_tex: u32,
-    frame_size: (u32, u32),
+    game_fbo: u32,
+    game_tex: u32,
+    game_size: (u32, u32),
     icon_fbo: u32,
     icon_tex: u32,
 }
@@ -138,14 +138,36 @@ struct App {
     focused: bool,
     tilt_left: bool,
     tilt_right: bool,
+    monitor: Option<PhysicalSize<u32>>,
 }
 
+const SCREEN_MARGIN_W: u32 = 40;
+const SCREEN_MARGIN_H: u32 = 110;
+
 impl App {
+    fn scale(&self) -> f64 {
+        let Some(m) = self.monitor else { return 1.0 };
+        let avail_w = m.width.saturating_sub(SCREEN_MARGIN_W + SIDEBAR).max(100) as f64;
+        let avail_h = m.height.saturating_sub(SCREEN_MARGIN_H).max(100) as f64;
+        (avail_w / self.width.max(1) as f64).min(avail_h / self.height.max(1) as f64).min(1.0)
+    }
+
+    fn game_area(&self) -> (u32, u32) {
+        let k = self.scale();
+        (((self.width as f64 * k).round() as u32).max(1), ((self.height as f64 * k).round() as u32).max(1))
+    }
+
+    fn window_size(&self) -> PhysicalSize<u32> {
+        let (w, h) = self.game_area();
+        PhysicalSize::new(w + SIDEBAR, h)
+    }
+
     fn create(&mut self, el: &ActiveEventLoop) -> Result<Gfx, String> {
+        self.monitor = el.primary_monitor().map(|m| m.size()).filter(|s| s.width > 0 && s.height > 0);
         let attrs = WindowAttributes::default()
             .with_title(self.title.clone())
             .with_resizable(false)
-            .with_inner_size(PhysicalSize::new(self.width + SIDEBAR, self.height));
+            .with_inner_size(self.window_size());
         let template = ConfigTemplateBuilder::new().with_alpha_size(8).with_depth_size(24).with_stencil_size(8);
         let (window, config) = DisplayBuilder::new()
             .with_window_attributes(Some(attrs))
@@ -186,7 +208,8 @@ impl App {
     }
 
     fn touch(&mut self, phase: TouchPhase) {
-        let (w, h) = (self.width as f64, self.height as f64);
+        let (aw, ah) = self.game_area();
+        let (w, h) = (aw as f64, ah as f64);
         let x = (self.cursor.x - SIDEBAR as f64).clamp(0.0, w - 1.0);
         let y = self.cursor.y.clamp(0.0, h - 1.0);
         self.events.push(HostEvent::Touch {
@@ -309,6 +332,7 @@ impl Host {
             focused: true,
             tilt_left: false,
             tilt_right: false,
+            monitor: None,
         };
         for _ in 0..200 {
             if app.gfx.is_some() || app.error.is_some() {
@@ -330,11 +354,39 @@ impl Host {
         Ok(Host { event_loop, app, gl, chrome: Chrome::default() })
     }
 
+    pub fn game_framebuffer(&mut self) -> u32 {
+        let (w, h) = (self.app.width, self.app.height);
+        let g = &self.gl;
+        let c = &mut self.chrome;
+        if c.game_size != (w, h) && w > 0 && h > 0 {
+            unsafe {
+                let (mut draw, mut tex) = (0i32, 0i32);
+                g.GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut draw);
+                g.GetIntegerv(gl::TEXTURE_BINDING_2D, &mut tex);
+                if c.game_tex == 0 {
+                    g.GenTextures(1, &mut c.game_tex);
+                    g.GenFramebuffers(1, &mut c.game_fbo);
+                }
+                g.BindTexture(gl::TEXTURE_2D, c.game_tex);
+                g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, std::ptr::null());
+                g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, c.game_fbo);
+                g.FramebufferTexture2D(gl::DRAW_FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, c.game_tex, 0);
+                g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, draw as u32);
+                g.BindTexture(gl::TEXTURE_2D, tex as u32);
+            }
+            c.game_size = (w, h);
+        }
+        c.game_fbo
+    }
+
     fn draw_chrome(&mut self) {
         let (w, h) = (self.app.width as i32, self.app.height as i32);
         if w <= 0 || h <= 0 {
             return;
         }
+        let game = self.game_framebuffer();
+        let (aw, ah) = self.app.game_area();
+        let (aw, ah) = (aw as i32, ah as i32);
         let s = SIDEBAR as i32;
         let icon = ICON as i32;
         let g = &self.gl;
@@ -351,17 +403,6 @@ impl Host {
             g.GetFloatv(gl::COLOR_CLEAR_VALUE, clear.as_mut_ptr());
             let mut mask = [0u8; 4];
             g.GetBooleanv(gl::COLOR_WRITEMASK, mask.as_mut_ptr());
-            if c.frame_size != (w as u32, h as u32) {
-                if c.frame_tex == 0 {
-                    g.GenTextures(1, &mut c.frame_tex);
-                    g.GenFramebuffers(1, &mut c.frame_fbo);
-                }
-                g.BindTexture(gl::TEXTURE_2D, c.frame_tex);
-                g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, w, h, 0, gl::RGBA, gl::UNSIGNED_BYTE, std::ptr::null());
-                g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, c.frame_fbo);
-                g.FramebufferTexture2D(gl::DRAW_FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, c.frame_tex, 0);
-                c.frame_size = (w as u32, h as u32);
-            }
             if c.icon_tex == 0 {
                 let px = rotate_icon(ICON);
                 g.GenTextures(1, &mut c.icon_tex);
@@ -374,18 +415,16 @@ impl Host {
             }
             g.Disable(gl::SCISSOR_TEST);
             g.ColorMask(1, 1, 1, 1);
-            g.BindFramebuffer(gl::READ_FRAMEBUFFER, 0);
-            g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, c.frame_fbo);
-            g.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, gl::COLOR_BUFFER_BIT, gl::NEAREST);
-            g.BindFramebuffer(gl::READ_FRAMEBUFFER, c.frame_fbo);
+            g.BindFramebuffer(gl::READ_FRAMEBUFFER, game);
             g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, 0);
-            g.BlitFramebuffer(0, 0, w, h, s, 0, s + w, h, gl::COLOR_BUFFER_BIT, gl::NEAREST);
+            let filter = if (aw, ah) == (w, h) { gl::NEAREST } else { gl::LINEAR };
+            g.BlitFramebuffer(0, 0, w, h, s, 0, s + aw, ah, gl::COLOR_BUFFER_BIT, filter);
             g.Enable(gl::SCISSOR_TEST);
-            g.Scissor(0, 0, s, h);
+            g.Scissor(0, 0, s, ah);
             g.ClearColor(SIDEBAR_BG[0] as f32 / 255.0, SIDEBAR_BG[1] as f32 / 255.0, SIDEBAR_BG[2] as f32 / 255.0, 1.0);
             g.Clear(gl::COLOR_BUFFER_BIT);
             g.Disable(gl::SCISSOR_TEST);
-            let (x0, y0) = ((s - icon) / 2, h - ICON_TOP as i32 - icon);
+            let (x0, y0) = ((s - icon) / 2, ah - ICON_TOP as i32 - icon);
             g.BindFramebuffer(gl::READ_FRAMEBUFFER, c.icon_fbo);
             g.BlitFramebuffer(0, 0, icon, icon, x0, y0, x0 + icon, y0 + icon, gl::COLOR_BUFFER_BIT, gl::NEAREST);
             g.BindFramebuffer(gl::READ_FRAMEBUFFER, read as u32);
@@ -410,9 +449,13 @@ impl Host {
         }
         self.app.width = width;
         self.app.height = height;
+        if let Some(m) = self.app.gfx.as_ref().and_then(|g| g.window.current_monitor()).map(|m| m.size()).filter(|s| s.width > 0 && s.height > 0) {
+            self.app.monitor = Some(m);
+        }
+        let size = self.app.window_size();
         if let Some(g) = &self.app.gfx {
-            let _ = g.window.request_inner_size(PhysicalSize::new(width + SIDEBAR, height));
-            g.surface.resize(&g.context, NonZeroU32::new(width + SIDEBAR).expect("width"), NonZeroU32::new(height.max(1)).expect("height"));
+            let _ = g.window.request_inner_size(size);
+            g.surface.resize(&g.context, NonZeroU32::new(size.width.max(1)).expect("width"), NonZeroU32::new(size.height.max(1)).expect("height"));
         }
     }
 

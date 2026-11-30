@@ -423,6 +423,7 @@ pub fn draw(m: &mut Machine) {
     };
     let o = &m.fw.uikit.overlay;
     let (program, vao, vbo, tex) = (o.program, o.vao, o.vbo, o.texture);
+    let fb = super::game_framebuffer(m);
     let g = crate::gles::host_gl(m);
     unsafe {
         let mut saved = [0i32; 12];
@@ -450,7 +451,7 @@ pub fn draw(m: &mut Machine) {
         g.GetIntegerv(gl::VIEWPORT, viewport.as_mut_ptr());
         let caps = [gl::BLEND, gl::DEPTH_TEST, gl::CULL_FACE, gl::STENCIL_TEST, gl::SCISSOR_TEST];
         let enabled: Vec<bool> = caps.iter().map(|c| g.IsEnabled(*c) != 0).collect();
-        g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, 0);
+        g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, fb);
         g.Viewport(0, 0, w as i32, h as i32);
         for c in &caps[1..] {
             g.Disable(*c);

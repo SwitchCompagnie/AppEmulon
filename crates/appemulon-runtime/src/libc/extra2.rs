@@ -50,7 +50,7 @@ fn opendir(m: &mut Machine) {
     let mut names: Vec<(String, u8)> = vec![(".".into(), 4), ("..".into(), 4)];
     if let Some(hp) = m.fs.resolve(&p) {
         if let Ok(rd) = std::fs::read_dir(&hp.host) {
-            let mut v: Vec<(String, u8)> = rd.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), if e.path().is_dir() { 4 } else { 8 })).collect();
+            let mut v: Vec<(String, u8)> = rd.flatten().map(|e| (crate::fs::guest_name(&e.file_name().to_string_lossy()), if e.path().is_dir() { 4 } else { 8 })).collect();
             v.sort();
             names.extend(v);
         }

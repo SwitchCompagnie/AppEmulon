@@ -164,7 +164,7 @@ fn move_item(m: &mut Machine) {
 fn list_dir(m: &mut Machine, path: &str) -> Option<Vec<String>> {
     let hp = m.fs.resolve(path)?;
     let rd = std::fs::read_dir(&hp.host).ok()?;
-    let mut v: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut v: Vec<String> = rd.flatten().map(|e| crate::fs::guest_name(&e.file_name().to_string_lossy())).collect();
     v.extend(m.fs.links_in(path));
     v.sort();
     v.dedup();

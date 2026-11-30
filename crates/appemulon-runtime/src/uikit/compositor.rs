@@ -273,9 +273,10 @@ fn compose(m: &mut Machine) {
     let (hw, hh) = m.fw.uikit.host.as_ref().map(|h| h.size()).unwrap_or((0, 0));
     let c = &m.fw.uikit.compositor;
     let (program, vao, vbo, ut) = (c.program, c.vao, c.vbo, c.u_tex);
+    let fb = super::game_framebuffer(m);
     let g = host_gl(m);
     unsafe {
-        g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, 0);
+        g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, fb);
         g.Viewport(0, 0, hw as i32, hh as i32);
         for cap in [gl::DEPTH_TEST, gl::STENCIL_TEST, gl::CULL_FACE, gl::SCISSOR_TEST, gl::DITHER] {
             g.Disable(cap);
@@ -306,10 +307,11 @@ fn keep_frame(m: &mut Machine, w: u32, h: u32) {
         return;
     }
     let (mut tex, size) = (m.fw.uikit.compositor.last_frame, m.fw.uikit.compositor.last_frame_size);
+    let fb = super::game_framebuffer(m);
     let g = host_gl(m);
     unsafe {
         g.Disable(gl::SCISSOR_TEST);
-        g.BindFramebuffer(gl::READ_FRAMEBUFFER, 0);
+        g.BindFramebuffer(gl::READ_FRAMEBUFFER, fb);
         if tex == 0 {
             g.GenTextures(1, &mut tex);
         }

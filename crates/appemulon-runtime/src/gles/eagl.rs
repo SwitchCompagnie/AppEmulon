@@ -133,11 +133,12 @@ pub fn capture(m: &mut Machine) {
     }
     let (w, h) = m.fw.uikit.host.as_ref().map(|h| h.size()).unwrap_or((0, 0));
     let mut px = vec![0u8; (w * h * 4) as usize];
+    let fb = crate::uikit::game_framebuffer(m);
     let g = host_gl(m);
     unsafe {
         let mut prev = 0i32;
         g.GetIntegerv(gl::READ_FRAMEBUFFER_BINDING, &mut prev);
-        g.BindFramebuffer(gl::READ_FRAMEBUFFER, 0);
+        g.BindFramebuffer(gl::READ_FRAMEBUFFER, fb);
         g.PixelStorei(gl::PACK_ALIGNMENT, 1);
         g.ReadPixels(0, 0, w as i32, h as i32, gl::RGBA, gl::UNSIGNED_BYTE, px.as_mut_ptr().cast());
         g.BindFramebuffer(gl::READ_FRAMEBUFFER, prev as u32);

@@ -5,6 +5,7 @@ pub mod app;
 pub mod compositor;
 pub mod controller;
 pub mod controls;
+pub mod popover;
 pub mod extras;
 pub mod geometry;
 pub mod gesture;
@@ -372,6 +373,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     notifications::CLASSES,
     gesture::CLASSES,
     controls::CLASSES,
+    popover::CLASSES,
     layer::CLASSES,
     extras::CLASSES,
     more::CLASSES,
@@ -513,3 +515,7 @@ pub const CATEGORIES: &[objc::CategoryTemplate] = &[
     objc::CategoryTemplate { class: "CALayer", class_methods: layer::CLASS_METHODS, instance_methods: layer::METHODS },
     objc::CategoryTemplate { class: "UIViewController", class_methods: &[], instance_methods: storyboard::VC_METHODS },
 ];
+
+pub fn game_framebuffer(m: &mut Machine) -> u32 {
+    m.fw.uikit.host.as_mut().map(|h| h.game_framebuffer()).unwrap_or(0)
+}

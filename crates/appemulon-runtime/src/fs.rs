@@ -1,6 +1,6 @@
 use crate::Bundle;
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 const APP_UUID: &str = "A1B2C3D4-0000-4000-8000-A9910E5C0DE5";
 
@@ -57,13 +57,13 @@ impl Fs {
             format!("{}/{}", self.cwd.trim_end_matches('/'), path)
         };
         let mut parts: Vec<&str> = Vec::new();
-        for c in Path::new(&joined).components() {
+        for c in joined.split('/') {
             match c {
-                Component::Normal(s) => parts.push(s.to_str().unwrap_or("")),
-                Component::ParentDir => {
+                "" | "." => {}
+                ".." => {
                     parts.pop();
                 }
-                _ => {}
+                s => parts.push(s),
             }
         }
         let mut out = String::new();
@@ -190,10 +190,37 @@ fn strip_dir<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     path.strip_prefix(dir).and_then(|r| r.strip_prefix('/'))
 }
 
+const HOST_RESERVED: &str = "\\:*?\"<>|";
+const ESCAPE_BASE: u32 = 0xF000;
+
+pub fn host_name(part: &str) -> String {
+    if !cfg!(windows) {
+        return part.to_string();
+    }
+    part.chars()
+        .map(|c| if HOST_RESERVED.contains(c) || (c as u32) < 0x20 { char::from_u32(ESCAPE_BASE + c as u32).unwrap_or(c) } else { c })
+        .collect()
+}
+
+pub fn guest_name(name: &str) -> String {
+    if !cfg!(windows) {
+        return name.to_string();
+    }
+    name.chars()
+        .map(|c| {
+            let v = c as u32;
+            match v.checked_sub(ESCAPE_BASE).and_then(char::from_u32) {
+                Some(orig) if v < ESCAPE_BASE + 0x80 && (HOST_RESERVED.contains(orig) || (orig as u32) < 0x20) => orig,
+                _ => c,
+            }
+        })
+        .collect()
+}
+
 fn join_rel(base: &Path, rest: &str) -> PathBuf {
     let mut p = base.to_path_buf();
     for part in rest.split('/').filter(|s| !s.is_empty()) {
-        p.push(part);
+        p.push(host_name(part));
     }
     p
 }

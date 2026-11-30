@@ -653,11 +653,6 @@ fn tvc_dealloc(m: &mut Machine) {
     super_call(m, "UIViewController", this, "dealloc", &[]);
 }
 
-fn popover_init(m: &mut Machine) {
-    let (_this, _sel, _vc): (Id, Sel, Id) = m.args();
-    objc::raise_exception(m, "NSInvalidArgumentException", "-[UIPopoverController initWithContentViewController:] called when not running under UIUserInterfaceIdiomPad.");
-}
-
 pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate { class: "UIControl", class_methods: &[], instance_methods: &[("sendActionsForControlEvents:", send_actions_for)] }];
 
 #[derive(Default)]
@@ -1428,5 +1423,4 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("dealloc", tvc_dealloc),
         ],
     },
-    ClassTemplate { name: "UIPopoverController", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("initWithContentViewController:", popover_init)] },
 ];
