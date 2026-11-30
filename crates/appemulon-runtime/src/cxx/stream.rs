@@ -2337,6 +2337,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSo9_M_insertImEERSoT_", os_insert_ulong),
     ("__ZNSo9_M_insertIxEERSoT_", os_insert_longlong),
     ("__ZNSolsEi", os_insert_int),
+    ("__ZNSolsEl", os_insert_int),
     (
         "__ZSt16__ostream_insertIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_PKS3_i",
         ostream_insert,
