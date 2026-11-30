@@ -1,4 +1,5 @@
 pub mod exceptions;
+pub mod host_types;
 mod functions;
 mod load;
 

@@ -99,6 +99,90 @@ pub fn secondary(text: &str) -> egui::Button<'static> {
     egui::Button::new(caps(text, 11.0).color(FG)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, OUTLINE)).corner_radius(255).min_size(egui::vec2(0.0, 32.0))
 }
 
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgba_unmultiplied(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()), f(a.a(), b.a()))
+}
+
+pub fn spinner(ui: &mut egui::Ui, size: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let t = ui.input(|i| i.time) as f32;
+    let center = rect.center();
+    let width = (size * 0.13).max(1.6);
+    let radius = size * 0.5 - width;
+    let painter = ui.painter();
+    painter.circle_stroke(center, radius, Stroke::new(width, LINE));
+    let start = t * 5.2;
+    let sweep = 2.4 + (t * 2.3).sin() * 1.1;
+    let steps = 28;
+    let point = |a: f32| center + egui::vec2(a.cos(), a.sin()) * radius;
+    for k in 0..steps {
+        let a0 = start + sweep * k as f32 / steps as f32;
+        let a1 = start + sweep * (k + 1) as f32 / steps as f32;
+        let color = mix(PURPLE, PINK, k as f32 / steps as f32);
+        painter.line_segment([point(a0), point(a1)], Stroke::new(width, color));
+    }
+    painter.circle_filled(point(start + sweep), width * 0.5, PINK);
+    ui.ctx().request_repaint();
+    resp
+}
+
+pub fn check_mark(painter: &egui::Painter, center: egui::Pos2, size: f32, progress: f32, color: Color32) {
+    let p = |x: f32, y: f32| center + egui::vec2(x, y) * size;
+    let a = p(-0.42, 0.02);
+    let b = p(-0.12, 0.32);
+    let c = p(0.44, -0.30);
+    let first = (a - b).length();
+    let second = (c - b).length();
+    let drawn = (first + second) * progress.clamp(0.0, 1.0);
+    let stroke = Stroke::new(size * 0.2, color);
+    if drawn <= first {
+        painter.line_segment([a, a + (b - a) * (drawn / first)], stroke);
+    } else {
+        painter.line_segment([a, b], stroke);
+        painter.line_segment([b, b + (c - b) * ((drawn - first) / second)], stroke);
+    }
+    painter.circle_filled(a, size * 0.1, color);
+    if progress > 0.0 {
+        let end = if drawn <= first { a + (b - a) * (drawn / first) } else { b + (c - b) * ((drawn - first) / second) };
+        painter.circle_filled(end, size * 0.1, color);
+    }
+}
+
+pub const COPIED_FOR: f64 = 1.6;
+
+pub fn copy_button(ui: &mut egui::Ui, text: &str, copied_at: Option<f64>, primary_style: bool) -> egui::Response {
+    let now = ui.input(|i| i.time);
+    let elapsed = copied_at.map(|t| now - t).filter(|e| *e >= 0.0 && *e < COPIED_FOR);
+    let Some(e) = elapsed else {
+        let b = if primary_style { primary(text) } else { secondary(text) };
+        return ui.add(b.min_size(egui::vec2(150.0, 36.0)));
+    };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(150.0, 36.0), egui::Sense::click());
+    let pop = 1.0 + 0.06 * (1.0 - (e as f32 / 0.18).min(1.0)) * ((e as f32 / 0.18).min(1.0) * std::f32::consts::PI).sin().max(0.0);
+    let r = Rect::from_center_size(rect.center(), rect.size() * pop);
+    let fade = if e > COPIED_FOR - 0.3 { ((COPIED_FOR - e) / 0.3) as f32 } else { 1.0 };
+    let painter = ui.painter();
+    painter.rect(r, 255.0, GREEN.gamma_multiply(0.18 * fade), Stroke::new(1.5_f32, GREEN.gamma_multiply(fade)), egui::StrokeKind::Inside);
+    let icon_center = egui::pos2(r.left() + 30.0, r.center().y);
+    painter.circle_filled(icon_center, 10.0, GREEN.gamma_multiply(fade));
+    check_mark(painter, icon_center, 9.0, (e as f32 / 0.28).min(1.0), BUTTON_FG);
+    painter.text(egui::pos2(r.left() + 48.0, r.center().y), egui::Align2::LEFT_CENTER, "COPIED!", FontId::new(12.5, label()), GREEN.gamma_multiply(fade));
+    ui.ctx().request_repaint();
+    resp
+}
+
+pub fn busy_chip(ui: &mut egui::Ui, text: &str) {
+    egui::Frame::new().fill(PURPLE.gamma_multiply(0.12)).stroke(Stroke::new(1.0_f32, PURPLE.gamma_multiply(0.5))).corner_radius(255).inner_margin(egui::Margin { left: 6, right: 10, top: 3, bottom: 3 }).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            spinner(ui, 14.0);
+            ui.label(caps(text, 10.5).color(PURPLE));
+        });
+    });
+}
+
 pub fn chip(ui: &mut egui::Ui, text: &str, color: Color32) {
     egui::Frame::new().fill(color.gamma_multiply(0.14)).stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.55))).corner_radius(255).inner_margin(egui::Margin::symmetric(10, 3)).show(ui, |ui| {
         ui.label(caps(text, 10.5).color(color));

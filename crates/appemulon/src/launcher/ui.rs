@@ -38,6 +38,7 @@ pub struct App {
     check_tx: Sender<CheckResult>,
     check_rx: Receiver<CheckResult>,
     signature: String,
+    copied: Option<(u8, f64)>,
 }
 
 fn window_icon() -> Option<egui::IconData> {
@@ -130,7 +131,7 @@ impl App {
         let (tx, rx) = channel();
         let (check_tx, check_rx) = channel();
         let signature = runner::emulator_signature();
-        let mut app = App { data, entries, icons: HashMap::new(), importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature };
+        let mut app = App { data, entries, icons: HashMap::new(), importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None };
         app.start_checks(&cc.egui_ctx);
         let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
         if args.first().is_some_and(|a| a.as_os_str() == "--play") {
@@ -311,6 +312,8 @@ impl App {
     fn header(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("header").exact_height(76.0).frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(22, 0))).show(ctx, |ui| {
             let full = ui.max_rect();
+            let wide = full.width() > 900.0;
+            let search_w = if wide { 220.0 } else { (full.width() - 470.0).clamp(110.0, 220.0) };
             ui.horizontal_centered(|ui| {
                 if let Some(logo) = &self.logo {
                     let size = logo.size_vec2();
@@ -319,15 +322,17 @@ impl App {
                 }
                 ui.add_space(4.0);
                 ui.vertical(|ui| {
-                    ui.add_space(14.0);
+                    ui.add_space(if wide { 14.0 } else { 22.0 });
                     ui.label(RichText::new("APPEMULON").family(theme::title()).size(24.0).color(FG).extra_letter_spacing(3.0));
-                    ui.label(theme::caps("Classic mobile games and apps on your PC", 10.0).color(MUTED));
+                    if wide {
+                        ui.label(theme::caps("Classic mobile games and apps on your PC", 10.0).color(MUTED));
+                    }
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.add(theme::primary("+  Add apps").min_size(Vec2::new(150.0, 36.0))).clicked() {
                         self.pick_files(ui.ctx());
                     }
-                    ui.add_sized([220.0, 34.0], egui::TextEdit::singleline(&mut self.filter).hint_text("Search your library").margin(egui::Margin::symmetric(14, 8)));
+                    ui.add_sized([search_w, 34.0], egui::TextEdit::singleline(&mut self.filter).hint_text("Search your library").margin(egui::Margin::symmetric(14, 8)));
                 });
             });
             let line = egui::Rect::from_min_max(egui::pos2(full.left() - 22.0, full.bottom() - 2.0), egui::pos2(full.right() + 22.0, full.bottom()));
@@ -348,11 +353,11 @@ impl App {
                 let mut stop = false;
                 if let Some(r) = &self.running {
                     let name = self.entries.get(r.index).map(|e| e.name.clone()).unwrap_or_default();
-                    ui.spinner();
+                    theme::spinner(ui, 18.0);
                     ui.label(theme::caps(&format!("Running {name}  ·  {}s", r.started.elapsed().as_secs()), 11.0).color(GREEN));
                     stop = ui.add(theme::secondary("Stop")).clicked();
                 } else if self.importing > 0 {
-                    ui.spinner();
+                    theme::spinner(ui, 18.0);
                     ui.label(theme::caps(&format!("Adding {} app{}…", self.importing, if self.importing == 1 { "" } else { "s" }), 11.0).color(MUTED));
                 } else if let Some(n) = &self.notice {
                     ui.label(RichText::new(n).color(AMBER));
@@ -397,7 +402,7 @@ impl App {
 
     fn status_chip(ui: &mut egui::Ui, e: &Entry, checking: bool) {
         if checking {
-            theme::chip(ui, "Checking…", MUTED);
+            theme::busy_chip(ui, "Checking…");
             return;
         }
         match &e.status {
@@ -485,6 +490,9 @@ impl App {
                             if ui.add_enabled(can_play, theme::primary(label).min_size(Vec2::new(112.0, 38.0))).clicked() {
                                 play = Some(i);
                             }
+                            if playing {
+                                theme::spinner(ui, 24.0);
+                            }
                         });
                     });
                 });
@@ -510,58 +518,101 @@ impl App {
 
     fn report_window(&mut self, ctx: &egui::Context) {
         let Some(view) = &self.report else { return };
-        let mut open = true;
+        let screen = ctx.screen_rect();
+        let width = (screen.width() - 64.0).clamp(300.0, 640.0);
+        let max_body = (screen.height() - 300.0).clamp(90.0, 320.0);
+        let now = ctx.input(|i| i.time);
+        let copied = self.copied.filter(|(_, t)| now - t < theme::COPIED_FOR);
         let mut close = false;
-        egui::Window::new(RichText::new(view.name.to_uppercase()).family(theme::title()).size(16.0).color(FG)).collapsible(false).resizable(true).default_width(620.0).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(18))).open(&mut open).show(ctx, |ui| {
-            ui.set_min_width(560.0);
-            let line = egui::Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), 2.0));
-            theme::gradient_rect(ui.painter(), line, PURPLE, PINK);
-            ui.add_space(10.0);
-            if view.report.missing.is_empty() {
-                let (label, color) = if view.report.damaged {
-                    ("Damaged file", PINK)
-                } else if view.report.unsupported {
-                    ("Not supported yet", AMBER)
-                } else {
-                    ("Stopped", PINK)
-                };
-                theme::chip(ui, label, color);
-                ui.add_space(6.0);
-                ui.label(RichText::new(&view.report.summary).size(15.0));
-            } else {
-                theme::chip(ui, "Not supported yet", AMBER);
-                ui.add_space(6.0);
-                let n = view.report.missing.len();
-                ui.label(RichText::new(format!("This app uses {n} feature{} that AppEmulon does not support yet:", if n == 1 { "" } else { "s" })).size(15.0));
-                ui.add_space(4.0);
-                egui::Frame::new().fill(BG).corner_radius(12).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
-                    egui::ScrollArea::vertical().id_salt("missing").max_height(220.0).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        for m in &view.report.missing {
-                            ui.label(RichText::new(format!("•  {m}")).monospace().size(13.0).color(FG));
+        let mut copy: Option<(u8, String)> = None;
+        let (label, color) = if !view.report.missing.is_empty() || view.report.unsupported {
+            ("Not supported yet", AMBER)
+        } else if view.report.damaged {
+            ("Damaged file", PINK)
+        } else {
+            ("Stopped", PINK)
+        };
+        let modal = egui::Modal::new(egui::Id::new("report"))
+            .backdrop_color(Color32::from_rgba_unmultiplied(3, 3, 8, 200))
+            .frame(egui::Frame::new().fill(SURFACE).stroke(egui::Stroke::new(1.0_f32, LINE)).corner_radius(22).inner_margin(egui::Margin::same(22)))
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                ui.horizontal(|ui| {
+                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 6.0, color);
+                    ui.add(egui::Label::new(RichText::new(view.name.to_uppercase()).family(theme::title()).size(18.0).color(FG)).truncate());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (r, x) = ui.allocate_exact_size(Vec2::splat(32.0), egui::Sense::click());
+                        let hot = x.hovered();
+                        if hot {
+                            ui.painter().circle_filled(r.center(), 16.0, theme::SURFACE_HOVER);
+                        }
+                        let c = r.center();
+                        let k = 6.0;
+                        let stroke = egui::Stroke::new(2.0_f32, if hot { FG } else { MUTED });
+                        ui.painter().line_segment([c + Vec2::new(-k, -k), c + Vec2::new(k, k)], stroke);
+                        ui.painter().line_segment([c + Vec2::new(-k, k), c + Vec2::new(k, -k)], stroke);
+                        if x.on_hover_text("Close").clicked() {
+                            close = true;
                         }
                     });
                 });
-            }
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                if ui.add(theme::primary("Copy report")).clicked() {
-                    let mut text = format!("{}\n{}\n", view.name, view.report.summary);
-                    for m in &view.report.missing {
-                        text.push_str(&format!("- {m}\n"));
+                ui.add_space(8.0);
+                let line = egui::Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), 2.0));
+                theme::gradient_rect(ui.painter(), line, PURPLE, PINK);
+                ui.add_space(16.0);
+                theme::chip(ui, label, color);
+                ui.add_space(10.0);
+                let n = view.report.missing.len();
+                let intro = if n > 0 {
+                    format!("This app uses {n} feature{} that AppEmulon does not support yet:", if n == 1 { "" } else { "s" })
+                } else if view.report.unsupported {
+                    "This app needs something AppEmulon does not support yet:".to_string()
+                } else if view.report.damaged {
+                    "This copy of the app is damaged and cannot run:".to_string()
+                } else {
+                    "The app stopped unexpectedly. This is most likely a bug in AppEmulon:".to_string()
+                };
+                ui.add(egui::Label::new(RichText::new(intro).size(15.0).color(FG)).wrap());
+                ui.add_space(8.0);
+                egui::Frame::new().fill(BG).stroke(egui::Stroke::new(1.0_f32, LINE)).corner_radius(14).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+                    egui::ScrollArea::vertical().id_salt("report-body").max_height(max_body).auto_shrink([false, true]).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        if n > 0 {
+                            for m in &view.report.missing {
+                                ui.add(egui::Label::new(RichText::new(format!("•  {m}")).monospace().size(13.0).color(FG)).wrap());
+                            }
+                        } else {
+                            ui.add(egui::Label::new(RichText::new(&view.report.summary).monospace().size(13.0).color(FG)).wrap());
+                        }
+                    });
+                });
+                ui.add_space(18.0);
+                ui.horizontal_wrapped(|ui| {
+                    if theme::copy_button(ui, "Copy report", copied.filter(|c| c.0 == 0).map(|c| c.1), true).clicked() {
+                        let mut text = format!("{}\n{}\n", view.name, view.report.summary);
+                        for m in &view.report.missing {
+                            text.push_str(&format!("- {m}\n"));
+                        }
+                        copy = Some((0, text));
                     }
-                    ui.ctx().copy_text(text);
-                }
-                if ui.add(theme::secondary("Copy full log")).clicked() {
-                    ui.ctx().copy_text(view.log.clone());
-                }
-                if ui.add(theme::secondary("Close")).clicked() {
-                    close = true;
-                }
+                    if theme::copy_button(ui, "Copy full log", copied.filter(|c| c.0 == 1).map(|c| c.1), false).clicked() {
+                        copy = Some((1, view.log.clone()));
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add(theme::secondary("Close").min_size(Vec2::new(96.0, 36.0))).clicked() {
+                            close = true;
+                        }
+                    });
+                });
             });
-        });
-        if !open || close {
+        if let Some((which, text)) = copy {
+            ctx.copy_text(text);
+            self.copied = Some((which, now));
+        }
+        if close || modal.should_close() {
             self.report = None;
+            self.copied = None;
         }
     }
 

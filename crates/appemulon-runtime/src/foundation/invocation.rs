@@ -141,7 +141,19 @@ fn kind(t: &str) -> u8 {
     b.get(i).copied().unwrap_or(b'v')
 }
 
-fn host_types(name: &str) -> String {
+fn host_types(m: &Machine, cls: Class, name: &str) -> String {
+    let mut c = cls;
+    while c != 0 {
+        let (class_name, meta) = match m.objc.classes.get(&c) {
+            Some(info) => (info.name.clone(), info.is_meta),
+            None => break,
+        };
+        let key = if meta { format!("{class_name}+") } else { class_name };
+        if let Some((_, _, types)) = crate::objc::host_types::HOST_TYPES.iter().find(|(k, s, _)| *s == name && *k == key) {
+            return types.to_string();
+        }
+        c = m.objc.superclass_of(c);
+    }
     let n = name.matches(':').count();
     format!("@@:{}", "@".repeat(n))
 }
@@ -151,7 +163,7 @@ pub fn signature_for(m: &mut Machine, cls: Class, sel: Sel) -> Option<Id> {
     let types_ptr = m.mem().read_u32(meth.handle + 4);
     let raw = if types_ptr == 0 {
         let name = objc::sel_name(m, sel);
-        host_types(&name)
+        host_types(m, cls, &name)
     } else {
         m.mem().cstr(types_ptr)
     };
