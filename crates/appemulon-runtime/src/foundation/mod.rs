@@ -272,6 +272,42 @@ fn ns_intersection_range(m: &mut Machine) {
     }
 }
 
+fn ns_decimal_string(m: &mut Machine) {
+    let (d, locale): (GuestPtr, Id) = m.args();
+    let head = m.mem().read_u32(d);
+    let exponent = (head & 0xff) as u8 as i8 as i32;
+    let length = (head >> 8) & 0xf;
+    let negative = (head >> 12) & 1 != 0;
+    let mut mantissa: u128 = 0;
+    for i in (0..length.min(8)).rev() {
+        mantissa = (mantissa << 16) | m.mem().read_u16(d + 4 + i * 2) as u128;
+    }
+    let sep = if locale == NIL {
+        ".".to_string()
+    } else {
+        let key = string::get_or_constant(m, if objc::is_kind_of(m, locale, "NSDictionary") { "NSDecimalSeparator" } else { "locale:decimalSeparator" });
+        let v = objc::msg(m, locale, "objectForKey:", &[key]);
+        if v == NIL { ".".to_string() } else { string::to_rust(m, v) }
+    };
+    let text = if length == 0 && negative {
+        "NaN".to_string()
+    } else {
+        let digits = mantissa.to_string();
+        let body = if exponent >= 0 || mantissa == 0 {
+            if mantissa == 0 { "0".to_string() } else { format!("{digits}{}", "0".repeat(exponent.max(0) as usize)) }
+        } else {
+            let frac = (-exponent) as usize;
+            let padded = if digits.len() <= frac { format!("{}{digits}", "0".repeat(frac + 1 - digits.len())) } else { digits };
+            let (int, rest) = padded.split_at(padded.len() - frac);
+            let rest = rest.trim_end_matches('0');
+            if rest.is_empty() { int.to_string() } else { format!("{int}{sep}{rest}") }
+        };
+        if negative && mantissa != 0 { format!("-{body}") } else { body }
+    };
+    let r = string::new_autoreleased(m, &text);
+    m.ret_u32(r);
+}
+
 fn parse_floats(s: &str) -> Vec<f32> {
     s.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == 'e' || c == '+'))
         .filter(|p| !p.is_empty())
@@ -327,6 +363,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_NSStringFromCGRect", ns_string_from_cgrect),
     ("_NSStringFromRange", ns_string_from_range),
     ("_NSUnionRange", ns_union_range),
+    ("_NSDecimalString", ns_decimal_string),
     ("_NSIntersectionRange", ns_intersection_range),
     ("_CGPointFromString", cgpoint_from_string),
     ("_CGSizeFromString", cgpoint_from_string),
@@ -351,6 +388,9 @@ string_symbols! {
     default_run_loop_mode => "kCFRunLoopDefaultMode",
     run_loop_common_modes => "kCFRunLoopCommonModes",
     gregorian_calendar => "gregorian",
+    ubiquitous_kvs_changed => "NSUbiquitousKeyValueStoreDidChangeExternallyNotification",
+    ubiquitous_kvs_reason => "NSUbiquitousKeyValueStoreChangeReasonKey",
+    ubiquitous_kvs_keys => "NSUbiquitousKeyValueStoreChangedKeysKey",
     internal_inconsistency => "NSInternalInconsistencyException",
     invalid_argument => "NSInvalidArgumentException",
     range_exception => "NSRangeException",
@@ -390,6 +430,9 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSDefaultRunLoopMode", default_run_loop_mode),
     ("_NSRunLoopCommonModes", run_loop_common_modes),
     ("_NSGregorianCalendar", gregorian_calendar),
+    ("_NSUbiquitousKeyValueStoreDidChangeExternallyNotification", ubiquitous_kvs_changed),
+    ("_NSUbiquitousKeyValueStoreChangeReasonKey", ubiquitous_kvs_reason),
+    ("_NSUbiquitousKeyValueStoreChangedKeysKey", ubiquitous_kvs_keys),
     ("_NSInternalInconsistencyException", internal_inconsistency),
     ("_NSInvalidArgumentException", invalid_argument),
     ("_NSRangeException", range_exception),

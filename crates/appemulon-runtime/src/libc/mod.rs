@@ -10,6 +10,7 @@ pub mod stdio;
 pub mod stdlib;
 pub mod loopback;
 pub mod regex;
+pub mod uregex;
 pub mod sync;
 pub mod string;
 pub mod system;
@@ -36,6 +37,8 @@ pub struct Caught {
 #[derive(Default)]
 pub struct State {
     pub regex: regex::State,
+    pub uregex: uregex::State,
+    pub block_imps: std::collections::HashMap<GuestPtr, GuestPtr>,
     pub environ: GuestPtr,
     pub errno_ptr: GuestPtr,
     pub sjlj_cell: GuestPtr,

@@ -595,7 +595,9 @@ fn string_get_characters_ptr(m: &mut Machine) {
 }
 
 fn string_get_fastest_encoding(m: &mut Machine) {
-    m.ret_u32(ENC_UNICODE);
+    let (s,): (Id,) = m.args();
+    let ascii = to_rust(m, s).is_ascii();
+    m.ret_u32(if ascii { 0 } else { ENC_UNICODE });
 }
 
 fn string_lowercase(m: &mut Machine) {
@@ -742,10 +744,193 @@ strings! {
     s_prefs_current_app => "kCFPreferencesCurrentApplication",
     s_http_autoredirect => "kCFStreamPropertyHTTPShouldAutoredirect",
     s_ut_tag_spec => "UTTypeTagSpecification",
+    s_fill_removed => "removed",
+    s_gravity_resize => "resize",
+    s_av_media_audio => "soun",
+    s_av_media_video => "vide",
+    s_ct_font_attr => "NSFont",
+    s_ct_fg_color_attr => "CTForegroundColor",
+    s_ct_paragraph_attr => "NSParagraphStyle",
+    s_ct_underline_attr => "NSUnderline",
+    s_stream_close_native => "kCFStreamPropertyShouldCloseNativeSocket",
+    s_stream_native_handle => "kCFStreamPropertySocketNativeHandle",
+    s_stream_ssl_level => "kCFStreamSSLLevel",
+    s_stream_level_negotiated => "kCFStreamSocketSecurityLevelNegotiatedSSL",
+    s_malloc_exception => "NSMallocException",
+}
+
+fn int_cell(m: &mut Machine, v: i32) -> GuestPtr {
+    let p = m.alloc_static(4);
+    m.mem_mut().write_u32(p, v as u32);
+    p
+}
+
+fn d_stream_ssl(m: &mut Machine) -> GuestPtr {
+    int_cell(m, 3)
+}
+
+fn d_stream_socks(m: &mut Machine) -> GuestPtr {
+    int_cell(m, 5)
+}
+
+fn d_stream_net_services(m: &mut Machine) -> GuestPtr {
+    int_cell(m, 10)
+}
+
+fn d_stream_mach(m: &mut Machine) -> GuestPtr {
+    int_cell(m, 11)
+}
+
+fn d_stream_net_db(m: &mut Machine) -> GuestPtr {
+    int_cell(m, 12)
+}
+
+fn d_stream_system_configuration(m: &mut Machine) -> GuestPtr {
+    int_cell(m, 13)
+}
+
+fn d_nsobject_isa_offset(m: &mut Machine) -> GuestPtr {
+    int_cell(m, 0)
+}
+
+fn cm_time_make(m: &mut Machine) {
+    let (dest, (value, timescale)): (GuestPtr, (i64, i32)) = m.args_stret();
+    let mem = m.mem_mut();
+    mem.write_u64(dest, value as u64);
+    mem.write_u32(dest + 8, timescale as u32);
+    mem.write_u32(dest + 12, 1);
+    mem.write_u64(dest + 16, 0);
+}
+
+fn cm_time_get_seconds(m: &mut Machine) {
+    let (value, timescale, flags, _epoch): (i64, i32, u32, i64) = m.args();
+    let r = if flags & 1 == 0 {
+        f64::NAN
+    } else if flags & 0x1c != 0 {
+        if flags & 4 != 0 {
+            f64::INFINITY
+        } else if flags & 8 != 0 {
+            f64::NEG_INFINITY
+        } else {
+            f64::NAN
+        }
+    } else if timescale == 0 {
+        f64::NAN
+    } else {
+        value as f64 / timescale as f64
+    };
+    m.ret_f64(r);
+}
+
+fn array_get_values(m: &mut Machine) {
+    let (a, loc, len, out): (Id, u32, u32, GuestPtr) = m.args();
+    for i in 0..len {
+        let v = msg(m, a, "objectAtIndex:", &[loc + i]);
+        m.mem_mut().write_u32(out + i * 4, v);
+    }
+}
+
+fn array_replace_values(m: &mut Machine) {
+    let (a, loc, len, values, count): (Id, u32, u32, GuestPtr, u32) = m.args();
+    let n = msg(m, a, "count", &[]);
+    if loc > n || loc + len > n {
+        objc::raise_exception(m, "NSRangeException", "CFArrayReplaceValues: range out of bounds");
+    }
+    for _ in 0..len {
+        msg(m, a, "removeObjectAtIndex:", &[loc]);
+    }
+    for i in 0..count {
+        let v = m.mem().read_u32(values + i * 4);
+        msg(m, a, "insertObject:atIndex:", &[v, loc + i]);
+    }
+}
+
+fn data_get_mutable_byte_ptr(m: &mut Machine) {
+    let (d,): (Id,) = m.args();
+    let r = msg(m, d, "mutableBytes", &[]);
+    m.ret_u32(r);
+}
+
+fn data_set_length(m: &mut Machine) {
+    let (d, n): (Id, u32) = m.args();
+    msg(m, d, "setLength:", &[n]);
+}
+
+fn cf_equal(m: &mut Machine) {
+    let (a, b): (Id, Id) = m.args();
+    if a == NIL || b == NIL {
+        m.crash("CFEqual called with a NULL argument");
+    }
+    let r = a == b || msg(m, a, "isEqual:", &[b]) & 0xff != 0;
+    m.ret_bool(r);
+}
+
+fn cf_hash(m: &mut Machine) {
+    let (a,): (Id,) = m.args();
+    if a == NIL {
+        m.crash("CFHash called with NULL");
+    }
+    let r = msg(m, a, "hash", &[]);
+    m.ret_u32(r);
+}
+
+fn run_loop_remove_timer(m: &mut Machine) {
+    let (_rl, t, _mode): (Id, Id, Id) = m.args();
+    let was = match m.objc.host_mut::<TimerData>(t) {
+        Some(d) => std::mem::replace(&mut d.scheduled, false),
+        None => false,
+    };
+    if was {
+        m.fw.foundation.timers.retain(|x| *x != t);
+        objc::release(m, t);
+    }
+}
+
+fn string_create_with_bytes_no_copy(m: &mut Machine) {
+    let (_alloc, p, n, enc, external, dealloc): (GuestPtr, GuestPtr, u32, u32, u8, GuestPtr) = m.args();
+    let bytes = if n > 0 { m.mem().bytes(p, n).to_vec() } else { Vec::new() };
+    let r = string_from_bytes(m, &bytes, enc, external != 0, "CFStringCreateWithBytesNoCopy");
+    let null = null_allocator_value(m);
+    if dealloc != null && p != 0 && m.heap.is_live(p) {
+        m.heap.free(p);
+    }
+    m.ret_u32(r);
+}
+
+fn utf16_at(m: &Machine, p: GuestPtr, n: u32) -> String {
+    let units: Vec<u16> = (0..n).map(|i| m.mem().read_u16(p + i * 2)).collect();
+    String::from_utf16_lossy(&units)
+}
+
+fn string_create_mutable_external(m: &mut Machine) {
+    let (_alloc, chars, n, _cap, _dealloc): (GuestPtr, GuestPtr, u32, u32, GuestPtr) = m.args();
+    let text = if chars == 0 { String::new() } else { utf16_at(m, chars, n) };
+    let r = crate::foundation::string::new_mutable_string(m, &text);
+    m.ret_u32(r);
+}
+
+fn string_set_external_chars(m: &mut Machine) {
+    let (s, chars, n, _cap): (Id, GuestPtr, u32, u32) = m.args();
+    let text = if chars == 0 { String::new() } else { utf16_at(m, chars, n) };
+    let t = new_string(m, &text);
+    msg(m, s, "setString:", &[t]);
+    objc::release(m, t);
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFDataCreateWithBytesNoCopy", data_create_no_copy),
+    ("_CMTimeMake", cm_time_make),
+    ("_CMTimeGetSeconds", cm_time_get_seconds),
+    ("_CFArrayGetValues", array_get_values),
+    ("_CFArrayReplaceValues", array_replace_values),
+    ("_CFDataGetMutableBytePtr", data_get_mutable_byte_ptr),
+    ("_CFDataSetLength", data_set_length),
+    ("_CFEqual", cf_equal),
+    ("_CFHash", cf_hash),
+    ("_CFRunLoopRemoveTimer", run_loop_remove_timer),
+    ("_CFStringCreateWithBytesNoCopy", string_create_with_bytes_no_copy),
+    ("_CFStringCreateMutableWithExternalCharactersNoCopy", string_create_mutable_external),
+    ("_CFStringSetExternalCharactersNoCopy", string_set_external_chars),
     ("_CFGetTypeID", get_type_id),
     ("_CFBooleanGetTypeID", boolean_type_id),
     ("_CFDataGetTypeID", data_type_id),
@@ -838,6 +1023,26 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_UIWindowDidResignKeyNotification", s_window_resign),
     ("_kCAFillModeBoth", s_fill_both),
     ("_kCAFillModeForwards", s_fill_forwards),
+    ("_kCAFillModeRemoved", s_fill_removed),
+    ("_kCAGravityResize", s_gravity_resize),
+    ("_AVMediaTypeAudio", s_av_media_audio),
+    ("_AVMediaTypeVideo", s_av_media_video),
+    ("_kCTFontAttributeName", s_ct_font_attr),
+    ("_kCTForegroundColorAttributeName", s_ct_fg_color_attr),
+    ("_kCTParagraphStyleAttributeName", s_ct_paragraph_attr),
+    ("_kCTUnderlineStyleAttributeName", s_ct_underline_attr),
+    ("_kCFStreamPropertyShouldCloseNativeSocket", s_stream_close_native),
+    ("_kCFStreamPropertySocketNativeHandle", s_stream_native_handle),
+    ("_kCFStreamSSLLevel", s_stream_ssl_level),
+    ("_kCFStreamSocketSecurityLevelNegotiatedSSL", s_stream_level_negotiated),
+    ("_NSMallocException", s_malloc_exception),
+    ("_kCFStreamErrorDomainSSL", d_stream_ssl),
+    ("_kCFStreamErrorDomainSOCKS", d_stream_socks),
+    ("_kCFStreamErrorDomainNetServices", d_stream_net_services),
+    ("_kCFStreamErrorDomainMach", d_stream_mach),
+    ("_kCFStreamErrorDomainNetDB", d_stream_net_db),
+    ("_kCFStreamErrorDomainSystemConfiguration", d_stream_system_configuration),
+    ("_OBJC_IVAR_$_NSObject.isa", d_nsobject_isa_offset),
     ("_kCAMediaTimingFunctionEaseInEaseOut", s_timing_ease_in_out),
     ("_kCAMediaTimingFunctionEaseIn", s_timing_ease_in),
     ("_kCAMediaTimingFunctionEaseOut", s_timing_ease_out),

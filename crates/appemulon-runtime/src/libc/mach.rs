@@ -20,6 +20,8 @@ const ARM_THREAD_STATE: u32 = 1;
 pub struct State {
     queues: HashMap<u32, VecDeque<Vec<u8>>>,
     handlers: Vec<(u32, u32, u32, u32)>,
+    thread_handlers: HashMap<u32, Vec<(u32, u32, u32, u32)>>,
+    vm_regions: HashMap<GuestPtr, (GuestPtr, u32)>,
     deadlines: HashMap<(u32, u32), f64>,
     reply_ports: HashMap<u32, u32>,
 }
@@ -77,6 +79,99 @@ fn task_swap_exception_ports(m: &mut Machine) {
         e.0 &= !mask;
     }
     h.push((mask, port, behavior, flavor));
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn set_ports(list: &mut Vec<(u32, u32, u32, u32)>, mask: u32, port: u32, behavior: u32, flavor: u32) {
+    list.retain(|e| e.0 & !mask != 0);
+    for e in list.iter_mut() {
+        e.0 &= !mask;
+    }
+    list.push((mask, port, behavior, flavor));
+}
+
+fn thread_set_exception_ports(m: &mut Machine) {
+    let (thread, mask, port, behavior, flavor): (u32, u32, u32, u32, u32) = m.args();
+    let list = m.fw.libc.mach.thread_handlers.entry(thread).or_default();
+    set_ports(list, mask, port, behavior, flavor);
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn thread_swap_exception_ports(m: &mut Machine) {
+    let (thread, mask, port, behavior, flavor, masks, count, ports, behaviors, flavors): (u32, u32, u32, u32, u32, GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let cap = m.mem().read_u32(count) as usize;
+    let old: Vec<(u32, u32, u32, u32)> = m.fw.libc.mach.thread_handlers.get(&thread).map(|l| l.iter().filter(|e| e.0 & mask != 0).map(|e| (e.0 & mask, e.1, e.2, e.3)).collect()).unwrap_or_default();
+    let n = old.len().min(cap);
+    for (i, e) in old.iter().take(n).enumerate() {
+        let o = i as u32 * 4;
+        m.mem_mut().write_u32(masks + o, e.0);
+        m.mem_mut().write_u32(ports + o, e.1);
+        m.mem_mut().write_u32(behaviors + o, e.2);
+        m.mem_mut().write_u32(flavors + o, e.3);
+    }
+    m.mem_mut().write_u32(count, n as u32);
+    let list = m.fw.libc.mach.thread_handlers.entry(thread).or_default();
+    set_ports(list, mask, port, behavior, flavor);
+    m.ret_i32(KERN_SUCCESS);
+}
+
+const PAGE: u32 = 4096;
+
+fn vm_reserve(m: &mut Machine, size: u32) -> GuestPtr {
+    let len = size.max(1).div_ceil(PAGE) * PAGE;
+    let raw = m.heap.alloc(len + PAGE);
+    let aligned = raw.div_ceil(PAGE) * PAGE;
+    m.mem_mut().fill(aligned, 0, len);
+    m.fw.libc.mach.vm_regions.insert(aligned, (raw, len));
+    aligned
+}
+
+fn vm_allocate(m: &mut Machine) {
+    let (_task, addr, size, flags): (u32, GuestPtr, u32, u32) = m.args();
+    if flags & 1 == 0 {
+        m.crash("vm_allocate at a fixed address (without VM_FLAGS_ANYWHERE) is not implemented");
+    }
+    let p = vm_reserve(m, size);
+    m.mem_mut().write_u32(addr, p);
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn vm_deallocate(m: &mut Machine) {
+    let (_task, addr, _size): (u32, GuestPtr, u32) = m.args();
+    if let Some((raw, _)) = m.fw.libc.mach.vm_regions.remove(&addr) {
+        m.heap.free(raw);
+    } else if m.heap.is_live(addr) {
+        m.heap.free(addr);
+    }
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn vm_protect(m: &mut Machine) {
+    let (_task, addr, size, _set_max, prot): (u32, GuestPtr, u32, u32, u32) = m.args();
+    if size == 0 {
+        m.ret_i32(KERN_SUCCESS);
+        return;
+    }
+    if !m.mem().is_valid(addr, size) {
+        m.ret_i32(KERN_INVALID_ADDRESS);
+        return;
+    }
+    if prot & 3 != 3 {
+        m.crash(&format!("vm_protect removing read or write access (protection {prot}) is not implemented"));
+    }
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn vm_map(m: &mut Machine) {
+    let (_task, addr, size, _mask, flags, object, _offset, _copy, _cur, _max, _inherit): (u32, GuestPtr, u32, u32, u32, u32, u32, u32, u32, u32, u32) = m.args();
+    if object != 0 {
+        m.crash("vm_map of a memory object is not implemented (only anonymous memory)");
+    }
+    if flags & 1 == 0 {
+        m.crash("vm_map at a fixed address (without VM_FLAGS_ANYWHERE) is not implemented");
+    }
+    let p = vm_reserve(m, size);
+    m.mem_mut().write_u32(addr, p);
     m.ret_i32(KERN_SUCCESS);
 }
 
@@ -272,6 +367,12 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_mach_port_allocate", mach_port_allocate),
     ("_mach_port_insert_right", mach_port_insert_right),
     ("_task_set_exception_ports", task_set_exception_ports),
+    ("_thread_set_exception_ports", thread_set_exception_ports),
+    ("_thread_swap_exception_ports", thread_swap_exception_ports),
+    ("_vm_allocate", vm_allocate),
+    ("_vm_deallocate", vm_deallocate),
+    ("_vm_protect", vm_protect),
+    ("_vm_map", vm_map),
     ("_task_swap_exception_ports", task_swap_exception_ports),
     ("_mach_msg", mach_msg),
     ("_mig_get_reply_port", mig_get_reply_port),

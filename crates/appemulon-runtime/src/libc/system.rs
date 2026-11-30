@@ -384,6 +384,28 @@ fn munmap(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn msync(m: &mut Machine) {
+    let (addr, len, _flags): (GuestPtr, u32, i32) = m.args();
+    let found = m.fw.libc.system.mappings.iter().find(|(start, map)| addr >= **start && addr < **start + map.len.max(1)).map(|(start, _)| *start);
+    let Some(start) = found else {
+        set_errno(m, 12);
+        m.ret_i32(-1);
+        return;
+    };
+    let (shared, file, map_len) = {
+        let map = &m.fw.libc.system.mappings[&start];
+        (map.shared, map.file.as_ref().and_then(|(f, off)| f.try_clone().ok().map(|c| (c, *off))), map.len)
+    };
+    if let (true, Some((mut f, off))) = (shared, file) {
+        let end = (addr + len).min(start + map_len);
+        if end > addr {
+            let bytes = m.mem().bytes(addr, end - addr).to_vec();
+            let _ = f.seek(SeekFrom::Start(off + (addr - start) as u64)).and_then(|_| f.write_all(&bytes));
+        }
+    }
+    m.ret_i32(0);
+}
+
 fn utimes(m: &mut Machine) {
     let (path, times): (GuestPtr, GuestPtr) = m.args();
     let Some(p) = super::user_path(m, path) else {
@@ -581,6 +603,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_kill", kill),
     ("_mmap", mmap),
     ("_munmap", munmap),
+    ("_msync", msync),
     ("_utimes", utimes),
     ("_if_nametoindex", if_nametoindex),
     ("_backtrace", backtrace),

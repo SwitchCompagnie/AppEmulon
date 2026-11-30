@@ -398,9 +398,11 @@ pub fn st(m: &mut Machine) -> &mut Es1 {
     m.fw.gles.es1.entry(c).or_default()
 }
 
-fn ctx(m: &mut Machine) -> &mut Es1 {
-    require_context(m);
-    st(m)
+fn ctx(m: &mut Machine) -> Option<&mut Es1> {
+    if !require_context(m) {
+        return None;
+    }
+    Some(st(m))
 }
 
 fn fx(v: i32) -> f32 {
@@ -587,16 +589,22 @@ pub fn get(m: &mut Machine, pname: u32) -> Option<Vals> {
 fn matrix_mode(m: &mut Machine) {
     let (mode,): (u32,) = m.args();
     if !matches!(mode, MODELVIEW | PROJECTION | TEXTURE | MATRIX_PALETTE) {
-        require_context(m);
+        if !require_context(m) {
+            return;
+        }
         set_error(m, gl::INVALID_ENUM);
         return;
     }
-    ctx(m).matrix_mode = mode;
+    if let Some(c) = ctx(m) {
+        c.matrix_mode = mode;
+    }
 }
 
 fn apply(m: &mut Machine, f: impl FnOnce(&Mat) -> Mat) {
     let unit = m.fw.gles.active_unit;
-    let s = ctx(m).stack(unit);
+    let Some(s) = ctx(m).map(|c| c.stack(unit)) else {
+        return;
+    };
     if let Some(top) = s.last_mut() {
         *top = f(top);
     }
@@ -675,7 +683,9 @@ fn scalex(m: &mut Machine) {
 fn rotate(m: &mut Machine, angle: f32, x: f32, y: f32, z: f32) {
     let len = (x * x + y * y + z * z).sqrt();
     if len == 0.0 {
-        require_context(m);
+        if !require_context(m) {
+            return;
+        }
         return;
     }
     let (x, y, z) = (x / len, y / len, z / len);
@@ -714,7 +724,9 @@ fn rotatex(m: &mut Machine) {
 
 fn ortho(m: &mut Machine, l: f32, r: f32, b: f32, t: f32, n: f32, f: f32) {
     if l == r || b == t || n == f {
-        require_context(m);
+        if !require_context(m) {
+            return;
+        }
         set_error(m, gl::INVALID_VALUE);
         return;
     }
@@ -751,7 +763,9 @@ fn orthox(m: &mut Machine) {
 
 fn frustum(m: &mut Machine, l: f32, r: f32, b: f32, t: f32, n: f32, f: f32) {
     if n <= 0.0 || f <= 0.0 || l == r || b == t || n == f {
-        require_context(m);
+        if !require_context(m) {
+            return;
+        }
         set_error(m, gl::INVALID_VALUE);
         return;
     }
@@ -788,7 +802,9 @@ fn frustumx(m: &mut Machine) {
 
 fn push_matrix(m: &mut Machine) {
     let unit = m.fw.gles.active_unit;
-    let s = ctx(m).stack(unit);
+    let Some(s) = ctx(m).map(|c| c.stack(unit)) else {
+        return;
+    };
     if s.len() >= STACK_DEPTH {
         set_error(m, 0x0503);
         return;
@@ -799,7 +815,9 @@ fn push_matrix(m: &mut Machine) {
 
 fn pop_matrix(m: &mut Machine) {
     let unit = m.fw.gles.active_unit;
-    let s = ctx(m).stack(unit);
+    let Some(s) = ctx(m).map(|c| c.stack(unit)) else {
+        return;
+    };
     if s.len() <= 1 {
         set_error(m, 0x0504);
         return;
@@ -808,7 +826,9 @@ fn pop_matrix(m: &mut Machine) {
 }
 
 fn set_color(m: &mut Machine, c: [f32; 4]) {
-    let s = ctx(m);
+    let Some(s) = ctx(m) else {
+        return;
+    };
     s.color = c;
     if s.color_material {
         s.material.ambient = c;
@@ -833,22 +853,30 @@ fn color4x(m: &mut Machine) {
 
 fn normal3f(m: &mut Machine) {
     let (x, y, z): (f32, f32, f32) = m.args();
-    ctx(m).normal = [x, y, z];
+    if let Some(c) = ctx(m) {
+        c.normal = [x, y, z];
+    }
 }
 
 fn normal3x(m: &mut Machine) {
     let (x, y, z): (i32, i32, i32) = m.args();
-    ctx(m).normal = [fx(x), fx(y), fx(z)];
+    if let Some(c) = ctx(m) {
+        c.normal = [fx(x), fx(y), fx(z)];
+    }
 }
 
 fn multi_tex_coord(m: &mut Machine, target: u32, v: [f32; 4]) {
     let unit = target.wrapping_sub(gl::TEXTURE0) as usize;
     if unit >= MAX_UNITS {
-        require_context(m);
+        if !require_context(m) {
+            return;
+        }
         set_error(m, gl::INVALID_ENUM);
         return;
     }
-    ctx(m).texcoord[unit] = v;
+    if let Some(c) = ctx(m) {
+        c.texcoord[unit] = v;
+    }
 }
 
 fn multi_tex_coord4f(m: &mut Machine) {
@@ -865,16 +893,22 @@ fn client_active_texture(m: &mut Machine) {
     let (t,): (u32,) = m.args();
     let unit = t.wrapping_sub(gl::TEXTURE0) as usize;
     if unit >= MAX_UNITS {
-        require_context(m);
+        if !require_context(m) {
+            return;
+        }
         set_error(m, gl::INVALID_ENUM);
         return;
     }
-    ctx(m).client_unit = unit;
+    if let Some(c) = ctx(m) {
+        c.client_unit = unit;
+    }
 }
 
 fn client_state(m: &mut Machine, on: bool) {
     let (arr,): (u32,) = m.args();
-    let s = ctx(m);
+    let Some(s) = ctx(m) else {
+        return;
+    };
     let cu = s.client_unit;
     match arr {
         VERTEX_ARRAY => s.vertex_arr.enabled = on,
@@ -897,7 +931,9 @@ fn disable_client_state(m: &mut Machine) {
 }
 
 fn make_array(m: &mut Machine, size: i32, ty: u32, stride: i32, ptr: GuestPtr, sizes: &[i32], types: &[u32], normalized: bool) -> Option<Attrib> {
-    require_context(m);
+    if !require_context(m) {
+        return None;
+    }
     if !sizes.contains(&size) || stride < 0 {
         set_error(m, gl::INVALID_VALUE);
         return None;
@@ -949,17 +985,25 @@ fn weight_pointer(m: &mut Machine) {
 
 fn current_palette_matrix(m: &mut Machine) {
     let (index,): (u32,) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if index as usize >= PALETTE_SIZE {
         set_error(m, gl::INVALID_VALUE);
         return;
     }
-    ctx(m).cur_palette = index as usize;
+    if let Some(c) = ctx(m) {
+        c.cur_palette = index as usize;
+    }
 }
 
 fn load_palette_from_modelview(m: &mut Machine) {
-    require_context(m);
-    let s = ctx(m);
+    if !require_context(m) {
+        return;
+    }
+    let Some(s) = ctx(m) else {
+        return;
+    };
     let mv = s.mv();
     let cur = s.cur_palette;
     if let Some(top) = s.palette[cur].last_mut() {
@@ -1000,7 +1044,9 @@ fn point_size_pointer(m: &mut Machine) {
 
 fn get_pointerv(m: &mut Machine) {
     let (pname, out): (u32, GuestPtr) = m.args();
-    let s = ctx(m);
+    let Some(s) = ctx(m) else {
+        return;
+    };
     let cu = s.client_unit;
     let p = match pname {
         0x808E => s.vertex_arr.ptr,
@@ -1017,7 +1063,9 @@ fn get_pointerv(m: &mut Machine) {
 }
 
 fn light_index(m: &mut Machine, light: u32) -> Option<usize> {
-    require_context(m);
+    if !require_context(m) {
+        return None;
+    }
     let i = light.wrapping_sub(CAP_LIGHT0) as usize;
     if i >= LIGHTS {
         set_error(m, gl::INVALID_ENUM);
@@ -1063,7 +1111,9 @@ fn set_light(m: &mut Machine, light: u32, pname: u32, v: &[f32]) {
 fn lightf(m: &mut Machine) {
     let (l, p, v): (u32, u32, f32) = m.args();
     if light_count(p) != 1 {
-        require_context(m);
+        if !require_context(m) {
+            return;
+        }
         set_error(m, gl::INVALID_ENUM);
         return;
     }
@@ -1073,7 +1123,9 @@ fn lightf(m: &mut Machine) {
 fn lightx(m: &mut Machine) {
     let (l, p, v): (u32, u32, i32) = m.args();
     if light_count(p) != 1 {
-        require_context(m);
+        if !require_context(m) {
+            return;
+        }
         set_error(m, gl::INVALID_ENUM);
         return;
     }
@@ -1148,7 +1200,9 @@ fn material_count(pname: u32) -> usize {
 }
 
 fn set_material(m: &mut Machine, face: u32, pname: u32, v: &[f32]) {
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if face != FRONT_AND_BACK {
         set_error(m, gl::INVALID_ENUM);
         return;
@@ -1195,7 +1249,9 @@ fn materialxv(m: &mut Machine) {
 }
 
 fn material_values(m: &mut Machine, face: u32, pname: u32) -> Option<Vec<f32>> {
-    require_context(m);
+    if !require_context(m) {
+        return None;
+    }
     if face != 0x0404 && face != 0x0405 {
         set_error(m, gl::INVALID_ENUM);
         return None;
@@ -1229,7 +1285,9 @@ fn get_materialxv(m: &mut Machine) {
 }
 
 fn set_light_model(m: &mut Machine, pname: u32, v: &[f32]) {
-    let s = ctx(m);
+    let Some(s) = ctx(m) else {
+        return;
+    };
     match pname {
         LIGHT_MODEL_AMBIENT if v.len() >= 4 => s.scene_ambient.copy_from_slice(&v[..4]),
         LIGHT_MODEL_TWO_SIDE => s.two_side = v[0] != 0.0,
@@ -1268,7 +1326,9 @@ fn light_modelxv(m: &mut Machine) {
 }
 
 fn set_fog(m: &mut Machine, pname: u32, v: &[f32], raw_mode: i32) {
-    let s = ctx(m);
+    let Some(s) = ctx(m) else {
+        return;
+    };
     match pname {
         FOG_MODE => {
             let mode = raw_mode as u32;
@@ -1324,7 +1384,9 @@ fn fogxv(m: &mut Machine) {
 }
 
 fn set_alpha_func(m: &mut Machine, func: u32, r: f32) {
-    let s = ctx(m);
+    let Some(s) = ctx(m) else {
+        return;
+    };
     if !(0x0200..=0x0207).contains(&func) {
         set_error(m, gl::INVALID_ENUM);
         return;
@@ -1345,7 +1407,9 @@ fn alpha_funcx(m: &mut Machine) {
 
 fn shade_model(m: &mut Machine) {
     let (mode,): (u32,) = m.args();
-    let s = ctx(m);
+    let Some(s) = ctx(m) else {
+        return;
+    };
     if mode == SMOOTH || mode == FLAT {
         s.shade = mode;
     } else {
@@ -1355,7 +1419,9 @@ fn shade_model(m: &mut Machine) {
 
 fn logic_op(m: &mut Machine) {
     let (op,): (u32,) = m.args();
-    let s = ctx(m);
+    let Some(s) = ctx(m) else {
+        return;
+    };
     if (0x1500..=0x150F).contains(&op) {
         s.logic_mode = op;
     } else {
@@ -1364,7 +1430,9 @@ fn logic_op(m: &mut Machine) {
 }
 
 fn set_point_size(m: &mut Machine, v: f32) {
-    let s = ctx(m);
+    let Some(s) = ctx(m) else {
+        return;
+    };
     if v <= 0.0 {
         set_error(m, gl::INVALID_VALUE);
         return;
@@ -1383,7 +1451,9 @@ fn point_sizex(m: &mut Machine) {
 }
 
 fn set_point_param(m: &mut Machine, pname: u32, v: &[f32]) {
-    let s = ctx(m);
+    let Some(s) = ctx(m) else {
+        return;
+    };
     match pname {
         POINT_SIZE_MIN if v[0] >= 0.0 => s.point_min = v[0],
         POINT_SIZE_MAX if v[0] >= 0.0 => s.point_max = v[0],
@@ -1425,7 +1495,9 @@ fn point_parameterxv(m: &mut Machine) {
 }
 
 fn set_clip_plane(m: &mut Machine, plane: u32, eq: &[f32]) {
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let i = plane.wrapping_sub(CAP_CLIP_PLANE0) as usize;
     if i >= CLIP_PLANES {
         set_error(m, gl::INVALID_ENUM);
@@ -1454,7 +1526,9 @@ fn clip_planex(m: &mut Machine) {
 }
 
 fn clip_values(m: &mut Machine, plane: u32) -> Option<[f32; 4]> {
-    require_context(m);
+    if !require_context(m) {
+        return None;
+    }
     let i = plane.wrapping_sub(CAP_CLIP_PLANE0) as usize;
     if i >= CLIP_PLANES {
         set_error(m, gl::INVALID_ENUM);
@@ -1501,7 +1575,9 @@ fn valid_combine(slot: usize, v: u32) -> bool {
 
 fn set_tex_env(m: &mut Machine, target: u32, pname: u32, v: &[f32], raw: i32) {
     let unit = m.fw.gles.active_unit;
-    let s = ctx(m);
+    let Some(s) = ctx(m) else {
+        return;
+    };
     let e = &mut s.env[unit];
     if target == CAP_POINT_SPRITE && pname == COORD_REPLACE {
         e.coord_replace = raw != 0;
@@ -1598,7 +1674,9 @@ fn tex_envxv(m: &mut Machine) {
 
 fn tex_env_values(m: &mut Machine, target: u32, pname: u32) -> Option<(Vec<f32>, bool)> {
     let unit = m.fw.gles.active_unit;
-    let e = ctx(m).env[unit];
+    let Some(e) = ctx(m).map(|c| c.env[unit]) else {
+        return None;
+    };
     if target == CAP_POINT_SPRITE && pname == COORD_REPLACE {
         return Some((vec![e.coord_replace as i32 as f32], false));
     }
@@ -1650,37 +1728,49 @@ fn get_tex_envxv(m: &mut Machine) {
 
 fn clear_colorx(m: &mut Machine) {
     let (r, g, b, a): (i32, i32, i32, i32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     unsafe { host_gl(m).ClearColor(fx(r), fx(g), fx(b), fx(a)) };
 }
 
 fn clear_depthx(m: &mut Machine) {
     let (d,): (i32,) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     unsafe { host_gl(m).ClearDepthf(fx(d)) };
 }
 
 fn depth_rangex(m: &mut Machine) {
     let (n, f): (i32, i32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     unsafe { host_gl(m).DepthRangef(fx(n), fx(f)) };
 }
 
 fn line_widthx(m: &mut Machine) {
     let (w,): (i32,) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     unsafe { host_gl(m).LineWidth(fx(w)) };
 }
 
 fn polygon_offsetx(m: &mut Machine) {
     let (f, u): (i32, i32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     unsafe { host_gl(m).PolygonOffset(fx(f), fx(u)) };
 }
 
 fn sample_coveragex(m: &mut Machine) {
     let (v, inv): (i32, u8) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     unsafe { host_gl(m).SampleCoverage(fx(v), inv) };
 }
 
@@ -1985,7 +2075,9 @@ pub fn draw(m: &mut Machine, mode: u32, call: Call) {
 }
 
 fn draw_tex(m: &mut Machine, x: f32, y: f32, z: f32, w: f32, h: f32) {
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if w <= 0.0 || h <= 0.0 {
         set_error(m, gl::INVALID_VALUE);
         return;

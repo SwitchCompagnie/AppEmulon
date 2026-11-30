@@ -70,6 +70,7 @@ pub fn fit_to_window(m: &mut Machine, vc: Id, win: Id) {
     let r = interface_rect(m, full, matches!(o, 3 | 4));
     let within = if win != NIL { bounds_of(m, win) } else { super::screen_bounds() };
     place_in_interface(m, v, r, o, within);
+    super::navigation::relayout_container(m, vc);
 }
 
 fn appear(m: &mut Machine, vc: Id, will: bool, animated: bool) {

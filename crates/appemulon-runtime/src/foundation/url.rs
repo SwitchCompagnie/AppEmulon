@@ -112,6 +112,66 @@ fn absolute_url(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn remove_dot_segments(path: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let segs: Vec<&str> = path.split('/').collect();
+    let last = segs.len().saturating_sub(1);
+    let mut trailing = false;
+    for (i, seg) in segs.iter().enumerate() {
+        match *seg {
+            "." => trailing = i == last,
+            ".." => {
+                if out.len() > 1 || out.first().is_some_and(|f| !f.is_empty()) {
+                    out.pop();
+                }
+                trailing = i == last;
+            }
+            _ => {
+                out.push(seg);
+                trailing = false;
+            }
+        }
+    }
+    let mut r = out.join("/");
+    if path.starts_with('/') && !r.starts_with('/') {
+        r.insert(0, '/');
+    }
+    if trailing && !r.ends_with('/') {
+        r.push('/');
+    }
+    r
+}
+
+fn standardized_url(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = url_string(m, this);
+    let (scheme, authority, path, query, fragment) = split(&s);
+    if !path.starts_with('/') {
+        m.ret_u32(this);
+        return;
+    }
+    let mut out = String::new();
+    if !scheme.is_empty() {
+        out.push_str(&scheme);
+        out.push(':');
+    }
+    if s.contains("://") {
+        out.push_str("//");
+        out.push_str(&authority);
+    }
+    out.push_str(&remove_dot_segments(&path));
+    if !query.is_empty() {
+        out.push('?');
+        out.push_str(&query);
+    }
+    if !fragment.is_empty() {
+        out.push('#');
+        out.push_str(&fragment);
+    }
+    let r = new_url(m, &out);
+    m.ret_u32(r);
+}
+
 fn base_url(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     m.ret_u32(NIL);
@@ -742,6 +802,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initFileURLWithPath:", init_file_url),
             ("initFileURLWithPath:isDirectory:", init_file_url_dir),
             ("absoluteURL", absolute_url),
+            ("standardizedURL", standardized_url),
             ("baseURL", base_url),
             ("relativeString", absolute_string),
             ("relativePath", path),

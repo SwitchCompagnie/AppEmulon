@@ -9,6 +9,7 @@ pub struct State {
     sha1: HashMap<GuestPtr, sha1::Sha1>,
     sha256: HashMap<GuestPtr, sha2::Sha256>,
     md5: HashMap<GuestPtr, md5::Md5>,
+    hmac: HashMap<GuestPtr, (u32, Vec<u8>, Vec<u8>)>,
 }
 
 fn one_shot<D: Digest>(m: &mut Machine) {
@@ -29,6 +30,18 @@ fn cc_sha1(m: &mut Machine) {
 
 fn cc_sha256(m: &mut Machine) {
     one_shot::<sha2::Sha256>(m)
+}
+
+fn cc_sha224(m: &mut Machine) {
+    one_shot::<sha2::Sha224>(m)
+}
+
+fn cc_sha384(m: &mut Machine) {
+    one_shot::<sha2::Sha384>(m)
+}
+
+fn cc_sha512(m: &mut Machine) {
+    one_shot::<sha2::Sha512>(m)
 }
 
 fn sha1_init(m: &mut Machine) {
@@ -318,11 +331,44 @@ fn hmac_bytes<D: Digest + hmac::digest::core_api::BlockSizeUser>(key: &[u8], dat
     mac.finalize().into_bytes().to_vec()
 }
 
+fn hmac_init(m: &mut Machine) {
+    let (ctx, alg, key, key_len): (GuestPtr, u32, GuestPtr, u32) = m.args();
+    if alg > 5 {
+        m.crash(&format!("CCHmacInit: algorithm {alg} does not exist"));
+    }
+    let k = if key_len == 0 { Vec::new() } else { m.mem().bytes(key, key_len).to_vec() };
+    m.fw.crypto.hmac.insert(ctx, (alg, k, Vec::new()));
+}
+
+fn hmac_update(m: &mut Machine) {
+    let (ctx, data, len): (GuestPtr, GuestPtr, u32) = m.args();
+    let bytes = if len == 0 { Vec::new() } else { m.mem().bytes(data, len).to_vec() };
+    match m.fw.crypto.hmac.get_mut(&ctx) {
+        Some(h) => h.2.extend_from_slice(&bytes),
+        None => m.crash("CCHmacUpdate on a context that was not initialised with CCHmacInit"),
+    }
+}
+
+fn hmac_final(m: &mut Machine) {
+    let (ctx, out): (GuestPtr, GuestPtr) = m.args();
+    let Some((alg, k, d)) = m.fw.crypto.hmac.remove(&ctx) else {
+        m.crash("CCHmacFinal on a context that was not initialised with CCHmacInit");
+    };
+    let mac = hmac_for(m, alg, &k, &d);
+    m.mem_mut().write_bytes(out, &mac);
+}
+
 fn cc_hmac(m: &mut Machine) {
     let (alg, key, key_len, data, data_len, out): (u32, GuestPtr, u32, GuestPtr, u32, GuestPtr) = m.args();
     let k = m.mem().bytes(key, key_len).to_vec();
     let d = m.mem().bytes(data, data_len).to_vec();
-    let mac = match alg {
+    let mac = hmac_for(m, alg, &k, &d);
+    m.mem_mut().write_bytes(out, &mac);
+}
+
+fn hmac_for(m: &mut Machine, alg: u32, k: &[u8], d: &[u8]) -> Vec<u8> {
+    let (k, d) = (k.to_vec(), d.to_vec());
+    match alg {
         0 => hmac_bytes::<sha1::Sha1>(&k, &d),
         1 => hmac_bytes::<md5::Md5>(&k, &d),
         2 => hmac_bytes::<sha2::Sha256>(&k, &d),
@@ -330,12 +376,17 @@ fn cc_hmac(m: &mut Machine) {
         4 => hmac_bytes::<sha2::Sha512>(&k, &d),
         5 => hmac_bytes::<sha2::Sha224>(&k, &d),
         a => m.crash(&format!("CCHmac: algorithm {a} does not exist")),
-    };
-    m.mem_mut().write_bytes(out, &mac);
+    }
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CCHmac", cc_hmac),
+    ("_CCHmacInit", hmac_init),
+    ("_CCHmacUpdate", hmac_update),
+    ("_CCHmacFinal", hmac_final),
+    ("_CC_SHA224", cc_sha224),
+    ("_CC_SHA384", cc_sha384),
+    ("_CC_SHA512", cc_sha512),
     ("_CC_MD5", cc_md5),
     ("_CC_MD5_Init", md5_init),
     ("_CC_MD5_Update", md5_update),

@@ -163,11 +163,15 @@ pub fn host_gl(m: &Machine) -> &gl::Gles2 {
     }
 }
 
-fn require_context(m: &mut Machine) {
+#[must_use]
+pub fn require_context(m: &mut Machine) -> bool {
     if m.fw.gles.current_context == 0 {
-        m.crash(&format!("{} called with no current EAGLContext", m.current_fn_name()));
+        m.cpu.set_reg(0, 0);
+        m.cpu.set_reg(1, 0);
+        return false;
     }
     sync_context(m);
+    true
 }
 
 pub fn set_error(m: &mut Machine, e: u32) {
@@ -184,7 +188,9 @@ macro_rules! gl_fn {
     ($name:ident, ($($arg:ident : $t:ty),*), $call:ident) => {
         fn $name(m: &mut Machine) {
             let ($($arg,)*): ($($t,)*) = m.args();
-            require_context(m);
+            if !require_context(m) {
+                return;
+            }
             unsafe { host_gl(m).$call($($arg as _),*) };
         }
     };
@@ -194,7 +200,9 @@ macro_rules! gl_fn_ret {
     ($name:ident, ($($arg:ident : $t:ty),*), $call:ident) => {
         fn $name(m: &mut Machine) {
             let ($($arg,)*): ($($t,)*) = m.args();
-            require_context(m);
+            if !require_context(m) {
+                return;
+            }
             let r = unsafe { host_gl(m).$call($($arg as _),*) };
             m.ret_u32(r as u32);
         }
@@ -265,7 +273,9 @@ gl_fn_ret!(is_texture, (b: u32), IsTexture);
 gl_fn_ret!(is_vertex_array, (b: u32), IsVertexArray);
 
 fn get_error(m: &mut Machine) {
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let own = std::mem::take(&mut m.fw.gles.error);
     let r = if own != 0 { own } else { unsafe { host_gl(m).GetError() } };
     m.ret_u32(r);
@@ -273,7 +283,9 @@ fn get_error(m: &mut Machine) {
 
 fn bind_buffer(m: &mut Machine) {
     let (target, buf): (u32, u32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     match target {
         gl::ARRAY_BUFFER => m.fw.gles.array_buffer = buf,
         gl::ELEMENT_ARRAY_BUFFER => m.fw.gles.vao_mut().element_buffer = buf,
@@ -284,14 +296,18 @@ fn bind_buffer(m: &mut Machine) {
 
 fn buffer_data(m: &mut Machine) {
     let (target, size, data, usage): (u32, i32, GuestPtr, u32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let ptr = if data == 0 || size <= 0 { std::ptr::null() } else { m.mem().bytes(data, size as u32).as_ptr() };
     unsafe { host_gl(m).BufferData(target, size as isize, ptr.cast(), usage) };
 }
 
 fn buffer_sub_data(m: &mut Machine) {
     let (target, offset, size, data): (u32, i32, i32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if size <= 0 {
         return;
     }
@@ -301,7 +317,9 @@ fn buffer_sub_data(m: &mut Machine) {
 
 fn gen_names(m: &mut Machine, f: unsafe fn(&gl::Gles2, GLsizei, *mut GLuint)) {
     let (n, out): (i32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if n <= 0 {
         return;
     }
@@ -314,7 +332,9 @@ fn gen_names(m: &mut Machine, f: unsafe fn(&gl::Gles2, GLsizei, *mut GLuint)) {
 
 fn read_names(m: &mut Machine) -> Vec<u32> {
     let (n, ptr): (i32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return Vec::new();
+    }
     (0..n.max(0) as u32).map(|i| m.mem().read_u32(ptr + i * 4)).collect()
 }
 
@@ -400,7 +420,9 @@ fn delete_vertex_arrays(m: &mut Machine) {
 
 fn bind_vertex_array(m: &mut Machine) {
     let (a,): (u32,) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     unsafe { host_gl(m).BindVertexArray(a) };
     m.fw.gles.vao = a;
     m.fw.gles.vao_mut();
@@ -414,7 +436,9 @@ pub fn current_binding(m: &Machine, pname: GLenum) -> i32 {
 
 fn framebuffer_renderbuffer(m: &mut Machine) {
     let (target, attachment, rbtarget, rb): (u32, u32, u32, u32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     unsafe { host_gl(m).FramebufferRenderbuffer(target, attachment, rbtarget, rb) };
     if attachment == gl::COLOR_ATTACHMENT0 {
         let pname = if target == gl::READ_FRAMEBUFFER { gl::READ_FRAMEBUFFER_BINDING } else { gl::DRAW_FRAMEBUFFER_BINDING };
@@ -428,7 +452,9 @@ fn framebuffer_renderbuffer(m: &mut Machine) {
 
 fn renderbuffer_storage(m: &mut Machine) {
     let (target, fmt, w, h): (u32, u32, i32, i32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     unsafe { host_gl(m).RenderbufferStorage(target, fmt, w, h) };
     let rb = current_binding(m, gl::RENDERBUFFER_BINDING) as u32;
     m.fw.gles.rb_size.insert(rb, (w, h));
@@ -436,7 +462,9 @@ fn renderbuffer_storage(m: &mut Machine) {
 
 fn renderbuffer_storage_multisample(m: &mut Machine) {
     let (target, samples, fmt, w, h): (u32, i32, u32, i32, i32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let mut max = 0;
     unsafe { host_gl(m).GetIntegerv(gl::MAX_SAMPLES, &mut max) };
     unsafe { host_gl(m).RenderbufferStorageMultisample(target, samples.min(max).min(4), fmt, w, h) };
@@ -464,7 +492,9 @@ fn framebuffer_size(m: &Machine, binding: u32) -> (i32, i32) {
 }
 
 fn resolve_multisample_framebuffer(m: &mut Machine) {
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let (rw, rh) = framebuffer_size(m, gl::READ_FRAMEBUFFER_BINDING);
     let (dw, dh) = framebuffer_size(m, gl::DRAW_FRAMEBUFFER_BINDING);
     let (w, h) = (rw.min(dw), rh.min(dh));
@@ -483,7 +513,9 @@ fn resolve_multisample_framebuffer(m: &mut Machine) {
 
 fn discard_framebuffer(m: &mut Machine) {
     let (target, n, list): (u32, i32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if n <= 0 {
         return;
     }
@@ -494,7 +526,9 @@ fn discard_framebuffer(m: &mut Machine) {
 
 fn get_framebuffer_attachment_parameteriv(m: &mut Machine) {
     let (target, att, pname, out): (u32, u32, u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let mut v = 0i32;
     unsafe { host_gl(m).GetFramebufferAttachmentParameteriv(target, att, pname, &mut v) };
     m.mem_mut().write_u32(out, v as u32);
@@ -502,7 +536,9 @@ fn get_framebuffer_attachment_parameteriv(m: &mut Machine) {
 
 fn get_renderbuffer_parameteriv(m: &mut Machine) {
     let (target, pname, out): (u32, u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let mut v = 0i32;
     unsafe { host_gl(m).GetRenderbufferParameteriv(target, pname, &mut v) };
     m.mem_mut().write_u32(out, v as u32);
@@ -510,7 +546,9 @@ fn get_renderbuffer_parameteriv(m: &mut Machine) {
 
 fn get_buffer_parameteriv(m: &mut Machine) {
     let (target, pname, out): (u32, u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let mut v = 0i32;
     if pname == 0x88BC {
         let b = current_binding(m, if target == gl::ARRAY_BUFFER { gl::ARRAY_BUFFER_BINDING } else { gl::ELEMENT_ARRAY_BUFFER_BINDING });
@@ -533,7 +571,9 @@ fn bound_buffer(m: &Machine, target: u32) -> u32 {
 
 fn map_buffer(m: &mut Machine) {
     let (target, access): (u32, u32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let b = bound_buffer(m, target);
     if b == 0 || access != 0x88B9 || m.fw.gles.mapped.contains_key(&b) {
         set_error(m, if access != 0x88B9 { gl::INVALID_ENUM } else { gl::INVALID_OPERATION });
@@ -560,7 +600,9 @@ fn map_buffer(m: &mut Machine) {
 
 fn unmap_buffer(m: &mut Machine) {
     let (target,): (u32,) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let b = bound_buffer(m, target);
     let Some(mp) = m.fw.gles.mapped.remove(&b) else {
         set_error(m, gl::INVALID_OPERATION);
@@ -575,7 +617,9 @@ fn unmap_buffer(m: &mut Machine) {
 
 fn get_buffer_pointerv(m: &mut Machine) {
     let (target, _pname, out): (u32, u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let b = bound_buffer(m, target);
     let p = m.fw.gles.mapped.get(&b).map(|x| x.ptr).unwrap_or(0);
     m.mem_mut().write_u32(out, p);
@@ -589,7 +633,9 @@ fn write_i32s(m: &mut Machine, out: GuestPtr, v: &[i32]) {
 
 fn get_shaderiv(m: &mut Machine) {
     let (s, pname, out): (u32, u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let mut v = 0i32;
     unsafe { host_gl(m).GetShaderiv(s, pname, &mut v) };
     m.mem_mut().write_u32(out, v as u32);
@@ -597,7 +643,9 @@ fn get_shaderiv(m: &mut Machine) {
 
 fn get_programiv(m: &mut Machine) {
     let (p, pname, out): (u32, u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let mut v = 0i32;
     unsafe { host_gl(m).GetProgramiv(p, pname, &mut v) };
     m.mem_mut().write_u32(out, v as u32);
@@ -615,7 +663,9 @@ fn copy_out_string(m: &mut Machine, tmp: &[u8], len: i32, size: i32, len_out: Gu
 
 fn info_log(m: &mut Machine, kind: u8) {
     let (obj, size, len_out, buf): (u32, i32, GuestPtr, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let mut tmp = vec![0u8; size.max(1) as usize];
     let mut len = 0i32;
     unsafe {
@@ -643,7 +693,9 @@ fn get_shader_source(m: &mut Machine) {
 
 fn get_active(m: &mut Machine, uniform: bool) {
     let (p, index, size, len_out, size_out, type_out, buf): (u32, u32, i32, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let mut tmp = vec![0u8; size.max(1) as usize];
     let (mut len, mut sz, mut ty) = (0i32, 0i32, 0u32);
     unsafe {
@@ -673,7 +725,9 @@ fn get_active_uniform(m: &mut Machine) {
 
 fn get_attached_shaders(m: &mut Machine) {
     let (p, max, count_out, out): (u32, i32, GuestPtr, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let mut v = vec![0u32; max.max(0) as usize];
     let mut n = 0i32;
     unsafe { host_gl(m).GetAttachedShaders(p, max, &mut n, v.as_mut_ptr()) };
@@ -693,14 +747,18 @@ fn guest_cstring(m: &Machine, p: GuestPtr) -> Vec<u8> {
 
 fn bind_attrib_location(m: &mut Machine) {
     let (p, i, name): (u32, u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let s = guest_cstring(m, name);
     unsafe { host_gl(m).BindAttribLocation(p, i, s.as_ptr().cast()) };
 }
 
 fn get_uniform_location(m: &mut Machine) {
     let (p, name): (u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let s = guest_cstring(m, name);
     let r = unsafe { host_gl(m).GetUniformLocation(p, s.as_ptr().cast()) };
     m.ret_i32(r);
@@ -708,7 +766,9 @@ fn get_uniform_location(m: &mut Machine) {
 
 fn get_attrib_location(m: &mut Machine) {
     let (p, name): (u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let s = guest_cstring(m, name);
     let r = unsafe { host_gl(m).GetAttribLocation(p, s.as_ptr().cast()) };
     m.ret_i32(r);
@@ -752,7 +812,9 @@ fn uniform_components(m: &Machine, p: u32, loc: i32) -> u32 {
 
 fn get_uniform(m: &mut Machine, float: bool) {
     let (p, loc, out): (u32, i32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let n = uniform_components(m, p, loc);
     let mut v = [0u32; 16];
     unsafe {
@@ -777,7 +839,9 @@ fn get_uniformiv(m: &mut Machine) {
 
 fn get_shader_precision_format(m: &mut Machine) {
     let (shader, prec, range, precision): (u32, u32, GuestPtr, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let (r, p) = match prec {
         gl::LOW_FLOAT => ([8, 8], 8),
         gl::MEDIUM_FLOAT => ([14, 14], 10),
@@ -796,13 +860,17 @@ fn get_shader_precision_format(m: &mut Machine) {
 
 fn shader_binary(m: &mut Machine) {
     let _: (i32, GuestPtr, u32, GuestPtr, i32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     set_error(m, gl::INVALID_ENUM);
 }
 
 fn shader_source(m: &mut Machine) {
     let (shader, count, strings, lengths): (u32, i32, GuestPtr, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let mut src = Vec::new();
     for i in 0..count.max(0) as u32 {
         let p = m.mem().read_u32(strings + i * 4);
@@ -847,7 +915,9 @@ fn get_string(m: &mut Machine) {
 
 fn pixel_storei(m: &mut Machine) {
     let (pname, v): (u32, i32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if pname == gl::UNPACK_ALIGNMENT {
         m.fw.gles.unpack_alignment = v;
     }
@@ -856,7 +926,9 @@ fn pixel_storei(m: &mut Machine) {
 
 fn read_pixels(m: &mut Machine) {
     let (x, y, w, h, format, ty, out): (i32, i32, i32, i32, u32, u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if w <= 0 || h <= 0 {
         return;
     }
@@ -890,7 +962,9 @@ fn read_pixels(m: &mut Machine) {
 
 fn hint(m: &mut Machine) {
     let (target, mode): (u32, u32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if is_es1(m) && es1::hint(m, target, mode) {
         return;
     }
@@ -899,7 +973,9 @@ fn hint(m: &mut Machine) {
 
 fn uniform_v(m: &mut Machine, comps: u32, kind: u8) {
     let (loc, count, ptr): (i32, i32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if count <= 0 {
         return;
     }
@@ -946,7 +1022,9 @@ fn uniform4iv(m: &mut Machine) {
 
 fn uniform_matrix(m: &mut Machine, n: u32) {
     let (loc, count, transpose, ptr): (i32, i32, u8, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if count <= 0 {
         return;
     }
@@ -977,7 +1055,9 @@ fn uniform_matrix4fv(m: &mut Machine) {
 
 fn vertex_attrib_v(m: &mut Machine, n: u32) {
     let (i, ptr): (u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let p = m.mem().bytes(ptr, n * 4).as_ptr().cast();
     let g = host_gl(m);
     unsafe {
@@ -1004,11 +1084,15 @@ fn vertex_attrib4fv(m: &mut Machine) {
 }
 
 fn debug_marker(m: &mut Machine) {
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
 }
 
 fn label_object(m: &mut Machine) {
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[

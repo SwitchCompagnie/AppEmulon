@@ -12,8 +12,29 @@ pub struct State {
     cells: HashMap<&'static str, GuestPtr>,
     sources: Vec<Id>,
     streams: Vec<Id>,
+    sockets: Vec<Id>,
     pub stopped_threads: std::collections::HashSet<u32>,
 }
+
+pub struct CfSocket {
+    fd: i32,
+    valid: bool,
+    callout: GuestPtr,
+    types: u32,
+    enabled: u32,
+    info: GuestPtr,
+    release: GuestPtr,
+    flags: u32,
+    source: Id,
+    connect_error: Option<i32>,
+}
+
+const SOCK_READ: u32 = 1;
+const SOCK_ACCEPT: u32 = 2;
+const SOCK_DATA: u32 = 3;
+const SOCK_CONNECT: u32 = 4;
+const SOCK_WRITE: u32 = 8;
+const SOCK_CLOSE_ON_INVALIDATE: u32 = 128;
 
 pub struct RawArray(pub Vec<u32>);
 
@@ -666,9 +687,300 @@ fn source_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
+fn socket_new(m: &mut Machine, fd: i32, types: u32, callout: GuestPtr, ctx: GuestPtr) -> Id {
+    let (mut info, retain, release) = if ctx != 0 { (m.mem().read_u32(ctx + 4), m.mem().read_u32(ctx + 8), m.mem().read_u32(ctx + 12)) } else { (0, 0, 0) };
+    if retain != 0 && info != 0 {
+        info = m.call_guest(retain, &[info]).0;
+    }
+    let cls = objc::class_named(m, "__CFSocket");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, CfSocket { fd, valid: true, callout, types, enabled: types, info, release, flags: SOCK_READ | SOCK_ACCEPT | SOCK_DATA | SOCK_CLOSE_ON_INVALIDATE, source: NIL, connect_error: None });
+    m.fw.cf3.sockets.push(o);
+    o
+}
+
+fn socket_create(m: &mut Machine) {
+    let (_alloc, family, kind, _proto, types, callout, ctx): (GuestPtr, i32, i32, i32, u32, GuestPtr, GuestPtr) = m.args();
+    let family = if family <= 0 { 2 } else { family };
+    let kind = if kind <= 0 { 1 } else { kind };
+    if family != 2 && family != 30 && family != 1 {
+        m.ret_u32(0);
+        return;
+    }
+    let fd = crate::libc::posix::alloc_fd(
+        m,
+        crate::libc::posix::Fd::Socket(crate::libc::posix::SocketState { domain: family, kind, options: Vec::new(), nonblocking: false, port: 0, queue: std::collections::VecDeque::new() }),
+    );
+    let o = socket_new(m, fd, types, callout, ctx);
+    m.ret_u32(o);
+}
+
+fn socket_create_with_native(m: &mut Machine) {
+    let (_alloc, fd, types, callout, ctx): (GuestPtr, i32, u32, GuestPtr, GuestPtr) = m.args();
+    let existing = m.fw.cf3.sockets.iter().copied().find(|s| m.objc.host::<CfSocket>(*s).is_some_and(|d| d.fd == fd && d.valid));
+    if let Some(s) = existing {
+        let r = objc::retain(m, s);
+        m.ret_u32(r);
+        return;
+    }
+    let o = socket_new(m, fd, types, callout, ctx);
+    m.ret_u32(o);
+}
+
+fn sock(m: &mut Machine, s: Id) -> &mut CfSocket {
+    if m.objc.host::<CfSocket>(s).is_none() {
+        m.crash(&format!("CFSocket function called on an invalid socket {s:#x}"));
+    }
+    m.objc.host_mut::<CfSocket>(s).expect("socket")
+}
+
+fn socket_get_native(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let d = sock(m, s);
+    let r = if d.valid { d.fd } else { -1 };
+    m.ret_i32(r);
+}
+
+fn socket_is_valid(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let r = sock(m, s).valid;
+    m.ret_bool(r);
+}
+
+fn socket_set_flags(m: &mut Machine) {
+    let (s, flags): (Id, u32) = m.args();
+    sock(m, s).flags = flags;
+}
+
+fn socket_get_flags(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let r = sock(m, s).flags;
+    m.ret_u32(r);
+}
+
+fn socket_enable(m: &mut Machine) {
+    let (s, types): (Id, u32) = m.args();
+    let d = sock(m, s);
+    d.enabled |= types & d.types;
+}
+
+fn socket_disable(m: &mut Machine) {
+    let (s, types): (Id, u32) = m.args();
+    sock(m, s).enabled &= !types;
+}
+
+fn socket_invalidate(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let (was, fd, flags, info, release, source) = {
+        let d = sock(m, s);
+        let was = std::mem::replace(&mut d.valid, false);
+        (was, d.fd, d.flags, std::mem::replace(&mut d.info, 0), d.release, d.source)
+    };
+    if !was {
+        return;
+    }
+    if flags & SOCK_CLOSE_ON_INVALIDATE != 0 {
+        m.fw.libc.fds.remove(&fd);
+    }
+    if source != NIL {
+        if let Some(src) = m.objc.host_mut::<SourceData>(source) {
+            src.valid = false;
+            src.scheduled.clear();
+        }
+        if m.fw.cf3.sources.contains(&source) {
+            m.fw.cf3.sources.retain(|x| *x != source);
+            objc::release(m, source);
+        }
+    }
+    m.fw.cf3.sockets.retain(|x| *x != s);
+    if release != 0 && info != 0 {
+        m.call_guest(release, &[info]);
+    }
+}
+
+fn socket_set_address(m: &mut Machine) {
+    let (s, address): (Id, Id) = m.args();
+    let fd = sock(m, s).fd;
+    if address == NIL {
+        m.ret_i32(-1);
+        return;
+    }
+    let bytes = crate::foundation::data::bytes_of(m, address);
+    let ok = if crate::libc::loopback::is_udp4_fd(m, fd) {
+        crate::libc::loopback::bind(m, fd, bytes).is_ok()
+    } else {
+        match m.fw.libc.fds.get_mut(&fd) {
+            Some(crate::libc::posix::Fd::Socket(st)) => {
+                st.options.push((-1, -1, bytes));
+                true
+            }
+            _ => false,
+        }
+    };
+    m.ret_i32(if ok { 0 } else { -1 });
+}
+
+fn socket_copy_address(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let fd = sock(m, s).fd;
+    let bytes = match m.fw.libc.fds.get(&fd) {
+        Some(crate::libc::posix::Fd::Socket(st)) => {
+            if crate::libc::loopback::is_udp4(st) {
+                let mut v = vec![0u8; 16];
+                v[0] = 16;
+                v[1] = 2;
+                v[2..4].copy_from_slice(&st.port.to_be_bytes());
+                Some(v)
+            } else {
+                Some(st.options.iter().rev().find(|o| o.0 == -1 && o.1 == -1).map(|o| o.2.clone()).unwrap_or_else(|| {
+                    let mut v = vec![0u8; 16];
+                    v[0] = 16;
+                    v[1] = st.domain as u8;
+                    v
+                }))
+            }
+        }
+        _ => None,
+    };
+    let r = match bytes {
+        Some(b) => crate::foundation::data::new_data(m, &b),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn socket_copy_peer_address(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    sock(m, s);
+    m.ret_u32(NIL);
+}
+
+fn socket_connect(m: &mut Machine) {
+    let (s, address, timeout): (Id, Id, f64) = m.args();
+    if address == NIL {
+        m.ret_i32(-1);
+        return;
+    }
+    let d = sock(m, s);
+    if !d.valid {
+        m.ret_i32(-1);
+        return;
+    }
+    if timeout < 0.0 {
+        if d.types & SOCK_CONNECT != 0 {
+            d.connect_error = Some(crate::libc::loopback::ENETUNREACH);
+        }
+        m.ret_i32(0);
+        return;
+    }
+    m.ret_i32(-1);
+}
+
+fn socket_create_source(m: &mut Machine) {
+    let (_alloc, s, _order): (GuestPtr, Id, i32) = m.args();
+    let existing = sock(m, s).source;
+    if existing != NIL {
+        let r = objc::retain(m, existing);
+        m.ret_u32(r);
+        return;
+    }
+    let cls = objc::class_named(m, "__CFRunLoopSource");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, SourceData { info: 0, perform: 0, schedule: 0, cancel: 0, release: 0, signaled: false, valid: true, scheduled: Vec::new() });
+    objc::retain(m, o);
+    sock(m, s).source = o;
+    m.ret_u32(o);
+}
+
+fn socket_events(m: &mut Machine) -> bool {
+    let list = m.fw.cf3.sockets.clone();
+    let mut did = false;
+    for s in list {
+        let Some((fd, valid, callout, enabled, info, flags, source, pending)) =
+            m.objc.host_mut::<CfSocket>(s).map(|d| (d.fd, d.valid, d.callout, d.enabled, d.info, d.flags, d.source, d.connect_error.take()))
+        else {
+            continue;
+        };
+        let live = valid && source != NIL && m.objc.host::<SourceData>(source).is_some_and(|x| x.valid && !x.scheduled.is_empty());
+        if !live || callout == 0 {
+            if let Some(e) = pending {
+                if let Some(d) = m.objc.host_mut::<CfSocket>(s) {
+                    d.connect_error = Some(e);
+                }
+            }
+            continue;
+        }
+        if let Some(err) = pending {
+            if enabled & SOCK_CONNECT != 0 {
+                let cell = m.heap.alloc(4);
+                m.mem_mut().write_u32(cell, err as u32);
+                m.call_guest(callout, &[s, SOCK_CONNECT, 0, cell, info]);
+                m.heap.free(cell);
+                if let Some(d) = m.objc.host_mut::<CfSocket>(s) {
+                    d.enabled &= !SOCK_CONNECT;
+                }
+                did = true;
+            }
+        }
+        let kind = enabled & 3;
+        if (kind == SOCK_READ || kind == SOCK_DATA) && crate::libc::loopback::readable(m, fd) {
+            if kind == SOCK_READ {
+                m.call_guest(callout, &[s, SOCK_READ, 0, 0, info]);
+                if flags & SOCK_READ == 0 {
+                    if let Some(d) = m.objc.host_mut::<CfSocket>(s) {
+                        d.enabled &= !3;
+                    }
+                }
+            } else if let Some(dg) = crate::libc::loopback::take(m, fd, false) {
+                let mut addr = vec![0u8; 16];
+                addr[0] = 16;
+                addr[1] = 2;
+                addr[2..4].copy_from_slice(&dg.from_port.to_be_bytes());
+                addr[4..8].copy_from_slice(&[127, 0, 0, 1]);
+                let a = crate::foundation::data::new_data(m, &addr);
+                let d = crate::foundation::data::new_data(m, &dg.data);
+                m.call_guest(callout, &[s, SOCK_DATA, a, d, info]);
+                objc::release(m, a);
+                objc::release(m, d);
+                if flags & SOCK_DATA != SOCK_DATA {
+                    if let Some(x) = m.objc.host_mut::<CfSocket>(s) {
+                        x.enabled &= !3;
+                    }
+                }
+            }
+            did = true;
+        }
+        if enabled & SOCK_WRITE != 0 && crate::libc::loopback::is_udp4_fd(m, fd) {
+            m.call_guest(callout, &[s, SOCK_WRITE, 0, 0, info]);
+            if flags & SOCK_WRITE == 0 {
+                if let Some(d) = m.objc.host_mut::<CfSocket>(s) {
+                    d.enabled &= !SOCK_WRITE;
+                }
+            }
+            did = true;
+        }
+    }
+    did
+}
+
+fn socket_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let valid = m.objc.host::<CfSocket>(this).is_some_and(|d| d.valid);
+    if valid {
+        m.cpu.set_reg(0, this);
+        socket_invalidate(m);
+    }
+    let source = m.objc.host::<CfSocket>(this).map(|d| d.source).unwrap_or(NIL);
+    m.fw.cf3.sockets.retain(|x| *x != this);
+    if source != NIL {
+        objc::release(m, source);
+    }
+    free_object(m, this);
+}
+
 pub fn pump(m: &mut Machine) -> bool {
     let list = m.fw.cf3.sources.clone();
-    let mut did = false;
+    let mut did = socket_events(m);
     for src in list {
         let Some((perform, info)) = m.objc.host_mut::<SourceData>(src).and_then(|s| {
             if s.signaled && s.valid {
@@ -1017,6 +1329,60 @@ fn stream_create_streamed(m: &mut Machine) {
     let o = alloc_object(m, cls);
     m.objc.set_host(o, ReadStream { request, status: 0, client: None, scheduled: false, error: NIL, pending_error: false, props: Vec::new() });
     m.ret_u32(o);
+}
+
+fn new_socket_stream(m: &mut Machine, class: &str) -> Id {
+    let cls = objc::class_named(m, class);
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, ReadStream { request: NIL, status: 0, client: None, scheduled: false, error: NIL, pending_error: false, props: Vec::new() });
+    o
+}
+
+fn socket_pair(m: &mut Machine, read: GuestPtr, write: GuestPtr) {
+    if read != 0 {
+        let r = new_socket_stream(m, "__CFSocketReadStream");
+        m.mem_mut().write_u32(read, r);
+    }
+    if write != 0 {
+        let w = new_socket_stream(m, "__CFSocketWriteStream");
+        m.mem_mut().write_u32(write, w);
+    }
+}
+
+fn stream_pair_to_cfhost(m: &mut Machine) {
+    let (_alloc, _host, _port, read, write): (GuestPtr, Id, i32, GuestPtr, GuestPtr) = m.args();
+    socket_pair(m, read, write);
+}
+
+fn stream_pair_to_host(m: &mut Machine) {
+    let (_alloc, _host, _port, read, write): (GuestPtr, Id, u32, GuestPtr, GuestPtr) = m.args();
+    socket_pair(m, read, write);
+}
+
+fn stream_pair_with_socket(m: &mut Machine) {
+    let (_alloc, _sock, read, write): (GuestPtr, i32, GuestPtr, GuestPtr) = m.args();
+    socket_pair(m, read, write);
+}
+
+fn write_stream_can_accept(m: &mut Machine) {
+    let (_s,): (Id,) = m.args();
+    m.ret_u32(0);
+}
+
+fn write_stream_write(m: &mut Machine) {
+    let (s, _buf, _len): (Id, GuestPtr, i32) = m.args();
+    let st = stream(m, s).map(|x| x.status).unwrap_or(0);
+    m.ret_i32(if st == 7 { -1 } else { 0 });
+}
+
+fn ns_stream_has_space(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(0);
+}
+
+fn ns_stream_write(m: &mut Machine) {
+    let (this, _sel, buf, len): (Id, Sel, GuestPtr, u32) = m.args();
+    bridge(m, write_stream_write, &[this, buf, len]);
 }
 
 fn stream_set_client(m: &mut Machine) {
@@ -1470,6 +1836,35 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFReadStreamRead", stream_read),
     ("_CFReadStreamSetProperty", stream_set_property),
     ("_CFReadStreamCopyProperty", stream_copy_property),
+    ("_CFStreamCreatePairWithSocketToCFHost", stream_pair_to_cfhost),
+    ("_CFSocketCreate", socket_create),
+    ("_CFSocketCreateWithNative", socket_create_with_native),
+    ("_CFSocketGetNative", socket_get_native),
+    ("_CFSocketIsValid", socket_is_valid),
+    ("_CFSocketSetSocketFlags", socket_set_flags),
+    ("_CFSocketGetSocketFlags", socket_get_flags),
+    ("_CFSocketEnableCallBacks", socket_enable),
+    ("_CFSocketDisableCallBacks", socket_disable),
+    ("_CFSocketInvalidate", socket_invalidate),
+    ("_CFSocketSetAddress", socket_set_address),
+    ("_CFSocketCopyAddress", socket_copy_address),
+    ("_CFSocketCopyPeerAddress", socket_copy_peer_address),
+    ("_CFSocketConnectToAddress", socket_connect),
+    ("_CFSocketCreateRunLoopSource", socket_create_source),
+    ("_CFStreamCreatePairWithSocketToHost", stream_pair_to_host),
+    ("_CFStreamCreatePairWithSocket", stream_pair_with_socket),
+    ("_CFWriteStreamSetClient", stream_set_client),
+    ("_CFWriteStreamScheduleWithRunLoop", stream_schedule),
+    ("_CFWriteStreamUnscheduleFromRunLoop", stream_unschedule),
+    ("_CFWriteStreamOpen", stream_open),
+    ("_CFWriteStreamClose", stream_close),
+    ("_CFWriteStreamGetStatus", stream_status),
+    ("_CFWriteStreamCopyError", stream_copy_error),
+    ("_CFWriteStreamGetError", stream_get_error),
+    ("_CFWriteStreamCanAcceptBytes", write_stream_can_accept),
+    ("_CFWriteStreamWrite", write_stream_write),
+    ("_CFWriteStreamSetProperty", stream_set_property),
+    ("_CFWriteStreamCopyProperty", stream_copy_property),
     ("_CFNetworkCopySystemProxySettings", copy_system_proxy_settings),
     ("_CFNetworkCopyProxiesForURL", copy_proxies_for_url),
     ("_CFNetworkCopyProxiesForAutoConfigurationScript", copy_proxies_for_pac),
@@ -1538,10 +1933,35 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("mutableCopy", raw_mutable_copy),
         ],
     },
+    ClassTemplate { name: "__CFSocket", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", socket_dealloc)] },
     ClassTemplate { name: "__CFBitVector", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "__CFRunLoopSource", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", source_dealloc)] },
     ClassTemplate { name: "__CFHTTPMessage", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", message_dealloc)] },
     ClassTemplate { name: "__CFHTTPAuthentication", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate {
+        name: "__CFSocketReadStream",
+        superclass: Some("__CFHTTPReadStream"),
+        class_methods: &[],
+        instance_methods: &[],
+    },
+    ClassTemplate {
+        name: "__CFSocketWriteStream",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("scheduleInRunLoop:forMode:", ns_stream_schedule),
+            ("removeFromRunLoop:forMode:", ns_stream_unschedule),
+            ("open", ns_stream_open),
+            ("close", ns_stream_close),
+            ("streamStatus", ns_stream_status),
+            ("streamError", ns_stream_error),
+            ("hasSpaceAvailable", ns_stream_has_space),
+            ("write:maxLength:", ns_stream_write),
+            ("propertyForKey:", ns_stream_property),
+            ("setProperty:forKey:", ns_stream_set_property),
+            ("dealloc", stream_dealloc),
+        ],
+    },
     ClassTemplate {
         name: "__CFHTTPReadStream",
         superclass: Some("NSObject"),

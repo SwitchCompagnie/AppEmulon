@@ -12,6 +12,10 @@ fn data(m: &Machine, o: Id) -> (Vec<u16>, Vec<Id>) {
     m.objc.host::<Attributed>(o).map(|d| (d.text.clone(), d.attrs.clone())).unwrap_or_default()
 }
 
+pub fn contents(m: &Machine, o: Id) -> Option<(Vec<u16>, Vec<Id>)> {
+    m.objc.host::<Attributed>(o).map(|d| (d.text.clone(), d.attrs.clone()))
+}
+
 fn empty_dict(m: &mut Machine) -> Id {
     super::dictionary::new_dict(m, &[])
 }

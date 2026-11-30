@@ -182,6 +182,18 @@ fn multi_copy_label(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn multi_index_for_identifier(m: &mut Machine) {
+    let (mv, id): (Id, i32) = m.args();
+    let n = multi(m, mv).entries.len() as i32;
+    m.ret_i32(if id >= 0 && id < n { id } else { -1 });
+}
+
+fn record_get_id(m: &mut Machine) {
+    let (p,): (Id,) = m.args();
+    person(m, p);
+    m.ret_i32(-1);
+}
+
 fn multi_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(entries) = m.objc.host::<MultiValueData>(this).map(|d| d.entries.clone()) {
@@ -234,6 +246,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_ABMultiValueCreateMutable", multi_create),
     ("_ABMultiValueAddValueAndLabel", multi_add),
     ("_ABMultiValueGetCount", multi_count),
+    ("_ABMultiValueGetIndexForIdentifier", multi_index_for_identifier),
+    ("_ABRecordGetRecordID", record_get_id),
     ("_ABMultiValueCopyValueAtIndex", multi_copy_value),
     ("_ABMultiValueCopyLabelAtIndex", multi_copy_label),
 ];

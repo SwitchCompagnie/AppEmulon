@@ -227,6 +227,11 @@ fn ftruncate(m: &mut Machine) {
     }
 }
 
+fn mkstemp(m: &mut Machine) {
+    m.cpu.set_reg(1, 0);
+    mkstemps(m);
+}
+
 fn mkstemps(m: &mut Machine) {
     let (template, suffix): (GuestPtr, i32) = m.args();
     let t = m.mem().cstr(template);
@@ -821,6 +826,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_fsync", fsync),
     ("_ftruncate", ftruncate),
     ("_mkstemps", mkstemps),
+    ("_mkstemp", mkstemp),
     ("_statvfs", statvfs),
     ("_asprintf", asprintf),
     ("_getpagesize", getpagesize),

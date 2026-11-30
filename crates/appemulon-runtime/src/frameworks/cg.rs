@@ -10,6 +10,19 @@ pub struct State {
     pub rgb_space: Id,
     pub gray_space: Id,
     pub image_providers: std::collections::HashMap<Id, Id>,
+    layers: std::collections::HashMap<Id, Vec<LayerSave>>,
+}
+
+struct LayerSave {
+    data: GuestPtr,
+    bpr: u32,
+    components: u32,
+    alpha_info: u32,
+    little: bool,
+    alpha: f32,
+    blend: i32,
+    shadow: Option<(f32, f32, f32, [f32; 4])>,
+    buffer: GuestPtr,
 }
 
 pub struct ImageData {
@@ -662,6 +675,137 @@ fn fetch_bilinear(img: &ImageData, fx: f32, fy: f32) -> [u8; 4] {
 fn draw_image(m: &mut Machine) {
     let (c, r, img): (Id, Rect, Id) = m.args();
     draw_image_in(m, c, r, img);
+}
+
+fn draw_tiled_image(m: &mut Machine) {
+    let (c, r, img): (Id, Rect, Id) = m.args();
+    let r = r.standardized();
+    if r.w <= 0.0 || r.h <= 0.0 {
+        return;
+    }
+    let (w, h, ctm, clip) = {
+        let ctx = ctx_mut(m, c);
+        (ctx.width as usize, ctx.height as usize, ctx.g().ctm, ctx.g().clip.clone())
+    };
+    let (mut x0, mut y0, mut x1, mut y1) = (0usize, 0usize, w, h);
+    if let Some(mask) = clip {
+        let (mut a, mut b, mut cx, mut d) = (usize::MAX, usize::MAX, 0usize, 0usize);
+        for y in 0..h {
+            for x in 0..w {
+                if mask[y * w + x] > 0 {
+                    a = a.min(x);
+                    b = b.min(y);
+                    cx = cx.max(x + 1);
+                    d = d.max(y + 1);
+                }
+            }
+        }
+        if a == usize::MAX {
+            return;
+        }
+        (x0, y0, x1, y1) = (a, b, cx, d);
+    }
+    let Some(inv) = ctm.invert() else {
+        return;
+    };
+    let pts = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| inv.apply(x as f32, y as f32));
+    let ux0 = pts.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+    let ux1 = pts.iter().map(|p| p.0).fold(f32::MIN, f32::max);
+    let uy0 = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+    let uy1 = pts.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+    let i0 = ((ux0 - r.x) / r.w).floor() as i64;
+    let i1 = ((ux1 - r.x) / r.w).ceil() as i64;
+    let j0 = ((uy0 - r.y) / r.h).floor() as i64;
+    let j1 = ((uy1 - r.y) / r.h).ceil() as i64;
+    if (i1 - i0).saturating_mul(j1 - j0) > 4_000_000 {
+        m.crash("CGContextDrawTiledImage: the tile is too small for the area to cover");
+    }
+    for j in j0..j1 {
+        for i in i0..i1 {
+            let t = Rect::new(r.x + i as f32 * r.w, r.y + j as f32 * r.h, r.w, r.h);
+            draw_image_in(m, c, t, img);
+        }
+    }
+}
+
+fn begin_transparency_layer(m: &mut Machine) {
+    let (c, _aux): (Id, Id) = m.args();
+    let (w, h) = {
+        let ctx = ctx_mut(m, c);
+        (ctx.width, ctx.height)
+    };
+    let size = (w * h * 4).max(4);
+    let buffer = m.heap.alloc(size);
+    m.mem_mut().fill(buffer, 0, size);
+    let save = {
+        let ctx = ctx_mut(m, c);
+        let s = LayerSave {
+            data: ctx.data,
+            bpr: ctx.bpr,
+            components: ctx.components,
+            alpha_info: ctx.alpha_info,
+            little: ctx.little,
+            alpha: ctx.g().alpha,
+            blend: ctx.g().blend,
+            shadow: ctx.g().shadow,
+            buffer,
+        };
+        ctx.data = buffer;
+        ctx.bpr = w * 4;
+        ctx.components = 3;
+        ctx.alpha_info = 1;
+        ctx.little = false;
+        let g = ctx.g_mut();
+        g.alpha = 1.0;
+        g.blend = 0;
+        g.shadow = None;
+        s
+    };
+    m.fw.cg.layers.entry(c).or_default().push(save);
+}
+
+fn end_transparency_layer(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let Some(save) = m.fw.cg.layers.get_mut(&c).and_then(|v| v.pop()) else {
+        m.crash("CGContextEndTransparencyLayer without a matching CGContextBeginTransparencyLayer");
+    };
+    if save.shadow.is_some_and(|s| s.3[3] > 0.0) {
+        m.crash("CGContextEndTransparencyLayer with a shadow set is not implemented");
+    }
+    let (w, h, clip) = {
+        let ctx = ctx_mut(m, c);
+        ctx.data = save.data;
+        ctx.bpr = save.bpr;
+        ctx.components = save.components;
+        ctx.alpha_info = save.alpha_info;
+        ctx.little = save.little;
+        let g = ctx.g_mut();
+        g.alpha = save.alpha;
+        g.blend = save.blend;
+        g.shadow = save.shadow;
+        (ctx.width, ctx.height, ctx.g().clip.clone())
+    };
+    let fmt = PixelFormat::of(m.objc.host::<ContextData>(c).expect("context"));
+    let layer = m.mem().bytes(save.buffer, w * h * 4).to_vec();
+    for row in 0..h {
+        for x in 0..w {
+            let lo = (row * w + x) as usize * 4;
+            let a = layer[lo + 3] as f32 / 255.0;
+            if a <= 0.0 {
+                continue;
+            }
+            let dy = (h - 1 - row) as usize;
+            let cov = clip.as_ref().map(|k| k[dy * w as usize + x as usize] as f32 / 255.0).unwrap_or(1.0) * save.alpha;
+            if cov <= 0.0 {
+                continue;
+            }
+            let s = [layer[lo] as f32 / 255.0 / a, layer[lo + 1] as f32 / 255.0 / a, layer[lo + 2] as f32 / 255.0 / a];
+            let addr = save.data + row * save.bpr + x * fmt.bpp as u32;
+            let px = m.mem_mut().bytes_mut(addr, fmt.bpp as u32);
+            fmt.composite(px, s.map(|v| v.min(1.0)), a, cov, save.blend);
+        }
+    }
+    m.heap.free(save.buffer);
 }
 
 pub fn new_bitmap_context(m: &mut Machine, w: u32, h: u32) -> Id {
@@ -2352,7 +2496,51 @@ struct FontFile {
     bytes: Vec<u8>,
 }
 
-fn new_font(m: &mut Machine, bytes: Vec<u8>) -> Id {
+pub fn font_bytes(m: &Machine, f: Id) -> Option<Vec<u8>> {
+    m.objc.host::<FontFile>(f).map(|x| x.bytes.clone())
+}
+
+pub fn face_name(face: &ttf_parser::Face, id: u16) -> Option<String> {
+    face.names().into_iter().filter(|n| n.name_id == id).find_map(|n| n.to_string())
+}
+
+fn font_copy_full_name(m: &mut Machine) {
+    let (f,): (Id,) = m.args();
+    let name = with_face(m, f, |x| face_name(x, ttf_parser::name_id::FULL_NAME).or_else(|| face_name(x, ttf_parser::name_id::POST_SCRIPT_NAME))).flatten();
+    let r = match name {
+        Some(n) => crate::foundation::string::new_string(m, &n),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+pub fn text_position(m: &Machine, c: Id) -> (f32, f32) {
+    m.objc.host::<ContextData>(c).map(|x| (x.g().text_matrix.tx, x.g().text_matrix.ty)).unwrap_or((0.0, 0.0))
+}
+
+pub fn fill_glyph_run(m: &mut Machine, c: Id, bytes: &[u8], size: f32, glyphs: &[(u16, f32)], origin: (f32, f32), color: [f32; 4]) {
+    let Ok(face) = ttf_parser::Face::parse(bytes, 0) else {
+        return;
+    };
+    let (tm, ctm, galpha) = {
+        let ctx = ctx_mut(m, c);
+        let g = ctx.g();
+        (g.text_matrix, g.ctm, g.alpha)
+    };
+    let scale = size / face.units_per_em().max(1) as f32;
+    let mut out = GlyphOutline { t: Affine::IDENTITY, polys: Vec::new(), cur: Vec::new() };
+    for (g, x) in glyphs {
+        let mut pen = tm;
+        pen.tx = origin.0 + x * tm.a;
+        pen.ty = origin.1 + x * tm.b;
+        out.t = Affine::scale(scale, scale).concat(&pen).concat(&ctm);
+        face.outline_glyph(ttf_parser::GlyphId(*g), &mut out);
+        out.finish();
+    }
+    fill_polys(m, c, &out.polys, [color[0], color[1], color[2], color[3] * galpha]);
+}
+
+pub fn new_font(m: &mut Machine, bytes: Vec<u8>) -> Id {
     if ttf_parser::Face::parse(&bytes, 0).is_err() {
         return NIL;
     }
@@ -2830,6 +3018,35 @@ fn color_create(m: &mut Machine) {
     m.ret_u32(o);
 }
 
+fn color_create_copy_with_alpha(m: &mut Machine) {
+    let (c, a): (Id, f32) = m.args();
+    if c == NIL {
+        m.ret_u32(0);
+        return;
+    }
+    let mut d = crate::uikit::misc::color_of(m, c);
+    d.a = a.clamp(0.0, 1.0);
+    let o = crate::uikit::misc::new_color(m, d);
+    m.ret_u32(o);
+}
+
+fn color_create_copy(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    if c == NIL {
+        m.ret_u32(0);
+        return;
+    }
+    let d = crate::uikit::misc::color_of(m, c);
+    let o = crate::uikit::misc::new_color(m, d);
+    m.ret_u32(o);
+}
+
+fn color_get_alpha(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let a = if c == NIL { 0.0 } else { crate::uikit::misc::color_of(m, c).a };
+    m.ret_f32(a);
+}
+
 fn color_retain(m: &mut Machine) {
     let (c,): (Id,) = m.args();
     let r = objc::retain(m, c);
@@ -3297,6 +3514,9 @@ fn clip_to_mask(m: &mut Machine) {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGContextSetBlendMode", set_blend_mode),
     ("_CGContextClipToMask", clip_to_mask),
+    ("_CGContextDrawTiledImage", draw_tiled_image),
+    ("_CGContextBeginTransparencyLayer", begin_transparency_layer),
+    ("_CGContextEndTransparencyLayer", end_transparency_layer),
     ("_CGContextShowText", show_text),
     ("_CGContextShowTextAtPoint", show_text_at_point),
     ("_CGFontGetCapHeight", font_cap_height),
@@ -3436,6 +3656,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGContextDrawLayerInRect", draw_layer_in_rect),
     ("_CGFontCreateWithDataProvider", font_create_with_provider),
     ("_CGFontCreateWithFontName", font_create_with_name),
+    ("_CGFontCopyFullName", font_copy_full_name),
     ("_CGFontRelease", cf_release_fn),
     ("_CGFontRetain", cf_retain_fn),
     ("_CGFontGetUnitsPerEm", font_units_per_em),
@@ -3470,6 +3691,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGContextSetInterpolationQuality", set_interpolation_quality),
     ("_CGImageGetBitmapInfo", image_bitmap_info),
     ("_CGColorCreate", color_create),
+    ("_CGColorCreateCopyWithAlpha", color_create_copy_with_alpha),
+    ("_CGColorCreateCopy", color_create_copy),
+    ("_CGColorGetAlpha", color_get_alpha),
     ("_CGColorRetain", color_retain),
     ("_CGColorRelease", color_release),
     ("_CGGradientCreateWithColors", gradient_create_with_colors),

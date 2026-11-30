@@ -71,7 +71,9 @@ fn bound_mut(m: &mut Machine, target: u32) -> Option<&mut TexInfo> {
 
 pub fn active_texture(m: &mut Machine) {
     let (t,): (u32,) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let unit = t.wrapping_sub(gl::TEXTURE0) as usize;
     if unit >= MAX_UNITS {
         set_error(m, gl::INVALID_ENUM);
@@ -83,7 +85,9 @@ pub fn active_texture(m: &mut Machine) {
 
 pub fn bind_texture(m: &mut Machine) {
     let (target, name): (u32, u32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     unsafe { host_gl(m).BindTexture(target, name) };
     if target == gl::TEXTURE_2D {
         let u = m.fw.gles.active_unit;
@@ -94,7 +98,9 @@ pub fn bind_texture(m: &mut Machine) {
 
 pub fn delete_textures(m: &mut Machine) {
     let (n, ptr): (i32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let v: Vec<u32> = (0..n.max(0) as u32).map(|i| m.mem().read_u32(ptr + i * 4)).collect();
     unsafe { host_gl(m).DeleteTextures(v.len() as i32, v.as_ptr()) };
     for t in v.into_iter().filter(|t| *t != 0) {
@@ -232,7 +238,9 @@ fn after_level0_change(m: &mut Machine, target: u32, level: i32) {
 }
 
 fn upload(m: &mut Machine, sub: bool, target: u32, level: i32, internal: i32, x: i32, y: i32, w: i32, h: i32, format: u32, ty: u32, pixels: GuestPtr) {
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if m.options.trace {
         let name = m.fw.gles.bound_2d[m.fw.gles.active_unit];
         crate::libc::write_stderr(format!("[trace]   tex {} name={name} level={level} {x},{y} {w}x{h} internal={internal:#x} format={format:#x} type={ty:#x} pixels={pixels:#x}
@@ -363,7 +371,9 @@ fn paletted(m: &mut Machine, target: u32, level: i32, format: u32, w: i32, h: i3
 
 pub fn compressed_tex_image_2d(m: &mut Machine) {
     let (target, level, internal, w, h, _border, size, data): (u32, i32, u32, i32, i32, i32, u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     let bytes = m.mem().bytes(data, size).to_vec();
     match internal {
         0x8C00..=0x8C03 => {
@@ -393,13 +403,17 @@ pub fn compressed_tex_image_2d(m: &mut Machine) {
 
 pub fn compressed_tex_sub_image_2d(m: &mut Machine) {
     let _: (u32, i32, i32, i32, i32, i32, u32, u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     set_error(m, gl::INVALID_OPERATION);
 }
 
 pub fn copy_tex_image_2d(m: &mut Machine) {
     let (target, level, internal, x, y, w, h, border): (u32, i32, u32, i32, i32, i32, i32, i32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     unsafe { host_gl(m).CopyTexImage2D(target, level, internal, x, y, w, h, border) };
     record_level(m, target, level, internal, w, h);
     after_level0_change(m, target, level);
@@ -407,14 +421,18 @@ pub fn copy_tex_image_2d(m: &mut Machine) {
 
 pub fn copy_tex_sub_image_2d(m: &mut Machine) {
     let (target, level, xo, yo, x, y, w, h): (u32, i32, i32, i32, i32, i32, i32, i32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     unsafe { host_gl(m).CopyTexSubImage2D(target, level, xo, yo, x, y, w, h) };
     after_level0_change(m, target, level);
 }
 
 pub fn generate_mipmap(m: &mut Machine) {
     let (target,): (u32,) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     unsafe { host_gl(m).GenerateMipmap(target) };
     if let Some(t) = bound_mut(m, target) {
         t.all_levels();
@@ -422,7 +440,9 @@ pub fn generate_mipmap(m: &mut Machine) {
 }
 
 fn tex_param(m: &mut Machine, target: u32, pname: u32, vals: &[f32], ints: &[i32]) {
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     match pname {
         GENERATE_MIPMAP if is_es1(m) => {
             if let Some(t) = bound_mut(m, target) {
@@ -512,7 +532,9 @@ pub fn tex_parameterxv(m: &mut Machine) {
 }
 
 fn tex_param_values(m: &mut Machine, target: u32, pname: u32) -> Option<Vec<f32>> {
-    require_context(m);
+    if !require_context(m) {
+        return None;
+    }
     match pname {
         GENERATE_MIPMAP if is_es1(m) => bound_mut(m, target).map(|t| vec![t.generate_mipmap as i32 as f32]),
         CROP_RECT if is_es1(m) => bound_mut(m, target).map(|t| t.crop.iter().map(|x| *x as f32).collect()),

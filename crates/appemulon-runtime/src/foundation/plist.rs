@@ -1,6 +1,6 @@
 use super::number::{number_of, NumberData};
 use crate::objc::{self, ClassTemplate, Class, Id, Sel, NIL};
-use crate::Machine;
+use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 use plist::Value;
 
@@ -206,6 +206,100 @@ fn data_from_property_list_old(m: &mut Machine) {
     let r = if ok { super::data::new_data_autoreleased(m, &buf) } else { 0 };
     m.ret_u32(r);
 }
+
+fn cf_parse(m: &mut Machine, data: Id, mutability: u32) -> Result<(Id, u32), String> {
+    if data == NIL {
+        return Err("Cannot parse a NULL or zero-length data".to_string());
+    }
+    let bytes = super::data::bytes_of(m, data);
+    let v = Value::from_reader(std::io::Cursor::new(&bytes)).map_err(|e| e.to_string())?;
+    let format = if bytes.starts_with(b"bplist") { 200 } else { 100 };
+    Ok((from_plist(m, &v, mutability != 0), format))
+}
+
+fn cf_create_from_xml_data(m: &mut Machine) {
+    let (_alloc, data, mutability, err): (GuestPtr, Id, u32, GuestPtr) = m.args();
+    match cf_parse(m, data, mutability) {
+        Ok((o, _)) => m.ret_u32(o),
+        Err(e) => {
+            if err != 0 {
+                let s = super::string::new_string(m, &e);
+                m.mem_mut().write_u32(err, s);
+            }
+            m.ret_u32(0);
+        }
+    }
+}
+
+fn cf_create_with_data(m: &mut Machine) {
+    let (_alloc, data, options, format, err): (GuestPtr, Id, u32, GuestPtr, GuestPtr) = m.args();
+    match cf_parse(m, data, options) {
+        Ok((o, f)) => {
+            if format != 0 {
+                m.mem_mut().write_u32(format, f);
+            }
+            m.ret_u32(o);
+        }
+        Err(e) => {
+            if err != 0 {
+                let er = super::error::new_error(m, "NSCocoaErrorDomain", 3840, &e);
+                objc::retain(m, er);
+                m.mem_mut().write_u32(err, er);
+            }
+            m.ret_u32(0);
+        }
+    }
+}
+
+fn cf_serialize(m: &mut Machine, obj: Id, format: u32) -> Option<Id> {
+    let v = to_plist(m, obj)?;
+    let mut buf = Vec::new();
+    let ok = match format {
+        200 => v.to_writer_binary(&mut buf).is_ok(),
+        100 => v.to_writer_xml(&mut buf).is_ok(),
+        other => m.crash(&format!("CFPropertyList: writing format {other} is not implemented (only XML and binary)")),
+    };
+    if !ok {
+        return None;
+    }
+    let d = super::data::new_data_autoreleased(m, &buf);
+    Some(objc::retain(m, d))
+}
+
+fn cf_create_xml_data(m: &mut Machine) {
+    let (_alloc, obj): (GuestPtr, Id) = m.args();
+    let r = cf_serialize(m, obj, 100).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn cf_create_data(m: &mut Machine) {
+    let (_alloc, obj, format, _options, err): (GuestPtr, Id, u32, u32, GuestPtr) = m.args();
+    match cf_serialize(m, obj, format) {
+        Some(d) => m.ret_u32(d),
+        None => {
+            if err != 0 {
+                let er = super::error::new_error(m, "NSCocoaErrorDomain", 3851, "Property list invalid for format");
+                objc::retain(m, er);
+                m.mem_mut().write_u32(err, er);
+            }
+            m.ret_u32(0);
+        }
+    }
+}
+
+fn cf_is_valid(m: &mut Machine) {
+    let (obj, format): (Id, u32) = m.args();
+    let ok = (format == 100 || format == 200) && to_plist(m, obj).is_some();
+    m.ret_bool(ok);
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_CFPropertyListCreateFromXMLData", cf_create_from_xml_data),
+    ("_CFPropertyListCreateWithData", cf_create_with_data),
+    ("_CFPropertyListCreateXMLData", cf_create_xml_data),
+    ("_CFPropertyListCreateData", cf_create_data),
+    ("_CFPropertyListIsValid", cf_is_valid),
+];
 
 pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
     name: "NSPropertyListSerialization",

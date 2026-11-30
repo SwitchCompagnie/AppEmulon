@@ -276,6 +276,7 @@ fn prepare(m: &mut Machine, this: Id) -> bool {
     post(m, this, "MPMovieNaturalSizeAvailableNotification", NIL);
     post(m, this, "MPMovieDurationAvailableNotification", NIL);
     post(m, this, "MPMoviePlayerLoadStateDidChangeNotification", NIL);
+    post(m, this, "MPMediaPlaybackIsPreparedToPlayDidChangeNotification", NIL);
     post(m, this, "MPMoviePlayerContentPreloadDidFinishNotification", NIL);
     true
 }

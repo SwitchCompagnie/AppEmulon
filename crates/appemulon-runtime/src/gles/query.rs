@@ -89,7 +89,9 @@ fn host_values(m: &Machine, pname: u32, as_int: bool) -> Vals {
 }
 
 fn values(m: &mut Machine, pname: u32, as_int: bool) -> Vals {
-    require_context(m);
+    if !require_context(m) {
+        return Vals::Int(Vec::new());
+    }
     if let Some(v) = own_values(m, pname) {
         return v;
     }
@@ -143,7 +145,9 @@ pub fn get_booleanv(m: &mut Machine) {
 
 pub fn enable(m: &mut Machine) {
     let (cap,): (u32,) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if is_es1(m) && es1::set_cap(m, cap, true) {
         return;
     }
@@ -152,7 +156,9 @@ pub fn enable(m: &mut Machine) {
 
 pub fn disable(m: &mut Machine) {
     let (cap,): (u32,) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if is_es1(m) && es1::set_cap(m, cap, false) {
         return;
     }
@@ -161,7 +167,9 @@ pub fn disable(m: &mut Machine) {
 
 pub fn is_enabled(m: &mut Machine) {
     let (cap,): (u32,) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if is_es1(m) {
         if let Some(v) = es1::cap(m, cap) {
             m.ret_bool(v);

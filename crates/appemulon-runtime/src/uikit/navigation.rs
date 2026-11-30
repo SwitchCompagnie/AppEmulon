@@ -951,6 +951,18 @@ fn nav_load_view(m: &mut Machine) {
     nav_layout(m, this);
 }
 
+fn bar_view_hidden(m: &Machine, bar: Id) -> bool {
+    bar != NIL && m.objc.host::<ViewData>(bar).is_some_and(|d| d.hidden)
+}
+
+pub fn relayout_container(m: &mut Machine, vc: Id) {
+    if objc::is_kind_of(m, vc, "UINavigationController") {
+        nav_layout(m, vc);
+    } else if objc::is_kind_of(m, vc, "UITabBarController") {
+        tab_layout(m, vc);
+    }
+}
+
 pub fn nav_layout(m: &mut Machine, this: Id) {
     let v = controller::loaded_view(m, this);
     if v == NIL {
@@ -962,6 +974,7 @@ pub fn nav_layout(m: &mut Machine, this: Id) {
         let d = nav(m, this);
         (d.bar, d.toolbar, d.bar_hidden, d.toolbar_hidden, d.stack.last().copied().unwrap_or(NIL))
     };
+    let hidden = hidden || bar_view_hidden(m, bar_obj);
     let bh = bar_height(m);
     let mut content = b;
     if hidden {
@@ -1203,19 +1216,28 @@ fn nav_toolbar_getter(m: &mut Machine) {
 
 fn nav_bar_hidden(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let r = nav(m, this).bar_hidden;
+    let b = nav(m, this).bar;
+    let r = nav(m, this).bar_hidden || bar_view_hidden(m, b);
     m.ret_bool(r);
 }
 
 fn nav_set_bar_hidden(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, bool) = m.args();
     nav(m, this).bar_hidden = v;
+    let b = nav(m, this).bar;
+    if b != NIL {
+        msg(m, b, "setHidden:", &[v as u32]);
+    }
     nav_layout(m, this);
 }
 
 fn nav_set_bar_hidden_animated(m: &mut Machine) {
     let (this, _sel, v, _a): (Id, Sel, bool, bool) = m.args();
     nav(m, this).bar_hidden = v;
+    let b = nav(m, this).bar;
+    if b != NIL {
+        msg(m, b, "setHidden:", &[v as u32]);
+    }
     nav_layout(m, this);
 }
 

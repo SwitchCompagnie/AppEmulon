@@ -76,6 +76,35 @@ pub fn release_block(m: &mut Machine, b: GuestPtr) {
     m.heap.free(b);
 }
 
+fn imp_implementation_with_block(m: &mut Machine) {
+    let (b,): (GuestPtr,) = m.args();
+    let block = copy_block(m, b);
+    let imp = m.heap.alloc(16);
+    let code = [0xE1A0_1000u32, 0xE59F_0000, 0xE590_F00C, block];
+    for (i, w) in code.iter().enumerate() {
+        m.mem_mut().write_u32(imp + i as u32 * 4, *w);
+    }
+    m.fw.libc.block_imps.insert(imp, block);
+    m.ret_u32(imp);
+}
+
+fn imp_get_block(m: &mut Machine) {
+    let (imp,): (GuestPtr,) = m.args();
+    let r = m.fw.libc.block_imps.get(&imp).copied().unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn imp_remove_block(m: &mut Machine) {
+    let (imp,): (GuestPtr,) = m.args();
+    let Some(block) = m.fw.libc.block_imps.remove(&imp) else {
+        m.ret_bool(false);
+        return;
+    };
+    release_block(m, block);
+    m.heap.free(imp);
+    m.ret_bool(true);
+}
+
 fn block_copy(m: &mut Machine) {
     let (b,): (GuestPtr,) = m.args();
     let r = copy_block(m, b);
@@ -219,6 +248,9 @@ fn malloc_block_class_sym(m: &mut Machine) -> GuestPtr {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__Block_copy", block_copy),
+    ("_imp_implementationWithBlock", imp_implementation_with_block),
+    ("_imp_getBlock", imp_get_block),
+    ("_imp_removeBlock", imp_remove_block),
     ("__Block_release", block_release),
     ("__Block_object_assign", block_object_assign),
     ("__Block_object_dispose", block_object_dispose),

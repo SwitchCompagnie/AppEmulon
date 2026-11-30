@@ -21,6 +21,7 @@ pub mod cf;
 pub mod cf2;
 pub mod cf3;
 pub mod cg;
+pub mod coretext;
 pub mod commoncrypto;
 pub mod devices;
 pub mod localnet;
@@ -51,6 +52,7 @@ pub struct State {
     pub uikit: uikit::State,
     pub gles: gles::State,
     pub cg: cg::State,
+    pub coretext: coretext::State,
     pub audio: audio::State,
     pub cf: cf::State,
     pub cf5: cf5::State,
@@ -83,6 +85,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     libc::string::FUNCTIONS,
     libc::stdlib::FUNCTIONS,
     libc::regex::FUNCTIONS,
+    libc::uregex::FUNCTIONS,
     libc::stdio::FUNCTIONS,
     libc::posix::FUNCTIONS,
     libc::system::FUNCTIONS,
@@ -113,12 +116,14 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     cxx::libcxx_io::FUNCTIONS,
     foundation::FUNCTIONS,
     foundation::lock::FUNCTIONS,
+    foundation::plist::FUNCTIONS,
     uikit::FUNCTIONS,
     crate::uikit::image::FUNCTIONS,
     gles::FUNCTIONS,
     gles::ES1_FUNCTIONS,
     cf::FUNCTIONS,
     cg::FUNCTIONS,
+    coretext::FUNCTIONS,
     audio::FUNCTIONS,
     audiofile::FUNCTIONS,
     extaudiofile::FUNCTIONS,
@@ -212,6 +217,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(movieplayer::VC_CLASSES);
     v.push(avsession::CLASSES);
     v.push(security::CLASSES);
+    v.push(coretext::CLASSES);
     v.push(cf4::CLASSES);
     v.push(addressbook::CLASSES);
     v

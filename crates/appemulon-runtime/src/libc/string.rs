@@ -143,6 +143,34 @@ fn stpcpy(m: &mut Machine) {
     m.ret_u32(dst + n);
 }
 
+fn stpncpy(m: &mut Machine) {
+    let (dst, src, n): (GuestPtr, GuestPtr, u32) = m.args();
+    let s = bounded(m, src, n);
+    let len = s.len() as u32;
+    m.mem_mut().write_bytes(dst, &s);
+    if len < n {
+        m.mem_mut().fill(dst + len, 0, n - len);
+    }
+    m.ret_u32(dst + len);
+}
+
+const SIGNAL_NAMES: [&str; 32] = [
+    "Signal 0", "Hangup", "Interrupt", "Quit", "Illegal instruction", "Trace/BPT trap", "Abort trap", "EMT trap",
+    "Floating point exception", "Killed", "Bus error", "Segmentation fault", "Bad system call", "Broken pipe", "Alarm clock", "Terminated",
+    "Urgent I/O condition", "Suspended (signal)", "Suspended", "Continued", "Child exited", "Stopped (tty input)", "Stopped (tty output)", "I/O possible",
+    "Cputime limit exceeded", "Filesize limit exceeded", "Virtual timer expired", "Profiling timer expired", "Window size changes", "Information request", "User defined signal 1", "User defined signal 2",
+];
+
+fn strsignal(m: &mut Machine) {
+    let (sig,): (i32,) = m.args();
+    let text = match SIGNAL_NAMES.get(sig as usize) {
+        Some(s) if sig > 0 => s.to_string(),
+        _ => format!("Unknown signal: {sig}"),
+    };
+    let p = m.alloc_static_cstr(&text);
+    m.ret_u32(p);
+}
+
 fn strncpy(m: &mut Machine) {
     let (dst, src, n): (GuestPtr, GuestPtr, u32) = m.args();
     let s = bounded(m, src, n);
@@ -381,6 +409,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_strncasecmp", strncasecmp),
     ("_strcpy", strcpy),
     ("_stpcpy", stpcpy),
+    ("_stpncpy", stpncpy),
+    ("_strsignal", strsignal),
     ("_strncpy", strncpy),
     ("_strlcpy", strlcpy),
     ("_strcat", strcat),

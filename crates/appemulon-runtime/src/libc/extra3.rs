@@ -281,6 +281,46 @@ fn host_page_size(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn inet_ntop(m: &mut Machine) {
+    let (af, src, dst, size): (i32, GuestPtr, GuestPtr, u32) = m.args();
+    let text = match af {
+        2 => {
+            let b = m.mem().bytes(src, 4).to_vec();
+            format!("{}.{}.{}.{}", b[0], b[1], b[2], b[3])
+        }
+        30 => {
+            let mut b = [0u8; 16];
+            b.copy_from_slice(m.mem().bytes(src, 16));
+            std::net::Ipv6Addr::from(b).to_string()
+        }
+        _ => {
+            set_errno(m, 47);
+            m.ret_u32(0);
+            return;
+        }
+    };
+    if text.len() as u32 + 1 > size {
+        set_errno(m, 28);
+        m.ret_u32(0);
+        return;
+    }
+    m.mem_mut().write_bytes(dst, text.as_bytes());
+    m.mem_mut().write_u8(dst + text.len() as u32, 0);
+    m.ret_u32(dst);
+}
+
+fn in6addr_any(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(16);
+    m.mem_mut().fill(p, 0, 16);
+    p
+}
+
+fn in6addr_loopback(m: &mut Machine) -> GuestPtr {
+    let p = in6addr_any(m);
+    m.mem_mut().write_u8(p + 15, 1);
+    p
+}
+
 fn inet_ntoa(m: &mut Machine) {
     let (a,): (u32,) = m.args();
     if m.fw.libc.extra3.inet_buf == 0 {
@@ -745,6 +785,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_getppid", getppid),
     ("_host_page_size", host_page_size),
     ("_inet_ntoa", inet_ntoa),
+    ("_inet_ntop", inet_ntop),
     ("_mach_error_string", mach_error_string),
     ("_mbstowcs", mbstowcs),
     ("_wcstombs", wcstombs),
@@ -774,4 +815,4 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_NSVersionOfLinkTimeLibrary", version_of_link_time_library),
 ];
 
-pub const DATA: &[(&str, DataFn)] = &[("_NDR_record", ndr_record), ("_sys_signame", sys_signame)];
+pub const DATA: &[(&str, DataFn)] = &[("_NDR_record", ndr_record), ("_sys_signame", sys_signame), ("_in6addr_any", in6addr_any), ("_in6addr_loopback", in6addr_loopback)];

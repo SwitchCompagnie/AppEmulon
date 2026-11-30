@@ -71,7 +71,9 @@ fn set_pointer(m: &Machine, loc: u32, a: &Attrib, p: *const c_void) {
 
 pub fn vertex_attrib_pointer(m: &mut Machine) {
     let (i, size, ty, norm, stride, ptr): (u32, i32, u32, u8, i32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if i as usize >= MAX_ATTRIBS || !(1..=4).contains(&size) || stride < 0 {
         set_error(m, gl::INVALID_VALUE);
         return;
@@ -91,7 +93,9 @@ pub fn vertex_attrib_pointer(m: &mut Machine) {
 
 pub fn enable_vertex_attrib_array(m: &mut Machine) {
     let (i,): (u32,) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if i as usize >= MAX_ATTRIBS {
         set_error(m, gl::INVALID_VALUE);
         return;
@@ -102,7 +106,9 @@ pub fn enable_vertex_attrib_array(m: &mut Machine) {
 
 pub fn disable_vertex_attrib_array(m: &mut Machine) {
     let (i,): (u32,) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if i as usize >= MAX_ATTRIBS {
         set_error(m, gl::INVALID_VALUE);
         return;
@@ -139,7 +145,9 @@ fn attrib_value(m: &mut Machine, i: u32, pname: u32) -> Option<[f32; 4]> {
 
 pub fn get_vertex_attribfv(m: &mut Machine) {
     let (i, pname, out): (u32, u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if let Some(v) = attrib_value(m, i, pname) {
         let n = if pname == 0x8626 { 4 } else { 1 };
         for (k, x) in v.iter().take(n).enumerate() {
@@ -150,7 +158,9 @@ pub fn get_vertex_attribfv(m: &mut Machine) {
 
 pub fn get_vertex_attribiv(m: &mut Machine) {
     let (i, pname, out): (u32, u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if let Some(v) = attrib_value(m, i, pname) {
         let n = if pname == 0x8626 { 4 } else { 1 };
         for (k, x) in v.iter().take(n).enumerate() {
@@ -161,7 +171,9 @@ pub fn get_vertex_attribiv(m: &mut Machine) {
 
 pub fn get_vertex_attrib_pointerv(m: &mut Machine) {
     let (i, pname, out): (u32, u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if i as usize >= MAX_ATTRIBS || pname != 0x8645 {
         set_error(m, if pname != 0x8645 { gl::INVALID_ENUM } else { gl::INVALID_VALUE });
         return;
@@ -344,7 +356,9 @@ fn es2_draw(m: &mut Machine, mode: u32, call: Call) {
 
 pub fn draw_arrays(m: &mut Machine) {
     let (mode, first, count): (u32, i32, i32) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if count < 0 || first < 0 {
         set_error(m, gl::INVALID_VALUE);
         return;
@@ -362,7 +376,9 @@ pub fn draw_arrays(m: &mut Machine) {
 
 pub fn draw_elements(m: &mut Machine) {
     let (mode, count, ty, indices): (u32, i32, u32, GuestPtr) = m.args();
-    require_context(m);
+    if !require_context(m) {
+        return;
+    }
     if count < 0 {
         set_error(m, gl::INVALID_VALUE);
         return;

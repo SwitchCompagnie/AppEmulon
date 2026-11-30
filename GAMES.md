@@ -19,6 +19,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | Arkanoid | 1.0 | Playable |
 | Nyan Cat Adventure | 1.0 | Playable |
 | Temple Run | 1.5 | Playable |
+| Mega Run | 1.6.1 | Playable |
 | TRON: Legacy | 1.31 | Starts and reaches its menus |
 | Jetpack Joyride | 1.6.2 | Reaches the title screen (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Reaches the title screen |

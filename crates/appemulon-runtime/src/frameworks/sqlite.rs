@@ -23,6 +23,7 @@ pub struct Stmt {
 pub struct State {
     pub dbs: HashMap<GuestPtr, Db>,
     pub stmts: HashMap<GuestPtr, Stmt>,
+    pub sql_text: HashMap<GuestPtr, GuestPtr>,
 }
 
 fn host_path(m: &Machine, path: &str) -> Option<String> {
@@ -282,7 +283,49 @@ fn sqlite3_finalize(m: &mut Machine) {
     for p in st.column_names {
         m.heap.free(p);
     }
+    if let Some(p) = m.fw.sqlite.sql_text.remove(&h) {
+        m.heap.free(p);
+    }
     m.ret_i32(rc);
+}
+
+fn sqlite3_next_stmt(m: &mut Machine) {
+    let (db, after): (GuestPtr, GuestPtr) = m.args();
+    let Some(raw_db) = db_raw(m, db) else {
+        m.ret_u32(0);
+        return;
+    };
+    let raw_after = if after == 0 { std::ptr::null_mut() } else { m.fw.sqlite.stmts.get(&after).map(|s| s.raw).unwrap_or(std::ptr::null_mut()) };
+    if after != 0 && raw_after.is_null() {
+        m.ret_u32(0);
+        return;
+    }
+    let next = unsafe { ffi::sqlite3_next_stmt(raw_db, raw_after) };
+    let r = if next.is_null() { 0 } else { m.fw.sqlite.stmts.iter().find(|(_, s)| s.raw == next).map(|(h, _)| *h).unwrap_or(0) };
+    m.ret_u32(r);
+}
+
+fn sqlite3_sql(m: &mut Machine) {
+    let (h,): (GuestPtr,) = m.args();
+    if let Some(p) = m.fw.sqlite.sql_text.get(&h) {
+        let p = *p;
+        m.ret_u32(p);
+        return;
+    }
+    let Some(raw) = m.fw.sqlite.stmts.get(&h).map(|s| s.raw) else {
+        m.ret_u32(0);
+        return;
+    };
+    let text = unsafe { ffi::sqlite3_sql(raw) };
+    if text.is_null() {
+        m.ret_u32(0);
+        return;
+    }
+    let bytes = unsafe { CStr::from_ptr(text) }.to_bytes().to_vec();
+    let p = m.heap.alloc(bytes.len() as u32 + 1);
+    m.mem_mut().write_cstr(p, &bytes);
+    m.fw.sqlite.sql_text.insert(h, p);
+    m.ret_u32(p);
 }
 
 fn db_raw(m: &Machine, h: GuestPtr) -> Option<*mut ffi::sqlite3> {
@@ -577,6 +620,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_sqlite3_step", sqlite3_step),
     ("_sqlite3_reset", sqlite3_reset),
     ("_sqlite3_finalize", sqlite3_finalize),
+    ("_sqlite3_next_stmt", sqlite3_next_stmt),
+    ("_sqlite3_sql", sqlite3_sql),
     ("_sqlite3_bind_int", sqlite3_bind_int),
     ("_sqlite3_bind_double", sqlite3_bind_double),
     ("_sqlite3_bind_text", sqlite3_bind_text),
