@@ -1,5 +1,5 @@
 use crate::objc::{
-    self, alloc_object, free_object, isa, msg, msg_send, pop_pool, push_pool, raw_autorelease,
+    self, alloc_object, free_object, isa, msg, pop_pool, push_pool, raw_autorelease,
     raw_release, raw_retain, retain_count, ClassTemplate, Class, Id, Sel, NIL,
 };
 use crate::Machine;
@@ -180,20 +180,17 @@ fn method_for_selector(m: &mut Machine) {
 
 fn perform_selector(m: &mut Machine) {
     let (this, _sel, s): (Id, Sel, Sel) = m.args();
-    let r = msg_send(m, this, s, &[]);
-    m.ret_u64(r.0 as u64 | ((r.1 as u64) << 32));
+    super::thread::tail_send(m, this, s, &[]);
 }
 
 fn perform_selector_with(m: &mut Machine) {
     let (this, _sel, s, a): (Id, Sel, Sel, Id) = m.args();
-    let r = msg_send(m, this, s, &[a]);
-    m.ret_u32(r.0);
+    super::thread::tail_send(m, this, s, &[a]);
 }
 
 fn perform_selector_with_with(m: &mut Machine) {
     let (this, _sel, s, a, b): (Id, Sel, Sel, Id, Id) = m.args();
-    let r = msg_send(m, this, s, &[a, b]);
-    m.ret_u32(r.0);
+    super::thread::tail_send(m, this, s, &[a, b]);
 }
 
 fn perform_after_delay(m: &mut Machine) {
@@ -203,11 +200,11 @@ fn perform_after_delay(m: &mut Machine) {
 
 fn perform_on_main_thread(m: &mut Machine) {
     let (this, _sel, s, arg, wait): (Id, Sel, Sel, Id, bool) = m.args();
-    if wait {
-        msg_send(m, this, s, &[arg]);
-    } else {
+    if !wait {
         super::runloop::schedule_perform(m, this, s, arg, 0.0);
+        return;
     }
+    perform_on(m, this, s, 0, arg, wait);
 }
 
 fn perform_on_thread(m: &mut Machine) {
@@ -217,9 +214,13 @@ fn perform_on_thread(m: &mut Machine) {
     if tid == u32::MAX {
         objc::raise_exception(m, "NSInvalidArgumentException", "-[NSObject performSelector:onThread:withObject:waitUntilDone:]: target thread exited while waiting for the perform");
     }
+    perform_on(m, this, s, tid, arg, wait);
+}
+
+fn perform_on(m: &mut Machine, this: Id, s: Sel, tid: u32, arg: Id, wait: bool) {
     let me = crate::thread::current_id(m);
     if wait && tid == me {
-        msg_send(m, this, s, &[arg]);
+        super::thread::tail_send(m, this, s, &[arg]);
         return;
     }
     let key = (me, this, s);
