@@ -42,6 +42,7 @@ struct GState {
     text_matrix: Affine,
     char_spacing: f32,
     text_mode: u32,
+    blend: i32,
 }
 
 impl GState {
@@ -63,6 +64,7 @@ impl GState {
             text_matrix: Affine::IDENTITY,
             char_spacing: 0.0,
             text_mode: 0,
+            blend: 0,
         }
     }
 }
@@ -81,6 +83,7 @@ pub struct ContextData {
     current: Option<(f32, f32)>,
     space: Id,
     clip: Option<std::rc::Rc<Vec<u8>>>,
+    blend: i32,
 }
 
 impl ContextData {
@@ -243,6 +246,7 @@ fn bitmap_context_create(m: &mut Machine) {
         current: None,
         space: NIL,
         clip: None,
+        blend: 0,
     };
     if components == 3 && alpha_info == 0 {
         m.ret_u32(0);
@@ -287,6 +291,12 @@ fn blend_pixel(m: &mut Machine, ctx: &ContextData, x: i32, y: i32, src: [f32; 4]
     let bpp = ctx.bytes_per_pixel();
     let addr = ctx.data + row as u32 * ctx.bpr + x as u32 * bpp;
     let clip = ctx.clip.as_ref().map(|c| c[y as usize * ctx.width as usize + x as usize] as f32 / 255.0).unwrap_or(1.0);
+    if ctx.blend != 0 {
+        let fmt = PixelFormat::of(ctx);
+        let px = m.mem_mut().bytes_mut(addr, bpp);
+        fmt.composite(px, [src[0], src[1], src[2]], src[3].clamp(0.0, 1.0), (cov * clip).clamp(0.0, 1.0), ctx.blend);
+        return;
+    }
     let a = (src[3] * cov * clip).clamp(0.0, 1.0);
     if a <= 0.0 {
         return;
@@ -392,7 +402,178 @@ struct PixelFormat {
     premul: bool,
 }
 
+fn lum(c: [f32; 3]) -> f32 {
+    0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+}
+
+fn clip_color(c: [f32; 3]) -> [f32; 3] {
+    let l = lum(c);
+    let n = c[0].min(c[1]).min(c[2]);
+    let x = c[0].max(c[1]).max(c[2]);
+    let mut out = c;
+    for v in out.iter_mut() {
+        if n < 0.0 {
+            *v = l + (*v - l) * l / (l - n);
+        }
+        if x > 1.0 {
+            *v = l + (*v - l) * (1.0 - l) / (x - l);
+        }
+    }
+    out
+}
+
+fn set_lum(c: [f32; 3], l: f32) -> [f32; 3] {
+    let d = l - lum(c);
+    clip_color([c[0] + d, c[1] + d, c[2] + d])
+}
+
+fn sat(c: [f32; 3]) -> f32 {
+    c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
+}
+
+fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
+    let mut idx = [0usize, 1, 2];
+    idx.sort_by(|a, b| c[*a].total_cmp(&c[*b]));
+    let (lo, mid, hi) = (idx[0], idx[1], idx[2]);
+    let mut out = [0f32; 3];
+    if c[hi] > c[lo] {
+        out[mid] = (c[mid] - c[lo]) * s / (c[hi] - c[lo]);
+        out[hi] = s;
+    }
+    out
+}
+
+fn hard_light(b: f32, s: f32) -> f32 {
+    if s <= 0.5 { b * 2.0 * s } else { let t = 2.0 * s - 1.0; b + t - b * t }
+}
+
+fn separable(mode: i32, b: f32, s: f32) -> f32 {
+    match mode {
+        1 => b * s,
+        2 => b + s - b * s,
+        3 => hard_light(s, b),
+        4 => b.min(s),
+        5 => b.max(s),
+        6 => {
+            if b <= 0.0 {
+                0.0
+            } else if s >= 1.0 {
+                1.0
+            } else {
+                (b / (1.0 - s)).min(1.0)
+            }
+        }
+        7 => {
+            if b >= 1.0 {
+                1.0
+            } else if s <= 0.0 {
+                0.0
+            } else {
+                1.0 - ((1.0 - b) / s).min(1.0)
+            }
+        }
+        8 => {
+            if s <= 0.5 {
+                b - (1.0 - 2.0 * s) * b * (1.0 - b)
+            } else {
+                let d = if b <= 0.25 { ((16.0 * b - 12.0) * b + 4.0) * b } else { b.sqrt() };
+                b + (2.0 * s - 1.0) * (d - b)
+            }
+        }
+        9 => hard_light(b, s),
+        10 => (b - s).abs(),
+        11 => b + s - 2.0 * b * s,
+        _ => s,
+    }
+}
+
+fn blend_colors(mode: i32, b: [f32; 3], s: [f32; 3]) -> [f32; 3] {
+    match mode {
+        12 => set_lum(set_sat(s, sat(b)), lum(b)),
+        13 => set_lum(set_sat(b, sat(s)), lum(b)),
+        14 => set_lum(s, lum(b)),
+        15 => set_lum(b, lum(s)),
+        _ => [separable(mode, b[0], s[0]), separable(mode, b[1], s[1]), separable(mode, b[2], s[2])],
+    }
+}
+
+fn composite_mode(mode: i32, s: [f32; 3], sa: f32, dp: [f32; 3], da: f32) -> ([f32; 3], f32) {
+    let sp = [s[0] * sa, s[1] * sa, s[2] * sa];
+    let pd = |fs: f32, fd: f32| -> ([f32; 3], f32) { ([0, 1, 2].map(|k| sp[k] * fs + dp[k] * fd), sa * fs + da * fd) };
+    match mode {
+        16 => ([0.0; 3], 0.0),
+        17 => (sp, sa),
+        18 => pd(da, 0.0),
+        19 => pd(1.0 - da, 0.0),
+        20 => pd(da, 1.0 - sa),
+        21 => pd(1.0 - da, 1.0),
+        22 => pd(0.0, sa),
+        23 => pd(0.0, 1.0 - sa),
+        24 => pd(1.0 - da, sa),
+        25 => pd(1.0 - da, 1.0 - sa),
+        26 => {
+            let ra = (sa + da).min(1.0);
+            ([0, 1, 2].map(|k| (ra - ((da - dp[k]) + (sa - sp[k]))).max(0.0)), ra)
+        }
+        27 => ([0, 1, 2].map(|k| (sp[k] + dp[k]).min(1.0)), (sa + da).min(1.0)),
+        _ => {
+            let d = if da > 0.0 { [dp[0] / da, dp[1] / da, dp[2] / da] } else { [0.0; 3] };
+            let mixed = blend_colors(mode, d, s);
+            let ra = sa + da * (1.0 - sa);
+            ([0, 1, 2].map(|k| sa * (1.0 - da) * s[k] + sa * da * mixed[k] + (1.0 - sa) * dp[k]), ra)
+        }
+    }
+}
+
 impl PixelFormat {
+    fn read_premul(&self, px: &[u8]) -> ([f32; 3], f32) {
+        let f = |v: u8| v as f32 / 255.0;
+        match (self.bpp, self.components) {
+            (1, 0) => ([0.0; 3], f(px[0])),
+            (1, _) => ([f(px[0]); 3], 1.0),
+            (2, _) => ([f(px[0]); 3], f(px[1])),
+            _ => {
+                let l = self.layout;
+                let a = if self.has_alpha { f(px[l[3]]) } else { 1.0 };
+                let c = [f(px[l[0]]), f(px[l[1]]), f(px[l[2]])];
+                if self.premul || !self.has_alpha { (c, a) } else { (c.map(|v| v * a), a) }
+            }
+        }
+    }
+
+    fn write_premul(&self, px: &mut [u8], c: [f32; 3], a: f32) {
+        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        match (self.bpp, self.components) {
+            (1, 0) => px[0] = q(a),
+            (1, _) => px[0] = q(lum(c)),
+            (2, _) => {
+                px[0] = q(lum(c));
+                px[1] = q(a);
+            }
+            _ => {
+                let l = self.layout;
+                let straight = self.has_alpha && !self.premul;
+                for k in 0..3 {
+                    px[l[k]] = q(if straight { if a > 0.0 { c[k] / a } else { 0.0 } } else { c[k] });
+                }
+                if self.has_alpha {
+                    px[l[3]] = q(a);
+                }
+            }
+        }
+    }
+
+    fn composite(&self, px: &mut [u8], s: [f32; 3], sa: f32, coverage: f32, mode: i32) {
+        if coverage <= 0.0 {
+            return;
+        }
+        let (dp, da) = self.read_premul(px);
+        let (rp, ra) = composite_mode(mode, s, sa, dp, da);
+        let out = [0, 1, 2].map(|k| dp[k] + (rp[k] - dp[k]) * coverage);
+        let oa = da + (ra - da) * coverage;
+        self.write_premul(px, out, oa);
+    }
+
     fn of(c: &ContextData) -> Self {
         PixelFormat {
             bpp: c.bytes_per_pixel() as usize,
@@ -503,6 +684,7 @@ pub fn new_bitmap_context(m: &mut Machine, w: u32, h: u32) -> Id {
         current: None,
         space,
         clip: None,
+        blend: 0,
     };
     let cls = objc::class_named(m, "CGContext");
     let o = alloc_object(m, cls);
@@ -590,6 +772,7 @@ pub fn draw_image_in(m: &mut Machine, c: Id, r: Rect, img: Id) {
     };
     let (ctm, galpha, cw, ch, data, bpr) = (ctx.g().ctm, ctx.g().alpha, ctx.width, ctx.height, ctx.data, ctx.bpr);
     let clip = ctx.g().clip.clone();
+    let mode = ctx.g().blend;
     let fmt = PixelFormat::of(ctx);
     let Some(image) = m.objc.host_data.remove(&img) else {
         return;
@@ -631,7 +814,12 @@ pub fn draw_image_in(m: &mut Machine, c: Id, r: Rect, img: Id) {
                         s[3] = ((s[3] as u32 * c[dy as usize * cw as usize + dx as usize] as u32 + 127) / 255) as u8;
                     }
                     let o = row + dx as usize * fmt.bpp;
-                    fmt.blend(&mut buf[o..o + fmt.bpp], s);
+                    if mode == 0 {
+                        fmt.blend(&mut buf[o..o + fmt.bpp], s);
+                    } else {
+                        let f = |v: u8| v as f32 / 255.0;
+                        fmt.composite(&mut buf[o..o + fmt.bpp], [f(s[0]), f(s[1]), f(s[2])], f(s[3]), 1.0, mode);
+                    }
                 }
                 ux += inv.a;
                 uy += inv.b;
@@ -697,6 +885,7 @@ fn snapshot_ctx(m: &Machine, c: Id) -> ContextData {
         current: None,
         space: NIL,
         clip: x.g().clip.clone(),
+        blend: x.g().blend,
     }
 }
 
@@ -2267,7 +2456,10 @@ fn set_font(m: &mut Machine) {
 }
 
 fn select_font(m: &mut Machine) {
-    let (c, name, size, _encoding): (Id, GuestPtr, f32, u32) = m.args();
+    let (c, name, size, encoding): (Id, GuestPtr, f32, u32) = m.args();
+    if encoding > 1 {
+        m.crash(&format!("CGContextSelectFont with text encoding {encoding} is not valid"));
+    }
     let n = if name == 0 { String::new() } else { m.mem().cstr(name).to_string() };
     let bold = n.contains("Bold") || n.contains("Black") || n.contains("Heavy");
     let Some(bytes) = crate::uikit::text::font_data(bold) else {
@@ -2420,6 +2612,54 @@ fn draw_glyphs(m: &mut Machine, c: Id, glyphs: &[u16]) {
     if mode == 1 || mode == 2 {
         stroke_device(m, c, &out.polys);
     }
+}
+
+const MAC_ROMAN_HIGH: &str = "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü\u{2020}°¢£§\u{2022}¶ß®©\u{2122}´¨\u{2260}ÆØ\u{221e}±\u{2264}\u{2265}¥µ\u{2202}\u{2211}\u{220f}π\u{222b}ªºΩæø¿¡¬\u{221a}ƒ\u{2248}\u{2206}«»\u{2026}\u{a0}ÀÃÕŒœ\u{2013}\u{2014}\u{201c}\u{201d}\u{2018}\u{2019}÷\u{25ca}ÿŸ\u{2044}\u{20ac}\u{2039}\u{203a}\u{fb01}\u{fb02}\u{2021}·\u{201a}\u{201e}\u{2030}ÂÊÁËÈÍÎÏÌÓÔ\u{f8ff}ÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
+
+fn text_glyphs(m: &mut Machine, c: Id, text: GuestPtr, len: u32) -> Vec<u16> {
+    let bytes = m.mem().bytes(text, len).to_vec();
+    let font = ctx_mut(m, c).g().font;
+    if font == NIL {
+        return Vec::new();
+    }
+    let chars: Vec<char> = bytes
+        .iter()
+        .map(|b| if *b < 0x80 { *b as char } else { MAC_ROMAN_HIGH.chars().nth(*b as usize - 0x80).unwrap_or('?') })
+        .collect();
+    with_face(m, font, |f| chars.iter().map(|ch| f.glyph_index(*ch).map(|g| g.0).unwrap_or(0)).collect()).unwrap_or_default()
+}
+
+fn show_text(m: &mut Machine) {
+    let (c, text, len): (Id, GuestPtr, u32) = m.args();
+    let ids = text_glyphs(m, c, text, len);
+    draw_glyphs(m, c, &ids);
+}
+
+fn show_text_at_point(m: &mut Machine) {
+    let (c, x, y, text, len): (Id, f32, f32, GuestPtr, u32) = m.args();
+    {
+        let g = ctx_mut(m, c).g_mut();
+        g.text_matrix.tx = x;
+        g.text_matrix.ty = y;
+    }
+    let ids = text_glyphs(m, c, text, len);
+    draw_glyphs(m, c, &ids);
+}
+
+fn glyph_top(f: &ttf_parser::Face, ch: char) -> i32 {
+    f.glyph_index(ch).and_then(|g| f.glyph_bounding_box(g)).map(|b| b.y_max as i32).unwrap_or(0)
+}
+
+fn font_cap_height(m: &mut Machine) {
+    let (f,): (Id,) = m.args();
+    let r = with_face(m, f, |x| x.capital_height().map(|v| v as i32).filter(|v| *v > 0).unwrap_or_else(|| glyph_top(x, 'H'))).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn font_x_height(m: &mut Machine) {
+    let (f,): (Id,) = m.args();
+    let r = with_face(m, f, |x| x.x_height().map(|v| v as i32).filter(|v| *v > 0).unwrap_or_else(|| glyph_top(x, 'x'))).unwrap_or(0);
+    m.ret_i32(r);
 }
 
 fn show_glyphs(m: &mut Machine) {
@@ -2997,16 +3237,70 @@ fn set_line_cap(m: &mut Machine) {
     ctx_mut(m, c).g_mut().line_cap = cap;
 }
 
+pub fn replace_blend_mode(m: &mut Machine, c: Id, mode: i32) -> i32 {
+    if !(0..=27).contains(&mode) {
+        m.crash(&format!("CGContextSetBlendMode: invalid blend mode {mode}"));
+    }
+    std::mem::replace(&mut ctx_mut(m, c).g_mut().blend, mode)
+}
+
 fn set_blend_mode(m: &mut Machine) {
     let (c, mode): (Id, i32) = m.args();
-    ctx_mut(m, c);
-    if mode != 0 {
-        m.crash(&format!("CGContextSetBlendMode: blend mode {mode} is not implemented yet (only kCGBlendModeNormal)"));
+    replace_blend_mode(m, c, mode);
+}
+
+fn clip_to_mask(m: &mut Machine) {
+    let (c, r, img): (Id, Rect, Id) = m.args();
+    let (w, h, ctm) = {
+        let ctx = ctx_mut(m, c);
+        (ctx.width as usize, ctx.height as usize, ctx.g().ctm)
+    };
+    let Some(idata) = m.objc.host::<ImageData>(img) else {
+        m.crash(&format!("CGContextClipToMask with an invalid image {img:#x}"));
+    };
+    let r = r.standardized();
+    let mut mask = vec![0u8; w * h];
+    if let Some(inv) = ctm.invert() {
+        if r.w > 0.0 && r.h > 0.0 && idata.width > 0 && idata.height > 0 {
+            let (iw, ih) = (idata.width as f32, idata.height as f32);
+            let (x0, y0, x1, y1) = device_bbox(&ctm, r, w as u32, h as u32);
+            for dy in y0..y1 {
+                for dx in x0..x1 {
+                    let (ux, uy) = inv.apply(dx as f32 + 0.5, dy as f32 + 0.5);
+                    if ux < r.x || ux >= r.x + r.w || uy < r.y || uy >= r.y + r.h {
+                        continue;
+                    }
+                    let fx = (ux - r.x) / r.w * iw;
+                    let fy = (r.y + r.h - uy) / r.h * ih;
+                    let p = fetch_bilinear(idata, fx - 0.5, fy - 0.5);
+                    let v = if idata.has_alpha {
+                        p[3]
+                    } else if idata.gray {
+                        p[0]
+                    } else {
+                        (lum([p[0] as f32, p[1] as f32, p[2] as f32])).round().clamp(0.0, 255.0) as u8
+                    };
+                    mask[dy as usize * w + dx as usize] = v;
+                }
+            }
+        }
     }
+    let ctx = ctx_mut(m, c);
+    if let Some(old) = &ctx.g().clip {
+        for (v, o) in mask.iter_mut().zip(old.iter()) {
+            *v = ((*v as u32 * *o as u32 + 127) / 255) as u8;
+        }
+    }
+    ctx.g_mut().clip = Some(std::rc::Rc::new(mask));
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGContextSetBlendMode", set_blend_mode),
+    ("_CGContextClipToMask", clip_to_mask),
+    ("_CGContextShowText", show_text),
+    ("_CGContextShowTextAtPoint", show_text_at_point),
+    ("_CGFontGetCapHeight", font_cap_height),
+    ("_CGFontGetXHeight", font_x_height),
     ("_CGContextSetShouldAntialias", set_antialias),
     ("_CGContextSetAllowsAntialiasing", set_antialias),
     ("_CGContextSetAllowsFontSmoothing", set_font_rendering_option),

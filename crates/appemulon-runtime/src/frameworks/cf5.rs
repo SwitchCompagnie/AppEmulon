@@ -109,6 +109,32 @@ fn dictionary_get_count(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn dictionary_get_keys_and_values(m: &mut Machine) {
+    let (d, keys, values): (Id, GuestPtr, GuestPtr) = m.args();
+    let all = msg(m, d, "allKeys", &[]);
+    let list = crate::foundation::array::items_of(m, all);
+    for (i, k) in list.into_iter().enumerate() {
+        let off = i as u32 * 4;
+        if keys != 0 {
+            m.mem_mut().write_u32(keys + off, k);
+        }
+        if values != 0 {
+            let v = msg(m, d, "objectForKey:", &[k]);
+            m.mem_mut().write_u32(values + off, v);
+        }
+    }
+}
+
+fn copy_description(m: &mut Machine) {
+    let (cf,): (Id,) = m.args();
+    if cf == NIL {
+        m.crash("CFCopyDescription called with NULL");
+    }
+    let d = msg(m, cf, "description", &[]);
+    let r = msg(m, d, "copy", &[]);
+    m.ret_u32(r);
+}
+
 fn error_create(m: &mut Machine) {
     let (_alloc, domain, code, keys, values, n): (GuestPtr, Id, i32, GuestPtr, GuestPtr, u32) = m.args();
     let pairs: Vec<(Id, Id)> = (0..n).map(|i| (m.mem().read_u32(keys + i * 4), m.mem().read_u32(values + i * 4))).collect();
@@ -728,6 +754,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFBooleanGetValue", boolean_get_value),
     ("_CFDictionaryCreate", dictionary_create),
     ("_CFDictionaryGetCount", dictionary_get_count),
+    ("_CFDictionaryGetKeysAndValues", dictionary_get_keys_and_values),
+    ("_CFCopyDescription", copy_description),
     ("_CFErrorCreateWithUserInfoKeysAndValues", error_create),
     ("_CFErrorGetCode", error_get_code),
     ("_CFErrorGetDomain", error_get_domain),

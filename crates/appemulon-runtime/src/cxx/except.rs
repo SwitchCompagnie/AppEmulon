@@ -15,6 +15,7 @@ pub struct State {
     pub vtables: HashMap<&'static str, GuestPtr>,
     infos: HashMap<&'static str, GuestPtr>,
     nothrow: GuestPtr,
+    new_handler: GuestPtr,
 }
 
 fn cstr_static(m: &mut Machine, s: &str) -> GuestPtr {
@@ -517,6 +518,27 @@ fn throw_bad_alloc(m: &mut Machine) {
     throw_object(m, obj, ti, 0);
 }
 
+fn bad_alloc_ctor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let vt = std_vtable(m, "St9bad_alloc");
+    m.mem_mut().write_u32(this, vt + 8);
+    m.ret_u32(this);
+}
+
+fn vt_bad_alloc(m: &mut Machine) -> GuestPtr {
+    std_vtable(m, "St9bad_alloc")
+}
+
+fn ti_bad_alloc(m: &mut Machine) -> GuestPtr {
+    type_info(m, "St9bad_alloc")
+}
+
+fn set_new_handler(m: &mut Machine) {
+    let (handler,): (GuestPtr,) = m.args();
+    let old = std::mem::replace(&mut m.fw.cxx.except.new_handler, handler);
+    m.ret_u32(old);
+}
+
 pub fn bad_cast_vtable(m: &mut Machine) -> GuestPtr {
     std_vtable(m, "St8bad_cast")
 }
@@ -664,6 +686,11 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt9exceptionD2Ev", exception_dtor),
     ("__ZNKSt9exception4whatEv", exception_what),
     ("__ZNSt8bad_castD1Ev", exception_dtor),
+    ("__ZNSt9bad_allocC1Ev", bad_alloc_ctor),
+    ("__ZNSt9bad_allocC2Ev", bad_alloc_ctor),
+    ("__ZNSt9bad_allocD1Ev", exception_dtor),
+    ("__ZNSt9bad_allocD2Ev", exception_dtor),
+    ("__ZSt15set_new_handlerPFvvE", set_new_handler),
     ("__ZNSt8bad_castD2Ev", exception_dtor),
     ("__ZSt19__throw_logic_errorPKc", throw_logic_error),
     ("__ZSt20__throw_out_of_rangePKc", throw_out_of_range),
@@ -682,6 +709,8 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__ZTISt11logic_error", ti_logic_error),
     ("__ZTISt13runtime_error", ti_runtime_error),
     ("__ZTISt8bad_cast", ti_bad_cast),
+    ("__ZTISt9bad_alloc", ti_bad_alloc),
+    ("__ZTVSt9bad_alloc", vt_bad_alloc),
     ("__ZTIPKc", ti_pkc),
     ("__ZTIPc", ti_pc),
     ("__ZTIb", ti_b),

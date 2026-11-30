@@ -283,6 +283,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_UIImageJPEGRepresentation", image::jpeg_representation),
     ("_CGColorGetComponents", misc::color_components),
     ("_UIRectFill", ui_rect_fill),
+    ("_UIRectFillUsingBlendMode", ui_rect_fill_using_blend_mode),
     ("_CGColorEqualToColor", misc::color_equal),
     ("_UIGraphicsPushContext", graphics_push),
     ("_UIGraphicsPopContext", graphics_pop),
@@ -378,6 +379,17 @@ fn ui_rect_fill(m: &mut Machine) {
     if ctx != NIL {
         crate::frameworks::cg::fill_rect_current(m, ctx, r);
     }
+}
+
+fn ui_rect_fill_using_blend_mode(m: &mut Machine) {
+    let (r, mode): (geometry::Rect, i32) = m.args();
+    let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
+    if ctx == NIL {
+        return;
+    }
+    let old = crate::frameworks::cg::replace_blend_mode(m, ctx, mode);
+    crate::frameworks::cg::fill_rect_current(m, ctx, r);
+    crate::frameworks::cg::replace_blend_mode(m, ctx, old);
 }
 
 pub fn linked_sdk_version(m: &Machine) -> (u32, u32) {

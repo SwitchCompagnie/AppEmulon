@@ -934,6 +934,13 @@ fn locale_ctor(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn locale_copy(m: &mut Machine) {
+    let (this, other): (GuestPtr, GuestPtr) = m.args();
+    let imp = m.mem().read_u32(other);
+    m.mem_mut().write_u32(this, imp);
+    m.ret_u32(this);
+}
+
 fn locale_dtor(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     m.ret_u32(this);
@@ -2369,6 +2376,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt19basic_istringstreamIcSt11char_traitsIcESaIcEEC1ERKSsSt13_Ios_Openmode", isstream_ctor_str),
     ("__ZNSt19basic_istringstreamIcSt11char_traitsIcESaIcEEC2ERKSsSt13_Ios_Openmode", isstream_ctor_str),
     ("__ZNSt6localeC1Ev", locale_ctor),
+    ("__ZNSt6localeC1ERKS_", locale_copy),
+    ("__ZNSt6localeC2ERKS_", locale_copy),
+    ("__ZNSt6localeaSERKS_", locale_copy),
     ("__ZNSt6localeC1EPKc", locale_named),
     ("__ZNSt6localeC2EPKc", locale_named),
     ("__ZNKSt6locale2id5_M_idEv", locale_id_m_id),
