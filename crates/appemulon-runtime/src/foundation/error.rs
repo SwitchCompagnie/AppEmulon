@@ -85,12 +85,19 @@ fn dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
+fn copy_with_zone(m: &mut Machine) {
+    let (this, _sel, _zone): (Id, Sel, u32) = m.args();
+    let r = objc::retain(m, this);
+    m.ret_u32(r);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
     name: "NSError",
     superclass: Some("NSObject"),
     class_methods: &[("errorWithDomain:code:userInfo:", error_with_domain)],
     instance_methods: &[
         ("initWithDomain:code:userInfo:", init_with_domain),
+        ("copyWithZone:", copy_with_zone),
         ("domain", domain),
         ("code", code),
         ("userInfo", user_info),

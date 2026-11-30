@@ -20,6 +20,7 @@ pub mod extra2;
 pub mod extra3;
 pub mod extra4;
 pub mod posix2;
+pub mod asl;
 pub mod mach;
 
 use crate::frameworks::DataFn;
@@ -50,6 +51,7 @@ pub struct State {
     pub extra2: extra2::State,
     pub extra3: extra3::State,
     pub posix2: posix2::State,
+    pub asl: asl::State,
     pub mach: mach::State,
     pub extra_tmp_counter: u32,
     pub extra_tmp_buf: GuestPtr,

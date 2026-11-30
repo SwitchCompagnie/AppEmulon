@@ -112,6 +112,7 @@ pub fn log_line(m: &mut Machine, s: &str) {
     let name = m.bundle.executable_name().to_string();
     let line = format!("{name}[4242] {s}\n");
     crate::libc::write_stderr(line.as_bytes());
+    crate::libc::asl::record(m, s);
 }
 
 fn ns_log(m: &mut Machine) {

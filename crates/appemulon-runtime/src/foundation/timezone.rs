@@ -296,6 +296,59 @@ fn description(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn gmt_format(seconds: i32) -> String {
+    if seconds == 0 {
+        return "GMT".to_string();
+    }
+    let sign = if seconds < 0 { '-' } else { '+' };
+    let a = seconds.abs();
+    format!("GMT{sign}{:02}:{:02}", a / 3600, (a % 3600) / 60)
+}
+
+fn standard_and_daylight(d: &TimeZoneData) -> (i32, Option<i32>) {
+    match &d.zone {
+        Zone::Fixed(s) => (*s, None),
+        Zone::Named(tz) => {
+            use chrono_tz::OffsetComponents;
+            let start = (super::date::now_reference() + super::date::REFERENCE_EPOCH).floor() as i64;
+            let mut base = None;
+            let mut daylight = None;
+            for week in 0..53 {
+                let Some(utc) = chrono::DateTime::from_timestamp(start + week * 7 * 86400, 0) else { break };
+                let off = tz.offset_from_utc_datetime(&utc.naive_utc());
+                let b = off.base_utc_offset().num_seconds() as i32;
+                base.get_or_insert(b);
+                if !off.dst_offset().is_zero() {
+                    daylight = Some(b + off.dst_offset().num_seconds() as i32);
+                    break;
+                }
+            }
+            (base.unwrap_or(0), daylight)
+        }
+    }
+}
+
+fn localized_name(m: &mut Machine) {
+    let (this, _sel, style, _locale): (Id, Sel, i32, Id) = m.args();
+    let d = data_of(m, this);
+    let (standard, daylight) = standard_and_daylight(&d);
+    let text = match style {
+        0 | 1 => gmt_format(standard),
+        2 | 3 => gmt_format(daylight.unwrap_or(standard)),
+        4 => match &d.zone {
+            Zone::Named(_) if d.name.contains('/') => {
+                let city = d.name.rsplit('/').next().unwrap_or(&d.name).replace('_', " ");
+                format!("{city} Time")
+            }
+            _ => gmt_format(standard),
+        },
+        5 => gmt_format(standard),
+        other => m.crash(&format!("-[NSTimeZone localizedName:locale:] with name style {other} is not implemented")),
+    };
+    let r = new_autoreleased(m, &text);
+    m.ret_u32(r);
+}
+
 fn is_equal(m: &mut Machine) {
     let (this, _sel, other): (Id, Sel, Id) = m.args();
     let r = other != NIL && objc::is_kind_of(m, other, "NSTimeZone") && data_of(m, this).name == data_of(m, other).name;
@@ -339,6 +392,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("secondsFromGMTForDate:", seconds_from_gmt_for_date),
         ("isDaylightSavingTime", is_dst),
         ("isDaylightSavingTimeForDate:", is_dst_for_date),
+        ("localizedName:locale:", localized_name),
         ("description", description),
         ("isEqual:", is_equal),
         ("copyWithZone:", copy_with_zone),

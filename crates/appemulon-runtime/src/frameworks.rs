@@ -103,6 +103,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     libc::extra2::FUNCTIONS,
     libc::extra3::FUNCTIONS,
     libc::posix2::FUNCTIONS,
+    libc::asl::FUNCTIONS,
     libc::mach::FUNCTIONS,
     cf4::FUNCTIONS,
     cf5::FUNCTIONS,

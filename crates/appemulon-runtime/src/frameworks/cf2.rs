@@ -51,9 +51,35 @@ fn dictionary_get_value_if_present(m: &mut Machine) {
     m.ret_bool(r != NIL);
 }
 
+fn cf_dictionary_store(m: &mut Machine, d: Id, k: Id, v: Id, add: bool, replace: bool) {
+    if !crate::foundation::dictionary::is_host_dictionary(m, d) {
+        let present = msg(m, d, "objectForKey:", &[k]) != NIL;
+        if (present && add) || (!present && replace) {
+            return;
+        }
+        msg(m, d, "setObject:forKey:", &[v, k]);
+        return;
+    }
+    let present = crate::foundation::dictionary::contains_key(m, d, k);
+    if (present && add) || (!present && replace) {
+        return;
+    }
+    crate::foundation::dictionary::set_retaining_key(m, d, k, v);
+}
+
 fn dictionary_set_value(m: &mut Machine) {
     let (d, k, v): (Id, Id, Id) = m.args();
-    msg(m, d, "setObject:forKey:", &[v, k]);
+    cf_dictionary_store(m, d, k, v, false, false);
+}
+
+fn dictionary_add_value(m: &mut Machine) {
+    let (d, k, v): (Id, Id, Id) = m.args();
+    cf_dictionary_store(m, d, k, v, true, false);
+}
+
+fn dictionary_replace_value(m: &mut Machine) {
+    let (d, k, v): (Id, Id, Id) = m.args();
+    cf_dictionary_store(m, d, k, v, false, true);
 }
 
 fn dictionary_remove_value(m: &mut Machine) {
@@ -313,6 +339,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFDictionaryGetValue", dictionary_get_value),
     ("_CFDictionaryGetValueIfPresent", dictionary_get_value_if_present),
     ("_CFDictionarySetValue", dictionary_set_value),
+    ("_CFDictionaryAddValue", dictionary_add_value),
+    ("_CFDictionaryReplaceValue", dictionary_replace_value),
     ("_CFDictionaryRemoveValue", dictionary_remove_value),
     ("_CFNumberGetValue", number_get_value),
     ("_CFNotificationCenterGetLocalCenter", notification_center_local),

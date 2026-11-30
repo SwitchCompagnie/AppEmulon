@@ -75,6 +75,23 @@ pub fn entries(m: &mut Machine, d: Id) -> Vec<(Id, Id)> {
 
 pub fn set(m: &mut Machine, d: Id, key: Id, value: Id) {
     let key = msg(m, key, "copy", &[]);
+    insert_owned_key(m, d, key, value);
+}
+
+pub fn set_retaining_key(m: &mut Machine, d: Id, key: Id, value: Id) {
+    let key = objc::retain(m, key);
+    insert_owned_key(m, d, key, value);
+}
+
+pub fn contains_key(m: &mut Machine, d: Id, key: Id) -> bool {
+    m.objc.host::<DictData>(d).is_some() && find_index(m, d, key).is_some()
+}
+
+pub fn is_host_dictionary(m: &Machine, d: Id) -> bool {
+    m.objc.host::<DictData>(d).is_some()
+}
+
+fn insert_owned_key(m: &mut Machine, d: Id, key: Id, value: Id) {
     objc::retain(m, value);
     let h = obj_hash(m, key);
     if m.objc.host::<DictData>(d).is_none() {
