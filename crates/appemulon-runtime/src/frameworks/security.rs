@@ -1,7 +1,7 @@
 use crate::foundation::plist::{from_plist, to_plist};
 use crate::foundation::string::{get_or_constant, new_string, to_rust};
 use crate::frameworks::DataFn;
-use crate::objc::{Id, NIL};
+use crate::objc::{self, alloc_object, ClassTemplate, Id, NIL};
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 use plist::{Dictionary, Value};
@@ -60,12 +60,101 @@ fn primary_keys(class: &str) -> &'static [&'static str] {
     match class {
         "genp" => &["acct", "svce", "agrp"],
         "inet" => &["acct", "sdmn", "srvr", "ptcl", "atyp", "port", "path", "agrp"],
+        "keys" => &["atag", "type", "kcls", "klbl", "agrp"],
         _ => &["agrp", "labl"],
     }
 }
 
+const PREF: &str = "pref";
+const PREF_TAG: &[u8] = b"appemulon-keychain-item:";
+
+pub struct KeyData {
+    pub bytes: Vec<u8>,
+    pub key_type: String,
+}
+
+fn persistent_ref_bytes(item: &Dictionary) -> Option<Vec<u8>> {
+    match item.get(PREF) {
+        Some(Value::String(s)) => Some([PREF_TAG, s.as_bytes()].concat()),
+        _ => None,
+    }
+}
+
 fn matches(item: &Dictionary, query: &Dictionary) -> bool {
-    query.iter().filter(|(k, _)| !is_control(k)).all(|(k, v)| item.get(k) == Some(v))
+    if let Some(Value::Data(r)) = query.get("v_PersistentRef") {
+        if persistent_ref_bytes(item).as_ref() != Some(r) {
+            return false;
+        }
+    }
+    query.iter().filter(|(k, _)| !is_control(k) && k.as_str() != "v_PersistentRef").all(|(k, v)| item.get(k) == Some(v))
+}
+
+fn next_pref(m: &mut Machine) -> String {
+    let used: Vec<u64> = items(m).iter().filter_map(|it| match it.get(PREF) {
+        Some(Value::String(s)) => s.parse().ok(),
+        _ => None,
+    }).collect();
+    (used.into_iter().max().unwrap_or(0) + 1).to_string()
+}
+
+fn key_object(m: &mut Machine, item: &Dictionary) -> Id {
+    let class = match item.get("class") {
+        Some(Value::String(s)) => s.clone(),
+        _ => String::new(),
+    };
+    if class != "keys" {
+        m.crash(&format!("SecItem: kSecReturnRef for keychain class '{class}' is not implemented yet"));
+    }
+    let bytes = match item.get("v_Data") {
+        Some(Value::Data(d)) => d.clone(),
+        _ => Vec::new(),
+    };
+    let key_type = match item.get("type") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Integer(i)) => i.as_signed().unwrap_or(0).to_string(),
+        _ => String::new(),
+    };
+    let cls = objc::class_named(m, "SecKey");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, KeyData { bytes, key_type });
+    o
+}
+
+fn item_result(m: &mut Machine, item: &Dictionary, data: bool, attrs: bool, want_ref: bool, pref: bool) -> Id {
+    let wanted = [data, attrs, want_ref, pref].iter().filter(|x| **x).count();
+    if wanted == 1 && !attrs {
+        if data {
+            let v = item.get("v_Data").cloned().unwrap_or(Value::Data(Vec::new()));
+            return from_plist(m, &v, false);
+        }
+        if pref {
+            let v = Value::Data(persistent_ref_bytes(item).unwrap_or_default());
+            return from_plist(m, &v, false);
+        }
+        return key_object(m, item);
+    }
+    let mut d: Dictionary = if attrs {
+        item.iter().filter(|(k, _)| k.as_str() != "v_Data" && k.as_str() != PREF).map(|(k, v)| (k.clone(), v.clone())).collect()
+    } else {
+        Dictionary::new()
+    };
+    if attrs && !d.contains_key("class") {
+        d.insert("class".into(), Value::String("genp".into()));
+    }
+    if data {
+        d.insert("v_Data".into(), item.get("v_Data").cloned().unwrap_or(Value::Data(Vec::new())));
+    }
+    if pref {
+        d.insert("v_PersistentRef".into(), Value::Data(persistent_ref_bytes(item).unwrap_or_default()));
+    }
+    let r = from_plist(m, &Value::Dictionary(d), true);
+    if want_ref {
+        let k = key_object(m, item);
+        let key = get_or_constant(m, "v_Ref");
+        objc::msg(m, r, "setObject:forKey:", &[k, key]);
+        objc::release(m, k);
+    }
+    r
 }
 
 fn find(m: &mut Machine, query: &Dictionary) -> Vec<usize> {
@@ -83,30 +172,220 @@ fn flag(query: &Dictionary, key: &str) -> bool {
 fn result_for(m: &mut Machine, query: &Dictionary, idx: &[usize]) -> Id {
     let want_data = flag(query, "r_Data");
     let want_attrs = flag(query, "r_Attributes");
-    if flag(query, "r_Ref") || flag(query, "r_PersistentRef") {
-        m.crash("SecItem: kSecReturnRef / kSecReturnPersistentRef results are not implemented yet");
-    }
-    if !want_data && !want_attrs {
+    let want_ref = flag(query, "r_Ref");
+    let want_pref = flag(query, "r_PersistentRef");
+    if !want_data && !want_attrs && !want_ref && !want_pref {
         return NIL;
     }
     let all = matches!(query.get("m_Limit"), Some(Value::String(s)) if s == "m_LimitAll");
     let picked: Vec<Dictionary> = idx.iter().take(if all { usize::MAX } else { 1 }).map(|i| items(m)[*i].clone()).collect();
-    let values: Vec<Value> = picked
-        .into_iter()
-        .map(|it| {
-            if want_attrs {
-                let mut d: Dictionary = it.iter().filter(|(k, _)| want_data || k.as_str() != "v_Data").map(|(k, v)| (k.clone(), v.clone())).collect();
-                if !d.contains_key("class") {
-                    d.insert("class".into(), Value::String("genp".into()));
-                }
-                Value::Dictionary(d)
-            } else {
-                it.get("v_Data").cloned().unwrap_or(Value::Data(Vec::new()))
+    let results: Vec<Id> = picked.iter().map(|it| item_result(m, it, want_data, want_attrs, want_ref, want_pref)).collect();
+    if all {
+        let a = crate::foundation::array::new_array(m, &results);
+        for r in results {
+            objc::release(m, r);
+        }
+        a
+    } else {
+        results.first().copied().unwrap_or(NIL)
+    }
+}
+
+fn der_length(b: &[u8], i: &mut usize) -> Option<usize> {
+    let first = *b.get(*i)?;
+    *i += 1;
+    if first < 0x80 {
+        return Some(first as usize);
+    }
+    let n = (first & 0x7f) as usize;
+    let mut len = 0usize;
+    for _ in 0..n {
+        len = (len << 8) | *b.get(*i)? as usize;
+        *i += 1;
+    }
+    Some(len)
+}
+
+fn der_integer<'a>(b: &'a [u8], i: &mut usize) -> Option<&'a [u8]> {
+    if *b.get(*i)? != 0x02 {
+        return None;
+    }
+    *i += 1;
+    let len = der_length(b, i)?;
+    let v = b.get(*i..*i + len)?;
+    *i += len;
+    let skip = v.iter().take_while(|x| **x == 0).count();
+    Some(&v[skip..])
+}
+
+fn rsa_public_key(b: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut i = 0;
+    if *b.first()? != 0x30 {
+        return None;
+    }
+    i += 1;
+    der_length(b, &mut i)?;
+    let n = der_integer(b, &mut i)?;
+    let e = der_integer(b, &mut i)?;
+    Some((n, e))
+}
+
+fn rsa_modulus_len(b: &[u8]) -> Option<usize> {
+    rsa_public_key(b).map(|(n, _)| n.len())
+}
+
+fn limbs(be: &[u8]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(be.len() / 4 + 1);
+    for chunk in be.rchunks(4) {
+        let mut v = 0u32;
+        for b in chunk {
+            v = (v << 8) | *b as u32;
+        }
+        out.push(v);
+    }
+    out
+}
+
+fn to_be(l: &[u32], len: usize) -> Vec<u8> {
+    let mut out = vec![0u8; len];
+    for (i, limb) in l.iter().enumerate() {
+        for k in 0..4 {
+            let pos = i * 4 + k;
+            if pos < len {
+                out[len - 1 - pos] = (limb >> (8 * k)) as u8;
             }
-        })
-        .collect();
-    let v = if all { Value::Array(values) } else { values.into_iter().next().unwrap_or(Value::Data(Vec::new())) };
-    from_plist(m, &v, false)
+        }
+    }
+    out
+}
+
+fn big_mul(a: &[u32], b: &[u32]) -> Vec<u32> {
+    let mut out = vec![0u32; a.len() + b.len()];
+    for (i, x) in a.iter().enumerate() {
+        let mut carry = 0u64;
+        for (j, y) in b.iter().enumerate() {
+            let t = out[i + j] as u64 + (*x as u64) * (*y as u64) + carry;
+            out[i + j] = t as u32;
+            carry = t >> 32;
+        }
+        out[i + b.len()] = carry as u32;
+    }
+    out
+}
+
+fn big_ge(a: &[u32], b: &[u32]) -> bool {
+    for i in (0..a.len().max(b.len())).rev() {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        if x != y {
+            return x > y;
+        }
+    }
+    true
+}
+
+fn big_sub(a: &mut [u32], b: &[u32]) {
+    let mut borrow = 0i64;
+    for (i, limb) in a.iter_mut().enumerate() {
+        let t = *limb as i64 - b.get(i).copied().unwrap_or(0) as i64 - borrow;
+        borrow = if t < 0 { 1 } else { 0 };
+        *limb = t.rem_euclid(1 << 32) as u32;
+    }
+}
+
+fn big_mod(x: &[u32], n: &[u32]) -> Vec<u32> {
+    let mut r = vec![0u32; n.len() + 1];
+    for i in (0..x.len() * 32).rev() {
+        let mut carry = (x[i / 32] >> (i % 32)) & 1;
+        for limb in r.iter_mut() {
+            let next = *limb >> 31;
+            *limb = (*limb << 1) | carry;
+            carry = next;
+        }
+        if big_ge(&r, n) {
+            big_sub(&mut r, n);
+        }
+    }
+    r.truncate(n.len());
+    r
+}
+
+fn mod_pow(base: &[u8], exp: &[u8], modulus: &[u8]) -> Vec<u8> {
+    let n = limbs(modulus);
+    let b = big_mod(&limbs(base), &n);
+    let mut result = big_mod(&[1], &n);
+    for byte in exp {
+        for bit in (0..8).rev() {
+            result = big_mod(&big_mul(&result, &result), &n);
+            if (byte >> bit) & 1 == 1 {
+                result = big_mod(&big_mul(&result, &b), &n);
+            }
+        }
+    }
+    to_be(&result, modulus.len())
+}
+
+fn digest_info(padding: u32) -> Option<&'static [u8]> {
+    Some(match padding {
+        1 => &[],
+        0x8001 => &[0x30, 0x20, 0x30, 0x0c, 0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x05, 0x05, 0x00, 0x04, 0x10],
+        0x8002 => &[0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14],
+        0x8003 => &[0x30, 0x2d, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x04, 0x05, 0x00, 0x04, 0x1c],
+        0x8004 => &[0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20],
+        0x8005 => &[0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02, 0x05, 0x00, 0x04, 0x30],
+        0x8006 => &[0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40],
+        _ => return None,
+    })
+}
+
+const ERR_SSL_CRYPTO: i32 = -9809;
+
+fn key_raw_verify(m: &mut Machine) {
+    let (key, padding, data, data_len, sig, sig_len): (Id, u32, GuestPtr, u32, GuestPtr, u32) = m.args();
+    let Some((bytes, key_type)) = m.objc.host::<KeyData>(key).map(|k| (k.bytes.clone(), k.key_type.clone())) else {
+        m.crash(&format!("SecKeyRawVerify on {key:#x}, which is not a SecKey"));
+    };
+    if key_type != "42" {
+        m.crash(&format!("SecKeyRawVerify for key type '{key_type}' is not implemented yet"));
+    }
+    let Some((n, e)) = rsa_public_key(&bytes) else {
+        m.crash("SecKeyRawVerify: the key data is not a PKCS#1 RSA public key");
+    };
+    let signed = m.mem().bytes(data, data_len).to_vec();
+    let signature = m.mem().bytes(sig, sig_len).to_vec();
+    if signature.len() != n.len() || !big_ge(&limbs(n), &limbs(&signature)) || limbs(n) == limbs(&signature) {
+        m.ret_i32(ERR_SSL_CRYPTO);
+        return;
+    }
+    let em = mod_pow(&signature, e, n);
+    let ok = if padding == 0 {
+        em.ends_with(&signed) && em[..em.len() - signed.len()].iter().all(|b| *b == 0)
+    } else {
+        let Some(prefix) = digest_info(padding) else {
+            m.crash(&format!("SecKeyRawVerify with padding {padding:#x} is not implemented yet"));
+        };
+        let t: Vec<u8> = [prefix, signed.as_slice()].concat();
+        em.len() >= t.len() + 11 && {
+            let ps = em.len() - t.len() - 3;
+            em[0] == 0 && em[1] == 1 && em[2..2 + ps].iter().all(|b| *b == 0xff) && em[2 + ps] == 0 && em[3 + ps..] == t[..]
+        }
+    };
+    m.ret_i32(if ok { ERR_SUCCESS } else { ERR_SSL_CRYPTO });
+}
+
+fn key_block_size(m: &mut Machine) {
+    let (key,): (Id,) = m.args();
+    let Some(k) = m.objc.host::<KeyData>(key) else {
+        m.crash(&format!("SecKeyGetBlockSize on {key:#x}, which is not a SecKey"));
+    };
+    if k.key_type != "42" {
+        let t = k.key_type.clone();
+        m.crash(&format!("SecKeyGetBlockSize for key type '{t}' is not implemented yet"));
+    }
+    let Some(n) = rsa_modulus_len(&k.bytes) else {
+        m.crash("SecKeyGetBlockSize: the key data is not a PKCS#1 RSA public key");
+    };
+    m.ret_u32(n as u32);
 }
 
 fn item_add(m: &mut Machine) {
@@ -136,7 +415,9 @@ fn item_add(m: &mut Machine) {
         m.ret_i32(ERR_DUPLICATE);
         return;
     }
-    let stored: Dictionary = d.iter().filter(|(k, _)| !is_control(k) || k.as_str() == "v_Data").map(|(k, v)| (k.clone(), v.clone())).collect();
+    let mut stored: Dictionary = d.iter().filter(|(k, _)| !is_control(k) || k.as_str() == "v_Data").map(|(k, v)| (k.clone(), v.clone())).collect();
+    let pref = next_pref(m);
+    stored.insert(PREF.to_string(), Value::String(pref));
     items(m).push(stored);
     save(m);
     if result != 0 {
@@ -307,6 +588,10 @@ sec_constants! {
     k_class => "class",
     k_class_generic => "genp",
     k_class_internet => "inet",
+    k_class_key => "keys",
+    k_attr_key_type => "type",
+    k_attr_key_type_rsa => "42",
+    k_attr_application_tag => "atag",
     k_account => "acct",
     k_service => "svce",
     k_generic => "gena",
@@ -369,6 +654,8 @@ fn k_random_default(m: &mut Machine) -> GuestPtr {
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_SecKeyGetBlockSize", key_block_size),
+    ("_SecKeyRawVerify", key_raw_verify),
     ("_SecRandomCopyBytes", random_copy_bytes),
     ("_SecItemAdd", item_add),
     ("_SecItemCopyMatching", item_copy_matching),
@@ -382,6 +669,10 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kSecRandomDefault", k_random_default),
     ("_kSecClass", k_class),
     ("_kSecClassGenericPassword", k_class_generic),
+    ("_kSecClassKey", k_class_key),
+    ("_kSecAttrKeyType", k_attr_key_type),
+    ("_kSecAttrKeyTypeRSA", k_attr_key_type_rsa),
+    ("_kSecAttrApplicationTag", k_attr_application_tag),
     ("_kSecClassInternetPassword", k_class_internet),
     ("_kSecAttrAccount", k_account),
     ("_kSecAttrService", k_service),
@@ -423,3 +714,5 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kUTTagClassFilenameExtension", k_tag_extension),
     ("_kUTTagClassMIMEType", k_tag_mime),
 ];
+
+pub const CLASSES: &[ClassTemplate] = &[ClassTemplate { name: "SecKey", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] }];

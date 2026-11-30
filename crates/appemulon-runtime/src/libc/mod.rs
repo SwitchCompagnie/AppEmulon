@@ -9,6 +9,7 @@ pub mod printf;
 pub mod stdio;
 pub mod stdlib;
 pub mod loopback;
+pub mod regex;
 pub mod sync;
 pub mod string;
 pub mod system;
@@ -34,6 +35,7 @@ pub struct Caught {
 
 #[derive(Default)]
 pub struct State {
+    pub regex: regex::State,
     pub environ: GuestPtr,
     pub errno_ptr: GuestPtr,
     pub sjlj_cell: GuestPtr,

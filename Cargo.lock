@@ -323,6 +323,7 @@ dependencies = [
  "openh264",
  "plist",
  "quick-xml 0.37.5",
+ "regex",
  "sha1",
  "sha2",
  "symphonia",

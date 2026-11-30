@@ -82,6 +82,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     libc::extra4::FUNCTIONS,
     libc::string::FUNCTIONS,
     libc::stdlib::FUNCTIONS,
+    libc::regex::FUNCTIONS,
     libc::stdio::FUNCTIONS,
     libc::posix::FUNCTIONS,
     libc::system::FUNCTIONS,
@@ -210,6 +211,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(gamekit_ui::CLASSES);
     v.push(movieplayer::VC_CLASSES);
     v.push(avsession::CLASSES);
+    v.push(security::CLASSES);
     v.push(cf4::CLASSES);
     v.push(addressbook::CLASSES);
     v

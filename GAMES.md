@@ -23,6 +23,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | Fast & Furious Adrenaline | 1.0.0 | Reaches the race selection |
 | Cube Run II | 1.0 | Reaches the menu |
 | Glow Hockey | 2.2.4 | Reaches the menu (press F2 to hold it upright) |
+| Galaxy Life: Pocket Adventures (iOS 4 version) | 1.2.7 | Reaches the main menu and options |
 | Galaxy Life: Pocket Adventures | 35.1 | Starts, then stops at its "internet connection required" screen (online-only game) |
 
 Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
