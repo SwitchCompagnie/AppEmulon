@@ -12,6 +12,7 @@ pub mod security;
 pub mod avsession;
 pub mod cf4;
 pub mod cf5;
+pub mod cfdict;
 pub mod avplayer;
 pub mod libxml;
 pub mod xpath;
@@ -199,6 +200,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(localnet::CLASSES);
     v.push(cf3::CLASSES);
     v.push(cf5::CLASSES);
+    v.push(cfdict::CLASSES);
     v.push(avplayer::CLASSES);
     v.push(libc::dispatch::CLASSES);
     v.push(iad::CLASSES);

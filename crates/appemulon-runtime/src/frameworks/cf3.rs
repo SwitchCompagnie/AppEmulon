@@ -12,7 +12,7 @@ pub struct State {
     cells: HashMap<&'static str, GuestPtr>,
     sources: Vec<Id>,
     streams: Vec<Id>,
-    pub stop_requested: bool,
+    pub stopped_threads: std::collections::HashSet<u32>,
 }
 
 pub struct RawArray(pub Vec<u32>);
@@ -62,6 +62,17 @@ fn type_array_callbacks(m: &mut Machine) -> GuestPtr {
         m.fw.cf3.type_array_callbacks = p;
     }
     m.fw.cf3.type_array_callbacks
+}
+
+pub fn raw_items(m: &Machine, a: Id) -> Option<Vec<u32>> {
+    m.objc.host::<RawArray>(a).map(|r| r.0.clone())
+}
+
+pub fn new_raw_array(m: &mut Machine, items: Vec<u32>) -> Id {
+    let cls = raw_class(m);
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, RawArray(items));
+    o
 }
 
 fn raw_class(m: &mut Machine) -> Class {
@@ -693,20 +704,27 @@ pub fn pump(m: &mut Machine) -> bool {
 }
 
 fn run_loop_run(m: &mut Machine) {
-    m.fw.cf3.stop_requested = false;
+    let tid = crate::thread::current_id(m);
+    m.fw.cf3.stopped_threads.remove(&tid);
     crate::foundation::runloop::run_until(m, f64::INFINITY);
 }
 
 fn run_loop_run_in_mode(m: &mut Machine) {
-    let (_mode, seconds, _once): (Id, f64, u32) = m.args();
+    let (_mode, seconds, once): (Id, f64, u32) = m.args();
     let limit = m.now_seconds() + seconds.max(0.0);
+    if crate::foundation::runloop::secondary_enter(m, limit, once & 0xff != 0, crate::foundation::runloop::RUN_RESULT) {
+        return;
+    }
     crate::foundation::runloop::run_until(m, limit);
     m.ret_i32(3);
 }
 
 fn run_loop_stop(m: &mut Machine) {
-    let (_rl,): (Id,) = m.args();
-    m.fw.cf3.stop_requested = true;
+    let (rl,): (Id,) = m.args();
+    let Some(tid) = m.objc.host::<crate::foundation::runloop::RunLoopData>(rl).map(|d| d.thread) else {
+        m.crash(&format!("CFRunLoopStop on {rl:#x}, which is not a run loop"));
+    };
+    m.fw.cf3.stopped_threads.insert(tid);
 }
 
 fn run_loop_wake_up(m: &mut Machine) {

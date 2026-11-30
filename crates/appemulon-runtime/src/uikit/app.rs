@@ -146,6 +146,44 @@ pub fn set_badge(m: &mut Machine, n: i32) {
     }
 }
 
+fn orientation_code(name: &str) -> i32 {
+    match name {
+        "UIInterfaceOrientationLandscapeRight" => 3,
+        "UIInterfaceOrientationLandscapeLeft" => 4,
+        "UIInterfaceOrientationPortraitUpsideDown" => 2,
+        _ => 1,
+    }
+}
+
+fn plist_orientations(m: &Machine) -> Vec<i32> {
+    m.bundle
+        .info
+        .get("UISupportedInterfaceOrientations~iphone")
+        .or_else(|| m.bundle.info.get("UISupportedInterfaceOrientations"))
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_string().map(orientation_code)).collect())
+        .unwrap_or_default()
+}
+
+fn settle_root_orientation(m: &mut Machine) {
+    let roots: Vec<(Id, Id)> = m.fw.uikit.root_controllers.iter().map(|(w, vc)| (*w, *vc)).collect();
+    let Some((win, vc)) = roots.into_iter().find(|(_, vc)| *vc != NIL) else {
+        return;
+    };
+    let current = m.fw.uikit.status_bar_orientation;
+    if super::controller::supports(m, vc, current) {
+        return;
+    }
+    let Some(o) = plist_orientations(m).into_iter().find(|o| super::controller::supports(m, vc, *o)) else {
+        return;
+    };
+    m.fw.uikit.status_bar_orientation = o;
+    if saved_orientation(m).is_none() {
+        super::set_device_orientation(m, o);
+    }
+    super::controller::fit_to_window(m, vc, win);
+}
+
 fn initial_orientation(m: &Machine) -> i32 {
     let list = m
         .bundle
@@ -244,14 +282,16 @@ pub fn ui_application_main(m: &mut Machine) {
     if storyboard_window != NIL && !m.fw.uikit.windows.contains(&storyboard_window) {
         msg(m, storyboard_window, "makeKeyAndVisible", &[]);
     }
+    settle_root_orientation(m);
     post(m, "UIApplicationDidFinishLaunchingNotification");
     if responds_to(m, delegate, "applicationDidBecomeActive:") {
         msg(m, delegate, "applicationDidBecomeActive:", &[app]);
     }
     post(m, "UIApplicationDidBecomeActiveNotification");
     objc::pop_pool(m);
-    crate::foundation::runloop::run_until(m, f64::INFINITY);
-    terminate(m);
+    loop {
+        crate::foundation::runloop::run_until(m, f64::INFINITY);
+    }
 }
 
 fn shared_application(m: &mut Machine) {

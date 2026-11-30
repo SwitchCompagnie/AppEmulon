@@ -80,29 +80,9 @@ In **Details**, **Copy report** puts a short summary on your clipboard. Pasting 
 
 ## Games that work
 
-Each game was tested with the version shown. Another version of the same game may behave differently, so use that one if you can.
-
-| Game | Version tested | Status |
-| --- | --- | --- |
-| TETRIS | 1.1.10 | Plays smoothly |
-| Paper Toss 2 | 1.2.2 | Plays smoothly |
-| Zuma's Revenge HD (iPad) | 1.1 | Playable |
-| Need for Speed Undercover | 1.2.5 | Playable |
-| Bejeweled Blitz | 1.11.0 | Playable, a bit slow |
-| Candy Crush Saga | 1.0 | Playable |
-| Zombie Lane | 1.2.7 | Playable |
-| Cartoon Wars | 1.0.3 | Playable |
-| Minecraft – Pocket Edition | 0.1.2 | Playable |
-| Bomberman Touch | 2.5 | Playable |
-| TRON: Legacy | 1.31 | Starts and reaches its menus |
-| Jetpack Joyride | 1.6.2 | Reaches the title screen (first start takes about 25 seconds) |
-| Cooking Mama | 2.0.0 | Reaches the title screen |
-| Fast & Furious Adrenaline | 1.0.0 | Reaches the race selection |
-| Cube Run II | 1.0 | Reaches the menu |
-| Glow Hockey | 2.2.4 | Reaches the menu (press F2 to hold it upright) |
-| Arkanoid | 1.0 | Playable |
-
-Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
+Several games are already playable, including TETRIS, Paper Toss 2, Zuma's Revenge HD, Candy Crush Saga,
+Minecraft – Pocket Edition and Bomberman Touch. The full list, with the version tested and how far each game gets,
+is in [GAMES.md](GAMES.md).
 
 ## Building it yourself
 

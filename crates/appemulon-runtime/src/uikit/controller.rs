@@ -34,6 +34,9 @@ pub fn loaded_view(m: &Machine, vc: Id) -> Id {
 }
 
 pub fn supports(m: &mut Machine, vc: Id, o: i32) -> bool {
+    if objc::responds_to(m, vc, "supportedInterfaceOrientations") {
+        return msg(m, vc, "supportedInterfaceOrientations", &[]) & (1 << o) != 0;
+    }
     msg(m, vc, "shouldAutorotateToInterfaceOrientation:", &[o as u32]) & 0xff != 0
 }
 

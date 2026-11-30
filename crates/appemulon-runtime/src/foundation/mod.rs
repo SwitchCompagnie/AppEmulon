@@ -74,6 +74,8 @@ pub struct State {
     pub performs_running: Vec<u64>,
     pub pending_waits: HashMap<(u32, Id, Sel), u64>,
     pub runloop_deadlines: HashMap<u32, f64>,
+    pub runloop_frames: HashMap<u32, Vec<runloop::RunFrame>>,
+    pub runloop_continue: GuestPtr,
     pub thread_runloops: HashMap<u32, Id>,
     pub url_resources: HashMap<(String, String), Id>,
     pub bundles: HashMap<String, Id>,

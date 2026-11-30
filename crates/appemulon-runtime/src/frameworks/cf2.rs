@@ -28,7 +28,9 @@ pub fn callbacks_supported(m: &mut Machine, keys: GuestPtr, values: GuestPtr) ->
 fn dictionary_create_mutable(m: &mut Machine) {
     let (_alloc, _cap, keys, values): (GuestPtr, i32, GuestPtr, GuestPtr) = m.args();
     if !callbacks_supported(m, keys, values) {
-        m.crash("CFDictionaryCreateMutable with custom (non-CFType) callbacks is not supported");
+        let r = super::cfdict::create(m, keys, values, &[]);
+        m.ret_u32(r);
+        return;
     }
     let r = crate::foundation::dictionary::new_mutable_dict(m, &[]);
     m.ret_u32(r);

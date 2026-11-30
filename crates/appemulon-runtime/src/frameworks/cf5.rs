@@ -88,14 +88,16 @@ fn boolean_get_value(m: &mut Machine) {
 
 fn dictionary_create(m: &mut Machine) {
     let (_alloc, keys, values, n, kcb, vcb): (GuestPtr, GuestPtr, GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
-    if !super::cf2::callbacks_supported(m, kcb, vcb) {
-        m.crash("CFDictionaryCreate with custom (non-CFType) callbacks is not supported");
-    }
     let mut pairs = Vec::new();
     for i in 0..n {
         let k = m.mem().read_u32(keys + i * 4);
         let v = m.mem().read_u32(values + i * 4);
         pairs.push((k, v));
+    }
+    if !super::cf2::callbacks_supported(m, kcb, vcb) {
+        let r = super::cfdict::create(m, kcb, vcb, &pairs);
+        m.ret_u32(r);
+        return;
     }
     let r = crate::foundation::dictionary::new_dict(m, &pairs);
     m.ret_u32(r);

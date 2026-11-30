@@ -130,6 +130,135 @@ fn thread_has_work(m: &Machine, tid: u32, now: f64) -> bool {
         || m.fw.foundation.performs.iter().any(|p| p.thread == tid && p.at <= now)
 }
 
+enum Pending {
+    Perform { seq: u64, target: Id, arg: Id },
+    Timer(Id),
+}
+
+pub struct RunFrame {
+    ret: GuestPtr,
+    deadline: f64,
+    single: bool,
+    kind: u8,
+    did: bool,
+    pending: Option<Pending>,
+}
+
+pub const RUN_VOID: u8 = 0;
+pub const RUN_RESULT: u8 = 1;
+pub const RUN_BOOL: u8 = 2;
+
+fn continue_addr(m: &mut Machine) -> GuestPtr {
+    if m.fw.foundation.runloop_continue == 0 {
+        m.fw.foundation.runloop_continue = crate::dyld::host_fn_trampoline(m, "<run loop continue>", run_loop_continue);
+    }
+    m.fw.foundation.runloop_continue
+}
+
+pub fn secondary_enter(m: &mut Machine, limit: f64, single: bool, kind: u8) -> bool {
+    if thread::is_main(m) || !m.guest_levels.is_empty() {
+        return false;
+    }
+    let tid = thread::current_id(m);
+    let ret = m.cpu.lr();
+    m.fw.foundation.runloop_frames.entry(tid).or_default().push(RunFrame { ret, deadline: limit, single, kind, did: false, pending: None });
+    secondary_step(m, tid);
+    true
+}
+
+fn run_loop_continue(m: &mut Machine) {
+    let tid = thread::current_id(m);
+    secondary_step(m, tid);
+}
+
+fn top_frame(m: &mut Machine, tid: u32) -> &mut RunFrame {
+    if m.fw.foundation.runloop_frames.get(&tid).is_none_or(|f| f.is_empty()) {
+        m.crash("a background run loop resumed without an active run");
+    }
+    m.fw.foundation.runloop_frames.get_mut(&tid).and_then(|f| f.last_mut()).expect("run frame")
+}
+
+fn finish_pending(m: &mut Machine, p: Pending) {
+    match p {
+        Pending::Perform { seq, target, arg } => {
+            m.fw.foundation.performs_running.retain(|x| *x != seq);
+            objc::release(m, target);
+            objc::release(m, arg);
+        }
+        Pending::Timer(t) => {
+            after_timer_fired(m, t);
+            objc::release(m, t);
+        }
+    }
+}
+
+fn secondary_step(m: &mut Machine, tid: u32) {
+    if let Some(p) = top_frame(m, tid).pending.take() {
+        finish_pending(m, p);
+        objc::pop_pool(m);
+        top_frame(m, tid).did = true;
+    }
+    let now = m.now_seconds();
+    let (deadline, single, did, kind) = {
+        let f = top_frame(m, tid);
+        (f.deadline, f.single, f.did, f.kind)
+    };
+    let stopped = m.fw.cf3.stopped_threads.remove(&tid);
+    if (did && single) || now >= deadline || stopped {
+        let f = m.fw.foundation.runloop_frames.get_mut(&tid).and_then(|f| f.pop()).expect("run frame");
+        match kind {
+            RUN_RESULT => m.cpu.set_reg(0, if did { 4 } else { 3 }),
+            RUN_BOOL => m.cpu.set_reg(0, 1),
+            _ => {}
+        }
+        m.cpu.set_pc_with_thumb(f.ret);
+        return;
+    }
+    let timer = m
+        .fw
+        .foundation
+        .timers
+        .iter()
+        .copied()
+        .find(|t| m.objc.host::<TimerData>(*t).is_some_and(|d| d.valid && d.thread == tid && d.fire_at <= now));
+    let call = if let Some(t) = timer {
+        let (target, sel) = m.objc.host::<TimerData>(t).map(|d| (d.target, d.selector)).unwrap_or((NIL, 0));
+        objc::retain(m, t);
+        Some((target, sel, t, Pending::Timer(t)))
+    } else if let Some(i) = m.fw.foundation.performs.iter().position(|p| p.thread == tid && p.at <= now) {
+        let p = m.fw.foundation.performs.remove(i);
+        m.fw.foundation.performs_running.push(p.seq);
+        Some((p.target, p.selector, p.arg, Pending::Perform { seq: p.seq, target: p.target, arg: p.arg }))
+    } else {
+        None
+    };
+    if let Some((target, sel, arg, pending)) = call {
+        objc::push_pool(m);
+        top_frame(m, tid).pending = Some(pending);
+        let send = crate::dyld::resolve_symbol(m, "_objc_msgSend").unwrap_or_else(|e| m.crash(&e));
+        let cont = continue_addr(m);
+        m.cpu.set_reg(0, target);
+        m.cpu.set_reg(1, sel);
+        m.cpu.set_reg(2, arg);
+        m.cpu.set_reg(14, cont);
+        m.cpu.set_pc_with_thumb(send);
+        return;
+    }
+    let cont = continue_addr(m);
+    m.cpu.set_pc_with_thumb(cont);
+    let next = next_thread_event(m, tid).unwrap_or(deadline).min(deadline);
+    let wait = (next - now).clamp(0.0, 0.002);
+    if !thread::block_current_for(m, Duration::from_secs_f64(wait)) {
+        m.crash("a background run loop cannot wait inside a nested guest call");
+    }
+}
+
+fn next_thread_event(m: &Machine, tid: u32) -> Option<f64> {
+    let timers = m.fw.foundation.timers.iter().filter_map(|t| m.objc.host::<TimerData>(*t).filter(|d| d.valid && d.thread == tid).map(|d| d.fire_at));
+    let performs = m.fw.foundation.performs.iter().filter(|p| p.thread == tid).map(|p| p.at);
+    timers.chain(performs).reduce(f64::min)
+}
+
 fn secondary_run(m: &mut Machine, limit: f64, single: bool) -> Option<bool> {
     let tid = thread::current_id(m);
     let deadline = *m.fw.foundation.runloop_deadlines.entry(tid).or_insert(limit);
@@ -203,6 +332,15 @@ fn fire_timer(m: &mut Machine, t: Id) {
     };
     objc::retain(m, t);
     msg_send(m, target, sel, &[t]);
+    let _ = (repeats, interval);
+    after_timer_fired(m, t);
+    objc::release(m, t);
+}
+
+fn after_timer_fired(m: &mut Machine, t: Id) {
+    let Some((repeats, interval)) = m.objc.host::<TimerData>(t).map(|d| (d.repeats, d.interval)) else {
+        return;
+    };
     let now = m.now_seconds();
     if let Some(d) = m.objc.host_mut::<TimerData>(t) {
         if repeats && d.valid {
@@ -219,7 +357,6 @@ fn fire_timer(m: &mut Machine, t: Id) {
     if !still_valid {
         invalidate(m, t);
     }
-    objc::release(m, t);
 }
 
 fn invalidate(m: &mut Machine, t: Id) {
@@ -343,6 +480,9 @@ pub fn next_event_time(m: &Machine) -> Option<f64> {
 
 pub fn run_until(m: &mut Machine, limit: f64) {
     if !thread::is_main(m) {
+        if secondary_enter(m, limit, false, RUN_VOID) {
+            return;
+        }
         secondary_run(m, limit, false);
         return;
     }
@@ -352,7 +492,7 @@ pub fn run_until(m: &mut Machine, limit: f64) {
         crate::uikit::app::pump_host(m);
         objc::pop_pool(m);
         let now = m.now_seconds();
-        if now >= limit || std::mem::replace(&mut m.fw.cf3.stop_requested, false) {
+        if now >= limit || m.fw.cf3.stopped_threads.remove(&0) {
             return;
         }
         if did {
@@ -566,6 +706,9 @@ fn run_mode_before_date(m: &mut Machine) {
     let abs = super::date::interval_of(m, date);
     let limit = m.now_seconds() + (abs - super::date::now_reference()).max(0.0);
     if !thread::is_main(m) {
+        if secondary_enter(m, limit, true, RUN_BOOL) {
+            return;
+        }
         if secondary_run(m, limit, true).is_some() {
             m.ret_bool(true);
         }

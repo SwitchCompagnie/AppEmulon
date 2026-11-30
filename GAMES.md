@@ -1,0 +1,30 @@
+# Tested games
+
+This list shows every game tested with AppEmulon so far, and how far each one gets.
+
+Each game was tested with the version shown. Another version of the same game may behave differently, so use that one if you can.
+
+| Game | Version tested | Status |
+| --- | --- | --- |
+| TETRIS | 1.1.10 | Plays smoothly |
+| Paper Toss 2 | 1.2.2 | Plays smoothly |
+| Zuma's Revenge HD (iPad) | 1.1 | Playable |
+| Need for Speed Undercover | 1.2.5 | Playable |
+| Bejeweled Blitz | 1.11.0 | Playable, a bit slow |
+| Candy Crush Saga | 1.0 | Playable |
+| Zombie Lane | 1.2.7 | Playable |
+| Cartoon Wars | 1.0.3 | Playable |
+| Minecraft – Pocket Edition | 0.1.2 | Playable |
+| Bomberman Touch | 2.5 | Playable |
+| Arkanoid | 1.0 | Playable |
+| TRON: Legacy | 1.31 | Starts and reaches its menus |
+| Jetpack Joyride | 1.6.2 | Reaches the title screen (first start takes about 25 seconds) |
+| Cooking Mama | 2.0.0 | Reaches the title screen |
+| Fast & Furious Adrenaline | 1.0.0 | Reaches the race selection |
+| Cube Run II | 1.0 | Reaches the menu |
+| Glow Hockey | 2.2.4 | Reaches the menu (press F2 to hold it upright) |
+| Galaxy Life: Pocket Adventures | 35.1 | Starts, then stops at its "internet connection required" screen (online-only game) |
+
+Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
+
+A game that is not listed may still work. If you try one, a [bug report](../../issues) with the result helps a lot, whether it works or not.
