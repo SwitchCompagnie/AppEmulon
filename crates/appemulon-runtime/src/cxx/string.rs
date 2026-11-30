@@ -651,6 +651,25 @@ fn find_first_not_of_n(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn find_first_not_of_char(m: &mut Machine) {
+    let (s, c, pos): (GuestPtr, u8, u32) = m.args();
+    let hay = contents(m, s);
+    let r = (pos as usize..hay.len()).find(|&i| hay[i] != c).map(|i| i as u32).unwrap_or(NPOS);
+    m.ret_u32(r);
+}
+
+fn find_last_not_of_char(m: &mut Machine) {
+    let (s, c, pos): (GuestPtr, u8, u32) = m.args();
+    let hay = contents(m, s);
+    let r = if hay.is_empty() {
+        NPOS
+    } else {
+        let start = (pos as usize).min(hay.len() - 1);
+        (0..=start).rev().find(|&i| hay[i] != c).map(|i| i as u32).unwrap_or(NPOS)
+    };
+    m.ret_u32(r);
+}
+
 fn sub_range(m: &mut Machine, s: GuestPtr, pos: u32, n: u32, what: &str) -> Vec<u8> {
     let hay = contents(m, s);
     if pos as usize > hay.len() {
@@ -738,6 +757,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSs12find_last_ofEPKcmm", find_last_of_n),
     ("__ZNKSs13find_first_ofEPKcmm", find_first_of_n),
     ("__ZNKSs17find_first_not_ofEPKcmm", find_first_not_of_n),
+    ("__ZNKSs17find_first_not_ofEcm", find_first_not_of_char),
+    ("__ZNKSs16find_last_not_ofEcm", find_last_not_of_char),
     ("__ZNKSs7compareEmmPKc", compare_range_cstr),
     ("__ZNKSs7compareEmmRKSs", compare_range_str),
     ("__ZNSs4swapERSs", swap),

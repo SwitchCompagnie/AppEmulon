@@ -1082,6 +1082,78 @@ fn is_extract_int(m: &mut Machine) {
     m.ret_u32(is);
 }
 
+fn is_extract_bool(m: &mut Machine) {
+    let (is, out): (GuestPtr, GuestPtr) = m.args();
+    let ios = ios_of(m, is);
+    if m.mem().read_u32(ios + IOS_FLAGS) & F_BOOLALPHA != 0 {
+        if let Some(t) = extract_token(m, is, |t, c| c.is_ascii_alphabetic() && t.len() < 5) {
+            match t.as_str() {
+                "true" => m.mem_mut().write_u8(out, 1),
+                "false" => m.mem_mut().write_u8(out, 0),
+                _ => add_state(m, ios, FAILBIT),
+            }
+        }
+        m.ret_u32(is);
+        return;
+    }
+    if let Some(t) = extract_token(m, is, |t, c| number_char(t, c, false)) {
+        match t.parse::<i64>() {
+            Ok(v) if v == 0 || v == 1 => m.mem_mut().write_u8(out, v as u8),
+            _ => add_state(m, ios, FAILBIT),
+        }
+    }
+    m.ret_u32(is);
+}
+
+fn is_extract_char(m: &mut Machine) {
+    let (is, out): (GuestPtr, GuestPtr) = m.args();
+    let ios = ios_of(m, is);
+    if state(m, ios) & (BADBIT | FAILBIT | EOFBIT) != 0 {
+        add_state(m, ios, FAILBIT);
+        m.ret_u32(is);
+        return;
+    }
+    let skip = m.mem().read_u32(ios + IOS_FLAGS) & F_SKIPWS != 0;
+    loop {
+        match read_byte(m, ios) {
+            None => {
+                add_state(m, ios, EOFBIT | FAILBIT);
+                break;
+            }
+            Some(c) if skip && c.is_ascii_whitespace() => continue,
+            Some(c) => {
+                m.mem_mut().write_u8(out, c);
+                break;
+            }
+        }
+    }
+    m.ret_u32(is);
+}
+
+fn is_read(m: &mut Machine) {
+    let (is, buf, n): (GuestPtr, GuestPtr, i32) = m.args();
+    let ios = ios_of(m, is);
+    set_gcount(m, is, 0);
+    if state(m, ios) & (BADBIT | FAILBIT | EOFBIT) != 0 {
+        add_state(m, ios, FAILBIT);
+        m.ret_u32(is);
+        return;
+    }
+    let mut got = Vec::new();
+    while (got.len() as i32) < n {
+        match read_byte(m, ios) {
+            Some(c) => got.push(c),
+            None => {
+                add_state(m, ios, EOFBIT | FAILBIT);
+                break;
+            }
+        }
+    }
+    m.mem_mut().write_bytes(buf, &got);
+    set_gcount(m, is, got.len() as u32);
+    m.ret_u32(is);
+}
+
 fn is_extract_float(m: &mut Machine) {
     let (is, out): (GuestPtr, GuestPtr) = m.args();
     if let Some(t) = extract_token(m, is, |t, c| number_char(t, c, true)) {
@@ -2350,6 +2422,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSirsERi", is_extract_int),
     ("__ZNSi10_M_extractIdEERSiRT_", is_extract_double),
     ("__ZNSi10_M_extractIfEERSiRT_", is_extract_float),
+    ("__ZNSi10_M_extractIbEERSiRT_", is_extract_bool),
+    ("__ZNSirsERb", is_extract_bool),
+    ("__ZNSi4readEPci", is_read),
+    ("__ZStrsIcSt11char_traitsIcEERSt13basic_istreamIT_T0_ES6_RS3_", is_extract_char),
     ("__ZNSi10_M_extractIjEERSiRT_", is_extract_uint),
     ("__ZNSi3getEv", is_get_int),
     ("__ZNSi4peekEv", is_peek),

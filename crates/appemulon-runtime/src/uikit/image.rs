@@ -444,6 +444,30 @@ pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[
     ("_UIGraphicsEndImageContext", ui_end_image_context),
 ];
 
+pub fn write_to_saved_photos_album(m: &mut Machine) {
+    let (img, target, sel, context): (Id, Id, Sel, GuestPtr) = m.args();
+    let cgi = m.objc.host::<UIImageData>(img).map(|d| d.cg).unwrap_or(NIL);
+    let Some((w, h, rgba)) = cg::image_of(m, cgi).map(|i| (i.width, i.height, i.rgba.clone())) else {
+        m.crash("UIImageWriteToSavedPhotosAlbum called with an image that has no pixels");
+    };
+    let dir = m.bundle.sandbox.join("Media").join("DCIM").join("100APPLE");
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        m.crash(&format!("UIImageWriteToSavedPhotosAlbum: cannot create {}: {e}", dir.display()));
+    }
+    let mut n = 1;
+    while dir.join(format!("IMG_{n:04}.PNG")).exists() {
+        n += 1;
+    }
+    let path = dir.join(format!("IMG_{n:04}.PNG"));
+    if let Err(e) = std::fs::write(&path, super::png::encode(w, h, &rgba)) {
+        m.crash(&format!("UIImageWriteToSavedPhotosAlbum: cannot write {}: {e}", path.display()));
+    }
+    if target != NIL && sel != 0 {
+        let name = m.objc.sel_name(sel).unwrap_or("").to_string();
+        crate::foundation::runloop::send_later(m, target, &name, &[img, NIL, context], &[img]);
+    }
+}
+
 pub fn png_representation(m: &mut Machine) {
     let (img,): (Id,) = m.args();
     let cgi = m.objc.host::<UIImageData>(img).map(|d| d.cg).unwrap_or(NIL);

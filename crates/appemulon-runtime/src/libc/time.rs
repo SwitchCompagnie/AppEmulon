@@ -114,6 +114,202 @@ fn mktime(m: &mut Machine) {
     m.ret_i32(t as i32);
 }
 
+const DAY_NAMES: [&str; 7] = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const MONTH_NAMES: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+struct Strp<'a> {
+    s: &'a [u8],
+    i: usize,
+    tm: [i32; 10],
+    pm: Option<bool>,
+}
+
+impl Strp<'_> {
+    fn skip_ws(&mut self) {
+        while self.i < self.s.len() && self.s[self.i].is_ascii_whitespace() {
+            self.i += 1;
+        }
+    }
+
+    fn num(&mut self, max_digits: usize, lo: i64, hi: i64) -> Option<i64> {
+        self.skip_ws();
+        let neg = self.s.get(self.i) == Some(&b'-') && lo < 0;
+        if neg {
+            self.i += 1;
+        }
+        let start = self.i;
+        let mut v: i64 = 0;
+        while self.i < self.s.len() && self.i - start < max_digits && self.s[self.i].is_ascii_digit() {
+            v = v * 10 + (self.s[self.i] - b'0') as i64;
+            self.i += 1;
+        }
+        if self.i == start {
+            return None;
+        }
+        let v = if neg { -v } else { v };
+        (lo..=hi).contains(&v).then_some(v)
+    }
+
+    fn name(&mut self, names: &[&str]) -> Option<usize> {
+        self.skip_ws();
+        let rest = &self.s[self.i..];
+        for (k, full) in names.iter().enumerate() {
+            for cand in [full.as_bytes(), &full.as_bytes()[..3]] {
+                if rest.len() >= cand.len() && rest[..cand.len()].eq_ignore_ascii_case(cand) {
+                    self.i += cand.len();
+                    return Some(k);
+                }
+            }
+        }
+        None
+    }
+
+    fn run(&mut self, fmt: &[u8]) -> Result<bool, String> {
+        let mut f = 0;
+        while f < fmt.len() {
+            let c = fmt[f];
+            f += 1;
+            if c.is_ascii_whitespace() {
+                self.skip_ws();
+                continue;
+            }
+            if c != b'%' {
+                if self.s.get(self.i) != Some(&c) {
+                    return Ok(false);
+                }
+                self.i += 1;
+                continue;
+            }
+            let mut conv = *fmt.get(f).ok_or("strptime format ends with a lone %")?;
+            f += 1;
+            if conv == b'E' || conv == b'O' {
+                conv = *fmt.get(f).ok_or("strptime format ends with a lone modifier")?;
+                f += 1;
+            }
+            let ok = match conv {
+                b'%' => {
+                    let hit = self.s.get(self.i) == Some(&b'%');
+                    self.i += hit as usize;
+                    hit
+                }
+                b'n' | b't' => {
+                    self.skip_ws();
+                    true
+                }
+                b'D' | b'x' => self.run(b"%m/%d/%y")?,
+                b'F' => self.run(b"%Y-%m-%d")?,
+                b'R' => self.run(b"%H:%M")?,
+                b'T' | b'X' => self.run(b"%H:%M:%S")?,
+                b'r' => self.run(b"%I:%M:%S %p")?,
+                b'c' => self.run(b"%a %b %e %H:%M:%S %Y")?,
+                b'Y' => self.num(4, 0, 9999).map(|v| self.tm[5] = v as i32 - 1900).is_some(),
+                b'y' => self.num(2, 0, 99).map(|v| self.tm[5] = if v < 69 { v + 100 } else { v } as i32).is_some(),
+                b'C' => self.num(2, 0, 99).map(|v| self.tm[5] = (v * 100 - 1900) as i32 + self.tm[5].rem_euclid(100)).is_some(),
+                b'm' => self.num(2, 1, 12).map(|v| self.tm[4] = v as i32 - 1).is_some(),
+                b'd' | b'e' => self.num(2, 1, 31).map(|v| self.tm[3] = v as i32).is_some(),
+                b'H' | b'k' => self.num(2, 0, 23).map(|v| self.tm[2] = v as i32).is_some(),
+                b'I' | b'l' => self.num(2, 1, 12).map(|v| self.tm[2] = v as i32).is_some(),
+                b'M' => self.num(2, 0, 59).map(|v| self.tm[1] = v as i32).is_some(),
+                b'S' => self.num(2, 0, 61).map(|v| self.tm[0] = v as i32).is_some(),
+                b'j' => self.num(3, 1, 366).map(|v| self.tm[7] = v as i32 - 1).is_some(),
+                b'w' => self.num(1, 0, 6).map(|v| self.tm[6] = v as i32).is_some(),
+                b'U' | b'W' => self.num(2, 0, 53).is_some(),
+                b'a' | b'A' => self.name(&DAY_NAMES).map(|k| self.tm[6] = k as i32).is_some(),
+                b'b' | b'B' | b'h' => self.name(&MONTH_NAMES).map(|k| self.tm[4] = k as i32).is_some(),
+                b'p' => {
+                    self.skip_ws();
+                    let rest = &self.s[self.i..];
+                    if rest.len() >= 2 && rest[..2].eq_ignore_ascii_case(b"am") {
+                        self.pm = Some(false);
+                    } else if rest.len() >= 2 && rest[..2].eq_ignore_ascii_case(b"pm") {
+                        self.pm = Some(true);
+                    } else {
+                        return Ok(false);
+                    }
+                    self.i += 2;
+                    true
+                }
+                b's' => match self.num(19, i64::MIN / 2, i64::MAX / 2) {
+                    Some(t) => {
+                        let days = t.div_euclid(86400);
+                        let secs = t.rem_euclid(86400);
+                        let (y, mo, d) = civil_from_days(days);
+                        self.tm[0] = (secs % 60) as i32;
+                        self.tm[1] = ((secs / 60) % 60) as i32;
+                        self.tm[2] = (secs / 3600) as i32;
+                        self.tm[3] = d as i32;
+                        self.tm[4] = mo as i32 - 1;
+                        self.tm[5] = y as i32 - 1900;
+                        self.tm[6] = (days + 4).rem_euclid(7) as i32;
+                        self.tm[7] = (days - days_from_civil(y, 1, 1)) as i32;
+                        true
+                    }
+                    None => false,
+                },
+                b'Z' => {
+                    self.skip_ws();
+                    let start = self.i;
+                    while self.i < self.s.len() && self.s[self.i].is_ascii_alphabetic() {
+                        self.i += 1;
+                    }
+                    self.i > start
+                }
+                b'z' => {
+                    self.skip_ws();
+                    let sign = match self.s.get(self.i) {
+                        Some(b'+') => 1,
+                        Some(b'-') => -1,
+                        _ => return Ok(false),
+                    };
+                    self.i += 1;
+                    let start = self.i;
+                    match self.num(4, 0, 9999) {
+                        Some(v) if self.i - start == 4 => {
+                            self.tm[9] = sign * ((v / 100) * 3600 + (v % 100) * 60) as i32;
+                            true
+                        }
+                        _ => false,
+                    }
+                }
+                other => return Err(format!("strptime conversion %{} is not implemented yet", other as char)),
+            };
+            if !ok {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+fn strptime(m: &mut Machine) {
+    let (buf, format, tm): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let s = m.mem().cstr_bytes(buf).to_vec();
+    let fmt = m.mem().cstr_bytes(format).to_vec();
+    let mut fields = [0i32; 10];
+    for (k, v) in fields.iter_mut().enumerate() {
+        *v = m.mem().read_i32(tm + k as u32 * 4);
+    }
+    let mut p = Strp { s: &s, i: 0, tm: fields, pm: None };
+    let ok = match p.run(&fmt) {
+        Ok(ok) => ok,
+        Err(e) => m.crash(&e),
+    };
+    if !ok {
+        m.ret_u32(0);
+        return;
+    }
+    match p.pm {
+        Some(true) if p.tm[2] < 12 => p.tm[2] += 12,
+        Some(false) if p.tm[2] == 12 => p.tm[2] = 0,
+        _ => {}
+    }
+    let consumed = p.i as u32;
+    for (k, v) in p.tm.iter().enumerate() {
+        m.mem_mut().write_u32(tm + k as u32 * 4, *v as u32);
+    }
+    m.ret_u32(buf + consumed);
+}
+
 pub fn sleep_for(m: &mut Machine, d: Duration) {
     if super::pthread::cancel_requested(m) {
         super::pthread::act_on_cancel(m);
@@ -167,6 +363,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_localtime", gmtime),
     ("_localtime_r", gmtime_r),
     ("_mktime", mktime),
+    ("_strptime", strptime),
     ("_timegm", mktime),
     ("_nanosleep", nanosleep),
     ("_usleep", usleep),

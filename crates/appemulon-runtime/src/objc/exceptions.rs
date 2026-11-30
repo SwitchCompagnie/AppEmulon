@@ -346,6 +346,16 @@ pub fn rethrow(m: &mut Machine, what: &str) -> ! {
     unwind(m, block)
 }
 
+pub fn ehtype_id(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(12);
+    let name = m.alloc_static_cstr("id");
+    let vt = m.alloc_static(16);
+    m.mem_mut().write_u32(p, vt + 8);
+    m.mem_mut().write_u32(p + 4, name);
+    m.mem_mut().write_u32(p + 8, 0);
+    p
+}
+
 pub fn ehtype_symbol(m: &mut Machine, class: &str) -> Option<GuestPtr> {
     let cls = m.objc.class_named(class)?;
     let p = m.alloc_static(12);

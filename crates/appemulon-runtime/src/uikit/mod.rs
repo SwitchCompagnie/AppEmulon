@@ -280,6 +280,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_UIApplicationMain", app::ui_application_main),
     ("_UIGraphicsGetCurrentContext", ui_graphics_get_current_context),
     ("_UIImagePNGRepresentation", image::png_representation),
+    ("_UIImageWriteToSavedPhotosAlbum", image::write_to_saved_photos_album),
     ("_UIImageJPEGRepresentation", image::jpeg_representation),
     ("_CGColorGetComponents", misc::color_components),
     ("_UIRectFill", ui_rect_fill),

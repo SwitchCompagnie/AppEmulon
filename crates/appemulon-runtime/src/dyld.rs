@@ -213,6 +213,8 @@ pub fn resolve_symbol(m: &mut Machine, name: &str) -> Result<GuestPtr, String> {
         f(m)
     } else if let Some(f) = m.dyld.fn_table.get(name).copied() {
         host_fn_trampoline(m, name, f)
+    } else if name == "_OBJC_EHTYPE_id" {
+        crate::objc::exceptions::ehtype_id(m)
     } else if let Some(class) = name.strip_prefix("_OBJC_EHTYPE_$_") {
         crate::objc::ehtype_symbol(m, class)
             .ok_or_else(|| format!("missing exception type for class {class}"))?

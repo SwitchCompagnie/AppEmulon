@@ -46,6 +46,32 @@ pub struct State {
     has_error: bool,
     outputs: HashMap<GuestPtr, Vec<u8>>,
     free_cell: GuestPtr,
+    readers: HashMap<GuestPtr, TextReader>,
+}
+
+const R_ELEMENT: u32 = 1;
+const R_TEXT: u32 = 3;
+const R_CDATA: u32 = 4;
+const R_PI: u32 = 7;
+const R_COMMENT: u32 = 8;
+const R_DOCTYPE: u32 = 10;
+const R_SIGNIFICANT_WHITESPACE: u32 = 14;
+const R_END_ELEMENT: u32 = 15;
+
+struct ReaderNode {
+    kind: u32,
+    name: String,
+    value: Option<String>,
+    depth: i32,
+    empty: bool,
+    attrs: Vec<(String, String)>,
+}
+
+pub struct TextReader {
+    nodes: Vec<ReaderNode>,
+    pos: Option<usize>,
+    error: Option<(String, i32)>,
+    strings: HashMap<String, GuestPtr>,
 }
 
 pub fn rd(m: &Machine, p: GuestPtr, off: u32) -> u32 {
@@ -486,6 +512,335 @@ fn parse_xml(bytes: &[u8], nocdata: bool) -> Result<Parsed, (String, i32)> {
         }
         buf.clear();
     }
+}
+
+fn reader_nodes(bytes: &[u8], options: u32) -> (Vec<ReaderNode>, Option<(String, i32)>) {
+    let noblanks = options & (1 << 8) != 0;
+    let nocdata = options & (1 << 14) != 0;
+    let mut reader = Reader::from_reader(bytes);
+    reader.config_mut().trim_text(false);
+    reader.config_mut().check_end_names = true;
+    let mut buf = Vec::new();
+    let mut nodes: Vec<ReaderNode> = Vec::new();
+    let mut open: Vec<String> = Vec::new();
+    let mut seen_root = false;
+    let attrs_of = |e: &quick_xml::events::BytesStart| -> Result<Vec<(String, String)>, (String, i32)> {
+        let mut v = Vec::new();
+        for a in e.attributes() {
+            let a = a.map_err(|err| (err.to_string(), 65))?;
+            let val = a.unescape_value().map_err(|err| (err.to_string(), 68))?.into_owned();
+            v.push((String::from_utf8_lossy(a.key.as_ref()).into_owned(), val));
+        }
+        Ok(v)
+    };
+    let node = |kind: u32, name: &str, value: Option<String>, depth: usize| ReaderNode { kind, name: name.to_string(), value, depth: depth as i32, empty: false, attrs: Vec::new() };
+    loop {
+        let ev = match reader.read_event_into(&mut buf) {
+            Ok(ev) => ev,
+            Err(e) => return (nodes, Some((e.to_string(), 1))),
+        };
+        match ev {
+            Event::Decl(_) => {}
+            Event::Start(e) | Event::Empty(e) if open.is_empty() && seen_root => {
+                let _ = e;
+                return (nodes, Some(("Extra content at the end of the document".into(), 5)));
+            }
+            Event::Start(e) => {
+                let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                let attrs = match attrs_of(&e) {
+                    Ok(a) => a,
+                    Err(err) => return (nodes, Some(err)),
+                };
+                nodes.push(ReaderNode { kind: R_ELEMENT, name: name.clone(), value: None, depth: open.len() as i32, empty: false, attrs });
+                open.push(name);
+                seen_root = true;
+            }
+            Event::Empty(e) => {
+                let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+                let attrs = match attrs_of(&e) {
+                    Ok(a) => a,
+                    Err(err) => return (nodes, Some(err)),
+                };
+                nodes.push(ReaderNode { kind: R_ELEMENT, name, value: None, depth: open.len() as i32, empty: true, attrs });
+                seen_root = true;
+            }
+            Event::End(_) => {
+                let Some(name) = open.pop() else {
+                    return (nodes, Some(("Unexpected end tag".into(), 76)));
+                };
+                nodes.push(node(R_END_ELEMENT, &name, None, open.len()));
+            }
+            Event::Text(t) => {
+                let blank = t.iter().all(|b| b.is_ascii_whitespace());
+                if open.is_empty() {
+                    if !blank {
+                        let msg = if seen_root { "Extra content at the end of the document" } else { "Start tag expected, '<' not found" };
+                        return (nodes, Some((msg.into(), 4)));
+                    }
+                } else if !(blank && noblanks) {
+                    let s = match t.unescape() {
+                        Ok(s) => s.into_owned(),
+                        Err(e) => return (nodes, Some((e.to_string(), 26))),
+                    };
+                    let kind = if blank { R_SIGNIFICANT_WHITESPACE } else { R_TEXT };
+                    match nodes.last_mut() {
+                        Some(prev) if (prev.kind == R_TEXT || prev.kind == R_SIGNIFICANT_WHITESPACE) && prev.depth == open.len() as i32 => {
+                            prev.value.get_or_insert_with(String::new).push_str(&s);
+                            if kind == R_TEXT {
+                                prev.kind = R_TEXT;
+                            }
+                        }
+                        _ => nodes.push(node(kind, "#text", Some(s), open.len())),
+                    }
+                }
+            }
+            Event::CData(c) => {
+                let s = String::from_utf8_lossy(&c.into_inner()).into_owned();
+                if nocdata {
+                    nodes.push(node(R_TEXT, "#text", Some(s), open.len()));
+                } else {
+                    nodes.push(node(R_CDATA, "#cdata-section", Some(s), open.len()));
+                }
+            }
+            Event::Comment(c) => nodes.push(node(R_COMMENT, "#comment", Some(String::from_utf8_lossy(&c).into_owned()), open.len())),
+            Event::PI(p) => {
+                let s = String::from_utf8_lossy(&p).into_owned();
+                let (target, rest) = s.split_once(char::is_whitespace).map(|(a, b)| (a.to_string(), b.trim_start().to_string())).unwrap_or((s.clone(), String::new()));
+                nodes.push(node(R_PI, &target, Some(rest), open.len()));
+            }
+            Event::DocType(d) => {
+                let s = String::from_utf8_lossy(&d).into_owned();
+                let name = s.split_whitespace().next().unwrap_or("").to_string();
+                nodes.push(node(R_DOCTYPE, &name, None, 0));
+            }
+            Event::Eof => {
+                if !open.is_empty() {
+                    return (nodes, Some(("Premature end of data".into(), 77)));
+                }
+                if !seen_root {
+                    return (nodes, Some(("Document is empty".into(), 4)));
+                }
+                return (nodes, None);
+            }
+        }
+        buf.clear();
+    }
+}
+
+fn new_reader(m: &mut Machine, bytes: &[u8], options: u32) -> GuestPtr {
+    let (nodes, error) = reader_nodes(bytes, options);
+    let h = m.heap.alloc(4);
+    m.mem_mut().write_u32(h, 0);
+    m.fw.libxml.readers.insert(h, TextReader { nodes, pos: None, error, strings: HashMap::new() });
+    h
+}
+
+fn reader_for_memory(m: &mut Machine) {
+    let (buf, size, _url, _enc, options): (GuestPtr, i32, GuestPtr, GuestPtr, u32) = m.args();
+    if buf == 0 || size < 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let bytes = m.mem().bytes(buf, size as u32).to_vec();
+    let r = new_reader(m, &bytes, options);
+    m.ret_u32(r);
+}
+
+fn read_path(m: &mut Machine, p: GuestPtr) -> Option<Vec<u8>> {
+    let path = rstr(m, p)?;
+    let path = path.strip_prefix("file://").unwrap_or(&path).to_string();
+    m.fs.resolve(&path).and_then(|h| std::fs::read(h.host).ok())
+}
+
+fn reader_for_file(m: &mut Machine) {
+    let (file, _enc, options): (GuestPtr, GuestPtr, u32) = m.args();
+    let Some(bytes) = read_path(m, file) else {
+        let name = rstr(m, file).unwrap_or_default();
+        set_error(m, 1549, &format!("failed to load external entity \"{name}\""));
+        m.ret_u32(0);
+        return;
+    };
+    let r = new_reader(m, &bytes, options);
+    m.ret_u32(r);
+}
+
+fn reader_of(m: &mut Machine, r: GuestPtr) -> &mut TextReader {
+    if !m.fw.libxml.readers.contains_key(&r) {
+        m.crash(&format!("xmlTextReader function called on an invalid reader {r:#x}"));
+    }
+    m.fw.libxml.readers.get_mut(&r).expect("reader")
+}
+
+fn current(m: &mut Machine, r: GuestPtr) -> Option<&ReaderNode> {
+    let rd = reader_of(m, r);
+    rd.pos.and_then(|i| rd.nodes.get(i))
+}
+
+fn free_text_reader(m: &mut Machine) {
+    let (r,): (GuestPtr,) = m.args();
+    if r == 0 {
+        return;
+    }
+    let Some(rd) = m.fw.libxml.readers.remove(&r) else {
+        m.crash(&format!("xmlFreeTextReader called on an invalid reader {r:#x}"));
+    };
+    for p in rd.strings.into_values() {
+        m.heap.free(p);
+    }
+    m.heap.free(r);
+}
+
+fn reader_read(m: &mut Machine) {
+    let (r,): (GuestPtr,) = m.args();
+    let rd = reader_of(m, r);
+    let next = rd.pos.map(|i| i + 1).unwrap_or(0);
+    if next < rd.nodes.len() {
+        rd.pos = Some(next);
+        m.ret_i32(1);
+        return;
+    }
+    rd.pos = Some(rd.nodes.len());
+    match rd.error.take() {
+        Some((msg, code)) => {
+            set_error(m, code, &msg);
+            m.ret_i32(-1);
+        }
+        None => m.ret_i32(0),
+    }
+}
+
+fn reader_node_type(m: &mut Machine) {
+    let (r,): (GuestPtr,) = m.args();
+    let v = current(m, r).map(|n| n.kind as i32).unwrap_or(0);
+    m.ret_i32(v);
+}
+
+fn interned(m: &mut Machine, r: GuestPtr, s: &str) -> GuestPtr {
+    if let Some(p) = reader_of(m, r).strings.get(s) {
+        return *p;
+    }
+    let p = gstr(m, s);
+    reader_of(m, r).strings.insert(s.to_string(), p);
+    p
+}
+
+fn reader_const_name(m: &mut Machine) {
+    let (r,): (GuestPtr,) = m.args();
+    let Some(name) = current(m, r).map(|n| n.name.clone()) else {
+        m.ret_u32(0);
+        return;
+    };
+    let p = interned(m, r, &name);
+    m.ret_u32(p);
+}
+
+fn reader_name(m: &mut Machine) {
+    let (r,): (GuestPtr,) = m.args();
+    let name = current(m, r).map(|n| n.name.clone());
+    let p = opt_gstr(m, name.as_deref());
+    m.ret_u32(p);
+}
+
+fn reader_const_value(m: &mut Machine) {
+    let (r,): (GuestPtr,) = m.args();
+    let Some(v) = current(m, r).and_then(|n| n.value.clone()) else {
+        m.ret_u32(0);
+        return;
+    };
+    let p = interned(m, r, &v);
+    m.ret_u32(p);
+}
+
+fn reader_value(m: &mut Machine) {
+    let (r,): (GuestPtr,) = m.args();
+    let v = current(m, r).and_then(|n| n.value.clone());
+    let p = opt_gstr(m, v.as_deref());
+    m.ret_u32(p);
+}
+
+fn reader_has_value(m: &mut Machine) {
+    let (r,): (GuestPtr,) = m.args();
+    let v = current(m, r).map(|n| n.value.is_some() as i32).unwrap_or(0);
+    m.ret_i32(v);
+}
+
+fn reader_is_empty(m: &mut Machine) {
+    let (r,): (GuestPtr,) = m.args();
+    let v = current(m, r).map(|n| (n.kind == R_ELEMENT && n.empty) as i32).unwrap_or(-1);
+    m.ret_i32(v);
+}
+
+fn reader_depth(m: &mut Machine) {
+    let (r,): (GuestPtr,) = m.args();
+    let v = current(m, r).map(|n| n.depth).unwrap_or(-1);
+    m.ret_i32(v);
+}
+
+fn reader_attribute_count(m: &mut Machine) {
+    let (r,): (GuestPtr,) = m.args();
+    let v = current(m, r).map(|n| if n.kind == R_ELEMENT { n.attrs.len() as i32 } else { 0 }).unwrap_or(-1);
+    m.ret_i32(v);
+}
+
+fn reader_get_attribute(m: &mut Machine) {
+    let (r, name): (GuestPtr, GuestPtr) = m.args();
+    let want = rstr(m, name);
+    let v = match (current(m, r), want) {
+        (Some(n), Some(w)) if n.kind == R_ELEMENT => n.attrs.iter().find(|(k, _)| *k == w).map(|(_, v)| v.clone()),
+        _ => None,
+    };
+    let p = opt_gstr(m, v.as_deref());
+    m.ret_u32(p);
+}
+
+fn reader_close(m: &mut Machine) {
+    let (r,): (GuestPtr,) = m.args();
+    let rd = reader_of(m, r);
+    rd.pos = Some(rd.nodes.len());
+    rd.error = None;
+    m.ret_i32(0);
+}
+
+fn read_file(m: &mut Machine) {
+    let (file, _enc, options): (GuestPtr, GuestPtr, u32) = m.args();
+    let Some(bytes) = read_path(m, file) else {
+        let name = rstr(m, file).unwrap_or_default();
+        set_error(m, 1549, &format!("failed to load external entity \"{name}\""));
+        m.ret_u32(0);
+        return;
+    };
+    let url = rstr(m, file);
+    let r = parse_to_doc(m, &bytes, url, options);
+    m.ret_u32(r);
+}
+
+fn prop_value(m: &mut Machine, n: GuestPtr, name: GuestPtr, no_ns: bool) -> GuestPtr {
+    let Some(want) = rstr(m, name) else {
+        return 0;
+    };
+    if n == 0 || node_type(m, n) != ELEMENT {
+        return 0;
+    }
+    let found = attributes(m, n).into_iter().find(|a| node_name(m, *a) == want && (!no_ns || rd(m, *a, N_NS) == 0));
+    match found {
+        Some(a) => {
+            let v = string_value(m, a);
+            gstr(m, &v)
+        }
+        None => 0,
+    }
+}
+
+fn get_prop(m: &mut Machine) {
+    let (n, name): (GuestPtr, GuestPtr) = m.args();
+    let r = prop_value(m, n, name, false);
+    m.ret_u32(r);
+}
+
+fn get_no_ns_prop(m: &mut Machine) {
+    let (n, name): (GuestPtr, GuestPtr) = m.args();
+    let r = prop_value(m, n, name, true);
+    m.ret_u32(r);
 }
 
 fn split_qname(q: &str) -> (Option<&str>, &str) {
@@ -1594,6 +1949,24 @@ pub fn set_xml_error(m: &mut Machine, code: i32, msg: &str) {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_xmlInitParser", init_parser),
     ("_xmlReadMemory", read_memory),
+    ("_xmlReadFile", read_file),
+    ("_xmlGetProp", get_prop),
+    ("_xmlGetNoNsProp", get_no_ns_prop),
+    ("_xmlReaderForMemory", reader_for_memory),
+    ("_xmlReaderForFile", reader_for_file),
+    ("_xmlFreeTextReader", free_text_reader),
+    ("_xmlTextReaderRead", reader_read),
+    ("_xmlTextReaderNodeType", reader_node_type),
+    ("_xmlTextReaderConstName", reader_const_name),
+    ("_xmlTextReaderName", reader_name),
+    ("_xmlTextReaderConstValue", reader_const_value),
+    ("_xmlTextReaderValue", reader_value),
+    ("_xmlTextReaderHasValue", reader_has_value),
+    ("_xmlTextReaderIsEmptyElement", reader_is_empty),
+    ("_xmlTextReaderDepth", reader_depth),
+    ("_xmlTextReaderAttributeCount", reader_attribute_count),
+    ("_xmlTextReaderGetAttribute", reader_get_attribute),
+    ("_xmlTextReaderClose", reader_close),
     ("_xmlParseDoc", parse_doc),
     ("_xmlNewDoc", new_doc_fn),
     ("_xmlNewNode", new_node_fn),
