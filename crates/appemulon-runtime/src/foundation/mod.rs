@@ -60,6 +60,7 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct State {
+    pub default_formatter_behavior: u32,
     pub urlprotocol: urlprotocol::State,
     pub ops: ops::State,
     pub netobj: netobj::State,

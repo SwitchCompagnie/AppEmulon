@@ -41,7 +41,7 @@ pub struct App {
 }
 
 fn window_icon() -> Option<egui::IconData> {
-    let (w, h, rgba) = appemulon_runtime::decode_png(theme::LOGO_PNG)?;
+    let (w, h, rgba) = appemulon_runtime::decode_png(theme::ICON_PNG)?;
     let size = w.max(h);
     let mut out = vec![0u8; (size * size * 4) as usize];
     let oy = (size - h) / 2;
@@ -113,6 +113,7 @@ fn relative(ts: u64) -> String {
         0..=59 => "just now".into(),
         60..=3599 => format!("{} min ago", d / 60),
         3600..=86_399 => format!("{} h ago", d / 3600),
+        86_400..=172_799 => "1 day ago".into(),
         _ => format!("{} days ago", d / 86_400),
     }
 }
@@ -122,7 +123,7 @@ impl App {
         theme::install(&cc.egui_ctx);
         let logo = appemulon_runtime::decode_png(theme::LOGO_PNG).map(|(w, h, rgba)| {
             let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-            cc.egui_ctx.load_texture("switch-compagnie-logo", img, egui::TextureOptions::LINEAR)
+            cc.egui_ctx.load_texture("appemulon-logo", img, egui::TextureOptions::LINEAR)
         });
         let data = library::data_dir();
         let entries = library::load(&data);
@@ -312,7 +313,9 @@ impl App {
             let full = ui.max_rect();
             ui.horizontal_centered(|ui| {
                 if let Some(logo) = &self.logo {
-                    ui.add(egui::Image::new((logo.id(), Vec2::new(46.0, 29.0))));
+                    let size = logo.size_vec2();
+                    ui.add(egui::Image::new((logo.id(), Vec2::new(52.0 * size.x / size.y, 52.0))));
+                    ui.add_space(8.0);
                 }
                 ui.add_space(4.0);
                 ui.vertical(|ui| {

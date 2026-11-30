@@ -305,6 +305,7 @@ pub struct FormatterData {
     currency_code: String,
     currency_symbol: Option<String>,
     uses_grouping: bool,
+    behavior: u32,
 }
 
 fn formatter_init(m: &mut Machine) {
@@ -318,6 +319,7 @@ fn formatter_init(m: &mut Machine) {
             currency_code: "USD".into(),
             currency_symbol: None,
             uses_grouping: false,
+            behavior: effective_behavior(m.fw.foundation.default_formatter_behavior),
         },
     );
     m.ret_u32(this);
@@ -328,6 +330,37 @@ fn with_formatter(m: &mut Machine, f: impl FnOnce(&mut FormatterData)) {
     if let Some(d) = m.objc.host_mut::<FormatterData>(this) {
         f(d);
     }
+}
+
+fn effective_behavior(v: u32) -> u32 {
+    if v == 0 { 1040 } else { v }
+}
+
+fn set_formatter_behavior(m: &mut Machine) {
+    let v: u32 = crate::arg(m, 2);
+    if v != 0 && v != 1000 && v != 1040 {
+        m.crash(&format!("-[NSNumberFormatter setFormatterBehavior:] with unknown behavior {v}"));
+    }
+    with_formatter(m, |d| d.behavior = effective_behavior(v));
+}
+
+fn formatter_behavior(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<FormatterData>(this).map(|d| d.behavior).unwrap_or(1040);
+    m.ret_u32(r);
+}
+
+fn set_default_formatter_behavior(m: &mut Machine) {
+    let v: u32 = crate::arg(m, 2);
+    if v != 0 && v != 1000 && v != 1040 {
+        m.crash(&format!("+[NSNumberFormatter setDefaultFormatterBehavior:] with unknown behavior {v}"));
+    }
+    m.fw.foundation.default_formatter_behavior = effective_behavior(v);
+}
+
+fn default_formatter_behavior(m: &mut Machine) {
+    let r = effective_behavior(m.fw.foundation.default_formatter_behavior);
+    m.ret_u32(r);
 }
 
 fn set_number_style(m: &mut Machine) {
@@ -520,9 +553,11 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "NSNumberFormatter",
         superclass: Some("NSFormatter"),
-        class_methods: &[],
+        class_methods: &[("setDefaultFormatterBehavior:", set_default_formatter_behavior), ("defaultFormatterBehavior", default_formatter_behavior)],
         instance_methods: &[
             ("init", formatter_init),
+            ("setFormatterBehavior:", set_formatter_behavior),
+            ("formatterBehavior", formatter_behavior),
             ("setNumberStyle:", set_number_style),
             ("setMaximumFractionDigits:", set_max_fraction),
             ("setMinimumFractionDigits:", set_min_fraction),

@@ -27,6 +27,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "The AppEmulon contributors"
 
 !define MUI_ABORTWARNING
+!define MUI_ICON "${ROOT}\crates\appemulon\assets\appemulon.ico"
+!define MUI_UNICON "${ROOT}\crates\appemulon\assets\appemulon.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\appemulon-launcher.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch ${APP}"
 

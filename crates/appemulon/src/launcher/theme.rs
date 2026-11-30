@@ -14,7 +14,8 @@ pub const GREEN: Color32 = Color32::from_rgb(96, 214, 150);
 pub const AMBER: Color32 = Color32::from_rgb(255, 176, 72);
 pub const BUTTON_FG: Color32 = Color32::from_rgb(8, 8, 16);
 
-pub const LOGO_PNG: &[u8] = include_bytes!("../../assets/switch-compagnie-logo-256.png");
+pub const LOGO_PNG: &[u8] = include_bytes!("../../assets/appemulon-logo-256.png");
+pub const ICON_PNG: &[u8] = include_bytes!("../../assets/appemulon-icon-256.png");
 
 pub fn title() -> FontFamily {
     FontFamily::Name("title".into())

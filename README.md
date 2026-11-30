@@ -1,10 +1,32 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo.svg">
+  <img src="docs/logo-tile.png" alt="AppEmulon logo" width="150">
+</picture>
+
 # AppEmulon
 
 **Play classic iPhone games and use old iPhone apps on your computer.**
 
-![The AppEmulon launcher](docs/launcher.png)
+[![Latest release](https://img.shields.io/github/v/release/SwitchCompagnie/AppEmulon?style=for-the-badge&color=9a5fd6&label=release)](https://github.com/SwitchCompagnie/AppEmulon/releases)
+[![Downloads](https://img.shields.io/github/downloads/SwitchCompagnie/AppEmulon/total?style=for-the-badge&color=c79bf2)](https://github.com/SwitchCompagnie/AppEmulon/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows-a97ff5?style=for-the-badge)](#what-you-need)
+[![Apps](https://img.shields.io/badge/apps-iPhone%20OS%202%20to%20iOS%206%20(32--bit)-d3b4f7?style=for-the-badge)](#what-you-need)
+<br>
+[![Made with Rust](https://img.shields.io/badge/made%20with-Rust-ce422b?style=for-the-badge&logo=rust&logoColor=white)](#building-it-yourself)
+[![License](https://img.shields.io/badge/license-MIT%20%2B%20GPL--2.0-ff006a?style=for-the-badge)](#licenses)
+[![Stars](https://img.shields.io/github/stars/SwitchCompagnie/AppEmulon?style=for-the-badge&color=f3ecff&labelColor=555)](https://github.com/SwitchCompagnie/AppEmulon/stargazers)
+[![Last commit](https://img.shields.io/github/last-commit/SwitchCompagnie/AppEmulon?style=for-the-badge&color=9a5fd6)](https://github.com/SwitchCompagnie/AppEmulon/commits/main)
+
+**[Download](https://github.com/SwitchCompagnie/AppEmulon/releases)** ·
+**[Games that work](GAMES.md)** ·
+**[Build it yourself](#building-it-yourself)** ·
+**[Report a bug](../../issues)**
+
+<br>
+
+<img src="docs/launcher.png" alt="The AppEmulon launcher" width="760">
 
 <sub>Made by <a href="https://switchcompagnie.eu">Switch Compagnie</a></sub>
 
@@ -17,10 +39,58 @@ AppEmulon is a free, open-source program that opens games and apps made for the 
 It is developed and tested on **Windows**. It should also build on macOS and Linux, but those are untested and
 video playback currently works on Windows only.
 
-> **Early project.** A few games already work well. Many games and apps do not work yet.
+> [!NOTE]
+> **Early project.** A good number of games already work well, and many games and apps do not work yet.
 > When something is missing, AppEmulon tells you instead of failing silently.
 
-## Getting started
+## ✨ Highlights
+
+<table>
+<tr>
+<td width="50%">
+
+**🎮 The original games**<br>
+Opens the real `.ipa` files of iPhone games and apps from 2008 to 2014, as they were released.
+
+</td>
+<td width="50%">
+
+**📚 A simple library**<br>
+Drag your files onto the launcher, then start any game with one click. Each one keeps its own saves.
+
+</td>
+</tr>
+<tr>
+<td>
+
+**🖱️ Mouse and keyboard**<br>
+Clicks become touches, **F2** turns the phone, and typing works in text fields.
+
+</td>
+<td>
+
+**🧩 Honest about limits**<br>
+When a game needs something AppEmulon doesn't have yet, it stops and tells you exactly what.
+
+</td>
+</tr>
+<tr>
+<td>
+
+**🔊 Graphics and sound**<br>
+OpenGL ES 1 and 2 games, Core Graphics drawing, music, sound effects and video.
+
+</td>
+<td>
+
+**🛡️ No Apple code**<br>
+Everything an app expects from the phone is rewritten from scratch. Nothing is copied from Apple.
+
+</td>
+</tr>
+</table>
+
+## 🚀 Getting started
 
 1. Download the latest Windows build from the [Releases page](https://github.com/SwitchCompagnie/AppEmulon/releases)
    and unzip it anywhere (or [build it yourself](#building-it-yourself)).
@@ -30,7 +100,7 @@ video playback currently works on Windows only.
 
 Your library remembers every game and app you add. The ones you opened last appear first.
 
-## What you need
+## 💻 What you need
 
 - A computer with a reasonably recent graphics card (OpenGL ES 3.0 support, which almost every PC has).
 - `.ipa` files of games or apps **that you obtained legally**. AppEmulon does not download, buy or unlock anything,
@@ -39,7 +109,7 @@ Your library remembers every game and app you add. The ones you opened last appe
   protected, the launcher marks it as **Encrypted file** and does not open it.
 - 64-bit-only apps (made for iOS 11 and later) are not supported.
 
-## Using the launcher
+## 🎮 Using the launcher
 
 | To… | Do this |
 | --- | --- |
@@ -66,25 +136,27 @@ Each game or app keeps its own save data. Everything AppEmulon stores lives in o
 | Turn the phone a quarter turn | Press **F2** (AppEmulon remembers it for each game) |
 | The screen | The window (iPhone 4 size, 640×960) |
 
-## When a game or app does not work
+## 🧩 When a game or app does not work
 
 AppEmulon is honest about what it can't do. If a game or app needs something AppEmulon hasn't built yet, it stops
 and the launcher shows one of these labels on its card:
 
-- **Not supported yet**: the game or app uses features AppEmulon doesn't have yet. **Details** lists them.
-- **Stopped**: it closed unexpectedly, which usually means a bug in AppEmulon.
-- **Encrypted file**: the file is protected and cannot be opened.
+| Label | Meaning |
+| --- | --- |
+| **Not supported yet** | The game or app uses features AppEmulon doesn't have yet. **Details** lists them. |
+| **Stopped** | It closed unexpectedly, which usually means a bug in AppEmulon. |
+| **Encrypted file** | The file is protected and cannot be opened. |
 
 In **Details**, **Copy report** puts a short summary on your clipboard. Pasting it into a
 [bug report](../../issues) helps a lot: it tells us exactly what to build next.
 
-## Games that work
+## 🕹️ Games that work
 
-Several games are already playable, including TETRIS, Paper Toss 2, Zuma's Revenge HD, Candy Crush Saga,
-Minecraft – Pocket Edition and Bomberman Touch. The full list, with the version tested and how far each game gets,
-is in [GAMES.md](GAMES.md).
+Many games are already playable, including TETRIS, Paper Toss 2, Zuma's Revenge HD, Candy Crush Saga,
+Minecraft – Pocket Edition, Bomberman Touch, Temple Run, Nyan Cat Adventure and Mega Run.
+The full list, with the version tested and how far each game gets, is in **[GAMES.md](GAMES.md)**.
 
-## Building it yourself
+## 🛠️ Building it yourself
 
 You need [Rust](https://rustup.rs), CMake and a C compiler
 (on Windows: Visual Studio 2022 with *Desktop development with C++*).
@@ -98,11 +170,17 @@ cargo build --release
 You get two programs in `target/release/`: `appemulon-launcher` (the window with your library) and `appemulon`
 (the engine it uses). Keep them in the same folder.
 
+To make the Windows installer, install [NSIS](https://nsis.sourceforge.io) and run
+`makensis /DVERSION=1.0.0 installer\appemulon.nsi` after building. The installer lands in `dist\`.
+
 <details>
-<summary>For developers</summary>
+<summary><b>For developers</b></summary>
+
+<br>
 
 `appemulon run game.ipa` starts a game straight from a terminal. Add `--stats` to print performance figures
-every few seconds, or `--trace` to log every system call the game makes. `appemulon run --help` lists all options.
+every few seconds, or `--trace` to log every system call the game makes. `appemulon check game.ipa` lists what a
+game needs that AppEmulon doesn't have yet. `appemulon run --help` lists all options.
 
 The code is in `crates/`:
 
@@ -119,7 +197,7 @@ anything AppEmulon cannot do must stop with a clear message rather than pretend 
 
 </details>
 
-## Legal
+## ⚖️ Legal
 
 AppEmulon is an independent project. It is **not affiliated with, endorsed by or sponsored by Apple Inc. in any
 way.** It contains no Apple software, firmware, fonts, libraries or code: everything an app expects from the
@@ -129,8 +207,9 @@ Apple, iPhone, iPod touch, iPad, iOS, App Store and Game Center are trademarks o
 U.S. and other countries. Other game and app names belong to their respective owners and appear here only to
 describe compatibility.
 
-**Only use AppEmulon with games and apps you obtained legally.** AppEmulon does not bypass copy protection, does not
-run encrypted App Store files, and does not help you obtain apps.
+> [!IMPORTANT]
+> **Only use AppEmulon with games and apps you obtained legally.** AppEmulon does not bypass copy protection,
+> does not run encrypted App Store files, and does not help you obtain apps.
 
 ### Licenses
 
@@ -149,6 +228,12 @@ run encrypted App Store files, and does not help you obtain apps.
   patent coverage only applies to the binaries Cisco itself distributes, so in some countries decoding H.264
   may require a patent license. On Windows, other video formats are decoded by the system's own Media Foundation.
 
+---
+
 <div align="center">
+
+<img src="docs/logo-tile.png" alt="" width="48">
+
 <sub>Made with care by <a href="https://switchcompagnie.eu">Switch Compagnie</a></sub>
+
 </div>
