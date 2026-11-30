@@ -203,7 +203,7 @@ fn class_add_method(m: &mut Machine) {
     if let Some(c) = m.objc.classes.get_mut(&cls) {
         c.methods.insert(sel, Method { imp, handle });
     }
-    m.objc.invalidate_cache();
+    crate::objc::invalidate_caches(m);
     m.ret_bool(true);
 }
 
@@ -333,7 +333,7 @@ fn method_set_implementation(m: &mut Machine) {
             }
         }
     }
-    m.objc.invalidate_cache();
+    crate::objc::invalidate_caches(m);
     m.ret_u32(old);
 }
 
@@ -759,7 +759,7 @@ fn class_replace_method(m: &mut Machine) {
             if let Some(c) = m.objc.classes.get_mut(&cls) {
                 c.methods.insert(sel, super::Method { imp, handle: meth.handle });
             }
-            m.objc.invalidate_cache();
+            crate::objc::invalidate_caches(m);
             m.ret_u32(meth.imp);
         }
         None => {
@@ -771,7 +771,7 @@ fn class_replace_method(m: &mut Machine) {
             if let Some(c) = m.objc.classes.get_mut(&cls) {
                 c.methods.insert(sel, super::Method { imp, handle });
             }
-            m.objc.invalidate_cache();
+            crate::objc::invalidate_caches(m);
             m.ret_u32(0);
         }
     }
@@ -890,7 +890,7 @@ fn method_exchange_implementations(m: &mut Machine) {
             }
         }
     }
-    m.objc.invalidate_cache();
+    crate::objc::invalidate_caches(m);
 }
 
 fn objc_get_protocol(m: &mut Machine) {

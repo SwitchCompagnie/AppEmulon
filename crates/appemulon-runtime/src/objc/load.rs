@@ -235,7 +235,7 @@ pub fn load_image(m: &mut Machine) {
     for (_, cat) in pointers(m, "__objc_catlist") {
         attach_category(m, cat);
     }
-    m.objc.invalidate_cache();
+    crate::objc::invalidate_caches(m);
 }
 
 fn attach_category(m: &mut Machine, cat: GuestPtr) {

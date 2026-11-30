@@ -1,3 +1,4 @@
+use crate::foundation::array::ItemCallbacks;
 use crate::foundation::number::{new_number, NumberData};
 use crate::foundation::string::{get_or_constant, new_string, to_rust};
 use crate::frameworks::DataFn;
@@ -76,13 +77,78 @@ pub struct HttpAuth {
     realm: Option<String>,
 }
 
+fn type_retain(m: &mut Machine) {
+    let (_alloc, v): (GuestPtr, Id) = m.args();
+    let r = objc::retain(m, v);
+    m.ret_u32(r);
+}
+
+fn type_release(m: &mut Machine) {
+    let (_alloc, v): (GuestPtr, Id) = m.args();
+    objc::release(m, v);
+}
+
+fn type_description(m: &mut Machine) {
+    let (v,): (Id,) = m.args();
+    let d = msg(m, v, "description", &[]);
+    let r = msg(m, d, "copy", &[]);
+    m.ret_u32(r);
+}
+
+fn type_equal(m: &mut Machine) {
+    let (a, b): (Id, Id) = m.args();
+    let r = a == b || (a != NIL && b != NIL && msg(m, a, "isEqual:", &[b]) & 0xff != 0);
+    m.ret_bool(r);
+}
+
 fn type_array_callbacks(m: &mut Machine) -> GuestPtr {
     if m.fw.cf3.type_array_callbacks == 0 {
         let p = m.alloc_static(20);
-        m.mem_mut().fill(p, 0, 20);
+        let fns = [
+            0,
+            crate::dyld::host_fn_trampoline(m, "kCFTypeArrayCallBacks.retain", type_retain),
+            crate::dyld::host_fn_trampoline(m, "kCFTypeArrayCallBacks.release", type_release),
+            crate::dyld::host_fn_trampoline(m, "kCFTypeArrayCallBacks.copyDescription", type_description),
+            crate::dyld::host_fn_trampoline(m, "kCFTypeArrayCallBacks.equal", type_equal),
+        ];
+        for (i, f) in fns.iter().enumerate() {
+            m.mem_mut().write_u32(p + i as u32 * 4, *f);
+        }
         m.fw.cf3.type_array_callbacks = p;
     }
     m.fw.cf3.type_array_callbacks
+}
+
+fn read_callbacks(m: &Machine, cb: GuestPtr) -> ItemCallbacks {
+    ItemCallbacks { retain: m.mem().read_u32(cb + 4), release: m.mem().read_u32(cb + 8), equal: m.mem().read_u32(cb + 16) }
+}
+
+enum ArrayKind {
+    Objects(Option<ItemCallbacks>),
+    Raw,
+}
+
+fn array_kind(m: &mut Machine, cb: GuestPtr) -> ArrayKind {
+    if cb == 0 {
+        return ArrayKind::Raw;
+    }
+    let tcb = type_array_callbacks(m);
+    let version = m.mem().read_u32(cb);
+    if version != 0 {
+        m.crash(&format!("CFArrayCallBacks version {version} is not implemented yet"));
+    }
+    let custom = read_callbacks(m, cb);
+    if cb == tcb || custom == read_callbacks(m, tcb) {
+        return ArrayKind::Objects(None);
+    }
+    ArrayKind::Objects(Some(custom))
+}
+
+fn new_raw(m: &mut Machine, items: Vec<u32>) -> Id {
+    let cls = raw_class(m);
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, RawArray(items));
+    o
 }
 
 pub fn raw_items(m: &Machine, a: Id) -> Option<Vec<u32>> {
@@ -103,32 +169,20 @@ fn raw_class(m: &mut Machine) -> Class {
 fn array_create(m: &mut Machine) {
     let (_alloc, values, n, cb): (GuestPtr, GuestPtr, i32, GuestPtr) = m.args();
     let items: Vec<u32> = (0..n.max(0) as u32).map(|i| m.mem().read_u32(values + i * 4)).collect();
-    let tcb = type_array_callbacks(m);
-    let r = if cb == tcb {
-        crate::foundation::array::new_array(m, &items)
-    } else if cb == 0 {
-        let cls = raw_class(m);
-        let o = alloc_object(m, cls);
-        m.objc.set_host(o, RawArray(items));
-        o
-    } else {
-        m.crash("CFArrayCreate with custom callbacks is not implemented yet");
+    let r = match array_kind(m, cb) {
+        ArrayKind::Objects(None) => crate::foundation::array::new_array(m, &items),
+        ArrayKind::Objects(Some(c)) => crate::foundation::array::new_array_with_callbacks(m, false, &items, c),
+        ArrayKind::Raw => new_raw(m, items),
     };
     m.ret_u32(r);
 }
 
 fn array_create_mutable(m: &mut Machine) {
     let (_alloc, _cap, cb): (GuestPtr, i32, GuestPtr) = m.args();
-    let tcb = type_array_callbacks(m);
-    let r = if cb == tcb {
-        crate::foundation::array::new_mutable_array(m, &[])
-    } else if cb == 0 {
-        let cls = raw_class(m);
-        let o = alloc_object(m, cls);
-        m.objc.set_host(o, RawArray(Vec::new()));
-        o
-    } else {
-        m.crash("CFArrayCreateMutable with custom callbacks is not implemented yet");
+    let r = match array_kind(m, cb) {
+        ArrayKind::Objects(None) => crate::foundation::array::new_mutable_array(m, &[]),
+        ArrayKind::Objects(Some(c)) => crate::foundation::array::new_array_with_callbacks(m, true, &[], c),
+        ArrayKind::Raw => new_raw(m, Vec::new()),
     };
     m.ret_u32(r);
 }
@@ -197,24 +251,26 @@ fn raw_add(m: &mut Machine) {
 
 fn raw_insert(m: &mut Machine) {
     let (this, _sel, v, i): (Id, Sel, u32, u32) = m.args();
-    let list = &mut raw(m, this).0;
-    let i = (i as usize).min(list.len());
-    list.insert(i, v);
+    if i as usize > raw(m, this).0.len() {
+        objc::raise_exception(m, "NSRangeException", "CFArrayInsertValueAtIndex: index out of bounds");
+    }
+    raw(m, this).0.insert(i as usize, v);
 }
 
 fn raw_replace(m: &mut Machine) {
     let (this, _sel, i, v): (Id, Sel, u32, u32) = m.args();
-    if let Some(x) = raw(m, this).0.get_mut(i as usize) {
-        *x = v;
-    }
+    let Some(slot) = raw(m, this).0.get_mut(i as usize) else {
+        objc::raise_exception(m, "NSRangeException", "CFArraySetValueAtIndex: index out of bounds");
+    };
+    *slot = v;
 }
 
 fn raw_remove_at(m: &mut Machine) {
     let (this, _sel, i): (Id, Sel, u32) = m.args();
-    let list = &mut raw(m, this).0;
-    if (i as usize) < list.len() {
-        list.remove(i as usize);
+    if i as usize >= raw(m, this).0.len() {
+        objc::raise_exception(m, "NSRangeException", "CFArrayRemoveValueAtIndex: index out of bounds");
     }
+    raw(m, this).0.remove(i as usize);
 }
 
 fn raw_remove_all(m: &mut Machine) {
@@ -225,9 +281,7 @@ fn raw_remove_all(m: &mut Machine) {
 fn raw_mutable_copy(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let items = raw(m, this).0.clone();
-    let cls = raw_class(m);
-    let o = alloc_object(m, cls);
-    m.objc.set_host(o, RawArray(items));
+    let o = new_raw(m, items);
     m.ret_u32(o);
 }
 

@@ -102,6 +102,11 @@ pub struct State {
     pub listener: Listener,
     pub distance_model: Option<i32>,
     pub mixer_output_rate: f64,
+    pub alc_error: i32,
+    pub strings: HashMap<(u32, u32), GuestPtr>,
+    pub doppler_factor: Option<f32>,
+    pub speed_of_sound: Option<f32>,
+    pub buffer_info: HashMap<u32, (i32, i32, i32, i32)>,
 }
 
 fn set_error(m: &mut Machine, e: i32) {
@@ -231,6 +236,7 @@ fn al_buffer_data(m: &mut Machine) {
     let bytes = m.mem().bytes(data, size).to_vec();
     let sound = from_pcm(&bytes, ch, bits, freq);
     m.fw.openal.buffers.insert(b, Arc::new(sound));
+    m.fw.openal.buffer_info.insert(b, (freq as i32, bits as i32, ch as i32, size as i32));
 }
 
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -845,6 +851,7 @@ fn al_get_proc_address(m: &mut Machine) {
     let n = if name == 0 { String::new() } else { m.mem().cstr(name) };
     let r = match n.as_str() {
         "alcMacOSXMixerOutputRate" => crate::dyld::host_fn_trampoline(m, "alcMacOSXMixerOutputRate", alc_mixer_output_rate),
+        "alBufferDataStatic" => crate::dyld::host_fn_trampoline(m, "alBufferDataStatic", al_buffer_data),
         _ => 0,
     };
     m.ret_u32(r);
@@ -856,6 +863,578 @@ pub fn voice_finished(m: &mut Machine, voice: u64) {
             x.state = AL_STOPPED;
         }
     }
+}
+
+const ALC_NO_ERROR: i32 = 0;
+const ALC_INVALID_DEVICE: i32 = 0xA001;
+const ALC_INVALID_ENUM: i32 = 0xA003;
+const ALC_INVALID_VALUE: i32 = 0xA004;
+const DEVICE_NAME: &str = "Default Audio Device";
+const ALC_EXTENSIONS: [&str; 2] = ["ALC_ENUMERATION_EXT", "ALC_EXT_MAC_OSX"];
+const MAX_SOURCES: i32 = 32;
+
+const AL_ENUMS: &[(&str, i32)] = &[
+    ("AL_NONE", 0),
+    ("AL_FALSE", 0),
+    ("AL_TRUE", 1),
+    ("AL_SOURCE_RELATIVE", 0x202),
+    ("AL_CONE_INNER_ANGLE", 0x1001),
+    ("AL_CONE_OUTER_ANGLE", 0x1002),
+    ("AL_PITCH", 0x1003),
+    ("AL_POSITION", 0x1004),
+    ("AL_DIRECTION", 0x1005),
+    ("AL_VELOCITY", 0x1006),
+    ("AL_LOOPING", 0x1007),
+    ("AL_BUFFER", 0x1009),
+    ("AL_GAIN", 0x100A),
+    ("AL_MIN_GAIN", 0x100D),
+    ("AL_MAX_GAIN", 0x100E),
+    ("AL_ORIENTATION", 0x100F),
+    ("AL_SOURCE_STATE", 0x1010),
+    ("AL_INITIAL", 0x1011),
+    ("AL_PLAYING", 0x1012),
+    ("AL_PAUSED", 0x1013),
+    ("AL_STOPPED", 0x1014),
+    ("AL_BUFFERS_QUEUED", 0x1015),
+    ("AL_BUFFERS_PROCESSED", 0x1016),
+    ("AL_REFERENCE_DISTANCE", 0x1020),
+    ("AL_ROLLOFF_FACTOR", 0x1021),
+    ("AL_CONE_OUTER_GAIN", 0x1022),
+    ("AL_MAX_DISTANCE", 0x1023),
+    ("AL_SEC_OFFSET", 0x1024),
+    ("AL_SAMPLE_OFFSET", 0x1025),
+    ("AL_BYTE_OFFSET", 0x1026),
+    ("AL_SOURCE_TYPE", 0x1027),
+    ("AL_STATIC", 0x1028),
+    ("AL_STREAMING", 0x1029),
+    ("AL_UNDETERMINED", 0x1030),
+    ("AL_FORMAT_MONO8", 0x1100),
+    ("AL_FORMAT_MONO16", 0x1101),
+    ("AL_FORMAT_STEREO8", 0x1102),
+    ("AL_FORMAT_STEREO16", 0x1103),
+    ("AL_FREQUENCY", 0x2001),
+    ("AL_BITS", 0x2002),
+    ("AL_CHANNELS", 0x2003),
+    ("AL_SIZE", 0x2004),
+    ("AL_UNUSED", 0x2010),
+    ("AL_PENDING", 0x2011),
+    ("AL_PROCESSED", 0x2012),
+    ("AL_NO_ERROR", 0),
+    ("AL_INVALID_NAME", 0xA001),
+    ("AL_INVALID_ENUM", 0xA002),
+    ("AL_INVALID_VALUE", 0xA003),
+    ("AL_INVALID_OPERATION", 0xA004),
+    ("AL_OUT_OF_MEMORY", 0xA005),
+    ("AL_VENDOR", 0xB001),
+    ("AL_VERSION", 0xB002),
+    ("AL_RENDERER", 0xB003),
+    ("AL_EXTENSIONS", 0xB004),
+    ("AL_DOPPLER_FACTOR", 0xC000),
+    ("AL_DOPPLER_VELOCITY", 0xC001),
+    ("AL_SPEED_OF_SOUND", 0xC003),
+    ("AL_DISTANCE_MODEL", 0xD000),
+    ("AL_INVERSE_DISTANCE", 0xD001),
+    ("AL_INVERSE_DISTANCE_CLAMPED", 0xD002),
+    ("AL_LINEAR_DISTANCE", 0xD003),
+    ("AL_LINEAR_DISTANCE_CLAMPED", 0xD004),
+    ("AL_EXPONENT_DISTANCE", 0xD005),
+    ("AL_EXPONENT_DISTANCE_CLAMPED", 0xD006),
+];
+
+const ALC_ENUMS: &[(&str, i32)] = &[
+    ("ALC_FALSE", 0),
+    ("ALC_TRUE", 1),
+    ("ALC_NO_ERROR", 0),
+    ("ALC_MAJOR_VERSION", 0x1000),
+    ("ALC_MINOR_VERSION", 0x1001),
+    ("ALC_ATTRIBUTES_SIZE", 0x1002),
+    ("ALC_ALL_ATTRIBUTES", 0x1003),
+    ("ALC_DEFAULT_DEVICE_SPECIFIER", 0x1004),
+    ("ALC_DEVICE_SPECIFIER", 0x1005),
+    ("ALC_EXTENSIONS", 0x1006),
+    ("ALC_FREQUENCY", 0x1007),
+    ("ALC_REFRESH", 0x1008),
+    ("ALC_SYNC", 0x1009),
+    ("ALC_MONO_SOURCES", 0x1010),
+    ("ALC_STEREO_SOURCES", 0x1011),
+    ("ALC_INVALID_DEVICE", 0xA001),
+    ("ALC_INVALID_CONTEXT", 0xA002),
+    ("ALC_INVALID_ENUM", 0xA003),
+    ("ALC_INVALID_VALUE", 0xA004),
+    ("ALC_OUT_OF_MEMORY", 0xA005),
+    ("ALC_CAPTURE_DEVICE_SPECIFIER", 0x310),
+    ("ALC_CAPTURE_DEFAULT_DEVICE_SPECIFIER", 0x311),
+    ("ALC_CAPTURE_SAMPLES", 0x312),
+];
+
+fn set_alc_error(m: &mut Machine, e: i32) {
+    if m.fw.openal.alc_error == ALC_NO_ERROR {
+        m.fw.openal.alc_error = e;
+    }
+}
+
+fn cached_string(m: &mut Machine, key: (u32, u32), text: &[u8]) -> GuestPtr {
+    if let Some(p) = m.fw.openal.strings.get(&key) {
+        return *p;
+    }
+    let p = m.alloc_static(text.len() as u32 + 1);
+    m.mem_mut().write_bytes(p, text);
+    m.mem_mut().write_u8(p + text.len() as u32, 0);
+    m.fw.openal.strings.insert(key, p);
+    p
+}
+
+fn alc_get_error(m: &mut Machine) {
+    let (_device,): (GuestPtr,) = m.args();
+    let e = std::mem::replace(&mut m.fw.openal.alc_error, ALC_NO_ERROR);
+    m.ret_i32(e);
+}
+
+fn alc_error_text(e: u32) -> Option<&'static str> {
+    Some(match e {
+        0 => "No Error",
+        0xA001 => "Invalid Device",
+        0xA002 => "Invalid Context",
+        0xA003 => "Invalid Enum",
+        0xA004 => "Invalid Value",
+        0xA005 => "Out of Memory",
+        _ => return None,
+    })
+}
+
+fn alc_get_string(m: &mut Machine) {
+    let (device, param): (GuestPtr, u32) = m.args();
+    let text: Vec<u8> = match param {
+        0x1004 => DEVICE_NAME.as_bytes().to_vec(),
+        0x1005 if device == 0 => [DEVICE_NAME.as_bytes(), &[0]].concat(),
+        0x1005 => DEVICE_NAME.as_bytes().to_vec(),
+        0x1006 => ALC_EXTENSIONS.join(" ").into_bytes(),
+        0x310 | 0x311 => Vec::new(),
+        e => match alc_error_text(e) {
+            Some(t) => t.as_bytes().to_vec(),
+            None => {
+                set_alc_error(m, ALC_INVALID_ENUM);
+                m.ret_u32(0);
+                return;
+            }
+        },
+    };
+    let key = (1, param | if device == 0 { 0x8000_0000 } else { 0 });
+    let p = cached_string(m, key, &text);
+    m.ret_u32(p);
+}
+
+fn alc_get_integerv(m: &mut Machine) {
+    let (device, param, size, data): (GuestPtr, u32, i32, GuestPtr) = m.args();
+    if data == 0 || size <= 0 {
+        set_alc_error(m, ALC_INVALID_VALUE);
+        return;
+    }
+    let rate = if m.fw.openal.mixer_output_rate > 0.0 { m.fw.openal.mixer_output_rate as i32 } else { mixer(m).out_rate() as i32 };
+    let attrs = [0x1007, rate, 0x1008, 50, 0x1009, 0, 0x1010, MAX_SOURCES, 0x1011, MAX_SOURCES, 0];
+    let values: Vec<i32> = match param {
+        0x1000 => vec![1],
+        0x1001 => vec![1],
+        _ if device == 0 => {
+            set_alc_error(m, ALC_INVALID_DEVICE);
+            return;
+        }
+        0x1002 => vec![attrs.len() as i32],
+        0x1003 => {
+            if (size as usize) < attrs.len() {
+                set_alc_error(m, ALC_INVALID_VALUE);
+                return;
+            }
+            attrs.to_vec()
+        }
+        0x1007 => vec![rate],
+        0x1008 => vec![50],
+        0x1009 => vec![0],
+        0x1010 | 0x1011 => vec![MAX_SOURCES],
+        _ => {
+            set_alc_error(m, ALC_INVALID_ENUM);
+            return;
+        }
+    };
+    for (i, v) in values.iter().take(size as usize).enumerate() {
+        m.mem_mut().write_u32(data + i as u32 * 4, *v as u32);
+    }
+}
+
+fn alc_is_extension_present(m: &mut Machine) {
+    let (_device, name): (GuestPtr, GuestPtr) = m.args();
+    if name == 0 {
+        set_alc_error(m, ALC_INVALID_VALUE);
+        m.ret_bool(false);
+        return;
+    }
+    let n = m.mem().cstr(name);
+    let r = ALC_EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(&n));
+    m.ret_bool(r);
+}
+
+fn alc_get_enum_value(m: &mut Machine) {
+    let (_device, name): (GuestPtr, GuestPtr) = m.args();
+    if name == 0 {
+        set_alc_error(m, ALC_INVALID_VALUE);
+        m.ret_i32(0);
+        return;
+    }
+    let n = m.mem().cstr(name);
+    let r = ALC_ENUMS.iter().find(|(k, _)| *k == n).map(|(_, v)| *v).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn al_get_string(m: &mut Machine) {
+    let (param,): (u32,) = m.args();
+    let text = match param {
+        0xB001 => "Apple Computer Inc.",
+        0xB002 => "1.1",
+        0xB003 => "Software",
+        0xB004 => "",
+        0 => "No Error",
+        0xA001 => "Invalid Name",
+        0xA002 => "Invalid Enum",
+        0xA003 => "Invalid Value",
+        0xA004 => "Invalid Operation",
+        0xA005 => "Out of Memory",
+        _ => {
+            set_error(m, AL_INVALID_ENUM);
+            m.ret_u32(0);
+            return;
+        }
+    };
+    let p = cached_string(m, (0, param), text.as_bytes());
+    m.ret_u32(p);
+}
+
+fn al_is_extension_present(m: &mut Machine) {
+    let (name,): (GuestPtr,) = m.args();
+    if name == 0 {
+        set_error(m, AL_INVALID_VALUE);
+    }
+    m.ret_bool(false);
+}
+
+fn al_get_enum_value(m: &mut Machine) {
+    let (name,): (GuestPtr,) = m.args();
+    if name == 0 {
+        set_error(m, AL_INVALID_VALUE);
+        m.ret_i32(0);
+        return;
+    }
+    let n = m.mem().cstr(name);
+    let r = AL_ENUMS.iter().find(|(k, _)| *k == n).map(|(_, v)| *v).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn al_enable(m: &mut Machine) {
+    let (_cap,): (u32,) = m.args();
+    set_error(m, AL_INVALID_ENUM);
+}
+
+fn al_is_enabled(m: &mut Machine) {
+    let (_cap,): (u32,) = m.args();
+    set_error(m, AL_INVALID_ENUM);
+    m.ret_bool(false);
+}
+
+fn global(m: &mut Machine, param: u32) -> Option<f64> {
+    Some(match param {
+        0xC000 => m.fw.openal.doppler_factor.unwrap_or(1.0) as f64,
+        0xC001 => 1.0,
+        0xC003 => m.fw.openal.speed_of_sound.unwrap_or(343.3) as f64,
+        0xD000 => m.fw.openal.distance_model.unwrap_or(0xD002) as f64,
+        _ => {
+            set_error(m, AL_INVALID_ENUM);
+            return None;
+        }
+    })
+}
+
+fn al_get_boolean(m: &mut Machine) {
+    let (param,): (u32,) = m.args();
+    let r = global(m, param).is_some_and(|v| v != 0.0);
+    m.ret_bool(r);
+}
+
+fn al_get_booleanv(m: &mut Machine) {
+    let (param, out): (u32, GuestPtr) = m.args();
+    if let Some(v) = global(m, param) {
+        m.mem_mut().write_u8(out, (v != 0.0) as u8);
+    }
+}
+
+fn al_get_integer(m: &mut Machine) {
+    let (param,): (u32,) = m.args();
+    let r = global(m, param).map(|v| v as i32).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn al_get_integerv(m: &mut Machine) {
+    let (param, out): (u32, GuestPtr) = m.args();
+    if let Some(v) = global(m, param) {
+        m.mem_mut().write_u32(out, v as i32 as u32);
+    }
+}
+
+fn al_get_float(m: &mut Machine) {
+    let (param,): (u32,) = m.args();
+    let r = global(m, param).unwrap_or(0.0) as f32;
+    m.ret_f32(r);
+}
+
+fn al_get_floatv(m: &mut Machine) {
+    let (param, out): (u32, GuestPtr) = m.args();
+    if let Some(v) = global(m, param) {
+        m.mem_mut().write_f32(out, v as f32);
+    }
+}
+
+fn al_get_double(m: &mut Machine) {
+    let (param,): (u32,) = m.args();
+    let r = global(m, param).unwrap_or(0.0);
+    m.ret_f64(r);
+}
+
+fn al_get_doublev(m: &mut Machine) {
+    let (param, out): (u32, GuestPtr) = m.args();
+    if let Some(v) = global(m, param) {
+        m.mem_mut().write_u64(out, v.to_bits());
+    }
+}
+
+fn al_doppler_factor(m: &mut Machine) {
+    let (v,): (f32,) = m.args();
+    if v < 0.0 {
+        set_error(m, AL_INVALID_VALUE);
+        return;
+    }
+    m.fw.openal.doppler_factor = Some(v);
+}
+
+fn al_speed_of_sound(m: &mut Machine) {
+    let (v,): (f32,) = m.args();
+    if v <= 0.0 {
+        set_error(m, AL_INVALID_VALUE);
+        return;
+    }
+    m.fw.openal.speed_of_sound = Some(v);
+}
+
+fn buffer_setter(m: &mut Machine) {
+    let (b, _param): (u32, u32) = m.args();
+    let e = if m.fw.openal.buffers.contains_key(&b) { AL_INVALID_ENUM } else { AL_INVALID_NAME };
+    set_error(m, e);
+}
+
+fn buffer_int(m: &mut Machine, b: u32, param: u32) -> Option<i32> {
+    let Some(&(freq, bits, channels, size)) = m.fw.openal.buffer_info.get(&b).filter(|_| m.fw.openal.buffers.contains_key(&b)) else {
+        let e = if m.fw.openal.buffers.contains_key(&b) { AL_INVALID_OPERATION } else { AL_INVALID_NAME };
+        set_error(m, e);
+        return None;
+    };
+    Some(match param {
+        0x2001 => freq,
+        0x2002 => bits,
+        0x2003 => channels,
+        0x2004 => size,
+        _ => {
+            set_error(m, AL_INVALID_ENUM);
+            return None;
+        }
+    })
+}
+
+fn al_get_bufferi(m: &mut Machine) {
+    let (b, param, out): (u32, u32, GuestPtr) = m.args();
+    if let Some(v) = buffer_int(m, b, param) {
+        m.mem_mut().write_u32(out, v as u32);
+    }
+}
+
+fn buffer_float_getter(m: &mut Machine) {
+    let (b, _param): (u32, u32) = m.args();
+    let e = if m.fw.openal.buffers.contains_key(&b) { AL_INVALID_ENUM } else { AL_INVALID_NAME };
+    set_error(m, e);
+}
+
+fn al_listeneri(m: &mut Machine) {
+    let (_param, _v): (u32, i32) = m.args();
+    set_error(m, AL_INVALID_ENUM);
+}
+
+fn al_listener3i(m: &mut Machine) {
+    let (param, x, y, z): (u32, i32, i32, i32) = m.args();
+    if param != 0x1004 && param != 0x1006 {
+        set_error(m, AL_INVALID_ENUM);
+        return;
+    }
+    set_listener(m, param, &[x as f32, y as f32, z as f32]);
+}
+
+fn al_listeneriv(m: &mut Machine) {
+    let (param, p): (u32, GuestPtr) = m.args();
+    let n = match param {
+        0x100F => 6,
+        0x1004 | 0x1006 => 3,
+        _ => {
+            set_error(m, AL_INVALID_ENUM);
+            return;
+        }
+    };
+    let v: Vec<f32> = (0..n).map(|i| m.mem().read_u32(p + i * 4) as i32 as f32).collect();
+    set_listener(m, param, &v);
+}
+
+fn listener_vector(m: &mut Machine, param: u32) -> Option<Vec<f32>> {
+    let l = &m.fw.openal.listener;
+    Some(match param {
+        0x1004 => l.position.to_vec(),
+        0x1006 => l.velocity.to_vec(),
+        0x100F => [l.at, l.up].concat(),
+        _ => {
+            set_error(m, AL_INVALID_ENUM);
+            return None;
+        }
+    })
+}
+
+fn al_get_listeneri(m: &mut Machine) {
+    let (_param, _out): (u32, GuestPtr) = m.args();
+    set_error(m, AL_INVALID_ENUM);
+}
+
+fn al_get_listener3f(m: &mut Machine) {
+    let (param, x, y, z): (u32, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if param == 0x100F {
+        set_error(m, AL_INVALID_ENUM);
+        return;
+    }
+    if let Some(v) = listener_vector(m, param) {
+        for (p, c) in [x, y, z].iter().zip(v) {
+            m.mem_mut().write_f32(*p, c);
+        }
+    }
+}
+
+fn al_get_listener3i(m: &mut Machine) {
+    let (param, x, y, z): (u32, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if param == 0x100F {
+        set_error(m, AL_INVALID_ENUM);
+        return;
+    }
+    if let Some(v) = listener_vector(m, param) {
+        for (p, c) in [x, y, z].iter().zip(v) {
+            m.mem_mut().write_u32(*p, c as i32 as u32);
+        }
+    }
+}
+
+fn al_get_listeneriv(m: &mut Machine) {
+    let (param, out): (u32, GuestPtr) = m.args();
+    if let Some(v) = listener_vector(m, param) {
+        for (i, c) in v.iter().enumerate() {
+            m.mem_mut().write_u32(out + i as u32 * 4, *c as i32 as u32);
+        }
+    }
+}
+
+fn al_source3i(m: &mut Machine) {
+    let (s, param, x, y, z): (u32, u32, i32, i32, i32) = m.args();
+    source_vec(m, s, param, [x as f32, y as f32, z as f32]);
+}
+
+fn al_sourceiv(m: &mut Machine) {
+    let (s, param, p): (u32, u32, GuestPtr) = m.args();
+    if matches!(param, 0x1004..=0x1006) {
+        let v = [0, 1, 2].map(|i| m.mem().read_u32(p + i * 4) as i32 as f32);
+        source_vec(m, s, param, v);
+        return;
+    }
+    let v = m.mem().read_u32(p);
+    m.cpu.set_reg(2, v);
+    al_sourcei(m);
+}
+
+fn source_vector(m: &mut Machine, s: u32, param: u32) -> Option<[f32; 3]> {
+    let Some(x) = m.fw.openal.sources.get(&s) else {
+        set_error(m, AL_INVALID_NAME);
+        return None;
+    };
+    Some(match param {
+        0x1004 => x.position,
+        0x1006 => x.velocity,
+        0x1005 => x.direction,
+        _ => {
+            set_error(m, AL_INVALID_ENUM);
+            return None;
+        }
+    })
+}
+
+fn al_get_source3f(m: &mut Machine) {
+    let (s, param, x, y, z): (u32, u32, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if let Some(v) = source_vector(m, s, param) {
+        for (p, c) in [x, y, z].iter().zip(v) {
+            m.mem_mut().write_f32(*p, c);
+        }
+    }
+}
+
+fn al_get_source3i(m: &mut Machine) {
+    let (s, param, x, y, z): (u32, u32, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if let Some(v) = source_vector(m, s, param) {
+        for (p, c) in [x, y, z].iter().zip(v) {
+            m.mem_mut().write_u32(*p, c as i32 as u32);
+        }
+    }
+}
+
+fn al_get_sourceiv(m: &mut Machine) {
+    let (s, param, out): (u32, u32, GuestPtr) = m.args();
+    if matches!(param, 0x1004..=0x1006) {
+        if let Some(v) = source_vector(m, s, param) {
+            for (i, c) in v.iter().enumerate() {
+                m.mem_mut().write_u32(out + i as u32 * 4, *c as i32 as u32);
+            }
+        }
+        return;
+    }
+    al_get_sourcei(m);
+}
+
+fn for_each_source(m: &mut Machine, f: HostFn) {
+    let (n, p): (i32, GuestPtr) = m.args();
+    if n < 0 {
+        set_error(m, AL_INVALID_VALUE);
+        return;
+    }
+    let names: Vec<u32> = (0..n as u32).map(|i| m.mem().read_u32(p + i * 4)).collect();
+    if names.iter().any(|s| !m.fw.openal.sources.contains_key(s)) {
+        set_error(m, AL_INVALID_NAME);
+        return;
+    }
+    for s in names {
+        m.cpu.set_reg(0, s);
+        f(m);
+    }
+}
+
+fn al_source_playv(m: &mut Machine) {
+    for_each_source(m, al_source_play);
+}
+
+fn al_source_stopv(m: &mut Machine) {
+    for_each_source(m, al_source_stop);
+}
+
+fn al_source_pausev(m: &mut Machine) {
+    for_each_source(m, al_source_pause);
+}
+
+fn al_source_rewindv(m: &mut Machine) {
+    for_each_source(m, al_source_rewind);
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
@@ -897,6 +1476,55 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_alIsBuffer", al_is_buffer),
     ("_alIsSource", al_is_source),
     ("_alDistanceModel", al_distance_model),
+    ("_alcGetError", alc_get_error),
+    ("_alcGetString", alc_get_string),
+    ("_alcGetIntegerv", alc_get_integerv),
+    ("_alcIsExtensionPresent", alc_is_extension_present),
+    ("_alcGetEnumValue", alc_get_enum_value),
+    ("_alGetString", al_get_string),
+    ("_alIsExtensionPresent", al_is_extension_present),
+    ("_alGetEnumValue", al_get_enum_value),
+    ("_alEnable", al_enable),
+    ("_alDisable", al_enable),
+    ("_alIsEnabled", al_is_enabled),
+    ("_alGetBoolean", al_get_boolean),
+    ("_alGetBooleanv", al_get_booleanv),
+    ("_alGetInteger", al_get_integer),
+    ("_alGetIntegerv", al_get_integerv),
+    ("_alGetFloat", al_get_float),
+    ("_alGetFloatv", al_get_floatv),
+    ("_alGetDouble", al_get_double),
+    ("_alGetDoublev", al_get_doublev),
+    ("_alDopplerFactor", al_doppler_factor),
+    ("_alSpeedOfSound", al_speed_of_sound),
+    ("_alBufferf", buffer_setter),
+    ("_alBuffer3f", buffer_setter),
+    ("_alBufferfv", buffer_setter),
+    ("_alBufferi", buffer_setter),
+    ("_alBuffer3i", buffer_setter),
+    ("_alBufferiv", buffer_setter),
+    ("_alGetBufferi", al_get_bufferi),
+    ("_alGetBufferiv", al_get_bufferi),
+    ("_alGetBufferf", buffer_float_getter),
+    ("_alGetBufferfv", buffer_float_getter),
+    ("_alGetBuffer3f", buffer_float_getter),
+    ("_alGetBuffer3i", buffer_float_getter),
+    ("_alListeneri", al_listeneri),
+    ("_alListener3i", al_listener3i),
+    ("_alListeneriv", al_listeneriv),
+    ("_alGetListeneri", al_get_listeneri),
+    ("_alGetListener3f", al_get_listener3f),
+    ("_alGetListener3i", al_get_listener3i),
+    ("_alGetListeneriv", al_get_listeneriv),
+    ("_alSource3i", al_source3i),
+    ("_alSourceiv", al_sourceiv),
+    ("_alGetSource3f", al_get_source3f),
+    ("_alGetSource3i", al_get_source3i),
+    ("_alGetSourceiv", al_get_sourceiv),
+    ("_alSourcePlayv", al_source_playv),
+    ("_alSourceStopv", al_source_stopv),
+    ("_alSourcePausev", al_source_pausev),
+    ("_alSourceRewindv", al_source_rewindv),
 ];
 
 pub const DATA: &[(&str, DataFn)] = &[];

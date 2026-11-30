@@ -4,9 +4,71 @@ use crate::objc::{self, alloc_object, autorelease, free_object, isa, msg, ClassT
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(Clone, Copy, PartialEq)]
+pub struct ItemCallbacks {
+    pub retain: GuestPtr,
+    pub release: GuestPtr,
+    pub equal: GuestPtr,
+}
+
 pub struct ArrayData {
     pub items: Vec<Id>,
     pub mutations: u32,
+    pub callbacks: Option<ItemCallbacks>,
+}
+
+fn callbacks(m: &Machine, a: Id) -> Option<ItemCallbacks> {
+    m.objc.host::<ArrayData>(a).and_then(|d| d.callbacks)
+}
+
+fn keep(m: &mut Machine, a: Id, o: Id) -> Id {
+    match callbacks(m, a) {
+        None => objc::retain(m, o),
+        Some(c) if c.retain != 0 => m.call_guest(c.retain, &[0, o]).0,
+        Some(_) => o,
+    }
+}
+
+fn keep_all(m: &mut Machine, a: Id, items: Vec<Id>) -> Vec<Id> {
+    items.into_iter().map(|o| keep(m, a, o)).collect()
+}
+
+fn drop_all(m: &mut Machine, a: Id, items: &[Id]) {
+    match callbacks(m, a) {
+        None => release_all(m, items),
+        Some(c) if c.release != 0 => {
+            for o in items {
+                m.call_guest(c.release, &[0, *o]);
+            }
+        }
+        Some(_) => {}
+    }
+}
+
+fn same(m: &mut Machine, a: Id, x: Id, y: Id) -> bool {
+    match callbacks(m, a) {
+        None => obj_equal(m, x, y),
+        Some(c) if c.equal != 0 => x == y || m.call_guest(c.equal, &[x, y]).0 & 0xff != 0,
+        Some(_) => x == y,
+    }
+}
+
+pub fn new_array_with_callbacks(m: &mut Machine, mutable: bool, items: &[Id], cbs: ItemCallbacks) -> Id {
+    let cls = objc::class_named(m, if mutable { "NSMutableArray" } else { "NSArray" });
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, ArrayData { items: Vec::new(), mutations: 0, callbacks: Some(cbs) });
+    let kept = keep_all(m, o, items.to_vec());
+    data_mut(m, o).items = kept;
+    o
+}
+
+fn copy_of(m: &mut Machine, this: Id, mutable: bool) -> Id {
+    let items = items_of(m, this);
+    match callbacks(m, this) {
+        Some(c) => new_array_with_callbacks(m, mutable, &items, c),
+        None if mutable => new_mutable_array(m, &items),
+        None => new_array(m, &items),
+    }
 }
 
 pub fn items_of(m: &mut Machine, a: Id) -> Vec<Id> {
@@ -31,7 +93,7 @@ pub fn items_of(m: &mut Machine, a: Id) -> Vec<Id> {
 
 fn data_mut(m: &mut Machine, a: Id) -> &mut ArrayData {
     if m.objc.host::<ArrayData>(a).is_none() {
-        m.objc.set_host(a, ArrayData { items: Vec::new(), mutations: 0 });
+        m.objc.set_host(a, ArrayData { items: Vec::new(), mutations: 0, callbacks: None });
     }
     m.objc.host_mut::<ArrayData>(a).expect("array data")
 }
@@ -39,7 +101,7 @@ fn data_mut(m: &mut Machine, a: Id) -> &mut ArrayData {
 pub fn new_array_of_class(m: &mut Machine, cls: Class, items: &[Id]) -> Id {
     retain_all(m, items);
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, ArrayData { items: items.to_vec(), mutations: 0 });
+    m.objc.set_host(o, ArrayData { items: items.to_vec(), mutations: 0, callbacks: None });
     o
 }
 
@@ -67,7 +129,7 @@ fn result_of_class(m: &mut Machine, recv: Id, items: &[Id]) -> Id {
 fn init_in_place(m: &mut Machine, this: Id, items: Vec<Id>) -> Id {
     retain_all(m, &items);
     let old = m.objc.host::<ArrayData>(this).map(|d| d.items.clone()).unwrap_or_default();
-    m.objc.set_host(this, ArrayData { items, mutations: 0 });
+    m.objc.set_host(this, ArrayData { items, mutations: 0, callbacks: None });
     release_all(m, &old);
     this
 }
@@ -89,7 +151,7 @@ fn c_array(m: &Machine, ptr: GuestPtr, n: u32) -> Vec<Id> {
 fn alloc(m: &mut Machine) {
     let (cls, _sel): (Class, Sel) = m.args();
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, ArrayData { items: Vec::new(), mutations: 0 });
+    m.objc.set_host(o, ArrayData { items: Vec::new(), mutations: 0, callbacks: None });
     m.ret_u32(o);
 }
 
@@ -212,7 +274,7 @@ fn init_with_contents_of_file(m: &mut Machine) {
 fn dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let items = m.objc.host::<ArrayData>(this).map(|d| d.items.clone()).unwrap_or_default();
-    release_all(m, &items);
+    drop_all(m, this, &items);
     free_object(m, this);
 }
 
@@ -256,7 +318,7 @@ fn index_of_object(m: &mut Machine) {
     let (this, _sel, o): (Id, Sel, Id) = m.args();
     let items = items_of(m, this);
     for (i, it) in items.iter().enumerate() {
-        if obj_equal(m, *it, o) {
+        if same(m, this, *it, o) {
             m.ret_u32(i as u32);
             return;
         }
@@ -279,7 +341,7 @@ fn contains_object(m: &mut Machine) {
     let items = items_of(m, this);
     let mut found = false;
     for it in items {
-        if obj_equal(m, it, o) {
+        if same(m, this, it, o) {
             found = true;
             break;
         }
@@ -451,8 +513,7 @@ fn copy_with_zone(m: &mut Machine) {
     let cls = isa(m, this);
     let mutable = objc::class_named(m, "NSMutableArray");
     if m.objc.is_subclass(cls, mutable) {
-        let items = items_of(m, this);
-        let r = new_array(m, &items);
+        let r = copy_of(m, this, false);
         m.ret_u32(r);
     } else {
         let r = objc::retain(m, this);
@@ -462,8 +523,7 @@ fn copy_with_zone(m: &mut Machine) {
 
 fn mutable_copy_with_zone(m: &mut Machine) {
     let (this, _sel, _z): (Id, Sel, u32) = m.args();
-    let items = items_of(m, this);
-    let r = new_mutable_array(m, &items);
+    let r = copy_of(m, this, true);
     m.ret_u32(r);
 }
 
@@ -531,14 +591,14 @@ fn add_object(m: &mut Machine) {
     if o == NIL {
         objc::raise_exception(m, "NSInvalidArgumentException", "*** -[__NSArrayM insertObject:atIndex:]: object cannot be nil");
     }
-    objc::retain(m, o);
+    let o = keep(m, this, o);
     mutate(m, this).items.push(o);
 }
 
 fn add_objects_from_array(m: &mut Machine) {
     let (this, _sel, other): (Id, Sel, Id) = m.args();
     let items = items_of(m, other);
-    retain_all(m, &items);
+    let items = keep_all(m, this, items);
     mutate(m, this).items.extend(items);
 }
 
@@ -551,7 +611,7 @@ fn insert_object_at_index(m: &mut Machine) {
     if idx as usize > len {
         range_exception(m, idx, len);
     }
-    objc::retain(m, o);
+    let o = keep(m, this, o);
     mutate(m, this).items.insert(idx as usize, o);
 }
 
@@ -562,36 +622,36 @@ fn remove_object_at_index(m: &mut Machine) {
         range_exception(m, idx, len);
     }
     let o = mutate(m, this).items.remove(idx as usize);
-    objc::release(m, o);
+    drop_all(m, this, &[o]);
 }
 
 fn remove_last_object(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(o) = mutate(m, this).items.pop() {
-        objc::release(m, o);
+        drop_all(m, this, &[o]);
     }
 }
 
 fn remove_all_objects(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let items = std::mem::take(&mut mutate(m, this).items);
-    release_all(m, &items);
+    drop_all(m, this, &items);
 }
 
 fn remove_object(m: &mut Machine) {
     let (this, _sel, o): (Id, Sel, Id) = m.args();
     let items = items_of(m, this);
-    let mut keep = Vec::new();
+    let mut kept = Vec::new();
     let mut removed = Vec::new();
     for it in items {
-        if obj_equal(m, it, o) {
+        if same(m, this, it, o) {
             removed.push(it);
         } else {
-            keep.push(it);
+            kept.push(it);
         }
     }
-    mutate(m, this).items = keep;
-    release_all(m, &removed);
+    mutate(m, this).items = kept;
+    drop_all(m, this, &removed);
 }
 
 fn remove_object_identical(m: &mut Machine) {
@@ -599,19 +659,19 @@ fn remove_object_identical(m: &mut Machine) {
     let items = items_of(m, this);
     let removed: Vec<Id> = items.iter().copied().filter(|x| *x == o).collect();
     mutate(m, this).items.retain(|x| *x != o);
-    release_all(m, &removed);
+    drop_all(m, this, &removed);
 }
 
 fn remove_objects_in_array(m: &mut Machine) {
     let (this, _sel, other): (Id, Sel, Id) = m.args();
     let others = items_of(m, other);
     let items = items_of(m, this);
-    let mut keep = Vec::new();
+    let mut kept = Vec::new();
     let mut removed = Vec::new();
     for it in items {
         let mut hit = false;
         for o in &others {
-            if obj_equal(m, it, *o) {
+            if same(m, this, it, *o) {
                 hit = true;
                 break;
             }
@@ -619,11 +679,11 @@ fn remove_objects_in_array(m: &mut Machine) {
         if hit {
             removed.push(it);
         } else {
-            keep.push(it);
+            kept.push(it);
         }
     }
-    mutate(m, this).items = keep;
-    release_all(m, &removed);
+    mutate(m, this).items = kept;
+    drop_all(m, this, &removed);
 }
 
 fn remove_objects_in_range(m: &mut Machine) {
@@ -633,7 +693,7 @@ fn remove_objects_in_range(m: &mut Machine) {
         range_exception(m, loc + len, total);
     }
     let removed: Vec<Id> = mutate(m, this).items.drain(loc as usize..(loc + len) as usize).collect();
-    release_all(m, &removed);
+    drop_all(m, this, &removed);
 }
 
 fn replace_object_at_index(m: &mut Machine) {
@@ -642,9 +702,9 @@ fn replace_object_at_index(m: &mut Machine) {
     if idx as usize >= len {
         range_exception(m, idx, len);
     }
-    objc::retain(m, o);
+    let o = keep(m, this, o);
     let old = std::mem::replace(&mut mutate(m, this).items[idx as usize], o);
-    objc::release(m, old);
+    drop_all(m, this, &[old]);
 }
 
 fn exchange_objects(m: &mut Machine) {
@@ -659,9 +719,9 @@ fn exchange_objects(m: &mut Machine) {
 fn set_array(m: &mut Machine) {
     let (this, _sel, other): (Id, Sel, Id) = m.args();
     let items = items_of(m, other);
-    retain_all(m, &items);
+    let items = keep_all(m, this, items);
     let old = std::mem::replace(&mut mutate(m, this).items, items);
-    release_all(m, &old);
+    drop_all(m, this, &old);
 }
 
 fn sort_using_selector(m: &mut Machine) {

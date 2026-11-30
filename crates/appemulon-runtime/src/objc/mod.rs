@@ -1,6 +1,7 @@
 pub mod exceptions;
 pub mod host_types;
 mod functions;
+pub mod guest_cache;
 mod load;
 
 pub use exceptions::{
@@ -80,6 +81,7 @@ pub struct ObjC {
     pub class_of_meta: HashMap<Class, Class>,
     pub associated: HashMap<Id, HashMap<GuestPtr, (Id, bool)>>,
     cxx_chains: HashMap<Class, (Vec<GuestPtr>, Vec<GuestPtr>)>,
+    pub guest_cache: guest_cache::State,
 }
 
 impl ObjC {
@@ -552,9 +554,15 @@ pub fn receiver_lookup(m: &mut Machine, recv: Id, sel: Sel) -> GuestPtr {
         ensure_initialized(m, cls);
     }
     if let Some(imp) = m.objc.lookup_imp(cls, sel) {
+        guest_cache::remember(m, cls, sel, imp);
         return imp;
     }
     forward_or_fail(m, recv, cls, sel)
+}
+
+pub fn invalidate_caches(m: &mut Machine) {
+    m.objc.invalidate_cache();
+    guest_cache::forget_all(m);
 }
 
 pub fn lookup_from_class(m: &mut Machine, recv: Id, cls: Class, sel: Sel) -> GuestPtr {

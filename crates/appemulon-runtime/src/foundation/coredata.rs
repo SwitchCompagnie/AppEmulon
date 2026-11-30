@@ -277,7 +277,7 @@ fn ensure_accessors(m: &mut Machine, entity: Id) {
             }
         }
     }
-    m.objc.invalidate_cache();
+    crate::objc::invalidate_caches(m);
 }
 
 fn class_for_entity(m: &mut Machine, entity: Id) -> Class {
