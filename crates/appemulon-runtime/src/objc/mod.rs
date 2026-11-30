@@ -532,6 +532,9 @@ fn find_class_for_meta(m: &Machine, meta: Class) -> Option<Class> {
 }
 
 pub fn receiver_lookup(m: &mut Machine, recv: Id, sel: Sel) -> GuestPtr {
+    if let Some(name) = crate::dyld::missing_constant(m, recv) {
+        m.crash(&format!("the app used the constant {name}, which is not implemented yet"));
+    }
     if !m.mem().is_valid(recv, 4) {
         let name = if m.mem().is_valid(sel, 1) { sel_name(m, sel) } else { format!("{sel:#x}") };
         m.crash(&format!("message {name} sent to invalid object pointer {recv:#x}"));

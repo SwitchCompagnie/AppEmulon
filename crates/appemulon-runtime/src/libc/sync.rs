@@ -583,16 +583,22 @@ fn thread_policy_set(m: &mut Machine) {
 }
 
 fn thread_info(m: &mut Machine) {
-    let (_thread, flavor, out, count): (u32, u32, GuestPtr, GuestPtr) = m.args();
+    let (port, flavor, out, count): (u32, u32, GuestPtr, GuestPtr) = m.args();
     if flavor != 3 {
         m.crash(&format!("thread_info: flavor {flavor} is not implemented yet"));
     }
+    let Some(tid) = m.fw.libc.sync.thread_ports.iter().find(|(_, p)| **p == port).map(|(t, _)| *t) else {
+        m.ret_i32(4);
+        return;
+    };
+    let suspended = m.threads.list.iter().find(|t| t.id == tid).map(|t| t.suspended).unwrap_or(0);
     let n = m.mem().read_u32(count).min(10);
     m.mem_mut().fill(out, 0, n * 4);
     if n >= 10 {
         m.mem_mut().write_u32(out + 16, 1);
         m.mem_mut().write_u32(out + 20, 1);
-        m.mem_mut().write_u32(out + 24, 1);
+        m.mem_mut().write_u32(out + 24, if suspended > 0 { 2 } else { 1 });
+        m.mem_mut().write_u32(out + 32, suspended);
     }
     m.mem_mut().write_u32(count, n);
     m.ret_i32(0);

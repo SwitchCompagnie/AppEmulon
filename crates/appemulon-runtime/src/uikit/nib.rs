@@ -440,6 +440,11 @@ fn connection_connect(m: &mut Machine) {
     }
     if event {
         let s = objc::sel(m, &label);
+        if !responds_to(m, source, "addTarget:action:forControlEvents:") && responds_to(m, source, "setAction:") {
+            msg(m, source, "setTarget:", &[dest]);
+            msg(m, source, "setAction:", &[s]);
+            return;
+        }
         msg(m, source, "addTarget:action:forControlEvents:", &[dest, s, mask]);
     } else {
         let key = crate::foundation::string::new_autoreleased(m, &label);

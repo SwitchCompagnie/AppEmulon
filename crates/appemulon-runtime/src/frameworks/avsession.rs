@@ -270,6 +270,7 @@ pub const DATA: &[(&str, DataFn)] = &[
 ];
 
 pub const CLASSES: &[ClassTemplate] = &[
+
     ClassTemplate {
         name: "AVAudioSession",
         superclass: Some("NSObject"),

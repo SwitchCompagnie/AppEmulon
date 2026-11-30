@@ -384,6 +384,10 @@ pub fn new_serial_queue(m: &mut Machine, label: &str) -> GuestPtr {
     new_queue(m, label, true, false)
 }
 
+pub fn async_function(m: &mut Machine, q: GuestPtr, f: GuestPtr, ctx: GuestPtr) {
+    enqueue(m, q, Work::Function(f, ctx));
+}
+
 pub fn async_block(m: &mut Machine, q: GuestPtr, block: GuestPtr) {
     let b = copy_block(m, block);
     enqueue(m, q, Work::Block(b));
@@ -487,7 +491,7 @@ fn dispatch_retain(m: &mut Machine) {
     retain_obj(m, q);
 }
 
-fn retain_obj(m: &mut Machine, q: GuestPtr) {
+pub fn retain_obj(m: &mut Machine, q: GuestPtr) {
     if let Some(x) = m.fw.libc.dispatch.semaphores.get_mut(&q) {
         x.refcount += 1;
     }

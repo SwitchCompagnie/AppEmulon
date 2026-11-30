@@ -34,6 +34,7 @@ pub mod gamekit;
 pub mod mediaplayer;
 pub mod movie;
 pub mod nativevideo;
+pub mod capture;
 pub mod movieplayer;
 pub mod misc;
 pub mod mixer;
@@ -69,6 +70,7 @@ pub struct State {
     pub audiounit: audiounit::State,
     pub security: security::State,
     pub avsession: avsession::State,
+    pub capture: capture::State,
     pub libxml: libxml::State,
     pub xpath: xpath::State,
     pub zlib: zlib::State,
@@ -100,6 +102,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     libc::softfloat::FUNCTIONS,
     libc::extra2::FUNCTIONS,
     libc::extra3::FUNCTIONS,
+    libc::posix2::FUNCTIONS,
     libc::mach::FUNCTIONS,
     cf4::FUNCTIONS,
     cf5::FUNCTIONS,
@@ -138,6 +141,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     cf2::FUNCTIONS,
     cf3::FUNCTIONS,
     commoncrypto::FUNCTIONS,
+    capture::FUNCTIONS,
 ];
 
 pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
@@ -216,6 +220,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(gamekit_ui::CLASSES);
     v.push(movieplayer::VC_CLASSES);
     v.push(avsession::CLASSES);
+    v.push(capture::CLASSES);
     v.push(security::CLASSES);
     v.push(coretext::CLASSES);
     v.push(cf4::CLASSES);

@@ -29,6 +29,7 @@ pub fn pump_host(m: &mut Machine) {
     }
     crate::frameworks::audio::deliver_finished(m);
     crate::frameworks::audiounit::pump_audio_threads(m);
+    crate::frameworks::capture::tick(m);
     super::misc::fire_display_links(m);
     super::glkit::tick(m);
     super::misc::deliver_accelerometer(m);

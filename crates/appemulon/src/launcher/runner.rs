@@ -140,6 +140,9 @@ pub fn analyze(log: &str) -> Report {
         if let Some(rest) = after(line, "called unimplemented function ") {
             let name = rest.split(" from ").next().unwrap_or(rest).trim_start_matches('_');
             push_unique(&mut missing, format!("Function {name}()"));
+        } else if let Some(rest) = after(line, "the app used the constant ") {
+            let name = rest.split(',').next().unwrap_or(rest).trim();
+            push_unique(&mut missing, format!("Constant {name}"));
         } else if let Some(rest) = after(line, "missing Objective-C class ") {
             let name = rest.split_whitespace().next().unwrap_or(rest);
             push_unique(&mut missing, format!("Class {name}"));

@@ -4,6 +4,7 @@ use super::view::{add_subview, bounds_of, remove_from_superview, set_frame, View
 use super::{ext, ext_get, ext_take};
 use crate::foundation::string::{new_autoreleased, to_rust};
 use crate::objc::{self, autorelease, msg, msg_class, msg_send, responds_to, ClassTemplate, Id, Sel, NIL};
+use crate::foundation::coder;
 use crate::Machine;
 
 #[derive(Default)]
@@ -220,6 +221,26 @@ fn item_init_with_custom_view(m: &mut Machine) {
     init_item(m, this, NIL, NIL, 0, NIL, 0, -1);
     let view = objc::retain(m, view);
     bar_item(m, this).custom_view = view;
+    m.ret_u32(this);
+}
+
+fn item_init_with_coder(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    let title = coder::decode_object(m, c, "UITitle");
+    let image = coder::decode_object(m, c, "UIImage");
+    let style = coder::decode_int(m, c, "UIStyle") as i32;
+    let system = if coder::decode_bool(m, c, "UIIsSystemItem") { coder::decode_int(m, c, "UISystemItem") as i32 } else { -1 };
+    init_item(m, this, title, image, style, NIL, 0, system);
+    let view = coder::decode_object(m, c, "UICustomView");
+    let view = objc::retain(m, view);
+    let enabled = coder::value(m, c, "UIEnabled").is_none() || coder::decode_bool(m, c, "UIEnabled");
+    let width = coder::decode_f64(m, c, "UIWidth") as f32;
+    let tag = coder::decode_int(m, c, "UITag") as i32;
+    let d = bar_item(m, this);
+    d.custom_view = view;
+    d.disabled = !enabled;
+    d.width = width;
+    d.tag = tag;
     m.ret_u32(this);
 }
 
@@ -502,6 +523,43 @@ fn nav_item_init(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn decode_bar_button(m: &mut Machine, c: Id, single: &str, many: &str) -> Id {
+    let o = coder::decode_object(m, c, single);
+    if o != NIL {
+        return objc::retain(m, o);
+    }
+    let arr = coder::decode_object(m, c, many);
+    if arr == NIL {
+        return NIL;
+    }
+    let items = crate::foundation::array::items_of(m, arr);
+    if items.len() > 1 {
+        m.crash(&format!("a nib navigation item with {} {many} is not implemented yet (only one item per side is)", items.len()));
+    }
+    objc::retain(m, items.first().copied().unwrap_or(NIL))
+}
+
+fn nav_item_init_with_coder(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    let title = coder::decode_object(m, c, "UITitle");
+    let title = nil_or_copy(m, title);
+    let prompt = coder::decode_object(m, c, "UIPrompt");
+    let prompt = nil_or_copy(m, prompt);
+    let view = coder::decode_object(m, c, "UITitleView");
+    let back = coder::decode_object(m, c, "UIBackBarButtonItem");
+    let objs = [objc::retain(m, view), decode_bar_button(m, c, "UILeftBarButtonItem", "UILeftBarButtonItems"), decode_bar_button(m, c, "UIRightBarButtonItem", "UIRightBarButtonItems"), objc::retain(m, back)];
+    let hides = coder::decode_bool(m, c, "UIHidesBackButton");
+    let d = nav_item(m, this);
+    d.title = title;
+    d.prompt = prompt;
+    d.title_view = objs[0];
+    d.left = objs[1];
+    d.right = objs[2];
+    d.back = objs[3];
+    d.hides_back = hides;
+    m.ret_u32(this);
+}
+
 fn nav_item_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = ext_take::<NavItemData>(m, this) {
@@ -599,6 +657,22 @@ fn nav_bar_init_with_frame(m: &mut Machine) {
     let (this, _sel, f): (Id, Sel, Rect) = m.args();
     let r = call_view(m, this, "initWithFrame:", &rect(f));
     bar(m, r).style = 0;
+    m.ret_u32(r);
+}
+
+fn nav_bar_init_with_coder(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    let r = call_view(m, this, "initWithCoder:", &[c]);
+    let style = coder::decode_int(m, c, "UIBarStyle") as i32;
+    let translucent = coder::decode_bool(m, c, "UIBarTranslucent");
+    let tint = coder::decode_object(m, c, "UITintColor");
+    let tint = objc::retain(m, tint);
+    let d = bar(m, r);
+    d.style = style;
+    d.translucent = translucent;
+    d.tint = tint;
+    let items = coder::decode_object(m, c, "UIItems");
+    set_items_list(m, r, items);
     m.ret_u32(r);
 }
 
@@ -1517,6 +1591,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initWithImage:style:target:action:", item_init_with_image),
             ("initWithBarButtonSystemItem:target:action:", item_init_with_system),
             ("initWithCustomView:", item_init_with_custom_view),
+            ("initWithCoder:", item_init_with_coder),
             ("style", item_style),
             ("setStyle:", item_set_style),
             ("target", item_target),
@@ -1548,6 +1623,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("init", nav_item_init),
             ("initWithTitle:", nav_item_init_with_title),
+            ("initWithCoder:", nav_item_init_with_coder),
             ("title", nav_title),
             ("setTitle:", nav_set_title),
             ("titleView", nav_title_view),
@@ -1574,6 +1650,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[],
         instance_methods: &[
             ("initWithFrame:", nav_bar_init_with_frame),
+            ("initWithCoder:", nav_bar_init_with_coder),
             ("items", bar_items),
             ("setItems:", bar_set_items),
             ("setItems:animated:", bar_set_items_animated),

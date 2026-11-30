@@ -651,6 +651,57 @@ fn find_first_not_of_n(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn rep_dispose(m: &mut Machine) {
+    let (rep, _alloc): (GuestPtr, GuestPtr) = m.args();
+    dispose(m, rep);
+}
+
+fn replace_safe(m: &mut Machine) {
+    let (s, pos, n1, p, n2): (GuestPtr, u32, u32, GuestPtr, u32) = m.args();
+    let bytes = if n2 == 0 { Vec::new() } else { m.mem().bytes(p, n2).to_vec() };
+    replace_bytes(m, s, pos, n1, &bytes);
+    m.ret_u32(s);
+}
+
+fn insert_cstr(m: &mut Machine) {
+    let (s, pos, p): (GuestPtr, u32, GuestPtr) = m.args();
+    if pos > length(m, s) {
+        super::except::throw_std(m, "St12out_of_range", "basic_string::insert");
+    }
+    let bytes = m.mem().cstr_bytes(p).to_vec();
+    replace_bytes(m, s, pos, 0, &bytes);
+    m.ret_u32(s);
+}
+
+fn insert_str_range(m: &mut Machine) {
+    let (s, pos1, o, pos2, n): (GuestPtr, u32, GuestPtr, u32, u32) = m.args();
+    if pos1 > length(m, s) {
+        super::except::throw_std(m, "St12out_of_range", "basic_string::insert");
+    }
+    let bytes = sub_range(m, o, pos2, n, "basic_string::insert");
+    replace_bytes(m, s, pos1, 0, &bytes);
+    m.ret_u32(s);
+}
+
+fn replace_iter_chars(m: &mut Machine) {
+    let (s, i1, i2, k1, k2): (GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let base = data_ptr(m, s);
+    let bytes = if k2 > k1 { m.mem().bytes(k1, k2 - k1).to_vec() } else { Vec::new() };
+    replace_bytes(m, s, i1.wrapping_sub(base), i2.saturating_sub(i1), &bytes);
+    m.ret_u32(s);
+}
+
+fn push_back(m: &mut Machine) {
+    let (s, c): (GuestPtr, u8) = m.args();
+    append_bytes(m, s, &[c]);
+}
+
+fn throw_runtime_error(m: &mut Machine) {
+    let (p,): (GuestPtr,) = m.args();
+    let text = if p == 0 { String::new() } else { m.mem().cstr(p) };
+    super::except::throw_std(m, "St13runtime_error", &text);
+}
+
 fn find_first_not_of_char(m: &mut Machine) {
     let (s, c, pos): (GuestPtr, u8, u32) = m.args();
     let hay = contents(m, s);
@@ -758,6 +809,13 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSs13find_first_ofEPKcmm", find_first_of_n),
     ("__ZNKSs17find_first_not_ofEPKcmm", find_first_not_of_n),
     ("__ZNKSs17find_first_not_ofEcm", find_first_not_of_char),
+    ("__ZNSs4_Rep10_M_disposeERKSaIcE", rep_dispose),
+    ("__ZNSs15_M_replace_safeEmmPKcm", replace_safe),
+    ("__ZNSs6insertEmPKc", insert_cstr),
+    ("__ZNSs6insertEmRKSsmm", insert_str_range),
+    ("__ZNSs7replaceEN9__gnu_cxx17__normal_iteratorIPcSsEES2_NS0_IPKcSsEES5_", replace_iter_chars),
+    ("__ZNSs9push_backEc", push_back),
+    ("__ZSt21__throw_runtime_errorPKc", throw_runtime_error),
     ("__ZNKSs16find_last_not_ofEcm", find_last_not_of_char),
     ("__ZNKSs7compareEmmPKc", compare_range_cstr),
     ("__ZNKSs7compareEmmRKSs", compare_range_str),

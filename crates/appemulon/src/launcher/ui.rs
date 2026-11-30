@@ -418,7 +418,7 @@ impl App {
     fn status_text(e: &Entry) -> Option<String> {
         match &e.status {
             Status::Encrypted => Some("This copy is protected and cannot be played.".into()),
-            Status::Unsupported(s) => Some(format!("Needs {}", ["Function ", "Class ", "Method "].iter().find_map(|p| s.strip_prefix(p)).unwrap_or(s))),
+            Status::Unsupported(s) => Some(format!("Needs {}", ["Function ", "Class ", "Method ", "Constant "].iter().find_map(|p| s.strip_prefix(p)).unwrap_or(s))),
             Status::Crashed(s) => Some(crash_reason(s)),
             Status::Damaged => Some("This copy is damaged and cannot run.".into()),
             _ => None,

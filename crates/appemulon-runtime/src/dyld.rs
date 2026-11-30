@@ -153,6 +153,14 @@ pub fn register_host_fn(m: &mut Machine, name: &str, f: HostFn) -> u32 {
     idx
 }
 
+pub fn missing_constant(m: &Machine, value: u32) -> Option<String> {
+    if value & 0xff00_0000 != SVC_ARM {
+        return None;
+    }
+    let e = m.dyld.host_fns.get((value & 0x00ff_ffff) as usize)?;
+    Some(e.name.trim_start_matches('_').to_string())
+}
+
 pub fn host_fn_trampoline(m: &mut Machine, name: &str, f: HostFn) -> GuestPtr {
     Dyld::host_fn_addr(register_host_fn(m, name, f))
 }

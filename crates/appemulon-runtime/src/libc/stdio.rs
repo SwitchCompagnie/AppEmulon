@@ -19,6 +19,27 @@ pub struct GuestFile {
     pub eof: bool,
     pub error: bool,
     pub unget: Vec<u8>,
+    pub fd: i32,
+}
+
+fn attach_fd(m: &mut Machine, f: GuestPtr, file: &File) -> i32 {
+    let fd = match file.try_clone() {
+        Ok(c) => super::posix::alloc_fd(m, super::posix::Fd::File(c)),
+        Err(e) => m.crash(&format!("could not give a file descriptor to FILE* {f:#x}: {e}")),
+    };
+    m.mem_mut().write_u16(f + 14, fd as u16);
+    fd
+}
+
+fn detach_fd(m: &mut Machine, fd: i32) {
+    if fd >= 3 {
+        m.fw.libc.fds.remove(&fd);
+    }
+}
+
+fn insert_disk_file(m: &mut Machine, f: GuestPtr, file: File) {
+    let fd = attach_fd(m, f, &file);
+    m.fw.libc.files.insert(f, GuestFile { stream: Stream::Disk(file), eof: false, error: false, unget: Vec::new(), fd });
 }
 
 pub fn ensure_std_files(m: &mut Machine) {
@@ -28,6 +49,12 @@ pub fn ensure_std_files(m: &mut Machine) {
     let ptrs = m.alloc_static(12);
     let make = |m: &mut Machine, stream: Stream| {
         let f = m.alloc_static(FILE_STRUCT_SIZE);
+        let fd = match stream {
+            Stream::Stdin => 0,
+            Stream::Stdout => 1,
+            _ => 2,
+        };
+        m.mem_mut().write_u16(f + 14, fd as u16);
         m.fw.libc.files.insert(
             f,
             GuestFile {
@@ -35,6 +62,7 @@ pub fn ensure_std_files(m: &mut Machine) {
                 eof: false,
                 error: false,
                 unget: Vec::new(),
+                fd,
             },
         );
         f
@@ -104,7 +132,11 @@ pub fn open_host(m: &mut Machine, path: &str, f: &OpenFlags) -> Result<File, i32
 }
 
 pub fn replace_stream(m: &mut Machine, f: GuestPtr, file: File) {
+    let old = file_entry(m, f).fd;
+    detach_fd(m, old);
+    let fd = attach_fd(m, f, &file);
     let g = file_entry(m, f);
+    g.fd = fd;
     g.stream = Stream::Disk(file);
     g.eof = false;
     g.error = false;
@@ -162,15 +194,7 @@ fn fopen(m: &mut Machine) {
     match open_host(m, &path, &flags) {
         Ok(file) => {
             let f = alloc_file_struct(m);
-            m.fw.libc.files.insert(
-                f,
-                GuestFile {
-                    stream: Stream::Disk(file),
-                    eof: false,
-                    error: false,
-                    unget: Vec::new(),
-                },
-            );
+            insert_disk_file(m, f, file);
             m.ret_u32(f);
         }
         Err(e) => {
@@ -188,7 +212,7 @@ pub fn open_temp_file(m: &mut Machine, path: &str) -> GuestPtr {
     let Some(hp) = m.fs.resolve(path) else { return 0 };
     let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&hp.host) else { return 0 };
     let f = alloc_file_struct(m);
-    m.fw.libc.files.insert(f, GuestFile { stream: Stream::Disk(file), eof: false, error: false, unget: Vec::new() });
+    insert_disk_file(m, f, file);
     f
 }
 
@@ -227,6 +251,7 @@ fn fclose(m: &mut Machine) {
             if let Stream::Disk(file) = &mut gf.stream {
                 let _ = file.flush();
             }
+            detach_fd(m, gf.fd);
             if m.heap.is_live(f) {
                 m.mem_mut().fill(f, 0, FILE_STRUCT_SIZE);
                 m.fw.libc.file_pool.push(f);
@@ -538,12 +563,7 @@ fn fflush(m: &mut Machine) {
 
 fn fileno(m: &mut Machine) {
     let (f,): (GuestPtr,) = m.args();
-    let r = match file(m, f).stream {
-        Stream::Stdin => 0,
-        Stream::Stdout => 1,
-        Stream::Stderr => 2,
-        Stream::Disk(_) => 3,
-    };
+    let r = file(m, f).fd;
     m.ret_i32(r);
 }
 

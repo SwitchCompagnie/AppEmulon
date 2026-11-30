@@ -56,7 +56,7 @@ fn session_get_property(m: &mut Machine) {
         1.0f32.to_le_bytes().to_vec()
     } else if id == fourcc(b"chsr") {
         44100.0f64.to_le_bytes().to_vec()
-    } else if id == fourcc(b"aurt") {
+    } else if id == fourcc(b"aurt") || id == fourcc(b"rout") {
         let s = crate::foundation::string::new_string(m, "Speaker");
         s.to_le_bytes().to_vec()
     } else if id == fourcc(b"aiav") {

@@ -219,6 +219,12 @@ impl Cpu {
         &self.mem
     }
 
+    pub fn invalidate_code(&mut self, addr: u32, len: u32) -> Result<(), CpuError> {
+        let end = (addr as u64 + len as u64).max(addr as u64 + 1);
+        self.uc.ctl_remove_cache(addr as u64, end)?;
+        Ok(())
+    }
+
     pub fn mem_mut(&mut self) -> &mut Memory {
         &mut self.mem
     }

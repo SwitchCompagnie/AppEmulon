@@ -23,6 +23,36 @@ pub struct Mapping {
     len: u32,
     file: Option<(std::fs::File, u64)>,
     shared: bool,
+    unmapped: Vec<bool>,
+}
+
+const PAGE: u32 = 4096;
+
+fn mapping_containing(m: &Machine, addr: GuestPtr, len: u32) -> Option<GuestPtr> {
+    m.fw.libc.system.mappings.iter().find(|(start, map)| addr >= **start && addr as u64 + len as u64 <= **start as u64 + map.len.div_ceil(PAGE) as u64 * PAGE as u64).map(|(s, _)| *s)
+}
+
+fn mmap_fixed(m: &mut Machine, addr: GuestPtr, len: u32, anon: bool) {
+    if addr % PAGE != 0 {
+        set_errno(m, EINVAL);
+        m.ret_u32(u32::MAX);
+        return;
+    }
+    if !anon {
+        m.crash("mmap of a file with MAP_FIXED is not implemented yet");
+    }
+    let Some(start) = mapping_containing(m, addr, len) else {
+        m.crash(&format!("mmap with MAP_FIXED at {addr:#x} (+{len:#x}) outside a region obtained from mmap is not implemented yet"));
+    };
+    let size = len.div_ceil(PAGE) * PAGE;
+    m.mem_mut().fill(addr, 0, size);
+    if let Some(map) = m.fw.libc.system.mappings.get_mut(&start) {
+        let first = ((addr - start) / PAGE) as usize;
+        for page in map.unmapped.iter_mut().skip(first).take((size / PAGE) as usize) {
+            *page = false;
+        }
+    }
+    m.ret_u32(addr);
 }
 
 enum Value {
@@ -324,13 +354,17 @@ fn kill(m: &mut Machine) {
 }
 
 fn mmap(m: &mut Machine) {
-    let (_addr, len, _prot, flags, fd, offset): (u32, u32, i32, i32, i32, i64) = m.args();
+    let (addr, len, _prot, flags, fd, offset): (u32, u32, i32, i32, i32, i64) = m.args();
     if len == 0 {
         set_errno(m, EINVAL);
         m.ret_u32(u32::MAX);
         return;
     }
     let anon = flags & 0x1000 != 0;
+    if flags & 0x10 != 0 {
+        mmap_fixed(m, addr, len, anon);
+        return;
+    }
     let shared = flags & 1 != 0;
     let file = if anon {
         None
@@ -357,29 +391,54 @@ fn mmap(m: &mut Machine) {
     m.mem_mut().fill(aligned, 0, size);
     let mut kept = None;
     if let Some(mut f) = file {
-        let mut buf = vec![0u8; len as usize];
-        let n = f.seek(SeekFrom::Start(offset as u64)).and_then(|_| f.read(&mut buf)).unwrap_or(0);
-        m.mem_mut().write_bytes(aligned, &buf[..n]);
+        let mut buf = Vec::with_capacity(len as usize);
+        let _ = f.seek(SeekFrom::Start(offset as u64)).and_then(|_| (&mut f).take(len as u64).read_to_end(&mut buf));
+        m.mem_mut().write_bytes(aligned, &buf);
         kept = Some((f, offset as u64));
     }
     m.fw.libc.system.raw_allocs.insert(aligned, p);
-    m.fw.libc.system.mappings.insert(aligned, Mapping { len, file: kept, shared });
+    m.fw.libc.system.mappings.insert(aligned, Mapping { len, file: kept, shared, unmapped: vec![false; (size / PAGE) as usize] });
     m.ret_u32(aligned);
 }
 
 fn munmap(m: &mut Machine) {
-    let (addr, _len): (GuestPtr, u32) = m.args();
-    let Some(map) = m.fw.libc.system.mappings.remove(&addr) else {
+    let (addr, len): (GuestPtr, u32) = m.args();
+    if addr % PAGE != 0 || len == 0 {
+        set_errno(m, EINVAL);
+        m.ret_i32(-1);
+        return;
+    }
+    let Some(start) = mapping_containing(m, addr, 1) else {
         set_errno(m, EINVAL);
         m.ret_i32(-1);
         return;
     };
-    if let (true, Some((mut f, off))) = (map.shared, map.file) {
-        let bytes = m.mem().bytes(addr, map.len).to_vec();
-        let _ = f.seek(SeekFrom::Start(off)).and_then(|_| f.write_all(&bytes));
+    let (map_len, shared, file) = {
+        let map = &m.fw.libc.system.mappings[&start];
+        (map.len, map.shared, map.file.as_ref().and_then(|(f, off)| f.try_clone().ok().map(|c| (c, *off))))
+    };
+    let end = (addr as u64 + len as u64).min(start as u64 + map_len.div_ceil(PAGE) as u64 * PAGE as u64) as u32;
+    if let (true, Some((mut f, off))) = (shared, file) {
+        let data_end = end.min(start + map_len);
+        if data_end > addr {
+            let bytes = m.mem().bytes(addr, data_end - addr).to_vec();
+            let _ = f.seek(SeekFrom::Start(off + (addr - start) as u64)).and_then(|_| f.write_all(&bytes));
+        }
     }
-    if let Some(raw) = m.fw.libc.system.raw_allocs.remove(&addr) {
-        m.heap.free(raw);
+    let all_gone = {
+        let map = m.fw.libc.system.mappings.get_mut(&start).expect("mapping");
+        let first = ((addr - start) / PAGE) as usize;
+        let count = (end - addr).div_ceil(PAGE) as usize;
+        for page in map.unmapped.iter_mut().skip(first).take(count) {
+            *page = true;
+        }
+        map.unmapped.iter().all(|u| *u)
+    };
+    if all_gone {
+        m.fw.libc.system.mappings.remove(&start);
+        if let Some(raw) = m.fw.libc.system.raw_allocs.remove(&start) {
+            m.heap.free(raw);
+        }
     }
     m.ret_i32(0);
 }
