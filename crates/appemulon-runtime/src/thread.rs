@@ -26,6 +26,7 @@ pub struct GuestThread {
     pub errno: u32,
     pub caught: Vec<crate::libc::Caught>,
     pub unwinding: GuestPtr,
+    pub started: bool,
 }
 
 #[derive(Default)]
@@ -34,6 +35,7 @@ pub struct Threads {
     pub current: Option<usize>,
     pub next_id: u32,
     pub yield_requested: bool,
+    pub start_pending: bool,
     free_stacks: Vec<(GuestPtr, u32)>,
     stack_bump: GuestPtr,
     pub exit_trampoline: GuestPtr,
@@ -120,7 +122,12 @@ pub fn spawn_with_stack(m: &mut Machine, entry: GuestPtr, args: &[u32], nsthread
         errno: 0,
         caught: Vec::new(),
         unwinding: 0,
+        started: false,
     });
+    m.threads.start_pending = true;
+    if m.threads.current.is_some() {
+        block_current_for(m, Duration::ZERO);
+    }
     id
 }
 
@@ -200,6 +207,7 @@ fn run_slice(m: &mut Machine, idx: usize) {
     m.cpu.restore(&st);
     swap_thread_context(m, idx, true);
     m.threads.current = Some(idx);
+    m.threads.list[idx].started = true;
     m.threads.yield_requested = false;
     let deadline = Instant::now() + Duration::from_micros(SLICE_US);
     loop {
@@ -257,14 +265,17 @@ pub fn run_ready_threads(m: &mut Machine) -> bool {
         return false;
     }
     let mut ran = false;
+    m.threads.start_pending = false;
     let now = Instant::now();
-    let ids: Vec<u32> = m
+    let mut ready: Vec<(bool, u32)> = m
         .threads
         .list
         .iter()
         .filter(|t| !t.finished && t.suspended == 0 && t.wake_at.is_none_or(|w| w <= now))
-        .map(|t| t.id)
+        .map(|t| (t.started, t.id))
         .collect();
+    ready.sort_by_key(|(started, _)| *started);
+    let ids: Vec<u32> = ready.into_iter().map(|(_, id)| id).collect();
     for id in ids {
         if let Some(idx) = m.threads.list.iter().position(|t| t.id == id) {
             m.threads.list[idx].wake_at = None;

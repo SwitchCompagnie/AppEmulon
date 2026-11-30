@@ -45,6 +45,8 @@ pub struct StreamVoice {
     pub pan: (f32, f32),
     pub playing: bool,
     pub played: f64,
+    pub pitch: f32,
+    pub looping: bool,
 }
 
 #[derive(Default)]
@@ -152,7 +154,11 @@ fn mix(shared: &Arc<Mutex<Shared>>, out: &mut [f32], channels: usize) {
                 }
                 st.pos -= n as f64;
                 if let Some(c) = st.chunks.pop_front() {
-                    consumed.push((*id, c.tag));
+                    if st.looping && n > 0 {
+                        st.chunks.push_back(c);
+                    } else {
+                        consumed.push((*id, c.tag));
+                    }
                 }
             }
             let Some(c) = st.chunks.front() else {
@@ -167,7 +173,7 @@ fn mix(shared: &Arc<Mutex<Shared>>, out: &mut [f32], channels: usize) {
             } else {
                 frame[0] += (l + r) * 0.5 * st.gain;
             }
-            st.pos += c.rate.max(1) as f64 / out_rate;
+            st.pos += c.rate.max(1) as f64 / out_rate * st.pitch.max(0.0) as f64;
             st.played += 1.0 / out_rate;
         }
     }
@@ -206,7 +212,7 @@ impl Mixer {
         let id = self.next;
         self.next += 1;
         if let Ok(mut s) = self.shared.lock() {
-            s.streams.insert(id, StreamVoice { gain: 1.0, pan: (1.0, 1.0), ..Default::default() });
+            s.streams.insert(id, StreamVoice { gain: 1.0, pan: (1.0, 1.0), pitch: 1.0, ..Default::default() });
         }
         id
     }

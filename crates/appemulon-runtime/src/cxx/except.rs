@@ -553,7 +553,7 @@ fn throw_bad_cast(m: &mut Machine) {
 
 fn new_nothrow(m: &mut Machine) {
     let (size, _nt): (u32, GuestPtr) = m.args();
-    let p = m.heap.alloc(size.max(1));
+    let p = crate::libc::stdlib::guest_alloc(m, size.max(1));
     m.ret_u32(p);
 }
 

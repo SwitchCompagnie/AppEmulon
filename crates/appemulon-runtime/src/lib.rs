@@ -295,6 +295,11 @@ impl Machine {
         if self.threads.current.is_some() || self.threads.list.is_empty() {
             return;
         }
+        if self.threads.start_pending {
+            self.last_preempt = Instant::now();
+            thread::run_ready_threads(self);
+            return;
+        }
         self.preempt_counter = self.preempt_counter.wrapping_add(1);
         if self.preempt_counter & 63 != 0 {
             return;

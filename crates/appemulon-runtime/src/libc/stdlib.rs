@@ -2,9 +2,20 @@ use super::parse_float_prefix;
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 
+const LARGE_THRESHOLD: u32 = 15 * 1024;
+
+pub fn guest_alloc(m: &mut Machine, size: u32) -> GuestPtr {
+    let p = m.heap.alloc(size);
+    if size > LARGE_THRESHOLD {
+        let cap = m.heap.capacity_of(p).unwrap_or(size);
+        m.mem_mut().fill(p, 0, cap);
+    }
+    p
+}
+
 fn malloc(m: &mut Machine) {
     let (size,): (u32,) = m.args();
-    let p = m.heap.alloc(size);
+    let p = guest_alloc(m, size);
     m.ret_u32(p);
 }
 
@@ -20,7 +31,7 @@ fn calloc(m: &mut Machine) {
 
 pub fn realloc_ptr(m: &mut Machine, p: GuestPtr, size: u32) -> GuestPtr {
     if p == 0 {
-        return m.heap.alloc(size);
+        return guest_alloc(m, size);
     }
     let cap = m
         .heap
@@ -31,7 +42,7 @@ pub fn realloc_ptr(m: &mut Machine, p: GuestPtr, size: u32) -> GuestPtr {
         return p;
     }
     let old = m.heap.size_of(p).unwrap_or(cap);
-    let np = m.heap.alloc(size);
+    let np = guest_alloc(m, size);
     m.mem_mut().copy_within(p, np, old.min(size));
     m.heap.free(p);
     np
@@ -74,10 +85,10 @@ fn malloc_size(m: &mut Machine) {
 fn posix_memalign(m: &mut Machine) {
     let (out, align, size): (GuestPtr, u32, u32) = m.args();
     if align > 16 {
-        let p = m.heap.alloc(size.max(align).next_power_of_two().max(0x1000));
+        let p = guest_alloc(m, size.max(align).next_power_of_two().max(0x1000));
         m.mem_mut().write_u32(out, p);
     } else {
-        let p = m.heap.alloc(size);
+        let p = guest_alloc(m, size);
         m.mem_mut().write_u32(out, p);
     }
     m.ret_i32(0);

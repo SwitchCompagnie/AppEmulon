@@ -24,7 +24,7 @@ pub struct State {
 
 fn op_new(m: &mut Machine) {
     let (size,): (u32,) = m.args();
-    let p = m.heap.alloc(size);
+    let p = crate::libc::stdlib::guest_alloc(m, size);
     m.ret_u32(p);
 }
 

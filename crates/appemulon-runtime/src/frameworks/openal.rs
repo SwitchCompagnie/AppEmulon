@@ -314,15 +314,11 @@ fn apply_voice(m: &mut Machine, s: u32) {
         });
     }
     if let Some(v) = stream {
-        if (pitch - 1.0).abs() > 1e-3 {
-            m.crash(&format!("OpenAL: pitch {pitch} on a streaming (queued buffers) source is not implemented yet"));
-        }
-        if looping {
-            m.crash("OpenAL: AL_LOOPING on a streaming (queued buffers) source is not implemented yet");
-        }
         mixer(m).with_stream(v, |st| {
             st.gain = gain;
             st.pan = pan;
+            st.pitch = pitch;
+            st.looping = looping;
         });
     }
 }

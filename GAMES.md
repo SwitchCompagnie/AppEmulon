@@ -22,6 +22,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | Mega Run | 1.6.1 | Playable |
 | Rabbids Go Phone Again | 1.1.5 | Playable, the photo mode uses the PC webcam |
 | Crafted | 1.0.2 | Playable (first start takes about 20 seconds) |
+| Asphalt 5 | 1.1.0 | Playable |
 | Angry Birds Rio HD (iPad) | 1.4.3 | Reaches a level |
 | TRON: Legacy | 1.31 | Starts and reaches its menus |
 | Jetpack Joyride | 1.6.2 | Reaches the title screen (first start takes about 25 seconds) |
