@@ -396,6 +396,7 @@ macro_rules! bool_prop {
 
 obj_prop!(a_key_path, a_set_key_path, "keyPath", true);
 obj_prop!(a_values, a_set_values, "values", true);
+obj_prop!(g_animations, g_set_animations, "animations", true);
 obj_prop!(a_key_times, a_set_key_times, "keyTimes", true);
 obj_prop!(a_path, a_set_path, "path", false);
 obj_prop!(a_timing, a_set_timing, "timingFunction", false);
@@ -625,6 +626,14 @@ struct Spec {
     speed: f64,
     offset: f64,
     delegate: Id,
+    group: Option<GroupClip>,
+}
+
+#[derive(Clone, Copy)]
+struct GroupClip {
+    end: f64,
+    removed: bool,
+    fill_forwards: bool,
 }
 
 struct Active {
@@ -755,6 +764,7 @@ fn build_spec(m: &mut Machine, layer: Id, anim: Id) -> Spec {
         speed: bag_num(m, anim, "speed", 1.0),
         offset: bag_num(m, anim, "timeOffset", 0.0),
         delegate: bag_obj(m, anim, "delegate"),
+        group: None,
     }
 }
 
@@ -762,6 +772,27 @@ enum Phase {
     Before,
     Running(f32),
     After(f32),
+}
+
+struct Status {
+    phase: Phase,
+    removed: bool,
+    fill_forwards: bool,
+}
+
+fn status(s: &Spec, begin: f64, now: f64) -> Status {
+    let Some(g) = s.group else {
+        return Status { phase: phase(s, begin, now), removed: s.removed, fill_forwards: s.fill_forwards };
+    };
+    if now < g.end {
+        return Status { phase: phase(s, begin, now), removed: false, fill_forwards: s.fill_forwards };
+    }
+    let (t, shown) = match phase(s, begin, g.end - 1e-9) {
+        Phase::Running(t) => (t, true),
+        Phase::After(t) => (t, s.fill_forwards),
+        Phase::Before => (0.0, s.fill_backwards),
+    };
+    Status { phase: Phase::After(t), removed: g.removed, fill_forwards: g.fill_forwards && shown }
 }
 
 fn phase(s: &Spec, begin: f64, now: f64) -> Phase {
@@ -897,11 +928,12 @@ pub fn apply(m: &mut Machine, layer: Id, g: &mut Geom) {
     let model = g.clone();
     for i in 0..n {
         let Some((spec, begin, mut color)) = ext_get::<LayerAnims>(m, layer).and_then(|a| a.list.get(i)).map(|a| (a.spec.clone(), a.begin, a.color)) else { break };
-        let t = match phase(&spec, begin, now) {
+        let st = status(&spec, begin, now);
+        let t = match st.phase {
             Phase::Before if spec.fill_backwards => 0.0,
             Phase::Before => continue,
             Phase::Running(t) => t,
-            Phase::After(t) if spec.fill_forwards => t,
+            Phase::After(t) if st.fill_forwards => t,
             Phase::After(_) => continue,
         };
         let mv = model_value(m, layer, &model, spec.target);
@@ -918,11 +950,12 @@ fn presented_scalar(m: &mut Machine, layer: Id, target: Target, model: f32) -> f
     let now = media_time(m);
     let mut v = model;
     for (spec, begin) in list {
-        let t = match phase(&spec, begin, now) {
+        let st = status(&spec, begin, now);
+        let t = match st.phase {
             Phase::Before if spec.fill_backwards => 0.0,
             Phase::Before => continue,
             Phase::Running(t) => t,
-            Phase::After(t) if spec.fill_forwards => t,
+            Phase::After(t) if st.fill_forwards => t,
             Phase::After(_) => continue,
         };
         let s = sample(&spec, &[model], t)[0];
@@ -1053,7 +1086,8 @@ pub fn tick(m: &mut Machine) {
             if matches!(spec.target, Target::StrokeStart | Target::StrokeEnd) {
                 redraw = true;
             }
-            let ph = phase(&spec, begin, now);
+            let st = status(&spec, begin, now);
+            let ph = st.phase;
             if !started && !matches!(ph, Phase::Before) {
                 if let Some(a) = ext_get_mut::<LayerAnims>(m, layer).and_then(|a| a.list.get_mut(i)) {
                     a.started = true;
@@ -1062,7 +1096,7 @@ pub fn tick(m: &mut Machine) {
                     msg(m, spec.delegate, "animationDidStart:", &[anim]);
                 }
             }
-            if matches!(ph, Phase::After(_)) && spec.removed {
+            if matches!(ph, Phase::After(_)) && st.removed {
                 let a = ext_get_mut::<LayerAnims>(m, layer).map(|l| l.list.remove(i));
                 if let Some(a) = a {
                     stop_delegate(m, &a, true);
@@ -1071,7 +1105,7 @@ pub fn tick(m: &mut Machine) {
                 total -= 1;
                 continue;
             }
-            if matches!(ph, Phase::After(_)) && !spec.removed {
+            if matches!(ph, Phase::After(_)) && !st.removed {
                 let fired = ext_get::<LayerAnims>(m, layer).and_then(|a| a.list.get(i)).map(|a| a.spec.delegate == NIL).unwrap_or(true);
                 if !fired {
                     let delegate_anim = ext_get_mut::<LayerAnims>(m, layer).and_then(|a| a.list.get_mut(i)).map(|a| {
@@ -1100,6 +1134,10 @@ pub fn tick(m: &mut Machine) {
 }
 
 fn remove_key(m: &mut Machine, layer: Id, key: Id) {
+    while remove_one_key(m, layer, key) {}
+}
+
+fn remove_one_key(m: &mut Machine, layer: Id, key: Id) -> bool {
     let idx = {
         let keys: Vec<Id> = ext_get::<LayerAnims>(m, layer).map(|a| a.list.iter().map(|x| x.key).collect()).unwrap_or_default();
         let mut found = None;
@@ -1111,13 +1149,15 @@ fn remove_key(m: &mut Machine, layer: Id, key: Id) {
         }
         found
     };
-    if let Some(i) = idx {
-        let a = ext_get_mut::<LayerAnims>(m, layer).map(|l| l.list.remove(i));
-        if let Some(a) = a {
-            stop_delegate(m, &a, false);
-            release_active(m, a);
-        }
+    let Some(i) = idx else {
+        return false;
+    };
+    let a = ext_get_mut::<LayerAnims>(m, layer).map(|l| l.list.remove(i));
+    if let Some(a) = a {
+        stop_delegate(m, &a, false);
+        release_active(m, a);
     }
+    true
 }
 
 fn l_add_animation(m: &mut Machine) {
@@ -1130,6 +1170,10 @@ fn l_add_animation(m: &mut Machine) {
         return;
     }
     let copy = msg(m, anim, "copy", &[]);
+    if objc::is_kind_of(m, copy, "CAAnimationGroup") {
+        add_group(m, this, copy, key);
+        return;
+    }
     let spec = build_spec(m, this, copy);
     let begin_time = bag_num(m, copy, "beginTime", 0.0);
     let begin = if begin_time > 0.0 { begin_time } else { media_time(m) };
@@ -1141,6 +1185,56 @@ fn l_add_animation(m: &mut Machine) {
     ext::<LayerAnims>(m, this).list.push(Active { key, anim: copy, spec, begin, started: false, color: NIL });
     if !m.fw.uikit.quartz.layers.contains(&this) {
         m.fw.uikit.quartz.layers.push(this);
+    }
+}
+
+fn add_group(m: &mut Machine, layer: Id, group: Id, key: Id) {
+    for (name, default) in [("repeatCount", 0.0), ("repeatDuration", 0.0), ("autoreverses", 0.0), ("timeOffset", 0.0)] {
+        if bag_num(m, group, name, default) != default {
+            m.crash(&format!("CAAnimationGroup with {name} set is not implemented yet"));
+        }
+    }
+    let begin_time = bag_num(m, group, "beginTime", 0.0);
+    let begin = if begin_time > 0.0 { begin_time } else { media_time(m) };
+    let speed = bag_num(m, group, "speed", 1.0);
+    let duration = bag_num(m, group, "duration", 0.0);
+    let duration = if duration <= 0.0 { 0.25 } else { duration };
+    let fill = bag_obj(m, group, "fillMode");
+    let fill = if fill == NIL { "removed".to_string() } else { to_rust(m, fill) };
+    let clip = GroupClip {
+        end: begin + duration / speed.max(1e-6),
+        removed: bag_num(m, group, "removedOnCompletion", 1.0) != 0.0,
+        fill_forwards: fill == "forwards" || fill == "both",
+    };
+    let delegate = bag_obj(m, group, "delegate");
+    let children = bag_obj(m, group, "animations");
+    let children = if children == NIL { Vec::new() } else { crate::foundation::array::items_of(m, children) };
+    if key != NIL {
+        remove_key(m, layer, key);
+    }
+    let mut first = true;
+    for child in children {
+        if objc::is_kind_of(m, child, "CAAnimationGroup") || objc::is_kind_of(m, child, "CATransition") {
+            let cls = m.objc.class_name(objc::isa(m, child)).to_string();
+            m.crash(&format!("a {cls} inside a CAAnimationGroup is not implemented yet"));
+        }
+        let mut spec = build_spec(m, layer, child);
+        let child_begin = begin + bag_num(m, child, "beginTime", 0.0) / speed.max(1e-6);
+        if child_begin >= clip.end {
+            continue;
+        }
+        spec.speed *= speed;
+        spec.group = Some(clip);
+        spec.delegate = if first { delegate } else { NIL };
+        first = false;
+        let k = if key == NIL { NIL } else { msg(m, key, "copy", &[]) };
+        objc::retain(m, group);
+        note_animation(m, &spec, child_begin);
+        ext::<LayerAnims>(m, layer).list.push(Active { key: k, anim: group, spec, begin: child_begin, started: false, color: NIL });
+    }
+    objc::release(m, group);
+    if !m.fw.uikit.quartz.layers.contains(&layer) && ext_get::<LayerAnims>(m, layer).is_some_and(|a| !a.list.is_empty()) {
+        m.fw.uikit.quartz.layers.push(layer);
     }
 }
 
@@ -1158,7 +1252,19 @@ fn l_animation_for_key(m: &mut Machine) {
 
 fn l_animation_keys(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let keys: Vec<Id> = ext_get::<LayerAnims>(m, this).map(|a| a.list.iter().map(|x| x.key).filter(|k| *k != NIL).collect()).unwrap_or_default();
+    let all: Vec<Id> = ext_get::<LayerAnims>(m, this).map(|a| a.list.iter().map(|x| x.key).filter(|k| *k != NIL).collect()).unwrap_or_default();
+    let mut keys: Vec<Id> = Vec::new();
+    for k in all {
+        let mut seen = false;
+        for x in &keys {
+            if crate::foundation::util::obj_equal(m, *x, k) {
+                seen = true;
+            }
+        }
+        if !seen {
+            keys.push(k);
+        }
+    }
     let r = if keys.is_empty() { NIL } else { crate::foundation::array::new_array_autoreleased(m, &keys) };
     m.ret_u32(r);
 }
@@ -1796,6 +1902,12 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("rotationMode", a_rotation_mode),
             ("setRotationMode:", a_set_rotation_mode),
         ],
+    },
+    ClassTemplate {
+        name: "CAAnimationGroup",
+        superclass: Some("CAAnimation"),
+        class_methods: &[],
+        instance_methods: &[("animations", g_animations), ("setAnimations:", g_set_animations)],
     },
     ClassTemplate {
         name: "CATransition",

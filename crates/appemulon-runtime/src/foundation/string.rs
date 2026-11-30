@@ -771,6 +771,45 @@ fn range_of_character_from_set(m: &mut Machine) {
     range_result(m, dest, found, 1);
 }
 
+fn char_set_search(m: &mut Machine, this: Id, set: Id, opts: u32, range: Option<(u32, u32)>) -> Option<usize> {
+    let a = utf16(&to_rust(m, this));
+    let (start, end) = match range {
+        Some((loc, len)) => {
+            let end = loc as usize + len as usize;
+            if end > a.len() {
+                objc::raise_exception(m, "NSRangeException", &format!("range {{{loc}, {len}}} out of bounds; string length {}", a.len()));
+            }
+            (loc as usize, end)
+        }
+        None => (0, a.len()),
+    };
+    let backwards = opts & 4 != 0;
+    let anchored = opts & 8 != 0;
+    if anchored {
+        let i = if backwards { end.checked_sub(1)? } else { start };
+        return (i >= start && i < end && super::charset::contains(m, set, a[i] as u32)).then_some(i);
+    }
+    let order: Vec<usize> = if backwards { (start..end).rev().collect() } else { (start..end).collect() };
+    for i in order {
+        if super::charset::contains(m, set, a[i] as u32) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn range_of_character_from_set_options(m: &mut Machine) {
+    let (dest, (this, _sel, set, opts)): (GuestPtr, (Id, Sel, Id, u32)) = m.args_stret();
+    let found = char_set_search(m, this, set, opts, None);
+    range_result(m, dest, found, 1);
+}
+
+fn range_of_character_from_set_options_range(m: &mut Machine) {
+    let (dest, (this, _sel, set, opts, loc, len)): (GuestPtr, (Id, Sel, Id, u32, u32, u32)) = m.args_stret();
+    let found = char_set_search(m, this, set, opts, Some((loc, len)));
+    range_result(m, dest, found, 1);
+}
+
 fn substring(m: &mut Machine, this: Id, from: usize, to: usize) -> Id {
     let u = utf16(&to_rust(m, this));
     if from > to || to > u.len() {
@@ -1400,6 +1439,8 @@ const STRING_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
     ("rangeOfString:options:", range_of_string_options),
     ("rangeOfString:options:range:", range_of_string_options_range),
     ("rangeOfCharacterFromSet:", range_of_character_from_set),
+    ("rangeOfCharacterFromSet:options:", range_of_character_from_set_options),
+    ("rangeOfCharacterFromSet:options:range:", range_of_character_from_set_options_range),
     ("substringFromIndex:", substring_from_index),
     ("substringToIndex:", substring_to_index),
     ("substringWithRange:", substring_with_range),

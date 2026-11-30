@@ -320,7 +320,12 @@ fn app_key_window(m: &mut Machine) {
 }
 
 fn app_windows(m: &mut Machine) {
-    let w = m.fw.uikit.windows.clone();
+    let mut w = m.fw.uikit.all_windows.clone();
+    for v in m.fw.uikit.windows.clone() {
+        if !w.contains(&v) {
+            w.push(v);
+        }
+    }
     let r = crate::foundation::array::new_array_autoreleased(m, &w);
     m.ret_u32(r);
 }

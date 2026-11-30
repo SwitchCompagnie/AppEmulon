@@ -975,6 +975,8 @@ pub struct LabelData {
     pub highlighted_color: Id,
     pub shadow_color: Id,
     pub shadow_offset: (f32, f32),
+    pub adjusts: bool,
+    pub min_font: f32,
 }
 
 pub fn label_shadow_offset(m: &mut Machine, l: Id) -> (f32, f32) {
@@ -983,7 +985,7 @@ pub fn label_shadow_offset(m: &mut Machine, l: Id) -> (f32, f32) {
 
 fn label(m: &mut Machine, this: Id) -> &mut LabelData {
     if !m.fw.uikit.label_data.contains_key(&this) {
-        m.fw.uikit.label_data.insert(this, LabelData { text: NIL, font: NIL, color: NIL, alignment: 0, lines: 1, highlighted: false, highlighted_color: NIL, shadow_color: NIL, shadow_offset: (0.0, -1.0) });
+        m.fw.uikit.label_data.insert(this, LabelData { text: NIL, font: NIL, color: NIL, alignment: 0, lines: 1, highlighted: false, highlighted_color: NIL, shadow_color: NIL, shadow_offset: (0.0, -1.0), adjusts: false, min_font: 0.0 });
     }
     m.fw.uikit.label_data.get_mut(&this).expect("label")
 }
@@ -1183,6 +1185,7 @@ fn label_draw_text_in_rect(m: &mut Machine) {
         return;
     }
     let s = to_rust(m, text);
+    let font = fitted_font(m, this, &s, font, r.w);
     if shadow != NIL {
         let sc = color_of(m, shadow);
         crate::frameworks::cg::set_fill_rgba(m, ctx, [sc.r, sc.g, sc.b, sc.a]);
@@ -1219,8 +1222,47 @@ fn label_dealloc(m: &mut Machine) {
     objc::call_imp(m, imp, &[this, s]);
 }
 
-fn label_noop1(m: &mut Machine) {
-    let (_this, _sel, _v): (Id, Sel, u32) = m.args();
+fn label_adjusts(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = label(m, this).adjusts;
+    m.ret_bool(r);
+}
+
+fn label_set_adjusts(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    label(m, this).adjusts = v;
+    super::view::set_needs_display(m, this);
+}
+
+fn label_min_font(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = label(m, this).min_font;
+    m.ret_f32(r);
+}
+
+fn label_set_min_font(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    label(m, this).min_font = v;
+    super::view::set_needs_display(m, this);
+}
+
+fn fitted_font(m: &mut Machine, this: Id, text: &str, font: Id, width: f32) -> Id {
+    let (adjusts, min_font, lines) = {
+        let d = label(m, this);
+        (d.adjusts, d.min_font, d.lines)
+    };
+    if !adjusts || lines != 1 || font == NIL {
+        return font;
+    }
+    let w = super::strings::text_size(m, text, font).w;
+    if w <= width || w <= 0.0 {
+        return font;
+    }
+    let (size, bold) = font_metrics(m, font);
+    let target = (size * width / w).floor().max(min_font).min(size);
+    let name = m.objc.host::<FontData>(font).map(|f| f.name.clone()).unwrap_or_else(|| "Helvetica".to_string());
+    let cls = objc::isa(m, font);
+    make_font(m, cls, target, bold, &name)
 }
 
 pub struct SpinnerData {
@@ -1853,8 +1895,10 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("drawRect:", label_draw_rect),
             ("drawTextInRect:", label_draw_text_in_rect),
             ("sizeThatFits:", label_size_that_fits),
-            ("setAdjustsFontSizeToFitWidth:", label_noop1),
-            ("setMinimumFontSize:", label_noop1),
+            ("adjustsFontSizeToFitWidth", label_adjusts),
+            ("setAdjustsFontSizeToFitWidth:", label_set_adjusts),
+            ("minimumFontSize", label_min_font),
+            ("setMinimumFontSize:", label_set_min_font),
             ("setShadowColor:", label_set_shadow_color),
             ("shadowColor", label_shadow_color),
             ("setShadowOffset:", label_set_shadow_offset),

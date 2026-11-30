@@ -12,6 +12,7 @@ pub struct ParserData {
     error: Id,
     line: u32,
     column: u32,
+    names: std::collections::HashMap<String, Id>,
 }
 
 enum Ev {
@@ -25,7 +26,7 @@ enum Ev {
 
 fn data(m: &mut Machine, this: Id) -> &mut ParserData {
     if m.objc.host::<ParserData>(this).is_none() {
-        m.objc.set_host(this, ParserData { bytes: Vec::new(), delegate: NIL, namespaces: false, abort: false, error: NIL, line: 0, column: 0 });
+        m.objc.set_host(this, ParserData { bytes: Vec::new(), delegate: NIL, namespaces: false, abort: false, error: NIL, line: 0, column: 0, names: std::collections::HashMap::new() });
     }
     m.objc.host_mut::<ParserData>(this).expect("xml parser")
 }
@@ -129,16 +130,32 @@ fn delegate_call(m: &mut Machine, this: Id, sel: &str, args: &[u32]) {
     }
 }
 
+fn interned(m: &mut Machine, this: Id, name: &str) -> Id {
+    if let Some(s) = data(m, this).names.get(name) {
+        return *s;
+    }
+    let s = super::string::new_string(m, name);
+    data(m, this).names.insert(name.to_string(), s);
+    s
+}
+
 fn split_name(m: &mut Machine, this: Id, qname: &str) -> (Id, Id, Id) {
     let ns = data(m, this).namespaces;
-    let q = new_autoreleased(m, qname);
+    let q = interned(m, this, qname);
     if !ns {
         return (q, NIL, NIL);
     }
     let local = qname.rsplit(':').next().unwrap_or(qname);
-    let l = new_autoreleased(m, local);
-    let uri = new_autoreleased(m, "");
+    let l = interned(m, this, local);
+    let uri = interned(m, this, "");
     (l, uri, q)
+}
+
+fn release_names(m: &mut Machine, this: Id) {
+    let names: Vec<Id> = data(m, this).names.drain().map(|(_, v)| v).collect();
+    for n in names {
+        objc::release(m, n);
+    }
 }
 
 fn parse(m: &mut Machine) {
@@ -155,7 +172,6 @@ fn parse(m: &mut Machine) {
         let d = data(m, this);
         d.line = line;
         d.column = col;
-        objc::push_pool(m);
         match ev {
             Ev::Start(name, attrs) => {
                 let pairs: Vec<(Id, Id)> = attrs.iter().map(|(k, v)| (new_autoreleased(m, k), new_autoreleased(m, v))).collect();
@@ -194,7 +210,6 @@ fn parse(m: &mut Machine) {
                 delegate_call(m, this, "parser:foundProcessingInstructionWithTarget:data:", &[a, b]);
             }
         }
-        objc::pop_pool(m);
     }
     let aborted = data(m, this).abort;
     let failure = if aborted { Some(("aborted by delegate".to_string(), 0usize, 512)) } else { error };
@@ -300,6 +315,9 @@ fn dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(e) = m.objc.host::<ParserData>(this).map(|d| d.error) {
         objc::release(m, e);
+    }
+    if m.objc.host::<ParserData>(this).is_some() {
+        release_names(m, this);
     }
     free_object(m, this);
 }

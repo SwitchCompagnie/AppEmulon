@@ -166,6 +166,9 @@ pub fn layer_class_for(m: &mut Machine, cls: Class) -> Class {
 }
 
 pub fn init_view(m: &mut Machine, this: Id, frame: Rect) {
+    if objc::is_kind_of(m, this, "UIWindow") && !m.fw.uikit.all_windows.contains(&this) {
+        m.fw.uikit.all_windows.push(this);
+    }
     let cls = isa(m, this);
     let lc = layer_class_for(m, cls);
     let layer = alloc_object(m, lc);
@@ -226,6 +229,7 @@ fn view_dealloc(m: &mut Machine) {
         objc::release(m, layer);
         objc::release(m, bg);
     }
+    m.fw.uikit.all_windows.retain(|w| *w != this);
     crate::uikit::compositor::forget_view(m, this);
     super::more2::forget(m, this);
     super::animation::forget_view(m, this);
@@ -829,6 +833,20 @@ fn window_set_root_vc(m: &mut Machine) {
     }
 }
 
+fn window_add_subview(m: &mut Machine) {
+    let (this, _sel, sub): (Id, Sel, Id) = m.args();
+    let vc = view_data(m, sub).map(|d| d.controller).unwrap_or(NIL);
+    let first = vc != NIL && !m.fw.uikit.root_controllers.contains_key(&this) && !m.fw.uikit.rotating_windows.contains(&this);
+    if first {
+        m.fw.uikit.rotating_windows.insert(this);
+        let o = m.fw.uikit.status_bar_orientation;
+        if o != 1 && super::controller::supports(m, vc, o) {
+            super::controller::fit_to_window(m, vc, this);
+        }
+    }
+    add_subview(m, this, sub);
+}
+
 fn window_send_event(m: &mut Machine) {
     let (_this, _sel, event): (Id, Sel, Id) = m.args();
     super::touch::dispatch_event(m, event);
@@ -1196,6 +1214,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("rootViewController", window_root_vc),
             ("setRootViewController:", window_set_root_vc),
             ("sendEvent:", window_send_event),
+            ("addSubview:", window_add_subview),
         ],
     },
     ClassTemplate {

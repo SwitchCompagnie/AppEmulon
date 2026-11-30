@@ -5,7 +5,7 @@ const NPOS: u32 = u32::MAX;
 const REP: u32 = 12;
 const W: u32 = 4;
 
-fn empty_rep(m: &mut Machine) -> GuestPtr {
+pub fn empty_rep(m: &mut Machine) -> GuestPtr {
     if m.fw.cxx.empty_wrep == 0 {
         let p = m.alloc_static(16);
         m.mem_mut().fill(p, 0, 16);
@@ -110,7 +110,7 @@ fn make_rep_from(m: &mut Machine, chars: &[u32]) -> GuestPtr {
     rep
 }
 
-fn construct(m: &mut Machine, s: GuestPtr, chars: &[u32]) {
+pub fn construct(m: &mut Machine, s: GuestPtr, chars: &[u32]) {
     let rep = make_rep_from(m, chars);
     m.mem_mut().write_u32(s, rep + REP);
 }

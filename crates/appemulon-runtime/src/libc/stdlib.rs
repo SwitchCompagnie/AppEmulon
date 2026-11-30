@@ -313,6 +313,22 @@ fn rand(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn rand_r(m: &mut Machine) {
+    let (ctx,): (GuestPtr,) = m.args();
+    let mut v = m.mem().read_u32(ctx) as i64;
+    if v == 0 {
+        v = 123459876;
+    }
+    let hi = v / 127773;
+    let lo = v % 127773;
+    let mut x = 16807 * lo - 2836 * hi;
+    if x < 0 {
+        x += 0x7fff_ffff;
+    }
+    m.mem_mut().write_u32(ctx, x as u32);
+    m.ret_u32((x % 0x8000_0000) as u32);
+}
+
 fn srand(m: &mut Machine) {
     let (seed,): (u32,) = m.args();
     m.fw.libc.rand_state = seed;
@@ -417,6 +433,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_bsearch", bsearch),
     ("_rand", rand),
     ("_srand", srand),
+    ("_rand_r", rand_r),
     ("_random", rand),
     ("_srandom", srand),
     ("_arc4random", arc4random),

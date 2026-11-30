@@ -2206,7 +2206,48 @@ fn stringbuf_str(m: &mut Machine) {
     m.ret_u32(dest);
 }
 
+fn wsstream_ctor_mode(m: &mut Machine) {
+    let (this, mode): (GuestPtr, u32) = m.args();
+    construct(m, this, &SSTREAM, STRINGBUF_SIZE, Backing::Text { data: Vec::new(), read: 0, write: 0 });
+    m.mem_mut().write_u32(this + SSTREAM.buf + 32, mode);
+    let er = super::wstring::empty_rep(m);
+    m.mem_mut().write_u32(this + SSTREAM.buf + 36, er + 12);
+    m.ret_u32(this);
+}
+
+fn wos_insert_cstr(m: &mut Machine) {
+    let (os, p): (GuestPtr, GuestPtr) = m.args();
+    let ios = ios_of(m, os);
+    if p == 0 {
+        add_state(m, ios, BADBIT);
+        m.ret_u32(os);
+        return;
+    }
+    if m.mem().read_i32(ios + IOS_WIDTH) > 0 {
+        m.crash("operator<<(std::wostream&, const char*) with a field width is not implemented yet");
+    }
+    let wide: Vec<u8> = m.mem().cstr_bytes(p).iter().flat_map(|b| (*b as u32).to_le_bytes()).collect();
+    write_out(m, ios, &wide);
+    m.ret_u32(os);
+}
+
+fn wstringbuf_str(m: &mut Machine) {
+    let (dest, buf): (GuestPtr, GuestPtr) = m.args();
+    let ios = m.fw.cxx.streams.buf_to_ios.get(&buf).copied().unwrap_or(0);
+    let data = match m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing) {
+        Some(Backing::Text { data, .. }) => data.clone(),
+        _ => Vec::new(),
+    };
+    let chars: Vec<u32> = data.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    super::wstring::construct(m, dest, &chars);
+    m.ret_u32(dest);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("__ZNSt18basic_stringstreamIwSt11char_traitsIwESaIwEEC1ESt13_Ios_Openmode", wsstream_ctor_mode),
+    ("__ZNSt18basic_stringstreamIwSt11char_traitsIwESaIwEED1Ev", fstream_dtor),
+    ("__ZNKSt15basic_stringbufIwSt11char_traitsIwESaIwEE3strEv", wstringbuf_str),
+    ("__ZStlsIwSt11char_traitsIwEERSt13basic_ostreamIT_T0_ES6_PKc", wos_insert_cstr),
     ("__ZNSt8ios_base4InitC1Ev", ios_init_ctor),
     ("__ZNSt8ios_base4InitD1Ev", ios_init_dtor),
     ("__ZNSo3putEc", os_put),
