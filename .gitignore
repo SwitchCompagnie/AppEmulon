@@ -2,3 +2,4 @@
 .appemulon-work
 *.ipa
 .DS_Store
+/dist
