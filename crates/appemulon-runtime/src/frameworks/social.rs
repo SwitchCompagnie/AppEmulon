@@ -148,7 +148,55 @@ fn tweet_dealloc(m: &mut Machine) {
     call_vc_impl(m, this, "dealloc", &[]);
 }
 
+struct CallCenterData {
+    handler: GuestPtr,
+}
+
+fn call_center_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.objc.set_host(this, CallCenterData { handler: 0 });
+    m.ret_u32(this);
+}
+
+fn call_center_handler(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<CallCenterData>(this).map(|d| d.handler).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn call_center_set_handler(m: &mut Machine) {
+    let (this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    let h = if handler == 0 { 0 } else { crate::libc::blocks::copy_block(m, handler) };
+    let old = m.objc.host::<CallCenterData>(this).map(|d| d.handler).unwrap_or(0);
+    m.objc.set_host(this, CallCenterData { handler: h });
+    if old != 0 {
+        crate::libc::blocks::release_block(m, old);
+    }
+}
+
+fn call_center_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(h) = m.objc.host::<CallCenterData>(this).map(|d| d.handler) {
+        if h != 0 {
+            crate::libc::blocks::release_block(m, h);
+        }
+    }
+    free_object(m, this);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "CTCallCenter",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", call_center_init),
+            ("callEventHandler", call_center_handler),
+            ("setCallEventHandler:", call_center_set_handler),
+            ("currentCalls", nil_getter),
+            ("dealloc", call_center_dealloc),
+        ],
+    },
     ClassTemplate {
         name: "CTTelephonyNetworkInfo",
         superclass: Some("NSObject"),

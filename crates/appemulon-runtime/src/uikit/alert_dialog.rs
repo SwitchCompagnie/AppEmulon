@@ -133,6 +133,59 @@ impl Canvas {
         }
     }
 
+    fn polygon(&mut self, pts: &[(f32, f32)], c: [u8; 3]) {
+        let inside = |x: f32, y: f32| {
+            let mut hit = false;
+            let mut j = pts.len() - 1;
+            for i in 0..pts.len() {
+                let (xi, yi) = pts[i];
+                let (xj, yj) = pts[j];
+                if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+                    hit = !hit;
+                }
+                j = i;
+            }
+            hit
+        };
+        let x0 = pts.iter().map(|p| p.0).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
+        let x1 = (pts.iter().map(|p| p.0).fold(f32::MIN, f32::max).ceil().max(0.0) as usize).min(self.w);
+        let y0 = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min).floor().max(0.0) as usize;
+        let y1 = (pts.iter().map(|p| p.1).fold(f32::MIN, f32::max).ceil().max(0.0) as usize).min(self.h);
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let mut cover = 0u32;
+                for sy in 0..4 {
+                    for sx in 0..4 {
+                        if inside(px as f32 + (sx as f32 + 0.5) / 4.0, py as f32 + (sy as f32 + 0.5) / 4.0) {
+                            cover += 1;
+                        }
+                    }
+                }
+                if cover == 0 {
+                    continue;
+                }
+                let a = cover * 255 / 16;
+                let o = (py * self.w + px) * 4;
+                for k in 0..3 {
+                    let d = self.px[o + k] as u32;
+                    self.px[o + k] = ((c[k] as u32 * a + d * (255 - a)) / 255) as u8;
+                }
+                self.px[o + 3] = self.px[o + 3].max(a as u8);
+            }
+        }
+    }
+
+    fn shift_icon(&mut self, cx: f32, cy: f32, u: f32, c: [u8; 3]) {
+        self.polygon(&[(cx, cy - 1.1 * u), (cx + 1.1 * u, cy), (cx + 0.45 * u, cy), (cx + 0.45 * u, cy + 0.9 * u), (cx - 0.45 * u, cy + 0.9 * u), (cx - 0.45 * u, cy), (cx - 1.1 * u, cy)], c);
+    }
+
+    fn backspace_icon(&mut self, cx: f32, cy: f32, u: f32, c: [u8; 3], hole: [u8; 3]) {
+        self.polygon(&[(cx - 1.5 * u, cy), (cx - 0.7 * u, cy - 0.85 * u), (cx + 1.3 * u, cy - 0.85 * u), (cx + 1.3 * u, cy + 0.85 * u), (cx - 0.7 * u, cy + 0.85 * u)], c);
+        let (xc, t, k) = (cx + 0.3 * u, 0.12 * u, 0.42 * u);
+        self.polygon(&[(xc - k - t, cy - k + t), (xc - k + t, cy - k - t), (xc + k + t, cy + k - t), (xc + k - t, cy + k + t)], hole);
+        self.polygon(&[(xc + k - t, cy - k - t), (xc + k + t, cy - k + t), (xc - k + t, cy + k + t), (xc - k - t, cy + k - t)], hole);
+    }
+
     fn text(&mut self, s: &str, size: f32, bold: bool, cx: f32, y: f32, c: [u8; 3]) -> f32 {
         let Some(r) = super::text::render(s, size, bold) else {
             return size * 1.2;
@@ -239,16 +292,30 @@ fn draw_keyboard(m: &mut Machine, c: &mut Canvas, s: f32) {
     for (i, k) in keys.iter().enumerate() {
         let (x, y, w, h) = k.rect;
         let special = !matches!(k.kind, super::textinput::KeyKind::Char(_) | super::textinput::KeyKind::Space);
+        let shift_on = matches!(k.kind, super::textinput::KeyKind::Shift) && k.label != "#" && m.fw.uikit.keyboard.shift;
         let color = if pressed == Some(i) {
             [120, 130, 150, 255]
-        } else if special {
+        } else if special && !shift_on {
             [138, 147, 162, 255]
         } else {
             [252, 252, 252, 255]
         };
         c.fill((x + 3.0) * s, (y + 5.0) * s, (w - 6.0) * s, (h - 10.0) * s, color);
-        let size = if k.label.chars().count() > 1 { 13.0 } else { 20.0 };
         let tc = if special { [255, 255, 255] } else { [20, 20, 20] };
+        let (cx, cy) = ((x + w / 2.0) * s, (y + h / 2.0) * s);
+        match k.kind {
+            super::textinput::KeyKind::Shift if k.label != "#" => {
+                let on = m.fw.uikit.keyboard.shift;
+                c.shift_icon(cx, cy, 8.0 * s, if on { [20, 20, 20] } else { tc });
+                continue;
+            }
+            super::textinput::KeyKind::Backspace => {
+                c.backspace_icon(cx, cy, 8.0 * s, tc, [color[0], color[1], color[2]]);
+                continue;
+            }
+            _ => {}
+        }
+        let size = if k.label.chars().count() > 1 { 13.0 } else { 20.0 };
         let th = super::text::measure(&k.label, size * s, false).map(|x| x.1).unwrap_or(size * s);
         c.text(&k.label, size * s, false, (x + w / 2.0) * s, (y + h / 2.0) * s - th / 2.0, tc);
     }

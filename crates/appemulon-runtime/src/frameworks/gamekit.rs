@@ -359,6 +359,127 @@ fn board_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
+struct MatchRequestData {
+    min_players: u32,
+    max_players: u32,
+    player_group: u32,
+    player_attributes: u32,
+    players_to_invite: Id,
+}
+
+fn match_request(m: &mut Machine, this: Id) -> &mut MatchRequestData {
+    if m.objc.host::<MatchRequestData>(this).is_none() {
+        m.objc.set_host(this, MatchRequestData { min_players: 2, max_players: 4, player_group: 0, player_attributes: 0, players_to_invite: NIL });
+    }
+    m.objc.host_mut::<MatchRequestData>(this).expect("match request")
+}
+
+fn request_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    match_request(m, this);
+    m.ret_u32(this);
+}
+
+macro_rules! request_u32 {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = match_request(m, this).$field;
+            m.ret_u32(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, u32) = m.args();
+            match_request(m, this).$field = v;
+        }
+    };
+}
+
+request_u32!(request_min, request_set_min, min_players);
+request_u32!(request_max, request_set_max, max_players);
+request_u32!(request_group, request_set_group, player_group);
+request_u32!(request_attributes, request_set_attributes, player_attributes);
+
+fn request_invitees(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = match_request(m, this).players_to_invite;
+    m.ret_u32(r);
+}
+
+fn request_set_invitees(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = if v == NIL { NIL } else { objc::msg(m, v, "copy", &[]) };
+    let old = std::mem::replace(&mut match_request(m, this).players_to_invite, v);
+    objc::release(m, old);
+}
+
+fn request_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(v) = m.objc.host::<MatchRequestData>(this).map(|d| d.players_to_invite) {
+        objc::release(m, v);
+    }
+    free_object(m, this);
+}
+
+fn shared_matchmaker(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    if m.fw.gamekit.matchmaker == NIL {
+        let o = alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        m.fw.gamekit.matchmaker = o;
+    }
+    let r = m.fw.gamekit.matchmaker;
+    m.ret_u32(r);
+}
+
+fn matchmaker_find(m: &mut Machine) {
+    let (_this, _sel, _request, handler): (Id, Sel, Id, GuestPtr) = m.args();
+    let e = gk_error(m, NOT_AUTHENTICATED);
+    call_block_later(m, handler, &[NIL, e]);
+}
+
+fn matchmaker_add_players(m: &mut Machine) {
+    let (_this, _sel, _match, _request, handler): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let e = gk_error(m, NOT_AUTHENTICATED);
+    call_block_later(m, handler, &[e]);
+}
+
+fn matchmaker_query_group(m: &mut Machine) {
+    let (_this, _sel, _group, handler): (Id, Sel, u32, GuestPtr) = m.args();
+    let e = gk_error(m, NOT_AUTHENTICATED);
+    call_block_later(m, handler, &[0, e]);
+}
+
+fn matchmaker_query(m: &mut Machine) {
+    let (_this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    let e = gk_error(m, NOT_AUTHENTICATED);
+    call_block_later(m, handler, &[0, e]);
+}
+
+fn matchmaker_invite_handler(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let r = m.fw.gamekit.invite_handler;
+    m.ret_u32(r);
+}
+
+fn matchmaker_set_invite_handler(m: &mut Machine) {
+    let (_this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    let h = if handler == 0 { 0 } else { crate::libc::blocks::copy_block(m, handler) };
+    let old = std::mem::replace(&mut m.fw.gamekit.invite_handler, h);
+    if old != 0 {
+        crate::libc::blocks::release_block(m, old);
+    }
+}
+
+fn matchmaker_cancel(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+}
+
+fn matchmaker_vc_init(m: &mut Machine) {
+    let (this, _sel, _arg): (Id, Sel, Id) = m.args();
+    free_object(m, this);
+    m.ret_u32(NIL);
+}
+
 fn auth_change_name(m: &mut Machine) -> GuestPtr {
     let o = crate::foundation::string::get_or_constant(m, "GKPlayerAuthenticationDidChangeNotificationName");
     let cell = m.alloc_static(4);
@@ -369,6 +490,46 @@ fn auth_change_name(m: &mut Machine) -> GuestPtr {
 pub const DATA: &[(&str, DataFn)] = &[("_GKPlayerAuthenticationDidChangeNotificationName", auth_change_name)];
 
 pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "GKMatchRequest",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", request_init),
+            ("minPlayers", request_min),
+            ("setMinPlayers:", request_set_min),
+            ("maxPlayers", request_max),
+            ("setMaxPlayers:", request_set_max),
+            ("playerGroup", request_group),
+            ("setPlayerGroup:", request_set_group),
+            ("playerAttributes", request_attributes),
+            ("setPlayerAttributes:", request_set_attributes),
+            ("playersToInvite", request_invitees),
+            ("setPlayersToInvite:", request_set_invitees),
+            ("dealloc", request_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "GKMatchmaker",
+        superclass: Some("NSObject"),
+        class_methods: &[("sharedMatchmaker", shared_matchmaker)],
+        instance_methods: &[
+            ("findMatchForRequest:withCompletionHandler:", matchmaker_find),
+            ("findPlayersForHostedMatchRequest:withCompletionHandler:", matchmaker_find),
+            ("addPlayersToMatch:matchRequest:completionHandler:", matchmaker_add_players),
+            ("queryPlayerGroupActivity:withCompletionHandler:", matchmaker_query_group),
+            ("queryActivityWithCompletionHandler:", matchmaker_query),
+            ("inviteHandler", matchmaker_invite_handler),
+            ("setInviteHandler:", matchmaker_set_invite_handler),
+            ("cancel", matchmaker_cancel),
+        ],
+    },
+    ClassTemplate {
+        name: "GKMatchmakerViewController",
+        superclass: Some("UINavigationController"),
+        class_methods: &[],
+        instance_methods: &[("initWithMatchRequest:", matchmaker_vc_init), ("initWithInvite:", matchmaker_vc_init)],
+    },
     ClassTemplate {
         name: "GKPlayer",
         superclass: Some("NSObject"),
@@ -455,4 +616,6 @@ pub const CLASSES: &[ClassTemplate] = &[
 #[derive(Default)]
 pub struct State {
     pub local_player: Id,
+    matchmaker: Id,
+    invite_handler: GuestPtr,
 }

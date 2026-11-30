@@ -35,6 +35,25 @@ fn value_with_cgrect(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn struct_arg_words(m: &Machine, n: usize) -> Vec<u32> {
+    let sp = m.cpu.sp();
+    (0..n).map(|i| if i < 2 { m.cpu.reg(2 + i) } else { m.mem().read_u32(sp + (i as u32 - 2) * 4) }).collect()
+}
+
+fn value_with_transform3d(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let w = struct_arg_words(m, 16);
+    let r = make(m, cls, words_bytes(&w), "{CATransform3D=ffffffffffffffff}");
+    m.ret_u32(r);
+}
+
+fn value_with_affine(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let w = struct_arg_words(m, 6);
+    let r = make(m, cls, words_bytes(&w), "{CGAffineTransform=ffffff}");
+    m.ret_u32(r);
+}
+
 fn value_with_range(m: &mut Machine) {
     let (cls, _sel, a, b): (Class, Sel, u32, u32) = m.args();
     let r = make(m, cls, words_bytes(&[a, b]), "{_NSRange=II}");
@@ -156,6 +175,14 @@ fn cgrect_value(m: &mut Machine) {
     stret_words(m, 4)
 }
 
+fn transform3d_value(m: &mut Machine) {
+    stret_words(m, 16)
+}
+
+fn affine_value(m: &mut Machine) {
+    stret_words(m, 6)
+}
+
 fn pointer_value(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = word(m, this, 0);
@@ -241,6 +268,8 @@ pub const VALUE_CLASS_METHODS: &[(&str, crate::HostFn)] = &[
     ("valueWithCGPoint:", value_with_cgpoint),
     ("valueWithCGSize:", value_with_cgsize),
     ("valueWithCGRect:", value_with_cgrect),
+    ("valueWithCATransform3D:", value_with_transform3d),
+    ("valueWithCGAffineTransform:", value_with_affine),
     ("valueWithRange:", value_with_range),
     ("valueWithPointer:", value_with_pointer),
     ("valueWithNonretainedObject:", value_with_nonretained),
@@ -253,6 +282,8 @@ pub const VALUE_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
     ("CGPointValue", cgpoint_value),
     ("CGSizeValue", cgpoint_value),
     ("CGRectValue", cgrect_value),
+    ("CATransform3DValue", transform3d_value),
+    ("CGAffineTransformValue", affine_value),
     ("rangeValue", cgpoint_value),
     ("pointerValue", pointer_value),
     ("nonretainedObjectValue", pointer_value),

@@ -592,6 +592,7 @@ pub struct ControlData {
     pub titles: Vec<(u32, Id)>,
     pub title_colors: Vec<(u32, Id)>,
     pub title_label: Id,
+    pub image_view: Id,
     pub shows_touch: bool,
     pub button_type: i32,
 }
@@ -610,6 +611,7 @@ fn control_data(m: &mut Machine, this: Id) -> &mut ControlData {
                 titles: Vec::new(),
                 title_colors: Vec::new(),
                 title_label: NIL,
+                image_view: NIL,
                 shows_touch: false,
                 button_type: 0,
             },
@@ -944,6 +946,20 @@ fn button_title_label(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn button_image_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if control_data(m, this).image_view == NIL {
+        let v = msg(m, objc::class_named(m, "UIImageView"), "alloc", &[]);
+        let v = msg(m, v, "initWithFrame:", &[0, 0, 0, 0]);
+        control_data(m, this).image_view = v;
+    }
+    let state = control_state(m, this);
+    let image = state_pick(&control_data(m, this).images, state);
+    let v = control_data(m, this).image_view;
+    msg(m, v, "setImage:", &[image]);
+    m.ret_u32(v);
+}
+
 fn button_set_shows_touch(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, bool) = m.args();
     control_data(m, this).shows_touch = v;
@@ -957,6 +973,7 @@ fn control_dealloc(m: &mut Machine) {
         all.extend(d.background_images.iter().map(|x| x.1));
         all.extend(d.title_colors.iter().map(|x| x.1));
         all.push(d.title_label);
+        all.push(d.image_view);
         crate::foundation::util::release_all(m, &all);
     }
     let s = objc::sel(m, "dealloc");
@@ -1872,6 +1889,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setTitle:forState:", button_set_title),
             ("setTitleColor:forState:", button_set_title_color),
             ("titleLabel", button_title_label),
+            ("imageView", button_image_view),
             ("setShowsTouchWhenHighlighted:", button_set_shows_touch),
         ],
     },

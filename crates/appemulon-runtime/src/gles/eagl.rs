@@ -156,6 +156,20 @@ pub fn capture(m: &mut Machine) {
     }
 }
 
+const VSYNC: f64 = 1.0 / 60.0;
+
+fn wait_for_vsync(m: &mut Machine) {
+    let last = m.fw.gles.last_vsync;
+    let now = m.now_seconds();
+    let next = last + VSYNC;
+    if last > 0.0 && now < next {
+        crate::foundation::runloop::wait_host(m, std::time::Duration::from_secs_f64(next - now));
+        m.fw.gles.last_vsync = next;
+    } else {
+        m.fw.gles.last_vsync = now;
+    }
+}
+
 fn present_renderbuffer(m: &mut Machine) {
     let (_this, _sel, _target): (Id, Sel, u32) = m.args();
     if m.fw.gles.current_context == 0 {
@@ -168,6 +182,7 @@ fn present_renderbuffer(m: &mut Machine) {
         return;
     };
     let (w, h) = m.fw.gles.rb_size.get(&rb).copied().unwrap_or((0, 0));
+    wait_for_vsync(m);
     let r = crate::uikit::compositor::present_gl(m, rb, fbo, w, h);
     m.ret_bool(r);
 }

@@ -23,6 +23,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | Rabbids Go Phone Again | 1.1.5 | Playable, the photo mode uses the PC webcam |
 | Crafted | 1.0.2 | Playable (first start takes about 20 seconds) |
 | Asphalt 5 | 1.1.0 | Playable |
+| Doodle Jump (free) | 1.0 | Playable (hold ← or → to tilt) |
 | Angry Birds Rio HD (iPad) | 1.4.3 | Reaches a level |
 | TRON: Legacy | 1.31 | Starts and reaches its menus |
 | Jetpack Joyride | 1.6.2 | Reaches the title screen (first start takes about 25 seconds) |
@@ -30,7 +31,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | Fast & Furious Adrenaline | 1.0.0 | Reaches the race selection |
 | Cube Run II | 1.0 | Reaches the menu |
 | Despicable Me: Minion Mania | 1.1.0 | Reaches the first level |
-| Glow Hockey | 2.2.4 | Reaches the menu (press F2 to hold it upright) |
+| Glow Hockey | 2.2.4 | Reaches the menu (use the turn button on the left to hold it upright) |
 | Galaxy Life: Pocket Adventures (iOS 4 version) | 1.2.7 | Reaches the main menu and options |
 | Galaxy Life: Pocket Adventures | 35.1 | Starts, then stops at its "internet connection required" screen (online-only game) |
 

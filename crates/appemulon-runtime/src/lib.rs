@@ -1,3 +1,4 @@
+pub mod phone;
 pub mod abi;
 mod alloc;
 mod bundle;
@@ -110,6 +111,16 @@ pub struct GuestUnwind {
 }
 
 impl Machine {
+    pub fn enable_phone(&mut self, dir: &std::path::Path) -> Result<String, String> {
+        let p = phone::start(dir)?;
+        self.fw.uikit.phone = Some(p.shared);
+        Ok(p.url)
+    }
+
+    pub fn phone_connected(&self) -> bool {
+        self.fw.uikit.phone.as_ref().and_then(|p| p.lock().ok().map(|s| s.clients > 0)).unwrap_or(false)
+    }
+
     pub fn unimplemented_imports(&self) -> Vec<String> {
         dyld::unimplemented_imports(self)
     }

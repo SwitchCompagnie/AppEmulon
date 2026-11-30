@@ -154,6 +154,16 @@ fn sqlite3_column_blob(m: &mut Machine) {
     m.ret_u32(g);
 }
 
+fn sqlite3_busy_timeout(m: &mut Machine) {
+    let (h, ms): (GuestPtr, i32) = m.args();
+    let Some(raw) = m.fw.sqlite.dbs.get(&h).map(|d| d.raw) else {
+        m.ret_i32(ffi::SQLITE_MISUSE);
+        return;
+    };
+    let rc = unsafe { ffi::sqlite3_busy_timeout(raw, ms) };
+    m.ret_i32(rc);
+}
+
 fn sqlite3_close(m: &mut Machine) {
     let (h,): (GuestPtr,) = m.args();
     let Some(db) = m.fw.sqlite.dbs.remove(&h) else {
@@ -608,6 +618,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_sqlite3_libversion", sqlite3_libversion),
     ("_sqlite3_open_v2", sqlite3_open_v2),
     ("_sqlite3_open", sqlite3_open),
+    ("_sqlite3_busy_timeout", sqlite3_busy_timeout),
     ("_sqlite3_last_insert_rowid", sqlite3_last_insert_rowid),
     ("_sqlite3_bind_blob", sqlite3_bind_blob),
     ("_sqlite3_column_bytes", sqlite3_column_bytes),

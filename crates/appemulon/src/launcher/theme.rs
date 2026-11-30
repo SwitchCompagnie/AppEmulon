@@ -183,6 +183,26 @@ pub fn busy_chip(ui: &mut egui::Ui, text: &str) {
     });
 }
 
+pub fn qr_code(ui: &mut egui::Ui, text: &str, size: f32) -> bool {
+    let Ok(code) = qrcode::QrCode::new(text.as_bytes()) else { return false };
+    let n = code.width();
+    let colors = code.to_colors();
+    let quiet = 4;
+    let cell = size / (n + quiet * 2) as f32;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 14.0, Color32::WHITE);
+    for y in 0..n {
+        for x in 0..n {
+            if colors[y * n + x] == qrcode::Color::Dark {
+                let min = rect.min + egui::vec2((x + quiet) as f32 * cell, (y + quiet) as f32 * cell);
+                painter.rect_filled(Rect::from_min_size(min, egui::vec2(cell + 0.6, cell + 0.6)), 0.0, BG);
+            }
+        }
+    }
+    true
+}
+
 pub fn chip(ui: &mut egui::Ui, text: &str, color: Color32) {
     egui::Frame::new().fill(color.gamma_multiply(0.14)).stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.55))).corner_radius(255).inner_margin(egui::Margin::symmetric(10, 3)).show(ui, |ui| {
         ui.label(caps(text, 10.5).color(color));

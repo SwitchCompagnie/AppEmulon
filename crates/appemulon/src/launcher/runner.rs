@@ -6,11 +6,20 @@ use std::time::Instant;
 
 const LOG_LIMIT: usize = 4 << 20;
 
+#[derive(Default, Clone)]
+pub struct PhoneLink {
+    pub url: Option<String>,
+    pub error: Option<String>,
+    pub connected: u32,
+}
+
 pub struct Running {
     pub index: usize,
     pub started: Instant,
+    pub uses_phone: bool,
     child: Child,
     log: Arc<Mutex<String>>,
+    phone: Arc<Mutex<PhoneLink>>,
 }
 
 pub struct Finished {
@@ -28,11 +37,26 @@ fn emulator_exe() -> PathBuf {
     }
 }
 
-fn pump<R: Read + Send + 'static>(r: R, log: Arc<Mutex<String>>) {
+fn note_phone(line: &str, phone: &Arc<Mutex<PhoneLink>>) {
+    let Some(rest) = line.strip_prefix("[phone] ") else { return };
+    let Ok(mut p) = phone.lock() else { return };
+    match rest.trim() {
+        "connected" => p.connected += 1,
+        "disconnected" => p.connected = p.connected.saturating_sub(1),
+        other => match other.strip_prefix("unavailable: ") {
+            Some(e) => p.error = Some(e.to_string()),
+            None if other.starts_with("https://") => p.url = Some(other.to_string()),
+            None => {}
+        },
+    }
+}
+
+fn pump<R: Read + Send + 'static>(r: R, log: Arc<Mutex<String>>, phone: Arc<Mutex<PhoneLink>>) {
     std::thread::spawn(move || {
         let reader = BufReader::new(r);
         for line in reader.lines() {
             let Ok(line) = line else { break };
+            note_phone(&line, &phone);
             let Ok(mut l) = log.lock() else { break };
             l.push_str(&line);
             l.push('\n');
@@ -69,13 +93,17 @@ pub fn check(app: &Path, work: &Path) -> (bool, String) {
     }
 }
 
-pub fn launch(index: usize, app: &Path, work: &Path) -> Result<Running, String> {
+pub fn launch(index: usize, app: &Path, work: &Path, uses_phone: bool, tilt_angle: u32) -> Result<Running, String> {
     let exe = emulator_exe();
     if !exe.exists() {
         return Err(format!("the emulator executable was not found next to the launcher ({})", exe.display()));
     }
     let mut cmd = Command::new(&exe);
-    cmd.arg("run").arg(app).arg("--work").arg(work).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.arg("run").arg(app).arg("--work").arg(work).arg("--tilt-angle").arg(tilt_angle.to_string());
+    if uses_phone {
+        cmd.arg("--phone");
+    }
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -83,16 +111,21 @@ pub fn launch(index: usize, app: &Path, work: &Path) -> Result<Running, String> 
     }
     let mut child = cmd.spawn().map_err(|e| format!("could not start {}: {e}", exe.display()))?;
     let log = Arc::new(Mutex::new(String::new()));
+    let phone = Arc::new(Mutex::new(PhoneLink::default()));
     if let Some(out) = child.stdout.take() {
-        pump(out, log.clone());
+        pump(out, log.clone(), phone.clone());
     }
     if let Some(err) = child.stderr.take() {
-        pump(err, log.clone());
+        pump(err, log.clone(), phone.clone());
     }
-    Ok(Running { index, started: Instant::now(), child, log })
+    Ok(Running { index, started: Instant::now(), uses_phone, child, log, phone })
 }
 
 impl Running {
+    pub fn phone(&self) -> PhoneLink {
+        self.phone.lock().map(|p| p.clone()).unwrap_or_default()
+    }
+
     pub fn poll(&mut self) -> Option<Finished> {
         match self.child.try_wait() {
             Ok(Some(status)) => {

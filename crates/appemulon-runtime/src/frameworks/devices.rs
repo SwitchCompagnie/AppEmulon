@@ -279,6 +279,17 @@ fn loc_copy(m: &mut Machine) {
 }
 
 pub fn gravity(m: &Machine) -> (f64, f64, f64) {
+    if let Some(g) = m.fw.uikit.phone_gravity {
+        return g;
+    }
+    let (x, y, z) = resting_gravity(m);
+    let max = if m.fw.uikit.tilt_angle > 0.0 { m.fw.uikit.tilt_angle } else { 30.0 };
+    let a = m.fw.uikit.tilt as f64 * max.to_radians();
+    let (s, c) = a.sin_cos();
+    (x * c - y * s, x * s + y * c, z)
+}
+
+fn resting_gravity(m: &Machine) -> (f64, f64, f64) {
     match m.fw.uikit.device_orientation {
         2 => (0.0, 1.0, 0.0),
         3 => (-1.0, 0.0, 0.0),
@@ -292,7 +303,7 @@ pub fn gravity(m: &Machine) -> (f64, f64, f64) {
 fn new_vec3(m: &mut Machine, class: &str, accel: bool) -> Id {
     let cls = objc::class_named(m, class);
     let o = alloc_object(m, cls);
-    let (x, y, z) = if accel { gravity(m) } else { (0.0, 0.0, 0.0) };
+    let (x, y, z) = if accel { gravity(m) } else { m.fw.uikit.phone_rotation };
     let t = 3600.0 + m.now_seconds();
     m.objc.set_host(o, Vec3Data { x, y, z, t });
     autorelease(m, o)

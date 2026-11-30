@@ -44,6 +44,7 @@ pub fn pump_host(m: &mut Machine) {
         return;
     };
     let mut events = host.pump();
+    pump_phone(m, &mut events);
     let now = m.now_seconds();
     let mut i = 0;
     let (dw, dh) = super::display_size(m);
@@ -73,9 +74,25 @@ pub fn pump_host(m: &mut Machine) {
             appemulon_host::HostEvent::Text(t) => super::textinput::insert_text(m, &t),
             appemulon_host::HostEvent::Key(k) => super::textinput::key(m, k),
             appemulon_host::HostEvent::RotateDevice => rotate_device(m),
+            appemulon_host::HostEvent::Tilt(t) => m.fw.uikit.tilt = t.clamp(-1.0, 1.0),
             appemulon_host::HostEvent::Quit => terminate(m),
         }
     }
+}
+
+fn pump_phone(m: &mut Machine, events: &mut Vec<appemulon_host::HostEvent>) {
+    let Some(phone) = m.fw.uikit.phone.clone() else {
+        return;
+    };
+    let (dw, dh) = super::display_size(m);
+    let Ok(mut sh) = phone.lock() else {
+        return;
+    };
+    sh.display = (dw.round() as u32, dh.round() as u32);
+    for (phase, x, y) in sh.touches.drain(..) {
+        events.push(appemulon_host::HostEvent::Touch { phase, x, y });
+    }    m.fw.uikit.phone_gravity = sh.gravity.map(|g| (g[0], g[1], g[2]));
+    m.fw.uikit.phone_rotation = (sh.rotation[0], sh.rotation[1], sh.rotation[2]);
 }
 
 fn orientation_file(m: &Machine) -> std::path::PathBuf {

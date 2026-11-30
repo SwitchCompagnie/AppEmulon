@@ -254,6 +254,32 @@ fn rotation(angle: f32, x: f32, y: f32, z: f32) -> Option<Mat4> {
     ])
 }
 
+const IDENTITY4: Mat4 = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+
+fn t3d_make_scale(m: &mut Machine) {
+    let (dest, (sx, sy, sz)): (GuestPtr, (f32, f32, f32)) = m.args_stret();
+    let mut t = IDENTITY4;
+    t[0] = sx;
+    t[5] = sy;
+    t[10] = sz;
+    write_t3d(m, dest, &t);
+}
+
+fn t3d_make_translation(m: &mut Machine) {
+    let (dest, (tx, ty, tz)): (GuestPtr, (f32, f32, f32)) = m.args_stret();
+    let mut t = IDENTITY4;
+    t[12] = tx;
+    t[13] = ty;
+    t[14] = tz;
+    write_t3d(m, dest, &t);
+}
+
+fn t3d_make_rotation(m: &mut Machine) {
+    let (dest, (a, x, y, z)): (GuestPtr, (f32, f32, f32, f32)) = m.args_stret();
+    let t = rotation(a, x, y, z).unwrap_or(IDENTITY4);
+    write_t3d(m, dest, &t);
+}
+
 fn t3d_rotate(m: &mut Machine) {
     let (dest, t, a) = read_t3d_args(m, 4);
     let r = match rotation(a[0], a[1], a[2], a[3]) {
@@ -284,6 +310,9 @@ fn t3d_translate(m: &mut Machine) {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CATransform3DRotate", t3d_rotate),
     ("_CATransform3DScale", t3d_scale),
+    ("_CATransform3DMakeScale", t3d_make_scale),
+    ("_CATransform3DMakeTranslation", t3d_make_translation),
+    ("_CATransform3DMakeRotation", t3d_make_rotation),
     ("_CATransform3DTranslate", t3d_translate),
     ("_CFArraySortValues", array_sort_values),
     ("_CFDataCreateMutable", data_create_mutable),

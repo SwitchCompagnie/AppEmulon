@@ -39,6 +39,10 @@ enum Cmd {
         screenshot_frame: u64,
         #[arg(long = "tap", value_parser = parse_tap)]
         taps: Vec<(f32, f32, f64)>,
+        #[arg(long)]
+        phone: bool,
+        #[arg(long, default_value_t = 30.0)]
+        tilt_angle: f64,
     },
 }
 
@@ -74,7 +78,9 @@ fn main() -> ExitCode {
             screenshot,
             screenshot_frame,
             taps,
-        } => do_run(&input, &work, trace, stats, profile, screenshot, screenshot_frame, taps),
+            phone,
+            tilt_angle,
+        } => do_run(&input, &work, trace, stats, profile, screenshot, screenshot_frame, taps, phone, tilt_angle),
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,
@@ -151,9 +157,28 @@ fn do_run(
     screenshot: Option<PathBuf>,
     screenshot_frame: u64,
     taps: Vec<(f32, f32, f64)>,
+    phone: bool,
+    tilt_angle: f64,
 ) -> Result<(), String> {
     let (bundle, image) = load(input, work)?;
     let mut machine = Machine::new(bundle, image).map_err(|e| e.to_string())?;
+    machine.fw.uikit.tilt_angle = tilt_angle.clamp(1.0, 90.0);
+    if phone {
+        use std::io::Write;
+        match machine.enable_phone(&work.join(".phone")) {
+            Ok(url) => {
+                println!("[phone] {url}");
+                let _ = std::io::stdout().flush();
+                while !machine.phone_connected() {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+            Err(e) => {
+                println!("[phone] unavailable: {e}");
+                let _ = std::io::stdout().flush();
+            }
+        }
+    }
     machine.options.trace = trace;
     machine.options.stats = stats || profile;
     if profile {

@@ -64,7 +64,7 @@ Drag your files onto the launcher, then start any game with one click. Each one 
 <td>
 
 **🖱️ Mouse and keyboard**<br>
-Clicks become touches, **F2** turns the phone, and typing works in text fields.
+Clicks become touches, the button on the left turns the phone, the arrow keys tilt it, and typing works in text fields.
 
 </td>
 <td>
@@ -127,14 +127,6 @@ Each game or app keeps its own save data. Everything AppEmulon stores lives in o
 | Windows | `%APPDATA%\AppEmulon` |
 | macOS | `~/Library/Application Support/AppEmulon` |
 | Linux | `~/.local/share/AppEmulon` |
-
-### Controls
-
-| On the iPhone | In AppEmulon |
-| --- | --- |
-| Touch the screen | Click with the left mouse button |
-| Turn the phone a quarter turn | Press **F2** (AppEmulon remembers it for each game) |
-| The screen | The window (iPhone 4 size, 640×960) |
 
 ## 🧩 When a game or app does not work
 

@@ -40,6 +40,7 @@ pub struct Mapped {
 
 #[derive(Default)]
 pub struct State {
+    pub last_vsync: f64,
     pub array_buffer: u32,
     pub vao: u32,
     pub vaos: HashMap<u32, Vao>,

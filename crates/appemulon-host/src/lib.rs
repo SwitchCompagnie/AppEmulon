@@ -45,6 +45,7 @@ pub enum HostEvent {
     Touch { phase: TouchPhase, x: f32, y: f32 },
     Text(String),
     Key(HostKey),
+    Tilt(f32),
     RotateDevice,
     Quit,
 }
@@ -53,6 +54,76 @@ struct Gfx {
     window: Window,
     surface: Surface<WindowSurface>,
     context: PossiblyCurrentContext,
+}
+
+const SIDEBAR: u32 = 56;
+const ICON: u32 = 40;
+const ICON_TOP: u32 = 14;
+const SIDEBAR_BG: [u8; 3] = [16, 16, 26];
+
+fn icon_hit(x: f64, y: f64) -> bool {
+    let x0 = ((SIDEBAR - ICON) / 2) as f64;
+    x >= x0 && x < x0 + ICON as f64 && y >= ICON_TOP as f64 && y < (ICON_TOP + ICON) as f64
+}
+
+fn rotate_icon(size: u32) -> Vec<u8> {
+    let s = size as f32;
+    let c = s / 2.0;
+    let r = s * 0.34;
+    let t = s * 0.08;
+    let end = 230f32.to_radians();
+    let p = (c + r * end.cos(), c + r * end.sin());
+    let tangent = (-end.sin(), end.cos());
+    let radial = (end.cos(), end.sin());
+    let half = r * 0.42;
+    let tri = [
+        (p.0 + radial.0 * half, p.1 + radial.1 * half),
+        (p.0 - radial.0 * half, p.1 - radial.1 * half),
+        (p.0 + tangent.0 * r * 0.55, p.1 + tangent.1 * r * 0.55),
+    ];
+    let side = |a: (f32, f32), b: (f32, f32), q: (f32, f32)| (b.0 - a.0) * (q.1 - a.1) - (b.1 - a.1) * (q.0 - a.0);
+    let in_tri = |q: (f32, f32)| {
+        let (d1, d2, d3) = (side(tri[0], tri[1], q), side(tri[1], tri[2], q), side(tri[2], tri[0], q));
+        !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+    };
+    let (pw, ph, pt) = (s * 0.13, s * 0.19, s * 0.055);
+    let covered = |x: f32, y: f32| {
+        let (dx, dy) = (x - c, y - c);
+        let d = (dx * dx + dy * dy).sqrt();
+        let a = dy.atan2(dx).to_degrees();
+        let on_arc = (d - r).abs() <= t / 2.0 && !(-130.0..-50.0).contains(&a);
+        let in_phone = dx.abs() <= pw && dy.abs() <= ph && !(dx.abs() <= pw - pt && dy.abs() <= ph - pt);
+        on_arc || in_tri((x, y)) || in_phone
+    };
+    let mut out = vec![0u8; (size * size * 4) as usize];
+    for py in 0..size {
+        for px in 0..size {
+            let mut n = 0u32;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    if covered(px as f32 + (sx as f32 + 0.5) / 4.0, py as f32 + (sy as f32 + 0.5) / 4.0) {
+                        n += 1;
+                    }
+                }
+            }
+            let a = n * 255 / 16;
+            let o = ((py * size + px) * 4) as usize;
+            for k in 0..3 {
+                out[o + k] = ((255 * a + SIDEBAR_BG[k] as u32 * (255 - a)) / 255) as u8;
+            }
+            out[o + 3] = 255;
+        }
+    }
+    out
+}
+
+#[derive(Default)]
+struct Chrome {
+    frame_fbo: u32,
+    frame_tex: u32,
+    frame_size: (u32, u32),
+    icon_fbo: u32,
+    icon_tex: u32,
 }
 
 struct App {
@@ -65,6 +136,8 @@ struct App {
     cursor: PhysicalPosition<f64>,
     pressed: bool,
     focused: bool,
+    tilt_left: bool,
+    tilt_right: bool,
 }
 
 impl App {
@@ -72,7 +145,7 @@ impl App {
         let attrs = WindowAttributes::default()
             .with_title(self.title.clone())
             .with_resizable(false)
-            .with_inner_size(PhysicalSize::new(self.width, self.height));
+            .with_inner_size(PhysicalSize::new(self.width + SIDEBAR, self.height));
         let template = ConfigTemplateBuilder::new().with_alpha_size(8).with_depth_size(24).with_stencil_size(8);
         let (window, config) = DisplayBuilder::new()
             .with_window_attributes(Some(attrs))
@@ -114,7 +187,7 @@ impl App {
 
     fn touch(&mut self, phase: TouchPhase) {
         let (w, h) = (self.width as f64, self.height as f64);
-        let x = self.cursor.x.clamp(0.0, w - 1.0);
+        let x = (self.cursor.x - SIDEBAR as f64).clamp(0.0, w - 1.0);
         let y = self.cursor.y.clamp(0.0, h - 1.0);
         self.events.push(HostEvent::Touch {
             phase,
@@ -149,6 +222,11 @@ impl ApplicationHandler for App {
                 button: MouseButton::Left,
                 ..
             } => match state {
+                ElementState::Pressed if self.cursor.x < SIDEBAR as f64 => {
+                    if icon_hit(self.cursor.x, self.cursor.y) {
+                        self.events.push(HostEvent::RotateDevice);
+                    }
+                }
                 ElementState::Pressed if !self.pressed => {
                     self.pressed = true;
                     self.touch(TouchPhase::Began);
@@ -161,6 +239,21 @@ impl ApplicationHandler for App {
             },
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed && !event.repeat && event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::F2) => {
                 self.events.push(HostEvent::RotateDevice);
+            }
+            WindowEvent::KeyboardInput { event, .. }
+                if !event.repeat && matches!(event.logical_key, winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowLeft | winit::keyboard::NamedKey::ArrowRight)) =>
+            {
+                let down = event.state == ElementState::Pressed;
+                let left = event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowLeft);
+                if left {
+                    self.tilt_left = down;
+                } else {
+                    self.tilt_right = down;
+                }
+                self.events.push(HostEvent::Tilt(self.tilt_right as i32 as f32 - self.tilt_left as i32 as f32));
+                if down {
+                    self.events.push(HostEvent::Key(if left { HostKey::Left } else { HostKey::Right }));
+                }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 use winit::keyboard::{Key, NamedKey};
@@ -198,6 +291,7 @@ pub struct Host {
     event_loop: EventLoop<()>,
     app: App,
     pub gl: gl::Gles2,
+    chrome: Chrome,
 }
 
 impl Host {
@@ -213,6 +307,8 @@ impl Host {
             cursor: PhysicalPosition::new(0.0, 0.0),
             pressed: false,
             focused: true,
+            tilt_left: false,
+            tilt_right: false,
         };
         for _ in 0..200 {
             if app.gfx.is_some() || app.error.is_some() {
@@ -231,7 +327,77 @@ impl Host {
             let c = CString::new(name).expect("gl symbol name");
             display.get_proc_address(c.as_c_str()).cast()
         });
-        Ok(Host { event_loop, app, gl })
+        Ok(Host { event_loop, app, gl, chrome: Chrome::default() })
+    }
+
+    fn draw_chrome(&mut self) {
+        let (w, h) = (self.app.width as i32, self.app.height as i32);
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let s = SIDEBAR as i32;
+        let icon = ICON as i32;
+        let g = &self.gl;
+        let c = &mut self.chrome;
+        unsafe {
+            let (mut read, mut draw, mut tex) = (0i32, 0i32, 0i32);
+            g.GetIntegerv(gl::READ_FRAMEBUFFER_BINDING, &mut read);
+            g.GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut draw);
+            g.GetIntegerv(gl::TEXTURE_BINDING_2D, &mut tex);
+            let scissor_on = g.IsEnabled(gl::SCISSOR_TEST) != 0;
+            let mut scissor = [0i32; 4];
+            g.GetIntegerv(gl::SCISSOR_BOX, scissor.as_mut_ptr());
+            let mut clear = [0f32; 4];
+            g.GetFloatv(gl::COLOR_CLEAR_VALUE, clear.as_mut_ptr());
+            let mut mask = [0u8; 4];
+            g.GetBooleanv(gl::COLOR_WRITEMASK, mask.as_mut_ptr());
+            if c.frame_size != (w as u32, h as u32) {
+                if c.frame_tex == 0 {
+                    g.GenTextures(1, &mut c.frame_tex);
+                    g.GenFramebuffers(1, &mut c.frame_fbo);
+                }
+                g.BindTexture(gl::TEXTURE_2D, c.frame_tex);
+                g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, w, h, 0, gl::RGBA, gl::UNSIGNED_BYTE, std::ptr::null());
+                g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, c.frame_fbo);
+                g.FramebufferTexture2D(gl::DRAW_FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, c.frame_tex, 0);
+                c.frame_size = (w as u32, h as u32);
+            }
+            if c.icon_tex == 0 {
+                let px = rotate_icon(ICON);
+                g.GenTextures(1, &mut c.icon_tex);
+                g.GenFramebuffers(1, &mut c.icon_fbo);
+                g.BindTexture(gl::TEXTURE_2D, c.icon_tex);
+                g.PixelStorei(gl::UNPACK_ALIGNMENT, 1);
+                g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, icon, icon, 0, gl::RGBA, gl::UNSIGNED_BYTE, px.as_ptr().cast());
+                g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, c.icon_fbo);
+                g.FramebufferTexture2D(gl::DRAW_FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, c.icon_tex, 0);
+            }
+            g.Disable(gl::SCISSOR_TEST);
+            g.ColorMask(1, 1, 1, 1);
+            g.BindFramebuffer(gl::READ_FRAMEBUFFER, 0);
+            g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, c.frame_fbo);
+            g.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, gl::COLOR_BUFFER_BIT, gl::NEAREST);
+            g.BindFramebuffer(gl::READ_FRAMEBUFFER, c.frame_fbo);
+            g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, 0);
+            g.BlitFramebuffer(0, 0, w, h, s, 0, s + w, h, gl::COLOR_BUFFER_BIT, gl::NEAREST);
+            g.Enable(gl::SCISSOR_TEST);
+            g.Scissor(0, 0, s, h);
+            g.ClearColor(SIDEBAR_BG[0] as f32 / 255.0, SIDEBAR_BG[1] as f32 / 255.0, SIDEBAR_BG[2] as f32 / 255.0, 1.0);
+            g.Clear(gl::COLOR_BUFFER_BIT);
+            g.Disable(gl::SCISSOR_TEST);
+            let (x0, y0) = ((s - icon) / 2, h - ICON_TOP as i32 - icon);
+            g.BindFramebuffer(gl::READ_FRAMEBUFFER, c.icon_fbo);
+            g.BlitFramebuffer(0, 0, icon, icon, x0, y0, x0 + icon, y0 + icon, gl::COLOR_BUFFER_BIT, gl::NEAREST);
+            g.BindFramebuffer(gl::READ_FRAMEBUFFER, read as u32);
+            g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, draw as u32);
+            g.BindTexture(gl::TEXTURE_2D, tex as u32);
+            if scissor_on {
+                g.Enable(gl::SCISSOR_TEST);
+            }
+            g.Scissor(scissor[0], scissor[1], scissor[2], scissor[3]);
+            g.ClearColor(clear[0], clear[1], clear[2], clear[3]);
+            g.ColorMask(mask[0], mask[1], mask[2], mask[3]);
+        }
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -245,8 +411,8 @@ impl Host {
         self.app.width = width;
         self.app.height = height;
         if let Some(g) = &self.app.gfx {
-            let _ = g.window.request_inner_size(PhysicalSize::new(width, height));
-            g.surface.resize(&g.context, NonZeroU32::new(width.max(1)).expect("width"), NonZeroU32::new(height.max(1)).expect("height"));
+            let _ = g.window.request_inner_size(PhysicalSize::new(width + SIDEBAR, height));
+            g.surface.resize(&g.context, NonZeroU32::new(width + SIDEBAR).expect("width"), NonZeroU32::new(height.max(1)).expect("height"));
         }
     }
 
@@ -258,6 +424,7 @@ impl Host {
     }
 
     pub fn swap(&mut self) {
+        self.draw_chrome();
         if let Some(g) = &self.app.gfx {
             let _ = g.surface.swap_buffers(&g.context);
             g.window.request_redraw();

@@ -23,6 +23,7 @@ pub struct Converter {
     eof: bool,
     decoder: Option<Box<dyn Decoder>>,
     cookie: Vec<u8>,
+    prime: (u32, u32),
 }
 
 #[derive(Default)]
@@ -104,8 +105,48 @@ fn new(m: &mut Machine) {
         m.crash(&format!("AudioConverter with {} source and {} destination channels is not implemented", s.channels, d.channels));
     }
     let h = m.heap.alloc(16);
-    m.fw.audioconverter.converters.insert(h, Converter { src: s, dst: d, pending: Vec::new(), pos: 0.0, eof: false, decoder: None, cookie: Vec::new() });
+    m.fw.audioconverter.converters.insert(h, Converter { src: s, dst: d, pending: Vec::new(), pos: 0.0, eof: false, decoder: None, cookie: Vec::new(), prime: (0, 0) });
     m.mem_mut().write_u32(out, h);
+    m.ret_i32(0);
+}
+
+pub fn new_internal(m: &mut Machine, src: Asbd, dst: Asbd) -> GuestPtr {
+    let h = m.heap.alloc(16);
+    m.fw.audioconverter.converters.insert(h, Converter { src, dst, pending: Vec::new(), pos: 0.0, eof: false, decoder: None, cookie: Vec::new(), prime: (0, 0) });
+    h
+}
+
+pub fn prime_of(m: &Machine, h: GuestPtr) -> (u32, u32) {
+    m.fw.audioconverter.converters.get(&h).map(|x| x.prime).unwrap_or((0, 0))
+}
+
+pub fn dispose_internal(m: &mut Machine, h: GuestPtr) {
+    if m.fw.audioconverter.converters.remove(&h).is_some() {
+        m.heap.free(h);
+    }
+}
+
+const PROP_PRIME_INFO: u32 = u32::from_be_bytes(*b"prim");
+
+fn get_property(m: &mut Machine) {
+    let (c, id, size_p, out): (GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    if !m.fw.audioconverter.converters.contains_key(&c) {
+        m.ret_i32(ERR_BAD_PARAM);
+        return;
+    }
+    match id {
+        PROP_PRIME_INFO => {
+            let (lead, trail) = m.fw.audioconverter.converters.get(&c).map(|x| x.prime).unwrap_or((0, 0));
+            if out != 0 {
+                m.mem_mut().write_u32(out, lead);
+                m.mem_mut().write_u32(out + 4, trail);
+            }
+            if size_p != 0 {
+                m.mem_mut().write_u32(size_p, 8);
+            }
+        }
+        _ => m.crash(&format!("AudioConverterGetProperty: property '{}' is not implemented yet", String::from_utf8_lossy(&id.to_be_bytes()))),
+    }
     m.ret_i32(0);
 }
 
@@ -143,6 +184,10 @@ fn set_property(m: &mut Machine) {
     match id {
         PROP_DECOMPRESSION_COOKIE => {
             x.cookie = bytes;
+            m.ret_i32(0);
+        }
+        PROP_PRIME_INFO if bytes.len() >= 8 => {
+            x.prime = (u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]), u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]));
             m.ret_i32(0);
         }
         other => m.crash(&format!("AudioConverterSetProperty: property '{}' is not implemented yet", String::from_utf8_lossy(&other.to_be_bytes()))),
@@ -338,5 +383,6 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_AudioConverterDispose", dispose),
     ("_AudioConverterReset", reset),
     ("_AudioConverterSetProperty", set_property),
+    ("_AudioConverterGetProperty", get_property),
     ("_AudioConverterFillComplexBuffer", fill_complex),
 ];

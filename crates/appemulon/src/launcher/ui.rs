@@ -39,6 +39,93 @@ pub struct App {
     check_rx: Receiver<CheckResult>,
     signature: String,
     copied: Option<(u8, f64)>,
+    launch_choice: Option<usize>,
+    phone_view: bool,
+    tilt_angle: u32,
+}
+
+const DEFAULT_TILT: u32 = 30;
+
+fn controls_file(data: &std::path::Path) -> PathBuf {
+    data.join("controls.txt")
+}
+
+fn load_tilt(data: &std::path::Path) -> u32 {
+    std::fs::read_to_string(controls_file(data))
+        .ok()
+        .and_then(|s| s.lines().find_map(|l| l.strip_prefix("tilt_angle=").and_then(|v| v.trim().parse().ok())))
+        .filter(|v| (10..=60).contains(v))
+        .unwrap_or(DEFAULT_TILT)
+}
+
+fn modal_frame() -> egui::Frame {
+    egui::Frame::new().fill(SURFACE).stroke(egui::Stroke::new(1.0_f32, LINE)).corner_radius(22).inner_margin(egui::Margin::same(22))
+}
+
+fn modal_header(ui: &mut egui::Ui, title: &str, color: Color32) -> bool {
+    let mut close = false;
+    ui.horizontal(|ui| {
+        let (dot, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
+        ui.painter().circle_filled(dot.center(), 6.0, color);
+        ui.add(egui::Label::new(RichText::new(title.to_uppercase()).family(theme::title()).size(18.0).color(FG)).truncate());
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (r, x) = ui.allocate_exact_size(Vec2::splat(32.0), egui::Sense::click());
+            let hot = x.hovered();
+            if hot {
+                ui.painter().circle_filled(r.center(), 16.0, theme::SURFACE_HOVER);
+            }
+            let c = r.center();
+            let k = 6.0;
+            let stroke = egui::Stroke::new(2.0_f32, if hot { FG } else { MUTED });
+            ui.painter().line_segment([c + Vec2::new(-k, -k), c + Vec2::new(k, k)], stroke);
+            ui.painter().line_segment([c + Vec2::new(-k, k), c + Vec2::new(k, -k)], stroke);
+            if x.on_hover_text("Close").clicked() {
+                close = true;
+            }
+        });
+    });
+    ui.add_space(8.0);
+    let line = egui::Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), 2.0));
+    theme::gradient_rect(ui.painter(), line, PURPLE, PINK);
+    ui.add_space(16.0);
+    close
+}
+
+#[derive(Clone, Copy)]
+enum ChoiceIcon {
+    Computer,
+    Phone,
+}
+
+fn draw_choice_icon(p: &egui::Painter, c: egui::Pos2, icon: ChoiceIcon, color: Color32) {
+    let stroke = egui::Stroke::new(2.5_f32, color);
+    match icon {
+        ChoiceIcon::Computer => {
+            let screen = egui::Rect::from_center_size(c + Vec2::new(0.0, -6.0), Vec2::new(58.0, 38.0));
+            p.rect_stroke(screen, 5.0, stroke, egui::StrokeKind::Middle);
+            p.line_segment([egui::pos2(c.x, screen.bottom()), egui::pos2(c.x, screen.bottom() + 10.0)], stroke);
+            p.line_segment([egui::pos2(c.x - 14.0, screen.bottom() + 11.0), egui::pos2(c.x + 14.0, screen.bottom() + 11.0)], stroke);
+        }
+        ChoiceIcon::Phone => {
+            let body = egui::Rect::from_center_size(c, Vec2::new(30.0, 52.0));
+            p.rect_stroke(body, 7.0, stroke, egui::StrokeKind::Middle);
+            p.line_segment([egui::pos2(c.x - 5.0, body.top() + 6.0), egui::pos2(c.x + 5.0, body.top() + 6.0)], stroke);
+            p.circle_filled(egui::pos2(c.x, body.bottom() - 7.0), 2.5, color);
+        }
+    }
+}
+
+fn choice_tile(ui: &mut egui::Ui, size: Vec2, icon: ChoiceIcon, title: &str, text: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let hot = resp.hovered();
+    let p = ui.painter();
+    p.rect(rect, 18.0, if hot { theme::SURFACE_HOVER } else { BG }, egui::Stroke::new(1.5_f32, if hot { PURPLE } else { LINE }), egui::StrokeKind::Inside);
+    draw_choice_icon(p, egui::pos2(rect.center().x, rect.top() + 52.0), icon, if hot { PINK } else { PURPLE });
+    p.text(egui::pos2(rect.center().x, rect.top() + 104.0), egui::Align2::CENTER_CENTER, title.to_uppercase(), egui::FontId::new(13.0, theme::label()), FG);
+    let galley = p.layout(text.to_string(), egui::FontId::proportional(13.0), MUTED, rect.width() - 32.0);
+    let pos = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 122.0);
+    p.galley(pos, galley, MUTED);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 fn window_icon() -> Option<egui::IconData> {
@@ -131,7 +218,8 @@ impl App {
         let (tx, rx) = channel();
         let (check_tx, check_rx) = channel();
         let signature = runner::emulator_signature();
-        let mut app = App { data, entries, icons: HashMap::new(), importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None };
+        let mut app = App { data, entries, icons: HashMap::new(), importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None, launch_choice: None, phone_view: false, tilt_angle: DEFAULT_TILT };
+        app.tilt_angle = load_tilt(&app.data);
         app.start_checks(&cc.egui_ctx);
         let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
         if args.first().is_some_and(|a| a.as_os_str() == "--play") {
@@ -241,7 +329,7 @@ impl App {
                             if self.entries[i].status == Status::Encrypted {
                                 self.notice = Some(format!("{} is FairPlay-encrypted and cannot run", self.entries[i].name));
                             } else {
-                                self.launch(i);
+                                self.launch_choice = Some(i);
                             }
                         }
                     }
@@ -269,14 +357,15 @@ impl App {
         tex
     }
 
-    fn launch(&mut self, index: usize) {
+    fn launch(&mut self, index: usize, phone: bool) {
         if self.running.is_some() {
             return;
         }
         let e = &self.entries[index];
-        match runner::launch(index, &e.path, &library::work_dir(&self.data)) {
+        match runner::launch(index, &e.path, &library::work_dir(&self.data), phone, self.tilt_angle) {
             Ok(r) => {
                 self.running = Some(r);
+                self.phone_view = phone;
                 self.entries[index].last_played = library::now();
                 self.save();
             }
@@ -356,6 +445,13 @@ impl App {
                     theme::spinner(ui, 18.0);
                     ui.label(theme::caps(&format!("Running {name}  ·  {}s", r.started.elapsed().as_secs()), 11.0).color(GREEN));
                     stop = ui.add(theme::secondary("Stop")).clicked();
+                    if r.uses_phone {
+                        let connected = r.phone().connected > 0;
+                        let label = if connected { "Phone connected" } else { "Phone" };
+                        if ui.add(theme::secondary(label)).on_hover_text("Show the QR code to connect your phone").clicked() {
+                            self.phone_view = true;
+                        }
+                    }
                 } else if self.importing > 0 {
                     theme::spinner(ui, 18.0);
                     ui.label(theme::caps(&format!("Adding {} app{}…", self.importing, if self.importing == 1 { "" } else { "s" }), 11.0).color(MUTED));
@@ -503,7 +599,7 @@ impl App {
             }
         });
         if let Some(i) = play {
-            self.launch(i);
+            self.launch_choice = Some(i);
         }
         if let Some(i) = details {
             self.show_details(i);
@@ -616,6 +712,107 @@ impl App {
         }
     }
 
+    fn launch_window(&mut self, ctx: &egui::Context) {
+        let Some(index) = self.launch_choice else { return };
+        let Some(name) = self.entries.get(index).map(|e| e.name.clone()).filter(|_| self.running.is_none()) else {
+            self.launch_choice = None;
+            return;
+        };
+        let screen = ctx.screen_rect();
+        let tile_w = ((screen.width() - 120.0) / 2.0).clamp(150.0, 240.0);
+        let width = tile_w * 2.0 + 14.0;
+        let mut close = false;
+        let mut start: Option<bool> = None;
+        let modal = egui::Modal::new(egui::Id::new("launch")).backdrop_color(Color32::from_rgba_unmultiplied(3, 3, 8, 200)).frame(modal_frame()).show(ctx, |ui| {
+            ui.set_width(width);
+            close = modal_header(ui, &name, PURPLE);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                if choice_tile(ui, Vec2::new(tile_w, 180.0), ChoiceIcon::Computer, "This computer", "Mouse to touch, side button to turn, arrow keys to tilt") {
+                    start = Some(false);
+                }
+                if choice_tile(ui, Vec2::new(tile_w, 180.0), ChoiceIcon::Phone, "My phone", "Scan a QR code and play with your phone") {
+                    start = Some(true);
+                }
+            });
+        });
+        if let Some(phone) = start {
+            self.launch_choice = None;
+            self.launch(index, phone);
+        } else if close || modal.should_close() {
+            self.launch_choice = None;
+        }
+    }
+
+    fn phone_window(&mut self, ctx: &egui::Context) {
+        if !self.phone_view {
+            return;
+        }
+        let Some(link) = self.running.as_ref().filter(|r| r.uses_phone).map(|r| r.phone()) else {
+            self.phone_view = false;
+            return;
+        };
+        let screen = ctx.screen_rect();
+        let width = (screen.width() - 64.0).clamp(300.0, 640.0);
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::new("phone")).backdrop_color(Color32::from_rgba_unmultiplied(3, 3, 8, 200)).frame(modal_frame()).show(ctx, |ui| {
+            ui.set_width(width);
+            close = modal_header(ui, "Connect your phone", if link.connected > 0 { GREEN } else { PURPLE });
+            if let Some(err) = &link.error {
+                theme::chip(ui, "Phone unavailable", AMBER);
+                ui.add_space(8.0);
+                ui.add(egui::Label::new(RichText::new(format!("The phone link could not start: {err}. The game still runs with the mouse and keyboard.")).size(14.5).color(FG)).wrap());
+            } else if let Some(url) = &link.url {
+                ui.horizontal_top(|ui| {
+                    let qr = (width * 0.42).clamp(170.0, 240.0);
+                    if !theme::qr_code(ui, url, qr) {
+                        ui.label(RichText::new(url).monospace());
+                    }
+                    ui.add_space(12.0);
+                    ui.vertical(|ui| {
+                        if link.connected > 0 {
+                            theme::chip(ui, "Phone connected", GREEN);
+                        } else {
+                            theme::busy_chip(ui, "Waiting for the phone…");
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("The game starts as soon as your phone is connected.").size(13.0).color(MUTED));
+                        }
+                        ui.add_space(10.0);
+                        let steps = [
+                            "Connect the phone to the same Wi-Fi as this computer.",
+                            "Scan the code with the camera app.",
+                            "The first time, the phone warns that the connection is not private: open the details and continue. It is AppEmulon on this computer.",
+                            "Tap Connect and allow motion access.",
+                        ];
+                        for (i, s) in steps.iter().enumerate() {
+                            ui.add(egui::Label::new(RichText::new(format!("{}.  {s}", i + 1)).size(13.5).color(FG)).wrap());
+                            ui.add_space(4.0);
+                        }
+                        ui.add_space(6.0);
+                        ui.add(egui::Label::new(RichText::new("If Windows asks, allow AppEmulon on private networks. Keep the page open on the phone: it reconnects by itself for every game.").size(12.5).color(MUTED)).wrap());
+                    });
+                });
+                ui.add_space(12.0);
+                ui.add(egui::Label::new(RichText::new(url).monospace().size(12.0).color(MUTED)).wrap());
+            } else {
+                ui.horizontal(|ui| {
+                    theme::spinner(ui, 18.0);
+                    ui.label(RichText::new("Starting the phone link…").size(14.5).color(MUTED));
+                });
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            ui.add_space(16.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.add(theme::secondary("Hide").min_size(Vec2::new(96.0, 36.0))).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close || modal.should_close() {
+            self.phone_view = false;
+        }
+    }
+
     fn capture(&mut self, ctx: &egui::Context) {
         let Some((path, frames)) = self.capture.as_mut() else { return };
         let shot = ctx.input(|i| i.raw.events.iter().find_map(|e| if let egui::Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }));
@@ -672,6 +869,8 @@ impl eframe::App for App {
             }
         });
         self.report_window(ctx);
+        self.launch_window(ctx);
+        self.phone_window(ctx);
         self.drop_overlay(ctx);
         self.capture(ctx);
     }

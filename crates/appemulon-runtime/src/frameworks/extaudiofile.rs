@@ -7,6 +7,7 @@ use std::collections::HashMap;
 const FILE_DATA_FORMAT: u32 = u32::from_be_bytes(*b"ffmt");
 const CLIENT_DATA_FORMAT: u32 = u32::from_be_bytes(*b"cfmt");
 const FILE_LENGTH_FRAMES: u32 = u32::from_be_bytes(*b"#frm");
+const AUDIO_CONVERTER: u32 = u32::from_be_bytes(*b"acnv");
 const ERR_NOT_FOUND: i32 = -43;
 const ERR_UNSUPPORTED_TYPE: i32 = 0x7479703F;
 const ERR_BAD_PROPERTY: i32 = 0x70726f70;
@@ -22,6 +23,7 @@ pub struct ExtFile {
     frames: Vec<f32>,
     rate: f64,
     pos: usize,
+    converter: GuestPtr,
 }
 
 #[derive(Default)]
@@ -68,16 +70,19 @@ fn open_url(m: &mut Machine) {
         m.crash(&format!("ExtAudioFileOpenURL: files with {channels} channels are not implemented yet"));
     }
     let h = m.heap.alloc(16);
-    m.fw.extaudiofile.files.insert(h, ExtFile { file_format, client: None, frames, rate, pos: 0 });
+    m.fw.extaudiofile.files.insert(h, ExtFile { file_format, client: None, frames, rate, pos: 0, converter: 0 });
     m.mem_mut().write_u32(out, h);
     m.ret_i32(0);
 }
 
 fn dispose(m: &mut Machine) {
     let (f,): (GuestPtr,) = m.args();
-    if m.fw.extaudiofile.files.remove(&f).is_none() {
+    let Some(file) = m.fw.extaudiofile.files.remove(&f) else {
         m.ret_i32(ERR_PARAM);
         return;
+    };
+    if file.converter != 0 {
+        super::audioconverter::dispose_internal(m, file.converter);
     }
     m.heap.free(f);
     m.ret_i32(0);
@@ -101,6 +106,22 @@ fn get_property(m: &mut Machine) {
             m.mem_mut().write_u64(out, total as u64);
             if size_p != 0 {
                 m.mem_mut().write_u32(size_p, 8);
+            }
+        }
+        AUDIO_CONVERTER => {
+            let existing = m.fw.extaudiofile.files.get(&f).map(|x| x.converter).unwrap_or(0);
+            let conv = if existing != 0 {
+                existing
+            } else {
+                let c = super::audioconverter::new_internal(m, file_format, client.unwrap_or(file_format));
+                if let Some(x) = m.fw.extaudiofile.files.get_mut(&f) {
+                    x.converter = c;
+                }
+                c
+            };
+            m.mem_mut().write_u32(out, conv);
+            if size_p != 0 {
+                m.mem_mut().write_u32(size_p, 4);
             }
         }
         _ => m.crash(&format!("ExtAudioFileGetProperty: property '{}' is not implemented yet", String::from_utf8_lossy(&id.to_be_bytes()))),
@@ -153,10 +174,13 @@ fn encode(v: f32, c: &Asbd) -> Vec<u8> {
 fn read(m: &mut Machine) {
     let (f, frames_p, abl): (GuestPtr, GuestPtr, GuestPtr) = m.args();
     let want = m.mem().read_u32(frames_p) as usize;
-    let Some((client, pos, total)) = m.fw.extaudiofile.files.get(&f).map(|x| (x.client.unwrap_or(x.file_format), x.pos, x.frames.len() / 2)) else {
+    let Some((client, pos, raw_total, conv)) = m.fw.extaudiofile.files.get(&f).map(|x| (x.client.unwrap_or(x.file_format), x.pos, x.frames.len() / 2, x.converter)) else {
         m.ret_i32(ERR_PARAM);
         return;
     };
+    let (lead, trail) = if conv != 0 { super::audioconverter::prime_of(m, conv) } else { (0, 0) };
+    let lead = (lead as usize).min(raw_total);
+    let total = raw_total.saturating_sub(lead).saturating_sub(trail as usize);
     if client.format != LPCM {
         m.crash("ExtAudioFileRead on a compressed file without an LPCM client format is not implemented yet");
     }
@@ -171,7 +195,7 @@ fn read(m: &mut Machine) {
         let per_frame = if non_interleaved { width } else { width * client.channels as usize };
         fit = fit.min(cap / per_frame.max(1));
     }
-    let samples: Vec<f32> = m.fw.extaudiofile.files.get(&f).map(|x| x.frames[pos * 2..(pos + fit) * 2].to_vec()).unwrap_or_default();
+    let samples: Vec<f32> = m.fw.extaudiofile.files.get(&f).map(|x| x.frames[(lead + pos) * 2..(lead + pos + fit) * 2].to_vec()).unwrap_or_default();
     for i in 0..nbuf {
         let b = abl + 4 + 12 * i;
         let data = m.mem().read_u32(b + 8);

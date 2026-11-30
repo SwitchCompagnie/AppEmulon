@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#030308">
+<title>AppEmulon Controller</title>
+<style>
+:root { --bg: #030308; --fg: #eeeef8; --muted: #8c8ca0; --surface: #0d0d18; --line: #262638; --purple: #a97ff5; --pink: #ff006a; --green: #60d696; --amber: #ffb048; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none; }
+body { display: flex; flex-direction: column; padding: max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom)); gap: 12px; }
+header { display: flex; align-items: center; gap: 10px; }
+.brand { font-weight: 800; letter-spacing: .14em; font-size: 15px; }
+.bar { height: 2px; background: linear-gradient(90deg, var(--purple), var(--pink)); border-radius: 2px; }
+.chip { margin-left: auto; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; border: 1px solid; }
+.chip.off { color: var(--amber); border-color: rgba(255,176,72,.5); background: rgba(255,176,72,.1); }
+.chip.on { color: var(--green); border-color: rgba(96,214,150,.5); background: rgba(96,214,150,.1); }
+#intro { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 18px; text-align: center; }
+#intro h1 { margin: 0; font-size: 22px; }
+#intro p { margin: 0; color: var(--muted); }
+button { font: inherit; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; border: 0; border-radius: 999px; padding: 16px 22px; background: #fff; color: #080810; }
+#pad-wrap { flex: 1; display: none; align-items: center; justify-content: center; min-height: 0; }
+#pad { position: relative; border-radius: 18px; border: 1px solid var(--line); background: radial-gradient(circle at 50% 40%, #1a1a2e, var(--surface)); }
+#pad .label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; text-align: center; padding: 20px; pointer-events: none; }
+#dot { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; border: 2px solid var(--pink); background: rgba(255,0,106,.15); display: none; pointer-events: none; }
+#status { color: var(--muted); font-size: 12.5px; text-align: center; min-height: 18px; }
+</style>
+</head>
+<body>
+<header><span class="brand">APPEMULON</span><span id="chip" class="chip off">Not connected</span></header>
+<div class="bar"></div>
+<section id="intro">
+  <h1>Use this phone as the iPhone</h1>
+  <p>Its motion sensors and touch screen go straight to the game running on your computer.</p>
+  <button id="go">Connect</button>
+</section>
+<div id="pad-wrap"><div id="pad"><div class="label">Touch here like the game screen.<br>Tilt and turn the phone to move.</div><div id="dot"></div></div></div>
+<div id="status"></div>
+<script>
+const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const chip = document.getElementById("chip");
+const status = document.getElementById("status");
+const pad = document.getElementById("pad");
+const wrap = document.getElementById("pad-wrap");
+const dot = document.getElementById("dot");
+let ws = null;
+let display = [640, 960];
+let touchId = null;
+let lastMotion = 0;
+let wake = null;
+
+function setState(on, text) {
+  chip.className = "chip " + (on ? "on" : "off");
+  chip.textContent = on ? "Connected" : "Not connected";
+  status.textContent = text;
+}
+
+function layout() {
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  const ratio = display[0] / display[1];
+  let pw = w, ph = w / ratio;
+  if (ph > h) { ph = h; pw = h * ratio; }
+  pad.style.width = pw + "px";
+  pad.style.height = ph + "px";
+}
+
+function send(text) {
+  if (ws && ws.readyState === 1) ws.send(text);
+}
+
+function connect() {
+  const path = location.pathname.replace(/\/$/, "");
+  ws = new WebSocket("wss://" + location.host + path + "/ws");
+  ws.onopen = () => setState(true, "Keep this page open: it reconnects by itself for every game.");
+  ws.onmessage = (e) => {
+    const p = e.data.split(" ");
+    if (p[0] === "d") { display = [Number(p[1]), Number(p[2])]; layout(); }
+  };
+  ws.onclose = () => { setState(false, "Waiting for a game to start on the computer…"); setTimeout(connect, 1000); };
+  ws.onerror = () => ws.close();
+}
+
+function onMotion(e) {
+  const now = performance.now();
+  if (now - lastMotion < 15) return;
+  lastMotion = now;
+  const g = e.accelerationIncludingGravity || {};
+  const r = e.rotationRate || {};
+  const s = ios ? 1 : -1;
+  const k = s / 9.80665;
+  const d = Math.PI / 180;
+  const f = (v) => (Number.isFinite(v) ? v : 0).toFixed(4);
+  send(["m", f(g.x * k), f(g.y * k), f(g.z * k), f(r.beta * d), f(r.gamma * d), f(r.alpha * d)].join(" "));
+}
+
+function point(t) {
+  const b = pad.getBoundingClientRect();
+  return [((t.clientX - b.left) / b.width).toFixed(4), ((t.clientY - b.top) / b.height).toFixed(4)];
+}
+
+function showDot(t) {
+  const b = pad.getBoundingClientRect();
+  dot.style.left = (t.clientX - b.left) + "px";
+  dot.style.top = (t.clientY - b.top) + "px";
+}
+
+pad.addEventListener("touchstart", (e) => {
+  e.preventDefault();
+  if (touchId !== null) return;
+  const t = e.changedTouches[0];
+  touchId = t.identifier;
+  dot.style.display = "block";
+  showDot(t);
+  send("tb " + point(t).join(" "));
+}, { passive: false });
+
+pad.addEventListener("touchmove", (e) => {
+  e.preventDefault();
+  for (const t of e.changedTouches) if (t.identifier === touchId) { showDot(t); send("tm " + point(t).join(" ")); }
+}, { passive: false });
+
+function end(e) {
+  e.preventDefault();
+  for (const t of e.changedTouches) if (t.identifier === touchId) { touchId = null; dot.style.display = "none"; send("te " + point(t).join(" ")); }
+}
+pad.addEventListener("touchend", end, { passive: false });
+pad.addEventListener("touchcancel", end, { passive: false });
+
+async function keepAwake() {
+  try { if ("wakeLock" in navigator) wake = await navigator.wakeLock.request("screen"); } catch (_) { wake = null; }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") keepAwake(); });
+
+document.getElementById("go").addEventListener("click", async () => {
+  try {
+    if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+      const answer = await DeviceMotionEvent.requestPermission();
+      if (answer !== "granted") { status.textContent = "Motion access was refused: tilting will not work, touch still will."; }
+    }
+  } catch (_) {
+    status.textContent = "Motion access is not available: tilting will not work, touch still will.";
+  }
+  window.addEventListener("devicemotion", onMotion);
+  document.getElementById("intro").style.display = "none";
+  wrap.style.display = "flex";
+  layout();
+  keepAwake();
+  setInterval(() => send("k"), 500);
+  connect();
+});
+
+window.addEventListener("resize", layout);
+setState(false, "");
+</script>
+</body>
+</html>
