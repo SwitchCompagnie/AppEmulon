@@ -221,6 +221,11 @@ fn exp10(m: &mut Machine) {
     m.ret_f64(10f64.powf(x));
 }
 
+fn exp10f(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_f32(10f64.powf(x as f64) as f32);
+}
+
 fn isfinited(m: &mut Machine) {
     let (x,): (f64,) = m.args();
     m.ret_i32(x.is_finite() as i32);
@@ -647,6 +652,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_rint", rint),
     ("_rintf", rintf),
     ("___exp10", exp10),
+    ("___exp10f", exp10f),
     ("___isfinited", isfinited),
     ("___isnand", isnand),
     ("___isnanf", isnanf),

@@ -59,6 +59,7 @@ pub struct State {
     pub xattrs: HashMap<(String, String), Vec<u8>>,
     pub ifaddrs: HashMap<GuestPtr, Vec<GuestPtr>>,
     pub unwinding: GuestPtr,
+    pub last_exception: String,
     pub default_zone: GuestPtr,
     pub zones: HashMap<GuestPtr, std::collections::HashSet<GuestPtr>>,
     pub keymgr: HashMap<u32, (GuestPtr, Option<u32>)>,
@@ -139,7 +140,11 @@ fn exit_fn(m: &mut Machine) {
 }
 
 fn abort_fn(m: &mut Machine) {
-    m.crash("abort() called");
+    if m.fw.libc.last_exception.is_empty() {
+        m.crash("abort() called");
+    }
+    let e = m.fw.libc.last_exception.clone();
+    m.crash(&format!("abort() called (last Objective-C exception raised: {e})"));
 }
 
 fn assert_rtn(m: &mut Machine) {

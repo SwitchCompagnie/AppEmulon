@@ -20,6 +20,8 @@ pub struct State {
     pub vmi_ti_vt: GuestPtr,
     pub except: except::State,
     pub libcxx_io: libcxx_io::State,
+    pub terminate_handler: GuestPtr,
+    pub default_terminate: GuestPtr,
 }
 
 fn op_new(m: &mut Machine) {
@@ -53,7 +55,42 @@ fn cxa_rethrow(m: &mut Machine) {
     crate::objc::exceptions::rethrow(m, "__cxa_rethrow");
 }
 
+fn default_terminate_handler(m: &mut Machine) {
+    m.crash("std::terminate() called");
+}
+
+fn default_terminate(m: &mut Machine) -> GuestPtr {
+    if m.fw.cxx.default_terminate == 0 {
+        m.fw.cxx.default_terminate = crate::dyld::host_fn_trampoline(m, "<default terminate handler>", default_terminate_handler);
+    }
+    m.fw.cxx.default_terminate
+}
+
+fn current_terminate(m: &mut Machine) -> GuestPtr {
+    match m.fw.cxx.terminate_handler {
+        0 => default_terminate(m),
+        h => h,
+    }
+}
+
+fn set_terminate(m: &mut Machine) {
+    let (f,): (GuestPtr,) = m.args();
+    let old = current_terminate(m);
+    m.fw.cxx.terminate_handler = f;
+    m.ret_u32(old);
+}
+
+fn get_terminate(m: &mut Machine) {
+    let r = current_terminate(m);
+    m.ret_u32(r);
+}
+
 fn terminate(m: &mut Machine) {
+    let h = current_terminate(m);
+    if h != m.fw.cxx.default_terminate {
+        m.call_guest(h, &[]);
+        m.crash("std::terminate(): the terminate handler returned");
+    }
     m.crash("std::terminate() called");
 }
 
@@ -303,6 +340,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("___cxa_end_catch", cxa_end_catch),
     ("___cxa_rethrow", cxa_rethrow),
     ("__ZSt9terminatev", terminate),
+    ("__ZSt13set_terminatePFvvE", set_terminate),
+    ("__ZSt13get_terminatev", get_terminate),
     ("___gxx_personality_sj0", gxx_personality),
     ("___dynamic_cast", dynamic_cast),
     ("__ZNSt15_List_node_base4hookEPS_", list_hook),

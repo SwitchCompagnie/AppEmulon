@@ -105,6 +105,23 @@ fn inverted_set(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn is_superset_of_set(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let a = m.objc.host::<CharSet>(this).cloned().unwrap_or(CharSet::Explicit(BTreeSet::new()));
+    if other == NIL {
+        m.ret_bool(true);
+        return;
+    }
+    let Some(b) = m.objc.host::<CharSet>(other).cloned() else {
+        m.crash(&format!("isSupersetOfSet: with a character set {other:#x} that is not an NSCharacterSet"));
+    };
+    let r = match &b {
+        CharSet::Explicit(e) => e.iter().all(|c| a.contains(*c)),
+        _ => (0..=0x10ffffu32).all(|c| !b.contains(c) || a.contains(c)),
+    };
+    m.ret_bool(r);
+}
+
 fn add_characters_in_string(m: &mut Machine) {
     let (this, _sel, s): (Id, Sel, Id) = m.args();
     let text = super::string::to_rust(m, s);
@@ -203,6 +220,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("init", init),
             ("characterIsMember:", character_is_member),
             ("invertedSet", inverted_set),
+            ("isSupersetOfSet:", is_superset_of_set),
             ("copyWithZone:", copy_with_zone),
             ("mutableCopyWithZone:", mutable_copy_with_zone),
         ],

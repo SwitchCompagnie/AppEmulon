@@ -555,6 +555,7 @@ fn timer_init_fire_date(m: &mut Machine) {
             scheduled: false,
             thread: 0,
             firing: false,
+            tolerance: 0.0,
         },
     );
     m.ret_u32(this);
@@ -579,6 +580,7 @@ fn invocation_timer(m: &mut Machine, cls: Class, interval: f64, inv: Id, repeats
             scheduled: false,
             thread: 0,
             firing: false,
+            tolerance: 0.0,
         },
     );
     if schedule {

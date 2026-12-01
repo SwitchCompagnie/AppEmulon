@@ -44,6 +44,7 @@ pub struct State {
     op_threads: HashMap<Id, Id>,
     steps: HashMap<u32, Vec<(GuestPtr, Id, usize)>>,
     step_trampoline: GuestPtr,
+    waiting_adds: HashMap<u32, Vec<Id>>,
 }
 
 fn op(m: &mut Machine, this: Id) -> &mut OpData {
@@ -486,11 +487,19 @@ fn q_add_block(m: &mut Machine) {
 fn q_add_many(m: &mut Machine) {
     let (this, _sel, list, wait): (Id, Sel, Id, bool) = m.args();
     let items = super::array::items_of(m, list);
-    for o in &items {
-        enqueue(m, this, *o);
+    let tid = thread::current_id(m);
+    if m.fw.foundation.ops.waiting_adds.get(&tid) != Some(&items) {
+        for o in &items {
+            enqueue(m, this, *o);
+        }
     }
     if wait {
-        thread::wait_until(m, "NSOperationQueue operations", move |m| items.iter().all(|o| op_is_finished(m, *o)));
+        let pending = items.clone();
+        if thread::wait_until(m, "NSOperationQueue operations", move |m| pending.iter().all(|o| op_is_finished(m, *o))) {
+            m.fw.foundation.ops.waiting_adds.remove(&tid);
+        } else {
+            m.fw.foundation.ops.waiting_adds.insert(tid, items);
+        }
     }
 }
 

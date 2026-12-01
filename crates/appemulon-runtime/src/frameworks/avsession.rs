@@ -8,6 +8,7 @@ pub struct State {
     session: Id,
     delegate: Id,
     category: String,
+    category_options: u32,
     mode: String,
     preferred_rate: f64,
     preferred_buffer: f64,
@@ -19,6 +20,7 @@ impl Default for State {
             session: NIL,
             delegate: NIL,
             category: "AVAudioSessionCategorySoloAmbient".into(),
+            category_options: 0,
             mode: "AVAudioSessionModeDefault".into(),
             preferred_rate: 0.0,
             preferred_buffer: 0.0,
@@ -48,6 +50,20 @@ fn shared_instance(m: &mut Machine) {
 
 fn set_category(m: &mut Machine) {
     let (_this, _sel, cat, err): (Id, Sel, Id, GuestPtr) = m.args();
+    apply_category(m, cat, 0, err);
+}
+
+fn set_category_options(m: &mut Machine) {
+    let (_this, _sel, cat, options, err): (Id, Sel, Id, u32, GuestPtr) = m.args();
+    apply_category(m, cat, options, err);
+}
+
+fn category_options(m: &mut Machine) {
+    let r = m.fw.avsession.category_options;
+    m.ret_u32(r);
+}
+
+fn apply_category(m: &mut Machine, cat: Id, options: u32, err: GuestPtr) {
     let c = to_rust(m, cat);
     let Some((_, code)) = CATEGORIES.iter().find(|(n, _)| *n == c) else {
         if err != 0 {
@@ -59,6 +75,7 @@ fn set_category(m: &mut Machine) {
     };
     m.fw.audio.properties.insert(u32::from_be_bytes(*b"acat"), u32::from_be_bytes(**code).to_le_bytes().to_vec());
     m.fw.avsession.category = c;
+    m.fw.avsession.category_options = options;
     m.ret_bool(true);
 }
 
@@ -300,6 +317,8 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[("sharedInstance", shared_instance)],
         instance_methods: &[
             ("setCategory:error:", set_category),
+            ("setCategory:withOptions:error:", set_category_options),
+            ("categoryOptions", category_options),
             ("category", category),
             ("setMode:error:", set_mode),
             ("mode", mode),
