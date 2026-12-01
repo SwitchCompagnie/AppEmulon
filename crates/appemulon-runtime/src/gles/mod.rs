@@ -1159,6 +1159,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_glDisable", query::disable),
     ("_glDisableVertexAttribArray", draw::disable_vertex_attrib_array),
     ("_glDiscardFramebufferEXT", discard_framebuffer),
+    ("_glInvalidateFramebuffer", discard_framebuffer),
     ("_glDrawArrays", draw::draw_arrays),
     ("_glDrawElements", draw::draw_elements),
     ("_glEnable", query::enable),

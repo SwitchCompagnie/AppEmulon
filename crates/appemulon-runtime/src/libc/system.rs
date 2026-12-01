@@ -17,6 +17,7 @@ pub struct State {
     pub mappings: HashMap<GuestPtr, Mapping>,
     pub raw_allocs: HashMap<GuestPtr, GuestPtr>,
     pub exe_name: GuestPtr,
+    pub all_image_infos: GuestPtr,
 }
 
 pub struct Mapping {
@@ -435,6 +436,7 @@ fn munmap(m: &mut Machine) {
         map.unmapped.iter().all(|u| *u)
     };
     if all_gone {
+        super::mach::restore_protection(m, start, map_len.div_ceil(PAGE) * PAGE);
         m.fw.libc.system.mappings.remove(&start);
         if let Some(raw) = m.fw.libc.system.raw_allocs.remove(&start) {
             m.heap.free(raw);
@@ -596,6 +598,36 @@ fn dladdr(m: &mut Machine) {
     m.ret_i32(1);
 }
 
+fn exe_name_ptr(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.system.exe_name == 0 {
+        let p = m.fs.guest_executable_path();
+        m.fw.libc.system.exe_name = m.alloc_static_cstr(&p);
+    }
+    m.fw.libc.system.exe_name
+}
+
+pub const ALL_IMAGE_INFOS_SIZE: u32 = 20;
+
+pub fn all_image_infos(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.system.all_image_infos != 0 {
+        return m.fw.libc.system.all_image_infos;
+    }
+    let name = exe_name_ptr(m);
+    let base = image_base(m);
+    let images = m.alloc_static(12);
+    let infos = m.alloc_static(ALL_IMAGE_INFOS_SIZE);
+    let mem = m.mem_mut();
+    mem.write_u32(images, base);
+    mem.write_u32(images + 4, name);
+    mem.write_u32(images + 8, 0);
+    mem.fill(infos, 0, ALL_IMAGE_INFOS_SIZE);
+    mem.write_u32(infos, 1);
+    mem.write_u32(infos + 4, 1);
+    mem.write_u32(infos + 8, images);
+    m.fw.libc.system.all_image_infos = infos;
+    infos
+}
+
 fn dyld_image_count(m: &mut Machine) {
     m.ret_u32(1);
 }
@@ -612,11 +644,7 @@ fn dyld_image_name(m: &mut Machine) {
         m.ret_u32(0);
         return;
     }
-    if m.fw.libc.system.exe_name == 0 {
-        let p = m.fs.guest_executable_path();
-        m.fw.libc.system.exe_name = m.alloc_static_cstr(&p);
-    }
-    let r = m.fw.libc.system.exe_name;
+    let r = exe_name_ptr(m);
     m.ret_u32(r);
 }
 

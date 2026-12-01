@@ -407,7 +407,22 @@ fn wcstombs(m: &mut Machine) {
 }
 
 fn mprotect(m: &mut Machine) {
-    let (_addr, _len, _prot): (GuestPtr, u32, i32) = m.args();
+    let (addr, len, prot): (GuestPtr, u32, u32) = m.args();
+    if addr & 0xfff != 0 {
+        set_errno(m, EINVAL);
+        m.ret_i32(-1);
+        return;
+    }
+    if len == 0 {
+        m.ret_i32(0);
+        return;
+    }
+    if !m.mem().is_valid(addr, len) {
+        set_errno(m, 12);
+        m.ret_i32(-1);
+        return;
+    }
+    super::mach::set_protection(m, addr, len, prot);
     m.ret_i32(0);
 }
 
@@ -592,6 +607,10 @@ fn task_info(m: &mut Machine) {
     let words: Vec<u32> = match flavor {
         4 => vec![0, virt as u32, resident as u32, secs, usecs, 0, 0, 1],
         20 => vec![virt as u32, (virt >> 32) as u32, resident as u32, (resident >> 32) as u32, resident as u32, (resident >> 32) as u32, secs, usecs, 0, 0, 1, 0],
+        17 => {
+            let p = super::system::all_image_infos(m);
+            vec![p, 0, super::system::ALL_IMAGE_INFOS_SIZE, 0, 0]
+        }
         _ => m.crash(&format!("task_info flavor {flavor} is not implemented yet")),
     };
     let avail = m.mem().read_u32(count) as usize;

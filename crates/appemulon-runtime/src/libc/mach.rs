@@ -22,6 +22,8 @@ pub struct State {
     handlers: Vec<(u32, u32, u32, u32)>,
     thread_handlers: HashMap<u32, Vec<(u32, u32, u32, u32)>>,
     vm_regions: HashMap<GuestPtr, (GuestPtr, u32)>,
+    pub protected: Vec<(u32, u32)>,
+    sets: HashMap<u32, Vec<u32>>,
     deadlines: HashMap<(u32, u32), f64>,
     reply_ports: HashMap<u32, u32>,
 }
@@ -38,8 +40,35 @@ fn mach_port_allocate(m: &mut Machine) {
         m.ret_i32(KERN_INVALID_ARGUMENT);
         return;
     }
-    let p = allocate_port(m);
+    let p = if right == MACH_PORT_RIGHT_PORT_SET {
+        let p = super::sync::new_port(m);
+        m.fw.libc.mach.sets.insert(p, Vec::new());
+        p
+    } else {
+        allocate_port(m)
+    };
     m.mem_mut().write_u32(out, p);
+    m.ret_i32(KERN_SUCCESS);
+}
+
+const MACH_PORT_RIGHT_PORT_SET: u32 = 3;
+
+fn mach_port_move_member(m: &mut Machine) {
+    let (_task, member, after): (u32, u32, u32) = m.args();
+    if !m.fw.libc.mach.queues.contains_key(&member) {
+        m.ret_i32(KERN_INVALID_NAME);
+        return;
+    }
+    if after != 0 && !m.fw.libc.mach.sets.contains_key(&after) {
+        m.ret_i32(KERN_INVALID_NAME);
+        return;
+    }
+    for members in m.fw.libc.mach.sets.values_mut() {
+        members.retain(|p| *p != member);
+    }
+    if let Some(members) = m.fw.libc.mach.sets.get_mut(&after) {
+        members.push(member);
+    }
     m.ret_i32(KERN_SUCCESS);
 }
 
@@ -47,6 +76,14 @@ fn mach_port_insert_right(m: &mut Machine) {
     let (_task, name, poly, _ty): (u32, u32, u32, u32) = m.args();
     let known = m.fw.libc.mach.queues.contains_key(&name);
     m.ret_i32(if known && name == poly { KERN_SUCCESS } else { KERN_INVALID_NAME });
+}
+
+fn mach_port_request_notification(m: &mut Machine) {
+    let (_task, _name, _variant, _sync, _notify, _poly, previous): (u32, u32, u32, u32, u32, u32, GuestPtr) = m.args();
+    if previous != 0 {
+        m.mem_mut().write_u32(previous, 0);
+    }
+    m.ret_i32(KERN_SUCCESS);
 }
 
 fn task_set_exception_ports(m: &mut Machine) {
@@ -165,9 +202,13 @@ fn vm_allocate(m: &mut Machine) {
 
 fn vm_deallocate(m: &mut Machine) {
     let (_task, addr, _size): (u32, GuestPtr, u32) = m.args();
-    if let Some((raw, _)) = m.fw.libc.mach.vm_regions.remove(&addr) {
+    if let Some((raw, len)) = m.fw.libc.mach.vm_regions.remove(&addr) {
+        let n = m.heap.capacity_of(raw).unwrap_or(len);
+        restore_protection(m, raw, n);
         m.heap.free(raw);
     } else if m.heap.is_live(addr) {
+        let n = m.heap.capacity_of(addr).unwrap_or(0);
+        restore_protection(m, addr, n);
         m.heap.free(addr);
     }
     m.ret_i32(KERN_SUCCESS);
@@ -183,10 +224,38 @@ fn vm_protect(m: &mut Machine) {
         m.ret_i32(KERN_INVALID_ADDRESS);
         return;
     }
-    if prot & 3 != 3 {
-        m.crash(&format!("vm_protect removing read or write access (protection {prot}) is not implemented"));
-    }
+    set_protection(m, addr, size, prot);
     m.ret_i32(KERN_SUCCESS);
+}
+
+pub fn set_protection(m: &mut Machine, addr: GuestPtr, size: u32, prot: u32) {
+    let start = addr & !0xfff;
+    let end = addr.saturating_add(size).saturating_add(0xfff) & !0xfff;
+    if !m.cpu.protect(start, end - start, prot) {
+        m.crash(&format!("changing the protection of {start:#x}..{end:#x} to {prot} failed in the CPU emulator"));
+    }
+    if prot & 7 == 7 {
+        m.fw.libc.mach.protected.retain(|(s, e)| *s < start || *e > end);
+    } else {
+        m.fw.libc.mach.protected.push((start, end));
+    }
+}
+
+pub fn restore_protection(m: &mut Machine, addr: GuestPtr, len: u32) {
+    if m.fw.libc.mach.protected.is_empty() {
+        return;
+    }
+    let end = addr.saturating_add(len);
+    let hits: Vec<(u32, u32)> = m.fw.libc.mach.protected.iter().copied().filter(|(s, e)| *s < end && *e > addr).collect();
+    if hits.is_empty() {
+        return;
+    }
+    m.fw.libc.mach.protected.retain(|(s, e)| !(*s < end && *e > addr));
+    for (s, e) in hits {
+        if !m.cpu.protect(s, e - s, 7) {
+            m.crash(&format!("restoring the protection of {s:#x}..{e:#x} failed in the CPU emulator"));
+        }
+    }
 }
 
 fn vm_map(m: &mut Machine) {
@@ -225,10 +294,16 @@ fn mach_msg(m: &mut Machine) {
         m.ret_i32(KERN_SUCCESS);
         return;
     }
-    let Some(q) = m.fw.libc.mach.queues.get_mut(&rcv_name) else {
+    let source = if let Some(members) = m.fw.libc.mach.sets.get(&rcv_name) {
+        members.iter().copied().find(|p| m.fw.libc.mach.queues.get(p).is_some_and(|q| !q.is_empty())).unwrap_or(rcv_name)
+    } else if m.fw.libc.mach.queues.contains_key(&rcv_name) {
+        rcv_name
+    } else {
         m.ret_i32(MACH_RCV_INVALID_NAME);
         return;
     };
+    let mut no_queue = VecDeque::new();
+    let q = m.fw.libc.mach.queues.get_mut(&source).unwrap_or(&mut no_queue);
     if let Some(front) = q.front() {
         if front.len() as u32 > rcv_size {
             m.fw.libc.mach.deadlines.remove(&(tid, rcv_name));
@@ -405,6 +480,8 @@ fn vm_read_overwrite(m: &mut Machine) {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_mach_port_allocate", mach_port_allocate),
     ("_mach_port_insert_right", mach_port_insert_right),
+    ("_mach_port_move_member", mach_port_move_member),
+    ("_mach_port_request_notification", mach_port_request_notification),
     ("_task_set_exception_ports", task_set_exception_ports),
     ("_thread_set_exception_ports", thread_set_exception_ports),
     ("_thread_get_exception_ports", thread_get_exception_ports),

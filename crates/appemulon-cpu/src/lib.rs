@@ -274,6 +274,18 @@ impl Cpu {
         let _ = self.uc.reg_write(RegisterARM::PC, addr as u64);
     }
 
+    pub fn protect(&mut self, addr: u32, size: u32, prot: u32) -> bool {
+        self.uc.mem_protect(addr as u64, size as u64, Prot((prot & 7) as i32)).is_ok()
+    }
+
+    pub fn fpscr(&self) -> u32 {
+        self.uc.reg_read(RegisterARM::FPSCR).unwrap_or(0) as u32
+    }
+
+    pub fn set_fpscr(&mut self, v: u32) {
+        let _ = self.uc.reg_write(RegisterARM::FPSCR, v as u64);
+    }
+
     pub fn set_thread_register(&mut self, v: u32) {
         let _ = self.uc.reg_write(RegisterARM::C13_C0_3, v as u64);
     }

@@ -10,6 +10,7 @@ pub enum Work {
     Function(GuestPtr, GuestPtr),
     GroupBlock(GuestPtr, GuestPtr),
     GroupFunction(GuestPtr, GuestPtr, GuestPtr),
+    Barrier(Box<Work>),
 }
 
 pub struct Source {
@@ -59,6 +60,7 @@ pub struct Queue {
     pub worker: Option<u32>,
     pub refcount: u32,
     pub target: GuestPtr,
+    pub running: u32,
 }
 
 #[derive(Default)]
@@ -105,6 +107,7 @@ fn new_queue(m: &mut Machine, label: &str, serial: bool, main: bool) -> GuestPtr
             worker: None,
             refcount: 1,
             target: 0,
+            running: 0,
         },
     );
     q
@@ -122,6 +125,7 @@ fn work_entry(m: &Machine, w: &Work) -> (GuestPtr, GuestPtr) {
     match w {
         Work::Block(b) | Work::GroupBlock(b, _) => (m.mem().read_u32(*b + 12), *b),
         Work::Function(f, ctx) | Work::GroupFunction(f, ctx, _) => (*f, *ctx),
+        Work::Barrier(inner) => work_entry(m, inner),
     }
 }
 
@@ -134,6 +138,7 @@ fn finish_work(m: &mut Machine, w: Work) {
         }
         Work::GroupFunction(_, _, g) => group_leave(m, g),
         Work::Function(..) => {}
+        Work::Barrier(inner) => finish_work(m, *inner),
     }
 }
 
@@ -330,7 +335,15 @@ fn worker_done(m: &mut Machine) {
     if let Some(w) = cur {
         finish_work(m, w);
     }
-    let next = m.fw.libc.dispatch.queues.get_mut(&q).and_then(|x| x.pending.pop_front());
+    let suspended = m.fw.libc.dispatch.suspended.get(&q).copied().unwrap_or(0) > 0;
+    let serial = m.fw.libc.dispatch.queues.get(&q).is_some_and(|x| x.serial);
+    let next = if suspended {
+        None
+    } else if serial {
+        m.fw.libc.dispatch.queues.get_mut(&q).and_then(|x| x.pending.pop_front())
+    } else {
+        concurrent_next(m, q)
+    };
     match next {
         Some(w) => {
             let (entry, arg) = work_entry(m, &w);
@@ -343,11 +356,62 @@ fn worker_done(m: &mut Machine) {
         None => {
             if let Some(x) = m.fw.libc.dispatch.queues.get_mut(&q) {
                 x.worker = None;
+                x.running = x.running.saturating_sub(1);
             }
             m.fw.libc.dispatch.thread_queue.remove(&tid);
             thread::finish_current(m, 0);
         }
     }
+}
+
+fn barrier_waiting(m: &Machine, q: GuestPtr) -> bool {
+    m.fw.libc.dispatch.queues.get(&q).is_some_and(|x| x.pending.iter().any(|w| matches!(w, Work::Barrier(_))))
+}
+
+fn barrier_running(m: &Machine, q: GuestPtr) -> bool {
+    m.fw.libc.dispatch.thread_queue.iter().any(|(t, x)| *x == q && matches!(m.fw.libc.dispatch.current_work.get(t), Some(Work::Barrier(_))))
+}
+
+fn concurrent_next(m: &mut Machine, q: GuestPtr) -> Option<Work> {
+    let x = m.fw.libc.dispatch.queues.get_mut(&q)?;
+    if matches!(x.pending.front(), Some(Work::Barrier(_))) {
+        return if x.running <= 1 { x.pending.pop_front() } else { None };
+    }
+    let first = x.pending.pop_front()?;
+    let mut rest = Vec::new();
+    while matches!(x.pending.front(), Some(w) if !matches!(w, Work::Barrier(_))) {
+        rest.push(x.pending.pop_front().expect("pending work"));
+    }
+    for w in rest {
+        start_worker(m, q, w);
+    }
+    Some(first)
+}
+
+fn main_work(w: Work) -> MainWork {
+    match w {
+        Work::Block(b) => MainWork::Block(b),
+        Work::Function(f, c) => MainWork::Function(f, c),
+        Work::GroupBlock(b, g) => MainWork::GroupBlock(b, g),
+        Work::GroupFunction(f, c, g) => MainWork::GroupFunction(f, c, g),
+        Work::Barrier(inner) => main_work(*inner),
+    }
+}
+
+fn barrier_async(m: &mut Machine, q: GuestPtr, w: Work) {
+    let concurrent = m.fw.libc.dispatch.queues.get(&q).is_some_and(|x| !x.serial && !x.main);
+    enqueue(m, q, if concurrent { Work::Barrier(Box::new(w)) } else { w });
+}
+
+fn dispatch_barrier_async(m: &mut Machine) {
+    let (q, block): (GuestPtr, GuestPtr) = m.args();
+    let b = copy_block(m, block);
+    barrier_async(m, q, Work::Block(b));
+}
+
+fn dispatch_barrier_async_f(m: &mut Machine) {
+    let (q, ctx, f): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    barrier_async(m, q, Work::Function(f, ctx));
 }
 
 fn start_worker(m: &mut Machine, q: GuestPtr, w: Work) {
@@ -364,6 +428,7 @@ fn start_worker(m: &mut Machine, q: GuestPtr, w: Work) {
     m.fw.libc.dispatch.thread_queue.insert(id, q);
     m.fw.libc.dispatch.current_work.insert(id, w);
     if let Some(x) = m.fw.libc.dispatch.queues.get_mut(&q) {
+        x.running += 1;
         if x.serial {
             x.worker = Some(id);
         }
@@ -375,17 +440,14 @@ fn enqueue(m: &mut Machine, q: GuestPtr, w: Work) {
         m.crash(&format!("dispatch to invalid queue {q:#x}"));
     };
     if queue.main {
-        let mw = match w {
-            Work::Block(b) => MainWork::Block(b),
-            Work::Function(f, c) => MainWork::Function(f, c),
-            Work::GroupBlock(b, g) => MainWork::GroupBlock(b, g),
-            Work::GroupFunction(f, c, g) => MainWork::GroupFunction(f, c, g),
-        };
-        push_main(m, mw);
+        push_main(m, main_work(w));
         return;
     }
     let suspended = m.fw.libc.dispatch.suspended.get(&q).copied().unwrap_or(0) > 0;
-    if (queue.serial && queue.worker.is_some()) || suspended {
+    let serial_busy = queue.serial && queue.worker.is_some();
+    let busy = queue.running > 0;
+    let held = !queue.serial && (barrier_waiting(m, q) || barrier_running(m, q) || (matches!(w, Work::Barrier(_)) && busy));
+    if serial_busy || suspended || held {
         m.fw.libc.dispatch.queues.get_mut(&q).expect("queue").pending.push_back(w);
         return;
     }
@@ -971,6 +1033,8 @@ pub const CLASSES: &[crate::objc::ClassTemplate] = &[
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_dispatch_async", dispatch_async),
+    ("_dispatch_barrier_async", dispatch_barrier_async),
+    ("_dispatch_barrier_async_f", dispatch_barrier_async_f),
     ("_dispatch_async_f", dispatch_async_f),
     ("_dispatch_sync", dispatch_sync),
     ("_dispatch_once", dispatch_once),

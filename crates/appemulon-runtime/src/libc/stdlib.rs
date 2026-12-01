@@ -59,6 +59,10 @@ pub fn free_ptr(m: &mut Machine, p: GuestPtr) {
 }
 
 pub fn release_block(m: &mut Machine, p: GuestPtr, what: &str) {
+    if p != 0 && !m.fw.libc.mach.protected.is_empty() {
+        let n = m.heap.capacity_of(p).unwrap_or(0);
+        super::mach::restore_protection(m, p, n);
+    }
     if p == 0 || m.heap.free(p) {
         return;
     }

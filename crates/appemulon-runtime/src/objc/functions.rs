@@ -243,6 +243,22 @@ fn class_copy_protocol_list(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn class_add_protocol(m: &mut Machine) {
+    let (cls, proto): (Class, GuestPtr) = m.args();
+    if cls == 0 || proto == 0 || class_conforms_to_protocol(m, cls, proto) {
+        m.ret_bool(false);
+        return;
+    }
+    let added = match m.objc.classes.get_mut(&cls) {
+        Some(c) => {
+            c.protocols.push(proto);
+            true
+        }
+        None => false,
+    };
+    m.ret_bool(added);
+}
+
 fn class_copy_ivar_list(m: &mut Machine) {
     let (cls, out): (Class, GuestPtr) = m.args();
     let items: Vec<GuestPtr> = m.objc.classes.get(&cls).map(|c| c.ivars.iter().map(|i| i.handle).collect()).unwrap_or_default();
@@ -999,6 +1015,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_object_getClassName", object_get_class_name),
     ("_class_copyMethodList", class_copy_method_list),
     ("_class_copyProtocolList", class_copy_protocol_list),
+    ("_class_addProtocol", class_add_protocol),
     ("_class_copyIvarList", class_copy_ivar_list),
     ("_class_copyPropertyList", class_copy_property_list),
     ("_class_getProperty", class_get_property),

@@ -19,6 +19,7 @@ pub mod softfloat;
 pub mod extra2;
 pub mod extra3;
 pub mod extra4;
+pub mod fenv;
 pub mod posix2;
 pub mod asl;
 pub mod mach;

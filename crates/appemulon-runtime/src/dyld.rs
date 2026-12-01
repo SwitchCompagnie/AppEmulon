@@ -283,6 +283,7 @@ const ABSENT_ON_IOS5: &[&str] = &[
     "_SLServiceTypeTwitter",
     "_SLServiceTypeSinaWeibo",
     "UIAlertController",
+    "UIInputViewController",
     "UIAlertAction",
     "WKWebView",
     "WKWebViewConfiguration",
