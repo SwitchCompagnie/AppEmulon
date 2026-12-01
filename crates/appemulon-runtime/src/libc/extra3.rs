@@ -874,3 +874,71 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 ];
 
 pub const DATA: &[(&str, DataFn)] = &[("_NDR_record", ndr_record), ("_sys_signame", sys_signame), ("_in6addr_any", in6addr_any), ("_in6addr_loopback", in6addr_loopback)];
+
+const SIGBUS: i32 = 10;
+const SIGSEGV: i32 = 11;
+const SIGINFO_SIZE: u32 = 64;
+const UCONTEXT_SIZE: u32 = 32;
+const MCONTEXT_SIZE: u32 = 340;
+const MC_SS: u32 = 12;
+const MC_FS: u32 = 80;
+const FAULT_STREAK_LIMIT: u32 = 64;
+
+pub fn deliver_fault(m: &mut Machine) -> bool {
+    let Some((write, addr)) = m.cpu.take_fault() else { return false };
+    let found = [SIGSEGV, SIGBUS]
+        .iter()
+        .find_map(|s| super::extra2::signal_handler(m, *s).filter(|(h, siginfo)| *h > 1 && *siginfo).map(|(h, _)| (*s, h)));
+    let Some((sig, handler)) = found else { return false };
+    let st = m.cpu.save();
+    let pc = st.regs[15];
+    let streak = &mut m.fw.libc.extra2.fault_streak;
+    if streak.0 == pc {
+        streak.1 += 1;
+        if streak.1 > FAULT_STREAK_LIMIT {
+            return false;
+        }
+    } else {
+        *streak = (pc, 1);
+    }
+    let total = SIGINFO_SIZE + UCONTEXT_SIZE + MCONTEXT_SIZE;
+    let frame = (st.regs[13].wrapping_sub(512 + total)) & !15;
+    let info = frame;
+    let uctx = info + SIGINFO_SIZE;
+    let mctx = uctx + UCONTEXT_SIZE;
+    let mem = m.mem_mut();
+    mem.fill(frame, 0, total);
+    mem.write_u32(info, sig as u32);
+    mem.write_u32(info + 8, if sig == SIGSEGV { 1 } else { 2 });
+    mem.write_u32(info + 24, addr as u32);
+    mem.write_u32(uctx + 24, MCONTEXT_SIZE);
+    mem.write_u32(uctx + 28, mctx);
+    mem.write_u32(mctx + 4, if write { 0x800 } else { 0 });
+    mem.write_u32(mctx + 8, addr as u32);
+    for (i, r) in st.regs.iter().enumerate() {
+        mem.write_u32(mctx + MC_SS + i as u32 * 4, *r);
+    }
+    mem.write_u32(mctx + MC_SS + 64, st.cpsr);
+    for (i, d) in st.d.iter().enumerate() {
+        mem.write_u64(mctx + MC_FS + i as u32 * 8, *d);
+    }
+    mem.write_u32(mctx + MC_FS + 256, st.fpscr);
+    m.cpu.set_reg(13, frame);
+    m.call_guest(handler, &[sig as u32, info, uctx]);
+    let mem = m.mem();
+    let mut s = st.clone();
+    for i in 0..16 {
+        s.regs[i] = mem.read_u32(mctx + MC_SS + i as u32 * 4);
+    }
+    s.cpsr = mem.read_u32(mctx + MC_SS + 64);
+    for i in 0..32 {
+        s.d[i] = mem.read_u64(mctx + MC_FS + i as u32 * 8);
+    }
+    s.fpscr = mem.read_u32(mctx + MC_FS + 256);
+    if s.regs[15] & 1 != 0 {
+        s.cpsr |= 0x20;
+        s.regs[15] &= !1;
+    }
+    m.cpu.restore(&s);
+    true
+}

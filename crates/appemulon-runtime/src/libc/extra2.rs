@@ -31,6 +31,7 @@ pub struct State {
     named_sems: HashMap<String, GuestPtr>,
     sem_values: HashMap<GuestPtr, i64>,
     handlers: HashMap<i32, [u32; 3]>,
+    pub fault_streak: (u32, u32),
     addrinfos: HashMap<GuestPtr, Vec<GuestPtr>>,
     arch_info: GuestPtr,
 }

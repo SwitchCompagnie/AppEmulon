@@ -246,6 +246,7 @@ pub fn resolve_symbol(m: &mut Machine, name: &str) -> Result<GuestPtr, String> {
 
 const ABSENT_ON_IOS5: &[&str] = &[
     "ASIdentifierManager",
+    "GKChallengeEventHandler",
     "SLComposeViewController",
     "SLRequest",
     "UICollectionView",

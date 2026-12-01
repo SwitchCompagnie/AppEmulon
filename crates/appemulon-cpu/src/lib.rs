@@ -153,6 +153,7 @@ pub struct Cpu {
     mem: Memory,
     svc: Rc<Cell<Option<u32>>>,
     bad_access: Rc<Cell<Option<(bool, u64, usize)>>>,
+    last_fault: Cell<Option<(bool, u64)>>,
     profile: Option<Rc<std::cell::RefCell<std::collections::HashMap<u32, u64>>>>,
 }
 
@@ -220,7 +221,7 @@ impl Cpu {
             false
         })?;
         let watchdog = Watchdog::new(Handle(uc.get_handle()));
-        Ok(Self { watchdog, uc, mem, svc, bad_access, profile: None })
+        Ok(Self { watchdog, uc, mem, svc, bad_access, last_fault: Cell::new(None), profile: None })
     }
 
     pub fn mem(&self) -> &Memory {
@@ -309,6 +310,10 @@ impl Cpu {
         }
     }
 
+    pub fn take_fault(&self) -> Option<(bool, u64)> {
+        self.last_fault.take()
+    }
+
     pub fn run(&mut self) -> RunExit {
         self.run_for(0)
     }
@@ -316,6 +321,7 @@ impl Cpu {
     pub fn run_for(&mut self, timeout_us: u64) -> RunExit {
         self.svc.set(None);
         self.bad_access.set(None);
+        self.last_fault.set(None);
         let begin = self.pc_with_thumb() as u64;
         if timeout_us != 0 {
             self.watchdog.arm(Duration::from_micros(timeout_us));
@@ -343,11 +349,14 @@ impl Cpu {
             Ok(()) if fired => RunExit::Timeout,
             Ok(()) => RunExit::Fault(format!("emulation stopped at pc {:#x}", self.pc())),
             Err(e) => match self.bad_access.take() {
-                Some((write, addr, size)) => RunExit::Fault(format!(
-                    "{e:?} at pc {:#x}: {} of {size} bytes at {addr:#x}",
-                    self.pc(),
-                    if write { "write" } else { "read" }
-                )),
+                Some((write, addr, size)) => {
+                    self.last_fault.set(Some((write, addr)));
+                    RunExit::Fault(format!(
+                        "{e:?} at pc {:#x}: {} of {size} bytes at {addr:#x}",
+                        self.pc(),
+                        if write { "write" } else { "read" }
+                    ))
+                }
                 None => RunExit::Fault(format!("{e:?} at pc {:#x}", self.pc())),
             },
         }

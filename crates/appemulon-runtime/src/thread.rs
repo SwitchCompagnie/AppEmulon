@@ -227,7 +227,11 @@ fn run_slice(m: &mut Machine, idx: usize) {
                 }
             }
             RunExit::Timeout => break,
-            RunExit::Fault(msg) => m.crash(&msg),
+            RunExit::Fault(msg) => {
+                if !crate::libc::extra3::deliver_fault(m) {
+                    m.crash(&msg);
+                }
+            }
         }
     }
     m.threads.list[idx].state = m.cpu.save();

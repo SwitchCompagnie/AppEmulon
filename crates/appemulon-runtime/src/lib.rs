@@ -298,7 +298,11 @@ impl Machine {
                         self.last_preempt = Instant::now();
                     }
                 }
-                RunExit::Fault(msg) => self.crash(&msg),
+                RunExit::Fault(msg) => {
+                    if !crate::libc::extra3::deliver_fault(self) {
+                        self.crash(&msg);
+                    }
+                }
             }
         }
     }
