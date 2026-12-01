@@ -242,8 +242,15 @@ fn init_with_data(m: &mut Machine) {
 
 fn init_with_url(m: &mut Machine) {
     let (this, _sel, url): (Id, Sel, Id) = m.args();
+    let remote = match crate::net::urlconn::contents_of_url(m, url) {
+        crate::net::urlconn::Contents::Blocked => return,
+        crate::net::urlconn::Contents::Done(r) => Some(r.ok()),
+        crate::net::urlconn::Contents::NotRemote => None,
+    };
     let is_file = msg(m, url, "isFileURL", &[]) & 0xff != 0;
-    let bytes = if is_file {
+    let bytes = if let Some(b) = remote {
+        b
+    } else if is_file {
         let p = msg(m, url, "path", &[]);
         let p = to_rust(m, p);
         m.fs.resolve(&p).and_then(|h| std::fs::read(h.host).ok())

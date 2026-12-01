@@ -5,6 +5,7 @@ mod covers;
 mod images;
 mod issue;
 mod library;
+mod network;
 mod playtime;
 mod runner;
 mod theme;

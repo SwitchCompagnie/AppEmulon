@@ -766,7 +766,7 @@ fn socket_create(m: &mut Machine) {
     }
     let fd = crate::libc::posix::alloc_fd(
         m,
-        crate::libc::posix::Fd::Socket(crate::libc::posix::SocketState { domain: family, kind, options: Vec::new(), nonblocking: false, port: 0, queue: std::collections::VecDeque::new() }),
+        crate::libc::posix::Fd::Socket(crate::libc::posix::SocketState { domain: family, kind, options: Vec::new(), nonblocking: false, port: 0, queue: std::collections::VecDeque::new(), host: None }),
     );
     let o = socket_new(m, fd, types, callout, ctx);
     m.ret_u32(o);

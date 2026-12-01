@@ -240,7 +240,12 @@ fn products_request_dealloc(m: &mut Machine) {
 }
 
 fn reachability_create_with_address(m: &mut Machine) {
-    let (_alloc, _addr): (GuestPtr, GuestPtr) = m.args();
+    let (_alloc, addr): (GuestPtr, GuestPtr) = m.args();
+    if crate::net::enabled(m) {
+        let o = crate::net::reach::create_with_address(m, addr);
+        m.ret_u32(o);
+        return;
+    }
     let cls = objc::class_named(m, "__SCNetworkReachability");
     let o = alloc_object(m, cls);
     m.ret_u32(o);
@@ -248,31 +253,58 @@ fn reachability_create_with_address(m: &mut Machine) {
 
 fn reachability_create_with_name(m: &mut Machine) {
     let (_alloc, name): (GuestPtr, GuestPtr) = m.args();
-    let _ = m.mem().cstr(name);
+    let n = m.mem().cstr(name);
+    if crate::net::enabled(m) {
+        let o = crate::net::reach::create_with_name(m, &n);
+        m.ret_u32(o);
+        return;
+    }
     let cls = objc::class_named(m, "__SCNetworkReachability");
     let o = alloc_object(m, cls);
     m.ret_u32(o);
 }
 
 fn reachability_get_flags(m: &mut Machine) {
-    let (_r, out): (Id, GuestPtr) = m.args();
-    m.mem_mut().write_u32(out, 0);
+    let (r, out): (Id, GuestPtr) = m.args();
+    let flags = if crate::net::enabled(m) { crate::net::reach::flags(m, r) } else { 0 };
+    m.mem_mut().write_u32(out, flags);
     m.ret_bool(true);
 }
 
 fn reachability_set_callback(m: &mut Machine) {
-    let (_r, _cb, _ctx): (Id, GuestPtr, GuestPtr) = m.args();
+    let (r, cb, ctx): (Id, GuestPtr, GuestPtr) = m.args();
+    if crate::net::enabled(m) {
+        let ok = crate::net::reach::set_callback(m, r, cb, ctx);
+        m.ret_bool(ok);
+        return;
+    }
     m.ret_bool(true);
 }
 
 fn reachability_schedule(m: &mut Machine) {
-    let (_r, _rl, _mode): (Id, GuestPtr, Id) = m.args();
+    let (r, _rl, _mode): (Id, GuestPtr, Id) = m.args();
+    if crate::net::enabled(m) {
+        let ok = crate::net::reach::schedule(m, r, true);
+        m.ret_bool(ok);
+        return;
+    }
     m.ret_bool(true);
 }
 
 fn reachability_set_queue(m: &mut Machine) {
-    let (_r, _q): (Id, GuestPtr) = m.args();
+    let (r, q): (Id, GuestPtr) = m.args();
+    if crate::net::enabled(m) {
+        let ok = crate::net::reach::schedule(m, r, q != 0);
+        m.ret_bool(ok);
+        return;
+    }
     m.ret_bool(true);
+}
+
+fn reachability_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, crate::objc::Sel) = m.args();
+    crate::net::reach::dealloc(m, this);
+    crate::objc::free_object(m, this);
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
@@ -411,6 +443,6 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[&[
         name: "__SCNetworkReachability",
         superclass: Some("NSObject"),
         class_methods: &[],
-        instance_methods: &[],
+        instance_methods: &[("dealloc", reachability_dealloc)],
     },
 ]];

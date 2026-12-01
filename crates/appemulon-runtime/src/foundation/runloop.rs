@@ -449,6 +449,7 @@ pub fn run_due(m: &mut Machine) -> bool {
     crate::libc::dispatch::pump(m);
     super::ops::pump(m);
     super::io::pump(m);
+    crate::net::pump(m);
     if crate::frameworks::cf3::pump(m) {
         did = true;
     }

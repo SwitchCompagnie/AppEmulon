@@ -453,6 +453,10 @@ fn socket_of(m: &mut Machine, fd: i32) -> Option<&mut SocketState> {
 
 fn bind(m: &mut Machine) {
     let (fd, addr, len): (i32, GuestPtr, u32) = m.args();
+    if crate::net::sock::is_host(m, fd) {
+        crate::net::sock::bind(m, fd, addr, len);
+        return;
+    }
     let bytes = m.mem().bytes(addr, len).to_vec();
     if super::loopback::is_udp4_fd(m, fd) {
         match super::loopback::bind(m, fd, bytes) {
@@ -477,7 +481,11 @@ fn bind(m: &mut Machine) {
 }
 
 fn listen(m: &mut Machine) {
-    let (fd, _backlog): (i32, i32) = m.args();
+    let (fd, backlog): (i32, i32) = m.args();
+    if crate::net::sock::is_host(m, fd) {
+        crate::net::sock::listen(m, fd, backlog);
+        return;
+    }
     if socket_of(m, fd).is_none() {
         set_errno(m, ENOTSOCK);
         m.ret_i32(-1);
@@ -487,7 +495,11 @@ fn listen(m: &mut Machine) {
 }
 
 fn accept(m: &mut Machine) {
-    let (fd, _addr, _len): (i32, GuestPtr, GuestPtr) = m.args();
+    let (fd, addr, len): (i32, GuestPtr, GuestPtr) = m.args();
+    if crate::net::sock::is_host(m, fd) {
+        crate::net::sock::accept(m, fd, addr, len);
+        return;
+    }
     let Some(nonblocking) = socket_of(m, fd).map(|s| s.nonblocking) else {
         set_errno(m, ENOTSOCK);
         m.ret_i32(-1);
@@ -504,7 +516,12 @@ fn accept(m: &mut Machine) {
 const MSG_DONTWAIT: i32 = 0x80;
 
 fn send(m: &mut Machine) {
-    let (fd, buf, len, _flags): (i32, GuestPtr, u32, i32) = m.args();
+    let (fd, buf, len, flags): (i32, GuestPtr, u32, i32) = m.args();
+    if crate::net::sock::is_host(m, fd) {
+        let data = m.mem().bytes(buf, len).to_vec();
+        crate::net::sock::send(m, fd, &data, flags, None);
+        return;
+    }
     if super::posix::is_socket_pair(m, fd) {
         let data = m.mem().bytes(buf, len).to_vec();
         let r = super::posix::write_fd(m, fd, &data);
@@ -518,6 +535,12 @@ fn send(m: &mut Machine) {
 
 fn recv(m: &mut Machine) {
     let (fd, buf, len, flags): (i32, GuestPtr, u32, i32) = m.args();
+    if crate::net::sock::is_host(m, fd) {
+        if let Some(r) = crate::net::sock::recv(m, fd, len, flags) {
+            crate::net::sock::deliver_recv(m, buf, 0, 0, r);
+        }
+        return;
+    }
     if let (true, Some((Some(id), _, nonblocking))) = (super::posix::is_socket_pair(m, fd), super::posix::pipe_of(m, fd)) {
         super::posix::pipe_read(m, fd, buf, len, id, nonblocking || flags & MSG_DONTWAIT != 0);
         return;

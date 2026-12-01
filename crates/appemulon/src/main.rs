@@ -49,6 +49,8 @@ enum Cmd {
         controls: Option<PathBuf>,
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=appemulon_runtime::MAX_RENDER_SCALE as i64))]
         render_scale: u32,
+        #[arg(long)]
+        network: bool,
     },
     Compat {
         #[command(subcommand)]
@@ -93,7 +95,8 @@ fn main() -> ExitCode {
             pad,
             controls,
             render_scale,
-        } => do_run(&input, &work, trace, stats, profile, screenshot, screenshot_frame, taps, phone, tilt_angle, pad.concat(), controls, render_scale),
+            network,
+        } => do_run(&input, &work, RunFlags { trace, stats, profile, network }, screenshot, screenshot_frame, taps, phone, tilt_angle, pad.concat(), controls, render_scale),
         Cmd::Compat { cmd } => return appemulon::compat::main(cmd),
     };
     match res {
@@ -155,12 +158,17 @@ fn do_check(input: &Path, work: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn do_run(
-    input: &Path,
-    work: &Path,
+struct RunFlags {
     trace: bool,
     stats: bool,
     profile: bool,
+    network: bool,
+}
+
+fn do_run(
+    input: &Path,
+    work: &Path,
+    flags: RunFlags,
     screenshot: Option<PathBuf>,
     screenshot_frame: u64,
     taps: Vec<(f32, f32, f64)>,
@@ -170,6 +178,7 @@ fn do_run(
     controls: Option<PathBuf>,
     render_scale: u32,
 ) -> Result<(), String> {
+    let RunFlags { trace, stats, profile, network } = flags;
     appemulon_runtime::set_render_scale(render_scale);
     let (bundle, image) = load(input, work)?;
     let controls = controls.unwrap_or_else(|| appemulon::controls_file(&bundle.identifier()));
@@ -193,6 +202,7 @@ fn do_run(
     }
     machine.open_window();
     machine.set_controls_file(&controls);
+    machine.options.network = network;
     machine.options.trace = trace;
     machine.options.stats = stats || profile;
     if profile {

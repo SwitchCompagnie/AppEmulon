@@ -67,6 +67,7 @@ enum Action {
     Details(usize),
     Remove(usize),
     Report(usize),
+    Network(usize, bool),
 }
 
 pub struct Browse {
@@ -286,6 +287,13 @@ impl App {
                     self.save();
                 }
             }
+            Some(Action::Network(i, on)) => {
+                if let Some(id) = self.entries.get(i).map(|e| e.bundle_id.clone()) {
+                    if let Err(e) = self.network.set(&id, on) {
+                        self.notice = Some(e);
+                    }
+                }
+            }
             None => {}
         }
     }
@@ -437,6 +445,10 @@ impl App {
             if ui.add_enabled(has_log, egui::Button::new("Details")).on_disabled_hover_text("No log yet: launch the game first").clicked() {
                 action = Some(Action::Details(i));
                 ui.close_menu();
+            }
+            let mut online = self.network.allowed(&e.bundle_id);
+            if ui.checkbox(&mut online, "Allow internet access").on_hover_text("Off by default: the game sees a device without internet. When on, the game can reach its servers through this PC (takes effect at the next launch).").changed() {
+                action = Some(Action::Network(i, online));
             }
             if ui.add_enabled(!busy, egui::Button::new("Remove from library")).on_hover_text("Your .ipa file is kept").clicked() {
                 action = Some(Action::Remove(i));

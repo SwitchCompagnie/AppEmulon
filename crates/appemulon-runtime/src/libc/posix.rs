@@ -154,6 +154,7 @@ pub struct SocketState {
     pub nonblocking: bool,
     pub port: u16,
     pub queue: std::collections::VecDeque<super::loopback::Datagram>,
+    pub host: Option<crate::net::sock::HostSock>,
 }
 
 const O_WRONLY: i32 = 1;
@@ -220,6 +221,9 @@ fn open(m: &mut Machine) {
 fn close(m: &mut Machine) {
     let (fd,): (i32,) = m.args();
     if let Some(f) = m.fw.libc.fds.remove(&fd) {
+        if let Fd::Socket(SocketState { host: Some(h), .. }) = &f {
+            crate::net::sock::close(h);
+        }
         pipe_ref(m, &f, -1);
         m.ret_i32(0);
     } else {
@@ -260,6 +264,12 @@ fn read(m: &mut Machine) {
         let bytes: Vec<u8> = (0..n.div_ceil(4)).flat_map(|_| super::stdlib::arc4_next(m).to_le_bytes()).take(n as usize).collect();
         m.mem_mut().write_bytes(buf, &bytes);
         m.ret_i32(n as i32);
+        return;
+    }
+    if crate::net::sock::is_host(m, fd) {
+        if let Some(r) = crate::net::sock::recv(m, fd, n, 0) {
+            crate::net::sock::deliver_recv(m, buf, 0, 0, r);
+        }
         return;
     }
     let mut tmp = vec![0u8; n as usize];
@@ -370,6 +380,10 @@ fn pwrite(m: &mut Machine) {
 fn write(m: &mut Machine) {
     let (fd, buf, n): (i32, GuestPtr, u32) = m.args();
     let data = m.mem().bytes(buf, n).to_vec();
+    if crate::net::sock::is_host(m, fd) {
+        crate::net::sock::send(m, fd, &data, 0, None);
+        return;
+    }
     let r = write_fd(m, fd, &data);
     m.ret_i32(r);
 }
@@ -593,12 +607,24 @@ fn getuid(m: &mut Machine) {
 }
 
 fn socket(m: &mut Machine) {
-    let (domain, kind, _proto): (i32, i32, i32) = m.args();
+    let (domain, kind, proto): (i32, i32, i32) = m.args();
     if domain != 2 && domain != 30 && domain != 1 {
         set_errno(m, 47);
         m.ret_i32(-1);
         return;
     }
+    let host = if crate::net::enabled(m) && domain != 1 {
+        match crate::net::sock::create(domain, kind, proto) {
+            Ok(h) => Some(h),
+            Err(e) => {
+                set_errno(m, e);
+                m.ret_i32(-1);
+                return;
+            }
+        }
+    } else {
+        None
+    };
     let fd = alloc_fd(
         m,
         Fd::Socket(SocketState {
@@ -608,6 +634,7 @@ fn socket(m: &mut Machine) {
             nonblocking: false,
             port: 0,
             queue: std::collections::VecDeque::new(),
+            host,
         }),
     );
     m.ret_i32(fd);
@@ -621,7 +648,11 @@ fn with_socket(m: &mut Machine, fd: i32) -> Option<&mut SocketState> {
 }
 
 fn connect(m: &mut Machine) {
-    let (fd, _addr, _len): (i32, GuestPtr, u32) = m.args();
+    let (fd, addr, len): (i32, GuestPtr, u32) = m.args();
+    if crate::net::sock::is_host(m, fd) {
+        crate::net::sock::connect(m, fd, addr, len);
+        return;
+    }
     if with_socket(m, fd).is_none() {
         set_errno(m, 38);
         m.ret_i32(-1);
@@ -634,6 +665,13 @@ fn connect(m: &mut Machine) {
 fn setsockopt(m: &mut Machine) {
     let (fd, level, name, val, len): (i32, i32, i32, GuestPtr, u32) = m.args();
     let data = if val != 0 { m.mem().bytes(val, len).to_vec() } else { Vec::new() };
+    if crate::net::sock::is_host(m, fd) {
+        if let Err(e) = crate::net::sock::set_option(m, fd, level, name, &data) {
+            set_errno(m, e);
+            m.ret_i32(-1);
+            return;
+        }
+    }
     match with_socket(m, fd) {
         Some(s) => {
             s.options.retain(|(l, n, _)| !(*l == level && *n == name));
@@ -649,6 +687,22 @@ fn setsockopt(m: &mut Machine) {
 
 fn getsockopt(m: &mut Machine) {
     let (fd, level, name, val, lenp): (i32, i32, i32, GuestPtr, GuestPtr) = m.args();
+    match crate::net::sock::get_option(m, fd, level, name) {
+        Some(Ok(data)) => {
+            let cap = m.mem().read_u32(lenp) as usize;
+            let n = data.len().min(cap);
+            m.mem_mut().write_bytes(val, &data[..n]);
+            m.mem_mut().write_u32(lenp, n as u32);
+            m.ret_i32(0);
+            return;
+        }
+        Some(Err(e)) => {
+            set_errno(m, e);
+            m.ret_i32(-1);
+            return;
+        }
+        None => {}
+    }
     let Some(s) = with_socket(m, fd) else {
         set_errno(m, 38);
         m.ret_i32(-1);
@@ -674,7 +728,11 @@ fn getsockopt(m: &mut Machine) {
 }
 
 fn shutdown(m: &mut Machine) {
-    let (fd, _how): (i32, i32) = m.args();
+    let (fd, how): (i32, i32) = m.args();
+    if crate::net::sock::is_host(m, fd) {
+        crate::net::sock::shutdown(m, fd, how);
+        return;
+    }
     if with_socket(m, fd).is_some() {
         set_errno(m, 57);
     } else {
@@ -721,7 +779,8 @@ fn ioctl(m: &mut Machine) {
             m.ret_i32(0);
         }
         (0x4004667f, Some(Fd::Socket(_))) => {
-            m.mem_mut().write_u32(arg, 0);
+            let n = crate::net::sock::bytes_available(m, fd).unwrap_or(0);
+            m.mem_mut().write_u32(arg, n);
             m.ret_i32(0);
         }
         (_, Some(_)) => {
@@ -759,6 +818,10 @@ fn select(m: &mut Machine) {
     let (nfds, r, w, e, timeout): (i32, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
     let want_r = fd_set_members(m, r, nfds);
     let want_w = fd_set_members(m, w, nfds);
+    if want_r.iter().chain(want_w.iter()).any(|fd| crate::net::sock::is_host(m, *fd)) {
+        net_select(m, nfds, (r, w, e), want_r, want_w, timeout);
+        return;
+    }
     let ready_r: Vec<i32> = want_r.iter().copied().filter(|fd| super::loopback::readable(m, *fd) || pipe_readable(m, *fd)).collect();
     let ready_w: Vec<i32> = want_w.iter().copied().filter(|fd| super::loopback::is_udp4_fd(m, *fd) || pipe_writable(m, *fd)).collect();
     if ready_r.is_empty() && ready_w.is_empty() && timeout == 0 && !want_r.is_empty() {
@@ -797,9 +860,55 @@ fn select(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn fd_readable(m: &Machine, fd: i32) -> bool {
+    match crate::net::sock::readiness(m, fd) {
+        Some((r, _)) => r,
+        None => super::loopback::readable(m, fd) || pipe_readable(m, fd),
+    }
+}
+
+fn fd_writable(m: &Machine, fd: i32) -> bool {
+    match crate::net::sock::readiness(m, fd) {
+        Some((_, w)) => w,
+        None => super::loopback::is_udp4_fd(m, fd) || pipe_writable(m, fd),
+    }
+}
+
+fn net_select(m: &mut Machine, nfds: i32, sets: (GuestPtr, GuestPtr, GuestPtr), want_r: Vec<i32>, want_w: Vec<i32>, timeout: GuestPtr) {
+    let (r, w, e) = sets;
+    let limit = if timeout == 0 {
+        None
+    } else {
+        let secs = m.mem().read_u32(timeout) as u64;
+        let us = m.mem().read_u32(timeout + 4) as u64;
+        Some(std::time::Duration::from_micros(secs * 1_000_000 + us))
+    };
+    let (wr, ww) = (want_r.clone(), want_w.clone());
+    let ready = move |m: &Machine| wr.iter().any(|fd| fd_readable(m, *fd)) || ww.iter().any(|fd| fd_writable(m, *fd));
+    if !limit.is_some_and(|d| d.is_zero()) && matches!(crate::net::wait(m, "select()", limit, ready), crate::net::Wait::Blocked) {
+        return;
+    }
+    let ready_r: Vec<i32> = want_r.iter().copied().filter(|fd| fd_readable(m, *fd)).collect();
+    let ready_w: Vec<i32> = want_w.iter().copied().filter(|fd| fd_writable(m, *fd)).collect();
+    fd_set_clear(m, r, nfds);
+    fd_set_clear(m, w, nfds);
+    fd_set_clear(m, e, nfds);
+    for fd in &ready_r {
+        fd_set_add(m, r, *fd);
+    }
+    for fd in &ready_w {
+        fd_set_add(m, w, *fd);
+    }
+    m.ret_i32((ready_r.len() + ready_w.len()) as i32);
+}
+
 fn gethostbyname(m: &mut Machine) {
     let (name,): (GuestPtr,) = m.args();
     let n = if name == 0 { String::new() } else { m.mem().cstr(name) };
+    if crate::net::enabled(m) {
+        crate::net::dns::gethostbyname(m, &n, 2);
+        return;
+    }
     let addr = if n.eq_ignore_ascii_case("localhost") || n.eq_ignore_ascii_case(crate::uikit::device_model()) {
         Some(std::net::Ipv4Addr::LOCALHOST)
     } else {
