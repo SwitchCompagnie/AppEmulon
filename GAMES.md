@@ -72,6 +72,9 @@ Each game was tested with the version shown. Another version of the same game ma
 | Super Hockey | 1.0 | Reaches the main menu |
 | Pong World | 1.2 | Plays its intro comic |
 | The Simpsons Arcade | 1.1.43 | Reaches gameplay |
+| Candy Ninja 2 | 1.1 | Reaches the main menu |
+| SAS: Zombie Assault 3 | 2.025 | Reaches the loadout menu |
+| Jumping Knights | 1.2.0 | Reaches the main menu |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |
