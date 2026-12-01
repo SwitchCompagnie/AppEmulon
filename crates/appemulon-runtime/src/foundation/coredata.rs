@@ -188,6 +188,7 @@ struct Context {
     inserted: Vec<Id>,
     updated: Vec<Id>,
     deleted: Vec<Id>,
+    merge_policy: Id,
 }
 
 pub struct Managed {
@@ -599,7 +600,7 @@ fn psc_dealloc(m: &mut Machine) {
 
 fn ctx_init(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    m.objc.set_host(this, Context { kind: 0, queue: 0, coordinator: NIL, inserted: Vec::new(), updated: Vec::new(), deleted: Vec::new() });
+    m.objc.set_host(this, Context { kind: 0, queue: 0, coordinator: NIL, inserted: Vec::new(), updated: Vec::new(), deleted: Vec::new(), merge_policy: NIL });
     m.ret_u32(this);
 }
 
@@ -609,13 +610,13 @@ fn ctx_init_type(m: &mut Machine) {
         m.crash(&format!("NSManagedObjectContext concurrency type {kind} is invalid"));
     }
     let queue = if kind == 1 { crate::libc::dispatch::new_serial_queue(m, "NSManagedObjectContext private queue") } else { 0 };
-    m.objc.set_host(this, Context { kind, queue, coordinator: NIL, inserted: Vec::new(), updated: Vec::new(), deleted: Vec::new() });
+    m.objc.set_host(this, Context { kind, queue, coordinator: NIL, inserted: Vec::new(), updated: Vec::new(), deleted: Vec::new(), merge_policy: NIL });
     m.ret_u32(this);
 }
 
 fn ctx(m: &mut Machine, this: Id) -> &mut Context {
     if m.objc.host::<Context>(this).is_none() {
-        m.objc.set_host(this, Context { kind: 0, queue: 0, coordinator: NIL, inserted: Vec::new(), updated: Vec::new(), deleted: Vec::new() });
+        m.objc.set_host(this, Context { kind: 0, queue: 0, coordinator: NIL, inserted: Vec::new(), updated: Vec::new(), deleted: Vec::new(), merge_policy: NIL });
     }
     m.objc.host_mut::<Context>(this).expect("context")
 }
@@ -793,6 +794,7 @@ fn ctx_dealloc(m: &mut Machine) {
     if let Some(c) = m.objc.host_mut::<Context>(this) {
         let mut all = std::mem::take(&mut c.inserted);
         all.push(c.coordinator);
+        all.push(c.merge_policy);
         let queue = c.queue;
         crate::foundation::util::release_all(m, &all);
         if queue != 0 {
@@ -834,6 +836,10 @@ fn string_const(m: &mut Machine, v: &str) -> GuestPtr {
     let c = m.alloc_static(4);
     m.mem_mut().write_u32(c, o);
     c
+}
+
+fn k_sqlite_error_domain(m: &mut Machine) -> GuestPtr {
+    string_const(m, "NSSQLiteErrorDomain")
 }
 
 fn k_migrate(m: &mut Machine) -> GuestPtr {
@@ -880,8 +886,80 @@ fn mo_description(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+struct MergePolicy {
+    kind: u32,
+}
+
+fn merge_policy(m: &mut Machine, kind: u32) -> Id {
+    if let Some(p) = m.fw.foundation.merge_policies.get(&kind) {
+        return *p;
+    }
+    let cls = objc::class_named(m, "NSMergePolicy");
+    let o = objc::alloc_object(m, cls);
+    m.objc.set_host(o, MergePolicy { kind });
+    m.fw.foundation.merge_policies.insert(kind, o);
+    o
+}
+
+fn policy_cell(m: &mut Machine, kind: u32) -> GuestPtr {
+    let o = merge_policy(m, kind);
+    let c = m.alloc_static(4);
+    m.mem_mut().write_u32(c, o);
+    c
+}
+
+fn k_error_policy(m: &mut Machine) -> GuestPtr {
+    policy_cell(m, 0)
+}
+
+fn k_store_trump_policy(m: &mut Machine) -> GuestPtr {
+    policy_cell(m, 1)
+}
+
+fn k_object_trump_policy(m: &mut Machine) -> GuestPtr {
+    policy_cell(m, 2)
+}
+
+fn k_overwrite_policy(m: &mut Machine) -> GuestPtr {
+    policy_cell(m, 3)
+}
+
+fn k_rollback_policy(m: &mut Machine) -> GuestPtr {
+    policy_cell(m, 4)
+}
+
+fn policy_init_type(m: &mut Machine) {
+    let (this, _sel, kind): (Id, Sel, u32) = m.args();
+    if kind > 4 {
+        m.crash(&format!("NSMergePolicy type {kind} is invalid"));
+    }
+    m.objc.set_host(this, MergePolicy { kind });
+    m.ret_u32(this);
+}
+
+fn policy_type(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<MergePolicy>(this).map(|p| p.kind).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn ctx_merge_policy(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let p = ctx(m, this).merge_policy;
+    let r = if p == NIL { merge_policy(m, 0) } else { p };
+    m.ret_u32(r);
+}
+
+fn ctx_set_merge_policy(m: &mut Machine) {
+    let (this, _sel, p): (Id, Sel, Id) = m.args();
+    objc::retain(m, p);
+    let old = std::mem::replace(&mut ctx(m, this).merge_policy, p);
+    objc::release(m, old);
+}
+
 pub const DATA: &[(&str, DataFn)] = &[
     ("_NSSQLiteStoreType", k_sqlite),
+    ("_NSSQLiteErrorDomain", k_sqlite_error_domain),
     ("_NSMigratePersistentStoresAutomaticallyOption", k_migrate),
     ("_NSInferMappingModelAutomaticallyOption", k_infer_mapping),
     ("_NSInMemoryStoreType", k_in_memory),
@@ -890,9 +968,20 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSUpdatedObjectsKey", k_updated),
     ("_NSDeletedObjectsKey", k_deleted),
     ("_NSManagedObjectContextDidSaveNotification", k_did_save),
+    ("_NSErrorMergePolicy", k_error_policy),
+    ("_NSMergeByPropertyStoreTrumpMergePolicy", k_store_trump_policy),
+    ("_NSMergeByPropertyObjectTrumpMergePolicy", k_object_trump_policy),
+    ("_NSOverwriteMergePolicy", k_overwrite_policy),
+    ("_NSRollbackMergePolicy", k_rollback_policy),
 ];
 
 pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "NSMergePolicy",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[("initWithMergeType:", policy_init_type), ("mergeType", policy_type)],
+    },
     ClassTemplate {
         name: "NSPropertyDescription",
         superclass: Some("NSObject"),
@@ -986,6 +1075,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initWithConcurrencyType:", ctx_init_type),
             ("persistentStoreCoordinator", ctx_coordinator),
             ("setPersistentStoreCoordinator:", ctx_set_coordinator),
+            ("mergePolicy", ctx_merge_policy),
+            ("setMergePolicy:", ctx_set_merge_policy),
             ("performBlock:", ctx_perform),
             ("performBlockAndWait:", ctx_perform_and_wait),
             ("insertObject:", ctx_insert),

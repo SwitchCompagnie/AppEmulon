@@ -643,10 +643,17 @@ fn assign_cstr(m: &mut Machine) {
 }
 
 fn rbegin(m: &mut Machine) {
-    let (s,): (GuestPtr,) = m.args();
+    let (dest, (s,)): (GuestPtr, (GuestPtr,)) = m.args_stret();
     leak(m, s);
     let r = data_ptr(m, s) + length(m, s);
-    m.ret_u32(r);
+    m.mem_mut().write_u32(dest, r);
+}
+
+fn rend(m: &mut Machine) {
+    let (dest, (s,)): (GuestPtr, (GuestPtr,)) = m.args_stret();
+    leak(m, s);
+    let r = data_ptr(m, s);
+    m.mem_mut().write_u32(dest, r);
 }
 
 fn resize_to(m: &mut Machine, s: GuestPtr, n: u32, c: u8) {
@@ -938,6 +945,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSs6appendEPKc", append_cstr),
     ("__ZNSs6assignEPKc", assign_cstr),
     ("__ZNSs6rbeginEv", rbegin),
+    ("__ZNSs4rendEv", rend),
     ("__ZNSs6resizeEm", resize),
     ("__ZNSs6resizeEmc", resize_char),
     ("__ZNSs7replaceEmmPKc", replace_cstr),

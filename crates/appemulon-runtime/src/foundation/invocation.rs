@@ -141,7 +141,7 @@ fn kind(t: &str) -> u8 {
     b.get(i).copied().unwrap_or(b'v')
 }
 
-fn host_types(m: &Machine, cls: Class, name: &str) -> String {
+pub fn host_types(m: &Machine, cls: Class, name: &str) -> String {
     let mut c = cls;
     while c != 0 {
         let (class_name, meta) = match m.objc.classes.get(&c) {

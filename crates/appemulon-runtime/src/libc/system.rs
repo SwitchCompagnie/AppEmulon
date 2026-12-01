@@ -531,10 +531,9 @@ fn backtrace(m: &mut Machine) {
     m.ret_i32(f.len() as i32);
 }
 
-fn backtrace_symbols(m: &mut Machine) {
-    let (buf, size): (GuestPtr, i32) = m.args();
+fn symbol_lines(m: &Machine, buf: GuestPtr, size: i32) -> Vec<String> {
     let exe = m.bundle.executable_name().to_string();
-    let lines: Vec<String> = (0..size.max(0) as u32)
+    (0..size.max(0) as u32)
         .map(|i| {
             let a = m.mem().read_u32(buf + i * 4);
             let sym = match m.dyld.symbol_at(a) {
@@ -543,7 +542,19 @@ fn backtrace_symbols(m: &mut Machine) {
             };
             format!("{i:<4}{exe:<35} {a:#010x} {sym}")
         })
-        .collect();
+        .collect()
+}
+
+fn backtrace_symbols_fd(m: &mut Machine) {
+    let (buf, size, fd): (GuestPtr, i32, i32) = m.args();
+    for l in symbol_lines(m, buf, size) {
+        super::posix::write_fd(m, fd, format!("{l}\n").as_bytes());
+    }
+}
+
+fn backtrace_symbols(m: &mut Machine) {
+    let (buf, size): (GuestPtr, i32) = m.args();
+    let lines = symbol_lines(m, buf, size);
     let table = size.max(0) as u32 * 4;
     let total: u32 = table + lines.iter().map(|l| l.len() as u32 + 1).sum::<u32>();
     let p = m.heap.alloc(total.max(4));
@@ -667,6 +678,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_if_nametoindex", if_nametoindex),
     ("_backtrace", backtrace),
     ("_backtrace_symbols", backtrace_symbols),
+    ("_backtrace_symbols_fd", backtrace_symbols_fd),
     ("_dladdr", dladdr),
     ("__dyld_image_count", dyld_image_count),
     ("__dyld_get_image_header", dyld_image_header),

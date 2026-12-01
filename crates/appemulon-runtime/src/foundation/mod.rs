@@ -81,6 +81,7 @@ pub struct State {
     pub runloop_continue: GuestPtr,
     pub invoke_frames: Vec<invocation::InvokeFrame>,
     pub invoke_return: GuestPtr,
+    pub merge_policies: HashMap<u32, Id>,
     pub thread_runloops: HashMap<u32, Id>,
     pub url_resources: HashMap<(String, String), Id>,
     pub bundles: HashMap<String, Id>,

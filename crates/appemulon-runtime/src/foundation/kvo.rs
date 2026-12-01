@@ -73,16 +73,13 @@ pub fn notify(m: &mut Machine, target: Id, key: Id) {
 fn method_return_type(m: &mut Machine, cls: u32, sel: u32) -> Option<u8> {
     let meth = m.objc.find_method(cls, sel)?;
     let types = m.mem().read_u32(meth.handle + 4);
-    if types == 0 {
-        return None;
-    }
-    let t = m.mem().read_u8(types);
-    let t = if matches!(t, b'r' | b'n' | b'N' | b'o' | b'O' | b'R' | b'V') {
-        m.mem().read_u8(types + 1)
+    let raw = if types == 0 {
+        let name = objc::sel_name(m, sel);
+        super::invocation::host_types(m, cls, &name).into_bytes()
     } else {
-        t
+        m.mem().cstr(types).into_bytes()
     };
-    Some(t)
+    raw.into_iter().find(|c| !b"rnNoORV".contains(c))
 }
 
 fn box_scalar(m: &mut Machine, t: u8, lo: u32, hi: u32) -> Id {
