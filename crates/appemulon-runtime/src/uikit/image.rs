@@ -442,6 +442,7 @@ pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[
     ("_UIGraphicsBeginImageContextWithOptions", ui_begin_image_context_options),
     ("_UIGraphicsGetImageFromCurrentImageContext", ui_image_from_context),
     ("_UIGraphicsEndImageContext", ui_end_image_context),
+    ("_UIAccessibilityIsVoiceOverRunning", voice_over_running),
 ];
 
 pub fn write_to_saved_photos_album(m: &mut Machine) {
@@ -525,3 +526,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("dealloc", dealloc),
     ],
 }];
+
+fn voice_over_running(m: &mut Machine) {
+    m.ret_bool(false);
+}

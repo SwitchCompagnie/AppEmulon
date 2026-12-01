@@ -83,6 +83,7 @@ pub struct State {
     pub localeconv: GuestPtr,
     pub rune_locale: GuestPtr,
     pub hostent: GuestPtr,
+    pub h_errno: i32,
     pub dispatch: dispatch::DispatchState,
     pub pthread: pthread::PthreadState,
     pub system: system::State,

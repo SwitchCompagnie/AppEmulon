@@ -3629,6 +3629,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGRectGetMaxX", rect_get_max_x),
     ("_CGRectGetMaxY", rect_get_max_y),
     ("_CGRectInset", rect_inset),
+    ("_CGRectDivide", rect_divide),
     ("_CGRectOffset", rect_offset),
     ("_CGRectContainsPoint", rect_contains_point),
     ("_CGRectIntersectsRect", rect_intersects),
@@ -3797,3 +3798,28 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[&[
     ClassTemplate { name: "CGLayer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", layer_dealloc)] },
     ClassTemplate { name: "CGDataProvider", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", provider_dealloc)] },
 ]];
+
+fn rect_divide(m: &mut Machine) {
+    let (r, slice, remainder, amount, edge): (Rect, GuestPtr, GuestPtr, f32, u32) = m.args();
+    let (a, b) = if r.x.is_infinite() || r.y.is_infinite() {
+        let null = Rect::new(f32::INFINITY, f32::INFINITY, 0.0, 0.0);
+        (null, null)
+    } else {
+        let s = r.standardized();
+        let along = if edge == 0 || edge == 2 { s.w } else { s.h };
+        let d = amount.max(0.0).min(along);
+        match edge {
+            0 => (Rect::new(s.x, s.y, d, s.h), Rect::new(s.x + d, s.y, s.w - d, s.h)),
+            1 => (Rect::new(s.x, s.y, s.w, d), Rect::new(s.x, s.y + d, s.w, s.h - d)),
+            2 => (Rect::new(s.x + s.w - d, s.y, d, s.h), Rect::new(s.x, s.y, s.w - d, s.h)),
+            3 => (Rect::new(s.x, s.y + s.h - d, s.w, d), Rect::new(s.x, s.y, s.w, s.h - d)),
+            _ => m.crash(&format!("CGRectDivide: unknown edge {edge}")),
+        }
+    };
+    if slice != 0 {
+        a.write(m.mem_mut(), slice);
+    }
+    if remainder != 0 {
+        b.write(m.mem_mut(), remainder);
+    }
+}

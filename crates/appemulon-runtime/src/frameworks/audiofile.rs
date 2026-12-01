@@ -602,6 +602,7 @@ fn close(m: &mut Machine) {
 fn property_size(f: &AudioFile, id: u32) -> Option<u32> {
     Some(match &id.to_be_bytes() {
         b"dfmt" => 40,
+        b"flst" => 48,
         b"ffmt" | b"psze" | b"pkub" | b"brat" | b"optm" => 4,
         b"bcnt" | b"pcnt" | b"doff" | b"edur" => 8,
         b"cmap" if f.format.channels <= 2 => 12,
@@ -613,7 +614,7 @@ fn property_size(f: &AudioFile, id: u32) -> Option<u32> {
 }
 
 fn known_property(id: u32) -> bool {
-    matches!(&id.to_be_bytes(), b"dfmt" | b"ffmt" | b"psze" | b"pkub" | b"brat" | b"optm" | b"bcnt" | b"pcnt" | b"doff" | b"edur" | b"cmap" | b"mgic" | b"pnfo" | b"frpk" | b"pkfr")
+    matches!(&id.to_be_bytes(), b"dfmt" | b"flst" | b"ffmt" | b"psze" | b"pkub" | b"brat" | b"optm" | b"bcnt" | b"pcnt" | b"doff" | b"edur" | b"cmap" | b"mgic" | b"pnfo" | b"frpk" | b"pkfr")
 }
 
 fn get_property_info(m: &mut Machine) {
@@ -689,6 +690,10 @@ fn get_property(m: &mut Machine) {
         m.mem_mut().write_bytes(out, &cookie);
     } else if &id.to_be_bytes() == b"dfmt" {
         format.write(m, out);
+    } else if &id.to_be_bytes() == b"flst" {
+        format.write(m, out);
+        let tag: u32 = if format.channels == 1 { (100 << 16) | 1 } else { (101 << 16) | 2 };
+        m.mem_mut().write_u32(out + 40, tag);
     } else {
         m.mem_mut().write_bytes(out, &words);
     }

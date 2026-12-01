@@ -629,6 +629,7 @@ fn gethostbyname(m: &mut Machine) {
         n.parse::<std::net::Ipv4Addr>().ok()
     };
     let Some(addr) = addr else {
+        m.fw.libc.h_errno = 1;
         m.ret_u32(0);
         return;
     };
@@ -707,5 +708,32 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_ioctl", ioctl),
     ("_select", select),
     ("_gethostbyname", gethostbyname),
+    ("_herror", herror),
+    ("_hstrerror", hstrerror),
     ("_getservbyname", getservbyname),
 ];
+
+fn h_error_text(e: i32) -> &'static str {
+    match e {
+        0 => "Resolver Error 0 (no error)",
+        1 => "Unknown host",
+        2 => "Host name lookup failure",
+        3 => "Unknown server error",
+        4 => "No address associated with name",
+        _ => "Unknown resolver error",
+    }
+}
+
+fn herror(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let text = h_error_text(m.fw.libc.h_errno);
+    let prefix = if s == 0 { String::new() } else { m.mem().cstr(s) };
+    let line = if prefix.is_empty() { format!("{text}\n") } else { format!("{prefix}: {text}\n") };
+    super::write_stderr(line.as_bytes());
+}
+
+fn hstrerror(m: &mut Machine) {
+    let (e,): (i32,) = m.args();
+    let p = m.alloc_static_cstr(h_error_text(e));
+    m.ret_u32(p);
+}
