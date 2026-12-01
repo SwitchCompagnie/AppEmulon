@@ -640,6 +640,25 @@ mod tests {
     }
 
     #[test]
+    fn thread_specific() {
+        use super::super::pthread::{GETSPECIFIC, SETSPECIFIC};
+        const TSD: u32 = 0x40_0000;
+        let mut r = Rig::new();
+        let get = r.load(&GETSPECIFIC, true);
+        let set = r.load(&SETSPECIFIC, true);
+        assert_eq!(r.call(get, [300, 0, 0, 0]), None);
+        assert_eq!(r.call(set, [300, 5, 0, 0]), None);
+        r.cpu.set_thread_register(TSD);
+        for k in [0u32, 1, 256, 300, 767] {
+            assert_eq!(r.call(set, [k, k * 7 + 1, 0, 0]), Some((0, k * 7 + 1)));
+            assert_eq!(r.cpu.mem().read_u32(TSD + k * 4), k * 7 + 1);
+            assert_eq!(r.call(get, [k, 0, 0, 0]).map(|v| v.0), Some(k * 7 + 1));
+        }
+        assert_eq!(r.call(get, [768, 0, 0, 0]), None);
+        assert_eq!(r.call(set, [768, 1, 0, 0]), None);
+    }
+
+    #[test]
     fn multiply64() {
         let mut r = Rig::new();
         let code = r.load(&MULDI3, false);
