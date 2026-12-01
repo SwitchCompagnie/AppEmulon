@@ -174,6 +174,27 @@ To make the Windows installer, install [NSIS](https://nsis.sourceforge.io) and r
 every few seconds, or `--trace` to log every system call the game makes. `appemulon check game.ipa` lists what a
 game needs that AppEmulon doesn't have yet. `appemulon run --help` lists all options.
 
+**Compatibility runs.** [`compat/games.toml`](compat/games.toml) lists every tested game with its score out of 10,
+its status, its `.ipa` file name, the frame to capture (`frames`) and optional `taps` (same syntax as `--tap`).
+[GAMES.md](GAMES.md) is generated from it with `appemulon compat games-md` (`--check` fails if it is out of date).
+
+```
+appemulon compat run --out runs/base --ipa-dir D:\ipas --jobs 3
+appemulon compat run --out runs/new --ipa-dir D:\ipas --jobs 3 --baseline runs/base
+appemulon compat compare --baseline runs/base --current runs/new
+```
+
+`compat run` starts every game whose `.ipa` is in `--ipa-dir` (default: `Downloads` in your home folder), each
+with a fresh save folder, and stops it a few seconds (`--settle`) after the screenshot frame, or after `--timeout`
+seconds. It writes `report.md`, `report.json`, `shots/` and `logs/` to `--out`, with frames, fps and crash lines
+taken from `--stats`. With `--baseline` (or `compat compare`) it lists the regressions: a game that now crashes or
+no longer reaches its frame, a screenshot that changed too much (the screenshot is cut into a 24×24 grid and a
+cell counts as changed when its average colour moves by more than `--shot-threshold`; more than
+`--shot-tolerance` percent of changed cells is a regression, and a red diff image goes to `diffs/`), or a peak fps
+drop above `--fps-tolerance` percent. Small animations stay under the defaults. It exits with 1 when
+it finds a regression and 2 when the run itself fails. `--only <name>` and `--min-score <n>` pick games, and
+`--keep-work` keeps the extracted apps (in `--work`, a temporary folder by default) for the next run.
+
 The code is in `crates/`:
 
 | Folder | What it does |

@@ -1,0 +1,1064 @@
+[[game]]
+name = "TETRIS"
+bundle_id = "com.ea.tetris2011.bv"
+version = "1.1.10"
+score = 9
+status = "Plays smoothly"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Paper Toss 2"
+bundle_id = "com.backflipstudios.papertoss2"
+version = "1.2.2"
+score = 9
+status = "Plays smoothly"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Zuma's Revenge HD (iPad)"
+bundle_id = "com.popcap.ios.ZumaHD"
+version = "1.1"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Need for Speed Undercover"
+bundle_id = "com.ea.nfsucbven"
+version = "1.2.5"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Bejeweled Blitz"
+bundle_id = "com.popcap.ios.BejBlitz"
+version = "1.11.0"
+score = 7
+status = "Playable, a bit slow"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Candy Crush Saga"
+bundle_id = "com.midasplayer.apps.candycrushsaga"
+version = "1.0"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Zombie Lane"
+bundle_id = "com.digitalchocolate.idead"
+version = "1.2.7"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Cartoon Wars"
+bundle_id = "Cartoon-Wars"
+version = "1.0.3"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Minecraft – Pocket Edition"
+bundle_id = "com.mojang.minecraftpe"
+version = "0.1.2"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Bomberman Touch"
+bundle_id = "jp.co.hudson.BombermanTouch"
+version = "2.5"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Arkanoid"
+bundle_id = "jp.co.taito.ARKANOID"
+version = "1.0"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Nyan Cat Adventure"
+bundle_id = "com.21stgames.nyancatadventure"
+version = "1.0"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Temple Run"
+bundle_id = "com.imangi.templerun"
+version = "1.5"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Mega Run"
+bundle_id = "com.getsetgames.megarun"
+version = "1.6.1"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Rabbids Go Phone Again"
+bundle_id = "UBI-005-WW"
+version = "1.1.5"
+score = 8
+status = "Playable, the photo mode uses the PC webcam"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Crafted"
+bundle_id = "com.Pickl.Crafted"
+version = "1.0.2"
+score = 8
+status = "Playable (first start takes about 20 seconds)"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Asphalt 5"
+bundle_id = "com.gameloft.Asphalt5"
+version = "1.1.0"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Doodle Jump (free)"
+bundle_id = "com.limasky.doodlejumpfree"
+version = "1.0"
+score = 8
+status = "Playable (hold ← or → to tilt)"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Fruit Ninja HD (iPad)"
+bundle_id = "com.Halfbrick.FruitNinjaHD"
+version = "1.8.2"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Angry Birds Rio HD (iPad)"
+bundle_id = "com.rovio.angrybirdsriohd"
+version = "1.4.3"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Tower Bloxx: New York"
+bundle_id = "com.digitalchocolate.iGothamFull"
+version = "1.0.2"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Angry Birds HD Free (iPad)"
+bundle_id = "com.rovio.angrybirdshdfree"
+version = "1.0.0"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Chuck Norris: Bring On the Pain!"
+bundle_id = "com.ludigames.ChuckNorris"
+version = "1.0.9"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Asphalt 7: Heat"
+bundle_id = "com.gameloft.Asphalt7"
+version = "1.0.0"
+score = 2
+status = "Reaches the title screen (first start takes about a minute)"
+ipa = "Asphalt7-(com.gameloft.Asphalt7)-1.0.0-(iOS_4.0)-3d3e6c32c309c4f296e8d3d571959322.ipa"
+frames = 2400
+timeout = 240
+
+[[game]]
+name = "Ninja (Ketchapp)"
+bundle_id = "com.ketchapp.ninja"
+version = "1.1.1"
+score = 4
+status = "Reaches gameplay"
+ipa = "Ninja-(com.ketchapp.ninja)-1.1.1-(iOS_6.0)-72bfdb2314eed35527ad8e45ac31c382.ipa"
+frames = 600
+
+[[game]]
+name = "Zombie Carnaval"
+bundle_id = "net.mobigame.ZombieCarnaval"
+version = "1.0.0"
+score = 3
+status = "Reaches the main menu"
+ipa = "Z.Carnaval-(net.mobigame.ZombieCarnaval)-1.0.0-(iOS_3.0)-a32dde563eea382b89f5fd1df35eab9d.ipa"
+frames = 600
+
+[[game]]
+name = "Iron Man 2 HD (iPad)"
+bundle_id = "com.gameloft.IronMan2iPad"
+version = "1.0.0"
+score = 2
+status = "Reaches the title screen (use the turn button on the left to hold it upright)"
+ipa = "IronMan2-(com.gameloft.IronMan2iPad)-1.0.0-(iOS_3.2)-86f4f68b7167e414f2f61dd729f0979e.ipa"
+frames = 600
+
+[[game]]
+name = "Zombie Infection"
+bundle_id = "com.gameloft.ZombieInfection"
+version = "1.0.0"
+score = 2
+status = "Reaches the title screen"
+ipa = "ZombieInfection 1.0.0.ipa"
+frames = 600
+
+[[game]]
+name = "Splinter Cell: Conviction"
+bundle_id = "com.gameloft.SplinterCell"
+version = "1.0.0"
+score = 2
+status = "Reaches the title screen (use the turn button on the left to hold it upright)"
+ipa = "Splinter.Cell.Conviction-v1.0.0-most_uniQue.ipa"
+frames = 600
+
+[[game]]
+name = "Crash Bandicoot Nitro Kart 2"
+bundle_id = "com.activision.CBNK2"
+version = "1.0.4"
+score = 2
+status = "Reaches the title screen (use the turn button on the left to hold it upright)"
+ipa = "CBNK2-(com.activision.CBNK2)-1.0.4-(iOS_2.1)-fecb5d3aa93ef7d1b101a4b80c98656a.ipa"
+frames = 600
+
+[[game]]
+name = "Death Dome"
+bundle_id = "com.glu.ddome"
+version = "0.3.0"
+score = 2
+status = "Plays its intro"
+ipa = "Death Dome-(com.glu.ddome)-0.3.0-(iOS_4.3)-8da36372544ff82c3f55e313ba363655.ipa"
+frames = 600
+
+[[game]]
+name = "Shrek Kart"
+bundle_id = "com.gameloft.ShrekKarting"
+version = "1.0.7"
+score = 2
+status = "Plays its intro movie"
+ipa = "Shrek Kart.ipa"
+frames = 600
+
+[[game]]
+name = "Spider-Man: Total Mayhem"
+bundle_id = "com.gameloft.SpidermanEU"
+version = "1.0.1"
+score = 2
+status = "Plays its intro movie"
+ipa = "Spiderman_v1.0.1_os31.ipa"
+frames = 600
+
+[[game]]
+name = "Geometry Wars 3: Dimensions"
+bundle_id = "com.activision.gw3.dimensions"
+version = "1.0.0"
+score = 2
+status = "Reaches the title screen"
+ipa = "Geometry+Wars+3+v1.0.0.ipa"
+frames = 600
+
+[[game]]
+name = "Gangstar: West Coast Hustle"
+bundle_id = "com.gameloft.Gangstar"
+version = "1.0.3"
+score = 2
+status = "Plays its intro movie"
+ipa = "Gangstar 1.0.3.ipa"
+frames = 600
+
+[[game]]
+name = "Battle Sheep"
+bundle_id = "com.appmania.battlesheep"
+version = "1.4"
+score = 2
+status = "Starts and shows the OpenFeint prompt"
+ipa = "BattleSheep-(com.appmania.battlesheep)-1.4-(iOS_4.0)-d2f35dad4c6ec491222e7976f77de8ea.ipa"
+frames = 600
+
+[[game]]
+name = "The Karate Kid"
+bundle_id = "Sonykaratekid"
+version = "2.0"
+score = 3
+status = "Reaches the main menu (use the turn button on the left to hold it upright)"
+ipa = "KarateKid-(Sonykaratekid)-2.0-(iOS_3.1.3)-341a6554c6dd01c86062ee5bff64931a.ipa"
+frames = 600
+
+[[game]]
+name = "Minecraft – Pocket Edition Lite"
+bundle_id = "com.mojang.minecraftpe-demo"
+version = "0.1.2"
+score = 3
+status = "Reaches the main menu"
+ipa = "Minecraft PE Lite v1.2 (iOS 4.3) (2011-11-17).ipa"
+frames = 600
+
+[[game]]
+name = "Beyond: Touch"
+bundle_id = "com.sony.eu.playstation.beyondtouch"
+version = "1.04"
+score = 3
+status = "Reaches the main menu"
+ipa = "Beyond_Touch_1.04_ios_6.0.ipa"
+frames = 600
+
+[[game]]
+name = "iZombieland"
+bundle_id = "com.sonypicturestelevision.internal.zombieland"
+version = "1.4.9"
+score = 2
+status = "Plays its intro"
+ipa = "iZombieland 1.4.9-SparkyHERO.ipa"
+frames = 600
+
+[[game]]
+name = "Tentacles: Enter the Dolphin"
+bundle_id = "com.microsoft.tentacles"
+version = "1.1"
+score = 3
+status = "Reaches the main menu"
+ipa = "Tentacles Enter The Dolphin - Below IOS 7.ipa"
+frames = 600
+
+[[game]]
+name = "Transformers: Revenge of the Fallen CyberToy"
+bundle_id = "com.glu.transnax"
+version = "1.8.0"
+score = 2
+status = "Reaches the title screen"
+ipa = "com.glu.transnax - TRANSFORMERS _ CyberToy 1.8.0-Jitc.ipa"
+frames = 600
+
+[[game]]
+name = "Geometry Dash Lite"
+bundle_id = "com.robtop.geometryjumplite"
+version = "1.0"
+score = 3
+status = "Reaches the main menu"
+ipa = "Geometry Lite-(com.robtop.geometryjumplite)-1.0-(iOS_4.3)-1fc07ece299bff5d37188ff3fd950e03.ipa"
+frames = 600
+
+[[game]]
+name = "Theme Park"
+bundle_id = "com.ea.themepark.inc"
+version = "1.8.2"
+score = 2
+status = "Reaches its age check screen"
+ipa = "Theme Park  [Electronic Arts] (v1.8.2 Univ LP os511).rc325.ipa"
+frames = 600
+
+[[game]]
+name = "The Amazing Race"
+bundle_id = "com.ludia.amazingrace"
+version = "1337"
+score = 2
+status = "Plays its intro movie"
+ipa = "Amazing Race-(com.ludia.amazingrace)-1337-(iOS_3.1.3)-5bcc958231da86dd2cb91c2573404139.ipa"
+frames = 600
+
+[[game]]
+name = "Family Feud Decades"
+bundle_id = "com.ludia.familyfeuddecades"
+version = "1.0"
+score = 2
+status = "Plays its intro movie"
+ipa = "Family.Feud.Decades.v1.0.ipa"
+frames = 600
+
+[[game]]
+name = "Tony Hawk's Pro Skater 2"
+bundle_id = "com.activision.thps2"
+version = "1.2.1"
+score = 2
+status = "Plays its intro movie"
+ipa = "19.Tony.Hawk's.Pro.Skater.2-v1.2.1.ipa"
+frames = 600
+
+[[game]]
+name = "LEGO Juniors Quest"
+bundle_id = "com.lego.juniors.quest"
+version = "2.0.0.3"
+score = 2
+status = "Reaches the title screen"
+ipa = "com.lego.juniors.quest-iOS6.0-(Clutch-2.0.4).ipa"
+frames = 600
+
+[[game]]
+name = "PAC-MAN (iPad)"
+bundle_id = "com.namconetworks.pacman.ipad"
+version = "1.0.2"
+score = 2
+status = "Reaches the title screen"
+ipa = "PAC-MAN-(com.namconetworks.pacman.ipad)-1.0.2-(iOS_3.2)-f128e7a7413eaf0306ad6da9a2e18bfa.ipa"
+frames = 600
+
+[[game]]
+name = "Tekken Bowl"
+bundle_id = "jp.co.bandainamcogames.NBGI0059"
+version = "1.0.2"
+score = 4
+status = "Reaches gameplay"
+ipa = "Tekken Bowl.ipa"
+frames = 600
+
+[[game]]
+name = "Alert Meteor 2"
+bundle_id = "com.bjrandd.AlertMeteor2"
+version = "1.3"
+score = 4
+status = "Reaches gameplay (use the turn button on the left to hold it upright)"
+ipa = "Alert Meteor 2 1.3.ipa"
+frames = 600
+
+[[game]]
+name = "Alpine Racer"
+bundle_id = "com.namconetworks.alpineracer"
+version = "1.0.0"
+score = 3
+status = "Reaches the character selection (use the turn button on the left to hold it upright)"
+ipa = "Alpine Racer.ipa"
+frames = 600
+
+[[game]]
+name = "Real Soccer 2010"
+bundle_id = "com.gameloft.RSoccer10"
+version = "1.1.0"
+score = 2
+status = "Plays its intro"
+ipa = "RSoccer10-(com.gameloft.RSoccer10)-1.1.0-(iOS_2.2.1)-cbf5b8b709701da039db4b0796cba79f.ipa"
+frames = 600
+
+[[game]]
+name = "Splatterhouse"
+bundle_id = "com.namconetworks.splatterhouse"
+version = "1.1.0"
+score = 2
+status = "Plays its intro (use the turn button on the left to hold it upright)"
+ipa = "Splatterhouse - Below IOS 7.ipa"
+frames = 600
+
+[[game]]
+name = "N.O.V.A. 2"
+bundle_id = "com.gameloft.nova2"
+version = "1.0.0"
+score = 2
+status = "Plays its intro cutscene"
+ipa = "nova2-(com.gameloft.nova2)-1.0.0-(iOS_3.1.3)-9dbe17ec02349f7e9b044c9f8d0e4257.ipa"
+frames = 600
+
+[[game]]
+name = "Sky Gamblers: Air Supremacy"
+bundle_id = "com.namcobandaigames.SGAS"
+version = "1.0.1"
+score = 3
+status = "Reaches the main menu"
+ipa = "Sky Gamblers Air Supremacy 1.0.1.ipa"
+frames = 600
+
+[[game]]
+name = "SpongeBob Kart"
+bundle_id = "com.mtvn.SpongeBobKart"
+version = "1.0"
+score = 3
+status = "Reaches the main menu"
+ipa = "com.mtvn.SpongeBobKart-iOS2.2.1-(Clutch-2.0.4).ipa"
+frames = 600
+
+[[game]]
+name = "Final Fantasy II"
+bundle_id = "com.square-enix.FinalFantasy2"
+version = "1.0.0"
+score = 2
+status = "Reaches the title screen"
+ipa = "FinalFantasyⅡ-(com.square-enix.FinalFantasy2)-1.0.0-(iOS_3.0)-be1d3f8f85e44ab785ce90069645273c.ipa"
+frames = 600
+
+[[game]]
+name = "Rally-X Rumble"
+bundle_id = "jp.co.bandainamcogames.NBGI0063"
+version = "1.2.0"
+score = 2
+status = "Reaches the title screen"
+ipa = "Rally X Rumble.ipa"
+frames = 600
+
+[[game]]
+name = "Inspector Gadget Lite"
+bundle_id = "com.namconetworks.InspectorGadgetLite"
+version = "1.0.0"
+score = 2
+status = "Reaches the language selection (use the turn button on the left to hold it upright)"
+ipa = "InspectorGadget Lite-v1.0.0-(Clutch-1.3).ipa"
+frames = 600
+
+[[game]]
+name = "Ferrari GT: Evolution"
+bundle_id = "com.gameloft.Ferrari"
+version = "1.1.0"
+score = 2
+status = "Plays its intro movie"
+ipa = "Ferrari-(com.gameloft.Ferrari)-1.1.0-(iOS_2.1)-52e3f4586ff20b9c30b0833ca535be0a.ipa"
+frames = 600
+
+[[game]]
+name = "The Sims 3"
+bundle_id = "com.ea.sims3bv"
+version = "1.0.84"
+score = 3
+status = "Reaches the main menu"
+ipa = "The Sims 3 1.0.83.ipa"
+frames = 600
+
+[[game]]
+name = "Bejeweled 2"
+bundle_id = "com.popcap.bejeweled2"
+version = "1.0"
+score = 3
+status = "Reaches the main menu"
+ipa = "Bejeweled 2-(com.popcap.bejeweled2)-1.0-(iOS_2.0)-51accf3762f7bf4f3d0716ecc2e7653e.ipa"
+frames = 600
+
+[[game]]
+name = "Super Hockey"
+bundle_id = "com.mystonegame.Hockey"
+version = "1.0"
+score = 3
+status = "Reaches the main menu"
+ipa = "com.mystonegame.Hockey - Super Hockey-1.0-Flox2.ipa"
+frames = 600
+
+[[game]]
+name = "Pong World"
+bundle_id = "com.atari.mobile.pongworld"
+version = "1.2"
+score = 2
+status = "Plays its intro comic"
+ipa = "Pong World [Atari] (v1.2 v27 Univ LP os43).rc333_812.ipa"
+frames = 600
+
+[[game]]
+name = "The Simpsons Arcade"
+bundle_id = "com.ea.simpsonsarcade.bv"
+version = "1.1.43"
+score = 4
+status = "Reaches gameplay"
+ipa = "TheSimpsons 1.1.43[iPhoneiPod].ipa"
+frames = 600
+
+[[game]]
+name = "Candy Ninja 2"
+bundle_id = "com.xishanju.candyninja2"
+version = "1.1"
+score = 3
+status = "Reaches the main menu"
+ipa = "Candy Ninja 2 V 1.1 HS.ipa"
+frames = 600
+
+[[game]]
+name = "SAS: Zombie Assault 3"
+bundle_id = "com.ninjakiwi.sas3zombieassault"
+version = "2.025"
+score = 3
+status = "Reaches the loadout menu"
+ipa = "SAS ZA3 2.025.ipa"
+frames = 600
+
+[[game]]
+name = "Jumping Knights"
+bundle_id = "com.gbrick.jumpingknights"
+version = "1.2.0"
+score = 3
+status = "Reaches the main menu"
+ipa = "com.gbrick.jumpingknights-iOS4.2-(Clutch-2.0.4).ipa"
+frames = 600
+
+[[game]]
+name = "SpongeBob JellyFish Jam"
+bundle_id = "com.mtvn.SpongeBobJellyFishJam"
+version = "3.0"
+score = 2
+status = "Reaches the language menu"
+ipa = "SpongeBob JellyFish Jam 3.0.ipa"
+frames = 600
+
+[[game]]
+name = "Transformers: Dark of the Moon HD (iPad)"
+bundle_id = "com.ea.transformers3.ipad.bv"
+version = "1.0.0"
+score = 3
+status = "Reaches the main menu (use the turn button on the left to hold it upright)"
+ipa = "Transformers - Dark of the Moon HD.ipa"
+frames = 600
+
+[[game]]
+name = "Reckless Racing 2"
+bundle_id = "com.polarbit.reckless2"
+version = "1.0.7"
+score = 3
+status = "Reaches the profile menu"
+ipa = "Reckless Racing 2 1.0.7.ipa"
+frames = 600
+
+[[game]]
+name = "Trainz Driver"
+bundle_id = "com.n3vgames.trainziphone"
+version = "1.1.4.1"
+score = 3
+status = "Reaches the main menu (use the turn button on the left to hold it upright)"
+ipa = "Trainz Driver-(com.n3vgames.trainziphone)-1.1.4.1-(iOS_5.0)-4ed0728089895bcb73dd2e854f7196d9.ipa"
+frames = 600
+
+[[game]]
+name = "Bomberman Dojo"
+bundle_id = "jp.co.hudson.BombermanDojo"
+version = "1.0.1"
+score = 2
+status = "Plays its intro story"
+ipa = "BombermanDojo_v1.0.1_os40.ipa"
+frames = 600
+
+[[game]]
+name = "Bomberman Touch 2: Volcano Party"
+bundle_id = "jp.co.hudson.BombermanTouch2"
+version = "2.0"
+score = 3
+status = "Reaches the main menu"
+ipa = "Bomberman Touch 2 - Below IOS 7.ipa"
+frames = 600
+
+[[game]]
+name = "BMW Sauber F1 Team Racing 09"
+bundle_id = "com.alife.BMWF1"
+version = "1.0.2"
+score = 3
+status = "Reaches the title menu"
+ipa = "BMW Sauber F1 Team Racing - Below IOS 7.ipa"
+frames = 600
+
+[[game]]
+name = "Max Payne Mobile"
+bundle_id = "com.rockstargames.maxpayne"
+version = "1.0.1"
+score = 2
+status = "Plays its intro"
+ipa = "Max Payne v1.0.1 (IOS 4.2+).ipa"
+frames = 600
+
+[[game]]
+name = "The Game of Life"
+bundle_id = "com.ea.tgolbv"
+version = "1.0.0"
+score = 2
+status = "Reaches the language and sound setup"
+ipa = "game of life v1.0.0.ipa"
+frames = 600
+
+[[game]]
+name = "contr2BrothersSupper (IceFish)"
+bundle_id = "com.icefishs.contra2pv1"
+version = "1.0"
+score = 3
+status = "Reaches the main menu"
+ipa = "contr2BrothersSupper v1.0 (iOS 4.1) (com.icefishs.contra2pv1).ipa"
+frames = 600
+
+[[game]]
+name = "Arcane Stones"
+bundle_id = "com.nightgoblinstudios."
+version = "1.0"
+score = 2
+status = "Reaches the title screen"
+ipa = "com.nightgoblinstudios. - Arcane Stones 1.0-Hexhammer.ipa"
+frames = 600
+
+[[game]]
+name = "SpongeBob Tickler Lite"
+bundle_id = "com.mtvn.spongeboblite"
+version = "1.20"
+score = 2
+status = "Reaches its start screen"
+ipa = "com.mtvn.spongeboblite-iOS2.1-(Clutch-2.0.4)-2.ipa"
+frames = 600
+
+[[game]]
+name = "Jurassic Park Builder"
+bundle_id = "com.ludia.jurassicpark"
+version = "1.0"
+score = 2
+status = "Reaches the title screen"
+ipa = "Jurassic Park-(com.ludia.jurassicpark)-1.0-(iOS_4.2)-f9c4ee6dfded37111f10ccf36b743032.ipa"
+frames = 600
+
+[[game]]
+name = "Back to the Future: The Game (iPad)"
+bundle_id = "com.telltalegames.BTTF101IPAD"
+version = "1.4.20"
+score = 3
+status = "Reaches the episode menu (the Play button shows in Russian)"
+ipa = "Back to the Future-(com.telltalegames.BTTF101IPAD)-1.4.20-(iOS_4.3)-5a37b927ec7e77c54edd072ee6690da4.ipa"
+frames = 600
+
+[[game]]
+name = "The Walking Dead"
+bundle_id = "com.telltalegames.walkingdead100"
+version = "1.0.59"
+score = 2
+status = "Reaches the title screen"
+ipa = "Walking Dead-(com.telltalegames.walkingdead100)-1.0.59-(iOS_4.2)-04f41b23436eaa509f07ecc950c8d574.ipa"
+frames = 600
+
+[[game]]
+name = "MotoHeroz"
+bundle_id = "UBI-069-WW"
+version = "1.0"
+score = 3
+status = "Reaches the main menu"
+ipa = "MotoHeroz-(UBI-069-WW)-1.0-(iOS_4.1)-02464c413c56b04e56775ee0fcfcb321.ipa"
+frames = 600
+
+[[game]]
+name = "Invaders HD (iPad)"
+bundle_id = "jp.co.taito.spaceinvadersipad"
+version = "1.0.1"
+score = 2
+status = "Starts; the game screen shows behind an OpenFeint welcome panel that draws incompletely"
+ipa = "Invaders HD 1.0.1.ipa"
+frames = 600
+
+[[game]]
+name = "SAS: Zombie Assault TD"
+bundle_id = "com.ninjakiwi.SASZATD"
+version = "1.3"
+score = 3
+status = "Reaches the main menu"
+ipa = "SAS ZATD 1.1.1.ipa"
+frames = 600
+
+[[game]]
+name = "TRON: Legacy"
+bundle_id = "com.disney.TRONLegacy"
+version = "1.31"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Jetpack Joyride"
+bundle_id = "com.halfbrick.jetpack"
+version = "1.6.2"
+score = 8
+status = "Playable (first start takes about 25 seconds)"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Cooking Mama"
+bundle_id = "R29F49NJNY.jp.co.taito.cookingmama"
+version = "2.0.0"
+score = 8
+status = "Playable"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Fast & Furious Adrenaline"
+bundle_id = "com.iplay.ff73d"
+version = "1.0.0"
+score = 3
+status = "Reaches the race selection"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Cube Run II"
+bundle_id = "com.andyqua.CubeRunner2"
+version = "1.0"
+score = 3
+status = "Reaches the menu"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Despicable Me: Minion Mania"
+bundle_id = "com.namconetworks.despicable"
+version = "1.1.0"
+score = 4
+status = "Reaches the first level"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Glow Hockey"
+bundle_id = "com.natenai.glowhockey"
+version = "2.2.4"
+score = 3
+status = "Reaches the menu (use the turn button on the left to hold it upright)"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Galaxy Life: Pocket Adventures (iOS 4 version)"
+bundle_id = "com.digitalchocolate.igalaxy"
+version = "1.2.7"
+score = 3
+status = "Reaches the main menu and options"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "Galaxy Life: Pocket Adventures"
+bundle_id = "com.digitalchocolate.igalaxy"
+version = "35.1"
+score = 1
+status = "Starts, then stops at its \"internet connection required\" screen (online-only game)"
+ipa = ""
+frames = 600
+
+[[game]]
+name = "FarmVille"
+bundle_id = "com.zynga.farmville.0"
+version = "2.01"
+score = 1
+status = "Starts, then stops at its \"internet connection required\" screen (online-only game)"
+ipa = "FarmVille by Zynga [Zynga] (v2.01 Univ LP os30).rc333_616.ipa"
+frames = 600
+
+[[game]]
+name = "Mafia Wars"
+bundle_id = "com.zynga.mafiawars"
+version = "1.73"
+score = 1
+status = "Starts, then stops at its \"internet connection required\" screen (online-only game)"
+ipa = "com.zynga.mafiawars-iOS3.0-(Clutch-2.0.4).ipa"
+frames = 600
+
+[[game]]
+name = "CityVille Hometown"
+bundle_id = "com.zynga.townville.0"
+version = "1.035.14141"
+score = 1
+status = "Starts, then stops at its \"connection lost\" screen (online-only game)"
+ipa = "CityVille-v1.035.14141-TheDiscoverer.ipa"
+frames = 600
+
+[[game]]
+name = "The Sims FreePlay"
+bundle_id = "com.ea.sims3deluxe.ipad.inc"
+version = "1.0.1"
+score = 1
+status = "Starts, then stops at its \"unable to connect\" screen (online-only game)"
+ipa = "FreePlay-(com.ea.sims3deluxe.ipad.inc)-1.0.1-(iOS_3.0)-8b53298562c12c2679c573acf50cd96a.ipa"
+frames = 600
+
+[[game]]
+name = "Call of Duty: Black Ops Zombies"
+bundle_id = "com.activision.callofduty.blackopszombies"
+version = "1.3.1"
+score = 2
+status = "Title screen"
+ipa = "CODBOZ_v1.3.1_os42.ipa"
+frames = 600
+
+[[game]]
+name = "Monsters Run"
+bundle_id = "com.disney.MonstersRun"
+version = "1.3.1"
+score = 3
+status = "Main menu"
+ipa = "com.disney.monstersrun_1.3.1_ios-5.0_monsters-run_5387694f.ipa"
+frames = 600
+
+[[game]]
+name = "Minion Rush"
+bundle_id = "com.gameloft.despicableme2"
+version = "1.0.0"
+score = 1
+status = "Starts, then stops at its \"no internet connection\" screen (downloads its content online)"
+ipa = "Minion Rush-(com.gameloft.despicableme2)-1.0.0-(iOS_5.0)-26a40199f561ccf8f173601e6bb96102.ipa"
+frames = 600
+
+[[game]]
+name = "SpongeBob Bikini Bottom Sports"
+bundle_id = "com.mtvn.sbbikinibottomintl1"
+version = "1.0"
+score = 3
+status = "Main menu"
+ipa = "Bikini Sports-(com.mtvn.sbbikinibottomintl1)-1.0-(iOS_3.0)-bd4b46f51fe25e967d7d7da22241559d.ipa"
+frames = 600
+
+[[game]]
+name = "Kinectimals"
+bundle_id = "com.microsoft.kinectimals"
+version = "1.1"
+score = 3
+status = "Main menu"
+ipa = "Kinectimals-v1.1.ipa"
+frames = 600
+
+[[game]]
+name = "The Idolm@ster Mobile i"
+bundle_id = "jp.co.bandainamcogames.NBGI0087"
+version = "1.4.1"
+score = 2
+status = "Title screen"
+ipa = "jp.co.bandainamcogames.NBGI0087-iOS5.0-(Clutch-2.0.4).ipa"
+frames = 600
+
+[[game]]
+name = "Bravoman: Binja Bash!"
+bundle_id = "jp.co.bandainamcogames.NBGI0146"
+version = "1.01"
+score = 2
+status = "Plays its intro comic"
+ipa = "Bravoman V 1.01 HS.ipa"
+frames = 600
+
+[[game]]
+name = "Final Fantasy VI"
+bundle_id = "com.square-enix.FinalFantasy6"
+version = "1.0.1"
+score = 2
+status = "Title screen"
+ipa = "FINAL FANTASY VI v1.0.1.ipa"
+frames = 600
+
+[[game]]
+name = "Jump Fever"
+bundle_id = "com.sega.sjumpblitz"
+version = "1.6.1"
+score = 2
+status = "Age entry screen"
+ipa = "Jump Fever-(com.sega.sjumpblitz)-1701170955-(iOS_7.0)-6df3ddaa1242537b228a80dee6e614a0.ipa"
+frames = 600
+
+[[game]]
+name = "Time Crisis 2nd Strike HD (iPad)"
+bundle_id = "com.namconetworks.TC2ndStrikeHD"
+version = "1.4.0"
+score = 2
+status = "Upgrade notice, then plays its intro movie"
+ipa = "Time_Crisis_2nd_Strike_HD-v1.4.0.ipa"
+frames = 600
+
+[[game]]
+name = "Hungry Shark Evolution"
+bundle_id = "com.fgol.HungrySharkEvolution"
+version = "1.0.1"
+score = 3
+status = "Main menu"
+ipa = "com.fgol.HungrySharkEvolution-iOS4.3-(Clutch-2.0.4).ipa"
+frames = 600
+
+[[game]]
+name = "LEGO 4+"
+bundle_id = "com.lego.bricksmore"
+version = "1.0"
+score = 3
+status = "Main menu"
+ipa = "LEGO 4+ 1.0 Cracked.ipa"
+frames = 600
+
+[[game]]
+name = "Lost Oddies"
+bundle_id = "com.youdagames.lostoddies"
+version = "1.0.3"
+score = 3
+status = "Main menu"
+ipa = "com.youdagames.lostoddies-iOS4.3-(Clutch-2.0.4).ipa"
+frames = 600
+
+[[game]]
+name = "Assassin's Creed Memories"
+bundle_id = "com.ubisoft.assassin.memories"
+version = "1.0"
+score = 1
+status = "Starts, then stops at its \"unable to connect to server\" alert (online-only game)"
+ipa = "com.ubisoft.assassin.memories_1.0_ios-6.0_ac%3a-memories_0d268857.ipa"
+frames = 600
+
+[[game]]
+name = "The Dark Knight Rises"
+bundle_id = "com.gameloft.TDKR"
+version = "1.0.0"
+score = 3
+status = "Main menu (first loading takes about a minute and a half)"
+ipa = "TDKR-(com.gameloft.TDKR)-1.0.0-(iOS_4.0)-3d807ae20bb3b78c16cfb5eb2ec361d2.ipa"
+frames = 2400
+timeout = 240
+
+[[game]]
+name = "Battlefield: Bad Company 2 (iPad)"
+bundle_id = "com.ea.bcbf2.ipad.bv"
+version = "1.0.2"
+score = 3
+status = "Main menu"
+ipa = "BATTLEFIELD_BAD_COMPANY_2_HD_for_iPad_v1_0_2.ipa"
+frames = 600
+taps = ["512,384,12"]
+
+[[game]]
+name = "RollerCoaster Tycoon 4 Mobile"
+bundle_id = "com.atari.mobile.rctride"
+version = "1.1.1"
+score = 1
+status = "Starts, then stops at its \"connection error\" screen (online-only game)"
+ipa = "RCT-(com.atari.mobile.rctride)-1.1.1-(iOS_5.0)-5d1f847d2908188ac15bbd46978870ad.ipa"
+frames = 600
+
+[[game]]
+name = "Voltron: Defender of the Universe"
+bundle_id = "com.sonypicturestelevision.internal.voltron"
+version = "1.0"
+score = 3
+status = "Main menu"
+ipa = "[Voltron][Voltron.app][i-funbox.com][iOS_v2.0_and_above].ipa"
+frames = 600
