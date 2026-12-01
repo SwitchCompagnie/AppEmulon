@@ -114,6 +114,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | The Idolm@ster Mobile i | 1.4.1 | Title screen |
 | Bravoman: Binja Bash! | 1.01 | Plays its intro comic |
 | Final Fantasy VI | 1.0.1 | Title screen |
+| Jump Fever | 1.6.1 | Age entry screen |
 
 Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
 

@@ -92,6 +92,13 @@ fn atexit(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+const IOS5_FRAMEWORKS: &[&str] = &[
+    "Accounts", "AddressBook", "AddressBookUI", "AssetsLibrary", "AudioToolbox", "AudioUnit", "AVFoundation", "CFNetwork", "CoreAudio", "CoreBluetooth", "CoreData", "CoreFoundation", "CoreGraphics",
+    "CoreImage", "CoreLocation", "CoreMedia", "CoreMIDI", "CoreMotion", "CoreTelephony", "CoreText", "CoreVideo", "EventKit", "EventKitUI", "ExternalAccessory", "Foundation", "GameKit", "GLKit",
+    "iAd", "ImageIO", "MapKit", "MediaPlayer", "MessageUI", "MobileCoreServices", "NewsstandKit", "OpenAL", "OpenGLES", "QuartzCore", "QuickLook", "Security", "StoreKit", "SystemConfiguration",
+    "Twitter", "UIKit",
+];
+
 fn dlopen(m: &mut Machine) {
     let (path, _mode): (GuestPtr, i32) = m.args();
     if path == 0 {
@@ -103,7 +110,7 @@ fn dlopen(m: &mut Machine) {
     let known = system && {
         let base = p.rsplit('/').next().unwrap_or("").trim_end_matches(".dylib").to_string();
         let image = m.dyld.image.dylibs.iter().any(|d| d.name.rsplit('/').next().unwrap_or("").trim_end_matches(".dylib") == base);
-        image || matches!(base.as_str(), "libSystem.B" | "libobjc.A" | "Foundation" | "UIKit" | "CoreFoundation" | "CoreGraphics" | "QuartzCore" | "OpenGLES" | "AudioToolbox" | "AVFoundation" | "Security" | "SystemConfiguration" | "StoreKit" | "GameKit" | "CoreMedia")
+        image || base == "libSystem.B" || base == "libobjc.A" || IOS5_FRAMEWORKS.contains(&base.as_str())
     };
     if !known {
         m.fw.libc.extra3.dl_error = Some(format!("dlopen({p}, 1): image not found"));
