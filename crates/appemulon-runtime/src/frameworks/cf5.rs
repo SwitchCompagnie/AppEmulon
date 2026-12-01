@@ -326,6 +326,24 @@ fn prefs_set_value(m: &mut Machine) {
     }
 }
 
+fn prefs_set_app_value(m: &mut Machine) {
+    let (key, value, app): (Id, Id, Id) = m.args();
+    let name = app_name(m, app);
+    let store = crate::foundation::defaults::named_domain(m, &name);
+    if value == NIL {
+        msg(m, store, "removeObjectForKey:", &[key]);
+    } else {
+        msg(m, store, "setObject:forKey:", &[value, key]);
+    }
+}
+
+fn prefs_app_synchronize(m: &mut Machine) {
+    let (app,): (Id,) = m.args();
+    let name = app_name(m, app);
+    let ok = crate::foundation::defaults::synchronize_domain(m, &name);
+    m.ret_bool(ok);
+}
+
 fn prefs_synchronize(m: &mut Machine) {
     let (app, user, host): (Id, Id, Id) = m.args();
     check_user_host(m, user, host, "CFPreferencesSynchronize");
@@ -1081,6 +1099,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFPreferencesCopyKeyList", prefs_copy_key_list),
     ("_CFPreferencesSetValue", prefs_set_value),
     ("_CFPreferencesSynchronize", prefs_synchronize),
+    ("_CFPreferencesSetAppValue", prefs_set_app_value),
+    ("_CFPreferencesAppSynchronize", prefs_app_synchronize),
     ("_CFRunLoopTimerCreate", timer_create),
     ("_CFRunLoopAddTimer", run_loop_add_timer),
     ("_CFRunLoopTimerInvalidate", timer_invalidate),

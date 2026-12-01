@@ -260,6 +260,14 @@ impl Mixer {
 }
 
 pub fn decode(bytes: Vec<u8>, ext: &str) -> Result<Sound, String> {
+    if bytes.len() >= 12 && &bytes[0..4] == b"FORM" && (&bytes[8..12] == b"AIFF" || &bytes[8..12] == b"AIFC") {
+        let Some(af) = super::audiofile::parse(bytes)? else {
+            return Err("unsupported audio file: unreadable AIFF".into());
+        };
+        let end = (af.data_offset + af.data_len).min(af.bytes.len());
+        let frames = super::audiofile::pcm_to_stereo(&af.format, &af.bytes[af.data_offset..end]);
+        return Ok(Sound { frames, rate: af.format.rate as u32, mono: af.format.channels == 1 });
+    }
     let mss = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
     let mut hint = Hint::new();
     if !ext.is_empty() {

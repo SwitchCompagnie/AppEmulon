@@ -226,6 +226,15 @@ fn parse_aiff(b: Vec<u8>) -> Result<AudioFile, String> {
             Some(b"NONE") | Some(b"twos") => {}
             Some(b"sowt") => big = false,
             Some(b"fl32") | Some(b"FL32") => float = true,
+            Some(b"ima4") => {
+                let ch = channels.max(1);
+                let end = (doff + dlen).min(b.len());
+                let pcm = decode_ima4(&b[doff..end], ch as usize);
+                let format = Asbd::lpcm(rate, ch, 16, false, false);
+                let frames = pcm.len() as u64 / format.bytes_per_frame.max(1) as u64;
+                let len = pcm.len();
+                return Ok(AudioFile { file_type: u32::from_be_bytes(*b"AIFC"), format, bytes: pcm, data_offset: 0, data_len: len, packets: Vec::new(), max_packet: format.bytes_per_packet, frames, cookie: Vec::new(), packet_table: None });
+            }
             Some(k) => return Err(format!("AudioFile: AIFC compression {} is not implemented yet", String::from_utf8_lossy(k))),
             None => return Err("AIFC file with truncated COMM chunk".into()),
         }

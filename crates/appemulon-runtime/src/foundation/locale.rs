@@ -365,6 +365,10 @@ pub struct FormatterData {
     currency_symbol: Option<String>,
     uses_grouping: bool,
     behavior: u32,
+    min_integer: usize,
+    positive: Option<(String, String)>,
+    negative: Option<(String, String)>,
+    padding: Option<(u32, char, usize)>,
 }
 
 fn formatter_init(m: &mut Machine) {
@@ -379,6 +383,10 @@ fn formatter_init(m: &mut Machine) {
             currency_symbol: None,
             uses_grouping: false,
             behavior: effective_behavior(m.fw.foundation.default_formatter_behavior),
+            min_integer: 1,
+            positive: None,
+            negative: None,
+            padding: None,
         },
     );
     m.ret_u32(this);
@@ -468,6 +476,84 @@ fn set_currency_symbol(m: &mut Machine) {
     with_formatter(m, |d| d.currency_symbol = Some(sym));
 }
 
+struct Pattern {
+    prefix: String,
+    suffix: String,
+    grouping: bool,
+    min_integer: usize,
+    min_fraction: i32,
+    max_fraction: i32,
+}
+
+fn parse_pattern(p: &str) -> Pattern {
+    let is_num = |c: char| matches!(c, '#' | '0' | ',' | '.');
+    let start = p.find(is_num).unwrap_or(p.len());
+    let rest = &p[start..];
+    let end = rest.find(|c: char| !is_num(c)).map(|i| start + i).unwrap_or(p.len());
+    let body = &p[start..end];
+    let (int_part, frac_part) = body.split_once('.').unwrap_or((body, ""));
+    Pattern {
+        prefix: p[..start].replace('\'', ""),
+        suffix: p[end..].replace('\'', ""),
+        grouping: int_part.contains(','),
+        min_integer: int_part.chars().filter(|c| *c == '0').count(),
+        min_fraction: frac_part.chars().filter(|c| *c == '0').count() as i32,
+        max_fraction: frac_part.chars().filter(|c| *c == '0' || *c == '#').count() as i32,
+    }
+}
+
+fn set_positive_format(m: &mut Machine) {
+    let s: Id = crate::arg(m, 2);
+    let p = parse_pattern(&to_rust(m, s));
+    with_formatter(m, |d| {
+        d.uses_grouping = p.grouping;
+        d.min_integer = p.min_integer;
+        d.min_fraction = p.min_fraction;
+        d.max_fraction = p.max_fraction;
+        d.positive = Some((p.prefix, p.suffix));
+    });
+}
+
+fn set_negative_format(m: &mut Machine) {
+    let s: Id = crate::arg(m, 2);
+    let p = parse_pattern(&to_rust(m, s));
+    with_formatter(m, |d| d.negative = Some((p.prefix, p.suffix)));
+}
+
+fn padding_mut(d: &mut FormatterData) -> &mut (u32, char, usize) {
+    d.padding.get_or_insert((0, ' ', 0))
+}
+
+fn set_padding_position(m: &mut Machine) {
+    let v: u32 = crate::arg(m, 2);
+    with_formatter(m, |d| padding_mut(d).0 = v);
+}
+
+fn set_padding_character(m: &mut Machine) {
+    let s: Id = crate::arg(m, 2);
+    let c = to_rust(m, s).chars().next().unwrap_or(' ');
+    with_formatter(m, |d| padding_mut(d).1 = c);
+}
+
+fn set_format_width(m: &mut Machine) {
+    let v: u32 = crate::arg(m, 2);
+    with_formatter(m, |d| padding_mut(d).2 = v as usize);
+}
+
+fn apply_padding(d: &FormatterData, prefix: &str, body: &str, suffix: &str) -> String {
+    let Some((pos, c, width)) = d.padding else {
+        return format!("{prefix}{body}{suffix}");
+    };
+    let len = prefix.chars().count() + body.chars().count() + suffix.chars().count();
+    let pad: String = std::iter::repeat_n(c, width.saturating_sub(len)).collect();
+    match pos {
+        0 => format!("{pad}{prefix}{body}{suffix}"),
+        1 => format!("{prefix}{pad}{body}{suffix}"),
+        2 => format!("{prefix}{body}{pad}{suffix}"),
+        _ => format!("{prefix}{body}{suffix}{pad}"),
+    }
+}
+
 fn set_locale(m: &mut Machine) {
     let (_this, _sel, _loc): (Id, Sel, Id) = m.args();
 }
@@ -500,9 +586,17 @@ fn format_number(d: &FormatterData, v: f64) -> String {
         Some((a, b)) => (a.to_string(), format!(".{b}")),
         None => (s.clone(), String::new()),
     };
+    let ip = if ip == "0" && d.min_integer == 0 { String::new() } else { format!("{ip:0>width$}", width = d.min_integer) };
     let ip = if d.uses_grouping { group(&ip) } else { ip };
     let body = format!("{ip}{fp}");
     let sign = if v < 0.0 { "-" } else { "" };
+    if let Some((pre, suf)) = &d.positive {
+        return match (&d.negative, v < 0.0) {
+            (Some((npre, nsuf)), true) => apply_padding(d, npre, &body, nsuf),
+            (None, true) => apply_padding(d, &format!("-{pre}"), &body, suf),
+            _ => apply_padding(d, pre, &body, suf),
+        };
+    }
     match d.style {
         2 => {
             let sym = d.currency_symbol.clone().unwrap_or_else(|| match d.currency_code.as_str() {
@@ -620,6 +714,11 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setFormatterBehavior:", set_formatter_behavior),
             ("formatterBehavior", formatter_behavior),
             ("setNumberStyle:", set_number_style),
+            ("setPositiveFormat:", set_positive_format),
+            ("setNegativeFormat:", set_negative_format),
+            ("setPaddingPosition:", set_padding_position),
+            ("setPaddingCharacter:", set_padding_character),
+            ("setFormatWidth:", set_format_width),
             ("setMaximumFractionDigits:", set_max_fraction),
             ("setMinimumFractionDigits:", set_min_fraction),
             ("setUsesGroupingSeparator:", set_uses_grouping),
