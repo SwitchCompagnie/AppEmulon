@@ -23,6 +23,7 @@ pub mod fenv;
 pub mod posix2;
 pub mod asl;
 pub mod mach;
+pub mod fast;
 
 use crate::frameworks::DataFn;
 use crate::{HostFn, Machine};
@@ -54,6 +55,7 @@ pub struct State {
     pub posix2: posix2::State,
     pub asl: asl::State,
     pub mach: mach::State,
+    pub fast: fast::State,
     pub extra_tmp_counter: u32,
     pub extra_tmp_buf: GuestPtr,
     pub xattrs: HashMap<(String, String), Vec<u8>>,

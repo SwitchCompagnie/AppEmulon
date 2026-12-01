@@ -38,12 +38,10 @@ pub fn realloc_ptr(m: &mut Machine, p: GuestPtr, size: u32) -> GuestPtr {
         .capacity_of(p)
         .unwrap_or_else(|| m.crash(&format!("realloc of invalid pointer {p:#x}")));
     if size <= cap {
-        m.heap.set_requested(p, size.max(1));
         return p;
     }
-    let old = m.heap.size_of(p).unwrap_or(cap);
     let np = guest_alloc(m, size);
-    m.mem_mut().copy_within(p, np, old.min(size));
+    m.mem_mut().copy_within(p, np, cap);
     m.heap.free(p);
     np
 }
@@ -416,6 +414,26 @@ fn strtoull(m: &mut Machine) {
     m.ret_u64(v as i64 as u64);
 }
 
+pub trait SortAccess {
+    fn compare(&mut self, a: GuestPtr, b: GuestPtr) -> i32;
+    fn copy(&mut self, src: GuestPtr, dst: GuestPtr, n: u32);
+}
+
+struct GuestSort<'a> {
+    m: &'a mut Machine,
+    cmp: GuestPtr,
+}
+
+impl SortAccess for GuestSort<'_> {
+    fn compare(&mut self, a: GuestPtr, b: GuestPtr) -> i32 {
+        self.m.call_guest(self.cmp, &[a, b]).0 as i32
+    }
+
+    fn copy(&mut self, src: GuestPtr, dst: GuestPtr, n: u32) {
+        self.m.mem_mut().copy_within(src, dst, n);
+    }
+}
+
 fn qsort(m: &mut Machine) {
     let (base, n, size, cmp): (GuestPtr, u32, u32, GuestPtr) = m.args();
     if n < 2 || size == 0 {
@@ -423,22 +441,12 @@ fn qsort(m: &mut Machine) {
     }
     let tmp = m.heap.alloc(size);
     let pivot = m.heap.alloc(size);
-    sort_range(m, base, 0, n as i64 - 1, size, cmp, tmp, pivot);
+    sort_range(&mut GuestSort { m: &mut *m, cmp }, base, 0, n as i64 - 1, size, tmp, pivot);
     m.heap.free(tmp);
     m.heap.free(pivot);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn sort_range(
-    m: &mut Machine,
-    base: GuestPtr,
-    lo: i64,
-    hi: i64,
-    size: u32,
-    cmp: GuestPtr,
-    tmp: GuestPtr,
-    pivot: GuestPtr,
-) {
+pub fn sort_range<S: SortAccess>(s: &mut S, base: GuestPtr, lo: i64, hi: i64, size: u32, tmp: GuestPtr, pivot: GuestPtr) {
     let mut lo = lo;
     let mut hi = hi;
     while lo < hi {
@@ -448,45 +456,45 @@ fn sort_range(
                 while j > lo {
                     let a = base + (j as u32 - 1) * size;
                     let b = base + j as u32 * size;
-                    if (m.call_guest(cmp, &[a, b]).0 as i32) <= 0 {
+                    if s.compare(a, b) <= 0 {
                         break;
                     }
-                    m.mem_mut().copy_within(a, tmp, size);
-                    m.mem_mut().copy_within(b, a, size);
-                    m.mem_mut().copy_within(tmp, b, size);
+                    s.copy(a, tmp, size);
+                    s.copy(b, a, size);
+                    s.copy(tmp, b, size);
                     j -= 1;
                 }
             }
             return;
         }
         let mid = lo + (hi - lo) / 2;
-        m.mem_mut().copy_within(base + mid as u32 * size, pivot, size);
+        s.copy(base + mid as u32 * size, pivot, size);
         let mut i = lo;
         let mut j = hi;
         while i <= j {
-            while (m.call_guest(cmp, &[base + i as u32 * size, pivot]).0 as i32) < 0 {
+            while s.compare(base + i as u32 * size, pivot) < 0 {
                 i += 1;
             }
-            while (m.call_guest(cmp, &[base + j as u32 * size, pivot]).0 as i32) > 0 {
+            while s.compare(base + j as u32 * size, pivot) > 0 {
                 j -= 1;
             }
             if i <= j {
                 let a = base + i as u32 * size;
                 let b = base + j as u32 * size;
                 if a != b {
-                    m.mem_mut().copy_within(a, tmp, size);
-                    m.mem_mut().copy_within(b, a, size);
-                    m.mem_mut().copy_within(tmp, b, size);
+                    s.copy(a, tmp, size);
+                    s.copy(b, a, size);
+                    s.copy(tmp, b, size);
                 }
                 i += 1;
                 j -= 1;
             }
         }
         if j - lo < hi - i {
-            sort_range(m, base, lo, j, size, cmp, tmp, pivot);
+            sort_range(s, base, lo, j, size, tmp, pivot);
             lo = i;
         } else {
-            sort_range(m, base, i, hi, size, cmp, tmp, pivot);
+            sort_range(s, base, i, hi, size, tmp, pivot);
             hi = j;
         }
     }

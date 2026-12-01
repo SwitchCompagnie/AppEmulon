@@ -1,18 +1,14 @@
-use appemulon_cpu::GuestPtr;
+use appemulon_cpu::{GuestPtr, Memory, Window};
 use std::collections::{BTreeMap, HashMap};
 
 const ALIGN: u32 = 16;
 const SMALL_CLASSES: usize = 13;
-
-pub struct Allocator {
-    base: GuestPtr,
-    end: GuestPtr,
-    bump: GuestPtr,
-    small_free: [Vec<GuestPtr>; SMALL_CLASSES],
-    large_free: BTreeMap<GuestPtr, u32>,
-    live: HashMap<GuestPtr, u32>,
-    requested: HashMap<GuestPtr, u32>,
-}
+const PAGE: u32 = 0x1000;
+pub const GUEST_CLASSES: usize = 9;
+pub const STACK_SHIFT: u32 = 17;
+const STACK_CAP: u32 = 1 << (STACK_SHIFT - 2);
+const LARGE_MARK: u8 = 0x3f;
+const PROTECTED: u8 = 0x40;
 
 fn class_of(size: u32) -> Option<usize> {
     let mut c = 0usize;
@@ -31,21 +27,112 @@ fn class_size(c: usize) -> u32 {
     ALIGN << c
 }
 
+fn page_round(n: u32) -> u32 {
+    (n + PAGE - 1) & !(PAGE - 1)
+}
+
+#[derive(Clone, Copy)]
+pub struct GuestHeap {
+    pub base: GuestPtr,
+    pub span: u32,
+    pub pages: GuestPtr,
+    pub bits: GuestPtr,
+    pub stacks: GuestPtr,
+}
+
+pub struct Allocator {
+    base: GuestPtr,
+    end: GuestPtr,
+    first: GuestPtr,
+    bump: GuestPtr,
+    meta: Window,
+    pages: u32,
+    bits: u32,
+    stacks: u32,
+    runs: [(GuestPtr, GuestPtr); SMALL_CLASSES],
+    spill: [Vec<GuestPtr>; SMALL_CLASSES],
+    carved: [u64; SMALL_CLASSES],
+    large_free: BTreeMap<GuestPtr, u32>,
+    large_live: HashMap<GuestPtr, u32>,
+    protected: Vec<u32>,
+}
+
 impl Allocator {
-    pub fn new(base: GuestPtr, end: GuestPtr) -> Self {
+    pub fn new(base: GuestPtr, end: GuestPtr, mem: &mut Memory) -> Self {
+        let span = end - base;
+        let pages = PAGE;
+        let bits = pages + page_round(span / PAGE);
+        let stacks = bits + page_round(span / ALIGN / 8);
+        let first = base + stacks + page_round(GUEST_CLASSES as u32 * (STACK_CAP * 4));
+        let meta = mem.window(base, first - base);
         Self {
             base,
             end,
-            bump: base,
-            small_free: Default::default(),
+            first,
+            bump: first,
+            meta,
+            pages,
+            bits,
+            stacks,
+            runs: [(0, 0); SMALL_CLASSES],
+            spill: Default::default(),
+            carved: [0; SMALL_CLASSES],
             large_free: BTreeMap::new(),
-            live: HashMap::new(),
-            requested: HashMap::new(),
+            large_live: HashMap::new(),
+            protected: Vec::new(),
+        }
+    }
+
+    pub fn guest_heap(&self) -> GuestHeap {
+        GuestHeap {
+            base: self.base,
+            span: self.end - self.base,
+            pages: self.base + self.pages,
+            bits: self.base + self.bits,
+            stacks: self.base + self.stacks,
         }
     }
 
     pub fn contains(&self, p: GuestPtr) -> bool {
         p >= self.base && p < self.end
+    }
+
+    fn mark(&self, p: GuestPtr) -> u8 {
+        self.meta.read_u8(self.pages + ((p - self.base) >> 12))
+    }
+
+    fn set_mark(&mut self, p: GuestPtr, v: u8) {
+        let at = self.pages + ((p - self.base) >> 12);
+        let old = self.meta.read_u8(at);
+        self.meta.write_u8(at, (old & PROTECTED) | v);
+    }
+
+    fn live_slot(&self, p: GuestPtr) -> (u32, u32) {
+        let g = (p - self.base) >> 4;
+        (self.bits + (g >> 5) * 4, 1 << (g & 31))
+    }
+
+    fn live(&self, p: GuestPtr) -> bool {
+        let (at, bit) = self.live_slot(p);
+        self.meta.read_u32(at) & bit != 0
+    }
+
+    fn set_live(&mut self, p: GuestPtr, on: bool) {
+        let (at, bit) = self.live_slot(p);
+        let w = self.meta.read_u32(at);
+        self.meta.write_u32(at, if on { w | bit } else { w & !bit });
+    }
+
+    fn count(&self, c: usize) -> u32 {
+        self.meta.read_u32(c as u32 * 4)
+    }
+
+    fn set_count(&mut self, c: usize, n: u32) {
+        self.meta.write_u32(c as u32 * 4, n);
+    }
+
+    fn slot(&self, c: usize, i: u32) -> u32 {
+        self.stacks + ((c as u32) << STACK_SHIFT) + i * 4
     }
 
     fn bump_alloc(&mut self, size: u32) -> GuestPtr {
@@ -58,88 +145,167 @@ impl Allocator {
         p
     }
 
+    fn carve(&mut self, c: usize) -> GuestPtr {
+        let cs = class_size(c);
+        self.carved[c] += 1;
+        if cs >= PAGE {
+            let p = self.bump_alloc(cs);
+            self.set_mark(p, c as u8 + 1);
+            return p;
+        }
+        if self.runs[c].0 == self.runs[c].1 {
+            let page = self.bump_alloc(PAGE);
+            self.set_mark(page, c as u8 + 1);
+            self.runs[c] = (page, page + PAGE);
+        }
+        let p = self.runs[c].0;
+        self.runs[c].0 = p + cs;
+        p
+    }
+
+    fn take_small(&mut self, c: usize) -> GuestPtr {
+        if c < GUEST_CLASSES {
+            let n = self.count(c);
+            if n > 0 {
+                let p = self.meta.read_u32(self.slot(c, n - 1));
+                self.set_count(c, n - 1);
+                return p;
+            }
+        }
+        match self.spill[c].pop() {
+            Some(p) => p,
+            None => self.carve(c),
+        }
+    }
+
+    fn give_back(&mut self, c: usize, p: GuestPtr) {
+        if c < GUEST_CLASSES {
+            let n = self.count(c);
+            if n < STACK_CAP {
+                let at = self.slot(c, n);
+                self.meta.write_u32(at, p);
+                self.set_count(c, n + 1);
+                return;
+            }
+        }
+        self.spill[c].push(p);
+    }
+
+    fn small_class(&self, p: GuestPtr) -> Option<usize> {
+        if p < self.first || p >= self.bump {
+            return None;
+        }
+        let v = self.mark(p) & !PROTECTED;
+        if v == 0 || v as usize > SMALL_CLASSES {
+            return None;
+        }
+        let c = v as usize - 1;
+        if (p - self.base) & (class_size(c).min(PAGE) - 1) != 0 || !self.live(p) {
+            return None;
+        }
+        Some(c)
+    }
+
     pub fn alloc(&mut self, size: u32) -> GuestPtr {
         let req = size.max(1);
-        let p = match class_of(req) {
-            Some(c) => {
-                let cs = class_size(c);
-                let p = self.small_free[c].pop().unwrap_or_else(|| self.bump_alloc(cs));
-                self.live.insert(p, cs);
+        if let Some(c) = class_of(req) {
+            let p = self.take_small(c);
+            self.set_live(p, true);
+            return p;
+        }
+        let cs = page_round(req);
+        let found = self.large_free.iter().find(|(_, s)| **s >= cs).map(|(p, s)| (*p, *s));
+        let p = match found {
+            Some((p, s)) => {
+                self.large_free.remove(&p);
+                if s > cs {
+                    self.large_free.insert(p + cs, s - cs);
+                }
                 p
             }
-            None => {
-                let cs = (req + 0xfff) & !0xfff;
-                let found = self
-                    .large_free
-                    .iter()
-                    .find(|(_, s)| **s >= cs)
-                    .map(|(p, s)| (*p, *s));
-                let p = match found {
-                    Some((p, s)) => {
-                        self.large_free.remove(&p);
-                        if s > cs {
-                            self.large_free.insert(p + cs, s - cs);
-                        }
-                        p
-                    }
-                    None => self.bump_alloc(cs),
-                };
-                self.live.insert(p, cs);
-                p
-            }
+            None => self.bump_alloc(cs),
         };
-        self.requested.insert(p, req);
+        self.large_live.insert(p, cs);
+        self.set_mark(p, LARGE_MARK);
         p
     }
 
     pub fn free(&mut self, p: GuestPtr) -> bool {
-        let Some(cs) = self.live.remove(&p) else {
+        if let Some(c) = self.small_class(p) {
+            self.set_live(p, false);
+            self.give_back(c, p);
+            return true;
+        }
+        let Some(cs) = self.large_live.remove(&p) else {
             return false;
         };
-        self.requested.remove(&p);
-        match class_of(cs) {
-            Some(c) if class_size(c) == cs => self.small_free[c].push(p),
-            _ => {
-                let mut start = p;
-                let mut size = cs;
-                if let Some((&prev, &ps)) = self.large_free.range(..p).next_back() {
-                    if prev + ps == p {
-                        self.large_free.remove(&prev);
-                        start = prev;
-                        size += ps;
-                    }
-                }
-                if let Some(&ns) = self.large_free.get(&(start + size)) {
-                    self.large_free.remove(&(start + size));
-                    size += ns;
-                }
-                self.large_free.insert(start, size);
+        self.set_mark(p, 0);
+        let mut start = p;
+        let mut size = cs;
+        if let Some((&prev, &ps)) = self.large_free.range(..p).next_back() {
+            if prev + ps == p {
+                self.large_free.remove(&prev);
+                start = prev;
+                size += ps;
             }
         }
+        if let Some(&ns) = self.large_free.get(&(start + size)) {
+            self.large_free.remove(&(start + size));
+            size += ns;
+        }
+        self.large_free.insert(start, size);
         true
     }
 
     pub fn capacity_of(&self, p: GuestPtr) -> Option<u32> {
-        self.live.get(&p).copied()
+        match self.small_class(p) {
+            Some(c) => Some(class_size(c)),
+            None => self.large_live.get(&p).copied(),
+        }
     }
 
     pub fn size_of(&self, p: GuestPtr) -> Option<u32> {
-        self.requested.get(&p).copied()
+        self.capacity_of(p)
     }
 
     pub fn used_bytes(&self) -> u64 {
-        self.live.values().map(|v| *v as u64).sum()
+        let small: u64 = (0..SMALL_CLASSES)
+            .map(|c| {
+                let idle = self.spill[c].len() as u64 + if c < GUEST_CLASSES { self.count(c) as u64 } else { 0 };
+                (self.carved[c] - idle) * class_size(c) as u64
+            })
+            .sum();
+        small + self.large_live.values().map(|v| *v as u64).sum::<u64>()
     }
 
     pub fn was_issued(&self, p: GuestPtr) -> bool {
-        p >= self.base && p < self.bump
+        p >= self.first && p < self.bump
     }
 
     pub fn is_live(&self, p: GuestPtr) -> bool {
-        self.live.contains_key(&p)
+        self.capacity_of(p).is_some()
     }
 
-    pub fn set_requested(&mut self, p: GuestPtr, size: u32) {
-        self.requested.insert(p, size);
+    pub fn set_protected(&mut self, ranges: &[(GuestPtr, GuestPtr)]) {
+        for i in std::mem::take(&mut self.protected) {
+            let at = self.pages + i;
+            let v = self.meta.read_u8(at);
+            self.meta.write_u8(at, v & !PROTECTED);
+        }
+        for &(s, e) in ranges {
+            let s = s.max(self.base);
+            let e = e.min(self.end);
+            let mut p = s & !(PAGE - 1);
+            while p < e {
+                let i = (p - self.base) >> 12;
+                let at = self.pages + i;
+                let v = self.meta.read_u8(at);
+                if v & PROTECTED == 0 {
+                    self.meta.write_u8(at, v | PROTECTED);
+                    self.protected.push(i);
+                }
+                p += PAGE;
+            }
+        }
     }
 }

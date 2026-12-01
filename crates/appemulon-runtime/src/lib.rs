@@ -147,11 +147,12 @@ impl Machine {
                 image.cpu
             )));
         }
-        let cpu = Cpu::new()?;
+        let mut cpu = Cpu::new()?;
+        let heap = Allocator::new(HEAP_BASE, HEAP_END, cpu.mem_mut());
         let fs = fs::Fs::new(&bundle);
         let mut m = Machine {
             cpu,
-            heap: Allocator::new(HEAP_BASE, HEAP_END),
+            heap,
             dyld: Dyld::new(image),
             objc: ObjC::default(),
             fw: frameworks::State::default(),
@@ -298,6 +299,7 @@ impl Machine {
             let t0 = if self.options.stats { Some(Instant::now()) } else { None };
             let sliced = self.options.stats || (self.threads.current.is_none() && !self.threads.list.is_empty());
             let exit = if sliced { self.cpu.run_for(MAIN_SLICE_US) } else { self.cpu.run() };
+            let exit = libc::fast::finish_preempted(self, exit);
             if let Some(t0) = t0 {
                 self.stats.guest_time += t0.elapsed().as_secs_f64();
             }
@@ -330,6 +332,13 @@ impl Machine {
     pub fn keep_host_alive(&mut self) {
         if self.cpu.take_tick() {
             uikit::app::keep_alive(self);
+        }
+    }
+
+    pub fn yield_main(&mut self) {
+        if self.threads.current.is_none() && !self.threads.list.is_empty() {
+            thread::run_ready_threads(self);
+            self.last_preempt = Instant::now();
         }
     }
 
@@ -442,10 +451,11 @@ impl Machine {
         if now - self.stats.last_print < 5.0 {
             return;
         }
+        let elapsed = now - self.stats.last_print;
         self.stats.last_print = now;
         let mut top: Vec<(u32, (u64, f64))> = self.stats.per_fn.iter().map(|(k, v)| (*k, *v)).collect();
         top.sort_by(|a, b| b.1 .1.total_cmp(&a.1 .1));
-        let fps = (self.options.frames_presented - self.stats.last_frames) as f64 / 5.0;
+        let fps = (self.options.frames_presented - self.stats.last_frames) as f64 / elapsed;
         self.stats.last_frames = self.options.frames_presented;
         let mut s = format!(
             "[stats] t={now:.1}s calls={} guest={:.2}s threads={} thread_time={:.2}s frames={} fps={fps:.1}

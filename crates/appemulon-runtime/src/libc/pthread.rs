@@ -231,8 +231,8 @@ pub const SETSPECIFIC: [u32; 9] = [0xEE1D3F70, 0xE3530000, 0x059FF010, 0xE3500C0
 pub const GUEST_CODE: &[(&str, &[u32], bool)] = &[("_pthread_getspecific", &GETSPECIFIC, true), ("_pthread_setspecific", &SETSPECIFIC, true)];
 
 fn sched_yield(m: &mut Machine) {
-    thread::block_current_for(m, std::time::Duration::ZERO);
     m.ret_i32(0);
+    thread::yield_now(m);
 }
 
 const CANCEL_ENABLE: i32 = 1;

@@ -35,6 +35,7 @@ impl Default for Vao {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Mapped {
     pub ptr: GuestPtr,
     pub size: u32,
@@ -58,6 +59,7 @@ pub struct State {
     pub bound_2d: [u32; MAX_UNITS],
     pub textures: HashMap<u32, tex::TexInfo>,
     pub mapped: HashMap<u32, Mapped>,
+    pub shadows: HashMap<u32, Mapped>,
     pub error: u32,
     pub es1: HashMap<u32, Box<es1::Es1>>,
     pub live_context: u32,
@@ -345,6 +347,25 @@ fn buffer_data(m: &mut Machine) {
     }
     let ptr = if data == 0 || size <= 0 { std::ptr::null() } else { m.mem().bytes(data, size as u32).as_ptr() };
     unsafe { host_gl(m).BufferData(target, size as isize, ptr.cast(), usage) };
+    let b = bound_buffer(m, target);
+    let Some(sh) = m.fw.gles.shadows.remove(&b) else {
+        return;
+    };
+    if m.fw.gles.mapped.contains_key(&b) {
+        return;
+    }
+    if data == 0 || size <= 0 {
+        m.heap.free(sh.ptr);
+        return;
+    }
+    let ptr = if sh.size == size as u32 {
+        sh.ptr
+    } else {
+        m.heap.free(sh.ptr);
+        m.heap.alloc(size as u32)
+    };
+    m.mem_mut().copy_within(data, ptr, size as u32);
+    m.fw.gles.shadows.insert(b, Mapped { ptr, size: size as u32 });
 }
 
 fn buffer_sub_data(m: &mut Machine) {
@@ -357,6 +378,15 @@ fn buffer_sub_data(m: &mut Machine) {
     }
     let ptr = m.mem().bytes(data, size as u32).as_ptr();
     unsafe { host_gl(m).BufferSubData(target, offset as isize, size as isize, ptr.cast()) };
+    let b = bound_buffer(m, target);
+    if m.fw.gles.mapped.contains_key(&b) {
+        return;
+    }
+    if let Some(sh) = m.fw.gles.shadows.get(&b).copied() {
+        if offset >= 0 && offset as u64 + size as u64 <= sh.size as u64 {
+            m.mem_mut().copy_within(data, sh.ptr + offset as u32, size as u32);
+        }
+    }
 }
 
 fn gen_names(m: &mut Machine, f: unsafe fn(&gl::Gles2, GLsizei, *mut GLuint)) {
@@ -446,7 +476,14 @@ fn delete_buffers(m: &mut Machine) {
                 a.buffer = 0;
             }
         }
-        g.mapped.remove(&b);
+        let mapped = g.mapped.remove(&b);
+        let shadow = g.shadows.remove(&b);
+        if let Some(mp) = mapped.filter(|mp| shadow.is_none_or(|sh| sh.ptr != mp.ptr)) {
+            m.heap.free(mp.ptr);
+        }
+        if let Some(sh) = shadow {
+            m.heap.free(sh.ptr);
+        }
     }
     es1::buffers_deleted(m, &v);
 }
@@ -630,6 +667,11 @@ fn map_buffer(m: &mut Machine) {
         m.ret_u32(0);
         return;
     }
+    if let Some(sh) = m.fw.gles.shadows.get(&b).copied() {
+        m.fw.gles.mapped.insert(b, sh);
+        m.ret_u32(sh.ptr);
+        return;
+    }
     let mut size = 0i32;
     unsafe { host_gl(m).GetBufferParameteriv(target, gl::BUFFER_SIZE, &mut size) };
     if size <= 0 {
@@ -645,6 +687,7 @@ fn map_buffer(m: &mut Machine) {
         m.mem_mut().write_bytes(ptr, &data);
     }
     m.fw.gles.mapped.insert(b, Mapped { ptr, size: size as u32 });
+    m.fw.gles.shadows.insert(b, Mapped { ptr, size: size as u32 });
     m.ret_u32(ptr);
 }
 
@@ -659,9 +702,11 @@ fn unmap_buffer(m: &mut Machine) {
         m.ret_bool(false);
         return;
     };
-    let data = m.mem().bytes(mp.ptr, mp.size).to_vec();
-    unsafe { host_gl(m).BufferSubData(target, 0, mp.size as isize, data.as_ptr().cast()) };
-    m.heap.free(mp.ptr);
+    let data = m.mem().bytes(mp.ptr, mp.size).as_ptr();
+    unsafe { host_gl(m).BufferSubData(target, 0, mp.size as isize, data.cast()) };
+    if m.fw.gles.shadows.get(&b).is_none_or(|sh| sh.ptr != mp.ptr) {
+        m.heap.free(mp.ptr);
+    }
     m.ret_bool(true);
 }
 

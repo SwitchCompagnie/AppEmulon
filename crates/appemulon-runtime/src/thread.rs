@@ -180,6 +180,12 @@ pub fn block_current_for(m: &mut Machine, d: Duration) -> bool {
     }
 }
 
+pub fn yield_now(m: &mut Machine) {
+    if !block_current_for(m, Duration::ZERO) {
+        m.yield_main();
+    }
+}
+
 fn swap_thread_context(m: &mut Machine, idx: usize, entering: bool) {
     let cell = crate::libc::sjlj_cell(m);
     let cur = m.mem().read_u32(cell);
@@ -221,7 +227,8 @@ fn run_slice(m: &mut Machine, idx: usize) {
         if left.is_zero() {
             break;
         }
-        match m.cpu.run_for(left.as_micros().max(1) as u64) {
+        let exit = m.cpu.run_for(left.as_micros().max(1) as u64);
+        match crate::libc::fast::finish_preempted(m, exit) {
             RunExit::Svc(0) => m.crash("thread returned through the host return trampoline"),
             RunExit::Svc(n) => {
                 m.dispatch_svc_pub(n);
