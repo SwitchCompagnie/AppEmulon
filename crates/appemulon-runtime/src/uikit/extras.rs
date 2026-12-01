@@ -111,6 +111,7 @@ color!(light_text, 1.0, 1.0, 1.0, 0.6);
 color!(dark_text, 0.0, 0.0, 0.0, 1.0);
 color!(group_table_background, 0.773, 0.8, 0.831, 1.0);
 color!(flipside_background, 0.122, 0.129, 0.141, 1.0);
+color!(scroll_view_textured_background, 0.435, 0.443, 0.475, 1.0);
 
 fn color_with_cgcolor(m: &mut Machine) {
     let (cls, _sel, cg): (Class, Sel, Id) = m.args();
@@ -368,6 +369,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("darkTextColor", dark_text),
             ("groupTableViewBackgroundColor", group_table_background),
             ("viewFlipsideBackgroundColor", flipside_background),
+            ("scrollViewTexturedBackgroundColor", scroll_view_textured_background),
             ("colorWithCGColor:", color_with_cgcolor),
             ("colorWithPatternImage:", color_with_pattern),
         ],

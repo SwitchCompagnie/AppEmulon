@@ -755,7 +755,8 @@ fn draw_layer(m: &mut Machine, layer: Id, parent: &Affine, alpha: f32, clip: Opt
     if contents != NIL {
         if let Some(tex) = layer_image_texture(m, layer, contents, b) {
             apply_clip(m, clip);
-            quad(m, &mx, b, tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], false);
+            let r = gravity_rect(m, layer, contents, b);
+            quad(m, &mx, r, tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], false);
         }
     } else if let Some(tex) = custom_layer_texture(m, layer, b) {
         apply_clip(m, clip);
@@ -772,6 +773,35 @@ fn draw_layer(m: &mut Machine, layer: Id, parent: &Affine, alpha: f32, clip: Opt
     for (l, _) in subs {
         draw_layer(m, l, &mx, a, child_clip, px, depth + 1);
     }
+}
+
+fn gravity_rect(m: &mut Machine, layer: Id, img: Id, b: Rect) -> Rect {
+    let gravity = super::layer::geom(m, layer).map(|g| g.gravity).unwrap_or(NIL);
+    let scale = m.objc.host::<LayerData>(layer).map(|l| l.contents_scale.max(0.01)).unwrap_or(1.0);
+    if gravity == NIL {
+        return b;
+    }
+    let mode = match crate::foundation::string::to_rust(m, gravity).as_str() {
+        "resizeAspect" => 1,
+        "resizeAspectFill" => 2,
+        "center" => 4,
+        "top" => 6,
+        "bottom" => 5,
+        "left" => 7,
+        "right" => 8,
+        "topLeft" => 11,
+        "topRight" => 12,
+        "bottomLeft" => 9,
+        "bottomRight" => 10,
+        _ => 0,
+    };
+    if mode == 0 {
+        return b;
+    }
+    let Some((iw, ih)) = cg::image_of(m, img).map(|i| (i.width as f32 / scale, i.height as f32 / scale)) else {
+        return b;
+    };
+    content_rect(mode, b, iw, ih)
 }
 
 fn content_rect(mode: i32, b: Rect, iw: f32, ih: f32) -> Rect {

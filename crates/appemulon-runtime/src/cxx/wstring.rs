@@ -296,6 +296,13 @@ fn append_str(m: &mut Machine) {
     m.ret_u32(s);
 }
 
+fn assign_cstr(m: &mut Machine) {
+    let (s, p): (GuestPtr, GuestPtr) = m.args();
+    let chars = cstr_chars(m, p);
+    assign_chars(m, s, &chars);
+    m.ret_u32(s);
+}
+
 fn assign_ptr_n(m: &mut Machine) {
     let (s, p, n): (GuestPtr, GuestPtr, u32) = m.args();
     let chars = read_chars(m, p, n);
@@ -406,6 +413,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSbIwSt11char_traitsIwESaIwEE6appendEPKwm", append_ptr_n),
     ("__ZNSbIwSt11char_traitsIwESaIwEE6appendERKS2_", append_str),
     ("__ZNSbIwSt11char_traitsIwESaIwEE6assignEPKwm", assign_ptr_n),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE6assignEPKw", assign_cstr),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEaSEPKw", assign_cstr),
     ("__ZNSbIwSt11char_traitsIwESaIwEE6assignERKS2_", assign_str),
     ("__ZNSbIwSt11char_traitsIwESaIwEE7reserveEm", reserve),
     ("__ZNSbIwSt11char_traitsIwESaIwEE9_M_mutateEmmm", mutate_fn),

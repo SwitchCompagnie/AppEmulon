@@ -883,6 +883,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSs7replaceEmmPKc", replace_cstr),
     ("__ZNSs7replaceEmmRKSs", replace_str),
     ("__ZNSsC1Ev", ctor_default),
+    ("__ZNSsC1ERKSaIcE", ctor_default),
+    ("__ZNSsC2ERKSaIcE", ctor_default),
     ("__ZNSsC2Ev", ctor_default),
     ("__ZNSsaSEPKc", assign_cstr),
     ("__ZNSsaSERKSs", assign_str),

@@ -1096,7 +1096,18 @@ fn label_object(m: &mut Machine) {
     }
 }
 
+fn eagl_get_version(m: &mut Machine) {
+    let (major, minor): (GuestPtr, GuestPtr) = m.args();
+    if major != 0 {
+        m.mem_mut().write_u32(major, 1);
+    }
+    if minor != 0 {
+        m.mem_mut().write_u32(minor, 0);
+    }
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_EAGLGetVersion", eagl_get_version),
     ("_glActiveTexture", tex::active_texture),
     ("_glAttachShader", attach_shader),
     ("_glBindAttribLocation", bind_attrib_location),

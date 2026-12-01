@@ -1996,14 +1996,41 @@ fn ifstream_vtt(m: &mut Machine) -> GuestPtr {
     p
 }
 
+fn buf_is_open(m: &Machine, buf: GuestPtr) -> bool {
+    let ios = m.fw.cxx.streams.buf_to_ios.get(&buf).copied().unwrap_or(0);
+    matches!(m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing), Some(Backing::File { file: Some(_) }))
+}
+
 fn filebuf_is_open(m: &mut Machine) {
     let (buf,): (GuestPtr,) = m.args();
-    let ios = m.fw.cxx.streams.buf_to_ios.get(&buf).copied().unwrap_or(0);
-    let r = matches!(
-        m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing),
-        Some(Backing::File { file: Some(_) })
-    );
+    let r = buf_is_open(m, buf);
     m.ret_bool(r);
+}
+
+fn fstream_is_open(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let r = buf_is_open(m, this + FSTREAM.buf);
+    m.ret_bool(r);
+}
+
+fn ifstream_is_open(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let r = buf_is_open(m, this + IFSTREAM.buf);
+    m.ret_bool(r);
+}
+
+fn ofstream_is_open(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let r = buf_is_open(m, this + OFSTREAM.buf);
+    m.ret_bool(r);
+}
+
+fn basic_ios_ctor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let vt = vtable(m, "ios", 0, 0);
+    m.mem_mut().fill(this, 0, IOS_SIZE);
+    m.mem_mut().write_u32(this, vt);
+    m.ret_u32(this);
 }
 
 fn sstream_ctor_str(m: &mut Machine) {
@@ -2356,6 +2383,11 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
         std_getline,
     ),
     ("__ZNKSt13basic_filebufIcSt11char_traitsIcEE7is_openEv", filebuf_is_open),
+    ("__ZNSt13basic_fstreamIcSt11char_traitsIcEE7is_openEv", fstream_is_open),
+    ("__ZNSt14basic_ifstreamIcSt11char_traitsIcEE7is_openEv", ifstream_is_open),
+    ("__ZNSt14basic_ofstreamIcSt11char_traitsIcEE7is_openEv", ofstream_is_open),
+    ("__ZNSt9basic_iosIcSt11char_traitsIcEEC1Ev", basic_ios_ctor),
+    ("__ZNSt9basic_iosIcSt11char_traitsIcEEC2Ev", basic_ios_ctor),
     (
         "__ZNSt13basic_fstreamIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode",
         fstream_open_rw,

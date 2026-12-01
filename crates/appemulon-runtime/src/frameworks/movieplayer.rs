@@ -36,6 +36,7 @@ pub struct MovieData {
     playback: Option<Box<Playback>>,
     owner_vc: Id,
     restore_orientation: Option<i32>,
+    orientation: Option<i32>,
 }
 
 fn movie(m: &mut Machine, this: Id) -> &mut MovieData {
@@ -62,6 +63,7 @@ fn movie(m: &mut Machine, this: Id) -> &mut MovieData {
                 natural: (0.0, 0.0),
                 owner_vc: NIL,
                 restore_orientation: None,
+                orientation: None,
                 playback: None,
             },
         );
@@ -304,7 +306,10 @@ fn present(m: &mut Machine, this: Id) {
         return;
     }
     let b = crate::uikit::screen_bounds();
-    let orientation = fullscreen_orientation(m);
+    let orientation = match movie(m, this).orientation {
+        Some(o) => o,
+        None => fullscreen_orientation(m),
+    };
     let angle = crate::uikit::orientation_angle(orientation);
     let (w, h) = if matches!(orientation, 3 | 4) { (b.h, b.w) } else { (b.w, b.h) };
     msg(m, v, "setTransform:", &[1f32.to_bits(), 0, 0, 1f32.to_bits(), 0, 0]);
@@ -319,6 +324,22 @@ fn present(m: &mut Machine, this: Id) {
         movie(m, this).restore_orientation = Some(device);
         crate::uikit::set_device_orientation(m, orientation);
     }
+}
+
+fn set_orientation(m: &mut Machine) {
+    let (this, _sel, o, _animated): (Id, Sel, i32, bool) = m.args();
+    if (1..=4).contains(&o) {
+        movie(m, this).orientation = Some(o);
+    }
+}
+
+fn orientation(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = match movie(m, this).orientation {
+        Some(o) => o,
+        None => fullscreen_orientation(m),
+    };
+    m.ret_i32(r);
 }
 
 fn fullscreen_orientation(m: &Machine) -> i32 {
@@ -741,6 +762,8 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
     class_methods: &[],
     instance_methods: &[
         ("initWithContentURL:", init_with_url),
+        ("setOrientation:animated:", set_orientation),
+        ("orientation", orientation),
         ("_preloadContent", preload_content),
         ("contentURL", content_url),
         ("setContentURL:", set_content_url),

@@ -98,6 +98,8 @@ fn gmtime(m: &mut Machine) {
     m.ret_u32(out);
 }
 
+fn tzset(_m: &mut Machine) {}
+
 fn gmtime_r(m: &mut Machine) {
     let (tp, out): (GuestPtr, GuestPtr) = m.args();
     let t = m.mem().read_i32(tp) as i64;
@@ -360,6 +362,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_clock", clock),
     ("_gmtime", gmtime),
     ("_gmtime_r", gmtime_r),
+    ("_tzset", tzset),
     ("_localtime", gmtime),
     ("_localtime_r", gmtime_r),
     ("_mktime", mktime),

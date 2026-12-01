@@ -124,6 +124,90 @@ fn read(m: &mut Machine) {
     m.ret_i32(r);
 }
 
+fn pread(m: &mut Machine) {
+    let (fd, buf, n, off): (i32, GuestPtr, u32, i64) = m.args();
+    if off < 0 {
+        set_errno(m, 22);
+        m.ret_i32(-1);
+        return;
+    }
+    let mut tmp = vec![0u8; n as usize];
+    let r = match m.fw.libc.fds.get_mut(&fd) {
+        Some(Fd::File(f)) => {
+            let result = (|| -> std::io::Result<usize> {
+                let saved = f.stream_position()?;
+                f.seek(SeekFrom::Start(off as u64))?;
+                let mut got = 0;
+                while got < tmp.len() {
+                    let k = f.read(&mut tmp[got..])?;
+                    if k == 0 {
+                        break;
+                    }
+                    got += k;
+                }
+                f.seek(SeekFrom::Start(saved))?;
+                Ok(got)
+            })();
+            match result {
+                Ok(k) => k as i32,
+                Err(_) => {
+                    set_errno(m, 5);
+                    -1
+                }
+            }
+        }
+        Some(Fd::Socket(_)) => {
+            set_errno(m, 29);
+            -1
+        }
+        None => {
+            set_errno(m, 9);
+            -1
+        }
+    };
+    if r > 0 {
+        m.mem_mut().write_bytes(buf, &tmp[..r as usize]);
+    }
+    m.ret_i32(r);
+}
+
+fn pwrite(m: &mut Machine) {
+    let (fd, buf, n, off): (i32, GuestPtr, u32, i64) = m.args();
+    if off < 0 {
+        set_errno(m, 22);
+        m.ret_i32(-1);
+        return;
+    }
+    let data = m.mem().bytes(buf, n).to_vec();
+    let r = match m.fw.libc.fds.get_mut(&fd) {
+        Some(Fd::File(f)) => {
+            let result = (|| -> std::io::Result<usize> {
+                let saved = f.stream_position()?;
+                f.seek(SeekFrom::Start(off as u64))?;
+                f.write_all(&data)?;
+                f.seek(SeekFrom::Start(saved))?;
+                Ok(data.len())
+            })();
+            match result {
+                Ok(k) => k as i32,
+                Err(_) => {
+                    set_errno(m, 9);
+                    -1
+                }
+            }
+        }
+        Some(Fd::Socket(_)) => {
+            set_errno(m, 29);
+            -1
+        }
+        None => {
+            set_errno(m, 9);
+            -1
+        }
+    };
+    m.ret_i32(r);
+}
+
 fn write(m: &mut Machine) {
     let (fd, buf, n): (i32, GuestPtr, u32) = m.args();
     let data = m.mem().bytes(buf, n).to_vec();
@@ -593,6 +677,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_open", open),
     ("_close", close),
     ("_read", read),
+    ("_pread", pread),
+    ("_pwrite", pwrite),
     ("_write", write),
     ("_lseek", lseek),
     ("_stat", stat),

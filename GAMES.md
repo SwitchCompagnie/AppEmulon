@@ -39,6 +39,9 @@ Each game was tested with the version shown. Another version of the same game ma
 | Death Dome | 0.3.0 | Plays its intro |
 | Shrek Kart | 1.0.7 | Plays its intro movie |
 | Spider-Man: Total Mayhem | 1.0.1 | Plays its intro movie |
+| Geometry Wars 3: Dimensions | 1.0.0 | Reaches the title screen |
+| Gangstar: West Coast Hustle | 1.0.3 | Plays its intro movie |
+| Battle Sheep | 1.4 | Starts and shows the OpenFeint prompt |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |

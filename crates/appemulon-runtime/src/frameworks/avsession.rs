@@ -83,6 +83,11 @@ fn mode(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn other_audio_playing(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(false);
+}
+
 fn set_active(m: &mut Machine) {
     let (_this, _sel, active, _err): (Id, Sel, bool, GuestPtr) = m.args();
     m.fw.audio.active = active;
@@ -281,6 +286,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setMode:error:", set_mode),
             ("mode", mode),
             ("setActive:error:", set_active),
+            ("isOtherAudioPlaying", other_audio_playing),
+            ("secondaryAudioShouldBeSilencedHint", other_audio_playing),
             ("setActive:withFlags:error:", set_active_flags),
             ("setDelegate:", set_delegate),
             ("delegate", delegate),

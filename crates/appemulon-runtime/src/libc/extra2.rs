@@ -376,6 +376,18 @@ fn new_sem(m: &mut Machine, value: i64) -> GuestPtr {
     p
 }
 
+fn sem_init(m: &mut Machine) {
+    let (_sem, _shared, _value): (GuestPtr, i32, u32) = m.args();
+    set_errno(m, 78);
+    m.ret_i32(-1);
+}
+
+fn sem_destroy(m: &mut Machine) {
+    let (_sem,): (GuestPtr,) = m.args();
+    set_errno(m, 78);
+    m.ret_i32(-1);
+}
+
 fn sem_open(m: &mut Machine) {
     let (name, oflag, _mode, value): (GuestPtr, i32, u32, u32) = m.args();
     let n = m.mem().cstr(name);
@@ -892,6 +904,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_pthread_key_delete", key_delete),
     ("_pthread_mutexattr_setpshared", mutexattr_setpshared),
     ("_sem_open", sem_open),
+    ("_sem_init", sem_init),
+    ("_sem_destroy", sem_destroy),
     ("_sem_close", sem_close),
     ("_sem_unlink", sem_unlink),
     ("_sem_post", sem_post),

@@ -42,6 +42,12 @@ fn dictionary_get_value(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn dictionary_contains_key(m: &mut Machine) {
+    let (d, k): (Id, Id) = m.args();
+    let r = msg(m, d, "objectForKey:", &[k]);
+    m.ret_bool(r != NIL);
+}
+
 fn dictionary_get_value_if_present(m: &mut Machine) {
     let (d, k, out): (Id, Id, GuestPtr) = m.args();
     let r = msg(m, d, "objectForKey:", &[k]);
@@ -363,6 +369,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFArrayGetValueAtIndex", array_get_value),
     ("_CFDictionaryCreateMutable", dictionary_create_mutable),
     ("_CFDictionaryGetValue", dictionary_get_value),
+    ("_CFDictionaryContainsKey", dictionary_contains_key),
     ("_CFDictionaryGetValueIfPresent", dictionary_get_value_if_present),
     ("_CFDictionarySetValue", dictionary_set_value),
     ("_CFDictionaryAddValue", dictionary_add_value),

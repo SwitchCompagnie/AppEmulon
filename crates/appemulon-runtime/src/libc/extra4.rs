@@ -359,6 +359,17 @@ fn wcschr(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn wcsrchr(m: &mut Machine) {
+    let (s, c): (GuestPtr, u32) = m.args();
+    let chars = wchars(m, s);
+    let r = if c == 0 {
+        s + chars.len() as u32 * 4
+    } else {
+        chars.iter().rposition(|x| *x == c).map(|i| s + i as u32 * 4).unwrap_or(0)
+    };
+    m.ret_u32(r);
+}
+
 fn wcsstr(m: &mut Machine) {
     let (h, n): (GuestPtr, GuestPtr) = m.args();
     let hay = wchars(m, h);
@@ -555,6 +566,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_OSSpinLockLock", spin_lock),
     ("_OSSpinLockUnlock", spin_unlock),
     ("_wcschr", wcschr),
+    ("_wcsrchr", wcsrchr),
     ("_wcsstr", wcsstr),
     ("_arc4random_buf", arc4random_buf),
     ("_basename", basename),
