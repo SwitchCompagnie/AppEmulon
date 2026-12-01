@@ -101,11 +101,11 @@ pub fn locale_value(key: &str) -> Option<&'static str> {
         "locale:countryCode" | "NSLocaleCountryCode" | "kCFLocaleCountryCodeKey" => "US",
         "locale:languageCode" | "NSLocaleLanguageCode" | "kCFLocaleLanguageCodeKey" => "en",
         "locale:currencyCode" | "NSLocaleCurrencyCode" | "currency" => "USD",
-        "locale:currencySymbol" | "NSLocaleCurrencySymbol" => "$",
+        "locale:currencySymbol" | "NSLocaleCurrencySymbol" | "currencySymbol" => "$",
         "locale:decimalSeparator" | "NSLocaleDecimalSeparator" | "decimal" => ".",
         "locale:groupingSeparator" | "NSLocaleGroupingSeparator" | "grouping" => ",",
-        "locale:identifier" | "NSLocaleIdentifier" => LOCALE_ID,
-        "locale:usesMetricSystem" | "NSLocaleUsesMetricSystem" => "0",
+        "locale:identifier" | "NSLocaleIdentifier" | "kCFLocaleIdentifierKey" => LOCALE_ID,
+        "locale:usesMetricSystem" | "NSLocaleUsesMetricSystem" | "kCFLocaleUsesMetricSystemKey" => "0",
         _ => return None,
     })
 }

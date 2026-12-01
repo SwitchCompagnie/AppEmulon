@@ -428,6 +428,16 @@ fn s_insert_ptr_len(m: &mut Machine, w: u32) {
     m.ret_u32(s);
 }
 
+fn s_insert_fill(m: &mut Machine, w: u32) {
+    let (s, pos, n, c): (GuestPtr, u32, u32, u32) = m.args();
+    if pos > info(m, s, w).size {
+        out_of_range(m);
+    }
+    let src = repeat(w, n, c);
+    replace_raw(m, s, w, pos, 0, &src);
+    m.ret_u32(s);
+}
+
 fn s_resize(m: &mut Machine, w: u32) {
     let (s, n, c): (GuestPtr, u32, u32) = m.args();
     let size = info(m, s, w).size;
@@ -594,6 +604,7 @@ narrow!(c_assign_fill, s_assign_fill);
 narrow!(c_insert_iter, s_insert_iter);
 both!(c_insert_cstr, w_insert_cstr, s_insert_cstr);
 narrow!(c_insert_ptr_len, s_insert_ptr_len);
+narrow!(c_insert_fill, s_insert_fill);
 narrow!(c_resize, s_resize);
 both!(c_replace_cstr, w_replace_cstr, s_replace_cstr);
 narrow!(c_replace_ptr_len, s_replace_ptr_len);
@@ -868,6 +879,11 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertENS_11__wrap_iterIPKcEEc", c_insert_iter),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmPKc", c_insert_cstr),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmPKcm", c_insert_ptr_len),
+    ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmmc", c_insert_fill),
+    ("__ZNSt3__16chrono12system_clock3nowEv", system_clock_now),
+    ("__ZNSt3__16chrono12system_clock11from_time_tEl", system_clock_from_time_t),
+    ("__ZNSt3__16chrono12system_clock9to_time_tERKNS0_10time_pointIS1_NS0_8durationIxNS_5ratioILx1ELx1000000EEEEEEE", system_clock_to_time_t),
+    ("__ZNSt3__16chrono12steady_clock3nowEv", steady_clock_now),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6resizeEmc", c_resize),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7replaceEmmPKc", c_replace_cstr),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7replaceEmmPKcm", c_replace_ptr_len),
@@ -928,3 +944,26 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__ZTINSt3__112bad_weak_ptrE", ti_bad_weak_ptr),
     ("__ZTVNSt3__112bad_weak_ptrE", vt_bad_weak_ptr),
 ];
+
+fn system_clock_now(m: &mut Machine) {
+    let (dest,): (GuestPtr,) = m.args();
+    let micros = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0);
+    m.mem_mut().write_u64(dest, micros as u64);
+}
+
+fn system_clock_from_time_t(m: &mut Machine) {
+    let (dest, t): (GuestPtr, i32) = m.args();
+    m.mem_mut().write_u64(dest, (t as i64 * 1_000_000) as u64);
+}
+
+fn system_clock_to_time_t(m: &mut Machine) {
+    let (tp,): (GuestPtr,) = m.args();
+    let micros = m.mem().read_u64(tp) as i64;
+    m.ret_i32(micros.div_euclid(1_000_000) as i32);
+}
+
+fn steady_clock_now(m: &mut Machine) {
+    let (dest,): (GuestPtr,) = m.args();
+    let nanos = (m.now_seconds() * 1e9) as i64;
+    m.mem_mut().write_u64(dest, nanos as u64);
+}

@@ -371,6 +371,7 @@ fn mach_timebase_info(m: &mut Machine) {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_time", time_fn),
     ("_gettimeofday", gettimeofday),
+    ("_times", times),
     ("_ftime", ftime),
     ("_clock", clock),
     ("_gmtime", gmtime),
@@ -387,3 +388,16 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_mach_absolute_time", mach_absolute_time),
     ("_mach_timebase_info", mach_timebase_info),
 ];
+
+fn times(m: &mut Machine) {
+    let (buf,): (GuestPtr,) = m.args();
+    let ticks = (m.now_seconds() * 100.0) as u32;
+    if buf != 0 {
+        let mem = m.mem_mut();
+        mem.write_u32(buf, ticks);
+        mem.write_u32(buf + 4, 0);
+        mem.write_u32(buf + 8, 0);
+        mem.write_u32(buf + 12, 0);
+    }
+    m.ret_u32(ticks);
+}
