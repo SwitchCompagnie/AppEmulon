@@ -338,6 +338,8 @@ fn t3d_translate(m: &mut Machine) {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CATransform3DRotate", t3d_rotate),
     ("_CATransform3DScale", t3d_scale),
+    ("_CATransform3DConcat", t3d_concat),
+    ("_CATransform3DInvert", t3d_invert),
     ("_CATransform3DMakeScale", t3d_make_scale),
     ("_CATransform3DMakeTranslation", t3d_make_translation),
     ("_CATransform3DMakeRotation", t3d_make_rotation),
@@ -369,3 +371,54 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
     class_methods: &[],
     instance_methods: &[("dealloc", host_dealloc)],
 }];
+
+fn t3d_concat(m: &mut Machine) {
+    let (dest, a, rest) = read_t3d_args(m, 16);
+    let mut b = [0f32; 16];
+    b.copy_from_slice(&rest);
+    let r = mat_mul(&a, &b);
+    write_t3d(m, dest, &r);
+}
+
+fn invert4(a: &Mat4) -> Option<Mat4> {
+    let mut aug = [[0f64; 8]; 4];
+    for (i, row) in aug.iter_mut().enumerate() {
+        for j in 0..4 {
+            row[j] = a[i * 4 + j] as f64;
+        }
+        row[4 + i] = 1.0;
+    }
+    for col in 0..4 {
+        let pivot = (col..4).max_by(|x, y| aug[*x][col].abs().total_cmp(&aug[*y][col].abs()))?;
+        if aug[pivot][col].abs() < 1e-12 {
+            return None;
+        }
+        aug.swap(col, pivot);
+        let p = aug[col][col];
+        for v in aug[col].iter_mut() {
+            *v /= p;
+        }
+        for r in 0..4 {
+            if r != col {
+                let f = aug[r][col];
+                let pivot_row = aug[col];
+                for (v, pv) in aug[r].iter_mut().zip(pivot_row.iter()) {
+                    *v -= f * pv;
+                }
+            }
+        }
+    }
+    let mut out = [0f32; 16];
+    for i in 0..4 {
+        for j in 0..4 {
+            out[i * 4 + j] = aug[i][4 + j] as f32;
+        }
+    }
+    Some(out)
+}
+
+fn t3d_invert(m: &mut Machine) {
+    let (dest, a, _) = read_t3d_args(m, 0);
+    let r = invert4(&a).unwrap_or(a);
+    write_t3d(m, dest, &r);
+}

@@ -1999,6 +1999,10 @@ fn clip_path(m: &mut Machine) {
 
 fn clip_to_rect(m: &mut Machine) {
     let (c, r): (Id, Rect) = m.args();
+    clip_context_to_rect(m, c, r);
+}
+
+pub fn clip_context_to_rect(m: &mut Machine, c: Id, r: Rect) {
     let ctm = ctx_mut(m, c).g().ctm;
     let mut line = rect_line(&ctm, r);
     line.pop();
@@ -3581,6 +3585,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGContextSetLineCap", set_line_cap),
     ("_CGColorSpaceCreateDeviceRGB", create_device_rgb),
     ("_CGColorSpaceCreateDeviceGray", create_device_gray),
+    ("_CGColorSpaceCreatePattern", create_pattern_space),
+    ("_CGPatternCreate", pattern_create),
+    ("_CGPatternRelease", cf_release_fn),
+    ("_CGPatternRetain", cf_retain_fn),
     ("_CGColorSpaceGetNumberOfComponents", space_components),
     ("_CGColorSpaceRelease", cf_release_fn),
     ("_CGColorSpaceRetain", cf_retain_fn),
@@ -3729,6 +3737,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGPathCreateMutable", path_create_mutable),
     ("_CGPathMoveToPoint", path_move_to),
     ("_CGPathAddLineToPoint", path_add_line_to),
+    ("_CGPathAddLines", path_add_lines),
     ("_CGPathAddArcToPoint", path_add_arc_to),
     ("_CGPathCloseSubpath", path_close),
     ("_CGPathAddPath", path_add_path),
@@ -3787,6 +3796,12 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[&[
         instance_methods: &[],
     },
     ClassTemplate {
+        name: "CGPattern",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[("dealloc", pattern_dealloc)],
+    },
+    ClassTemplate {
         name: "CGContext",
         superclass: Some("NSObject"),
         class_methods: &[],
@@ -3821,5 +3836,58 @@ fn rect_divide(m: &mut Machine) {
     }
     if remainder != 0 {
         b.write(m.mem_mut(), remainder);
+    }
+}
+
+pub struct PatternData {
+    pub info: GuestPtr,
+    pub bounds: Rect,
+    pub matrix: Affine,
+    pub step: (f32, f32),
+    pub colored: bool,
+    pub draw: GuestPtr,
+    release: GuestPtr,
+}
+
+fn create_pattern_space(m: &mut Machine) {
+    let (base,): (Id,) = m.args();
+    let n = if base == NIL { 0 } else { space_comps(m, base) };
+    let o = color_space(m, n);
+    m.ret_u32(o);
+}
+
+fn pattern_create(m: &mut Machine) {
+    let (info, bounds, matrix, xstep, ystep, _tiling, colored, callbacks): (GuestPtr, Rect, Affine, f32, f32, i32, bool, GuestPtr) = m.args();
+    let (draw, release) = if callbacks == 0 { (0, 0) } else { (m.mem().read_u32(callbacks + 4), m.mem().read_u32(callbacks + 8)) };
+    let cls = objc::class_named(m, "CGPattern");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, PatternData { info, bounds, matrix, step: (xstep, ystep), colored, draw, release });
+    m.ret_u32(o);
+}
+
+fn pattern_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, crate::objc::Sel) = m.args();
+    if let Some((info, release)) = m.objc.host::<PatternData>(this).map(|p| (p.info, p.release)) {
+        if release != 0 {
+            m.call_guest(release, &[info]);
+        }
+    }
+    free_object(m, this);
+}
+
+fn path_add_lines(m: &mut Machine) {
+    let (p, t, points, count): (Id, GuestPtr, GuestPtr, u32) = m.args();
+    let tr = path_transform(m, t);
+    for i in 0..count {
+        let x = m.mem().read_f32(points + i * 8);
+        let y = m.mem().read_f32(points + i * 8 + 4);
+        let pt = tr.apply(x, y);
+        let d = path_of(m, p);
+        if i == 0 {
+            d.subpaths.push(vec![pt]);
+            d.current = Some(pt);
+        } else {
+            path_line_to_point(d, pt);
+        }
     }
 }

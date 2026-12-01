@@ -276,7 +276,7 @@ fn set_background(m: &mut Machine) {
 }
 
 fn color_object(m: &mut Machine, c: Id) -> Id {
-    if m.objc.host::<super::misc::ColorData>(c).is_some() {
+    if m.objc.host::<super::misc::ColorData>(c).is_some() || m.objc.host::<super::extras::PatternColor>(c).is_some() {
         return c;
     }
     let k = super::misc::color_of(m, c);

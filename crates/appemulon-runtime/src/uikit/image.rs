@@ -443,6 +443,7 @@ pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[
     ("_UIGraphicsGetImageFromCurrentImageContext", ui_image_from_context),
     ("_UIGraphicsEndImageContext", ui_end_image_context),
     ("_UIAccessibilityIsVoiceOverRunning", voice_over_running),
+    ("_CGColorCreateWithPattern", color_create_with_pattern),
 ];
 
 pub fn write_to_saved_photos_album(m: &mut Machine) {
@@ -529,4 +530,36 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
 
 fn voice_over_running(m: &mut Machine) {
     m.ret_bool(false);
+}
+
+fn color_create_with_pattern(m: &mut Machine) {
+    let (_space, pattern, _components): (Id, Id, GuestPtr) = m.args();
+    let Some((info, bounds, matrix, step, colored, draw)) = m.objc.host::<cg::PatternData>(pattern).map(|p| (p.info, p.bounds, p.matrix, p.step, p.colored, p.draw)) else {
+        m.crash(&format!("CGColorCreateWithPattern with {pattern:#x}, which is not a CGPattern"));
+    };
+    if !colored {
+        m.crash("CGColorCreateWithPattern with an uncolored (stencil) pattern is not implemented");
+    }
+    let scale = super::screen_scale();
+    let cw = (step.0 * (matrix.a * matrix.a + matrix.b * matrix.b).sqrt()).abs();
+    let ch = (step.1 * (matrix.c * matrix.c + matrix.d * matrix.d).sqrt()).abs();
+    let w = (cw * scale).round().max(1.0) as u32;
+    let h = (ch * scale).round().max(1.0) as u32;
+    let ctx = cg::new_bitmap_context(m, w, h);
+    cg::set_ctm(m, ctx, Affine { a: scale * matrix.a, b: scale * matrix.b, c: scale * matrix.c, d: scale * matrix.d, tx: 0.0, ty: 0.0 });
+    cg::clip_context_to_rect(m, ctx, bounds);
+    if draw != 0 {
+        m.call_guest(draw, &[info, ctx]);
+    }
+    let cgi = cg::image_from_context(m, ctx);
+    objc::release(m, ctx);
+    let Some(cgi) = cgi else {
+        m.crash("CGColorCreateWithPattern could not render the pattern cell");
+    };
+    let img_cls = objc::class_named(m, "UIImage");
+    let img = make_uiimage(m, img_cls, cgi, scale);
+    let color_cls = objc::class_named(m, "UIColor");
+    let o = alloc_object(m, color_cls);
+    m.objc.set_host(o, super::extras::PatternColor { image: img });
+    m.ret_u32(o);
 }

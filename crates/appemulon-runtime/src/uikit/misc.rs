@@ -976,6 +976,20 @@ fn button_title_label(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn button_set_font(m: &mut Machine) {
+    let (this, _sel, font): (Id, Sel, Id) = m.args();
+    let l = msg(m, this, "titleLabel", &[]);
+    msg(m, l, "setFont:", &[font]);
+    super::view::set_needs_display(m, this);
+}
+
+fn button_font(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let l = msg(m, this, "titleLabel", &[]);
+    let r = msg(m, l, "font", &[]);
+    m.ret_u32(r);
+}
+
 fn button_image_view(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if control_data(m, this).image_view == NIL {
@@ -1970,6 +1984,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setTitle:forState:", button_set_title),
             ("setTitleColor:forState:", button_set_title_color),
             ("titleLabel", button_title_label),
+            ("setFont:", button_set_font),
+            ("font", button_font),
             ("imageView", button_image_view),
             ("setShowsTouchWhenHighlighted:", button_set_shows_touch),
         ],
