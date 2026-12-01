@@ -270,6 +270,7 @@ dependencies = [
  "qrcode",
  "rfd",
  "thiserror 2.0.21",
+ "toml",
  "zip",
 ]
 
