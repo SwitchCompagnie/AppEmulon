@@ -4,7 +4,7 @@ mod es1;
 mod es1_shader;
 mod pvrtc;
 mod query;
-mod tex;
+pub(crate) mod tex;
 
 use crate::frameworks::DataFn;
 use crate::objc::ClassTemplate;

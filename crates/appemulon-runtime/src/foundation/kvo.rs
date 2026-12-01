@@ -21,8 +21,7 @@ pub fn add(m: &mut Machine, target: Id, observer: Id, key: Id, options: u32, con
         context,
     });
     if options & 4 != 0 {
-        let k = super::string::new_autoreleased(m, &key);
-        send(m, target, &key, k, true);
+        deliver(m, target, observer, &key, options, context, true);
     }
 }
 
@@ -34,40 +33,64 @@ pub fn remove(m: &mut Machine, target: Id, observer: Id, key: Id) {
         .retain(|o| !(o.target == target && o.observer == observer && o.key == key));
 }
 
-fn send(m: &mut Machine, target: Id, key: &str, key_obj: Id, initial: bool) {
-    let list: Vec<(Id, u32, GuestPtr)> = m
+fn path_value(m: &mut Machine, target: Id, path: &str) -> Id {
+    let mut cur = target;
+    for part in path.split('.') {
+        if cur == NIL {
+            return NIL;
+        }
+        cur = value_for_key_default(m, cur, part);
+    }
+    cur
+}
+
+fn deliver(m: &mut Machine, target: Id, observer: Id, path: &str, options: u32, context: GuestPtr, initial: bool) {
+    let kind_key = super::string::get_or_constant(m, "kind");
+    let kind = super::number::new_number_autoreleased(m, NumberData::Int(1));
+    let mut pairs = vec![(kind_key, kind)];
+    if options & 1 != 0 || initial {
+        let v = path_value(m, target, path);
+        if v != NIL {
+            let nk = super::string::get_or_constant(m, "new");
+            pairs.push((nk, v));
+        }
+    }
+    let change = super::dictionary::new_dict(m, &pairs);
+    let change = objc::autorelease(m, change);
+    let key_obj = super::string::new_autoreleased(m, path);
+    msg(
+        m,
+        observer,
+        "observeValueForKeyPath:ofObject:change:context:",
+        &[key_obj, target, change, context],
+    );
+}
+
+fn send(m: &mut Machine, target: Id, key: &str) {
+    let prefix = format!("{key}.");
+    let suffix = format!(".{key}");
+    let list: Vec<(Id, Id, String, u32, GuestPtr, bool)> = m
         .fw
         .foundation
         .observers
         .iter()
-        .filter(|o| o.target == target && o.key == key)
-        .map(|o| (o.observer, o.options, o.context))
+        .filter(|o| (o.target == target && (o.key == key || o.key.starts_with(&prefix))) || (o.target != target && o.key.ends_with(&suffix)))
+        .map(|o| (o.target, o.observer, o.key.clone(), o.options, o.context, o.target == target))
         .collect();
-    for (observer, options, context) in list {
-        let kind_key = super::string::get_or_constant(m, "kind");
-        let kind = super::number::new_number_autoreleased(m, NumberData::Int(1));
-        let mut pairs = vec![(kind_key, kind)];
-        if options & 1 != 0 || initial {
-            let v = value_for_key_default(m, target, key);
-            if v != NIL {
-                let nk = super::string::get_or_constant(m, "new");
-                pairs.push((nk, v));
+    for (owner, observer, path, options, context, direct) in list {
+        if !direct {
+            let parent = &path[..path.len() - suffix.len()];
+            if path_value(m, owner, parent) != target {
+                continue;
             }
         }
-        let change = super::dictionary::new_dict(m, &pairs);
-        let change = objc::autorelease(m, change);
-        msg(
-            m,
-            observer,
-            "observeValueForKeyPath:ofObject:change:context:",
-            &[key_obj, target, change, context],
-        );
+        deliver(m, owner, observer, &path, options, context, false);
     }
 }
 
 pub fn notify(m: &mut Machine, target: Id, key: Id) {
     let k = super::string::to_rust(m, key);
-    send(m, target, &k, key, false);
+    send(m, target, &k);
 }
 
 fn method_return_type(m: &mut Machine, cls: u32, sel: u32) -> Option<u8> {
@@ -200,7 +223,7 @@ pub fn set_value_for_key(m: &mut Machine, this: Id, value: Id, key: Id) {
         };
         let words = if arg_type == b'@' { vec![value] } else { unbox_words(m, arg_type, value) };
         objc::msg_send(m, this, s, &words);
-        send(m, this, &k, key, false);
+        send(m, this, &k);
         return;
     }
     let names = vec![format!("_{k}"), k.clone()];
@@ -217,7 +240,7 @@ pub fn set_value_for_key(m: &mut Machine, this: Id, value: Id, key: Id) {
                 m.mem_mut().write_u32(this + off + i as u32 * 4, *w);
             }
         }
-        send(m, this, &k, key, false);
+        send(m, this, &k);
         return;
     }
     msg(m, this, "setValue:forUndefinedKey:", &[value, key]);

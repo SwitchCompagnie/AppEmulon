@@ -15,6 +15,7 @@ pub mod cf5;
 pub mod cfheap;
 pub mod cfdict;
 pub mod avplayer;
+pub mod avplayback;
 pub mod libxml;
 pub mod xpath;
 pub mod addressbook;
@@ -76,6 +77,7 @@ pub struct State {
     pub recorder: recorder::State,
     pub security: security::State,
     pub avsession: avsession::State,
+    pub avplayback: avplayback::State,
     pub capture: capture::State,
     pub libxml: libxml::State,
     pub xpath: xpath::State,
@@ -152,6 +154,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     cf3::FUNCTIONS,
     commoncrypto::FUNCTIONS,
     capture::FUNCTIONS,
+    avplayback::FUNCTIONS,
 ];
 
 pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
@@ -228,6 +231,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(recorder::CLASSES);
     v.push(cfdict::CLASSES);
     v.push(avplayer::CLASSES);
+    v.push(avplayback::CLASSES);
     v.push(libc::dispatch::CLASSES);
     v.push(iad::CLASSES);
     v.push(mapkit::CLASSES);

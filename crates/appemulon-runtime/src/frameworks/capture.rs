@@ -928,7 +928,15 @@ pub fn tick(m: &mut Machine) {
     }
 }
 
-fn pixel_buffer(m: &Machine, pb: Id) -> (GuestPtr, u32, u32, u32) {
+pub fn new_pixel_buffer(m: &mut Machine, bgra: &[u8], w: u32, h: u32) -> Id {
+    let pb = alloc_object(m, class(m, "CVPixelBuffer"));
+    let base = m.heap.alloc((bgra.len() as u32).max(4));
+    m.mem_mut().write_bytes(base, bgra);
+    m.objc.set_host(pb, PixelBufferData { base, width: w, height: h, bytes_per_row: w * 4 });
+    pb
+}
+
+pub fn pixel_buffer(m: &Machine, pb: Id) -> (GuestPtr, u32, u32, u32) {
     match m.objc.host::<PixelBufferData>(pb) {
         Some(d) => (d.base, d.width, d.height, d.bytes_per_row),
         None => m.crash(&format!("CVPixelBuffer function called on {pb:#x}, which is not a pixel buffer")),

@@ -280,6 +280,45 @@ fn upload(m: &mut Machine, sub: bool, target: u32, level: i32, internal: i32, x:
     after_level0_change(m, target, level);
 }
 
+pub fn create_texture(m: &mut Machine, target: u32, internal: i32, w: i32, h: i32, format: u32, ty: u32, pixels: GuestPtr) -> u32 {
+    if !require_context(m) {
+        return 0;
+    }
+    let mut name = 0u32;
+    unsafe { host_gl(m).GenTextures(1, &mut name) };
+    let unit = m.fw.gles.active_unit;
+    let prev = if target == gl::TEXTURE_2D { m.fw.gles.bound_2d[unit] } else { super::current_binding(m, gl::TEXTURE_BINDING_CUBE_MAP) as u32 };
+    unsafe { host_gl(m).BindTexture(target, name) };
+    if target == gl::TEXTURE_2D {
+        m.fw.gles.bound_2d[unit] = name;
+        m.fw.gles.textures.entry(name).or_default();
+    }
+    let align = m.fw.gles.unpack_alignment;
+    unsafe { host_gl(m).PixelStorei(gl::UNPACK_ALIGNMENT, 4) };
+    upload(m, false, target, 0, internal, 0, 0, w, h, format, ty, pixels);
+    unsafe {
+        host_gl(m).PixelStorei(gl::UNPACK_ALIGNMENT, if align <= 0 { 4 } else { align });
+        host_gl(m).BindTexture(target, prev);
+    }
+    if target == gl::TEXTURE_2D {
+        m.fw.gles.bound_2d[unit] = prev;
+    }
+    name
+}
+
+pub fn delete_texture(m: &mut Machine, name: u32) {
+    if name == 0 || !require_context(m) {
+        return;
+    }
+    unsafe { host_gl(m).DeleteTextures(1, &name) };
+    m.fw.gles.textures.remove(&name);
+    for b in m.fw.gles.bound_2d.iter_mut() {
+        if *b == name {
+            *b = 0;
+        }
+    }
+}
+
 pub fn tex_image_2d(m: &mut Machine) {
     let (target, level, internal, w, h, _border, format, ty, pixels): (u32, i32, i32, i32, i32, i32, u32, u32, GuestPtr) =
         m.args();
