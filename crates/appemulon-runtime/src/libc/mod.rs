@@ -65,6 +65,8 @@ pub struct State {
     pub files: HashMap<GuestPtr, stdio::GuestFile>,
     pub file_pool: Vec<GuestPtr>,
     pub fds: HashMap<i32, posix::Fd>,
+    pub pipes: HashMap<u32, posix::PipeBuf>,
+    pub next_pipe: u32,
     pub next_fd: i32,
     pub stdin_file: GuestPtr,
     pub stdout_file: GuestPtr,

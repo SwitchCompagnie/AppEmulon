@@ -10,6 +10,110 @@ pub enum Fd {
     File(File),
     Socket(SocketState),
     Random,
+    Pipe { id: u32, write: bool, nonblocking: bool },
+}
+
+#[derive(Default)]
+pub struct PipeBuf {
+    pub data: std::collections::VecDeque<u8>,
+    pub readers: u32,
+    pub writers: u32,
+}
+
+const PIPE_CAPACITY: usize = 16384;
+const EAGAIN: i32 = 35;
+const EPIPE: i32 = 32;
+
+fn pipe_of(m: &Machine, fd: i32) -> Option<(u32, bool, bool)> {
+    match m.fw.libc.fds.get(&fd) {
+        Some(Fd::Pipe { id, write, nonblocking }) => Some((*id, *write, *nonblocking)),
+        _ => None,
+    }
+}
+
+pub fn pipe_readable(m: &Machine, fd: i32) -> bool {
+    match pipe_of(m, fd) {
+        Some((id, false, _)) => m.fw.libc.pipes.get(&id).is_none_or(|p| !p.data.is_empty() || p.writers == 0),
+        _ => false,
+    }
+}
+
+pub fn pipe_poll_read(m: &Machine, fd: i32, events: u16) -> u16 {
+    let Some((id, false, _)) = pipe_of(m, fd) else { return 0 };
+    match m.fw.libc.pipes.get(&id) {
+        Some(p) if p.writers == 0 => (events & 0x0001) | 0x0010,
+        Some(p) if !p.data.is_empty() => events & 0x0001,
+        Some(_) => 0,
+        None => 0x0010,
+    }
+}
+
+pub fn pipe_writable(m: &Machine, fd: i32) -> bool {
+    match pipe_of(m, fd) {
+        Some((id, true, _)) => m.fw.libc.pipes.get(&id).is_none_or(|p| p.data.len() < PIPE_CAPACITY || p.readers == 0),
+        _ => false,
+    }
+}
+
+fn pipe(m: &mut Machine) {
+    let (out,): (GuestPtr,) = m.args();
+    m.fw.libc.next_pipe += 1;
+    let id = m.fw.libc.next_pipe;
+    m.fw.libc.pipes.insert(id, PipeBuf { data: std::collections::VecDeque::new(), readers: 1, writers: 1 });
+    let r = alloc_fd(m, Fd::Pipe { id, write: false, nonblocking: false });
+    let w = alloc_fd(m, Fd::Pipe { id, write: true, nonblocking: false });
+    m.mem_mut().write_u32(out, r as u32);
+    m.mem_mut().write_u32(out + 4, w as u32);
+    m.ret_i32(0);
+}
+
+pub fn pipe_ref(m: &mut Machine, fd: &Fd, delta: i32) {
+    if let Fd::Pipe { id, write, .. } = fd {
+        if let Some(p) = m.fw.libc.pipes.get_mut(id) {
+            let c = if *write { &mut p.writers } else { &mut p.readers };
+            *c = (*c as i32 + delta).max(0) as u32;
+            if p.readers == 0 && p.writers == 0 {
+                m.fw.libc.pipes.remove(id);
+            }
+        }
+    }
+}
+
+fn pipe_read(m: &mut Machine, fd: i32, buf: GuestPtr, n: u32, id: u32, nonblocking: bool) {
+    let empty = m.fw.libc.pipes.get(&id).is_none_or(|p| p.data.is_empty());
+    let open = m.fw.libc.pipes.get(&id).is_some_and(|p| p.writers > 0);
+    if empty && open {
+        if nonblocking {
+            set_errno(m, EAGAIN);
+            m.ret_i32(-1);
+            return;
+        }
+        if !crate::thread::wait_until(m, "a pipe read", move |m| pipe_readable(m, fd)) {
+            return;
+        }
+    }
+    let bytes: Vec<u8> = match m.fw.libc.pipes.get_mut(&id) {
+        Some(p) => {
+            let k = (n as usize).min(p.data.len());
+            p.data.drain(..k).collect()
+        }
+        None => Vec::new(),
+    };
+    m.mem_mut().write_bytes(buf, &bytes);
+    m.ret_i32(bytes.len() as i32);
+}
+
+fn pipe_write(m: &mut Machine, data: &[u8], id: u32) -> i32 {
+    match m.fw.libc.pipes.get_mut(&id) {
+        Some(p) if p.readers > 0 => {
+            p.data.extend(data.iter().copied());
+            data.len() as i32
+        }
+        _ => {
+            set_errno(m, EPIPE);
+            -1
+        }
+    }
 }
 
 pub struct SocketState {
@@ -84,7 +188,8 @@ fn open(m: &mut Machine) {
 
 fn close(m: &mut Machine) {
     let (fd,): (i32,) = m.args();
-    if m.fw.libc.fds.remove(&fd).is_some() {
+    if let Some(f) = m.fw.libc.fds.remove(&fd) {
+        pipe_ref(m, &f, -1);
         m.ret_i32(0);
     } else {
         set_errno(m, 9);
@@ -102,7 +207,7 @@ pub fn pread_fd(m: &mut Machine, fd: i32, buf: GuestPtr, n: u32, off: i64) -> Re
             f.seek(std::io::SeekFrom::Start(cur)).map_err(|_| 22)?;
             k
         }
-        Some(Fd::Socket(_) | Fd::Random) => return Err(29),
+        Some(Fd::Socket(_) | Fd::Random | Fd::Pipe { .. }) => return Err(29),
         None => return Err(9),
     };
     m.mem_mut().write_bytes(buf, &tmp[..r]);
@@ -111,6 +216,15 @@ pub fn pread_fd(m: &mut Machine, fd: i32, buf: GuestPtr, n: u32, off: i64) -> Re
 
 fn read(m: &mut Machine) {
     let (fd, buf, n): (i32, GuestPtr, u32) = m.args();
+    match pipe_of(m, fd) {
+        Some((id, false, nonblocking)) => return pipe_read(m, fd, buf, n, id, nonblocking),
+        Some(_) => {
+            set_errno(m, 9);
+            m.ret_i32(-1);
+            return;
+        }
+        None => {}
+    }
     if matches!(m.fw.libc.fds.get(&fd), Some(Fd::Random)) {
         let bytes: Vec<u8> = (0..n.div_ceil(4)).flat_map(|_| super::stdlib::arc4_next(m).to_le_bytes()).take(n as usize).collect();
         m.mem_mut().write_bytes(buf, &bytes);
@@ -121,6 +235,7 @@ fn read(m: &mut Machine) {
     let r = match m.fw.libc.fds.get_mut(&fd) {
         Some(Fd::File(f)) => f.read(&mut tmp).map(|k| k as i32).unwrap_or(-1),
         Some(Fd::Random) => unreachable!("/dev/urandom reads are served before file reads"),
+        Some(Fd::Pipe { .. }) => unreachable!("pipe reads are served before file reads"),
         Some(Fd::Socket(_)) => {
             set_errno(m, 57);
             -1
@@ -169,7 +284,7 @@ fn pread(m: &mut Machine) {
                 }
             }
         }
-        Some(Fd::Socket(_) | Fd::Random) => {
+        Some(Fd::Socket(_) | Fd::Random | Fd::Pipe { .. }) => {
             set_errno(m, 29);
             -1
         }
@@ -209,7 +324,7 @@ fn pwrite(m: &mut Machine) {
                 }
             }
         }
-        Some(Fd::Socket(_) | Fd::Random) => {
+        Some(Fd::Socket(_) | Fd::Random | Fd::Pipe { .. }) => {
             set_errno(m, 29);
             -1
         }
@@ -229,6 +344,14 @@ fn write(m: &mut Machine) {
 }
 
 pub fn write_fd(m: &mut Machine, fd: i32, data: &[u8]) -> i32 {
+    match pipe_of(m, fd) {
+        Some((id, true, _)) => return pipe_write(m, data, id),
+        Some(_) => {
+            set_errno(m, 9);
+            return -1;
+        }
+        None => {}
+    }
     let n = data.len() as u32;
     match fd {
         1 => {
@@ -242,6 +365,7 @@ pub fn write_fd(m: &mut Machine, fd: i32, data: &[u8]) -> i32 {
         _ => match m.fw.libc.fds.get_mut(&fd) {
             Some(Fd::File(f)) => f.write(data).map(|k| k as i32).unwrap_or(-1),
             Some(Fd::Random) => n as i32,
+            Some(Fd::Pipe { .. }) => unreachable!("pipe writes are served before file writes"),
             Some(Fd::Socket(_)) => {
                 set_errno(m, 57);
                 -1
@@ -541,6 +665,14 @@ fn fcntl(m: &mut Machine) {
             m.ret_i32(0);
         }
         (3, Some(Fd::File(_))) => m.ret_i32(2),
+        (3, Some(Fd::Pipe { write, nonblocking, .. })) => {
+            let r = if *nonblocking { nonblock } else { 0 } | if *write { 1 } else { 0 };
+            m.ret_i32(r);
+        }
+        (4, Some(Fd::Pipe { nonblocking, .. })) => {
+            *nonblocking = arg & nonblock != 0;
+            m.ret_i32(0);
+        }
         (_, Some(_)) => m.ret_i32(0),
         (_, None) => {
             set_errno(m, 9);
@@ -596,14 +728,14 @@ fn select(m: &mut Machine) {
     let (nfds, r, w, e, timeout): (i32, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
     let want_r = fd_set_members(m, r, nfds);
     let want_w = fd_set_members(m, w, nfds);
-    let ready_r: Vec<i32> = want_r.iter().copied().filter(|fd| super::loopback::readable(m, *fd)).collect();
-    let ready_w: Vec<i32> = want_w.iter().copied().filter(|fd| super::loopback::is_udp4_fd(m, *fd)).collect();
+    let ready_r: Vec<i32> = want_r.iter().copied().filter(|fd| super::loopback::readable(m, *fd) || pipe_readable(m, *fd)).collect();
+    let ready_w: Vec<i32> = want_w.iter().copied().filter(|fd| super::loopback::is_udp4_fd(m, *fd) || pipe_writable(m, *fd)).collect();
     if ready_r.is_empty() && ready_w.is_empty() && timeout == 0 && !want_r.is_empty() {
         let watched = want_r.clone();
-        if !crate::thread::wait_until(m, "select() on sockets", move |m| watched.iter().any(|fd| super::loopback::readable(m, *fd))) {
+        if !crate::thread::wait_until(m, "select() on sockets", move |m| watched.iter().any(|fd| super::loopback::readable(m, *fd) || pipe_readable(m, *fd))) {
             return;
         }
-        let ready: Vec<i32> = want_r.iter().copied().filter(|fd| super::loopback::readable(m, *fd)).collect();
+        let ready: Vec<i32> = want_r.iter().copied().filter(|fd| super::loopback::readable(m, *fd) || pipe_readable(m, *fd)).collect();
         fd_set_clear(m, r, nfds);
         fd_set_clear(m, w, nfds);
         fd_set_clear(m, e, nfds);
@@ -698,6 +830,7 @@ fn getservbyname(m: &mut Machine) {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_open", open),
     ("_close", close),
+    ("_pipe", pipe),
     ("_read", read),
     ("_pread", pread),
     ("_pwrite", pwrite),

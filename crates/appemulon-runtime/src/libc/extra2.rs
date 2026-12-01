@@ -32,6 +32,8 @@ pub struct State {
     sem_values: HashMap<GuestPtr, i64>,
     handlers: HashMap<i32, [u32; 3]>,
     pub fault_streak: (u32, u32),
+    pub sigreturn: GuestPtr,
+    pub signal_frames: Vec<(u32, GuestPtr)>,
     addrinfos: HashMap<GuestPtr, Vec<GuestPtr>>,
     arch_info: GuestPtr,
 }
@@ -752,6 +754,16 @@ fn poll(m: &mut Machine) {
             Some(Fd::Socket(s)) if super::loopback::is_udp4(s) => {
                 let r = if s.queue.is_empty() { 0 } else { events & 0x0041 };
                 r | (events & 0x0004)
+            }
+            Some(Fd::Pipe { write: false, .. }) => {
+                super::posix::pipe_poll_read(m, fd, events)
+            }
+            Some(Fd::Pipe { write: true, .. }) => {
+                if super::posix::pipe_writable(m, fd) {
+                    events & 0x0004
+                } else {
+                    0
+                }
             }
             Some(Fd::Socket(_)) => 0,
             None if fd < 0 => 0,

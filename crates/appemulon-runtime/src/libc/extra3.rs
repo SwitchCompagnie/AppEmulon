@@ -936,10 +936,29 @@ pub fn deliver_fault(m: &mut Machine) -> bool {
         mem.write_u64(mctx + MC_FS + i as u32 * 8, *d);
     }
     mem.write_u32(mctx + MC_FS + 256, st.fpscr);
+    if m.fw.libc.extra2.sigreturn == 0 {
+        m.fw.libc.extra2.sigreturn = crate::dyld::host_fn_trampoline(m, "_sigreturn", sigreturn);
+    }
+    let tid = crate::thread::current_id(m);
+    m.fw.libc.extra2.signal_frames.push((tid, mctx));
+    let ret = m.fw.libc.extra2.sigreturn;
+    m.cpu.set_reg(0, sig as u32);
+    m.cpu.set_reg(1, info);
+    m.cpu.set_reg(2, uctx);
     m.cpu.set_reg(13, frame);
-    m.call_guest(handler, &[sig as u32, info, uctx]);
+    m.cpu.set_reg(14, ret);
+    m.cpu.set_pc_with_thumb(handler);
+    true
+}
+
+fn sigreturn(m: &mut Machine) {
+    let tid = crate::thread::current_id(m);
+    let Some(i) = m.fw.libc.extra2.signal_frames.iter().rposition(|(t, _)| *t == tid) else {
+        m.crash("a signal handler returned without a pending signal frame");
+    };
+    let (_, mctx) = m.fw.libc.extra2.signal_frames.remove(i);
     let mem = m.mem();
-    let mut s = st.clone();
+    let mut s = m.cpu.save();
     for i in 0..16 {
         s.regs[i] = mem.read_u32(mctx + MC_SS + i as u32 * 4);
     }
@@ -953,5 +972,4 @@ pub fn deliver_fault(m: &mut Machine) -> bool {
         s.regs[15] &= !1;
     }
     m.cpu.restore(&s);
-    true
 }

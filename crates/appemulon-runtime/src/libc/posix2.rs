@@ -97,6 +97,7 @@ fn dup2(m: &mut Machine) {
             }
         },
         Some(Fd::Random) => Fd::Random,
+        Some(Fd::Pipe { id, write, nonblocking }) => Fd::Pipe { id: *id, write: *write, nonblocking: *nonblocking },
         Some(Fd::Socket(_)) => m.crash("dup2 of a socket is not implemented yet"),
         None if (0..3).contains(&old) => m.crash("dup2 of a standard stream is not implemented yet"),
         None => {
@@ -105,7 +106,10 @@ fn dup2(m: &mut Machine) {
             return;
         }
     };
-    m.fw.libc.fds.insert(new, copy);
+    super::posix::pipe_ref(m, &copy, 1);
+    if let Some(old_fd) = m.fw.libc.fds.insert(new, copy) {
+        super::posix::pipe_ref(m, &old_fd, -1);
+    }
     m.ret_i32(new);
 }
 
