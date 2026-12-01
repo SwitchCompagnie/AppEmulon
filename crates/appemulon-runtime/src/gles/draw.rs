@@ -4,7 +4,7 @@ use appemulon_cpu::GuestPtr;
 use appemulon_host::gl;
 use std::ffi::c_void;
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Attrib {
     pub enabled: bool,
     pub size: i32,

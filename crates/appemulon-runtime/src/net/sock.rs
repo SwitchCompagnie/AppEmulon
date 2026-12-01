@@ -43,16 +43,18 @@ pub enum Conn {
     Closed,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Slot {
     pub conn: Conn,
     pub error: i32,
+    #[serde(skip)]
     pub accepted: VecDeque<(TcpStream, SocketAddr)>,
     pub peer: Option<SocketAddr>,
     pub local: Option<SocketAddr>,
     pub read_shut: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct HostSock {
     pub slot: Arc<Mutex<Slot>>,
     pub domain: i32,
@@ -861,4 +863,16 @@ pub fn bytes_available(m: &Machine, fd: i32) -> Option<u32> {
     let h = host(m, fd)?;
     let s = h.slot.lock().ok()?;
     Some(s.available() as u32)
+}
+
+impl serde::Serialize for Conn {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bool(matches!(self, Conn::Failed))
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Conn {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(if <bool as serde::Deserialize>::deserialize(d)? { Conn::Failed } else { Conn::Closed })
+    }
 }

@@ -4,13 +4,14 @@ use crate::objc::{self, alloc_object, autorelease, free_object, isa, msg, ClassT
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ItemCallbacks {
     pub retain: GuestPtr,
     pub release: GuestPtr,
     pub equal: GuestPtr,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ArrayData {
     pub items: Vec<Id>,
     pub mutations: u32,

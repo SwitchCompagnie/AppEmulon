@@ -6,6 +6,7 @@ use crate::Machine;
 use appemulon_cpu::GuestPtr;
 use std::sync::Arc;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Playback {
     file: Vec<u8>,
     video: Option<Video>,
@@ -15,6 +16,7 @@ struct Playback {
     frame: Vec<u8>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct MovieData {
     url: Id,
     control_mode: i32,
@@ -109,7 +111,7 @@ fn vc_super(m: &mut Machine, this: Id, sel: &str, args: &[u32]) -> u32 {
     objc::call_imp(m, imp, &all).0
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct MovieVcData {
     player: Id,
 }

@@ -32,13 +32,14 @@ use std::collections::HashMap;
 
 pub use stdio::write_stderr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Caught {
     pub block: GuestPtr,
     pub count: u32,
     pub rethrown: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub regex: regex::State,
     pub uregex: uregex::State,
@@ -46,6 +47,7 @@ pub struct State {
     pub environ: GuestPtr,
     pub errno_ptr: GuestPtr,
     pub sjlj_cell: GuestPtr,
+    #[serde(with = "crate::savestate::static_keys")]
     pub native_routines: std::collections::HashMap<&'static str, GuestPtr>,
     pub self_cell: GuestPtr,
     pub caught: Vec<Caught>,

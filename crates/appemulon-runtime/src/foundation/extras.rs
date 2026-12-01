@@ -223,6 +223,7 @@ fn not_a_number(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ResponseData {
     pub url: Id,
     pub mime: Id,

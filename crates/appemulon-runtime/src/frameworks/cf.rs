@@ -4,13 +4,14 @@ use crate::objc::{self, alloc_object, ClassTemplate, Id, NIL};
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub dict_key_callbacks: GuestPtr,
     pub copy_string_key_callbacks: GuestPtr,
     pub dict_value_callbacks: GuestPtr,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct UuidData(pub [u8; 16]);
 
 fn absolute_time_get_current(m: &mut Machine) {

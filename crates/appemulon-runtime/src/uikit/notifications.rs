@@ -3,7 +3,7 @@ use crate::foundation::string::to_rust;
 use crate::objc::{self, free_object, msg, responds_to, ClassTemplate, Id, Sel, NIL};
 use crate::Machine;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct LocalNotificationData {
     pub fire_date: Id,
     pub time_zone: Id,
@@ -16,6 +16,7 @@ pub struct LocalNotificationData {
     pub has_action: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Scheduled {
     pub notification: Id,
     pub fire_at: f64,

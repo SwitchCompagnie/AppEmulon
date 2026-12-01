@@ -3,7 +3,7 @@ use crate::objc::{self, ClassTemplate, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct ImageViewData {
     pub image: Id,
     pub highlighted_image: Id,

@@ -7,9 +7,10 @@ use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 use std::collections::HashMap;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     type_array_callbacks: GuestPtr,
+    #[serde(with = "crate::savestate::static_keys")]
     cells: HashMap<&'static str, GuestPtr>,
     sources: Vec<Id>,
     streams: Vec<Id>,
@@ -17,6 +18,7 @@ pub struct State {
     pub stopped_threads: std::collections::HashSet<u32>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CfSocket {
     fd: i32,
     valid: bool,
@@ -37,10 +39,13 @@ const SOCK_CONNECT: u32 = 4;
 const SOCK_WRITE: u32 = 8;
 const SOCK_CLOSE_ON_INVALIDATE: u32 = 128;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RawArray(pub Vec<u32>);
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct BitVector(pub Vec<bool>);
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SourceData {
     info: GuestPtr,
     perform: GuestPtr,
@@ -52,6 +57,7 @@ pub struct SourceData {
     scheduled: Vec<(Id, Id)>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct HttpMessage {
     method: String,
     url: Id,
@@ -62,6 +68,7 @@ pub struct HttpMessage {
     request: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ReadStream {
     request: Id,
     status: u32,
@@ -72,6 +79,7 @@ pub struct ReadStream {
     props: Vec<(Id, Id)>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct HttpAuth {
     scheme: String,
     realm: Option<String>,

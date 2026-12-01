@@ -14,6 +14,7 @@ const ARROW_LEFT: u32 = 4;
 const ARROW_RIGHT: u32 = 8;
 const ARROW_UNKNOWN: u32 = u32::MAX;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct PopoverData {
     content: Id,
     delegate: Id,
@@ -30,7 +31,7 @@ impl Default for PopoverData {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct CatcherData {
     popover: Id,
 }

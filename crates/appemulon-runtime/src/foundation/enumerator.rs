@@ -2,6 +2,7 @@ use super::util::release_all;
 use crate::objc::{self, alloc_object, autorelease, free_object, ClassTemplate, Id, Sel};
 use crate::Machine;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct EnumData {
     items: Vec<Id>,
     pos: usize,

@@ -5,7 +5,7 @@ use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{CodecParameters, DecoderOptions, CODEC_TYPE_AAC};
 use symphonia::core::formats::Packet;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Sample {
     pub offset: u64,
     pub size: u32,
@@ -14,7 +14,7 @@ pub struct Sample {
     pub sync: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Track {
     pub handler: [u8; 4],
     pub format: [u8; 4],
@@ -540,3 +540,5 @@ pub fn decode_audio(track: &Track, file: &[u8]) -> Result<super::mixer::Sound, S
     }
     Ok(super::mixer::Sound { frames, rate, mono: track.channels == 1 })
 }
+
+crate::unsaveable!(Video, "a video is being decoded");

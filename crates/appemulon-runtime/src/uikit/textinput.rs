@@ -8,7 +8,7 @@ use crate::Machine;
 use appemulon_cpu::GuestPtr;
 use appemulon_host::HostKey;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct TextData {
     text: String,
     placeholder: Option<String>,
@@ -41,7 +41,7 @@ pub struct TextData {
     right_mode: i32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Keyboard {
     pub visible: bool,
     pub shift: bool,

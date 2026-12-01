@@ -5,7 +5,7 @@ use crate::objc::{self, msg, msg_class, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct VcLinks {
     pub parent: Id,
     pub presented: Id,

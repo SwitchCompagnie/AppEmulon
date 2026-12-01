@@ -2,7 +2,7 @@ use crate::{thread, HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 use std::collections::HashMap;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct PthreadState {
     pub handles: HashMap<u32, GuestPtr>,
     pub by_handle: HashMap<GuestPtr, u32>,

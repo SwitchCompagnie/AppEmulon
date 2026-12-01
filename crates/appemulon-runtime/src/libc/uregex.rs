@@ -14,7 +14,9 @@ const MULTILINE: u32 = 8;
 const LITERAL: u32 = 16;
 const DOTALL: u32 = 32;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Compiled {
+    #[serde(with = "crate::savestate::regex_text")]
     re: Regex,
     pattern: Vec<u16>,
     flags: u32,
@@ -25,7 +27,7 @@ struct Compiled {
     append: usize,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     res: HashMap<GuestPtr, Compiled>,
     names: HashMap<i32, GuestPtr>,
@@ -63,13 +65,14 @@ fn read_units(m: &Machine, p: GuestPtr, len: i32) -> Vec<u16> {
 fn build(m: &mut Machine, pattern: &[u16], flags: u32) -> Regex {
     let src = String::from_utf16_lossy(pattern);
     let body = if flags & LITERAL != 0 { ::regex::escape(&src) } else { src.clone() };
-    match RegexBuilder::new(&body)
-        .case_insensitive(flags & CASE_INSENSITIVE != 0)
-        .ignore_whitespace(flags & COMMENTS != 0)
-        .multi_line(flags & MULTILINE != 0)
-        .dot_matches_new_line(flags & DOTALL != 0)
-        .build()
-    {
+    let mut inline = String::new();
+    for (bit, c) in [(CASE_INSENSITIVE, 'i'), (COMMENTS, 'x'), (MULTILINE, 'm'), (DOTALL, 's')] {
+        if flags & bit != 0 {
+            inline.push(c);
+        }
+    }
+    let full = if inline.is_empty() { body } else { format!("(?{inline}){body}") };
+    match RegexBuilder::new(&full).build() {
         Ok(re) => re,
         Err(e) => m.crash(&format!("uregex_open: the ICU pattern {src:?} uses syntax that is not implemented ({e})")),
     }

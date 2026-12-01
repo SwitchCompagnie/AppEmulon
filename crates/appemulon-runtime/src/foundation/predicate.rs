@@ -3,7 +3,7 @@ use crate::abi::VaList;
 use crate::objc::{self, alloc_object, autorelease, free_object, msg, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Expr {
     SelfObj,
     KeyPath(String),
@@ -15,7 +15,7 @@ pub enum Expr {
     Aggregate(Vec<Expr>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Op {
     Eq,
     Ne,
@@ -32,14 +32,14 @@ pub enum Op {
     Between,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Quant {
     None,
     Any,
     All,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Pred {
     True,
     False,
@@ -49,6 +49,7 @@ pub enum Pred {
     Cmp { left: Expr, op: Op, right: Expr, quant: Quant, case_insensitive: bool, diacritic_insensitive: bool },
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PredicateData {
     pub pred: Pred,
     pub retained: Vec<Id>,

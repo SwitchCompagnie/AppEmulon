@@ -3,6 +3,7 @@ use crate::objc::{self, alloc_object, autorelease, free_object, msg, ClassTempla
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct UrlData {
     pub s: String,
 }
@@ -380,6 +381,7 @@ fn url_copy(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RequestData {
     pub url: Id,
     pub method: String,
@@ -390,7 +392,7 @@ pub struct RequestData {
     pub timeout: f64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct RequestExtra {
     pub cache_policy: u32,
     pub handle_cookies: bool,
@@ -668,6 +670,7 @@ fn request_copy(m: &mut Machine) {
     m.ret_u32(o);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ConnectionData {
     pub request: Id,
     pub delegate: Id,

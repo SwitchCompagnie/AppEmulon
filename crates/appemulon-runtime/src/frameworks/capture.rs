@@ -179,7 +179,7 @@ const BGRA: u32 = 0x4247_5241;
 const POSITION_BACK: i32 = 1;
 const POSITION_FRONT: i32 = 2;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     devices: Option<Vec<Id>>,
     feeds: HashMap<usize, Arc<host::Feed>>,
@@ -188,15 +188,18 @@ pub struct State {
     deliver_fn: GuestPtr,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct DeviceData {
     index: usize,
     position: i32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct InputData {
     device: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct SessionData {
     preset: Id,
     inputs: Vec<Id>,
@@ -204,6 +207,7 @@ struct SessionData {
     running: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct OutputData {
     settings: Id,
     discard: bool,
@@ -216,6 +220,7 @@ struct OutputData {
     in_flight: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ConnectionData {
     orientation: i32,
     mirrored: bool,
@@ -223,6 +228,7 @@ struct ConnectionData {
     min_frame: [u32; 6],
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct PixelBufferData {
     base: GuestPtr,
     width: u32,
@@ -230,6 +236,7 @@ struct PixelBufferData {
     bytes_per_row: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct SampleBufferData {
     image: Id,
 }
@@ -1152,3 +1159,5 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[("dealloc", sample_buffer_dealloc)],
     },
 ];
+
+crate::unsaveable!(host::Feed, "the camera is in use");

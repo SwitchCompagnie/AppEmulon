@@ -13,22 +13,26 @@ const KEY_LOADED: i32 = 2;
 const KEY_FAILED: i32 = 3;
 const BGRA: u32 = 0x4247_5241;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Media {
     file: Arc<Vec<u8>>,
     tracks: Vec<Track>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct AssetData {
     url: Id,
     media: Option<Result<Arc<Media>, String>>,
     tracks: Vec<Id>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct TrackData {
     asset: Id,
     index: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ItemData {
     asset: Id,
     status: i32,
@@ -52,16 +56,18 @@ struct ItemData {
     player_gain: f32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct MixData {
     params: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct MixParamsData {
     track_id: i32,
     volume: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct TimeObserver {
     token: Id,
     interval: f64,
@@ -69,6 +75,7 @@ struct TimeObserver {
     last: f64,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct PlayerData {
     item: Id,
     rate: f32,
@@ -80,18 +87,20 @@ struct PlayerData {
     observers: Vec<TimeObserver>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct OutputData {
     item: Id,
     last_seq: u64,
     delegate: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct TextureData {
     name: u32,
     target: u32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     players: Vec<Id>,
     pending_items: Vec<Id>,

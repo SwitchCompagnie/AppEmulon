@@ -27,14 +27,14 @@ const OWNER: u32 = 4;
 const DEPTH: u32 = 8;
 const KIND: u32 = 12;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Cond {
     next_ticket: u64,
     waiting: HashMap<u32, (u64, GuestPtr, u32)>,
     signaled: HashSet<u32>,
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Attr {
     pub detached: bool,
     pub stack_top: GuestPtr,
@@ -43,7 +43,7 @@ pub struct Attr {
     pub priority: i32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     mutex_attrs: HashMap<GuestPtr, u32>,
     conds: HashMap<GuestPtr, Cond>,
@@ -53,6 +53,7 @@ pub struct State {
     pub timed_waits: HashMap<(u32, u32), f64>,
     next_port: u32,
     pub thread_ports: HashMap<u32, u32>,
+    #[serde(skip)]
     last_busy: Option<(u32, GuestPtr, Instant)>,
 }
 

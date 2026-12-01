@@ -7,7 +7,7 @@ use appemulon_cpu::GuestPtr;
 const NOT_AUTHENTICATED: i32 = 6;
 const COMMUNICATIONS_FAILURE: i32 = 3;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct ScoreData {
     category: Id,
     value: i64,
@@ -15,7 +15,7 @@ pub struct ScoreData {
     date: Id,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct AchievementData {
     identifier: Id,
     percent: f64,
@@ -23,7 +23,7 @@ pub struct AchievementData {
     shows_banner: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct LeaderboardData {
     category: Id,
     player_ids: Id,
@@ -378,6 +378,7 @@ fn board_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct MatchRequestData {
     min_players: u32,
     max_players: u32,
@@ -641,7 +642,7 @@ pub const CLASSES: &[ClassTemplate] = &[
     },
 ];
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub local_player: Id,
     matchmaker: Id,

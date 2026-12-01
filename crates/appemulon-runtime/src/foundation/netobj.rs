@@ -4,7 +4,7 @@ use crate::objc::{self, alloc_object, autorelease, free_object, msg, ClassTempla
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Cookie {
     name: String,
     value: String,
@@ -18,7 +18,7 @@ pub struct Cookie {
     props: Id,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Space {
     host: String,
     port: i32,
@@ -28,14 +28,14 @@ pub struct Space {
     proxy: Option<String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Credential {
     user: String,
     password: Option<String>,
     persistence: u32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     cookie_storage: Id,
     cookies: Vec<Id>,
@@ -814,6 +814,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSURLCredentialStorageChangedNotification", cred_changed),
 ];
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Challenge {
     space: Id,
     credential: Id,

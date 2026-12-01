@@ -2,6 +2,7 @@ use crate::objc::{alloc_object, autorelease, free_object, ClassTemplate, Class, 
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ValueData {
     pub bytes: Vec<u8>,
     pub objc_type: String,

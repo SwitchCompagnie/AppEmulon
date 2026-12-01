@@ -10,9 +10,11 @@ pub const BLOCK_TYPE: u32 = 36;
 pub const BLOCK_DTOR: u32 = 40;
 pub const BLOCK_ADJUSTED: u32 = 44;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
+    #[serde(with = "crate::savestate::static_keys")]
     pub vtables: HashMap<&'static str, GuestPtr>,
+    #[serde(with = "crate::savestate::static_keys")]
     infos: HashMap<&'static str, GuestPtr>,
     nothrow: GuestPtr,
     new_handler: GuestPtr,

@@ -5,20 +5,21 @@ use crate::objc::{self, alloc_object, autorelease, msg, CategoryTemplate, Class,
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PatternColor {
     pub image: Id,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct WindowLevel(pub f32);
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct WebHistory {
     pub request: Id,
     pub detects_phone: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct CellAction(pub Sel);
 
 fn begin_background_task(m: &mut Machine) {
@@ -276,6 +277,7 @@ fn media_can_filter(m: &mut Machine) {
     m.ret_bool(r);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ScreenModeData;
 
 fn screen_mode(m: &mut Machine) -> Id {

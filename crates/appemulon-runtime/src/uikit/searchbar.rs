@@ -4,7 +4,7 @@ use super::{ext, ext_get};
 use crate::objc::{self, msg, msg_send, ClassTemplate, Id, Sel, NIL};
 use crate::Machine;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct SearchBar {
     field: Id,
     delegate: Id,

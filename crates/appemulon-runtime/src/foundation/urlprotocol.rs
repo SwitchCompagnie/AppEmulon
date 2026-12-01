@@ -3,19 +3,21 @@ use super::url::ConnectionData;
 use crate::objc::{self, alloc_object, free_object, msg, msg_send, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     classes: Vec<Class>,
     props: std::collections::HashMap<Id, Vec<(String, Id)>>,
     by_connection: std::collections::HashMap<Id, Id>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ProtocolData {
     request: Id,
     cached: Id,
     client: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ClientData {
     connection: Id,
 }

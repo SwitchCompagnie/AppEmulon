@@ -3,6 +3,7 @@ use crate::objc::{self, alloc_object, autorelease, free_object, msg, ClassTempla
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Attributed {
     text: Vec<u16>,
     attrs: Vec<Id>,
@@ -404,7 +405,7 @@ fn i_set_attributed(m: &mut Machine) {
 
 fn i_editing(_m: &mut Machine) {}
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Paragraph {
     alignment: u32,
     line_break: u32,

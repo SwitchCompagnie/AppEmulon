@@ -60,13 +60,14 @@ const RENDER_OUTPUT_IS_SILENCE: u32 = 16;
 pub const SLICE_FRAMES: u32 = 512;
 const BUFFERED_SECONDS: f64 = 0.12;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Kind {
     Io,
     Mixer,
     Converter,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Unit {
     kind: Kind,
     formats: HashMap<(u32, u32), Asbd>,
@@ -91,6 +92,7 @@ pub struct Unit {
     input_callback: Option<(GuestPtr, GuestPtr)>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Graph {
     nodes: Vec<(i32, [u32; 3], GuestPtr)>,
     connections: Vec<(i32, u32, i32, u32)>,
@@ -101,7 +103,7 @@ struct Graph {
     next: i32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     components: HashMap<GuestPtr, u32>,
     units: HashMap<GuestPtr, Unit>,

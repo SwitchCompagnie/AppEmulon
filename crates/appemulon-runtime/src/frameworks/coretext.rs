@@ -8,7 +8,7 @@ use appemulon_cpu::GuestPtr;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     registered: HashMap<String, Rc<Vec<u8>>>,
     app_faces: Vec<(Rc<Vec<u8>>, Option<String>)>,
@@ -17,12 +17,14 @@ pub struct State {
     default_font: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CtFont {
     bytes: Rc<Vec<u8>>,
     size: f32,
     name: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CtDescriptor {
     attrs: Id,
 }

@@ -39,8 +39,9 @@ pub const NS_HREF: u32 = 8;
 pub const NS_PREFIX: u32 = 12;
 const NS_SIZE: u32 = 24;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
+    #[serde(with = "crate::savestate::static_keys")]
     statics: HashMap<&'static str, GuestPtr>,
     error: GuestPtr,
     has_error: bool,
@@ -58,6 +59,7 @@ const R_DOCTYPE: u32 = 10;
 const R_SIGNIFICANT_WHITESPACE: u32 = 14;
 const R_END_ELEMENT: u32 = 15;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ReaderNode {
     kind: u32,
     name: String,
@@ -67,6 +69,7 @@ struct ReaderNode {
     attrs: Vec<(String, String)>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TextReader {
     nodes: Vec<ReaderNode>,
     pos: Option<usize>,

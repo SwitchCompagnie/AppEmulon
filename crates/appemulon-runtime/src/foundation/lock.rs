@@ -3,7 +3,7 @@ use crate::thread;
 use crate::Machine;
 use std::collections::HashMap;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct LockData {
     owner: Option<u32>,
     depth: u32,
@@ -11,7 +11,7 @@ pub struct LockData {
     name: Id,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct SyncState {
     monitors: HashMap<Id, (u32, u32)>,
 }

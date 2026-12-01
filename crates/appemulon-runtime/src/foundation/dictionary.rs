@@ -5,7 +5,7 @@ use crate::Machine;
 use appemulon_cpu::GuestPtr;
 use std::collections::HashMap;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct DictData {
     pub keys: Vec<Id>,
     pub values: Vec<Id>,

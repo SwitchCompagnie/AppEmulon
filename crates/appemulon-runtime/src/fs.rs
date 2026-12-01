@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 const APP_UUID: &str = "A1B2C3D4-0000-4000-8000-A9910E5C0DE5";
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Fs {
     home: String,
     bundle_guest: String,

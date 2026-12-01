@@ -6,7 +6,7 @@ use crate::uikit::{ext, ext_get, ext_take};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct GkVcData {
     delegate: Id,
     category: Id,

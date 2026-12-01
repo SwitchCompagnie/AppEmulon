@@ -15,7 +15,7 @@ pub fn new_date(m: &mut Machine, t: f64) -> Id {
     o
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct DateData(pub f64);
 
 pub fn interval_of(m: &mut Machine, d: Id) -> f64 {

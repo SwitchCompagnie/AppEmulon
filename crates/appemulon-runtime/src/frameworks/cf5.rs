@@ -6,7 +6,7 @@ use crate::objc::{self, alloc_object, free_object, msg, ClassTemplate, Id, Sel, 
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     null_allocator: GuestPtr,
     constant_uuids: std::collections::HashMap<[u8; 16], Id>,
@@ -358,6 +358,7 @@ fn prefs_synchronize(m: &mut Machine) {
     m.ret_bool(ok);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TimerCallout {
     callout: GuestPtr,
     info: GuestPtr,

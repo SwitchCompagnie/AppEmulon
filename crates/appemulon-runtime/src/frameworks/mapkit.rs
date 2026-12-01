@@ -4,7 +4,7 @@ use crate::uikit::{ext, ext_take};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct AnnotationViewData {
     annotation: Id,
     reuse_id: Id,

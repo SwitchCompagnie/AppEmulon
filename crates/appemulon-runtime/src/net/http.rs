@@ -29,13 +29,14 @@ pub struct Request {
     pub user_agent: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Failure {
     pub code: i32,
     pub text: String,
     pub url: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Head {
     pub url: String,
     pub status: u16,
@@ -43,6 +44,7 @@ pub struct Head {
     pub length: i64,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Event {
     Redirect { head: Head, to: String },
     Response(Head),
@@ -51,7 +53,7 @@ pub enum Event {
     Failed(Failure),
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Shared {
     events: VecDeque<Event>,
     cancelled: bool,
@@ -61,6 +63,24 @@ struct Shared {
 #[derive(Clone)]
 pub struct Job {
     shared: Arc<Mutex<Shared>>,
+}
+
+impl serde::Serialize for Job {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let sh = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let lost = !sh.done && !sh.cancelled;
+        (&sh.events, sh.cancelled, sh.done || lost, lost).serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Job {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let (mut events, cancelled, done, lost): (VecDeque<Event>, bool, bool, bool) = serde::Deserialize::deserialize(d)?;
+        if lost {
+            events.push_back(Event::Failed(Failure { code: ERR_CONNECTION_LOST, text: failure_text(ERR_CONNECTION_LOST).to_string(), url: String::new() }));
+        }
+        Ok(Job { shared: Arc::new(Mutex::new(Shared { events, cancelled, done })) })
+    }
 }
 
 pub fn failure_text(code: i32) -> &'static str {

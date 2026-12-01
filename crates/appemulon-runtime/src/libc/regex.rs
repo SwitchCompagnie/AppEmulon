@@ -19,13 +19,15 @@ const REG_INVARG: i32 = 16;
 
 const MAGIC: u32 = 62053;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Compiled {
+    #[serde(with = "crate::savestate::regex_bytes")]
     re: Regex,
     nsub: u32,
     nosub: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     compiled: std::collections::HashMap<u32, Compiled>,
     next: u32,

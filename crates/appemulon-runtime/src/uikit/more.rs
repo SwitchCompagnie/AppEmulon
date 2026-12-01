@@ -3,7 +3,7 @@ use crate::objc::{self, alloc_object, autorelease, msg, CategoryTemplate, Class,
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Accessibility {
     label: Id,
     hint: Id,
@@ -13,21 +13,21 @@ struct Accessibility {
     language: Id,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct StatusBar {
     style: u32,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 struct IndicatorInsets([f32; 4]);
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct ControllerExtras {
     toolbar_items: Id,
     popover_size: Option<(f32, f32)>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Baseline(u32);
 
 fn subview_index(m: &mut Machine, parent: Id, sibling: Id) -> Option<u32> {
@@ -184,6 +184,7 @@ fn font_system_size(m: &mut Machine) {
     m.ret_f32(14.0);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Oriented {
     pub original: Id,
     pub orientation: u32,
@@ -441,7 +442,7 @@ fn collation_current(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct CollationSingleton(Id);
 
 fn collation_titles(m: &mut Machine) {
@@ -508,7 +509,7 @@ pub const CLASSES: &[crate::objc::ClassTemplate] = &[crate::objc::ClassTemplate 
     ],
 }];
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ButtonLayout {
     pub insets: [f32; 4],
     pub halign: i32,
@@ -586,7 +587,7 @@ pub fn button_forget(m: &mut Machine, b: Id) {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct ShakeToEdit(Option<bool>);
 
 fn supports_shake(m: &mut Machine) {
@@ -642,7 +643,7 @@ fn control_send_action(m: &mut Machine) {
     objc::msg_send(m, app, s, &[action, target, this, event]);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct LineBreak(i32);
 
 fn set_line_break(m: &mut Machine) {

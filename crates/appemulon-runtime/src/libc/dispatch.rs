@@ -5,6 +5,7 @@ use crate::{thread, HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 use std::collections::{HashMap, VecDeque};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Work {
     Block(GuestPtr),
     Function(GuestPtr, GuestPtr),
@@ -13,6 +14,7 @@ pub enum Work {
     Barrier(Box<Work>),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Source {
     queue: GuestPtr,
     handler: GuestPtr,
@@ -27,7 +29,7 @@ pub struct Source {
     level: u32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum DescriptorEvent {
     Read,
     Write,
@@ -41,17 +43,20 @@ fn descriptor_level(m: &Machine, event: DescriptorEvent, fd: i32) -> u32 {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Group {
     count: u32,
     refcount: u32,
     notify: Vec<(GuestPtr, Work)>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Semaphore {
     value: i64,
     refcount: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Queue {
     pub label: String,
     pub serial: bool,
@@ -63,7 +68,7 @@ pub struct Queue {
     pub running: u32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct DispatchState {
     pub queues: HashMap<GuestPtr, Queue>,
     pub thread_queue: HashMap<u32, GuestPtr>,

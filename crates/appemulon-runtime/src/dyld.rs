@@ -6,8 +6,10 @@ use std::collections::HashMap;
 const SVC_ARM: u32 = 0xef00_0000;
 const BX_LR: u32 = 0xe12f_ff1e;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct HostFnEntry {
     pub name: String,
+    #[serde(with = "crate::savestate::code")]
     pub f: HostFn,
 }
 
@@ -23,6 +25,14 @@ pub struct Dyld {
 }
 
 impl Dyld {
+    pub fn local_symbols(&self) -> &HashMap<String, GuestPtr> {
+        &self.local
+    }
+
+    pub fn set_local_symbols(&mut self, local: HashMap<String, GuestPtr>) {
+        self.local = local;
+    }
+
     pub fn new(image: MachOImage) -> Self {
         let mut fn_table = HashMap::new();
         for list in frameworks::FUNCTION_LISTS {

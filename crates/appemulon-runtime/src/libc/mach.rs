@@ -16,13 +16,14 @@ const MACH_RCV_TOO_LARGE: i32 = 0x1000_4004;
 const MACH_RCV_INVALID_NAME: i32 = 0x1000_4002;
 const ARM_THREAD_STATE: u32 = 1;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     queues: HashMap<u32, VecDeque<Vec<u8>>>,
     handlers: Vec<(u32, u32, u32, u32)>,
     thread_handlers: HashMap<u32, Vec<(u32, u32, u32, u32)>>,
     vm_regions: HashMap<GuestPtr, (GuestPtr, u32)>,
     pub protected: Vec<(u32, u32)>,
+    pub applied: Vec<(u32, u32, u32)>,
     sets: HashMap<u32, Vec<u32>>,
     deadlines: HashMap<(u32, u32), f64>,
     reply_ports: HashMap<u32, u32>,
@@ -234,10 +235,12 @@ pub fn set_protection(m: &mut Machine, addr: GuestPtr, size: u32, prot: u32) {
     if !m.cpu.protect(start, end - start, prot) {
         m.crash(&format!("changing the protection of {start:#x}..{end:#x} to {prot} failed in the CPU emulator"));
     }
+    m.fw.libc.mach.applied.retain(|(s, e, _)| *s < start || *e > end);
     if prot & 7 == 7 {
         m.fw.libc.mach.protected.retain(|(s, e)| *s < start || *e > end);
     } else {
         m.fw.libc.mach.protected.push((start, end));
+        m.fw.libc.mach.applied.push((start, end, prot));
     }
     sync_heap_protection(m);
 }
@@ -257,6 +260,7 @@ pub fn restore_protection(m: &mut Machine, addr: GuestPtr, len: u32) {
         return;
     }
     m.fw.libc.mach.protected.retain(|(s, e)| !(*s < end && *e > addr));
+    m.fw.libc.mach.applied.retain(|(s, e, _)| !(*s < end && *e > addr));
     for (s, e) in hits {
         if !m.cpu.protect(s, e - s, 7) {
             m.crash(&format!("restoring the protection of {s:#x}..{e:#x} failed in the CPU emulator"));

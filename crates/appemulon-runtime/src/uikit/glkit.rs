@@ -7,6 +7,7 @@ use appemulon_host::gl;
 
 const GL_RENDERBUFFER: u32 = 0x8D41;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct GlkViewData {
     context: Id,
     delegate: Id,
@@ -28,6 +29,7 @@ impl Default for GlkViewData {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct GlkControllerData {
     delegate: Id,
     preferred_fps: i32,
@@ -125,6 +127,9 @@ fn delete_drawable(m: &mut Machine, v: Id) {
     m.fw.gles.rb_attachment.remove(&color);
     m.fw.gles.rb_size.remove(&color);
     m.fw.gles.rb_size.remove(&depth);
+    crate::gles::untrack(m, crate::gles::Kind::Framebuffer, fbo);
+    crate::gles::untrack(m, crate::gles::Kind::Renderbuffer, color);
+    crate::gles::untrack(m, crate::gles::Kind::Renderbuffer, depth);
     let d = gv(m, v);
     d.fbo = 0;
     d.color = 0;
@@ -185,6 +190,8 @@ fn ensure_drawable(m: &mut Machine, v: Id) -> bool {
         g.GenRenderbuffers(1, &mut color);
         g.BindRenderbuffer(gl::RENDERBUFFER, color);
     }
+    crate::gles::track(m, crate::gles::Kind::Framebuffer, fbo);
+    crate::gles::track(m, crate::gles::Kind::Renderbuffer, color);
     let ok = msg(m, ctx, "renderbufferStorage:fromDrawable:", &[GL_RENDERBUFFER, layer]) & 0xff != 0;
     if !ok {
         m.crash("GLKView could not allocate storage for its drawable");
@@ -213,6 +220,7 @@ fn ensure_drawable(m: &mut Machine, v: Id) -> bool {
             g.BindRenderbuffer(gl::RENDERBUFFER, color);
         }
     }
+    crate::gles::track(m, crate::gles::Kind::Renderbuffer, depth);
     m.fw.gles.rb_attachment.insert(color, fbo);
     if depth != 0 {
         m.fw.gles.rb_size.insert(depth, (w, h));

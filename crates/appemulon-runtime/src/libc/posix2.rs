@@ -20,7 +20,7 @@ const EAFNOSUPPORT: i32 = 47;
 const ENETUNREACH: i32 = 51;
 const EILSEQ: i32 = 92;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     priority: i32,
     langinfo: HashMap<i32, GuestPtr>,
@@ -718,7 +718,7 @@ fn utime(m: &mut Machine) {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Enc {
     Utf8,
     Utf16 { big: bool, bom: bool },
@@ -729,6 +729,7 @@ enum Enc {
     Cp1252,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Conv {
     from: Enc,
     to: Enc,

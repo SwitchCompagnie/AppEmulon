@@ -6,10 +6,13 @@ use appemulon_cpu::GuestPtr;
 use plist::{Dictionary, Uid, Value};
 use std::collections::HashMap;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ArchiverData {
+    #[serde(with = "crate::savestate::plist_values")]
     objects: Vec<Value>,
     ids: HashMap<Id, usize>,
     classes: HashMap<String, usize>,
+    #[serde(with = "crate::savestate::plist_dicts")]
     stack: Vec<Dictionary>,
     output: Id,
     xml: bool,

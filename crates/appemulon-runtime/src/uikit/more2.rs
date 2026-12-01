@@ -4,6 +4,7 @@ use crate::objc::{self, msg, CategoryTemplate, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ViewExtras {
     clears: bool,
     exclusive: bool,

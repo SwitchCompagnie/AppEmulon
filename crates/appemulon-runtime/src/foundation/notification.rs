@@ -3,6 +3,7 @@ use crate::objc::{self, alloc_object, autorelease, free_object, msg_send, ClassT
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ObserverEntry {
     pub observer: Id,
     pub selector: Sel,
@@ -12,6 +13,7 @@ pub struct ObserverEntry {
     pub callback: GuestPtr,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct NotificationData {
     pub name: Id,
     pub object: Id,

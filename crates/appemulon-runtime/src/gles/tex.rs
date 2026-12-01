@@ -8,7 +8,7 @@ pub const GENERATE_MIPMAP: u32 = 0x8191;
 pub const CROP_RECT: u32 = 0x8B9D;
 const MAX_ANISOTROPY: u32 = 0x84FE;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct TexInfo {
     pub base: u32,
     pub width: i32,
@@ -93,6 +93,7 @@ pub fn bind_texture(m: &mut Machine) {
         return;
     }
     unsafe { host_gl(m).BindTexture(target, name) };
+    super::track(m, super::Kind::Texture, name);
     if target == gl::TEXTURE_2D {
         let u = m.fw.gles.active_unit;
         m.fw.gles.bound_2d[u] = name;
@@ -108,6 +109,7 @@ pub fn delete_textures(m: &mut Machine) {
     let v: Vec<u32> = (0..n.max(0) as u32).map(|i| m.mem().read_u32(ptr + i * 4)).collect();
     unsafe { host_gl(m).DeleteTextures(v.len() as i32, v.as_ptr()) };
     for t in v.into_iter().filter(|t| *t != 0) {
+        super::untrack(m, super::Kind::Texture, t);
         m.fw.gles.textures.remove(&t);
         for b in m.fw.gles.bound_2d.iter_mut() {
             if *b == t {
@@ -300,6 +302,7 @@ pub fn create_texture(m: &mut Machine, target: u32, internal: i32, w: i32, h: i3
     }
     let mut name = 0u32;
     unsafe { host_gl(m).GenTextures(1, &mut name) };
+    super::track(m, super::Kind::Texture, name);
     let unit = m.fw.gles.active_unit;
     let prev = if target == gl::TEXTURE_2D { m.fw.gles.bound_2d[unit] } else { super::current_binding(m, gl::TEXTURE_BINDING_CUBE_MAP) as u32 };
     unsafe { host_gl(m).BindTexture(target, name) };
@@ -325,6 +328,7 @@ pub fn delete_texture(m: &mut Machine, name: u32) {
         return;
     }
     unsafe { host_gl(m).DeleteTextures(1, &name) };
+    super::untrack(m, super::Kind::Texture, name);
     m.fw.gles.textures.remove(&name);
     for b in m.fw.gles.bound_2d.iter_mut() {
         if *b == name {

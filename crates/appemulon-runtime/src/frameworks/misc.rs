@@ -3,7 +3,7 @@ use crate::objc::{self, alloc_object, autorelease, free_object, msg, ClassTempla
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub payment_queue: Id,
     pub transaction_observers: Vec<Id>,
@@ -76,6 +76,7 @@ fn queue_transactions(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PaymentData {
     pub product_id: Id,
     pub quantity: i32,
@@ -139,6 +140,7 @@ fn payment_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TransactionData {
     pub payment: Id,
     pub error: Id,
@@ -177,6 +179,7 @@ fn transaction_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ProductsRequestData {
     pub ids: Id,
     pub delegate: Id,

@@ -6,6 +6,7 @@ use appemulon_cpu::GuestPtr;
 
 const LPCM: u32 = u32::from_be_bytes(*b"lpcm");
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Recorder {
     url: Id,
     settings: Id,
@@ -29,7 +30,7 @@ struct Recorder {
     stop_at: Option<f64>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     active: Vec<Id>,
 }

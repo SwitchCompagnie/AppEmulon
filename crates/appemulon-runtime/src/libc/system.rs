@@ -11,7 +11,7 @@ const ENOMEM: i32 = 12;
 const EINVAL: i32 = 22;
 const PHYSMEM: u64 = 512 * 1024 * 1024;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub handlers: HashMap<i32, u32>,
     pub mappings: HashMap<GuestPtr, Mapping>,
@@ -20,8 +20,10 @@ pub struct State {
     pub all_image_infos: GuestPtr,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Mapping {
     len: u32,
+    #[serde(with = "crate::savestate::mapped_file")]
     file: Option<(std::fs::File, u64)>,
     shared: bool,
     unmapped: Vec<bool>,

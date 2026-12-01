@@ -17,6 +17,7 @@ pub struct TransitionView {
     pub progress: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct TransitionData {
     kind: u8,
     dir: u8,
@@ -30,14 +31,14 @@ struct TransitionData {
     started: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     transitions: std::collections::HashMap<Id, TransitionData>,
     layers: Vec<Id>,
     transactions: Vec<Transaction>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Transaction {
     values: Vec<(String, Id)>,
     completion: GuestPtr,
@@ -196,6 +197,7 @@ pub fn media_time(m: &Machine) -> f64 {
     m.now_seconds()
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Timing([f32; 4]);
 
 fn named_timing(name: &str) -> Option<[f32; 4]> {
@@ -284,13 +286,13 @@ fn i_timing_copy(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 enum Slot {
     Obj(Id),
     Num(f64),
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct AnimData {
     props: Vec<(String, Slot)>,
 }
@@ -490,7 +492,7 @@ fn a_value_for_key(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 enum Target {
     Position,
     PositionX,
@@ -600,14 +602,14 @@ fn floats_of_value(m: &mut Machine, v: Id, t: Target) -> Option<Vec<f32>> {
     (f.len() >= want).then(|| f[..want].to_vec())
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Mode {
     Linear,
     Discrete,
     Cubic,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Spec {
     target: Target,
     frames: Vec<Option<Vec<f32>>>,
@@ -629,13 +631,14 @@ struct Spec {
     group: Option<GroupClip>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct GroupClip {
     end: f64,
     removed: bool,
     fill_forwards: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Active {
     key: Id,
     anim: Id,
@@ -645,7 +648,7 @@ struct Active {
     color: Id,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct LayerAnims {
     list: Vec<Active>,
 }
@@ -1299,6 +1302,7 @@ pub fn forget_layer(m: &mut Machine, layer: Id) {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ShapeData {
     path: Id,
     fill: Id,
@@ -1467,6 +1471,7 @@ fn s_draw_in_context(m: &mut Machine) {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct BezierData {
     path: Id,
     line_width: f32,

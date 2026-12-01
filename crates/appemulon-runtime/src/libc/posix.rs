@@ -6,14 +6,15 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Fd {
-    File(File),
+    File(#[serde(with = "crate::savestate::file")] File),
     Socket(SocketState),
     Random,
     Pipe { rx: Option<u32>, tx: Option<u32>, nonblocking: bool, socket: bool },
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct PipeBuf {
     pub data: std::collections::VecDeque<u8>,
     pub readers: u32,
@@ -147,6 +148,7 @@ pub fn pipe_write(m: &mut Machine, data: &[u8], id: u32) -> i32 {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SocketState {
     pub domain: i32,
     pub kind: i32,

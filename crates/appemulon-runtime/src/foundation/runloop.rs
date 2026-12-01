@@ -3,6 +3,7 @@ use crate::{thread, Machine};
 use appemulon_cpu::GuestPtr;
 use std::time::{Duration, Instant};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TimerData {
     pub fire_at: f64,
     pub interval: f64,
@@ -17,10 +18,12 @@ pub struct TimerData {
     pub tolerance: f64,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RunLoopData {
     pub thread: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Perform {
     pub target: Id,
     pub selector: Sel,
@@ -30,6 +33,7 @@ pub struct Perform {
     pub thread: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum MainWork {
     Block(GuestPtr),
     Function(GuestPtr, GuestPtr),
@@ -132,11 +136,13 @@ fn thread_has_work(m: &Machine, tid: u32, now: f64) -> bool {
         || m.fw.foundation.performs.iter().any(|p| p.thread == tid && p.at <= now)
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Pending {
     Perform { seq: u64, target: Id, arg: Id },
     Timer(Id),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RunFrame {
     ret: GuestPtr,
     deadline: f64,
@@ -503,6 +509,9 @@ pub fn run_until(m: &mut Machine, limit: f64) {
         return;
     }
     loop {
+        if m.guest_levels.is_empty() {
+            crate::savestate::at_safe_point(m);
+        }
         objc::push_pool(m);
         let did = run_due(m);
         crate::uikit::app::pump_host(m);

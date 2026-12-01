@@ -6,11 +6,12 @@ use crate::foundation::string::to_rust;
 use crate::objc::{self, free_object, isa, msg, responds_to, ClassTemplate, Id, Sel, NIL};
 use crate::Machine;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct NibData {
     pub bytes: Vec<u8>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct ButtonContentData {
     pub title: Id,
     pub image: Id,
@@ -19,6 +20,7 @@ pub struct ButtonContentData {
     pub shadow_color: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ConnectionData {
     pub source: Id,
     pub destination: Id,

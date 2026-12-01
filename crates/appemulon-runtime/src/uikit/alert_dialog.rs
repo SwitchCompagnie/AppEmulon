@@ -2,6 +2,7 @@ use crate::objc::Id;
 use crate::Machine;
 use appemulon_host::gl;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Pending {
     pub alert: Id,
     pub title: String,
@@ -12,14 +13,18 @@ pub struct Pending {
     pub destructive: Option<usize>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Overlay {
     pub queue: Vec<Pending>,
     pub buttons: Vec<(f32, f32, f32, f32)>,
     pub pressed: Option<usize>,
+    #[serde(skip)]
     pub program: u32,
+    #[serde(skip)]
     pub vao: u32,
+    #[serde(skip)]
     pub vbo: u32,
+    #[serde(skip)]
     pub texture: u32,
     pub dirty: bool,
 }

@@ -7,6 +7,7 @@ pub const ENETUNREACH: i32 = 51;
 const AF_INET: i32 = 2;
 const SOCK_DGRAM: i32 = 2;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Datagram {
     pub data: Vec<u8>,
     pub from_port: u16,

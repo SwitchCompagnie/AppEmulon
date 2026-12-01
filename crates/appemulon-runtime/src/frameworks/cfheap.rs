@@ -2,6 +2,7 @@ use crate::objc::{self, alloc_object, free_object, ClassTemplate, Id, Sel, NIL};
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Heap {
     values: Vec<u32>,
     retain: GuestPtr,

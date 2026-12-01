@@ -326,6 +326,7 @@ pub fn keep_alive(m: &mut Machine) {
         crate::libc::stdio::flush_all(m);
         std::process::exit(0);
     }
+    crate::savestate::poll(m);
 }
 
 pub fn ui_application_main(m: &mut Machine) {

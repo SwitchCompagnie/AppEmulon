@@ -16,9 +16,16 @@ pub fn data_dir() -> PathBuf {
     base.unwrap_or_else(|| PathBuf::from(".")).join("AppEmulon")
 }
 
+fn file_name(bundle_id: &str) -> String {
+    bundle_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' }).collect()
+}
+
 pub fn controls_file(bundle_id: &str) -> PathBuf {
-    let name: String = bundle_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' }).collect();
-    data_dir().join("controllers").join(format!("{name}.txt"))
+    data_dir().join("controllers").join(format!("{}.txt", file_name(bundle_id)))
+}
+
+pub fn states_dir(bundle_id: &str) -> PathBuf {
+    data_dir().join("states").join(file_name(bundle_id))
 }
 
 pub fn load(input: &Path, work: &Path) -> Result<(Bundle, MachOImage), String> {

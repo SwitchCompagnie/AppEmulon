@@ -46,6 +46,12 @@ pub enum HostKey {
     End,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StateRequest {
+    Save(u32),
+    Load(u32),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostEvent {
     Touch { phase: TouchPhase, x: f32, y: f32 },
@@ -221,6 +227,8 @@ struct App {
     redraw: bool,
     controls: controls::Controls,
     render_scale: u32,
+    shift: bool,
+    state_requests: Vec<StateRequest>,
 }
 
 const SCREEN_MARGIN_W: u32 = 40;
@@ -339,6 +347,12 @@ impl ApplicationHandler for App {
                 }
                 _ => {}
             },
+            WindowEvent::ModifiersChanged(m) => self.shift = m.state().shift_key(),
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed && !event.repeat && state_key(&event.logical_key, self.shift).is_some() => {
+                if let Some(r) = state_key(&event.logical_key, self.shift) {
+                    self.state_requests.push(r);
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed && !event.repeat && event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::F2) => {
                 self.events.push(HostEvent::RotateDevice);
             }
@@ -389,6 +403,24 @@ impl ApplicationHandler for App {
     }
 }
 
+fn state_key(key: &winit::keyboard::Key, shift: bool) -> Option<StateRequest> {
+    use winit::keyboard::{Key, NamedKey};
+    let Key::Named(k) = key else { return None };
+    match (k, shift) {
+        (NamedKey::F5, _) => Some(StateRequest::Save(1)),
+        (NamedKey::F6, true) => Some(StateRequest::Save(2)),
+        (NamedKey::F7, true) => Some(StateRequest::Save(3)),
+        (NamedKey::F8, true) => Some(StateRequest::Save(4)),
+        (NamedKey::F9, _) => Some(StateRequest::Load(1)),
+        (NamedKey::F10, true) => Some(StateRequest::Load(2)),
+        (NamedKey::F11, true) => Some(StateRequest::Load(3)),
+        (NamedKey::F12, true) => Some(StateRequest::Load(4)),
+        _ => None,
+    }
+}
+
+const NOTICE_TIME: f64 = 3.0;
+
 pub struct Host {
     event_loop: EventLoop<()>,
     app: App,
@@ -401,6 +433,7 @@ pub struct Host {
     pads: pad::Pads,
     overlay: overlay::Overlay,
     start: Instant,
+    notice: Option<(String, f64)>,
 }
 
 const KEEP_ALIVE_PERIOD: Duration = Duration::from_millis(25);
@@ -426,6 +459,8 @@ impl Host {
             redraw: false,
             controls: controls::Controls::default(),
             render_scale: 1,
+            shift: false,
+            state_requests: Vec::new(),
         };
         for _ in 0..200 {
             if app.gfx.is_some() || app.error.is_some() {
@@ -445,13 +480,48 @@ impl Host {
         });
         let now = Instant::now();
         let black: Vec<u8> = [0u8, 0, 0, 255].repeat((width * height) as usize);
-        let mut host = Host { event_loop, app, gl, chrome: Chrome::default(), last_pump: now, last_swap: now, quit_since: None, splash: None, pads: pad::Pads::new(), overlay: overlay::Overlay::new(), start: now };
+        let mut host = Host { event_loop, app, gl, chrome: Chrome::default(), last_pump: now, last_swap: now, quit_since: None, splash: None, pads: pad::Pads::new(), overlay: overlay::Overlay::new(), start: now, notice: None };
         host.show_image(&black);
         Ok(host)
     }
 
     pub fn keep_alive_period() -> Duration {
         KEEP_ALIVE_PERIOD
+    }
+
+    pub fn take_state_request(&mut self) -> Option<StateRequest> {
+        if self.app.state_requests.is_empty() {
+            None
+        } else {
+            Some(self.app.state_requests.remove(0))
+        }
+    }
+
+    pub fn notify(&mut self, text: &str) {
+        let now = self.start.elapsed().as_secs_f64();
+        self.notice = Some((text.to_string(), now + NOTICE_TIME));
+        self.app.redraw = true;
+        self.last_swap = Instant::now() - STALE_FRAME;
+    }
+
+    pub fn proc_address(&self, name: &std::ffi::CStr) -> *const std::ffi::c_void {
+        match &self.app.gfx {
+            Some(g) => g.proc_address(name),
+            None => std::ptr::null(),
+        }
+    }
+
+    pub fn reset_gl(&mut self) -> Result<(), String> {
+        let gfx = self.app.gfx.as_mut().ok_or("the window has no OpenGL context")?;
+        gfx.reset_context()?;
+        let gfx = self.app.gfx.as_ref().ok_or("the window has no OpenGL context")?;
+        self.gl = gl::Gles2::load_with(|name| {
+            let c = CString::new(name).expect("gl symbol name");
+            gfx.proc_address(c.as_c_str())
+        });
+        self.chrome = Chrome::default();
+        self.overlay = overlay::Overlay::new();
+        Ok(())
     }
 
     pub fn show_image(&mut self, rgba: &[u8]) {
@@ -627,7 +697,14 @@ impl Host {
         let (aw, ah) = self.app.game_area();
         self.app.controls.set_aspect(aw as f32 / ah as f32);
         let now = self.start.elapsed().as_secs_f64();
-        let items = self.app.controls.overlay(now);
+        let mut items = self.app.controls.overlay(now);
+        if let Some((text, until)) = self.notice.as_ref() {
+            if now <= *until {
+                items.push(controls::OverlayItem::Banner(text.clone()));
+            } else {
+                self.notice = None;
+            }
+        }
         self.overlay.draw(&self.gl, &items, SIDEBAR as i32, (aw as i32, ah as i32));
     }
 

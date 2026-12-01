@@ -4,6 +4,7 @@ use crate::Machine;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ParserData {
     bytes: Vec<u8>,
     delegate: Id,

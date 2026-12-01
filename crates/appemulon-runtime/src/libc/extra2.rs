@@ -19,13 +19,14 @@ const ENOTEMPTY: i32 = 66;
 const EAI_NONAME: i32 = 8;
 const DIRENT_SIZE: u32 = 1048;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct DirStream {
     names: Vec<(String, u8)>,
     pos: usize,
     entry: GuestPtr,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     dirs: HashMap<GuestPtr, DirStream>,
     named_sems: HashMap<String, GuestPtr>,

@@ -6,6 +6,7 @@ use crate::objc::{self, msg, responds_to, ClassTemplate, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ScrollData {
     pub content: Size,
     pub inset: [f32; 4],

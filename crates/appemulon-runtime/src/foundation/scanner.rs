@@ -3,6 +3,7 @@ use crate::objc::{self, alloc_object, autorelease, free_object, ClassTemplate, C
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ScannerData {
     text: Vec<u16>,
     string: Id,

@@ -9,6 +9,7 @@ pub const PHASE_MOVED: i32 = 1;
 pub const PHASE_STATIONARY: i32 = 2;
 pub const PHASE_ENDED: i32 = 3;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TouchData {
     pub location: Point,
     pub previous: Point,
@@ -19,6 +20,7 @@ pub struct TouchData {
     pub tap_count: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct EventData {
     pub touches: Vec<Id>,
     pub timestamp: f64,

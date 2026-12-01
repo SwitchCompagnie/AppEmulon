@@ -2,7 +2,7 @@ use crate::objc::{self, alloc_object, autorelease, ClassTemplate, Class, Id, Sel
 use crate::Machine;
 use std::collections::BTreeSet;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum CharSet {
     Whitespace,
     WhitespaceNewline,

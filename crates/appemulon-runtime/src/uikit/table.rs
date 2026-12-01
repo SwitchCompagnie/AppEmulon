@@ -9,6 +9,7 @@ use crate::Machine;
 use appemulon_cpu::GuestPtr;
 use std::collections::HashMap;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct IndexPathData(pub Vec<u32>);
 
 fn new_index_path(m: &mut Machine, cls: Class, v: Vec<u32>) -> Id {
@@ -112,7 +113,7 @@ fn ip_description(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Section {
     rows: u32,
     heights: Vec<f32>,
@@ -122,6 +123,7 @@ struct Section {
     header_view: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TableData {
     style: i32,
     data_source: Id,
@@ -858,7 +860,7 @@ fn table_dealloc(m: &mut Machine) {
     scroll::call_view(m, this, "dealloc", &[]);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct CellData {
     style: i32,
     reuse: Option<String>,
@@ -1379,7 +1381,7 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "UITableViewCellContentView", superclass: Some("UIView"), class_methods: &[], instance_methods: &[] },
 ];
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct TableEditing(bool);
 
 fn apply_editing(m: &mut Machine, this: Id, on: bool) {

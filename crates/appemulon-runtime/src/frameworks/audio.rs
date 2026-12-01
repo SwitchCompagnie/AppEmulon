@@ -6,7 +6,7 @@ use appemulon_cpu::GuestPtr;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub mixer: Option<Mixer>,
     pub properties: HashMap<u32, Vec<u8>>,
@@ -157,6 +157,7 @@ fn remove_sound_completion(m: &mut Machine) {
 }
 
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PlayerData {
     pub voice: u64,
     pub delegate: Id,

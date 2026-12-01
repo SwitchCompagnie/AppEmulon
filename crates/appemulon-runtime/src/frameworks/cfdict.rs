@@ -2,13 +2,14 @@ use crate::objc::{self, alloc_object, msg, ClassTemplate, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 enum Callbacks {
     Object,
     CopyString,
     Guest { retain: GuestPtr, release: GuestPtr, equal: GuestPtr },
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CustomDict {
     entries: Vec<(u32, u32)>,
     keys: Callbacks,

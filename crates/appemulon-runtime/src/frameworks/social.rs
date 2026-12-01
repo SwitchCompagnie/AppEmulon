@@ -3,6 +3,7 @@ use crate::objc::{self, free_object, msg, msg_class, ClassTemplate, Class, Id, S
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct NetworkInfoData {
     notifier: GuestPtr,
 }
@@ -152,7 +153,7 @@ fn tweet_dealloc(m: &mut Machine) {
     call_vc_impl(m, this, "dealloc", &[]);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct ComposeData {
     service: Id,
 }
@@ -256,6 +257,7 @@ pub const DATA: &[(&str, crate::frameworks::DataFn)] = &[
     ("_SLServiceTypeTencentWeibo", sl_tencent),
 ];
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct CallCenterData {
     handler: GuestPtr,
 }

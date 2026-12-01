@@ -14,7 +14,7 @@ pub const ENDED: i32 = 3;
 pub const CANCELLED: i32 = 4;
 pub const FAILED: i32 = 5;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Kind {
     Base,
     Tap,
@@ -24,6 +24,7 @@ enum Kind {
     Pinch,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct GrData {
     kind: Kind,
     targets: Vec<(Id, Sel)>,
@@ -90,15 +91,16 @@ impl GrData {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Recognizers(pub Vec<Id>);
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Active {
     grs: Vec<Id>,
     view_cancelled: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     active: HashMap<Id, Active>,
     live: Vec<Id>,

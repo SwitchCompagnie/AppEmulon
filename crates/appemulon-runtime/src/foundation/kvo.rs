@@ -3,6 +3,7 @@ use crate::objc::{self, isa, msg, Id, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Observer {
     pub target: Id,
     pub observer: Id,

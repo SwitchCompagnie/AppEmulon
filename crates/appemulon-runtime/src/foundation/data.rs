@@ -2,6 +2,7 @@ use crate::objc::{self, alloc_object, autorelease, free_object, isa, ClassTempla
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct DataData {
     pub ptr: GuestPtr,
     pub len: u32,

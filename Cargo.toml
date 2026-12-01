@@ -24,6 +24,8 @@ appemulon-host = { path = "crates/appemulon-host" }
 thiserror = "2"
 plist = "1"
 zip = "2"
+serde = { version = "1", features = ["derive", "rc"] }
+bincode = { version = "2", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_arm"] }
 unicorn-engine-sys = { version = "2.1.5", default-features = false, features = ["arch_arm"] }

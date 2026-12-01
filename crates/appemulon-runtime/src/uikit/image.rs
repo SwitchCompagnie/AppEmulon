@@ -5,6 +5,7 @@ use crate::objc::{self, alloc_object, autorelease, free_object, ClassTemplate, C
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct UIImageData {
     pub cg: Id,
     pub scale: f32,
@@ -55,7 +56,7 @@ fn decode_jpeg(bytes: &[u8]) -> Result<super::png::Decoded, String> {
     Ok(super::png::Decoded { width: w, height: h, rgba, has_alpha: false, gray })
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct ImageCaps {
     left: f32,
     top: f32,
@@ -387,6 +388,7 @@ fn draw_at_point_blend(m: &mut Machine) {
     draw_into_current(m, this, Rect::new(p.x, p.y, s.w, s.h), mode, alpha);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ImageContext {
     pub ctx: Id,
     pub scale: f32,
