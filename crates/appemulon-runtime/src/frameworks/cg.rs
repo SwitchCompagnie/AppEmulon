@@ -2586,11 +2586,15 @@ fn font_copy_full_name(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+pub fn text_matrix(m: &Machine, c: Id) -> Affine {
+    m.objc.host::<ContextData>(c).map(|x| x.g().text_matrix).unwrap_or(Affine::IDENTITY)
+}
+
 pub fn text_position(m: &Machine, c: Id) -> (f32, f32) {
     m.objc.host::<ContextData>(c).map(|x| (x.g().text_matrix.tx, x.g().text_matrix.ty)).unwrap_or((0.0, 0.0))
 }
 
-pub fn fill_glyph_run(m: &mut Machine, c: Id, bytes: &[u8], size: f32, glyphs: &[(u16, f32)], origin: (f32, f32), color: [f32; 4]) {
+pub fn fill_glyph_run(m: &mut Machine, c: Id, bytes: &[u8], size: f32, glyphs: &[(u16, f32, f32)], origin: (f32, f32), color: [f32; 4]) {
     let Ok(face) = ttf_parser::Face::parse(bytes, 0) else {
         return;
     };
@@ -2601,10 +2605,10 @@ pub fn fill_glyph_run(m: &mut Machine, c: Id, bytes: &[u8], size: f32, glyphs: &
     };
     let scale = size / face.units_per_em().max(1) as f32;
     let mut out = GlyphOutline { t: Affine::IDENTITY, polys: Vec::new(), cur: Vec::new() };
-    for (g, x) in glyphs {
+    for (g, x, y) in glyphs {
         let mut pen = tm;
-        pen.tx = origin.0 + x * tm.a;
-        pen.ty = origin.1 + x * tm.b;
+        pen.tx = origin.0 + x * tm.a + y * tm.c;
+        pen.ty = origin.1 + x * tm.b + y * tm.d;
         out.t = Affine::scale(scale, scale).concat(&pen).concat(&ctm);
         face.outline_glyph(ttf_parser::GlyphId(*g), &mut out);
         out.finish();

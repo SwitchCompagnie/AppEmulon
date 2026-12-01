@@ -272,6 +272,54 @@ fn dictionary_representation(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn domain_exists(m: &mut Machine, name: &str) -> bool {
+    let path = if name == m.bundle.identifier() { prefs_path(m) } else { domain_path(m, name) };
+    m.fs.resolve(&path).is_some_and(|h| h.host.exists())
+}
+
+fn persistent_domain_for_name(m: &mut Machine) {
+    let (_this, _sel, name): (Id, Sel, Id) = m.args();
+    let n = super::string::to_rust(m, name);
+    let d = named_domain(m, &n);
+    let count = objc::msg(m, d, "count", &[]);
+    if count == 0 && !domain_exists(m, &n) {
+        m.ret_u32(NIL);
+        return;
+    }
+    let c = objc::msg(m, d, "copy", &[]);
+    let r = objc::autorelease(m, c);
+    m.ret_u32(r);
+}
+
+fn set_persistent_domain(m: &mut Machine) {
+    let (_this, _sel, dict, name): (Id, Sel, Id, Id) = m.args();
+    let n = super::string::to_rust(m, name);
+    let d = named_domain(m, &n);
+    let pairs = if dict == NIL { Vec::new() } else { super::dictionary::entries(m, dict) };
+    objc::msg(m, d, "removeAllObjects", &[]);
+    for (k, v) in pairs {
+        super::dictionary::set(m, d, k, v);
+    }
+    if n != m.bundle.identifier() {
+        synchronize_domain(m, &n);
+    } else {
+        synchronize(m);
+    }
+}
+
+fn remove_persistent_domain(m: &mut Machine) {
+    let (_this, _sel, name): (Id, Sel, Id) = m.args();
+    let n = super::string::to_rust(m, name);
+    let d = named_domain(m, &n);
+    objc::msg(m, d, "removeAllObjects", &[]);
+    let path = if n == m.bundle.identifier() { prefs_path(m) } else { domain_path(m, &n) };
+    if let Some(h) = m.fs.resolve(&path) {
+        if h.host.exists() {
+            let _ = std::fs::remove_file(&h.host);
+        }
+    }
+}
+
 fn kvs_domain(m: &Machine) -> String {
     format!("{}.UbiquitousKeyValueStore", m.bundle.identifier())
 }
@@ -457,5 +505,8 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("registerDefaults:", register_defaults),
         ("synchronize", synchronize_m),
         ("dictionaryRepresentation", dictionary_representation),
+        ("persistentDomainForName:", persistent_domain_for_name),
+        ("setPersistentDomain:forName:", set_persistent_domain),
+        ("removePersistentDomainForName:", remove_persistent_domain),
     ],
 }];

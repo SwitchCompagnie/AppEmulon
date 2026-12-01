@@ -588,7 +588,7 @@ fn string_create_cstring_no_copy(m: &mut Machine) {
     let bytes = m.mem().cstr_bytes(p).to_vec();
     let r = string_from_bytes(m, &bytes, enc, false, "CFStringCreateWithCStringNoCopy");
     let null = null_allocator_value(m);
-    if dealloc != null && m.heap.is_live(p) {
+    if dealloc != null && !crate::frameworks::cfattributed::custom_deallocate(m, dealloc, p) && m.heap.is_live(p) {
         m.heap.free(p);
     }
     m.ret_u32(r);
@@ -599,7 +599,7 @@ fn data_create_no_copy(m: &mut Machine) {
     let bytes = if p == 0 || n <= 0 { Vec::new() } else { m.mem().bytes(p, n as u32).to_vec() };
     let r = crate::foundation::data::new_data(m, &bytes);
     let null = null_allocator_value(m);
-    if dealloc != null && p != 0 && m.heap.is_live(p) {
+    if dealloc != null && p != 0 && !crate::frameworks::cfattributed::custom_deallocate(m, dealloc, p) && m.heap.is_live(p) {
         m.heap.free(p);
     }
     m.ret_u32(r);
@@ -1077,7 +1077,7 @@ fn string_create_with_bytes_no_copy(m: &mut Machine) {
     let bytes = if n > 0 { m.mem().bytes(p, n).to_vec() } else { Vec::new() };
     let r = string_from_bytes(m, &bytes, enc, external != 0, "CFStringCreateWithBytesNoCopy");
     let null = null_allocator_value(m);
-    if dealloc != null && p != 0 && m.heap.is_live(p) {
+    if dealloc != null && p != 0 && !crate::frameworks::cfattributed::custom_deallocate(m, dealloc, p) && m.heap.is_live(p) {
         m.heap.free(p);
     }
     m.ret_u32(r);

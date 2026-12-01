@@ -289,7 +289,7 @@ pub fn decode_index(m: &mut Machine, c: Id, i: usize) -> Id {
         data(m, c).decoded[i] = Some(o);
         return o;
     }
-    let cls: Option<Class> = classes.iter().find_map(|n| m.objc.class_named(n));
+    let cls: Option<Class> = classes.iter().find_map(|n| m.fw.foundation.unarchiver_classes.get(n).copied().or_else(|| m.objc.class_named(n)));
     let Some(cls) = cls else {
         m.crash(&format!("archived object of class {} cannot be decoded: the class is not implemented", classes.join(" / ")));
     };
@@ -608,6 +608,23 @@ fn unarchive_with_data(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn set_class_for_class_name(m: &mut Machine) {
+    let (_cls, _sel, class, name): (Class, Sel, Class, Id) = m.args();
+    let n = super::string::to_rust(m, name);
+    if class == NIL {
+        m.fw.foundation.unarchiver_classes.remove(&n);
+    } else {
+        m.fw.foundation.unarchiver_classes.insert(n, class);
+    }
+}
+
+fn class_for_class_name(m: &mut Machine) {
+    let (_cls, _sel, name): (Class, Sel, Id) = m.args();
+    let n = super::string::to_rust(m, name);
+    let r = m.fw.foundation.unarchiver_classes.get(&n).copied().unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
 fn unarchive_with_file(m: &mut Machine) {
     let (_cls, _sel, path): (Class, Sel, Id) = m.args();
     let p = super::string::to_rust(m, path);
@@ -765,7 +782,7 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "NSKeyedUnarchiver",
         superclass: Some("NSCoder"),
-        class_methods: &[("unarchiveObjectWithData:", unarchive_with_data), ("unarchiveObjectWithFile:", unarchive_with_file)],
+        class_methods: &[("unarchiveObjectWithData:", unarchive_with_data), ("unarchiveObjectWithFile:", unarchive_with_file), ("setClass:forClassName:", set_class_for_class_name), ("classForClassName:", class_for_class_name)],
         instance_methods: &[
             ("initForReadingWithData:", init_for_reading),
             ("finishDecoding", finish_decoding),

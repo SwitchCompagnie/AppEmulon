@@ -724,6 +724,13 @@ fn case_insensitive_compare(m: &mut Machine) {
     m.ret_i32(compare_strings(&a, &b, NS_CASE_INSENSITIVE));
 }
 
+fn localized_standard_compare(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let a = to_rust(m, this);
+    let b = to_rust(m, other);
+    m.ret_i32(compare_strings(&a, &b, NS_CASE_INSENSITIVE | NS_NUMERIC));
+}
+
 fn has_prefix(m: &mut Machine) {
     let (this, _sel, other): (Id, Sel, Id) = m.args();
     let a = to_rust(m, this);
@@ -1488,6 +1495,7 @@ const STRING_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
     ("caseInsensitiveCompare:", case_insensitive_compare),
     ("localizedCompare:", compare),
     ("localizedCaseInsensitiveCompare:", case_insensitive_compare),
+    ("localizedStandardCompare:", localized_standard_compare),
     ("hasPrefix:", has_prefix),
     ("hasSuffix:", has_suffix),
     ("rangeOfString:", range_of_string),

@@ -61,6 +61,7 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct State {
+    pub unarchiver_classes: HashMap<String, objc::Class>,
     pub shared_url_session: Id,
     pub default_formatter_behavior: u32,
     pub urlprotocol: urlprotocol::State,
