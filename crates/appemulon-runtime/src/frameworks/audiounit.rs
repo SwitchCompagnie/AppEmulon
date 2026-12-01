@@ -83,6 +83,7 @@ pub struct Unit {
     out_buf_size: u32,
     conv_buf: Vec<f32>,
     conv_pos: f64,
+    bus_resample: HashMap<u32, (Vec<f32>, f64)>,
     notifies: Vec<(GuestPtr, GuestPtr)>,
     three_d: bool,
 }
@@ -192,6 +193,7 @@ fn new_unit(m: &mut Machine, sub: u32) -> GuestPtr {
             out_buf_size: 0,
             conv_buf: Vec::new(),
             conv_pos: 0.0,
+            bus_resample: HashMap::new(),
             notifies: Vec::new(),
             three_d: sub == SUB_3D_MIXER,
         },
@@ -741,8 +743,8 @@ fn source(m: &mut Machine, u: GuestPtr, bus: u32, frames: u32, depth: u32) -> Ve
         }
         let a = format_of(m, src, SCOPE_OUTPUT, 0).rate;
         let b = format_of(m, u, SCOPE_INPUT, bus).rate;
-        if (a - b).abs() > 0.5 {
-            m.crash(&format!("AudioUnit connection between {a} Hz and {b} Hz streams (sample rate conversion) is not implemented yet"));
+        if (a - b).abs() > 0.5 && a > 0.0 && b > 0.0 {
+            return resample_bus(m, u, bus, frames, a / b, |m, n| render_unit(m, src, n, depth + 1));
         }
         return render_unit(m, src, frames, depth + 1);
     }
@@ -1338,3 +1340,31 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_AUGraphClose", graph_close),
     ("_DisposeAUGraph", graph_dispose),
 ];
+
+fn resample_bus(m: &mut Machine, u: GuestPtr, bus: u32, frames: u32, step: f64, mut pull: impl FnMut(&mut Machine, u32) -> Vec<f32>) -> Vec<f32> {
+    let (mut buf, mut pos) = m.fw.audiounit.units.get_mut(&u).and_then(|x| x.bus_resample.remove(&bus)).unwrap_or((Vec::new(), 0.0));
+    let mut out = Vec::with_capacity(frames as usize * 2);
+    for _ in 0..frames {
+        if pos as usize + 1 >= buf.len() / 2 {
+            let need = ((frames as f64 * step).ceil() as u32 + 2).max(64);
+            let more = pull(m, need);
+            buf.extend_from_slice(&more);
+        }
+        let i = pos as usize;
+        let t = (pos - pos.floor()) as f32;
+        let n = buf.len() / 2;
+        for c in 0..2 {
+            let a = buf.get(i * 2 + c).copied().unwrap_or(0.0);
+            let b = if i + 1 < n { buf[(i + 1) * 2 + c] } else { a };
+            out.push(a + (b - a) * t);
+        }
+        pos += step;
+    }
+    let k = (pos as usize).min(buf.len() / 2);
+    buf.drain(..k * 2);
+    pos -= k as f64;
+    if let Some(x) = m.fw.audiounit.units.get_mut(&u) {
+        x.bus_resample.insert(bus, (buf, pos));
+    }
+    out
+}
