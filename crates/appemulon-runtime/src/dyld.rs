@@ -313,7 +313,7 @@ fn weak_class_fallback(m: &mut Machine, symbol: &str) -> Option<GuestPtr> {
     Some(addr)
 }
 
-fn absent_on_ios5(symbol: &str) -> bool {
+pub fn absent_on_ios5(symbol: &str) -> bool {
     let class = symbol.strip_prefix("_OBJC_CLASS_$_").or_else(|| symbol.strip_prefix("_OBJC_METACLASS_$_"));
     ABSENT_ON_IOS5.contains(&symbol) || class.is_some_and(|c| ABSENT_ON_IOS5.contains(&c))
 }

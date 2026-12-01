@@ -1009,6 +1009,13 @@ fn screen_main(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn window_screen(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let cls = crate::objc::class_named(m, "UIScreen");
+    let s = msg(m, cls, "mainScreen", &[]);
+    m.ret_u32(s);
+}
+
 fn screen_screens(m: &mut Machine) {
     let (cls, _sel): (Class, Sel) = m.args();
     let s = msg(m, cls, "mainScreen", &[]);
@@ -1240,6 +1247,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initWithFrame:", window_init_with_frame),
             ("makeKeyAndVisible", window_make_key_and_visible),
             ("makeKeyWindow", window_make_key),
+            ("screen", window_screen),
             ("rootViewController", window_root_vc),
             ("setRootViewController:", window_set_root_vc),
             ("sendEvent:", window_send_event),

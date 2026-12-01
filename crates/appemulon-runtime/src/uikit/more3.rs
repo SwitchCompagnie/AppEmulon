@@ -352,6 +352,11 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate { class: "UIActivityIndicatorView", class_methods: &[], instance_methods: &[("hidesWhenStopped", spinner_hides_when_stopped)] },
 ];
 
+fn tokenizer_init(m: &mut Machine) {
+    let (this, _sel, _input): (Id, Sel, Id) = m.args();
+    m.ret_u32(this);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "UIUserNotificationSettings",
@@ -367,6 +372,7 @@ pub const CLASSES: &[ClassTemplate] = &[
     },
     ClassTemplate { name: "UITextPosition", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "UITextRange", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "UITextInputStringTokenizer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("initWithTextInput:", tokenizer_init)] },
     ClassTemplate { name: "UIMenuController", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "UISearchDisplayController", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "TWRequest", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },

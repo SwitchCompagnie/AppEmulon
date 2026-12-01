@@ -89,6 +89,11 @@ fn dtor_deleting(m: &mut Machine) {
 }
 
 fn vtable(m: &mut Machine, key: &'static str, vbase: i32, top: i32) -> GuestPtr {
+    if !m.fw.cxx.streams.vtables.contains_key(key) {
+        if let Some((name, _)) = GROUPS.iter().find(|(_, parts)| parts.iter().any(|p| p.0 == key)) {
+            vtable_group(m, name);
+        }
+    }
     if let Some(v) = m.fw.cxx.streams.vtables.get(key) {
         return *v;
     }
@@ -257,12 +262,28 @@ fn host_ios_of_buf(m: &mut Machine, buf: GuestPtr, what: &str) -> GuestPtr {
     }
 }
 
+const FILEBUF_FILE: u32 = 76;
+
+fn basic_file_is_open(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let ios = host_ios_of_buf(m, this - FILEBUF_FILE, "__basic_file::is_open");
+    let open = matches!(m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing), Some(Backing::File { file: Some(_) }));
+    m.ret_bool(open);
+}
+
 fn hsb_d1(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
+    if native(m, this) {
+        return native_d1(m);
+    }
     m.ret_u32(this);
 }
 
 fn hsb_d0(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    if native(m, this) {
+        return native_d0(m);
+    }
     m.crash("deleting a std::basic_stringbuf/basic_filebuf that is embedded in a stream object");
 }
 
@@ -282,6 +303,9 @@ fn write_fpos(m: &mut Machine, dest: GuestPtr, v: i64) {
 
 fn hsb_seekoff(m: &mut Machine) {
     let (dest, (this, off, dir, _mode)): (GuestPtr, (GuestPtr, i64, u32, u32)) = m.args_stret();
+    if native(m, this) {
+        return native_seekoff(m);
+    }
     let ios = host_ios_of_buf(m, this, "basic_streambuf::pubseekoff");
     let to = match dir {
         0 => SeekFrom::Start(off.max(0) as u64),
@@ -294,6 +318,9 @@ fn hsb_seekoff(m: &mut Machine) {
 
 fn hsb_seekpos(m: &mut Machine) {
     let (dest, (this, off)): (GuestPtr, (GuestPtr, i64)) = m.args_stret();
+    if native(m, this) {
+        return native_seekpos(m);
+    }
     let ios = host_ios_of_buf(m, this, "basic_streambuf::pubseekpos");
     let r = if seek_to(m, ios, SeekFrom::Start(off.max(0) as u64)) { off } else { -1 };
     write_fpos(m, dest, r);
@@ -313,6 +340,9 @@ fn flush_backing(m: &mut Machine, ios: GuestPtr) {
 
 fn hsb_sync(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
+    if native(m, this) {
+        return native_sync(m);
+    }
     let ios = host_ios_of_buf(m, this, "basic_streambuf::pubsync");
     flush_backing(m, ios);
     m.ret_i32(0);
@@ -320,6 +350,9 @@ fn hsb_sync(m: &mut Machine) {
 
 fn hsb_showmanyc(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
+    if native(m, this) {
+        return native_showmanyc(m);
+    }
     let ios = host_ios_of_buf(m, this, "basic_streambuf::in_avail");
     let r = match m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing) {
         Some(Backing::Text { data, read, .. }) => {
@@ -336,6 +369,9 @@ fn hsb_showmanyc(m: &mut Machine) {
 
 fn hsb_xsgetn(m: &mut Machine) {
     let (this, s, n): (GuestPtr, GuestPtr, i32) = m.args();
+    if native(m, this) {
+        return base_xsgetn(m);
+    }
     let ios = host_ios_of_buf(m, this, "basic_streambuf::sgetn");
     let mut got = 0;
     while got < n.max(0) {
@@ -352,6 +388,9 @@ fn hsb_xsgetn(m: &mut Machine) {
 
 fn hsb_underflow(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
+    if native(m, this) {
+        return native_underflow(m);
+    }
     let ios = host_ios_of_buf(m, this, "basic_streambuf::sgetc");
     let r = match read_byte(m, ios) {
         Some(c) => {
@@ -365,6 +404,9 @@ fn hsb_underflow(m: &mut Machine) {
 
 fn hsb_uflow(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
+    if native(m, this) {
+        return base_uflow(m);
+    }
     let ios = host_ios_of_buf(m, this, "basic_streambuf::sbumpc");
     let r = read_byte(m, ios).map(|c| c as i32).unwrap_or(EOF);
     m.ret_i32(r);
@@ -372,6 +414,9 @@ fn hsb_uflow(m: &mut Machine) {
 
 fn hsb_pbackfail(m: &mut Machine) {
     let (this, c): (GuestPtr, i32) = m.args();
+    if native(m, this) {
+        return native_pbackfail(m);
+    }
     let ios = host_ios_of_buf(m, this, "basic_streambuf::sputbackc");
     let can = match m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing) {
         Some(Backing::Text { read, .. }) => *read > 0,
@@ -388,6 +433,9 @@ fn hsb_pbackfail(m: &mut Machine) {
 
 fn hsb_xsputn(m: &mut Machine) {
     let (this, s, n): (GuestPtr, GuestPtr, i32) = m.args();
+    if native(m, this) {
+        return base_xsputn(m);
+    }
     let ios = host_ios_of_buf(m, this, "basic_streambuf::sputn");
     let bytes = m.mem().bytes(s, n.max(0) as u32).to_vec();
     let before = state(m, ios) & BADBIT;
@@ -398,6 +446,9 @@ fn hsb_xsputn(m: &mut Machine) {
 
 fn hsb_overflow(m: &mut Machine) {
     let (this, c): (GuestPtr, i32) = m.args();
+    if native(m, this) {
+        return native_overflow(m);
+    }
     let ios = host_ios_of_buf(m, this, "basic_streambuf::overflow");
     if c == EOF {
         m.ret_i32(0);
@@ -515,34 +566,7 @@ fn base_xsputn(m: &mut Machine) {
 
 fn stringbuf_m_sync(m: &mut Machine) {
     let (this, base, i, o): (GuestPtr, GuestPtr, u32, u32) = m.args();
-    let mode = m.mem().read_u32(this + 32);
-    let s = this + 36;
-    let data = m.mem().read_u32(s);
-    let len = cxxstr::length(m, s);
-    let cap = m.mem().read_u32(data - 12 + 4);
-    let mut endg = base + len;
-    let mut endp = base + cap;
-    let mut i = i;
-    if base != data {
-        endg += i;
-        i = 0;
-        endp = endg;
-    }
-    if mode & MODE_IN != 0 {
-        m.mem_mut().write_u32(this + SB_EBACK, base);
-        m.mem_mut().write_u32(this + SB_GPTR, base + i);
-        m.mem_mut().write_u32(this + SB_EGPTR, endg);
-    }
-    if mode & MODE_OUT != 0 {
-        m.mem_mut().write_u32(this + SB_PBASE, base);
-        m.mem_mut().write_u32(this + SB_PPTR, base + o);
-        m.mem_mut().write_u32(this + SB_EPPTR, endp);
-        if mode & MODE_IN == 0 {
-            m.mem_mut().write_u32(this + SB_EBACK, endg);
-            m.mem_mut().write_u32(this + SB_GPTR, endg);
-            m.mem_mut().write_u32(this + SB_EGPTR, endg);
-        }
-    }
+    sync_ptrs(m, this, base, i, o);
 }
 
 const LOCALE_FACETS: u32 = 64;
@@ -985,8 +1009,12 @@ fn ios_fields(m: &mut Machine, this: GuestPtr, sb: GuestPtr) {
 fn unregister_ios(m: &mut Machine, ios: GuestPtr) {
     if let Some(st) = m.fw.cxx.streams.by_ios.remove(&ios) {
         m.fw.cxx.streams.buf_to_ios.remove(&st.buf);
-        if let Backing::File { file: Some(mut f) } = st.backing {
-            let _ = f.flush();
+        match st.backing {
+            Backing::File { file: Some(mut f) } => {
+                let _ = f.flush();
+            }
+            Backing::Text { .. } if m.mem().read_u32(st.buf + SB_STRING) != 0 => cxxstr::destroy(m, st.buf + SB_STRING),
+            _ => {}
         }
     }
 }
@@ -1310,12 +1338,7 @@ fn register(m: &mut Machine, object: GuestPtr, ios: GuestPtr, buf: GuestPtr, bac
 
 fn destroy(m: &mut Machine, p: GuestPtr) {
     let ios = ios_of(m, p);
-    if let Some(st) = m.fw.cxx.streams.by_ios.remove(&ios) {
-        m.fw.cxx.streams.buf_to_ios.remove(&st.buf);
-        if let Backing::File { file: Some(mut f) } = st.backing {
-            let _ = f.flush();
-        }
-    }
+    unregister_ios(m, ios);
 }
 
 fn state(m: &Machine, ios: GuestPtr) -> u32 {
@@ -1736,6 +1759,10 @@ fn construct(m: &mut Machine, this: GuestPtr, l: &Layout, buf_size: u32, backing
         m.mem_mut().write_u32(this + 8, vt2);
     }
     init_streambuf(m, buf, buf_size);
+    if buf_size == STRINGBUF_SIZE {
+        cxxstr::construct(m, buf + SB_STRING, &[]);
+        m.mem_mut().write_u32(buf + SB_MODE, l.default_mode);
+    }
     init_ios(m, ios, -(l.ios as i32), buf);
     register(m, this, ios, buf, backing);
     ios
@@ -2067,6 +2094,9 @@ fn sstream_ctor_mode(m: &mut Machine) {
 }
 
 fn text_of_buf(m: &Machine, buf: GuestPtr) -> Vec<u8> {
+    if native(m, buf) {
+        return native_contents(m, buf);
+    }
     let ios = m.fw.cxx.streams.buf_to_ios.get(&buf).copied().unwrap_or(0);
     match m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing) {
         Some(Backing::Text { data, .. }) => data.clone(),
@@ -2322,11 +2352,7 @@ fn ios_scientific(m: &mut Machine) -> GuestPtr {
 
 fn stringbuf_str(m: &mut Machine) {
     let (dest, buf): (GuestPtr, GuestPtr) = m.args();
-    let ios = m.fw.cxx.streams.buf_to_ios.get(&buf).copied().unwrap_or(0);
-    let data = match m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing) {
-        Some(Backing::Text { data, .. }) => data.clone(),
-        _ => Vec::new(),
-    };
+    let data = text_of_buf(m, buf);
     cxxstr::construct(m, dest, &data);
     m.ret_u32(dest);
 }
@@ -2450,6 +2476,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
         sstream_ctor_mode,
     ),
     ("__ZNSt18basic_stringstreamIcSt11char_traitsIcESaIcEED1Ev", fstream_dtor),
+    ("__ZNSt18basic_stringstreamIcSt11char_traitsIcESaIcEED2Ev", fstream_dtor),
+    ("__ZNKSt12__basic_fileIcE7is_openEv", basic_file_is_open),
     ("__ZNKSt15basic_stringbufIcSt11char_traitsIcESaIcEE3strEv", stringbuf_str),
     ("__ZNKSt18basic_stringstreamIcSt11char_traitsIcESaIcEE3strEv", sstream_str),
     ("__ZNKSt19basic_ostringstreamIcSt11char_traitsIcESaIcEE3strEv", osstream_str),
@@ -2528,6 +2556,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt15basic_streambufIcSt11char_traitsIcEE9showmanycEv", base_showmanyc),
     ("__ZNSt15basic_streambufIcSt11char_traitsIcEE9underflowEv", base_eof),
     ("__ZNSt15basic_stringbufIcSt11char_traitsIcESaIcEE7_M_syncEPcmm", stringbuf_m_sync),
+    ("__ZNSt15basic_stringbufIcSt11char_traitsIcESaIcEE17_M_stringbuf_initESt13_Ios_Openmode", stringbuf_init),
     ("__ZNSt19basic_istringstreamIcSt11char_traitsIcESaIcEEC1ERKSsSt13_Ios_Openmode", isstream_ctor_str),
     ("__ZNSt19basic_istringstreamIcSt11char_traitsIcESaIcEEC2ERKSsSt13_Ios_Openmode", isstream_ctor_str),
     ("__ZNSt6localeC1Ev", locale_ctor),
@@ -2553,6 +2582,8 @@ pub const DATA: &[(&str, crate::frameworks::DataFn)] =
     ("__ZTTSt18basic_stringstreamIcSt11char_traitsIcESaIcEE", sstream_vtt),
     ("__ZTVSt15basic_streambufIcSt11char_traitsIcEE", streambuf_base_symbol),
     ("__ZTVSt15basic_stringbufIcSt11char_traitsIcESaIcEE", stringbuf_symbol),
+    ("__ZTVSt19basic_ostringstreamIcSt11char_traitsIcESaIcEE", osstream_ztv),
+    ("__ZTVSt18basic_stringstreamIcSt11char_traitsIcESaIcEE", sstream_ztv),
     ("__ZTVSt9basic_iosIcSt11char_traitsIcEE", basic_ios_symbol),
     ("__ZTISd", ti_iostream),
     ("__ZNSt8numpunctIwE2idE", numpunct_wchar_id),
@@ -2649,4 +2680,303 @@ fn ostream_ctor_complete(m: &mut Machine) {
 fn stream_d2(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     m.ret_u32(this);
+}
+
+const SB_MODE: u32 = 32;
+const SB_STRING: u32 = 36;
+
+fn native(m: &Machine, buf: GuestPtr) -> bool {
+    !m.fw.cxx.streams.buf_to_ios.contains_key(&buf)
+}
+
+fn sb_ptr(m: &Machine, buf: GuestPtr, field: u32) -> GuestPtr {
+    m.mem().read_u32(buf + field)
+}
+
+fn sync_ptrs(m: &mut Machine, this: GuestPtr, base: GuestPtr, i: u32, o: u32) {
+    let mode = m.mem().read_u32(this + SB_MODE);
+    let s = this + SB_STRING;
+    let data = m.mem().read_u32(s);
+    let len = cxxstr::length(m, s);
+    let cap = m.mem().read_u32(data - 12 + 4);
+    let mut endg = base + len;
+    let mut endp = base + cap;
+    let mut i = i;
+    if base != data {
+        endg += i;
+        i = 0;
+        endp = endg;
+    }
+    if mode & MODE_IN != 0 {
+        m.mem_mut().write_u32(this + SB_EBACK, base);
+        m.mem_mut().write_u32(this + SB_GPTR, base + i);
+        m.mem_mut().write_u32(this + SB_EGPTR, endg);
+    }
+    if mode & MODE_OUT != 0 {
+        m.mem_mut().write_u32(this + SB_PBASE, base);
+        m.mem_mut().write_u32(this + SB_PPTR, base + o);
+        m.mem_mut().write_u32(this + SB_EPPTR, endp);
+        if mode & MODE_IN == 0 {
+            m.mem_mut().write_u32(this + SB_EBACK, endg);
+            m.mem_mut().write_u32(this + SB_GPTR, endg);
+            m.mem_mut().write_u32(this + SB_EGPTR, endg);
+        }
+    }
+}
+
+fn stringbuf_init(m: &mut Machine) {
+    let (this, mode): (GuestPtr, u32) = m.args();
+    m.mem_mut().write_u32(this + SB_MODE, mode);
+    let s = this + SB_STRING;
+    let len = if mode & (MODE_ATE | MODE_APP) != 0 { cxxstr::length(m, s) } else { 0 };
+    if let Some(ios) = m.fw.cxx.streams.buf_to_ios.get(&this).copied() {
+        let bytes = cxxstr::contents(m, s);
+        if let Some(Backing::Text { data, read, write }) = m.fw.cxx.streams.by_ios.get_mut(&ios).map(|x| &mut x.backing) {
+            *write = len as usize;
+            *read = 0;
+            *data = bytes;
+            return;
+        }
+        m.crash("std::basic_stringbuf::_M_stringbuf_init on a stream buffer that is not a string buffer");
+    }
+    let data = m.mem().read_u32(s);
+    sync_ptrs(m, this, data, 0, len);
+}
+
+fn native_update_egptr(m: &mut Machine, this: GuestPtr) {
+    let mode = m.mem().read_u32(this + SB_MODE);
+    let p = sb_ptr(m, this, SB_PPTR);
+    if mode & MODE_IN != 0 && p > sb_ptr(m, this, SB_EGPTR) {
+        m.mem_mut().write_u32(this + SB_EGPTR, p);
+    }
+}
+
+pub fn native_contents(m: &Machine, this: GuestPtr) -> Vec<u8> {
+    let p = sb_ptr(m, this, SB_PPTR);
+    if p == 0 {
+        return cxxstr::contents(m, this + SB_STRING);
+    }
+    let base = sb_ptr(m, this, SB_PBASE);
+    let end = p.max(sb_ptr(m, this, SB_EGPTR));
+    m.mem().bytes(base, end - base).to_vec()
+}
+
+fn native_d1(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    cxxstr::destroy(m, this + SB_STRING);
+    m.ret_u32(this);
+}
+
+fn native_d0(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    cxxstr::destroy(m, this + SB_STRING);
+    if !m.heap.free(this) {
+        m.crash(&format!("deleting std::basic_stringbuf {this:#x} that was not allocated with operator new"));
+    }
+}
+
+fn native_sync(m: &mut Machine) {
+    m.ret_i32(0);
+}
+
+fn native_showmanyc(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let mode = m.mem().read_u32(this + SB_MODE);
+    if mode & MODE_IN == 0 {
+        m.ret_i32(-1);
+        return;
+    }
+    native_update_egptr(m, this);
+    let r = sb_ptr(m, this, SB_EGPTR) as i32 - sb_ptr(m, this, SB_GPTR) as i32;
+    m.ret_i32(r);
+}
+
+fn native_underflow(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let mode = m.mem().read_u32(this + SB_MODE);
+    if mode & MODE_IN == 0 {
+        m.ret_i32(EOF);
+        return;
+    }
+    native_update_egptr(m, this);
+    let g = sb_ptr(m, this, SB_GPTR);
+    let r = if g < sb_ptr(m, this, SB_EGPTR) { m.mem().read_u8(g) as i32 } else { EOF };
+    m.ret_i32(r);
+}
+
+fn native_pbackfail(m: &mut Machine) {
+    let (this, c): (GuestPtr, i32) = m.args();
+    let mode = m.mem().read_u32(this + SB_MODE);
+    let g = sb_ptr(m, this, SB_GPTR);
+    if sb_ptr(m, this, SB_EBACK) >= g {
+        m.ret_i32(EOF);
+        return;
+    }
+    if c == EOF {
+        m.mem_mut().write_u32(this + SB_GPTR, g - 1);
+        m.ret_i32(0);
+        return;
+    }
+    let same = m.mem().read_u8(g - 1) == c as u8;
+    if !same && mode & MODE_OUT == 0 {
+        m.ret_i32(EOF);
+        return;
+    }
+    m.mem_mut().write_u32(this + SB_GPTR, g - 1);
+    if !same {
+        m.mem_mut().write_u8(g - 1, c as u8);
+    }
+    m.ret_i32(c);
+}
+
+fn native_overflow(m: &mut Machine) {
+    let (this, c): (GuestPtr, i32) = m.args();
+    let mode = m.mem().read_u32(this + SB_MODE);
+    if mode & MODE_OUT == 0 {
+        m.ret_i32(EOF);
+        return;
+    }
+    if c == EOF {
+        m.ret_i32(0);
+        return;
+    }
+    let p = sb_ptr(m, this, SB_PPTR);
+    let e = sb_ptr(m, this, SB_EPPTR);
+    if p < e {
+        m.mem_mut().write_u8(p, c as u8);
+        m.mem_mut().write_u32(this + SB_PPTR, p + 1);
+        m.ret_i32(c);
+        return;
+    }
+    let pbase = sb_ptr(m, this, SB_PBASE);
+    let mut bytes = if pbase != 0 { m.mem().bytes(pbase, e - pbase).to_vec() } else { Vec::new() };
+    let goff = sb_ptr(m, this, SB_GPTR).saturating_sub(sb_ptr(m, this, SB_EBACK));
+    let poff = p.saturating_sub(pbase);
+    bytes.push(c as u8);
+    let s = this + SB_STRING;
+    let reserve = (bytes.len() as u32 * 2).max(512);
+    cxxstr::assign_reserving(m, s, &bytes, reserve);
+    let data = m.mem().read_u32(s);
+    sync_ptrs(m, this, data, goff, poff + 1);
+    m.ret_i32(c);
+}
+
+fn native_seek(m: &mut Machine, this: GuestPtr, off: i64, dir: u32, which: u32, absolute: bool) -> i64 {
+    let mode = m.mem().read_u32(this + SB_MODE);
+    let mut testin = which & mode & MODE_IN != 0;
+    let mut testout = which & mode & MODE_OUT != 0;
+    let testboth = !absolute && testin && testout && dir != 1;
+    if !absolute {
+        testin &= which & MODE_OUT == 0;
+        testout &= which & MODE_IN == 0;
+    }
+    let beg = if testin { sb_ptr(m, this, SB_EBACK) } else { sb_ptr(m, this, SB_PBASE) };
+    if !((beg != 0 || off == 0) && (testin || testout || testboth)) {
+        return -1;
+    }
+    native_update_egptr(m, this);
+    let mut offi = off;
+    let mut offo = off;
+    if dir == 1 {
+        offi += sb_ptr(m, this, SB_GPTR) as i64 - beg as i64;
+        offo += sb_ptr(m, this, SB_PPTR) as i64 - beg as i64;
+    } else if dir == 2 {
+        offi += sb_ptr(m, this, SB_EGPTR) as i64 - beg as i64;
+        offo = offi;
+    }
+    let limit = sb_ptr(m, this, SB_EGPTR) as i64 - beg as i64;
+    let mut ret = -1;
+    if (testin || testboth) && offi >= 0 && limit >= offi {
+        m.mem_mut().write_u32(this + SB_GPTR, (beg as i64 + offi) as u32);
+        ret = offi;
+    }
+    if (testout || testboth) && offo >= 0 && limit >= offo {
+        let pbase = sb_ptr(m, this, SB_PBASE) as i64;
+        m.mem_mut().write_u32(this + SB_PPTR, (pbase + offo) as u32);
+        ret = offo;
+    }
+    ret
+}
+
+
+fn native_seekoff(m: &mut Machine) {
+    let (dest, (this, off, dir, which)): (GuestPtr, (GuestPtr, i64, u32, u32)) = m.args_stret();
+    let r = native_seek(m, this, off, dir, which, false);
+    write_fpos(m, dest, r);
+}
+
+fn native_seekpos(m: &mut Machine) {
+    let (dest, (this, off)): (GuestPtr, (GuestPtr, i64)) = m.args_stret();
+    let sp = m.cpu.reg(13);
+    let which = m.mem().read_u32(sp + FPOS_SIZE - 8);
+    let r = native_seek(m, this, off, 0, which, true);
+    write_fpos(m, dest, r);
+}
+
+type GroupPart = (&'static str, i32, i32, bool);
+
+const GROUPS: &[(&str, &[GroupPart])] = &[
+    ("ostringstream.ztv", &[("ostringstream", OSSTREAM.ios as i32, 0, false), ("ostringstream.ios", -(OSSTREAM.ios as i32), -(OSSTREAM.ios as i32), true)]),
+    (
+        "stringstream.ztv",
+        &[
+            ("stringstream", SSTREAM.ios as i32, 0, false),
+            ("stringstream.os", SSTREAM.ios as i32 - 8, -8, false),
+            ("stringstream.ios", -(SSTREAM.ios as i32), -(SSTREAM.ios as i32), true),
+        ],
+    ),
+];
+
+fn vthunk_target(m: &Machine, this: GuestPtr) -> GuestPtr {
+    let vptr = m.mem().read_u32(this);
+    (this as i32 + m.mem().read_i32(vptr - 12)) as u32
+}
+
+fn vthunk_d1(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let obj = vthunk_target(m, this);
+    destroy(m, obj);
+    m.ret_u32(this);
+}
+
+fn vthunk_d0(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let obj = vthunk_target(m, this);
+    destroy(m, obj);
+    m.heap.free(obj);
+}
+
+fn vtable_group(m: &mut Machine, name: &str) -> GuestPtr {
+    let Some((gname, parts)) = GROUPS.iter().find(|(n, _)| *n == name) else {
+        m.crash(&format!("no stream vtable group {name}"));
+    };
+    if let Some(v) = m.fw.cxx.streams.vtables.get(gname) {
+        return *v;
+    }
+    let base = m.alloc_static(parts.len() as u32 * 20);
+    let d1 = host_fn_trampoline(m, "std::stream::~stream()", dtor_complete);
+    let d0 = host_fn_trampoline(m, "std::stream::~stream() deleting", dtor_deleting);
+    let t1 = host_fn_trampoline(m, "virtual thunk to std::stream::~stream()", vthunk_d1);
+    let t0 = host_fn_trampoline(m, "virtual thunk to std::stream::~stream() deleting", vthunk_d0);
+    for (i, (key, first, top, thunk)) in parts.iter().enumerate() {
+        let p = base + i as u32 * 20;
+        let (a, b) = if *thunk { (t1, t0) } else { (d1, d0) };
+        let mem = m.mem_mut();
+        mem.write_u32(p, *first as u32);
+        mem.write_u32(p + 4, *top as u32);
+        mem.write_u32(p + 8, 0);
+        mem.write_u32(p + 12, a);
+        mem.write_u32(p + 16, b);
+        m.fw.cxx.streams.vtables.insert(key, p + 12);
+    }
+    m.fw.cxx.streams.vtables.insert(gname, base);
+    base
+}
+
+fn osstream_ztv(m: &mut Machine) -> GuestPtr {
+    vtable_group(m, "ostringstream.ztv")
+}
+
+fn sstream_ztv(m: &mut Machine) -> GuestPtr {
+    vtable_group(m, "stringstream.ztv")
 }

@@ -108,6 +108,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | The Sims FreePlay | 1.0.1 | Starts, then stops at its "unable to connect" screen (online-only game) |
 | Call of Duty: Black Ops Zombies | 1.3.1 | Title screen |
 | Monsters Run | 1.3.1 | Main menu |
+| Minion Rush | 1.0.0 | Starts, then stops at its "no internet connection" screen (downloads its content online) |
 
 Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
 

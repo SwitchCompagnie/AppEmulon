@@ -169,7 +169,13 @@ fn ns_class_from_string(m: &mut Machine) {
         0
     } else {
         let n = string::to_rust(m, s);
-        m.objc.class_named(&n).unwrap_or(0)
+        let cls = m.objc.class_named(&n).unwrap_or(0);
+        let in_app = m.dyld.image.segments.iter().any(|g| (g.vmaddr..g.vmaddr + g.vmsize).contains(&(cls as u64)));
+        if cls != 0 && !in_app && crate::dyld::absent_on_ios5(&n) {
+            0
+        } else {
+            cls
+        }
     };
     m.ret_u32(r);
 }

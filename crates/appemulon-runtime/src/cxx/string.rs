@@ -970,3 +970,12 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 
 pub const DATA: &[(&str, crate::frameworks::DataFn)] =
     &[("__ZNSs4_Rep20_S_empty_rep_storageE", empty_rep_data), ("__ZNSs4_Rep11_S_terminalE", s_terminal)];
+
+pub fn assign_reserving(m: &mut Machine, s: GuestPtr, bytes: &[u8], reserve: u32) {
+    let old = rep_of(m, s);
+    let rep = create_rep(m, reserve.max(bytes.len() as u32), 0);
+    m.mem_mut().write_bytes(rep + REP, bytes);
+    set_length(m, rep, bytes.len() as u32);
+    m.mem_mut().write_u32(s, rep + REP);
+    dispose(m, old);
+}
