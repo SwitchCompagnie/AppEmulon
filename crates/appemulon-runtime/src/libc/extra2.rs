@@ -755,15 +755,9 @@ fn poll(m: &mut Machine) {
                 let r = if s.queue.is_empty() { 0 } else { events & 0x0041 };
                 r | (events & 0x0004)
             }
-            Some(Fd::Pipe { write: false, .. }) => {
-                super::posix::pipe_poll_read(m, fd, events)
-            }
-            Some(Fd::Pipe { write: true, .. }) => {
-                if super::posix::pipe_writable(m, fd) {
-                    events & 0x0004
-                } else {
-                    0
-                }
+            Some(Fd::Pipe { .. }) => {
+                let w = if super::posix::pipe_writable(m, fd) { events & 0x0004 } else { 0 };
+                super::posix::pipe_poll_read(m, fd, events) | w
             }
             Some(Fd::Socket(_)) => 0,
             None if fd < 0 => 0,

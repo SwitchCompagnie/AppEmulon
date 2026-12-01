@@ -10,7 +10,7 @@ pub enum Fd {
     File(File),
     Socket(SocketState),
     Random,
-    Pipe { id: u32, write: bool, nonblocking: bool },
+    Pipe { rx: Option<u32>, tx: Option<u32>, nonblocking: bool, socket: bool },
 }
 
 #[derive(Default)]
@@ -24,22 +24,22 @@ const PIPE_CAPACITY: usize = 16384;
 const EAGAIN: i32 = 35;
 const EPIPE: i32 = 32;
 
-fn pipe_of(m: &Machine, fd: i32) -> Option<(u32, bool, bool)> {
+pub fn pipe_of(m: &Machine, fd: i32) -> Option<(Option<u32>, Option<u32>, bool)> {
     match m.fw.libc.fds.get(&fd) {
-        Some(Fd::Pipe { id, write, nonblocking }) => Some((*id, *write, *nonblocking)),
+        Some(Fd::Pipe { rx, tx, nonblocking, .. }) => Some((*rx, *tx, *nonblocking)),
         _ => None,
     }
 }
 
 pub fn pipe_readable(m: &Machine, fd: i32) -> bool {
     match pipe_of(m, fd) {
-        Some((id, false, _)) => m.fw.libc.pipes.get(&id).is_none_or(|p| !p.data.is_empty() || p.writers == 0),
+        Some((Some(id), _, _)) => m.fw.libc.pipes.get(&id).is_none_or(|p| !p.data.is_empty() || p.writers == 0),
         _ => false,
     }
 }
 
 pub fn pipe_poll_read(m: &Machine, fd: i32, events: u16) -> u16 {
-    let Some((id, false, _)) = pipe_of(m, fd) else { return 0 };
+    let Some((Some(id), _, _)) = pipe_of(m, fd) else { return 0 };
     match m.fw.libc.pipes.get(&id) {
         Some(p) if p.writers == 0 => (events & 0x0001) | 0x0010,
         Some(p) if !p.data.is_empty() => events & 0x0001,
@@ -50,36 +50,67 @@ pub fn pipe_poll_read(m: &Machine, fd: i32, events: u16) -> u16 {
 
 pub fn pipe_writable(m: &Machine, fd: i32) -> bool {
     match pipe_of(m, fd) {
-        Some((id, true, _)) => m.fw.libc.pipes.get(&id).is_none_or(|p| p.data.len() < PIPE_CAPACITY || p.readers == 0),
+        Some((_, Some(id), _)) => m.fw.libc.pipes.get(&id).is_none_or(|p| p.data.len() < PIPE_CAPACITY || p.readers == 0),
         _ => false,
     }
 }
 
-fn pipe(m: &mut Machine) {
-    let (out,): (GuestPtr,) = m.args();
+fn new_pipe(m: &mut Machine) -> u32 {
     m.fw.libc.next_pipe += 1;
     let id = m.fw.libc.next_pipe;
     m.fw.libc.pipes.insert(id, PipeBuf { data: std::collections::VecDeque::new(), readers: 1, writers: 1 });
-    let r = alloc_fd(m, Fd::Pipe { id, write: false, nonblocking: false });
-    let w = alloc_fd(m, Fd::Pipe { id, write: true, nonblocking: false });
+    id
+}
+
+fn pipe(m: &mut Machine) {
+    let (out,): (GuestPtr,) = m.args();
+    let id = new_pipe(m);
+    let r = alloc_fd(m, Fd::Pipe { rx: Some(id), tx: None, nonblocking: false, socket: false });
+    let w = alloc_fd(m, Fd::Pipe { rx: None, tx: Some(id), nonblocking: false, socket: false });
     m.mem_mut().write_u32(out, r as u32);
     m.mem_mut().write_u32(out + 4, w as u32);
     m.ret_i32(0);
 }
 
+fn socketpair(m: &mut Machine) {
+    let (domain, kind, _proto, out): (i32, i32, i32, GuestPtr) = m.args();
+    if domain != 1 {
+        set_errno(m, 47);
+        m.ret_i32(-1);
+        return;
+    }
+    if kind != 1 {
+        m.crash(&format!("socketpair of socket type {kind} is not implemented yet"));
+    }
+    let a = new_pipe(m);
+    let b = new_pipe(m);
+    let x = alloc_fd(m, Fd::Pipe { rx: Some(a), tx: Some(b), nonblocking: false, socket: true });
+    let y = alloc_fd(m, Fd::Pipe { rx: Some(b), tx: Some(a), nonblocking: false, socket: true });
+    m.mem_mut().write_u32(out, x as u32);
+    m.mem_mut().write_u32(out + 4, y as u32);
+    m.ret_i32(0);
+}
+
+pub fn is_socket_pair(m: &Machine, fd: i32) -> bool {
+    matches!(m.fw.libc.fds.get(&fd), Some(Fd::Pipe { socket: true, .. }))
+}
+
 pub fn pipe_ref(m: &mut Machine, fd: &Fd, delta: i32) {
-    if let Fd::Pipe { id, write, .. } = fd {
-        if let Some(p) = m.fw.libc.pipes.get_mut(id) {
-            let c = if *write { &mut p.writers } else { &mut p.readers };
-            *c = (*c as i32 + delta).max(0) as u32;
-            if p.readers == 0 && p.writers == 0 {
-                m.fw.libc.pipes.remove(id);
+    if let Fd::Pipe { rx, tx, .. } = fd {
+        for (id, write) in [(*rx, false), (*tx, true)] {
+            let Some(id) = id else { continue };
+            if let Some(p) = m.fw.libc.pipes.get_mut(&id) {
+                let c = if write { &mut p.writers } else { &mut p.readers };
+                *c = (*c as i32 + delta).max(0) as u32;
+                if p.readers == 0 && p.writers == 0 {
+                    m.fw.libc.pipes.remove(&id);
+                }
             }
         }
     }
 }
 
-fn pipe_read(m: &mut Machine, fd: i32, buf: GuestPtr, n: u32, id: u32, nonblocking: bool) {
+pub fn pipe_read(m: &mut Machine, fd: i32, buf: GuestPtr, n: u32, id: u32, nonblocking: bool) {
     let empty = m.fw.libc.pipes.get(&id).is_none_or(|p| p.data.is_empty());
     let open = m.fw.libc.pipes.get(&id).is_some_and(|p| p.writers > 0);
     if empty && open {
@@ -103,7 +134,7 @@ fn pipe_read(m: &mut Machine, fd: i32, buf: GuestPtr, n: u32, id: u32, nonblocki
     m.ret_i32(bytes.len() as i32);
 }
 
-fn pipe_write(m: &mut Machine, data: &[u8], id: u32) -> i32 {
+pub fn pipe_write(m: &mut Machine, data: &[u8], id: u32) -> i32 {
     match m.fw.libc.pipes.get_mut(&id) {
         Some(p) if p.readers > 0 => {
             p.data.extend(data.iter().copied());
@@ -217,7 +248,7 @@ pub fn pread_fd(m: &mut Machine, fd: i32, buf: GuestPtr, n: u32, off: i64) -> Re
 fn read(m: &mut Machine) {
     let (fd, buf, n): (i32, GuestPtr, u32) = m.args();
     match pipe_of(m, fd) {
-        Some((id, false, nonblocking)) => return pipe_read(m, fd, buf, n, id, nonblocking),
+        Some((Some(id), _, nonblocking)) => return pipe_read(m, fd, buf, n, id, nonblocking),
         Some(_) => {
             set_errno(m, 9);
             m.ret_i32(-1);
@@ -345,7 +376,7 @@ fn write(m: &mut Machine) {
 
 pub fn write_fd(m: &mut Machine, fd: i32, data: &[u8]) -> i32 {
     match pipe_of(m, fd) {
-        Some((id, true, _)) => return pipe_write(m, data, id),
+        Some((_, Some(id), _)) => return pipe_write(m, data, id),
         Some(_) => {
             set_errno(m, 9);
             return -1;
@@ -665,8 +696,8 @@ fn fcntl(m: &mut Machine) {
             m.ret_i32(0);
         }
         (3, Some(Fd::File(_))) => m.ret_i32(2),
-        (3, Some(Fd::Pipe { write, nonblocking, .. })) => {
-            let r = if *nonblocking { nonblock } else { 0 } | if *write { 1 } else { 0 };
+        (3, Some(Fd::Pipe { rx, tx, nonblocking, .. })) => {
+            let r = if *nonblocking { nonblock } else { 0 } | if tx.is_none() { 0 } else if rx.is_none() { 1 } else { 2 };
             m.ret_i32(r);
         }
         (4, Some(Fd::Pipe { nonblocking, .. })) => {
@@ -831,6 +862,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_open", open),
     ("_close", close),
     ("_pipe", pipe),
+    ("_socketpair", socketpair),
     ("_read", read),
     ("_pread", pread),
     ("_pwrite", pwrite),

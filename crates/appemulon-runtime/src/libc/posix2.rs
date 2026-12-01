@@ -97,7 +97,7 @@ fn dup2(m: &mut Machine) {
             }
         },
         Some(Fd::Random) => Fd::Random,
-        Some(Fd::Pipe { id, write, nonblocking }) => Fd::Pipe { id: *id, write: *write, nonblocking: *nonblocking },
+        Some(Fd::Pipe { rx, tx, nonblocking, socket }) => Fd::Pipe { rx: *rx, tx: *tx, nonblocking: *nonblocking, socket: *socket },
         Some(Fd::Socket(_)) => m.crash("dup2 of a socket is not implemented yet"),
         None if (0..3).contains(&old) => m.crash("dup2 of a standard stream is not implemented yet"),
         None => {

@@ -501,15 +501,27 @@ fn accept(m: &mut Machine) {
     crate::thread::wait_until(m, "accept() on a socket that can never receive a connection (the device is offline)", |_| false);
 }
 
+const MSG_DONTWAIT: i32 = 0x80;
+
 fn send(m: &mut Machine) {
-    let (fd, _buf, _len, _flags): (i32, GuestPtr, u32, i32) = m.args();
+    let (fd, buf, len, _flags): (i32, GuestPtr, u32, i32) = m.args();
+    if super::posix::is_socket_pair(m, fd) {
+        let data = m.mem().bytes(buf, len).to_vec();
+        let r = super::posix::write_fd(m, fd, &data);
+        m.ret_i32(r);
+        return;
+    }
     let e = if socket_of(m, fd).is_some() { ENOTCONN } else { ENOTSOCK };
     set_errno(m, e);
     m.ret_i32(-1);
 }
 
 fn recv(m: &mut Machine) {
-    let (fd, _buf, _len, _flags): (i32, GuestPtr, u32, i32) = m.args();
+    let (fd, buf, len, flags): (i32, GuestPtr, u32, i32) = m.args();
+    if let (true, Some((Some(id), _, nonblocking))) = (super::posix::is_socket_pair(m, fd), super::posix::pipe_of(m, fd)) {
+        super::posix::pipe_read(m, fd, buf, len, id, nonblocking || flags & MSG_DONTWAIT != 0);
+        return;
+    }
     let e = if socket_of(m, fd).is_some() { ENOTCONN } else { ENOTSOCK };
     set_errno(m, e);
     m.ret_i32(-1);
