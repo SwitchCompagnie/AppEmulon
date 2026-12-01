@@ -271,20 +271,58 @@ fn main_nib_name(m: &Machine) -> Option<String> {
     m.bundle.string(device_key("NSMainNibFile")).or_else(|| m.bundle.string("NSMainNibFile")).map(str::to_string)
 }
 
-pub fn ui_application_main(m: &mut Machine) {
-    let (_argc, _argv, principal, delegate_name): (i32, GuestPtr, Id, Id) = m.args();
-    let title = display_name(m);
+fn launch_display(m: &mut Machine) -> (i32, u32, u32) {
+    let saved = (m.fw.uikit.device_orientation, m.fw.uikit.status_bar_orientation);
     let orientation = initial_orientation(m);
     m.fw.uikit.device_orientation = saved_orientation(m).unwrap_or(orientation);
     m.fw.uikit.status_bar_orientation = orientation;
+    let device = m.fw.uikit.device_orientation;
     let (dw, dh) = super::display_size(m);
-    let w = (dw * super::screen_scale()) as u32;
-    let h = (dh * super::screen_scale()) as u32;
+    (m.fw.uikit.device_orientation, m.fw.uikit.status_bar_orientation) = saved;
+    (device, (dw * super::screen_scale()) as u32, (dh * super::screen_scale()) as u32)
+}
+
+pub fn open_host_window(m: &mut Machine) {
+    if m.fw.uikit.host.is_some() {
+        return;
+    }
+    let title = display_name(m);
+    let (orientation, w, h) = launch_display(m);
     match appemulon_host::Host::new(&title, w, h) {
         Ok(host) => m.fw.uikit.host = Some(host),
         Err(e) => m.crash(&format!("cannot open host window: {e}")),
     }
+    super::launch::show(m, orientation, w, h);
+    m.cpu.set_tick(Some(appemulon_host::Host::keep_alive_period()));
     super::icon::install(m);
+}
+
+pub fn keep_alive(m: &mut Machine) {
+    let Some(host) = m.fw.uikit.host.as_mut() else {
+        return;
+    };
+    if host.keep_alive() {
+        crate::libc::stdio::flush_all(m);
+        std::process::exit(0);
+    }
+}
+
+pub fn ui_application_main(m: &mut Machine) {
+    let (_argc, _argv, principal, delegate_name): (i32, GuestPtr, Id, Id) = m.args();
+    let orientation = initial_orientation(m);
+    m.fw.uikit.device_orientation = saved_orientation(m).unwrap_or(orientation);
+    m.fw.uikit.status_bar_orientation = orientation;
+    open_host_window(m);
+    let (dw, dh) = super::display_size(m);
+    let (w, h) = ((dw * super::screen_scale()) as u32, (dh * super::screen_scale()) as u32);
+    if let Some(host) = m.fw.uikit.host.as_mut() {
+        let changed = host.size() != (w, h);
+        host.set_size(w, h);
+        if changed && host.showing_splash() {
+            let o = m.fw.uikit.device_orientation;
+            super::launch::show(m, o, w, h);
+        }
+    }
     m.fw.uikit.status_bar_hidden = m
         .bundle
         .info

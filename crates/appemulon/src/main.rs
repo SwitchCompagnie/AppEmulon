@@ -179,6 +179,7 @@ fn do_run(
             }
         }
     }
+    machine.open_window();
     machine.options.trace = trace;
     machine.options.stats = stats || profile;
     if profile {

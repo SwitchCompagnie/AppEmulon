@@ -274,6 +274,7 @@ pub fn run_ready_threads(m: &mut Machine) -> bool {
     if m.threads.current.is_some() {
         return false;
     }
+    m.keep_host_alive();
     let mut ran = false;
     m.threads.start_pending = false;
     let now = Instant::now();
@@ -305,6 +306,7 @@ pub fn run_ready_threads(m: &mut Machine) -> bool {
                 run_slice(m, idx);
             }
         }
+        m.keep_host_alive();
         if m.threads.main_suspended > 0 {
             let pause = next_wake(m).map(|w| w.saturating_duration_since(Instant::now())).unwrap_or(Duration::from_millis(1));
             std::thread::sleep(pause.min(Duration::from_millis(1)));

@@ -4,6 +4,7 @@ pub use memory::{GuestPtr, Memory};
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use thiserror::Error;
@@ -67,20 +68,26 @@ unsafe impl Send for Handle {}
 #[derive(Default)]
 struct WatchState {
     deadline: Option<Instant>,
-    generation: u64,
+    tick: Option<Duration>,
+    next_tick: Option<Instant>,
+    untimed: bool,
     fired: bool,
     shutdown: bool,
 }
 
 struct Watchdog {
     shared: Arc<(Mutex<WatchState>, Condvar)>,
+    tick_due: Arc<AtomicBool>,
+    ticking: bool,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Watchdog {
     fn new(handle: Handle) -> Self {
         let shared = Arc::new((Mutex::new(WatchState::default()), Condvar::new()));
+        let tick_due = Arc::new(AtomicBool::new(false));
         let s2 = shared.clone();
+        let due = tick_due.clone();
         let thread = std::thread::spawn(move || {
             let handle = handle;
             let (lock, cv) = &*s2;
@@ -89,35 +96,54 @@ impl Watchdog {
                 if st.shutdown {
                     return;
                 }
-                match st.deadline {
-                    None => st = cv.wait(st).expect("watchdog wait"),
-                    Some(d) => {
-                        let now = Instant::now();
-                        if now >= d {
-                            st.deadline = None;
+                let now = Instant::now();
+                if let (Some(period), Some(at)) = (st.tick, st.next_tick) {
+                    if now >= at {
+                        st.next_tick = Some(now + period);
+                        due.store(true, Ordering::Release);
+                        if st.untimed {
                             st.fired = true;
                             unsafe {
                                 unicorn_engine_sys::uc_emu_stop(handle.0);
                             }
-                        } else {
-                            let gen = st.generation;
-                            let (g, _) = cv.wait_timeout(st, d - now).expect("watchdog wait");
-                            st = g;
-                            if st.generation != gen {
-                                continue;
-                            }
                         }
                     }
                 }
+                if let Some(d) = st.deadline {
+                    if now >= d {
+                        st.deadline = None;
+                        st.fired = true;
+                        unsafe {
+                            unicorn_engine_sys::uc_emu_stop(handle.0);
+                        }
+                        continue;
+                    }
+                }
+                let wake = match (st.deadline, st.next_tick) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+                st = match wake {
+                    None => cv.wait(st).expect("watchdog wait"),
+                    Some(w) => cv.wait_timeout(st, w.saturating_duration_since(now)).expect("watchdog wait").0,
+                };
             }
         });
-        Watchdog { shared, thread: Some(thread) }
+        Watchdog { shared, tick_due, ticking: false, thread: Some(thread) }
+    }
+
+    fn set_tick(&mut self, period: Option<Duration>) {
+        let (lock, cv) = &*self.shared;
+        let mut st = lock.lock().expect("watchdog lock");
+        st.tick = period;
+        st.next_tick = period.map(|p| Instant::now() + p);
+        self.ticking = period.is_some();
+        cv.notify_one();
     }
 
     fn arm(&self, d: Duration) {
         let (lock, cv) = &*self.shared;
         let mut st = lock.lock().expect("watchdog lock");
-        st.generation += 1;
         st.fired = false;
         st.deadline = Some(Instant::now() + d);
         cv.notify_one();
@@ -126,9 +152,22 @@ impl Watchdog {
     fn disarm(&self) -> bool {
         let (lock, cv) = &*self.shared;
         let mut st = lock.lock().expect("watchdog lock");
-        st.generation += 1;
         st.deadline = None;
         cv.notify_one();
+        std::mem::replace(&mut st.fired, false)
+    }
+
+    fn begin_untimed(&self) {
+        let (lock, _) = &*self.shared;
+        let mut st = lock.lock().expect("watchdog lock");
+        st.fired = false;
+        st.untimed = true;
+    }
+
+    fn end_untimed(&self) -> bool {
+        let (lock, _) = &*self.shared;
+        let mut st = lock.lock().expect("watchdog lock");
+        st.untimed = false;
         std::mem::replace(&mut st.fired, false)
     }
 }
@@ -334,16 +373,31 @@ impl Cpu {
         self.run_for(0)
     }
 
+    pub fn set_tick(&mut self, period: Option<Duration>) {
+        self.watchdog.set_tick(period);
+    }
+
+    pub fn take_tick(&self) -> bool {
+        self.watchdog.tick_due.load(Ordering::Relaxed) && self.watchdog.tick_due.swap(false, Ordering::Acquire)
+    }
+
     pub fn run_for(&mut self, timeout_us: u64) -> RunExit {
         self.svc.set(None);
         self.bad_access.set(None);
         self.last_fault.set(None);
         let begin = self.pc_with_thumb() as u64;
+        let ticked = timeout_us == 0 && self.watchdog.ticking;
         if timeout_us != 0 {
             self.watchdog.arm(Duration::from_micros(timeout_us));
+        } else if ticked {
+            self.watchdog.begin_untimed();
         }
         let res = self.uc.emu_start(begin, u64::MAX, 0, 0);
-        let fired = timeout_us != 0 && self.watchdog.disarm();
+        let fired = if timeout_us != 0 {
+            self.watchdog.disarm()
+        } else {
+            ticked && self.watchdog.end_untimed()
+        };
         if let Some(code) = self.svc.take() {
             if code & 0x0200_0000 != 0 {
                 return RunExit::Fault(format!(

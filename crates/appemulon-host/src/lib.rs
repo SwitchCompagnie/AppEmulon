@@ -12,7 +12,7 @@ use glutin_winit::DisplayBuilder;
 use raw_window_handle::HasWindowHandle;
 use std::ffi::CString;
 use std::num::NonZeroU32;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -139,6 +139,7 @@ struct App {
     tilt_left: bool,
     tilt_right: bool,
     monitor: Option<PhysicalSize<u32>>,
+    redraw: bool,
 }
 
 const SCREEN_MARGIN_W: u32 = 40;
@@ -233,6 +234,7 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, _el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => self.events.push(HostEvent::Quit),
+            WindowEvent::RedrawRequested | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => self.redraw = true,
             WindowEvent::Focused(f) => self.focused = f,
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = position;
@@ -315,7 +317,15 @@ pub struct Host {
     app: App,
     pub gl: gl::Gles2,
     chrome: Chrome,
+    last_pump: Instant,
+    last_swap: Instant,
+    quit_since: Option<Instant>,
+    splash: Option<(u32, u32, Vec<u8>)>,
 }
+
+const KEEP_ALIVE_PERIOD: Duration = Duration::from_millis(25);
+const STALE_FRAME: Duration = Duration::from_millis(200);
+const QUIT_GRACE: Duration = Duration::from_millis(1500);
 
 impl Host {
     pub fn new(title: &str, width: u32, height: u32) -> Result<Self, String> {
@@ -333,6 +343,7 @@ impl Host {
             tilt_left: false,
             tilt_right: false,
             monitor: None,
+            redraw: false,
         };
         for _ in 0..200 {
             if app.gfx.is_some() || app.error.is_some() {
@@ -351,8 +362,107 @@ impl Host {
             let c = CString::new(name).expect("gl symbol name");
             display.get_proc_address(c.as_c_str()).cast()
         });
-        Ok(Host { event_loop, app, gl, chrome: Chrome::default() })
+        let now = Instant::now();
+        let black: Vec<u8> = [0u8, 0, 0, 255].repeat((width * height) as usize);
+        let mut host = Host { event_loop, app, gl, chrome: Chrome::default(), last_pump: now, last_swap: now, quit_since: None, splash: None };
+        host.show_image(&black);
+        Ok(host)
     }
+
+    pub fn keep_alive_period() -> Duration {
+        KEEP_ALIVE_PERIOD
+    }
+
+    pub fn show_image(&mut self, rgba: &[u8]) {
+        let (w, h) = (self.app.width, self.app.height);
+        let row = w as usize * 4;
+        if w == 0 || h == 0 || rgba.len() < row * h as usize {
+            return;
+        }
+        let mut flipped = Vec::with_capacity(row * h as usize);
+        for r in (0..h as usize).rev() {
+            flipped.extend_from_slice(&rgba[r * row..(r + 1) * row]);
+        }
+        self.splash = Some((w, h, flipped));
+        self.present_splash();
+    }
+
+    pub fn showing_splash(&self) -> bool {
+        self.splash.is_some()
+    }
+
+    fn present_splash(&mut self) {
+        let (w, h) = (self.app.width, self.app.height);
+        let Some((sw, sh, px)) = self.splash.as_ref() else {
+            return;
+        };
+        if (*sw, *sh) != (w, h) {
+            return;
+        }
+        let g = &self.gl;
+        let (mut tex, mut fbo) = (0u32, 0u32);
+        unsafe {
+            let (mut bound, mut draw, mut align) = (0i32, 0i32, 4i32);
+            g.GetIntegerv(gl::TEXTURE_BINDING_2D, &mut bound);
+            g.GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut draw);
+            g.GetIntegerv(gl::UNPACK_ALIGNMENT, &mut align);
+            g.GenTextures(1, &mut tex);
+            g.BindTexture(gl::TEXTURE_2D, tex);
+            g.PixelStorei(gl::UNPACK_ALIGNMENT, 4);
+            g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, px.as_ptr().cast());
+            g.PixelStorei(gl::UNPACK_ALIGNMENT, align);
+            g.GenFramebuffers(1, &mut fbo);
+            g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, fbo);
+            g.FramebufferTexture2D(gl::DRAW_FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, tex, 0);
+            g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, draw as u32);
+            g.BindTexture(gl::TEXTURE_2D, bound as u32);
+        }
+        let own_icon = self.chrome.icon_fbo == 0;
+        let (icon_tex, icon_fbo) = if own_icon { self.make_icon() } else { (self.chrome.icon_tex, self.chrome.icon_fbo) };
+        self.blit_window(fbo, icon_fbo);
+        let g = &self.gl;
+        unsafe {
+            g.DeleteFramebuffers(1, &fbo);
+            g.DeleteTextures(1, &tex);
+            if own_icon {
+                g.DeleteFramebuffers(1, &icon_fbo);
+                g.DeleteTextures(1, &icon_tex);
+            }
+        }
+        if let Some(g) = &self.app.gfx {
+            let _ = g.surface.swap_buffers(&g.context);
+        }
+    }
+
+    pub fn keep_alive(&mut self) -> bool {
+        let now = Instant::now();
+        if now.duration_since(self.last_pump) < KEEP_ALIVE_PERIOD {
+            return false;
+        }
+        self.last_pump = now;
+        if let PumpStatus::Exit(_) = self.event_loop.pump_app_events(Some(Duration::ZERO), &mut self.app) {
+            self.app.events.push(HostEvent::Quit);
+        }
+        if self.app.events.contains(&HostEvent::Quit) {
+            let since = *self.quit_since.get_or_insert(now);
+            if now.duration_since(since) >= QUIT_GRACE {
+                return true;
+            }
+        }
+        if self.app.redraw && now.duration_since(self.last_swap) >= STALE_FRAME {
+            self.app.redraw = false;
+            if self.chrome.game_fbo == 0 {
+                self.present_splash();
+            } else {
+                self.draw_chrome();
+                if let Some(g) = &self.app.gfx {
+                    let _ = g.surface.swap_buffers(&g.context);
+                }
+            }
+        }
+        false
+    }
+
 
     pub fn game_framebuffer(&mut self) -> u32 {
         let (w, h) = (self.app.width, self.app.height);
@@ -379,23 +489,56 @@ impl Host {
         c.game_fbo
     }
 
+
+    fn make_icon(&self) -> (u32, u32) {
+        let g = &self.gl;
+        let icon = ICON as i32;
+        let px = rotate_icon(ICON);
+        let (mut tex, mut fbo) = (0u32, 0u32);
+        unsafe {
+            let (mut bound, mut draw, mut align) = (0i32, 0i32, 4i32);
+            g.GetIntegerv(gl::TEXTURE_BINDING_2D, &mut bound);
+            g.GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut draw);
+            g.GetIntegerv(gl::UNPACK_ALIGNMENT, &mut align);
+            g.GenTextures(1, &mut tex);
+            g.BindTexture(gl::TEXTURE_2D, tex);
+            g.PixelStorei(gl::UNPACK_ALIGNMENT, 1);
+            g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, icon, icon, 0, gl::RGBA, gl::UNSIGNED_BYTE, px.as_ptr().cast());
+            g.PixelStorei(gl::UNPACK_ALIGNMENT, align);
+            g.GenFramebuffers(1, &mut fbo);
+            g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, fbo);
+            g.FramebufferTexture2D(gl::DRAW_FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, tex, 0);
+            g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, draw as u32);
+            g.BindTexture(gl::TEXTURE_2D, bound as u32);
+        }
+        (tex, fbo)
+    }
+
     fn draw_chrome(&mut self) {
+        if self.app.width == 0 || self.app.height == 0 {
+            return;
+        }
+        let game = self.game_framebuffer();
+        if self.chrome.icon_fbo == 0 {
+            (self.chrome.icon_tex, self.chrome.icon_fbo) = self.make_icon();
+        }
+        self.blit_window(game, self.chrome.icon_fbo);
+    }
+
+    fn blit_window(&self, game: u32, icon_fbo: u32) {
         let (w, h) = (self.app.width as i32, self.app.height as i32);
         if w <= 0 || h <= 0 {
             return;
         }
-        let game = self.game_framebuffer();
         let (aw, ah) = self.app.game_area();
         let (aw, ah) = (aw as i32, ah as i32);
         let s = SIDEBAR as i32;
         let icon = ICON as i32;
         let g = &self.gl;
-        let c = &mut self.chrome;
         unsafe {
-            let (mut read, mut draw, mut tex) = (0i32, 0i32, 0i32);
+            let (mut read, mut draw) = (0i32, 0i32);
             g.GetIntegerv(gl::READ_FRAMEBUFFER_BINDING, &mut read);
             g.GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut draw);
-            g.GetIntegerv(gl::TEXTURE_BINDING_2D, &mut tex);
             let scissor_on = g.IsEnabled(gl::SCISSOR_TEST) != 0;
             let mut scissor = [0i32; 4];
             g.GetIntegerv(gl::SCISSOR_BOX, scissor.as_mut_ptr());
@@ -403,16 +546,6 @@ impl Host {
             g.GetFloatv(gl::COLOR_CLEAR_VALUE, clear.as_mut_ptr());
             let mut mask = [0u8; 4];
             g.GetBooleanv(gl::COLOR_WRITEMASK, mask.as_mut_ptr());
-            if c.icon_tex == 0 {
-                let px = rotate_icon(ICON);
-                g.GenTextures(1, &mut c.icon_tex);
-                g.GenFramebuffers(1, &mut c.icon_fbo);
-                g.BindTexture(gl::TEXTURE_2D, c.icon_tex);
-                g.PixelStorei(gl::UNPACK_ALIGNMENT, 1);
-                g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, icon, icon, 0, gl::RGBA, gl::UNSIGNED_BYTE, px.as_ptr().cast());
-                g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, c.icon_fbo);
-                g.FramebufferTexture2D(gl::DRAW_FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, c.icon_tex, 0);
-            }
             g.Disable(gl::SCISSOR_TEST);
             g.ColorMask(1, 1, 1, 1);
             g.BindFramebuffer(gl::READ_FRAMEBUFFER, game);
@@ -425,11 +558,10 @@ impl Host {
             g.Clear(gl::COLOR_BUFFER_BIT);
             g.Disable(gl::SCISSOR_TEST);
             let (x0, y0) = ((s - icon) / 2, ah - ICON_TOP as i32 - icon);
-            g.BindFramebuffer(gl::READ_FRAMEBUFFER, c.icon_fbo);
+            g.BindFramebuffer(gl::READ_FRAMEBUFFER, icon_fbo);
             g.BlitFramebuffer(0, 0, icon, icon, x0, y0, x0 + icon, y0 + icon, gl::COLOR_BUFFER_BIT, gl::NEAREST);
             g.BindFramebuffer(gl::READ_FRAMEBUFFER, read as u32);
             g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, draw as u32);
-            g.BindTexture(gl::TEXTURE_2D, tex as u32);
             if scissor_on {
                 g.Enable(gl::SCISSOR_TEST);
             }
@@ -438,6 +570,7 @@ impl Host {
             g.ColorMask(mask[0], mask[1], mask[2], mask[3]);
         }
     }
+
 
     pub fn size(&self) -> (u32, u32) {
         (self.app.width, self.app.height)
@@ -463,11 +596,16 @@ impl Host {
         if let PumpStatus::Exit(_) = self.event_loop.pump_app_events(Some(Duration::ZERO), &mut self.app) {
             self.app.events.push(HostEvent::Quit);
         }
+        self.last_pump = Instant::now();
+        self.app.redraw = false;
+        self.quit_since = None;
         std::mem::take(&mut self.app.events)
     }
 
     pub fn swap(&mut self) {
         self.draw_chrome();
+        self.last_swap = Instant::now();
+        self.splash = None;
         if let Some(g) = &self.app.gfx {
             let _ = g.surface.swap_buffers(&g.context);
             g.window.request_redraw();
