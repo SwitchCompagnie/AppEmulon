@@ -80,6 +80,14 @@ const HEAP_BLOCK: Block = Block {
     literals: 123,
 };
 
+const CXX_HEAP_BLOCK: Block = Block {
+    kind: Literals::Heap,
+    code: &HEAP,
+    entries: &[("__Znwm", 0), ("__Znam", 0), ("__ZdlPv", 26), ("__ZdaPv", 26)],
+    fallbacks: &["__Znwm", "__ZdlPv", "_calloc", "_realloc"],
+    literals: 123,
+};
+
 const MUTEX_BLOCK: Block = Block {
     kind: Literals::Mutex,
     code: &MUTEX,
@@ -96,7 +104,7 @@ const SORT_BLOCK: Block = Block {
     literals: 166,
 };
 
-const BLOCKS: [&Block; 3] = [&HEAP_BLOCK, &MUTEX_BLOCK, &SORT_BLOCK];
+const BLOCKS: [&Block; 4] = [&HEAP_BLOCK, &CXX_HEAP_BLOCK, &MUTEX_BLOCK, &SORT_BLOCK];
 
 fn prefix(m: &mut Machine, b: &Block) -> Vec<u32> {
     match b.kind {
