@@ -45,6 +45,10 @@ struct TaskData {
     error: Id,
     description: Id,
     scheduled: bool,
+    response: Id,
+    body: Vec<u8>,
+    received: u64,
+    expected: i64,
 }
 
 fn config(m: &Machine, this: Id) -> ConfigData {
@@ -337,7 +341,7 @@ fn make_task(m: &mut Machine, sess: Id, request: Id, handler: GuestPtr, kind: u3
     let o = alloc_object(m, cls);
     let request = objc::retain(m, request);
     objc::retain(m, sess);
-    m.objc.set_host(o, TaskData { session: sess, request, handler, id, state: STATE_SUSPENDED, error: NIL, description: NIL, scheduled: false });
+    m.objc.set_host(o, TaskData { session: sess, request, handler, id, state: STATE_SUSPENDED, error: NIL, description: NIL, scheduled: false, response: NIL, body: Vec::new(), received: 0, expected: -1 });
     autorelease(m, o)
 }
 
@@ -446,6 +450,13 @@ fn task_resume(m: &mut Machine) {
         return;
     }
     task_mut(m, this).state = STATE_RUNNING;
+    if crate::net::enabled(m) {
+        if !crate::net::urlconn::is_active(m, this) {
+            let req = task(m, this).request;
+            crate::net::urlconn::start_task(m, this, req);
+        }
+        return;
+    }
     schedule_completion(m, this);
 }
 
@@ -463,6 +474,7 @@ fn task_cancel(m: &mut Machine) {
         return;
     }
     task_mut(m, this).state = STATE_CANCELING;
+    crate::net::urlconn::cancel(m, this);
     schedule_completion(m, this);
 }
 
@@ -514,8 +526,148 @@ fn task_request(m: &mut Machine) {
 
 fn task_response(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    task(m, this);
-    m.ret_u32(NIL);
+    let r = task(m, this).response;
+    m.ret_u32(r);
+}
+
+fn task_received(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = task(m, this).received;
+    m.ret_u64(r);
+}
+
+fn task_expected(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = task(m, this).expected;
+    m.ret_u64(r as u64);
+}
+
+fn disposition_invoke(m: &mut Machine) {
+    let (block, disposition): (GuestPtr, u32) = m.args();
+    let t = m.mem().read_u32(block + 20);
+    if disposition == 0 && m.objc.host::<TaskData>(t).is_some() {
+        msg(m, t, "cancel", &[]);
+    }
+}
+
+fn disposition_block(m: &mut Machine, t: Id) -> GuestPtr {
+    if m.fw.net.disposition == 0 {
+        m.fw.net.disposition = crate::dyld::host_fn_trampoline(m, "<NSURLSession response disposition>", disposition_invoke);
+    }
+    let invoke = m.fw.net.disposition;
+    let desc = m.heap.alloc(8);
+    m.mem_mut().write_u32(desc, 0);
+    m.mem_mut().write_u32(desc + 4, 24);
+    let b = m.heap.alloc(24);
+    let cls = objc::class_named(m, "__NSGlobalBlock__");
+    let words = [cls, 1 << 28, 0, invoke, desc, t];
+    for (i, w) in words.iter().enumerate() {
+        m.mem_mut().write_u32(b + i as u32 * 4, *w);
+    }
+    m.fw.net.blocks.push(b);
+    m.fw.net.blocks.push(desc);
+    b
+}
+
+fn download_location(m: &mut Machine, body: &[u8]) -> Id {
+    m.fw.net.downloads += 1;
+    let name = format!("CFNetworkDownload_{:06}.tmp", m.fw.net.downloads);
+    let host = m.bundle.sandbox.join("tmp").join(&name);
+    if std::fs::write(&host, body).is_err() {
+        return NIL;
+    }
+    let guest = format!("{}/tmp/{name}", m.fs.guest_home());
+    let p = super::string::new_autoreleased(m, &guest);
+    objc::msg_class(m, "NSURL", "fileURLWithPath:", &[p])
+}
+
+fn task_net_events(m: &mut Machine) {
+    use crate::net::http::Event;
+    let (this, _sel, _arg): (Id, Sel, Id) = m.args();
+    if !crate::net::urlconn::begin_delivery(m, this) {
+        return;
+    }
+    objc::retain(m, this);
+    let kind = if objc::is_kind_of(m, this, "NSURLSessionDownloadTask") { KIND_DOWNLOAD } else { KIND_DATA };
+    loop {
+        let (sess, handler, state) = {
+            let t = task(m, this);
+            (t.session, t.handler, t.state)
+        };
+        if state == STATE_CANCELING || state == STATE_COMPLETED {
+            break;
+        }
+        let (delegate, queue) = {
+            let s = session(m, sess);
+            (s.delegate, s.queue)
+        };
+        let Some(ev) = crate::net::urlconn::next_event(m, this) else { break };
+        match ev {
+            Event::Redirect { head, .. } => crate::net::urlconn::store_cookies(m, &head),
+            Event::Response(head) => {
+                crate::net::urlconn::store_cookies(m, &head);
+                let resp = crate::net::urlconn::response_object(m, &head);
+                let old = std::mem::replace(&mut task_mut(m, this).response, resp);
+                objc::release(m, old);
+                task_mut(m, this).expected = head.length;
+                if handler == 0 && kind == KIND_DATA && delegate != NIL && objc::responds_to(m, delegate, "URLSession:dataTask:didReceiveResponse:completionHandler:") {
+                    let b = disposition_block(m, this);
+                    msg(m, delegate, "URLSession:dataTask:didReceiveResponse:completionHandler:", &[sess, this, resp, b]);
+                }
+            }
+            Event::Data(mut bytes) => {
+                crate::net::urlconn::more_data(m, this, &mut bytes);
+                task_mut(m, this).received += bytes.len() as u64;
+                if handler != 0 || kind == KIND_DOWNLOAD {
+                    task_mut(m, this).body.extend_from_slice(&bytes);
+                    if handler == 0 && delegate != NIL && objc::responds_to(m, delegate, "URLSession:downloadTask:didWriteData:totalBytesWritten:totalBytesExpectedToWrite:") {
+                        let total = task(m, this).received;
+                        let expected = task(m, this).expected;
+                        let n = bytes.len() as u64;
+                        msg(m, delegate, "URLSession:downloadTask:didWriteData:totalBytesWritten:totalBytesExpectedToWrite:", &[sess, this, n as u32, (n >> 32) as u32, total as u32, (total >> 32) as u32, expected as u32, (expected >> 32) as u32]);
+                    }
+                } else if delegate != NIL && objc::responds_to(m, delegate, "URLSession:dataTask:didReceiveData:") {
+                    let d = super::data::new_data_autoreleased(m, &bytes);
+                    msg(m, delegate, "URLSession:dataTask:didReceiveData:", &[sess, this, d]);
+                }
+            }
+            Event::Finished | Event::Failed(_) => {
+                let err = match &ev {
+                    Event::Failed(f) => crate::net::urlconn::error_object(m, f),
+                    _ => NIL,
+                };
+                crate::net::urlconn::end_delivery(m, this);
+                let err = objc::retain(m, err);
+                let resp = {
+                    let t = task_mut(m, this);
+                    t.state = STATE_COMPLETED;
+                    t.error = err;
+                    t.response
+                };
+                let body = std::mem::take(&mut task_mut(m, this).body);
+                if kind == KIND_DOWNLOAD {
+                    let loc = if err == NIL { download_location(m, &body) } else { NIL };
+                    if handler != 0 {
+                        super::ops::enqueue_block_call(m, queue, handler, &[loc, resp, err], &[loc, resp, err]);
+                    } else if delegate != NIL {
+                        if loc != NIL && objc::responds_to(m, delegate, "URLSession:downloadTask:didFinishDownloadingToURL:") {
+                            msg(m, delegate, "URLSession:downloadTask:didFinishDownloadingToURL:", &[sess, this, loc]);
+                        }
+                        if objc::responds_to(m, delegate, "URLSession:task:didCompleteWithError:") {
+                            msg(m, delegate, "URLSession:task:didCompleteWithError:", &[sess, this, err]);
+                        }
+                    }
+                } else if handler != 0 {
+                    let d = if err == NIL { super::data::new_data_autoreleased(m, &body) } else { NIL };
+                    super::ops::enqueue_block_call(m, queue, handler, &[d, resp, err], &[d, resp, err]);
+                } else if delegate != NIL && objc::responds_to(m, delegate, "URLSession:task:didCompleteWithError:") {
+                    msg(m, delegate, "URLSession:task:didCompleteWithError:", &[sess, this, err]);
+                }
+                break;
+            }
+        }
+    }
+    objc::release(m, this);
 }
 
 fn task_error(m: &mut Machine) {
@@ -528,12 +680,6 @@ fn task_zero_count(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     task(m, this);
     m.ret_u64(0);
-}
-
-fn task_unknown_count(m: &mut Machine) {
-    let (this, _sel): (Id, Sel) = m.args();
-    task(m, this);
-    m.ret_u64(u64::MAX);
 }
 
 fn task_description(m: &mut Machine) {
@@ -551,10 +697,11 @@ fn task_set_description(m: &mut Machine) {
 
 fn task_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some((s, r, h, e, d)) = m.objc.host::<TaskData>(this).map(|t| (t.session, t.request, t.handler, t.error, t.description)) {
+    if let Some((s, r, h, e, d, resp)) = m.objc.host::<TaskData>(this).map(|t| (t.session, t.request, t.handler, t.error, t.description, t.response)) {
         if h != 0 {
             crate::libc::blocks::release_block(m, h);
         }
+        objc::release(m, resp);
         objc::release(m, r);
         objc::release(m, e);
         objc::release(m, d);
@@ -646,13 +793,14 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("currentRequest", task_request),
             ("response", task_response),
             ("error", task_error),
-            ("countOfBytesReceived", task_zero_count),
+            ("countOfBytesReceived", task_received),
             ("countOfBytesSent", task_zero_count),
             ("countOfBytesExpectedToSend", task_zero_count),
-            ("countOfBytesExpectedToReceive", task_unknown_count),
+            ("countOfBytesExpectedToReceive", task_expected),
             ("taskDescription", task_description),
             ("setTaskDescription:", task_set_description),
             ("_appemulonCompleteTask:", task_complete),
+            ("_appemulonNetEvents:", task_net_events),
             ("dealloc", task_dealloc),
         ],
     },

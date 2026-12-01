@@ -533,11 +533,17 @@ fn iov_bytes(m: &Machine, iov: GuestPtr, n: u32) -> Vec<u8> {
 }
 
 fn sendmsg(m: &mut Machine) {
-    let (fd, msg, _flags): (i32, GuestPtr, i32) = m.args();
+    let (fd, msg, flags): (i32, GuestPtr, i32) = m.args();
     let name = m.mem().read_u32(msg);
     let namelen = m.mem().read_u32(msg + 4);
     let iov = m.mem().read_u32(msg + 8);
     let n = m.mem().read_u32(msg + 12);
+    if crate::net::sock::is_host(m, fd) {
+        let data = iov_bytes(m, iov, n);
+        let dest = if name != 0 && namelen >= 8 { crate::net::sock::decode_addr(m.mem().bytes(name, namelen)) } else { None };
+        crate::net::sock::send(m, fd, &data, flags, dest);
+        return;
+    }
     if super::loopback::is_udp4_fd(m, fd) {
         let data = iov_bytes(m, iov, n);
         match super::loopback::sendto(m, fd, data, name, namelen) {
@@ -556,6 +562,10 @@ fn sendmsg(m: &mut Machine) {
 
 fn recvmsg(m: &mut Machine) {
     let (fd, msg, flags): (i32, GuestPtr, i32) = m.args();
+    if crate::net::sock::is_host(m, fd) {
+        crate::net::sock::recvmsg(m, fd, msg, flags);
+        return;
+    }
     let nonblocking = match m.fw.libc.fds.get(&fd) {
         Some(Fd::Socket(s)) => s.nonblocking || flags & 0x80 != 0,
         _ => {

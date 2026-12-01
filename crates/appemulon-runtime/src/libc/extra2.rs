@@ -34,7 +34,7 @@ pub struct State {
     pub fault_streak: (u32, u32),
     pub sigreturn: GuestPtr,
     pub signal_frames: Vec<(u32, GuestPtr)>,
-    addrinfos: HashMap<GuestPtr, Vec<GuestPtr>>,
+    pub addrinfos: HashMap<GuestPtr, Vec<GuestPtr>>,
     arch_info: GuestPtr,
 }
 
@@ -650,6 +650,10 @@ fn parse_ipv4(s: &str) -> Option<[u8; 4]> {
 
 fn getaddrinfo(m: &mut Machine) {
     let (node, service, hints, res): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if crate::net::enabled(m) {
+        crate::net::resolve::getaddrinfo(m, node, service, hints, res);
+        return;
+    }
     let host = if node == 0 { String::new() } else { m.mem().cstr(node) };
     let port: u16 = if service == 0 {
         0
@@ -722,6 +726,10 @@ fn freeaddrinfo(m: &mut Machine) {
     };
     for n in nodes {
         let sa = m.mem().read_u32(n + 24);
+        let canon = m.mem().read_u32(n + 20);
+        if canon != 0 {
+            m.heap.free(canon);
+        }
         m.heap.free(sa);
         m.heap.free(n);
     }
@@ -730,7 +738,13 @@ fn freeaddrinfo(m: &mut Machine) {
 fn gai_strerror(m: &mut Machine) {
     let (e,): (i32,) = m.args();
     let s = match e {
+        2 => "temporary failure in name resolution",
+        3 => "invalid value for ai_flags",
+        4 => "non-recoverable failure in name resolution",
+        5 => "ai_family not supported",
         8 => "nodename nor servname provided, or not known",
+        9 => "servname not supported for ai_socktype",
+        10 => "ai_socktype not supported",
         _ => "Unknown error",
     };
     let p = m.alloc_static_cstr(s);
@@ -744,32 +758,58 @@ fn socket_nonblocking(m: &mut Machine, fd: i32) -> Option<bool> {
     }
 }
 
-fn poll(m: &mut Machine) {
-    let (fds, n, timeout): (GuestPtr, u32, i32) = m.args();
-    let mut ready = 0;
-    for i in 0..n {
-        let p = fds + i * 8;
-        let fd = m.mem().read_u32(p) as i32;
-        let events = m.mem().read_u16(p + 4);
-        let revents: u16 = match m.fw.libc.fds.get(&fd) {
-            Some(Fd::File(_) | Fd::Random) => events & 0x0005,
-            Some(Fd::Socket(s)) if super::loopback::is_udp4(s) => {
-                let r = if s.queue.is_empty() { 0 } else { events & 0x0041 };
-                r | (events & 0x0004)
-            }
-            Some(Fd::Pipe { .. }) => {
-                let w = if super::posix::pipe_writable(m, fd) { events & 0x0004 } else { 0 };
-                super::posix::pipe_poll_read(m, fd, events) | w
-            }
-            Some(Fd::Socket(_)) => 0,
-            None if fd < 0 => 0,
+fn poll_revents(m: &Machine, fd: i32, events: u16) -> u16 {
+    match m.fw.libc.fds.get(&fd) {
+        Some(Fd::Socket(s)) if s.host.is_some() => match crate::net::sock::readiness(m, fd) {
+            Some((r, w)) => (if r { events & 0x0041 } else { 0 }) | (if w { events & 0x0004 } else { 0 }),
             None => 0x0020,
-        };
-        m.mem_mut().write_u16(p + 6, revents);
+        },
+        Some(Fd::File(_) | Fd::Random) => events & 0x0005,
+        Some(Fd::Socket(s)) if super::loopback::is_udp4(s) => {
+            let r = if s.queue.is_empty() { 0 } else { events & 0x0041 };
+            r | (events & 0x0004)
+        }
+        Some(Fd::Pipe { .. }) => {
+            let w = if super::posix::pipe_writable(m, fd) { events & 0x0004 } else { 0 };
+            super::posix::pipe_poll_read(m, fd, events) | w
+        }
+        Some(Fd::Socket(_)) => 0,
+        None if fd < 0 => 0,
+        None => 0x0020,
+    }
+}
+
+fn poll_entries(m: &Machine, fds: GuestPtr, n: u32) -> Vec<(i32, u16)> {
+    (0..n).map(|i| (m.mem().read_u32(fds + i * 8) as i32, m.mem().read_u16(fds + i * 8 + 4))).collect()
+}
+
+fn poll_fill(m: &mut Machine, fds: GuestPtr, n: u32) -> i32 {
+    let mut ready = 0;
+    for (i, (fd, events)) in poll_entries(m, fds, n).into_iter().enumerate() {
+        let revents = poll_revents(m, fd, events);
+        m.mem_mut().write_u16(fds + i as u32 * 8 + 6, revents);
         if revents != 0 {
             ready += 1;
         }
     }
+    ready
+}
+
+fn poll(m: &mut Machine) {
+    let (fds, n, timeout): (GuestPtr, u32, i32) = m.args();
+    let entries = poll_entries(m, fds, n);
+    if entries.iter().any(|(fd, _)| crate::net::sock::is_host(m, *fd)) {
+        let limit = if timeout < 0 { None } else { Some(std::time::Duration::from_millis(timeout as u64)) };
+        let watched = entries.clone();
+        let ready = move |m: &Machine| watched.iter().any(|(fd, ev)| poll_revents(m, *fd, *ev) != 0);
+        if timeout != 0 && matches!(crate::net::wait(m, "poll()", limit, ready), crate::net::Wait::Blocked) {
+            return;
+        }
+        let r = poll_fill(m, fds, n);
+        m.ret_i32(r);
+        return;
+    }
+    let ready = poll_fill(m, fds, n);
     if ready > 0 || timeout == 0 {
         m.ret_i32(ready);
         return;
@@ -783,7 +823,13 @@ fn poll(m: &mut Machine) {
 }
 
 fn sendto(m: &mut Machine) {
-    let (fd, buf, len, _flags, to, tolen): (i32, GuestPtr, u32, i32, GuestPtr, u32) = m.args();
+    let (fd, buf, len, flags, to, tolen): (i32, GuestPtr, u32, i32, GuestPtr, u32) = m.args();
+    if crate::net::sock::is_host(m, fd) {
+        let data = m.mem().bytes(buf, len).to_vec();
+        let dest = if to != 0 && tolen >= 8 { crate::net::sock::decode_addr(m.mem().bytes(to, tolen)) } else { None };
+        crate::net::sock::send(m, fd, &data, flags, dest);
+        return;
+    }
     if super::loopback::is_udp4_fd(m, fd) {
         let data = m.mem().bytes(buf, len).to_vec();
         match super::loopback::sendto(m, fd, data, to, tolen) {
@@ -802,6 +848,12 @@ fn sendto(m: &mut Machine) {
 
 fn recvfrom(m: &mut Machine) {
     let (fd, buf, len, flags, from, fromlen): (i32, GuestPtr, u32, i32, GuestPtr, GuestPtr) = m.args();
+    if crate::net::sock::is_host(m, fd) {
+        if let Some(r) = crate::net::sock::recv(m, fd, len, flags) {
+            crate::net::sock::deliver_recv(m, buf, from, fromlen, r);
+        }
+        return;
+    }
     if super::loopback::is_udp4_fd(m, fd) {
         if !super::loopback::readable(m, fd) {
             if socket_nonblocking(m, fd) == Some(true) {
@@ -840,7 +892,11 @@ fn recvfrom(m: &mut Machine) {
 }
 
 fn getpeername(m: &mut Machine) {
-    let (fd, _addr, _len): (i32, GuestPtr, GuestPtr) = m.args();
+    let (fd, addr, len): (i32, GuestPtr, GuestPtr) = m.args();
+    if crate::net::sock::is_host(m, fd) {
+        crate::net::sock::peer_name(m, fd, addr, len);
+        return;
+    }
     let e = if socket_nonblocking(m, fd).is_some() { ENOTCONN } else { ENOTSOCK };
     set_errno(m, e);
     m.ret_i32(-1);
@@ -848,6 +904,10 @@ fn getpeername(m: &mut Machine) {
 
 fn getsockname(m: &mut Machine) {
     let (fd, addr, len_ptr): (i32, GuestPtr, GuestPtr) = m.args();
+    if crate::net::sock::is_host(m, fd) {
+        crate::net::sock::local_name(m, fd, addr, len_ptr);
+        return;
+    }
     let bound = match m.fw.libc.fds.get(&fd) {
         Some(Fd::Socket(s)) => Some(s.options.iter().rev().find(|o| o.0 == -1 && o.1 == -1).map(|o| o.2.clone()).unwrap_or_else(|| {
             let mut v = vec![0u8; 16];

@@ -682,6 +682,10 @@ fn offline_error(m: &mut Machine, url: Id) -> Id {
 
 fn send_async(m: &mut Machine) {
     let (_cls, _sel, req, queue, handler): (Class, Sel, Id, Id, GuestPtr) = m.args();
+    if crate::net::enabled(m) && super::urlprotocol::protocol_for(m, req).is_none() {
+        crate::net::urlconn::start_block(m, req, queue, handler);
+        return;
+    }
     let url = if req == NIL { NIL } else { msg(m, req, "URL", &[]) };
     let e = offline_error(m, url);
     super::ops::enqueue_block_call(m, queue, handler, &[NIL, NIL, e], &[e]);
@@ -710,6 +714,10 @@ fn start_connection(m: &mut Machine, conn: Id) {
     let req = m.objc.host::<ConnectionData>(conn).map(|d| d.request).unwrap_or(NIL);
     if let Some(cls) = super::urlprotocol::protocol_for(m, req) {
         super::urlprotocol::start_with_protocol(m, conn, cls, req);
+        return;
+    }
+    if crate::net::enabled(m) {
+        crate::net::urlconn::start_connection(m, conn);
         return;
     }
     let s = objc::sel(m, "_appemulonDeliverFailure:");
@@ -758,6 +766,7 @@ fn connection_cancel(m: &mut Machine) {
     if let Some(d) = m.objc.host_mut::<ConnectionData>(this) {
         d.cancelled = true;
     }
+    crate::net::urlconn::cancel(m, this);
 }
 
 fn schedule_in_run_loop(m: &mut Machine) {
@@ -766,8 +775,13 @@ fn schedule_in_run_loop(m: &mut Machine) {
 
 fn send_sync(m: &mut Machine) {
     let (_cls, _sel, req, response, err): (Class, Sel, Id, GuestPtr, GuestPtr) = m.args();
+    let saved = crate::net::save_args(m);
     if super::urlprotocol::protocol_for(m, req).is_some() {
         m.crash("+[NSURLConnection sendSynchronousRequest:returningResponse:error:] through a registered NSURLProtocol is not implemented");
+    }
+    if crate::net::enabled(m) {
+        crate::net::urlconn::send_sync(m, saved, req, response, err);
+        return;
     }
     if response != 0 {
         m.mem_mut().write_u32(response, 0);
@@ -898,6 +912,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("scheduleInRunLoop:forMode:", schedule_in_run_loop),
             ("unscheduleFromRunLoop:forMode:", schedule_in_run_loop),
             ("_appemulonDeliverFailure:", deliver_failure),
+            ("_appemulonNetEvents:", crate::net::urlconn::deliver_connection),
             ("dealloc", connection_dealloc),
         ],
     },

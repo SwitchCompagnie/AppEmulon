@@ -9,6 +9,7 @@ mod frameworks;
 mod fs;
 mod gles;
 mod libc;
+mod net;
 pub mod objc;
 mod thread;
 mod uikit;
@@ -107,6 +108,7 @@ pub struct Options {
     pub taps: Vec<(f32, f32, f64)>,
     pub tap_releases: Vec<(f32, f32, f64)>,
     pub pad_script: Vec<(f64, appemulon_host::PadInput)>,
+    pub network: bool,
 }
 
 pub struct GuestUnwind {

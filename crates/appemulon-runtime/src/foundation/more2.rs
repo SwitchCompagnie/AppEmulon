@@ -39,6 +39,41 @@ fn init_with_file_used_encoding(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+enum UrlSource {
+    File(Id),
+    Bytes(Vec<u8>),
+    Failed,
+    Blocked,
+}
+
+fn url_source(m: &mut Machine, url: Id, err: GuestPtr) -> UrlSource {
+    match crate::net::urlconn::contents_of_url(m, url) {
+        crate::net::urlconn::Contents::Blocked => UrlSource::Blocked,
+        crate::net::urlconn::Contents::Done(Ok(b)) => UrlSource::Bytes(b),
+        crate::net::urlconn::Contents::Done(Err(f)) => {
+            if err != 0 {
+                let e = crate::net::urlconn::error_object(m, &f);
+                m.mem_mut().write_u32(err, e);
+            }
+            UrlSource::Failed
+        }
+        crate::net::urlconn::Contents::NotRemote => match url_path_or_error(m, url, err) {
+            Some(p) => UrlSource::File(p),
+            None => UrlSource::Failed,
+        },
+    }
+}
+
+fn string_from_bytes(m: &mut Machine, this: Id, bytes: &[u8], enc: u32, err: GuestPtr) -> Id {
+    let d = super::data::new_data_autoreleased(m, bytes);
+    let r = msg(m, this, "initWithData:encoding:", &[d, enc]);
+    if r == NIL && err != 0 {
+        let e = super::error::new_error(m, "NSCocoaErrorDomain", 261, "The file couldn\u{2019}t be opened using the specified text encoding.");
+        m.mem_mut().write_u32(err, e);
+    }
+    r
+}
+
 fn url_path_or_error(m: &mut Machine, url: Id, err: GuestPtr) -> Option<Id> {
     let s = super::url::url_string(m, url);
     if s.starts_with("file:") {
@@ -53,16 +88,38 @@ fn url_path_or_error(m: &mut Machine, url: Id, err: GuestPtr) -> Option<Id> {
 
 fn string_with_url_encoding(m: &mut Machine) {
     let (cls, _sel, url, enc, err): (Class, Sel, Id, u32, GuestPtr) = m.args();
-    let r = match url_path_or_error(m, url, err) {
-        Some(p) => msg(m, cls, "stringWithContentsOfFile:encoding:error:", &[p, enc, err]),
-        None => NIL,
+    let r = match url_source(m, url, err) {
+        UrlSource::Blocked => return,
+        UrlSource::File(p) => msg(m, cls, "stringWithContentsOfFile:encoding:error:", &[p, enc, err]),
+        UrlSource::Bytes(b) => {
+            let o = msg(m, cls, "alloc", &[]);
+            let r = string_from_bytes(m, o, &b, enc, err);
+            if r == NIL { NIL } else { objc::autorelease(m, r) }
+        }
+        UrlSource::Failed => NIL,
     };
     m.ret_u32(r);
 }
 
 fn string_with_url_used_encoding(m: &mut Machine) {
     let (cls, _sel, url, used, err): (Class, Sel, Id, GuestPtr, GuestPtr) = m.args();
-    let r = match url_path_or_error(m, url, err) {
+    let source = match url_source(m, url, err) {
+        UrlSource::Blocked => return,
+        UrlSource::File(p) => Some(p),
+        UrlSource::Bytes(b) => {
+            let enc = if std::str::from_utf8(&b).is_ok() { 4 } else { 5 };
+            let o = msg(m, cls, "alloc", &[]);
+            let r = string_from_bytes(m, o, &b, enc, err);
+            if r != NIL && used != 0 {
+                m.mem_mut().write_u32(used, enc);
+            }
+            let r = if r == NIL { NIL } else { objc::autorelease(m, r) };
+            m.ret_u32(r);
+            return;
+        }
+        UrlSource::Failed => None,
+    };
+    let r = match source {
         Some(p) => {
             let o = msg(m, cls, "alloc", &[]);
             let r = read_with_detected_encoding(m, o, p, used, err);
@@ -75,9 +132,11 @@ fn string_with_url_used_encoding(m: &mut Machine) {
 
 fn init_with_url_encoding(m: &mut Machine) {
     let (this, _sel, url, enc, err): (Id, Sel, Id, u32, GuestPtr) = m.args();
-    let r = match url_path_or_error(m, url, err) {
-        Some(p) => msg(m, this, "initWithContentsOfFile:encoding:error:", &[p, enc, err]),
-        None => {
+    let r = match url_source(m, url, err) {
+        UrlSource::Blocked => return,
+        UrlSource::File(p) => msg(m, this, "initWithContentsOfFile:encoding:error:", &[p, enc, err]),
+        UrlSource::Bytes(b) => string_from_bytes(m, this, &b, enc, err),
+        UrlSource::Failed => {
             objc::release(m, this);
             NIL
         }

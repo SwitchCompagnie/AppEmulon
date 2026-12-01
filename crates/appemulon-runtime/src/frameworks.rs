@@ -88,6 +88,7 @@ pub struct State {
     pub devices: devices::State,
     pub localnet: localnet::State,
     pub eventkit: eventkit::State,
+    pub net: crate::net::State,
 }
 
 pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[

@@ -112,6 +112,23 @@ fn url_path_on_disk(m: &mut Machine, url: Id) -> Option<std::path::PathBuf> {
 
 fn data_with_url_options(m: &mut Machine) {
     let (_cls, _sel, url, _opts, err): (Class, Sel, Id, u32, GuestPtr) = m.args();
+    match crate::net::urlconn::contents_of_url(m, url) {
+        crate::net::urlconn::Contents::Blocked => return,
+        crate::net::urlconn::Contents::Done(Ok(b)) => {
+            let r = super::data::new_data_autoreleased(m, &b);
+            m.ret_u32(r);
+            return;
+        }
+        crate::net::urlconn::Contents::Done(Err(f)) => {
+            if err != 0 {
+                let e = crate::net::urlconn::error_object(m, &f);
+                m.mem_mut().write_u32(err, e);
+            }
+            m.ret_u32(NIL);
+            return;
+        }
+        crate::net::urlconn::Contents::NotRemote => {}
+    }
     let bytes = url_path_on_disk(m, url).and_then(|p| std::fs::read(p).ok());
     match bytes {
         Some(b) => {

@@ -495,7 +495,16 @@ fn read_url_bytes(m: &mut Machine, url: Id) -> Option<Vec<u8>> {
 
 fn data_with_contents_of_url(m: &mut Machine) {
     let (cls, _sel, url): (Class, Sel, Id) = m.args();
-    let r = match read_url_bytes(m, url) {
+    let remote = match crate::net::urlconn::contents_of_url(m, url) {
+        crate::net::urlconn::Contents::Blocked => return,
+        crate::net::urlconn::Contents::Done(r) => Some(r.ok()),
+        crate::net::urlconn::Contents::NotRemote => None,
+    };
+    let bytes = match remote {
+        Some(b) => b,
+        None => read_url_bytes(m, url),
+    };
+    let r = match bytes {
         Some(b) => {
             let o = super::data::new_data_of_class(m, cls, &b);
             autorelease(m, o)
@@ -507,7 +516,16 @@ fn data_with_contents_of_url(m: &mut Machine) {
 
 fn data_init_with_contents_of_url(m: &mut Machine) {
     let (this, _sel, url): (Id, Sel, Id) = m.args();
-    match read_url_bytes(m, url) {
+    let remote = match crate::net::urlconn::contents_of_url(m, url) {
+        crate::net::urlconn::Contents::Blocked => return,
+        crate::net::urlconn::Contents::Done(r) => Some(r.ok()),
+        crate::net::urlconn::Contents::NotRemote => None,
+    };
+    let bytes = match remote {
+        Some(b) => b,
+        None => read_url_bytes(m, url),
+    };
+    match bytes {
         Some(b) => {
             let cls = objc::isa(m, this);
             objc::free_object(m, this);

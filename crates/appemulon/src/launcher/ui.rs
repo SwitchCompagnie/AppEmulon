@@ -45,6 +45,7 @@ pub struct App {
     phone_view: bool,
     tilt_angle: u32,
     render_scale: u32,
+    network: crate::network::NetworkAccess,
 }
 
 const DEFAULT_TILT: u32 = 30;
@@ -235,7 +236,8 @@ impl App {
         let (check_tx, check_rx) = channel();
         let signature = runner::emulator_signature();
         let browse = cards::Browse::new(&cc.egui_ctx, &data);
-        let mut app = App { data, entries, browse, importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None, launch_choice: None, phone_view: false, tilt_angle: DEFAULT_TILT, render_scale: 1 };
+        let network = crate::network::NetworkAccess::load(&data);
+        let mut app = App { data, entries, browse, importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None, launch_choice: None, phone_view: false, tilt_angle: DEFAULT_TILT, render_scale: 1, network };
         app.tilt_angle = load_tilt(&app.data);
         app.render_scale = load_render_scale(&app.data);
         app.start_checks(&cc.egui_ctx);
@@ -366,7 +368,8 @@ impl App {
             return;
         }
         let e = &self.entries[index];
-        match runner::launch(index, &e.path, &library::work_dir(&self.data), phone, self.tilt_angle, self.render_scale) {
+        let network = self.network.allowed(&e.bundle_id);
+        match runner::launch(index, &e.path, &library::work_dir(&self.data), phone, self.tilt_angle, self.render_scale, network) {
             Ok(r) => {
                 self.running = Some(r);
                 self.phone_view = phone;

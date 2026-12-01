@@ -332,7 +332,12 @@ fn string_has_suffix(m: &mut Machine) {
 }
 
 fn reachability_unschedule(m: &mut Machine) {
-    let (_r, _rl, _mode): (Id, GuestPtr, Id) = m.args();
+    let (r, _rl, _mode): (Id, GuestPtr, Id) = m.args();
+    if crate::net::enabled(m) {
+        let ok = crate::net::reach::schedule(m, r, false);
+        m.ret_bool(ok);
+        return;
+    }
     m.ret_bool(true);
 }
 
