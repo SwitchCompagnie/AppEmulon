@@ -407,6 +407,17 @@ impl Machine {
             self.stats.thread_time,
             self.options.frames_presented
         );
+        let (main_pc, main_lr) = match (self.threads.current, &self.threads.main_state) {
+            (Some(_), Some(s)) => (s.regs[15], s.regs[14]),
+            _ => (self.cpu.pc(), self.cpu.lr()),
+        };
+        s.push_str(&format!(
+            "[stats] main at {} called from {}{}
+",
+            self.dyld.describe_addr(main_pc),
+            self.dyld.describe_addr(main_lr),
+            if self.threads.main_suspended > 0 { " (suspended)" } else { "" }
+        ));
         for (k, (c, t)) in top.iter().take(12) {
             let name = self.dyld.host_fns.get(*k as usize).map(|e| e.name.as_str()).unwrap_or("?");
             s.push_str(&format!("[stats]   {c:>9} calls {t:>8.3}s {name}
