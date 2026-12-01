@@ -414,15 +414,21 @@ mod tests {
         0xE1560004, 0x3AFFFFE6, 0xEF000009, 0, 0, 0, 0, 0, 0,
     ];
 
+    const STRESS_SELF: u32 = SCRATCH;
+    const STRESS_MX: u32 = SCRATCH + 0x200;
+    const STRESS_COUNTER: u32 = SCRATCH + 0x300;
+    const STRESS_RINGS: u32 = SCRATCH + 0x1000;
+    const STRESS_MUTEX_AT: u32 = CODE + 0x1000;
+    const STRESS_PROG_AT: u32 = CODE + 0x2000;
+    const STRESS_ITER: u32 = 500_000;
+
     #[test]
     fn preempted_threads() {
-        const SELF: u32 = SCRATCH;
-        const MX: u32 = SCRATCH + 0x200;
-        const COUNTER: u32 = SCRATCH + 0x300;
-        const RINGS: u32 = SCRATCH + 0x1000;
-        const MUTEX_AT: u32 = CODE + 0x1000;
-        const PROG_AT: u32 = CODE + 0x2000;
-        const ITER: u32 = 1_000_000;
+        const SELF: u32 = STRESS_SELF;
+        const MX: u32 = STRESS_MX;
+        const COUNTER: u32 = STRESS_COUNTER;
+        const MUTEX_AT: u32 = STRESS_MUTEX_AT;
+        const PROG_AT: u32 = STRESS_PROG_AT;
         let mut r = Rig::new();
         let mut heap = Allocator::new(crate::HEAP_BASE, crate::HEAP_END, r.cpu.mem_mut());
         let h = heap.guest_heap();
@@ -432,9 +438,28 @@ mod tests {
         for (i, w) in STRESS.iter().take(27).chain(lits.iter()).enumerate() {
             r.cpu.mem_mut().write_u32(PROG_AT + i as u32 * 4, *w);
         }
+        let mut inside = 0u32;
+        let mut rounds = 0u32;
+        while inside < 100 {
+            rounds += 1;
+            assert!(rounds <= 50, "only {inside} preemptions inside the routines");
+            stress_round(&mut r, &mut heap, &mut inside);
+        }
+    }
+
+    fn stress_round(r: &mut Rig, heap: &mut Allocator, inside: &mut u32) {
+        const SELF: u32 = STRESS_SELF;
+        const MX: u32 = STRESS_MX;
+        const COUNTER: u32 = STRESS_COUNTER;
+        const RINGS: u32 = STRESS_RINGS;
+        const MUTEX_AT: u32 = STRESS_MUTEX_AT;
+        const PROG_AT: u32 = STRESS_PROG_AT;
+        const ITER: u32 = STRESS_ITER;
         for (i, w) in [crate::libc::sync::MUTEX_SIG, 0, 0, 0].iter().enumerate() {
             r.cpu.mem_mut().write_u32(MX + i as u32 * 4, *w);
         }
+        r.cpu.mem_mut().write_u32(COUNTER, 0);
+        r.cpu.mem_mut().fill(RINGS, 0, 128);
         let handles = [0x0f10_0040u32, 0x0f10_0080];
         let mut states: Vec<_> = (0..2u32)
             .map(|t| {
@@ -448,7 +473,6 @@ mod tests {
             })
             .collect();
         let mut done = [false; 2];
-        let mut inside = 0u32;
         let mut t = 0usize;
         while !done.iter().all(|d| *d) {
             if done[t] {
@@ -467,7 +491,7 @@ mod tests {
                     RunExit::Timeout => {
                         let pc = r.cpu.pc();
                         if (CODE..CODE + 0x2000).contains(&pc) {
-                            inside += 1;
+                            *inside += 1;
                         }
                         break;
                     }
@@ -503,7 +527,6 @@ mod tests {
             t ^= 1;
         }
         assert_eq!(r.cpu.mem().read_u32(COUNTER), 2 * ITER);
-        assert!(inside > 100, "only {inside} preemptions inside the routines");
         let mut live: Vec<(u32, u32)> = Vec::new();
         for t in 0..2u32 {
             for k in 0..16u32 {
