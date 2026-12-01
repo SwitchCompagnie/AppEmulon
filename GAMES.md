@@ -30,6 +30,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | Angry Birds HD Free (iPad) | 1.0.0 | Playable |
 | Chuck Norris: Bring On the Pain! | 1.0.9 | Playable |
 | Asphalt 7: Heat | 1.0.0 | Reaches the title screen (first start takes about a minute) |
+| Ninja (Ketchapp) | 1.1.1 | Reaches gameplay |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |

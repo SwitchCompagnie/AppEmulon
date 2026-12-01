@@ -138,15 +138,123 @@ fn tweet_alert_clicked(m: &mut Machine) {
     }
 }
 
-fn tweet_dealloc(m: &mut Machine) {
-    let (this, _sel): (Id, Sel) = m.args();
+fn release_handler(m: &mut Machine, this: Id) {
     if let Some(b) = m.fw.media.tweet_sheets.remove(&this) {
         if b != 0 {
             crate::libc::blocks::release_block(m, b);
         }
     }
+}
+
+fn tweet_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    release_handler(m, this);
     call_vc_impl(m, this, "dealloc", &[]);
 }
+
+#[derive(Default)]
+struct ComposeData {
+    service: Id,
+}
+
+const SERVICES: &[(&str, &str, &str)] = &[
+    ("_SLServiceTypeFacebook", "com.apple.social.facebook", "Facebook"),
+    ("_SLServiceTypeTwitter", "com.apple.social.twitter", "Twitter"),
+    ("_SLServiceTypeSinaWeibo", "com.apple.social.sinaweibo", "Sina Weibo"),
+    ("_SLServiceTypeTencentWeibo", "com.apple.social.tencentweibo", "Tencent Weibo"),
+];
+
+fn service_name(m: &mut Machine, service: Id) -> Option<&'static str> {
+    if service == NIL {
+        return None;
+    }
+    let s = crate::foundation::string::to_rust(m, service);
+    SERVICES.iter().find(|(_, id, _)| *id == s).map(|(_, _, name)| *name)
+}
+
+fn compose_available(m: &mut Machine) {
+    let (_cls, _sel, _service): (Class, Sel, Id) = m.args();
+    m.ret_bool(false);
+}
+
+fn compose_for_service(m: &mut Machine) {
+    let (cls, _sel, service): (Class, Sel, Id) = m.args();
+    if service_name(m, service).is_none() {
+        m.ret_u32(NIL);
+        return;
+    }
+    let o = msg(m, cls, "alloc", &[]);
+    let o = msg(m, o, "init", &[]);
+    if o != NIL {
+        let s = msg(m, service, "copy", &[]);
+        crate::uikit::ext::<ComposeData>(m, o).service = s;
+    }
+    let r = objc::autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn compose_service_type(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = crate::uikit::ext_get::<ComposeData>(m, this).map(|d| d.service).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn compose_did_appear(m: &mut Machine) {
+    let (this, _sel, _animated): (Id, Sel, bool) = m.args();
+    let service = crate::uikit::ext_get::<ComposeData>(m, this).map(|d| d.service).unwrap_or(NIL);
+    let Some(name) = service_name(m, service) else {
+        m.crash("SLComposeViewController presented without a service type");
+    };
+    let a = msg_class(m, "UIAlertView", "alloc", &[]);
+    let title = new_autoreleased(m, &format!("No {name} Account"));
+    let body = new_autoreleased(m, &format!("There are no {name} accounts configured. You can add or create a {name} account in Settings."));
+    let cancel = new_autoreleased(m, "Cancel");
+    let a = msg(m, a, "initWithTitle:message:delegate:cancelButtonTitle:otherButtonTitles:", &[title, body, this, cancel, NIL]);
+    msg(m, a, "show", &[]);
+    objc::release(m, a);
+}
+
+fn compose_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = crate::uikit::ext_take::<ComposeData>(m, this) {
+        objc::release(m, d.service);
+    }
+    release_handler(m, this);
+    call_vc_impl(m, this, "dealloc", &[]);
+}
+
+fn service_cell(m: &mut Machine, name: &str) -> GuestPtr {
+    let Some((_, id, _)) = SERVICES.iter().find(|(sym, _, _)| *sym == name) else {
+        m.crash(&format!("unknown Social service symbol {name}"));
+    };
+    let o = crate::foundation::string::get_or_constant(m, id);
+    let c = m.alloc_static(4);
+    m.mem_mut().write_u32(c, o);
+    c
+}
+
+fn sl_facebook(m: &mut Machine) -> GuestPtr {
+    service_cell(m, "_SLServiceTypeFacebook")
+}
+
+fn sl_twitter(m: &mut Machine) -> GuestPtr {
+    service_cell(m, "_SLServiceTypeTwitter")
+}
+
+fn sl_sina(m: &mut Machine) -> GuestPtr {
+    service_cell(m, "_SLServiceTypeSinaWeibo")
+}
+
+fn sl_tencent(m: &mut Machine) -> GuestPtr {
+    service_cell(m, "_SLServiceTypeTencentWeibo")
+}
+
+pub const DATA: &[(&str, crate::frameworks::DataFn)] = &[
+    ("_SLServiceTypeFacebook", sl_facebook),
+    ("_SLServiceTypeTwitter", sl_twitter),
+    ("_SLServiceTypeSinaWeibo", sl_sina),
+    ("_SLServiceTypeTencentWeibo", sl_tencent),
+];
 
 struct CallCenterData {
     handler: GuestPtr,
@@ -238,6 +346,26 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("viewDidAppear:", tweet_did_appear),
             ("alertView:clickedButtonAtIndex:", tweet_alert_clicked),
             ("dealloc", tweet_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "SLComposeViewController",
+        superclass: Some("UIViewController"),
+        class_methods: &[("isAvailableForServiceType:", compose_available), ("composeViewControllerForServiceType:", compose_for_service)],
+        instance_methods: &[
+            ("init", tweet_init),
+            ("serviceType", compose_service_type),
+            ("setInitialText:", tweet_set_text),
+            ("addImage:", tweet_add),
+            ("addURL:", tweet_add),
+            ("removeAllImages", tweet_remove_all),
+            ("removeAllURLs", tweet_remove_all),
+            ("completionHandler", tweet_handler),
+            ("setCompletionHandler:", tweet_set_handler),
+            ("loadView", tweet_load_view),
+            ("viewDidAppear:", compose_did_appear),
+            ("alertView:clickedButtonAtIndex:", tweet_alert_clicked),
+            ("dealloc", compose_dealloc),
         ],
     },
 ];

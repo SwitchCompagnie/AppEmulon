@@ -22,6 +22,22 @@ pub struct Source {
     refcount: u32,
     cancel_handler: GuestPtr,
     data: u32,
+    descriptor: Option<(DescriptorEvent, i32)>,
+    level: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DescriptorEvent {
+    Read,
+    Write,
+}
+
+fn descriptor_level(m: &Machine, event: DescriptorEvent, fd: i32) -> u32 {
+    match event {
+        DescriptorEvent::Read => super::loopback::queued_bytes(m, fd),
+        DescriptorEvent::Write if super::loopback::is_udp4_fd(m, fd) => 65536,
+        DescriptorEvent::Write => 0,
+    }
 }
 
 pub struct Group {
@@ -59,6 +75,8 @@ pub struct DispatchState {
     pub delayed: Vec<(f64, GuestPtr, Work)>,
     pub suspended: HashMap<GuestPtr, u32>,
     pub timer_type: GuestPtr,
+    pub read_type: GuestPtr,
+    pub write_type: GuestPtr,
     pub group_waits: HashMap<u32, f64>,
     pub semaphores: HashMap<GuestPtr, Semaphore>,
     pub sema_waits: HashMap<u32, (GuestPtr, Option<f64>)>,
@@ -427,8 +445,19 @@ fn dispatch_sync(m: &mut Machine) {
         thread::block_current_for(m, std::time::Duration::from_millis(1));
         return;
     }
+    let tid = thread::current_id(m);
+    let previous = if main { None } else { Some(m.fw.libc.dispatch.thread_queue.insert(tid, q)) };
     let invoke = m.mem().read_u32(block + 12);
     m.call_guest(invoke, &[block]);
+    match previous {
+        Some(Some(p)) => {
+            m.fw.libc.dispatch.thread_queue.insert(tid, p);
+        }
+        Some(None) => {
+            m.fw.libc.dispatch.thread_queue.remove(&tid);
+        }
+        None => {}
+    }
 }
 
 fn dispatch_once(m: &mut Machine) {
@@ -695,10 +724,37 @@ fn timer_type(m: &mut Machine) -> GuestPtr {
     m.fw.libc.dispatch.timer_type
 }
 
+fn read_type(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.dispatch.read_type == 0 {
+        m.fw.libc.dispatch.read_type = m.alloc_static(16);
+    }
+    m.fw.libc.dispatch.read_type
+}
+
+fn write_type(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.dispatch.write_type == 0 {
+        m.fw.libc.dispatch.write_type = m.alloc_static(16);
+    }
+    m.fw.libc.dispatch.write_type
+}
+
 fn source_create(m: &mut Machine) {
-    let (ty, _handle, _mask, q): (GuestPtr, u32, u32, GuestPtr) = m.args();
-    if ty == 0 || ty != m.fw.libc.dispatch.timer_type {
-        m.crash(&format!("dispatch_source_create with source type {ty:#x} (only DISPATCH_SOURCE_TYPE_TIMER is implemented)"));
+    let (ty, handle, _mask, q): (GuestPtr, u32, u32, GuestPtr) = m.args();
+    let d = &m.fw.libc.dispatch;
+    let descriptor = if ty != 0 && ty == d.timer_type {
+        None
+    } else if ty != 0 && ty == d.read_type {
+        Some((DescriptorEvent::Read, handle as i32))
+    } else if ty != 0 && ty == d.write_type {
+        Some((DescriptorEvent::Write, handle as i32))
+    } else {
+        m.crash(&format!("dispatch_source_create with source type {ty:#x} (only TIMER, READ and WRITE sources are implemented)"));
+    };
+    if let Some((_, fd)) = descriptor {
+        if !m.fw.libc.fds.contains_key(&fd) {
+            m.ret_u32(0);
+            return;
+        }
     }
     let q = if q == 0 {
         let key = 0;
@@ -716,7 +772,7 @@ fn source_create(m: &mut Machine) {
     let s = m.alloc_static(16);
     m.mem_mut().fill(s, 0, 16);
     tag(m, s, "OS_dispatch_source");
-    m.fw.libc.dispatch.sources.insert(s, Source { queue: q, handler: 0, next_fire: None, interval: None, suspended: 1, cancelled: false, refcount: 1, cancel_handler: 0, data: 0 });
+    m.fw.libc.dispatch.sources.insert(s, Source { queue: q, handler: 0, next_fire: None, interval: None, suspended: 1, cancelled: false, refcount: 1, cancel_handler: 0, data: 0, descriptor, level: 0 });
     m.ret_u32(s);
 }
 
@@ -828,6 +884,29 @@ pub fn pump(m: &mut Machine) {
             };
         }
     }
+    let watched: Vec<(GuestPtr, DescriptorEvent, i32)> = m
+        .fw
+        .libc
+        .dispatch
+        .sources
+        .iter()
+        .filter(|(_, x)| !x.cancelled && x.suspended == 0 && x.handler != 0)
+        .filter_map(|(s, x)| x.descriptor.map(|(e, fd)| (*s, e, fd)))
+        .collect();
+    for (s, event, fd) in watched {
+        let level = descriptor_level(m, event, fd);
+        let Some((q, h, previous)) = m.fw.libc.dispatch.sources.get(&s).map(|x| (x.queue, x.handler, x.level)) else { continue };
+        if let Some(x) = m.fw.libc.dispatch.sources.get_mut(&s) {
+            x.level = level;
+            if level != 0 {
+                x.data = level;
+            }
+        }
+        if level != 0 && level != previous {
+            let b = copy_block(m, h);
+            enqueue(m, q, Work::Block(b));
+        }
+    }
 }
 
 pub fn next_deadline(m: &Machine) -> Option<f64> {
@@ -923,4 +1002,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_dispatch_source_set_cancel_handler", source_set_cancel_handler),
 ];
 
-pub const DATA: &[(&str, crate::frameworks::DataFn)] = &[("__dispatch_main_q", main_q_symbol), ("__dispatch_source_type_timer", timer_type), ("__dispatch_queue_attr_concurrent", queue_attr_concurrent)];
+pub const DATA: &[(&str, crate::frameworks::DataFn)] = &[
+    ("__dispatch_main_q", main_q_symbol),
+    ("__dispatch_source_type_timer", timer_type),
+    ("__dispatch_source_type_read", read_type),
+    ("__dispatch_source_type_write", write_type),
+    ("__dispatch_queue_attr_concurrent", queue_attr_concurrent),
+];

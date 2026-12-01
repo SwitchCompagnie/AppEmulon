@@ -23,6 +23,7 @@ pub mod png;
 pub mod quartz;
 pub mod more2;
 pub mod more3;
+pub mod activity;
 pub mod searchbar;
 pub mod strings;
 pub mod table;
@@ -177,6 +178,7 @@ pub struct State {
     pub first_responder: Id,
     pub device_orientation: i32,
     pub orientation_notifications: u32,
+    pub identifier_manager: Id,
     pub tilt: f32,
     pub tilt_angle: f64,
     pub phone: Option<std::sync::Arc<std::sync::Mutex<crate::phone::Shared>>>,
@@ -358,6 +360,7 @@ fn window_level_status_bar(m: &mut Machine) -> GuestPtr {
 pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     view::CLASSES,
     more3::CLASSES,
+    activity::CLASSES,
     quartz::CLASSES,
     searchbar::CLASSES,
     app::CLASSES,

@@ -23,6 +23,7 @@ struct LayerSave {
     blend: i32,
     shadow: Option<(f32, f32, f32, [f32; 4])>,
     buffer: GuestPtr,
+    bounds: Option<(f32, f32, f32, f32)>,
 }
 
 pub struct ImageData {
@@ -730,6 +731,18 @@ fn draw_tiled_image(m: &mut Machine) {
 
 fn begin_transparency_layer(m: &mut Machine) {
     let (c, _aux): (Id, Id) = m.args();
+    begin_layer(m, c, None);
+}
+
+fn begin_transparency_layer_with_rect(m: &mut Machine) {
+    let (c, r, _aux): (Id, Rect, Id) = m.args();
+    let ctm = ctx_mut(m, c).g().ctm;
+    let pts = rect_line(&ctm, r);
+    let bounds = pts.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |b, p| (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1)));
+    begin_layer(m, c, Some(bounds));
+}
+
+fn begin_layer(m: &mut Machine, c: Id, bounds: Option<(f32, f32, f32, f32)>) {
     let (w, h) = {
         let ctx = ctx_mut(m, c);
         (ctx.width, ctx.height)
@@ -749,6 +762,7 @@ fn begin_transparency_layer(m: &mut Machine) {
             blend: ctx.g().blend,
             shadow: ctx.g().shadow,
             buffer,
+            bounds,
         };
         ctx.data = buffer;
         ctx.bpr = w * 4;
@@ -795,6 +809,12 @@ fn end_transparency_layer(m: &mut Machine) {
                 continue;
             }
             let dy = (h - 1 - row) as usize;
+            if let Some((x0, y0, x1, y1)) = save.bounds {
+                let (cx, cy) = (x as f32 + 0.5, dy as f32 + 0.5);
+                if cx < x0 || cx > x1 || cy < y0 || cy > y1 {
+                    continue;
+                }
+            }
             let cov = clip.as_ref().map(|k| k[dy * w as usize + x as usize] as f32 / 255.0).unwrap_or(1.0) * save.alpha;
             if cov <= 0.0 {
                 continue;
@@ -3516,6 +3536,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGContextClipToMask", clip_to_mask),
     ("_CGContextDrawTiledImage", draw_tiled_image),
     ("_CGContextBeginTransparencyLayer", begin_transparency_layer),
+    ("_CGContextBeginTransparencyLayerWithRect", begin_transparency_layer_with_rect),
     ("_CGContextEndTransparencyLayer", end_transparency_layer),
     ("_CGContextShowText", show_text),
     ("_CGContextShowTextAtPoint", show_text_at_point),

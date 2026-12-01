@@ -185,6 +185,16 @@ fn string_compare(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn string_find(m: &mut Machine) {
+    let (dest, s, find, opts): (GuestPtr, Id, Id, u32) = m.args();
+    let sel = objc::sel(m, "rangeOfString:options:");
+    objc::msg_send_stret(m, dest, s, sel, &[find, opts]);
+    if m.mem().read_u32(dest) == i32::MAX as u32 {
+        m.mem_mut().write_u32(dest, (-1i32) as u32);
+        m.mem_mut().write_u32(dest + 4, 0);
+    }
+}
+
 fn string_create_array_by_separating(m: &mut Machine) {
     let (_alloc, s, sep): (GuestPtr, Id, Id) = m.args();
     let a = msg(m, s, "componentsSeparatedByString:", &[sep]);
@@ -293,6 +303,10 @@ fn bundle_name_key(m: &mut Machine) -> GuestPtr {
     cell(m, "CFBundleName")
 }
 
+fn bundle_executable_key(m: &mut Machine) -> GuestPtr {
+    cell(m, "CFBundleExecutable")
+}
+
 fn run_loop_common(m: &mut Machine) -> GuestPtr {
     cell(m, "kCFRunLoopCommonModes")
 }
@@ -351,6 +365,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFStringAppendFormat", string_append_format),
     ("_CFStringCreateWithFormat", string_create_with_format),
     ("_CFStringCompare", string_compare),
+    ("_CFStringFind", string_find),
     ("_CFStringCreateArrayBySeparatingStrings", string_create_array_by_separating),
     ("_CFStringCreateCopy", string_create_copy),
     ("_CFStringCreateMutableCopy", string_create_mutable_copy),
@@ -367,6 +382,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCFBundleVersionKey", bundle_version_key),
     ("_kCFBundleIdentifierKey", bundle_identifier_key),
     ("_kCFBundleNameKey", bundle_name_key),
+    ("_kCFBundleExecutableKey", bundle_executable_key),
     ("_kCFRunLoopCommonModes", run_loop_common),
     ("_kCFRunLoopDefaultMode", run_loop_default),
     ("_NSErrorFailingURLStringKey", failing_url_key),

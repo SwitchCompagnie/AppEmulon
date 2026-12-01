@@ -70,6 +70,7 @@ pub struct ObjC {
     sel_names: HashMap<Sel, String>,
     cache: HashMap<(Class, Sel), GuestPtr>,
     pub refcounts: HashMap<Id, u32>,
+    pub deallocating: std::collections::HashSet<Id>,
     pub host_data: HashMap<Id, Box<dyn Any>>,
     pub pools: Vec<Vec<Id>>,
     pub protocols: HashMap<String, GuestPtr>,
@@ -747,6 +748,12 @@ pub fn raw_retain(m: &mut Machine, obj: Id) {
 }
 
 pub fn raw_release(m: &mut Machine, obj: Id) {
+    if m.objc.deallocating.contains(&obj) {
+        if let Some(rc) = m.objc.refcounts.get_mut(&obj) {
+            *rc = rc.saturating_sub(1);
+        }
+        return;
+    }
     let done = match m.objc.refcounts.get_mut(&obj) {
         Some(rc) if *rc > 1 => {
             *rc -= 1;
@@ -757,7 +764,9 @@ pub fn raw_release(m: &mut Machine, obj: Id) {
     };
     if done {
         m.objc.refcounts.insert(obj, 0);
+        m.objc.deallocating.insert(obj);
         msg(m, obj, "dealloc", &[]);
+        m.objc.deallocating.remove(&obj);
     }
 }
 

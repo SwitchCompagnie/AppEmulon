@@ -32,9 +32,14 @@ pub fn nib_bytes(m: &Machine, name: &str) -> Option<Vec<u8>> {
 }
 
 pub fn nib_bytes_in(m: &Machine, name: &str, dir: &str) -> Option<Vec<u8>> {
+    let base = m.fs.guest_bundle_path().to_string();
+    nib_bytes_under(m, &base, name, dir)
+}
+
+fn nib_bytes_under(m: &Machine, base: &str, name: &str, dir: &str) -> Option<Vec<u8>> {
     let stem = name.strip_suffix(".nib").unwrap_or(name);
     for candidate in [format!("{stem}~iphone"), stem.to_string()] {
-        let Some(path) = crate::foundation::bundle::find_resource(m, &candidate, "nib", dir) else {
+        let Some(path) = crate::foundation::bundle::find_resource_under(m, base, &candidate, "nib", dir) else {
             continue;
         };
         let Some(host) = m.fs.resolve(&path).map(|h| h.host) else {
@@ -146,9 +151,10 @@ pub fn load_main_nib(m: &mut Machine, name: &str, owner: Id) {
 }
 
 pub fn bundle_load_nib(m: &mut Machine) {
-    let (_this, _sel, name, owner, options): (Id, Sel, Id, Id, Id) = m.args();
+    let (this, _sel, name, owner, options): (Id, Sel, Id, Id, Id) = m.args();
     let n = to_rust(m, name);
-    let Some(bytes) = nib_bytes(m, &n) else {
+    let base = crate::foundation::bundle::resource_root(m, this);
+    let Some(bytes) = nib_bytes_under(m, &base, &n, "") else {
         let reason = format!("Could not load NIB in bundle with name '{n}'");
         objc::raise_exception(m, "NSInternalInconsistencyException", &reason);
     };
@@ -159,9 +165,10 @@ pub fn bundle_load_nib(m: &mut Machine) {
 }
 
 fn nib_with_name(m: &mut Machine) {
-    let (cls, _sel, name, _bundle): (Id, Sel, Id, Id) = m.args();
+    let (cls, _sel, name, bundle): (Id, Sel, Id, Id) = m.args();
     let n = to_rust(m, name);
-    let Some(bytes) = nib_bytes(m, &n) else {
+    let base = crate::foundation::bundle::resource_root(m, bundle);
+    let Some(bytes) = nib_bytes_under(m, &base, &n, "") else {
         m.ret_u32(NIL);
         return;
     };

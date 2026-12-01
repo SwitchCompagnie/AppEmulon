@@ -11,6 +11,7 @@ pub struct GkVcData {
     delegate: Id,
     category: Id,
     time_scope: i32,
+    view_state: i32,
 }
 
 fn nav_super(m: &mut Machine, this: Id, sel: &str, args: &[u32]) -> u32 {
@@ -165,6 +166,33 @@ fn leaderboard_done(m: &mut Machine) {
     done(m, this, "leaderboardViewControllerDidFinish:");
 }
 
+fn game_center_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let root = unavailable_root(m, this, "Game Center");
+    let r = nav_super(m, this, "initWithRootViewController:", &[root]);
+    objc::release(m, root);
+    if r != NIL {
+        ext::<GkVcData>(m, r);
+    }
+    m.ret_u32(r);
+}
+
+fn vc_view_state(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<GkVcData>(m, this).view_state;
+    m.ret_i32(r);
+}
+
+fn vc_set_view_state(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    ext::<GkVcData>(m, this).view_state = v;
+}
+
+fn game_center_done(m: &mut Machine) {
+    let (this, _sel, _sender): (Id, Sel, Id) = m.args();
+    done(m, this, "gameCenterViewControllerDidFinish:");
+}
+
 fn friend_init(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let root = unavailable_root(m, this, "Friend Request");
@@ -233,6 +261,26 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("achievementDelegate", vc_delegate),
             ("setAchievementDelegate:", vc_set_delegate),
             ("_appemulonDone:", achievements_done),
+            ("dealloc", vc_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "GKGameCenterViewController",
+        superclass: Some("UINavigationController"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", game_center_init),
+            ("gameCenterDelegate", vc_delegate),
+            ("setGameCenterDelegate:", vc_set_delegate),
+            ("viewState", vc_view_state),
+            ("setViewState:", vc_set_view_state),
+            ("leaderboardCategory", vc_category),
+            ("setLeaderboardCategory:", vc_set_category),
+            ("leaderboardIdentifier", vc_category),
+            ("setLeaderboardIdentifier:", vc_set_category),
+            ("leaderboardTimeScope", vc_time_scope),
+            ("setLeaderboardTimeScope:", vc_set_time_scope),
+            ("_appemulonDone:", game_center_done),
             ("dealloc", vc_dealloc),
         ],
     },

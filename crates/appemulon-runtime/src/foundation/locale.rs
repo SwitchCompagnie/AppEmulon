@@ -32,6 +32,41 @@ fn preferred_languages(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn identifier_components(id: &str) -> Vec<(&'static str, String)> {
+    let base = id.split('@').next().unwrap_or("");
+    let mut parts = base.split(['_', '-']).filter(|p| !p.is_empty());
+    let mut out = Vec::new();
+    let Some(language) = parts.next() else {
+        return out;
+    };
+    out.push(("kCFLocaleLanguageCodeKey", language.to_string()));
+    let mut rest: Vec<&str> = parts.collect();
+    if rest.first().is_some_and(|p| p.len() == 4 && p.chars().all(|c| c.is_ascii_alphabetic())) {
+        out.push(("kCFLocaleScriptCodeKey", rest.remove(0).to_string()));
+    }
+    if rest.first().is_some_and(|p| (p.len() == 2 && p.chars().all(|c| c.is_ascii_alphabetic())) || (p.len() == 3 && p.chars().all(|c| c.is_ascii_digit()))) {
+        out.push(("kCFLocaleCountryCodeKey", rest.remove(0).to_string()));
+    }
+    if !rest.is_empty() {
+        out.push(("kCFLocaleVariantCodeKey", rest.join("_")));
+    }
+    out
+}
+
+fn components_from_identifier(m: &mut Machine) {
+    let (_cls, _sel, id): (Class, Sel, Id) = m.args();
+    let text = to_rust(m, id);
+    let mut pairs = Vec::new();
+    for (k, v) in identifier_components(&text) {
+        let key = super::string::get_or_constant(m, k);
+        let value = new_autoreleased(m, &v);
+        pairs.push((key, value));
+    }
+    let d = super::dictionary::new_dict(m, &pairs);
+    let r = autorelease(m, d);
+    m.ret_u32(r);
+}
+
 fn locale_identifier(m: &mut Machine) {
     let r = new_autoreleased(m, LOCALE_ID);
     m.ret_u32(r);
@@ -493,6 +528,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("systemLocale", current_locale),
             ("autoupdatingCurrentLocale", current_locale),
             ("preferredLanguages", preferred_languages),
+            ("componentsFromLocaleIdentifier:", components_from_identifier),
         ],
         instance_methods: &[
             ("initWithLocaleIdentifier:", init_with_identifier),

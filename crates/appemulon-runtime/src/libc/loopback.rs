@@ -38,6 +38,10 @@ pub fn readable(m: &Machine, fd: i32) -> bool {
     udp4(m, fd).is_some_and(|s| !s.queue.is_empty())
 }
 
+pub fn queued_bytes(m: &Machine, fd: i32) -> u32 {
+    udp4(m, fd).map(|s| s.queue.iter().map(|d| d.data.len() as u32).sum()).unwrap_or(0)
+}
+
 fn port_owner(m: &Machine, port: u16) -> Option<i32> {
     m.fw.libc.fds.iter().find_map(|(fd, f)| match f {
         Fd::Socket(s) if is_udp4(s) && s.port == port => Some(*fd),

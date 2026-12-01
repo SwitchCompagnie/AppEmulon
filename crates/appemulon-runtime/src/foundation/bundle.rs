@@ -164,6 +164,17 @@ pub fn find_resource(m: &Machine, name: &str, ext: &str, dir: &str) -> Option<St
     find_resource_in(m, &base, name, ext, dir)
 }
 
+pub fn resource_root(m: &Machine, bundle: Id) -> String {
+    if bundle == NIL {
+        return m.fs.guest_bundle_path().to_string();
+    }
+    root_of(m, bundle)
+}
+
+pub fn find_resource_under(m: &Machine, base: &str, name: &str, ext: &str, dir: &str) -> Option<String> {
+    find_resource_in(m, base, name, ext, dir)
+}
+
 fn find_resource_in(m: &Machine, base: &str, name: &str, ext: &str, dir: &str) -> Option<String> {
     let file = if ext.is_empty() {
         name.to_string()

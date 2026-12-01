@@ -327,6 +327,20 @@ fn inflate_reset(m: &mut Machine) {
     m.ret_i32(Z_OK);
 }
 
+fn inflate_reset2(m: &mut Machine) {
+    let (strm, bits): (GuestPtr, i32) = m.args();
+    let Some(Z::In(st)) = m.fw.zlib.streams.get_mut(&strm) else {
+        m.ret_i32(Z_STREAM_ERROR);
+        return;
+    };
+    let (wrap, window) = wrap_for(bits);
+    **st = new_inflate(wrap, window);
+    m.mem_mut().write_u32(strm + TOTAL_IN, 0);
+    m.mem_mut().write_u32(strm + TOTAL_OUT, 0);
+    m.mem_mut().write_u32(strm + ADLER, 1);
+    m.ret_i32(Z_OK);
+}
+
 fn deflate_init_with(m: &mut Machine, strm: GuestPtr, level: i32, bits: i32) {
     let (wrap, _) = wrap_for(bits);
     if wrap == Wrap::Auto {
@@ -614,6 +628,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_inflate", inflate),
     ("_inflateEnd", inflate_end),
     ("_inflateReset", inflate_reset),
+    ("_inflateReset2", inflate_reset2),
     ("_deflateInit_", deflate_init),
     ("_deflateInit2_", deflate_init2),
     ("_deflate", deflate),

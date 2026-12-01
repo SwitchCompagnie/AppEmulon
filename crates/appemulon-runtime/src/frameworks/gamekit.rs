@@ -67,6 +67,25 @@ fn authenticate(m: &mut Machine) {
     call_block_later(m, handler, &[e]);
 }
 
+fn authenticate_handler(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let r = m.fw.gamekit.authenticate_handler;
+    m.ret_u32(r);
+}
+
+fn set_authenticate_handler(m: &mut Machine) {
+    let (_this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    let h = if handler == 0 { 0 } else { crate::libc::blocks::copy_block(m, handler) };
+    let old = std::mem::replace(&mut m.fw.gamekit.authenticate_handler, h);
+    if old != 0 {
+        crate::libc::blocks::release_block(m, old);
+    }
+    if h != 0 {
+        let e = gk_error(m, COMMUNICATIONS_FAILURE);
+        call_block_later(m, h, &[NIL, e]);
+    }
+}
+
 fn load_friends(m: &mut Machine) {
     let (_this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
     let e = gk_error(m, NOT_AUTHENTICATED);
@@ -545,6 +564,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isUnderage", bool_no),
             ("friends", nil_getter),
             ("authenticateWithCompletionHandler:", authenticate),
+            ("authenticateHandler", authenticate_handler),
+            ("setAuthenticateHandler:", set_authenticate_handler),
             ("loadFriendsWithCompletionHandler:", load_friends),
         ],
     },
@@ -618,4 +639,5 @@ pub struct State {
     pub local_player: Id,
     matchmaker: Id,
     invite_handler: GuestPtr,
+    authenticate_handler: GuestPtr,
 }

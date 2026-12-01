@@ -341,13 +341,19 @@ fn set_value_for_key(m: &mut Machine) {
 fn pool_init(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     push_pool(m);
-    m.fw.foundation.pool_objects.push(this);
+    let tid = crate::thread::current_id(m);
+    m.fw.foundation.pool_objects.entry(tid).or_default().push(this);
     m.ret_u32(this);
 }
 
 fn pool_drain(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    while let Some(top) = m.fw.foundation.pool_objects.pop() {
+    let tid = crate::thread::current_id(m);
+    let owned = m.fw.foundation.pool_objects.get(&tid).is_some_and(|s| s.contains(&this));
+    if !owned {
+        m.crash(&format!("-[NSAutoreleasePool drain] on pool {this:#x} that is not in the current thread's pool stack"));
+    }
+    while let Some(top) = m.fw.foundation.pool_objects.get_mut(&tid).and_then(|s| s.pop()) {
         pop_pool(m);
         if top == this {
             break;

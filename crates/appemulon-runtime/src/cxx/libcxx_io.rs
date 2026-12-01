@@ -1145,6 +1145,20 @@ fn os_put(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn os_write(m: &mut Machine) {
+    let (this, p, n): (GuestPtr, GuestPtr, i32) = m.args();
+    let ios = ios_of(m, this);
+    if os_sentry_enter(m, ios) && n > 0 {
+        let data = m.mem().bytes(p, n as u32).to_vec();
+        let sb = m.mem().read_u32(ios + IOS_RDBUF);
+        if sputn(m, sb, &data) != n as u32 {
+            setstate(m, ios, BADBIT);
+        }
+    }
+    os_sentry_leave(m, ios);
+    m.ret_u32(this);
+}
+
 fn fill_char(m: &mut Machine, ios: GuestPtr) -> u8 {
     let f = m.mem().read_u32(ios + IOS_FILL);
     if f == EOF {
@@ -1505,6 +1519,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED2Ev", stream_d2),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERi", is_int),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE3putEc", os_put),
+    ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE5writeEPKci", os_write),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE5flushEv", os_flush),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE6sentryC1ERS3_", os_sentry_ctor),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE6sentryC2ERS3_", os_sentry_ctor),

@@ -120,8 +120,13 @@ fn device_identifier_for_vendor(m: &mut Machine) {
     let id = msg(m, bundle, "bundleIdentifier", &[]);
     let name = if id == NIL { String::new() } else { super::super::foundation::string::to_rust(m, id) };
     let vendor: String = name.rsplit_once('.').map(|(a, _)| a.to_string()).unwrap_or(name);
-    let a = fnv(0x4170_706c_6f6e, vendor.as_bytes());
-    let b = fnv(0x7665_6e64_6f72, vendor.as_bytes());
+    let r = stable_uuid(m, vendor.as_bytes());
+    m.ret_u32(r);
+}
+
+fn stable_uuid(m: &mut Machine, key: &[u8]) -> Id {
+    let a = fnv(0x4170_706c_6f6e, key);
+    let b = fnv(0x7665_6e64_6f72, key);
     let text = format!(
         "{:08X}-{:04X}-4{:03X}-{:04X}-{:012X}",
         (a >> 32) as u32,
@@ -134,8 +139,29 @@ fn device_identifier_for_vendor(m: &mut Machine) {
     let cls = objc::class_named(m, "NSUUID");
     let u = alloc_object(m, cls);
     let u = msg(m, u, "initWithUUIDString:", &[s]);
-    let r = autorelease(m, u);
+    autorelease(m, u)
+}
+
+fn identifier_manager_shared(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    if m.fw.uikit.identifier_manager == NIL {
+        let o = alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        m.fw.uikit.identifier_manager = o;
+    }
+    let r = m.fw.uikit.identifier_manager;
     m.ret_u32(r);
+}
+
+fn advertising_identifier(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let r = stable_uuid(m, b"advertising identifier");
+    m.ret_u32(r);
+}
+
+fn advertising_tracking_enabled(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(true);
 }
 
 fn device_battery_monitoring(m: &mut Machine) {
@@ -288,9 +314,19 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate { class: "UIActivityIndicatorView", class_methods: &[], instance_methods: &[("hidesWhenStopped", spinner_hides_when_stopped)] },
 ];
 
-pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
-    name: "UIUserNotificationSettings",
-    superclass: Some("NSObject"),
-    class_methods: &[("settingsForTypes:categories:", settings_for_types)],
-    instance_methods: &[("types", settings_types), ("categories", settings_categories), ("dealloc", settings_dealloc)],
-}];
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "UIUserNotificationSettings",
+        superclass: Some("NSObject"),
+        class_methods: &[("settingsForTypes:categories:", settings_for_types)],
+        instance_methods: &[("types", settings_types), ("categories", settings_categories), ("dealloc", settings_dealloc)],
+    },
+    ClassTemplate {
+        name: "ASIdentifierManager",
+        superclass: Some("NSObject"),
+        class_methods: &[("sharedManager", identifier_manager_shared)],
+        instance_methods: &[("advertisingIdentifier", advertising_identifier), ("isAdvertisingTrackingEnabled", advertising_tracking_enabled)],
+    },
+    ClassTemplate { name: "UITextPosition", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "UITextRange", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+];
