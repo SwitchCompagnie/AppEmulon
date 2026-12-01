@@ -2477,6 +2477,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ),
     ("__ZNSt18basic_stringstreamIcSt11char_traitsIcESaIcEED1Ev", fstream_dtor),
     ("__ZNSt18basic_stringstreamIcSt11char_traitsIcESaIcEED2Ev", fstream_dtor),
+    ("__ZNSt19basic_istringstreamIcSt11char_traitsIcESaIcEED1Ev", fstream_dtor),
+    ("__ZNSt19basic_istringstreamIcSt11char_traitsIcESaIcEED2Ev", fstream_dtor),
     ("__ZNKSt12__basic_fileIcE7is_openEv", basic_file_is_open),
     ("__ZNKSt15basic_stringbufIcSt11char_traitsIcESaIcEE3strEv", stringbuf_str),
     ("__ZNKSt18basic_stringstreamIcSt11char_traitsIcESaIcEE3strEv", sstream_str),

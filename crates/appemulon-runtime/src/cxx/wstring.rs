@@ -459,6 +459,18 @@ fn ctor_substr(m: &mut Machine) {
     m.ret_u32(s);
 }
 
+fn substr(m: &mut Machine) {
+    let (dest, o, pos, n): (GuestPtr, GuestPtr, u32, u32) = m.args();
+    let all = contents(m, o);
+    if pos as usize > all.len() {
+        super::except::throw_std(m, "St12out_of_range", "basic_string::substr");
+    }
+    let end = (pos as usize).saturating_add(n as usize).min(all.len());
+    let part = all[pos as usize..end].to_vec();
+    construct(m, dest, &part);
+    m.ret_u32(dest);
+}
+
 fn ctor_fill(m: &mut Machine) {
     let (s, n, c, _alloc): (GuestPtr, u32, u32, GuestPtr) = m.args();
     let chars = vec![c; n as usize];
@@ -521,6 +533,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSbIwSt11char_traitsIwESaIwEEC1ERKS2_", ctor_copy),
     ("__ZNSbIwSt11char_traitsIwESaIwEEC2ERKS2_", ctor_copy),
     ("__ZNSbIwSt11char_traitsIwESaIwEEC1ERKS2_mm", ctor_substr),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE6substrEmm", substr),
     ("__ZNSbIwSt11char_traitsIwESaIwEEC2ERKS2_mm", ctor_substr),
     ("__ZNSbIwSt11char_traitsIwESaIwEEC1EmwRKS1_", ctor_fill),
     ("__ZNSbIwSt11char_traitsIwESaIwEEC2EmwRKS1_", ctor_fill),

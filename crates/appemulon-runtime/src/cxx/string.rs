@@ -295,6 +295,18 @@ fn erase(m: &mut Machine) {
     m.ret_u32(s);
 }
 
+fn erase_at(m: &mut Machine) {
+    let (s, at): (GuestPtr, GuestPtr) = m.args();
+    let pos = at.wrapping_sub(data_ptr(m, s));
+    if pos >= length(m, s) {
+        m.crash(&format!("std::string::erase(iterator) with an iterator {at:#x} outside the string"));
+    }
+    mutate(m, s, pos, 1, 0);
+    leak_now(m, s);
+    let r = data_ptr(m, s) + pos;
+    m.ret_u32(r);
+}
+
 fn append_cstr_n(m: &mut Machine) {
     let (s, p, n): (GuestPtr, GuestPtr, u32) = m.args();
     let bytes = m.mem().bytes(p, n).to_vec();
@@ -947,6 +959,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSs7compareERKSs", compare_str),
     ("__ZNSs12_M_leak_hardEv", leak_hard),
     ("__ZNSs5eraseEmm", erase),
+    ("__ZNSs5eraseEN9__gnu_cxx17__normal_iteratorIPcSsEE", erase_at),
     ("__ZNSs6appendEPKcm", append_cstr_n),
     ("__ZNSs6appendERKSs", append_str),
     ("__ZNSs6appendERKSsmm", append_str_range),
