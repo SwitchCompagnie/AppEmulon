@@ -4,7 +4,7 @@ pub mod libcxx_io;
 pub mod stream;
 pub mod string;
 pub mod wstring;
-mod tree;
+pub(crate) mod tree;
 
 use crate::frameworks::DataFn;
 use crate::{HostFn, Machine};

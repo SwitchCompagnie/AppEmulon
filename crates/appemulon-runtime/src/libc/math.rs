@@ -259,6 +259,9 @@ const FLOATUNDISF: [u32; 19] = [
     0xE12FFF1E,
 ];
 const MULDI3: [u32; 5] = [0xE00C0390, 0xE02CC291, 0xE0810290, 0xE081100C, 0xE12FFF1E];
+const STRLEN: [u32; 7] = [0xE1A0C000, 0xE4DC3001, 0xE3530000, 0x1AFFFFFC, 0xE04C0000, 0xE2400001, 0xE12FFF1E];
+const FABS: [u32; 2] = [0xE3C11102, 0xE12FFF1E];
+const FABSF: [u32; 2] = [0xE3C00102, 0xE12FFF1E];
 
 pub const GUEST_CODE: &[(&str, &[u32], bool)] = &[
     ("___divsi3", &DIVSI3, false),
@@ -282,6 +285,9 @@ pub const GUEST_CODE: &[(&str, &[u32], bool)] = &[
     ("___floatdisf", &FLOATDISF, false),
     ("___floatundisf", &FLOATUNDISF, false),
     ("___muldi3", &MULDI3, false),
+    ("_strlen", &STRLEN, false),
+    ("_fabs", &FABS, false),
+    ("_fabsf", &FABSF, false),
 ];
 
 fn muldi3(m: &mut Machine) {
@@ -656,6 +662,88 @@ mod tests {
         }
         assert_eq!(r.call(get, [768, 0, 0, 0]), None);
         assert_eq!(r.call(set, [768, 1, 0, 0]), None);
+    }
+
+    #[test]
+    fn small_routines() {
+        const BUF: u32 = 0x40_0000;
+        let mut r = Rig::new();
+        let len = r.load(&STRLEN, false);
+        let abs = r.load(&FABS, false);
+        let absf = r.load(&FABSF, false);
+        for n in 0..300u32 {
+            let s: Vec<u8> = (0..n).map(|_| (r.next() % 255) as u8 + 1).chain([0, 7]).collect();
+            r.cpu.mem_mut().write_bytes(BUF + n % 4, &s);
+            assert_eq!(r.call(len, [BUF + n % 4, 0, 0, 0]).unwrap().0, n);
+        }
+        for x in [0.0, -0.0, -1.5, 3.25, f64::NAN, -f64::NAN, f64::NEG_INFINITY, -1e-310] {
+            let (lo, hi) = lo_hi(x.to_bits());
+            assert_eq!(join(r.call(abs, [lo, hi, 0, 0]).unwrap()), x.abs().to_bits());
+            let f = x as f32;
+            assert_eq!(r.call(absf, [f.to_bits(), 0, 0, 0]).unwrap().0, f.abs().to_bits());
+        }
+    }
+
+    #[test]
+    fn tree_walk() {
+        use crate::cxx::tree::{DECREMENT, INCREMENT};
+        const NODES: u32 = 0x40_0000;
+        let mut r = Rig::new();
+        let inc = r.load(&INCREMENT, false);
+        let dec = r.load(&DECREMENT, false);
+        for round in 0..200u32 {
+            let n = round % 40 + 1;
+            let header = NODES;
+            let node = |i: u32| NODES + 16 * (i + 1);
+            let mut keys: Vec<u64> = (0..n).map(|_| r.next()).collect();
+            keys.sort();
+            keys.dedup();
+            let n = keys.len() as u32;
+            let mut order: Vec<u32> = (0..n).collect();
+            for i in (1..order.len()).rev() {
+                let j = (r.next() % (i as u64 + 1)) as usize;
+                order.swap(i, j);
+            }
+            let mut mem = std::collections::HashMap::new();
+            let mut root = 0u32;
+            for &i in &order {
+                let p = node(i);
+                mem.insert(p, [(r.next() % 2) as u32, 0, 0, 0]);
+                if root == 0 {
+                    root = p;
+                    continue;
+                }
+                let mut cur = root;
+                loop {
+                    let ci = (cur - NODES) / 16 - 1;
+                    let slot = if keys[i as usize] < keys[ci as usize] { 2 } else { 3 };
+                    let next = mem[&cur][slot];
+                    if next == 0 {
+                        mem.get_mut(&cur).unwrap()[slot] = p;
+                        mem.get_mut(&p).unwrap()[1] = cur;
+                        break;
+                    }
+                    cur = next;
+                }
+            }
+            mem.get_mut(&root).unwrap()[0] = 1;
+            mem.get_mut(&root).unwrap()[1] = header;
+            mem.insert(header, [0, root, node(0), node(n - 1)]);
+            for (p, f) in &mem {
+                for (k, v) in f.iter().enumerate() {
+                    r.cpu.mem_mut().write_u32(p + k as u32 * 4, *v);
+                }
+            }
+            let mut x = node(0);
+            for i in 1..=n {
+                x = r.call(inc, [x, 0, 0, 0]).unwrap().0;
+                assert_eq!(x, if i == n { header } else { node(i) });
+            }
+            for i in (0..n).rev() {
+                x = r.call(dec, [x, 0, 0, 0]).unwrap().0;
+                assert_eq!(x, node(i));
+            }
+        }
     }
 
     #[test]

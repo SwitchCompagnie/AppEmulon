@@ -4,6 +4,22 @@ use appemulon_cpu::GuestPtr;
 const RED: u32 = 0;
 const BLACK: u32 = 1;
 
+pub const INCREMENT: [u32; 19] = [
+    0xE590300C, 0xE3530000, 0x0A000005, 0xE1A00003, 0xE5903008, 0xE3530000, 0x11A00003, 0x1AFFFFFB, 0xE12FFF1E, 0xE5902004, 0xE592300C, 0xE1500003, 0x01A00002, 0x05922004, 0x0AFFFFFA, 0xE590300C, 0xE1530002, 0x11A00002, 0xE12FFF1E,
+];
+
+pub const DECREMENT: [u32; 25] = [
+    0xE5903000, 0xE3530000, 0x1A000004, 0xE5903004, 0xE5933004, 0xE1530000, 0x0590000C, 0x012FFF1E, 0xE5903008, 0xE3530000, 0x0A000005, 0xE1A00003, 0xE590300C, 0xE3530000, 0x11A00003, 0x1AFFFFFB, 0xE12FFF1E, 0xE5902004,
+    0xE5923008, 0xE1500003, 0x01A00002, 0x05922004, 0x0AFFFFFA, 0xE1A00002, 0xE12FFF1E,
+];
+
+pub const GUEST_CODE: &[(&str, &[u32], bool)] = &[
+    ("__ZSt18_Rb_tree_incrementPSt18_Rb_tree_node_base", &INCREMENT, false),
+    ("__ZSt18_Rb_tree_incrementPKSt18_Rb_tree_node_base", &INCREMENT, false),
+    ("__ZSt18_Rb_tree_decrementPSt18_Rb_tree_node_base", &DECREMENT, false),
+    ("__ZSt18_Rb_tree_decrementPKSt18_Rb_tree_node_base", &DECREMENT, false),
+];
+
 fn color(m: &Machine, n: GuestPtr) -> u32 {
     m.mem().read_u32(n)
 }
