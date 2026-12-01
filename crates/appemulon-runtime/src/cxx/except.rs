@@ -45,7 +45,7 @@ pub fn type_info(m: &mut Machine, key: &'static str) -> GuestPtr {
         return *p;
     }
     let (kind, extra): (&'static str, Vec<u32>) = match key {
-        "St9exception" | "St8bad_cast" | "St9bad_alloc" => {
+        "St9exception" | "St8bad_cast" | "St10bad_typeid" | "St9bad_alloc" => {
             if key == "St9exception" {
                 ("class", vec![])
             } else {
@@ -333,6 +333,7 @@ fn std_vtable(m: &mut Machine, ti_key: &'static str) -> GuestPtr {
     let key: &'static str = match ti_key {
         "St9exception" => "vt.exception",
         "St8bad_cast" => "vt.bad_cast",
+        "St10bad_typeid" => "vt.bad_typeid",
         "St9bad_alloc" => "vt.bad_alloc",
         "St11logic_error" => "vt.logic_error",
         "St13runtime_error" => "vt.runtime_error",
@@ -346,7 +347,7 @@ fn std_vtable(m: &mut Machine, ti_key: &'static str) -> GuestPtr {
         return *v;
     }
     let ti = type_info(m, ti_key);
-    let carries = !matches!(ti_key, "St9exception" | "St8bad_cast" | "St9bad_alloc");
+    let carries = !matches!(ti_key, "St9exception" | "St8bad_cast" | "St10bad_typeid" | "St9bad_alloc");
     let (d1, d0, what) = if carries {
         let w = match m.fw.cxx.except.vtables.get("what") {
             Some(w) => *w,
@@ -551,6 +552,14 @@ fn throw_bad_cast(m: &mut Machine) {
     throw_object(m, obj, ti, 0);
 }
 
+fn throw_bad_typeid(m: &mut Machine) {
+    let obj = m.heap.alloc(4);
+    let vt = std_vtable(m, "St10bad_typeid");
+    m.mem_mut().write_u32(obj, vt + 8);
+    let ti = type_info(m, "St10bad_typeid");
+    throw_object(m, obj, ti, 0);
+}
+
 fn new_nothrow(m: &mut Machine) {
     let (size, _nt): (u32, GuestPtr) = m.args();
     let p = crate::libc::stdlib::guest_alloc(m, size.max(1));
@@ -574,6 +583,7 @@ ti_data!(ti_exception, "St9exception");
 ti_data!(ti_logic_error, "St11logic_error");
 ti_data!(ti_runtime_error, "St13runtime_error");
 ti_data!(ti_bad_cast, "St8bad_cast");
+ti_data!(ti_bad_typeid, "St10bad_typeid");
 ti_data!(ti_pkc, "PKc");
 ti_data!(ti_pc, "Pc");
 ti_data!(ti_b, "b");
@@ -699,6 +709,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZSt17__throw_bad_allocv", throw_bad_alloc),
     ("__ZSt16__throw_bad_castv", throw_bad_cast),
     ("___cxa_bad_cast", throw_bad_cast),
+    ("___cxa_bad_typeid", throw_bad_typeid),
     ("__ZnwmRKSt9nothrow_t", new_nothrow),
     ("__ZnamRKSt9nothrow_t", new_nothrow),
     ("__ZdlPvRKSt9nothrow_t", delete_nothrow),
@@ -710,6 +721,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__ZTISt11logic_error", ti_logic_error),
     ("__ZTISt13runtime_error", ti_runtime_error),
     ("__ZTISt8bad_cast", ti_bad_cast),
+    ("__ZTISt10bad_typeid", ti_bad_typeid),
     ("__ZTISt9bad_alloc", ti_bad_alloc),
     ("__ZTVSt9bad_alloc", vt_bad_alloc),
     ("__ZTIPKc", ti_pkc),

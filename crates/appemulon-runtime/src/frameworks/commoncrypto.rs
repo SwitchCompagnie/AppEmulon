@@ -10,6 +10,18 @@ pub struct State {
     sha256: HashMap<GuestPtr, sha2::Sha256>,
     md5: HashMap<GuestPtr, md5::Md5>,
     hmac: HashMap<GuestPtr, (u32, Vec<u8>, Vec<u8>)>,
+    cryptors: HashMap<GuestPtr, Cryptor>,
+}
+
+enum Engine {
+    Block { cipher: Cipher, bs: usize, chain: Vec<u8>, pad: bool, ecb: bool },
+    Stream { s: Vec<u8>, i: usize, j: usize },
+}
+
+struct Cryptor {
+    encrypt: bool,
+    engine: Engine,
+    pending: Vec<u8>,
 }
 
 fn one_shot<D: Digest>(m: &mut Machine) {
@@ -237,12 +249,7 @@ fn run_blocks(cipher: &Cipher, data: &mut [u8], iv: &[u8], encrypt: bool, ecb: b
 }
 
 fn rc4(key: &[u8], data: &mut [u8]) {
-    let mut s: Vec<u8> = (0..=255).collect();
-    let mut j = 0usize;
-    for i in 0..256 {
-        j = (j + s[i] as usize + key[i % key.len()] as usize) & 255;
-        s.swap(i, j);
-    }
+    let mut s = rc4_state(key);
     let (mut i, mut j) = (0usize, 0usize);
     for b in data.iter_mut() {
         i = (i + 1) & 255;
@@ -381,6 +388,11 @@ fn hmac_for(m: &mut Machine, alg: u32, k: &[u8], d: &[u8]) -> Vec<u8> {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CCHmac", cc_hmac),
+    ("_CCCryptorCreate", cryptor_create),
+    ("_CCCryptorUpdate", cryptor_update),
+    ("_CCCryptorFinal", cryptor_final),
+    ("_CCCryptorRelease", cryptor_release),
+    ("_CCCryptorGetOutputLength", cryptor_output_length),
     ("_CCHmacInit", hmac_init),
     ("_CCHmacUpdate", hmac_update),
     ("_CCHmacFinal", hmac_final),
@@ -401,3 +413,166 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CC_SHA256_Final", sha256_final),
     ("_CCCrypt", crypt),
 ];
+
+fn rc4_state(key: &[u8]) -> Vec<u8> {
+    let mut s: Vec<u8> = (0..=255).collect();
+    let mut j = 0usize;
+    for i in 0..256 {
+        j = (j + s[i] as usize + key[i % key.len()] as usize) & 255;
+        s.swap(i, j);
+    }
+    s
+}
+
+fn cryptor_create(m: &mut Machine) {
+    let (op, alg, options, key, key_len, iv, out_ref): (u32, u32, u32, GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    let key_bytes = if key_len == 0 { Vec::new() } else { m.mem().bytes(key, key_len).to_vec() };
+    let engine = if alg == 4 {
+        if key_bytes.is_empty() {
+            m.ret_i32(PARAM_ERROR);
+            return;
+        }
+        Engine::Stream { s: rc4_state(&key_bytes), i: 0, j: 0 }
+    } else {
+        match block_cipher(alg, &key_bytes) {
+            None if matches!(alg, 0..=2) => {
+                m.ret_i32(PARAM_ERROR);
+                return;
+            }
+            None => m.crash(&format!("CCCryptorCreate algorithm {alg} (CAST/RC2/Blowfish) is not implemented")),
+            Some(cipher) => {
+                let bs = if alg == 0 { 16 } else { 8 };
+                let ecb = options & 2 != 0;
+                let chain = if iv == 0 || ecb { vec![0u8; bs] } else { m.mem().bytes(iv, bs as u32).to_vec() };
+                Engine::Block { cipher, bs, chain, pad: options & 1 != 0, ecb }
+            }
+        }
+    };
+    let h = m.heap.alloc(16);
+    m.fw.crypto.cryptors.insert(h, Cryptor { encrypt: op == 0, engine, pending: Vec::new() });
+    m.mem_mut().write_u32(out_ref, h);
+    m.ret_i32(0);
+}
+
+fn take_ready(c: &mut Cryptor, input: &[u8], last: bool) -> Result<Vec<u8>, i32> {
+    c.pending.extend_from_slice(input);
+    match &mut c.engine {
+        Engine::Stream { s, i, j } => {
+            let mut data = std::mem::take(&mut c.pending);
+            for b in data.iter_mut() {
+                *i = (*i + 1) & 255;
+                *j = (*j + s[*i] as usize) & 255;
+                s.swap(*i, *j);
+                *b ^= s[(s[*i] as usize + s[*j] as usize) & 255];
+            }
+            Ok(data)
+        }
+        Engine::Block { cipher, bs, chain, pad, ecb } => {
+            let bs = *bs;
+            if last && c.encrypt && *pad {
+                let n = bs - c.pending.len() % bs;
+                c.pending.extend(std::iter::repeat_n(n as u8, n));
+            }
+            if last && c.pending.len() % bs != 0 {
+                return Err(ALIGNMENT_ERROR);
+            }
+            let mut take = c.pending.len() / bs * bs;
+            if !last && !c.encrypt && *pad && take == c.pending.len() && take > 0 {
+                take -= bs;
+            }
+            let mut data: Vec<u8> = c.pending.drain(..take).collect();
+            if data.is_empty() {
+                return Ok(data);
+            }
+            let next_chain = if c.encrypt { None } else { Some(data[data.len() - bs..].to_vec()) };
+            run_blocks(cipher, &mut data, chain, c.encrypt, *ecb);
+            if !*ecb {
+                *chain = next_chain.unwrap_or_else(|| data[data.len() - bs..].to_vec());
+            }
+            if last && !c.encrypt && *pad {
+                let n = data.last().copied().unwrap_or(0) as usize;
+                if n == 0 || n > bs || n > data.len() || !data[data.len() - n..].iter().all(|b| *b as usize == n) {
+                    return Err(DECODE_ERROR);
+                }
+                data.truncate(data.len() - n);
+            }
+            Ok(data)
+        }
+    }
+}
+
+fn finish_output(m: &mut Machine, result: Result<Vec<u8>, i32>, out: GuestPtr, out_avail: u32, moved: GuestPtr) {
+    match result {
+        Ok(bytes) => {
+            if moved != 0 {
+                m.mem_mut().write_u32(moved, bytes.len() as u32);
+            }
+            if bytes.len() as u32 > out_avail {
+                m.ret_i32(BUFFER_TOO_SMALL);
+                return;
+            }
+            m.mem_mut().write_bytes(out, &bytes);
+            m.ret_i32(0);
+        }
+        Err(e) => {
+            if moved != 0 {
+                m.mem_mut().write_u32(moved, 0);
+            }
+            m.ret_i32(e);
+        }
+    }
+}
+
+fn cryptor_update(m: &mut Machine) {
+    let (h, input, in_len, out, out_avail, moved): (GuestPtr, GuestPtr, u32, GuestPtr, u32, GuestPtr) = m.args();
+    let data = if in_len == 0 { Vec::new() } else { m.mem().bytes(input, in_len).to_vec() };
+    let Some(mut c) = m.fw.crypto.cryptors.remove(&h) else {
+        m.ret_i32(PARAM_ERROR);
+        return;
+    };
+    let r = take_ready(&mut c, &data, false);
+    m.fw.crypto.cryptors.insert(h, c);
+    finish_output(m, r, out, out_avail, moved);
+}
+
+fn cryptor_final(m: &mut Machine) {
+    let (h, out, out_avail, moved): (GuestPtr, GuestPtr, u32, GuestPtr) = m.args();
+    let Some(mut c) = m.fw.crypto.cryptors.remove(&h) else {
+        m.ret_i32(PARAM_ERROR);
+        return;
+    };
+    let r = take_ready(&mut c, &[], true);
+    m.fw.crypto.cryptors.insert(h, c);
+    finish_output(m, r, out, out_avail, moved);
+}
+
+fn cryptor_release(m: &mut Machine) {
+    let (h,): (GuestPtr,) = m.args();
+    if m.fw.crypto.cryptors.remove(&h).is_some() {
+        m.heap.free(h);
+        m.ret_i32(0);
+    } else {
+        m.ret_i32(PARAM_ERROR);
+    }
+}
+
+fn cryptor_output_length(m: &mut Machine) {
+    let (h, in_len, last): (GuestPtr, u32, bool) = m.args();
+    let Some(c) = m.fw.crypto.cryptors.get(&h) else {
+        m.ret_u32(0);
+        return;
+    };
+    let total = c.pending.len() as u32 + in_len;
+    let r = match &c.engine {
+        Engine::Stream { .. } => total,
+        Engine::Block { bs, pad, .. } => {
+            let bs = *bs as u32;
+            if last && c.encrypt && *pad {
+                (total / bs + 1) * bs
+            } else {
+                total / bs * bs
+            }
+        }
+    };
+    m.ret_u32(r);
+}

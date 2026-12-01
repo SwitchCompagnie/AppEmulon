@@ -1780,6 +1780,9 @@ fn fstream_ctor_rw(m: &mut Machine) {
 fn ifstream_open(m: &mut Machine) {
     fstream_open(m, &IFSTREAM)
 }
+fn ofstream_open(m: &mut Machine) {
+    fstream_open(m, &OFSTREAM)
+}
 fn fstream_open_rw(m: &mut Machine) {
     fstream_open(m, &FSTREAM)
 }
@@ -1796,6 +1799,12 @@ fn fstream_close_rw(m: &mut Machine) {
 fn ifstream_ctor_default(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     construct(m, this, &IFSTREAM, FILEBUF_SIZE, Backing::File { file: None });
+    m.ret_u32(this);
+}
+
+fn ofstream_ctor_default(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    construct(m, this, &OFSTREAM, FILEBUF_SIZE, Backing::File { file: None });
     m.ret_u32(this);
 }
 
@@ -2426,6 +2435,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
         ofstream_ctor,
     ),
     ("__ZNSt14basic_ofstreamIcSt11char_traitsIcEED1Ev", fstream_dtor),
+    ("__ZNSt14basic_ofstreamIcSt11char_traitsIcEEC1Ev", ofstream_ctor_default),
+    ("__ZNSt14basic_ofstreamIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode", ofstream_open),
     (
         "__ZNSt18basic_stringstreamIcSt11char_traitsIcESaIcEEC1ERKSsSt13_Ios_Openmode",
         sstream_ctor_str,

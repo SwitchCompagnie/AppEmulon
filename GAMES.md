@@ -82,6 +82,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | Bomberman Dojo | 1.0.1 | Plays its intro story |
 | Bomberman Touch 2: Volcano Party | 2.0 | Reaches the main menu |
 | BMW Sauber F1 Team Racing 09 | 1.0.2 | Reaches the title menu |
+| Max Payne Mobile | 1.0.1 | Plays its intro |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |
