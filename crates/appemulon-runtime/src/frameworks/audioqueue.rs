@@ -11,6 +11,8 @@ use symphonia::core::formats::Packet;
 
 const ERR_INVALID_QUEUE: i32 = -50;
 const ERR_INVALID_BUFFER: i32 = -66687;
+const ERR_INVALID_DEVICE: i32 = -66683;
+const ERR_CANNOT_START: i32 = -66681;
 const PROP_IS_RUNNING: u32 = u32::from_be_bytes(*b"aqrn");
 const PARAM_VOLUME: u32 = 1;
 const PARAM_PAN: u32 = 13;
@@ -40,6 +42,12 @@ pub struct Queue {
     pending: VecDeque<(u32, Vec<f32>)>,
     carry: Vec<f32>,
     carry_pos: f64,
+    input: bool,
+    ready: VecDeque<GuestPtr>,
+    stamp: GuestPtr,
+    recorded: f64,
+    metering: bool,
+    levels: Vec<(f32, f32)>,
 }
 
 #[derive(Default)]
@@ -57,6 +65,30 @@ fn new_output(m: &mut Machine) {
         ));
     }
     let voice = mixer(m).add_stream();
+    create_queue(m, format, callback, user, voice, false, out);
+}
+
+fn new_input(m: &mut Machine) {
+    let (fmt, callback, user, _runloop, _mode, _flags, out): (GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr, u32, GuestPtr) = m.args();
+    let format = Asbd::read(m, fmt);
+    if format.format != LPCM {
+        m.crash(&format!(
+            "AudioQueueNewInput: recording format '{}' is not implemented yet",
+            String::from_utf8_lossy(&format.format.to_be_bytes())
+        ));
+    }
+    if format.flags & 32 != 0 && format.channels > 1 {
+        m.crash("AudioQueueNewInput: non-interleaved multichannel recording is not implemented yet");
+    }
+    if !super::mic::host_has_input() {
+        m.ret_i32(ERR_INVALID_DEVICE);
+        return;
+    }
+    create_queue(m, format, callback, user, 0, true, out);
+}
+
+fn create_queue(m: &mut Machine, format: Asbd, callback: GuestPtr, user: GuestPtr, voice: u64, input: bool, out: GuestPtr) {
+    let stamp = if input { m.alloc_static(64) } else { 0 };
     let h = m.alloc_static(4);
     m.fw.audioqueue.queues.insert(
         h,
@@ -78,6 +110,12 @@ fn new_output(m: &mut Machine) {
             pending: VecDeque::new(),
             carry: Vec::new(),
             carry_pos: 0.0,
+            input,
+            ready: VecDeque::new(),
+            stamp,
+            recorded: 0.0,
+            metering: false,
+            levels: Vec::new(),
         },
     );
     m.mem_mut().write_u32(out, h);
@@ -217,6 +255,11 @@ fn enqueue_with_parameters(m: &mut Machine) {
 fn enqueue_impl(m: &mut Machine, q: GuestPtr, b: GuestPtr, ndesc: u32, descs: GuestPtr, trim_start: u32, trim_end: u32) {
     if !m.fw.audioqueue.queues.get(&q).is_some_and(|x| x.buffers.contains(&b)) {
         m.ret_i32(if m.fw.audioqueue.queues.contains_key(&q) { ERR_INVALID_BUFFER } else { ERR_INVALID_QUEUE });
+        return;
+    }
+    if let Some(queue) = m.fw.audioqueue.queues.get_mut(&q).filter(|x| x.input) {
+        queue.ready.push_back(b);
+        m.ret_i32(0);
         return;
     }
     let data = m.mem().read_u32(b + BUF_DATA);
@@ -417,9 +460,16 @@ fn set_running(m: &mut Machine, q: GuestPtr, running: bool) {
 
 fn start(m: &mut Machine) {
     let (q, _time): (GuestPtr, GuestPtr) = m.args();
-    if !m.fw.audioqueue.queues.contains_key(&q) {
+    let Some(input) = m.fw.audioqueue.queues.get(&q).map(|x| x.input) else {
         m.ret_i32(ERR_INVALID_QUEUE);
         return;
+    };
+    if input {
+        if let Err(e) = super::mic::start(m) {
+            eprintln!("appemulon: AudioQueueStart: {e}");
+            m.ret_i32(ERR_CANNOT_START);
+            return;
+        }
     }
     set_running(m, q, true);
     m.ret_i32(0);
@@ -427,11 +477,17 @@ fn start(m: &mut Machine) {
 
 fn pause(m: &mut Machine) {
     let (q,): (GuestPtr,) = m.args();
-    let Some(voice) = m.fw.audioqueue.queues.get(&q).map(|x| x.voice) else {
+    let Some((voice, input)) = m.fw.audioqueue.queues.get(&q).map(|x| (x.voice, x.input)) else {
         m.ret_i32(ERR_INVALID_QUEUE);
         return;
     };
-    mixer(m).with_stream(voice, |s| s.playing = false);
+    if input {
+        if let Some(queue) = m.fw.audioqueue.queues.get_mut(&q) {
+            queue.running = false;
+        }
+    } else {
+        mixer(m).with_stream(voice, |s| s.playing = false);
+    }
     m.ret_i32(0);
 }
 
@@ -451,6 +507,17 @@ fn stop(m: &mut Machine) {
         m.ret_i32(ERR_INVALID_QUEUE);
         return;
     };
+    if m.fw.audioqueue.queues.get(&q).is_some_and(|x| x.input) {
+        if !immediate {
+            pump_input(m, q);
+        }
+        if let Some(queue) = m.fw.audioqueue.queues.get_mut(&q) {
+            queue.ready.clear();
+        }
+        set_running(m, q, false);
+        m.ret_i32(0);
+        return;
+    }
     if immediate || !running {
         flush_chunks(m, q);
         if let Some(v) = m.fw.audioqueue.queues.get(&q).map(|x| x.voice) {
@@ -605,6 +672,9 @@ fn get_property(m: &mut Machine) {
         b"aqmc" => queue.cookie.clone(),
         b"aqcl" => queue.layout.clone(),
         b"aqsr" => device_rate.to_le_bytes().to_vec(),
+        b"aqme" => (queue.metering as u32).to_le_bytes().to_vec(),
+        b"aqmv" => meter_bytes(queue, false),
+        b"aqmd" => meter_bytes(queue, true),
         b"aqdc" => 2u32.to_le_bytes().to_vec(),
         b"aqft" => {
             let f = queue.format;
@@ -622,6 +692,25 @@ fn get_property(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn decibels(v: f32) -> f32 {
+    if v <= 0.0 {
+        -160.0
+    } else {
+        (20.0 * v.log10()).max(-160.0)
+    }
+}
+
+fn meter_bytes(queue: &Queue, db: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    for c in 0..queue.format.channels.max(1) as usize {
+        let (avg, peak) = queue.levels.get(c).copied().unwrap_or((0.0, 0.0));
+        let (avg, peak) = if db { (decibels(avg), decibels(peak)) } else { (avg, peak) };
+        out.extend(avg.to_le_bytes());
+        out.extend(peak.to_le_bytes());
+    }
+    out
+}
+
 fn get_property_size(m: &mut Machine) {
     let (q, id, out): (GuestPtr, u32, GuestPtr) = m.args();
     let Some(queue) = m.fw.audioqueue.queues.get(&q) else {
@@ -633,6 +722,8 @@ fn get_property_size(m: &mut Machine) {
         b"aqmc" => queue.cookie.len() as u32,
         b"aqcl" => queue.layout.len() as u32,
         b"aqsr" => 8,
+        b"aqme" => 4,
+        b"aqmv" | b"aqmd" => queue.format.channels.max(1) * 8,
         b"aqdc" => 4,
         b"aqft" => 40,
         k => m.crash(&format!("AudioQueueGetPropertySize: property '{}' is not implemented yet", String::from_utf8_lossy(k))),
@@ -654,6 +745,7 @@ fn set_property(m: &mut Machine) {
             queue.decoder = None;
         }
         b"aqcl" => queue.layout = bytes,
+        b"aqme" => queue.metering = bytes.first().is_some_and(|v| *v != 0),
         k => m.crash(&format!("AudioQueueSetProperty: property '{}' is not implemented yet", String::from_utf8_lossy(k))),
     }
     m.ret_i32(0);
@@ -699,9 +791,61 @@ fn get_parameter(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn pump_input(m: &mut Machine, q: GuestPtr) {
+    loop {
+        let Some((b, format, cb, user, stamp, recorded)) = m
+            .fw
+            .audioqueue
+            .queues
+            .get(&q)
+            .filter(|x| x.running)
+            .and_then(|x| x.ready.front().map(|b| (*b, x.format, x.callback, x.user, x.stamp, x.recorded)))
+        else {
+            return;
+        };
+        let capacity = m.mem().read_u32(b + BUF_CAPACITY);
+        let frames = (capacity / format.bytes_per_frame.max(1)) as usize;
+        if frames == 0 || super::mic::available(m, format.rate) < frames {
+            return;
+        }
+        let samples = super::mic::read(m, frames, format.rate);
+        let channels = format.channels.max(1);
+        let mut bytes = Vec::with_capacity(frames * format.bytes_per_frame as usize);
+        for s in &samples {
+            for _ in 0..channels {
+                encode_sample(&mut bytes, *s, &format);
+            }
+        }
+        let peak = samples.iter().fold(0f32, |a, s| a.max(s.abs()));
+        let rms = (samples.iter().map(|s| s * s).sum::<f32>() / frames as f32).sqrt();
+        let data = m.mem().read_u32(b + BUF_DATA);
+        m.mem_mut().write_bytes(data, &bytes);
+        m.mem_mut().write_u32(b + BUF_SIZE, bytes.len() as u32);
+        m.mem_mut().write_u32(b + BUF_DESC_COUNT, 0);
+        let host = (m.now_seconds() * 1e9) as u64;
+        m.mem_mut().fill(stamp, 0, 64);
+        m.mem_mut().write_u64(stamp, recorded.to_bits());
+        m.mem_mut().write_u64(stamp + 8, host);
+        m.mem_mut().write_u64(stamp + 16, 1f64.to_bits());
+        m.mem_mut().write_u32(stamp + 56, 1 | 2 | 4);
+        if let Some(queue) = m.fw.audioqueue.queues.get_mut(&q) {
+            queue.ready.pop_front();
+            queue.recorded += frames as f64;
+            queue.levels = vec![(rms, peak); channels as usize];
+        }
+        if cb != 0 {
+            m.call_guest(cb, &[user, q, b, stamp, frames as u32, 0]);
+        }
+    }
+}
+
 pub fn pump(m: &mut Machine) {
     if m.fw.audioqueue.queues.is_empty() {
         return;
+    }
+    let inputs: Vec<GuestPtr> = m.fw.audioqueue.queues.iter().filter(|(_, x)| x.input && x.running).map(|(q, _)| *q).collect();
+    for q in inputs {
+        pump_input(m, q);
     }
     let voices: Vec<u64> = m.fw.audioqueue.queues.values().map(|x| x.voice).collect();
     let consumed = mixer(m).take_consumed_for(&voices);
@@ -724,6 +868,7 @@ pub fn pump(m: &mut Machine) {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_AudioQueueNewOutput", new_output),
+    ("_AudioQueueNewInput", new_input),
     ("_AudioQueueAllocateBuffer", allocate_buffer),
     ("_AudioQueueAllocateBufferWithPacketDescriptions", allocate_buffer_with_descs),
     ("_AudioQueueFreeBuffer", free_buffer),

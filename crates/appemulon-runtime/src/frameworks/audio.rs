@@ -60,7 +60,7 @@ fn session_get_property(m: &mut Machine) {
         let s = crate::foundation::string::new_string(m, "Speaker");
         s.to_le_bytes().to_vec()
     } else if id == fourcc(b"aiav") {
-        0u32.to_le_bytes().to_vec()
+        (super::mic::host_has_input() as u32).to_le_bytes().to_vec()
     } else if id == fourcc(b"acat") {
         m.fw.audio.properties.get(&id).cloned().unwrap_or_else(|| fourcc(b"solo").to_le_bytes().to_vec())
     } else if let Some(v) = m.fw.audio.properties.get(&id) {

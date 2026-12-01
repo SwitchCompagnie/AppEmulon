@@ -48,6 +48,8 @@ const ERR_INVALID_ELEMENT: i32 = -10877;
 const ERR_UNINITIALIZED: i32 = -10867;
 const ERR_FORMAT: i32 = -10868;
 const ERR_GRAPH_NODE: i32 = -10860;
+const ERR_INVALID_PROPERTY_VALUE: i32 = -10851;
+const ERR_FAILED_INITIALIZATION: i32 = -10875;
 
 const FLAG_FLOAT: u32 = 1;
 const FLAG_BIG_ENDIAN: u32 = 2;
@@ -86,6 +88,7 @@ pub struct Unit {
     bus_resample: HashMap<u32, (Vec<f32>, f64)>,
     notifies: Vec<(GuestPtr, GuestPtr)>,
     three_d: bool,
+    input_callback: Option<(GuestPtr, GuestPtr)>,
 }
 
 struct Graph {
@@ -196,6 +199,7 @@ fn new_unit(m: &mut Machine, sub: u32) -> GuestPtr {
             bus_resample: HashMap::new(),
             notifies: Vec::new(),
             three_d: sub == SUB_3D_MIXER,
+            input_callback: None,
         },
     );
     h
@@ -339,17 +343,27 @@ fn set_property(m: &mut Machine) {
             }
         }
         PROP_SET_INPUT_CALLBACK => {
-            if size < 8 { ERR_PARAM } else { 0 }
+            if size < 8 {
+                ERR_PARAM
+            } else {
+                let proc_ = m.mem().read_u32(data);
+                let refcon = m.mem().read_u32(data + 4);
+                if let Some(unit) = m.fw.audiounit.units.get_mut(&u) {
+                    unit.input_callback = if proc_ == 0 { None } else { Some((proc_, refcon)) };
+                }
+                0
+            }
         }
         PROP_ENABLE_IO => {
             let v = m.mem().read_u32(data);
-            if element == 1 && v != 0 {
-                m.crash("AudioUnitSetProperty: enabling RemoteIO microphone input (kAudioOutputUnitProperty_EnableIO on bus 1) is not implemented yet");
+            if element == 1 && v != 0 && !super::mic::host_has_input() {
+                ERR_INVALID_PROPERTY_VALUE
+            } else {
+                if let Some(unit) = m.fw.audiounit.units.get_mut(&u) {
+                    unit.enable_io.insert((scope, element), v);
+                }
+                0
             }
-            if let Some(unit) = m.fw.audiounit.units.get_mut(&u) {
-                unit.enable_io.insert((scope, element), v);
-            }
-            0
         }
         PROP_MAX_FRAMES => {
             let v = m.mem().read_u32(data);
@@ -592,7 +606,17 @@ fn uninitialize(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn mic_enabled(m: &Machine, u: GuestPtr) -> bool {
+    m.fw.audiounit.units.get(&u).is_some_and(|x| x.kind == Kind::Io && x.enable_io.iter().any(|((_, e), v)| *e == 1 && *v != 0))
+}
+
 fn start_unit(m: &mut Machine, u: GuestPtr) -> i32 {
+    if mic_enabled(m, u) {
+        if let Err(e) = super::mic::start(m) {
+            eprintln!("appemulon: AudioOutputUnitStart: {e}");
+            return ERR_FAILED_INITIALIZATION;
+        }
+    }
     let Some(unit) = m.fw.audiounit.units.get_mut(&u) else { return ERR_PARAM };
     if !unit.initialized {
         return ERR_UNINITIALIZED;
@@ -960,11 +984,17 @@ fn render(m: &mut Machine) {
         m.ret_i32(ERR_PARAM);
         return;
     };
-    if kind == Kind::Io && bus == 1 {
-        m.crash("AudioUnitRender on RemoteIO bus 1 (microphone input) is not implemented yet");
-    }
-    let f = format_of(m, u, SCOPE_OUTPUT, 0);
-    let samples = render_unit(m, u, frames, 0);
+    let (f, samples) = if kind == Kind::Io && bus == 1 {
+        if !mic_enabled(m, u) {
+            m.ret_i32(ERR_INVALID_ELEMENT);
+            return;
+        }
+        let f = format_of(m, u, SCOPE_OUTPUT, 1);
+        let mono = super::mic::read(m, frames as usize, f.rate);
+        (f, mono.iter().flat_map(|s| [*s, *s]).collect::<Vec<f32>>())
+    } else {
+        (format_of(m, u, SCOPE_OUTPUT, 0), render_unit(m, u, frames, 0))
+    };
     let width = f.bits.div_ceil(8).max(1) as usize;
     let ch = f.channels.max(1) as usize;
     let (nbuf, per_buf, _) = abl_layout(&f, frames);
@@ -1020,6 +1050,23 @@ fn pull(m: &mut Machine, u: GuestPtr) -> Option<u32> {
     };
     let frames = SLICE_FRAMES.min(max_frames);
     let rate = format_of(m, u, SCOPE_INPUT, 0).rate.round().max(1.0) as u32;
+    let input = m.fw.audiounit.units.get(&u).and_then(|x| x.input_callback);
+    if let (Some((proc_, refcon)), true) = (input, mic_enabled(m, u)) {
+        let scratch = m.heap.alloc(72);
+        m.mem_mut().fill(scratch, 0, 72);
+        let ts = scratch + 8;
+        let time = m.fw.audiounit.units.get(&u).map(|x| x.sample_time).unwrap_or(0.0);
+        let host = (m.now_seconds() * 1e9) as u64;
+        m.mem_mut().write_f64(ts, time);
+        m.mem_mut().write_u64(ts + 8, host);
+        m.mem_mut().write_f64(ts + 16, 1.0);
+        m.mem_mut().write_u32(ts + 56, 3);
+        m.call_guest(proc_, &[refcon, scratch, ts, 1, frames, 0]);
+        m.heap.free(scratch);
+        if !m.fw.audiounit.units.contains_key(&u) {
+            return None;
+        }
+    }
     let samples = render_unit(m, u, frames, 0);
     mixer(m).with_stream(voice, |s| s.chunks.push_back(Chunk { tag: 0, frames: samples, rate }));
     Some(frames)
@@ -1035,6 +1082,7 @@ pub fn pump_audio_threads(m: &mut Machine) {
     m.fw.audiounit.last_pump = now;
     m.fw.audiounit.pump_gap = gap.max(m.fw.audiounit.pump_gap * 0.5f64.powf(gap / 2.0));
     crate::frameworks::audioqueue::pump(m);
+    crate::frameworks::recorder::pump(m);
     pump(m);
     m.fw.audiounit.pumping = false;
 }

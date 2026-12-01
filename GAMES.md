@@ -106,6 +106,8 @@ Each game was tested with the version shown. Another version of the same game ma
 | Mafia Wars | 1.73 | Starts, then stops at its "internet connection required" screen (online-only game) |
 | CityVille Hometown | 1.035.14141 | Starts, then stops at its "connection lost" screen (online-only game) |
 | The Sims FreePlay | 1.0.1 | Starts, then stops at its "unable to connect" screen (online-only game) |
+| Call of Duty: Black Ops Zombies | 1.3.1 | Title screen |
+| Monsters Run | 1.3.1 | Main menu |
 
 Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
 

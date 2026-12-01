@@ -152,9 +152,14 @@ fn no(m: &mut Machine) {
     m.ret_bool(false);
 }
 
-fn zero(m: &mut Machine) {
+fn input_available(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
-    m.ret_u32(0);
+    m.ret_bool(super::mic::host_has_input());
+}
+
+fn input_channels(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(super::mic::host_has_input() as u32);
 }
 
 struct AccountType {
@@ -297,8 +302,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setPreferredIOBufferDuration:error:", set_preferred_buffer),
             ("preferredIOBufferDuration", preferred_buffer),
             ("currentHardwareOutputNumberOfChannels", output_channels),
-            ("currentHardwareInputNumberOfChannels", zero),
-            ("inputIsAvailable", no),
+            ("currentHardwareInputNumberOfChannels", input_channels),
+            ("inputIsAvailable", input_available),
         ],
     },
     ClassTemplate {

@@ -39,6 +39,8 @@ pub mod nativevideo;
 pub mod capture;
 pub mod movieplayer;
 pub mod misc;
+pub mod mic;
+pub mod recorder;
 pub mod mixer;
 pub mod openal;
 pub mod social;
@@ -70,6 +72,8 @@ pub struct State {
     pub audioqueue: audioqueue::State,
     pub audioconverter: audioconverter::State,
     pub audiounit: audiounit::State,
+    pub mic: mic::State,
+    pub recorder: recorder::State,
     pub security: security::State,
     pub avsession: avsession::State,
     pub capture: capture::State,
@@ -218,6 +222,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(cf3::CLASSES);
     v.push(cf5::CLASSES);
     v.push(cfheap::CLASSES);
+    v.push(recorder::CLASSES);
     v.push(cfdict::CLASSES);
     v.push(avplayer::CLASSES);
     v.push(libc::dispatch::CLASSES);
