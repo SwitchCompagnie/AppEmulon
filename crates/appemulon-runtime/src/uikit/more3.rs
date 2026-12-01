@@ -175,7 +175,28 @@ fn vc_attempt_rotation(m: &mut Machine) {
 }
 
 fn vc_status_bar_update(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let vc_based = m.bundle.info.get("UIViewControllerBasedStatusBarAppearance").and_then(|v| v.as_boolean()).unwrap_or(true);
+    if !vc_based {
+        return;
+    }
+    let hidden = msg(m, this, "prefersStatusBarHidden", &[]) & 0xff != 0;
+    m.fw.uikit.status_bar_hidden = hidden;
+}
+
+fn vc_nil(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn vc_zero(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_i32(0);
+}
+
+fn vc_status_bar_animation(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_i32(1);
 }
 
 fn vc_false(m: &mut Machine) {
@@ -306,6 +327,11 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         class_methods: &[("attemptRotationToDeviceOrientation", vc_attempt_rotation)],
         instance_methods: &[
             ("setNeedsStatusBarAppearanceUpdate", vc_status_bar_update),
+            ("prefersStatusBarHidden", vc_false),
+            ("preferredStatusBarStyle", vc_zero),
+            ("preferredStatusBarUpdateAnimation", vc_status_bar_animation),
+            ("childViewControllerForStatusBarHidden", vc_nil),
+            ("childViewControllerForStatusBarStyle", vc_nil),
             ("isBeingPresented", vc_false),
             ("isBeingDismissed", vc_false),
             ("setTransitioningDelegate:", vc_set_transitioning_delegate),
@@ -345,4 +371,12 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "UISearchDisplayController", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "TWRequest", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "NSPipe", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "NSLayoutConstraint", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "UIDatePicker", superclass: Some("UIControl"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "ALAssetsLibrary", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "CATextLayer", superclass: Some("CALayer"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "NSDataDetector", superclass: Some("NSRegularExpression"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "AVAssetReader", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "AVAssetReaderOutput", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "AVAssetReaderTrackOutput", superclass: Some("AVAssetReaderOutput"), class_methods: &[], instance_methods: &[] },
 ];

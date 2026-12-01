@@ -647,6 +647,8 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:", fm_enumerator_url),
         ],
     },
+    CategoryTemplate { class: "NSDictionary", class_methods: &[], instance_methods: &[("writeToURL:atomically:", data_write_url)] },
+    CategoryTemplate { class: "NSArray", class_methods: &[], instance_methods: &[("writeToURL:atomically:", data_write_url)] },
     CategoryTemplate {
         class: "NSData",
         class_methods: &[],

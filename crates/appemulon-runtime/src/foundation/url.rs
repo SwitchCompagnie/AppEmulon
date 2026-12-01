@@ -350,6 +350,17 @@ fn url_by_appending_path_component(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn url_by_appending_path_extension(m: &mut Machine) {
+    let (this, _sel, ext): (Id, Sel, Id) = m.args();
+    let s = url_string(m, this);
+    let e = to_rust(m, ext);
+    let slash = s.ends_with('/') && s.len() > 1;
+    let base = if slash { &s[..s.len() - 1] } else { s.as_str() };
+    let joined = if e.is_empty() { base.to_string() } else { format!("{base}.{}", percent_path(&e)) };
+    let r = new_url(m, &if slash { format!("{joined}/") } else { joined });
+    m.ret_u32(r);
+}
+
 fn url_is_equal(m: &mut Machine) {
     let (this, _sel, other): (Id, Sel, Id) = m.args();
     let a = url_string(m, this);
@@ -818,6 +829,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("lastPathComponent", last_path_component),
             ("isFileURL", is_file_url),
             ("URLByAppendingPathComponent:", url_by_appending_path_component),
+            ("URLByAppendingPathExtension:", url_by_appending_path_extension),
             ("isEqual:", url_is_equal),
             ("hash", url_hash),
             ("copyWithZone:", url_copy),

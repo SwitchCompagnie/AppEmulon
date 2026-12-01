@@ -231,6 +231,21 @@ fn isnand(m: &mut Machine) {
     m.ret_i32(x.is_nan() as i32);
 }
 
+fn isnanf(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_i32(x.is_nan() as i32);
+}
+
+fn isinff(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_i32(x.is_infinite() as i32);
+}
+
+fn isfinitef(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_i32(x.is_finite() as i32);
+}
+
 fn sincos_stret(m: &mut Machine) {
     let (dest, (x,)): (GuestPtr, (f64,)) = m.args_stret();
     let (s, c) = x.sin_cos();
@@ -616,6 +631,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("___exp10", exp10),
     ("___isfinited", isfinited),
     ("___isnand", isnand),
+    ("___isnanf", isnanf),
+    ("___isinff", isinff),
+    ("___isfinitef", isfinitef),
     ("___sincos_stret", sincos_stret),
     ("___sincosf_stret", sincosf_stret),
     ("___vsnprintf_chk", vsnprintf_chk),

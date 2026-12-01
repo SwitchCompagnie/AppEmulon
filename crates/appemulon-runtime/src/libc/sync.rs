@@ -350,7 +350,7 @@ fn attr_getdetachstate(m: &mut Machine) {
 
 fn attr_setstacksize(m: &mut Machine) {
     let (a, n): (GuestPtr, u32) = m.args();
-    if n < 0x4000 {
+    if n < 0x4000 || n % 0x1000 != 0 {
         m.ret_i32(EINVAL);
         return;
     }

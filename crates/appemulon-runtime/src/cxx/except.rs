@@ -706,6 +706,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt8bad_castC2Ev", bad_cast_ctor),
     ("__ZNSt9exceptionD1Ev", exception_dtor),
     ("__ZNSt9exceptionD2Ev", exception_dtor),
+    ("__ZNSt13bad_exceptionD2Ev", exception_dtor),
+    ("__ZNSt13bad_exceptionD1Ev", exception_dtor),
     ("__ZNKSt9exception4whatEv", exception_what),
     ("__ZNSt8bad_castD1Ev", exception_dtor),
     ("__ZNSt9bad_allocC1Ev", bad_alloc_ctor),
