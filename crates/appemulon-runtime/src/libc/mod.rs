@@ -73,7 +73,7 @@ pub struct State {
     pub stdout_file: GuestPtr,
     pub stderr_file: GuestPtr,
     pub stdio_ptrs: GuestPtr,
-    pub rand_state: u32,
+    pub rand_cell: GuestPtr,
     pub arc4_state: u64,
     pub env: HashMap<String, GuestPtr>,
     pub static_tm: GuestPtr,
@@ -169,6 +169,35 @@ pub fn sjlj_cell(m: &mut Machine) -> GuestPtr {
         m.fw.libc.sjlj_cell = c;
     }
     m.fw.libc.sjlj_cell
+}
+
+pub fn rand_cell(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.rand_cell == 0 {
+        let c = m.alloc_static(4);
+        m.mem_mut().write_u32(c, 0);
+        m.fw.libc.rand_cell = c;
+    }
+    m.fw.libc.rand_cell
+}
+
+pub fn set_rand_seed(m: &mut Machine, seed: u32) {
+    let c = rand_cell(m);
+    m.mem_mut().write_u32(c, seed);
+}
+
+pub const RAND: [u32; 10] = [0xE59FC020, 0xE59C0000, 0xE3500000, 0x03A00001, 0xE59F1014, 0xE3032039, 0xE0202190, 0xE58C0000, 0xE1A000A0, 0xE12FFF1E];
+
+fn native_rand(m: &mut Machine) -> GuestPtr {
+    if let Some(p) = m.fw.libc.native_routines.get("rand") {
+        return *p;
+    }
+    let cell = rand_cell(m);
+    let p = m.alloc_static(RAND.len() as u32 * 4 + 8);
+    for (i, w) in RAND.iter().chain([cell, 1103515245].iter()).enumerate() {
+        m.mem_mut().write_u32(p + i as u32 * 4, *w);
+    }
+    m.fw.libc.native_routines.insert("rand", p);
+    p
 }
 
 pub fn sjlj_head(m: &mut Machine) -> GuestPtr {
@@ -479,6 +508,8 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__Unwind_SjLj_Register", native_sjlj_register),
     ("__Unwind_SjLj_Unregister", native_sjlj_unregister),
     ("_pthread_self", native_pthread_self),
+    ("_rand", native_rand),
+    ("_random", native_rand),
     ("___stack_chk_guard", stack_chk_guard),
     ("___stderrp", stderrp),
     ("___stdoutp", stdoutp),
