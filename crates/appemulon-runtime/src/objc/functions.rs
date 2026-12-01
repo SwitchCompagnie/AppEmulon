@@ -236,6 +236,13 @@ fn class_copy_method_list(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn class_copy_protocol_list(m: &mut Machine) {
+    let (cls, out): (Class, GuestPtr) = m.args();
+    let items: Vec<GuestPtr> = m.objc.classes.get(&cls).map(|c| c.protocols.clone()).unwrap_or_default();
+    let r = guest_array(m, &items, out);
+    m.ret_u32(r);
+}
+
 fn class_copy_ivar_list(m: &mut Machine) {
     let (cls, out): (Class, GuestPtr) = m.args();
     let items: Vec<GuestPtr> = m.objc.classes.get(&cls).map(|c| c.ivars.iter().map(|i| i.handle).collect()).unwrap_or_default();
@@ -304,6 +311,11 @@ fn method_get_name(m: &mut Machine) {
     let (h,): (GuestPtr,) = m.args();
     let r = if h == 0 { 0 } else { m.mem().read_u32(h) };
     m.ret_u32(r);
+}
+
+fn method_get_description(m: &mut Machine) {
+    let (h,): (GuestPtr,) = m.args();
+    m.ret_u32(h);
 }
 
 fn method_get_type_encoding(m: &mut Machine) {
@@ -986,6 +998,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_objc_copyClassList", objc_copy_class_list),
     ("_object_getClassName", object_get_class_name),
     ("_class_copyMethodList", class_copy_method_list),
+    ("_class_copyProtocolList", class_copy_protocol_list),
     ("_class_copyIvarList", class_copy_ivar_list),
     ("_class_copyPropertyList", class_copy_property_list),
     ("_class_getProperty", class_get_property),
@@ -993,6 +1006,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_property_getName", property_get_name),
     ("_property_getAttributes", property_get_attributes),
     ("_method_getName", method_get_name),
+    ("_method_getDescription", method_get_description),
     ("_method_getTypeEncoding", method_get_type_encoding),
     ("_method_getImplementation", method_get_implementation),
     ("_method_setImplementation", method_set_implementation),

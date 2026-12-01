@@ -180,6 +180,7 @@ pub struct State {
     pub device_orientation: i32,
     pub orientation_notifications: u32,
     pub identifier_manager: Id,
+    pub value_transformers: std::collections::BTreeMap<String, Id>,
     pub tilt: f32,
     pub tilt_angle: f64,
     pub phone: Option<std::sync::Arc<std::sync::Mutex<crate::phone::Shared>>>,
