@@ -229,9 +229,9 @@ const DIVSI3: [u32; 2] = [0xE710F110, 0xE12FFF1E];
 const UMODSI3: [u32; 3] = [0xE732F110, 0xE0600192, 0xE12FFF1E];
 const MODSI3: [u32; 3] = [0xE712F110, 0xE0600192, 0xE12FFF1E];
 
-const MEMCPY: [u32; 22] = [
-    0xE1803001, 0xE3130003, 0x1A000009, 0xE3520C02, 0x259FF03C, 0xE1A0C000, 0xE2522004, 0x54913004, 0x548C3004, 0x5AFFFFFB, 0xE2922004, 0x012FFF1E, 0xEA000002, 0xE3520060, 0x259FF014, 0xE1A0C000, 0xE2522001, 0x54D13001, 0x54CC3001,
-    0x5AFFFFFB, 0xE12FFF1E, 0,
+const MEMCPY: [u32; 25] = [
+    0xE0403001, 0xE1530002, 0x359FF050, 0xE1803001, 0xE3130003, 0x1A000009, 0xE3520C02, 0x259FF03C, 0xE1A0C000, 0xE2522004, 0x54913004, 0x548C3004, 0x5AFFFFFB, 0xE2922004, 0x012FFF1E, 0xEA000002, 0xE3520060, 0x259FF014,
+    0xE1A0C000, 0xE2522001, 0x54D13001, 0x54CC3001, 0x5AFFFFFB, 0xE12FFF1E, 0,
 ];
 const MEMMOVE: [u32; 18] = [
     0xE3520060, 0x259FF038, 0xE1500001, 0x9A000006, 0xE0811002, 0xE080C002, 0xE2522001, 0x55713001, 0x556C3001, 0x5AFFFFFB, 0xE12FFF1E, 0xE1A0C000, 0xE2522001, 0x54D13001, 0x54CC3001, 0x5AFFFFFB, 0xE12FFF1E, 0,
@@ -767,8 +767,8 @@ mod tests {
         for _ in 0..20_000 {
             let n = (r.next() % 700) as u32;
             let n = if r.next() % 2 == 0 { n % 40 } else { n };
-            let src = BUF + (r.next() % 8) as u32;
-            let dst = BUF + 0x1000 + (r.next() % 8) as u32;
+            let src = BUF + 0x40 + (r.next() % 8) as u32;
+            let dst = if r.next() % 3 == 0 { src + (r.next() % 48) as u32 - 16 } else { BUF + 0x1000 + (r.next() % 8) as u32 };
             let data: Vec<u8> = (0..0x1800).map(|_| r.next() as u8).collect();
             r.cpu.mem_mut().write_bytes(BUF, &data);
             match r.call(c, [dst, src, n, 0]) {
@@ -778,7 +778,7 @@ mod tests {
                     want.copy_within((src - BUF) as usize..(src - BUF + n) as usize, (dst - BUF) as usize);
                     assert_eq!(r.cpu.mem().bytes(BUF, 0x1800), &want[..], "memcpy {src:#x} {dst:#x} {n}");
                 }
-                None => assert!(n >= 0x60 && (n >= 0x200 || (src | dst) & 3 != 0), "memcpy fallback {n}"),
+                None => assert!(dst.wrapping_sub(src) < n || (n >= 0x60 && (n >= 0x200 || (src | dst) & 3 != 0)), "memcpy fallback {n}"),
             }
             let v = r.next() as u32;
             r.cpu.mem_mut().write_bytes(BUF, &data);
