@@ -460,6 +460,26 @@ pub fn alloc_object(m: &mut Machine, cls: Class) -> Id {
     obj
 }
 
+pub fn construct_instance(m: &mut Machine, cls: Class, obj: Id) -> Id {
+    m.mem_mut().write_u32(obj, cls);
+    m.objc.refcounts.insert(obj, 1);
+    cxx_construct(m, obj, cls);
+    obj
+}
+
+pub fn destruct_instance(m: &mut Machine, obj: Id) {
+    cxx_destruct(m, obj);
+    m.objc.refcounts.remove(&obj);
+    m.objc.host_data.remove(&obj);
+    if let Some(assoc) = m.objc.associated.remove(&obj) {
+        for (v, retained) in assoc.into_values() {
+            if retained {
+                release(m, v);
+            }
+        }
+    }
+}
+
 pub fn alloc_object_extra(m: &mut Machine, cls: Class, extra: u32) -> Id {
     let size = m.objc.classes.get(&cls).map(|c| c.instance_size).unwrap_or(4).max(4) + extra;
     let obj = m.heap.alloc(size);

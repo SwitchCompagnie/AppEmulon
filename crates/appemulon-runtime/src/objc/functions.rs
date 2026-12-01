@@ -395,6 +395,24 @@ fn class_create_instance(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn construct_instance(m: &mut Machine) {
+    let (cls, bytes): (Class, GuestPtr) = m.args();
+    if cls == 0 || bytes == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let r = super::construct_instance(m, cls, bytes);
+    m.ret_u32(r);
+}
+
+fn destruct_instance(m: &mut Machine) {
+    let (obj,): (Id,) = m.args();
+    if obj != 0 {
+        super::destruct_instance(m, obj);
+    }
+    m.ret_u32(obj);
+}
+
 fn class_get_instance_size(m: &mut Machine) {
     let (cls,): (Class,) = m.args();
     let r = m.objc.classes.get(&cls).map(|c| c.instance_size).unwrap_or(0);
@@ -980,6 +998,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_method_setImplementation", method_set_implementation),
     ("_NSAllocateObject", ns_allocate_object),
     ("_class_createInstance", class_create_instance),
+    ("_objc_constructInstance", construct_instance),
+    ("_objc_destructInstance", destruct_instance),
     ("_sel_registerName", sel_register_name),
     ("_sel_getUid", sel_register_name),
     ("_class_respondsToSelector", class_responds_to_selector),

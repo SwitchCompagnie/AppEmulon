@@ -520,6 +520,27 @@ fn mut_end(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn checked_index(m: &mut Machine, s: GuestPtr, i: u32) {
+    if i >= length(m, s) {
+        super::except::throw_std(m, "St12out_of_range", "basic_string::at");
+    }
+}
+
+fn mut_at(m: &mut Machine) {
+    let (s, i): (GuestPtr, u32) = m.args();
+    checked_index(m, s, i);
+    leak(m, s);
+    let r = data_ptr(m, s) + i;
+    m.ret_u32(r);
+}
+
+fn const_at(m: &mut Machine) {
+    let (s, i): (GuestPtr, u32) = m.args();
+    checked_index(m, s, i);
+    let r = data_ptr(m, s) + i;
+    m.ret_u32(r);
+}
+
 fn mut_index(m: &mut Machine) {
     let (s, i): (GuestPtr, u32) = m.args();
     leak(m, s);
@@ -882,6 +903,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSs3endEv", mut_end),
     ("__ZNSs5beginEv", mut_begin),
     ("__ZNSsixEm", mut_index),
+    ("__ZNSs2atEm", mut_at),
+    ("__ZNKSs2atEm", const_at),
     ("__ZNSs4_Rep10_M_refdataEv", rep_refdata),
     ("__ZNSs4_Rep26_M_set_length_and_sharableEm", rep_set_length_and_sharable),
     ("__ZNSs4_Rep9_S_createEmmRKSaIcE", rep_s_create),

@@ -46,6 +46,8 @@ Each game was tested with the version shown. Another version of the same game ma
 | Minecraft – Pocket Edition Lite | 0.1.2 | Reaches the main menu |
 | Beyond: Touch | 1.04 | Reaches the main menu |
 | iZombieland | 1.4.9 | Plays its intro |
+| Tentacles: Enter the Dolphin | 1.1 | Reaches the main menu |
+| Transformers: Revenge of the Fallen CyberToy | 1.8.0 | Reaches the title screen |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |

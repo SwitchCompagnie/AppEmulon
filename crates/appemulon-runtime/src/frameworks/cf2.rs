@@ -88,6 +88,11 @@ fn dictionary_replace_value(m: &mut Machine) {
     cf_dictionary_store(m, d, k, v, false, true);
 }
 
+fn dictionary_remove_all(m: &mut Machine) {
+    let (d,): (Id,) = m.args();
+    msg(m, d, "removeAllObjects", &[]);
+}
+
 fn dictionary_remove_value(m: &mut Machine) {
     let (d, k): (Id, Id) = m.args();
     msg(m, d, "removeObjectForKey:", &[k]);
@@ -375,6 +380,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFDictionaryAddValue", dictionary_add_value),
     ("_CFDictionaryReplaceValue", dictionary_replace_value),
     ("_CFDictionaryRemoveValue", dictionary_remove_value),
+    ("_CFDictionaryRemoveAllValues", dictionary_remove_all),
     ("_CFNumberGetValue", number_get_value),
     ("_CFNotificationCenterGetLocalCenter", notification_center_local),
     ("_CFNotificationCenterAddObserver", notification_center_add_observer),

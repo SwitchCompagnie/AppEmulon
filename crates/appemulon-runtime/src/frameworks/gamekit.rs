@@ -506,7 +506,14 @@ fn auth_change_name(m: &mut Machine) -> GuestPtr {
     cell
 }
 
-pub const DATA: &[(&str, DataFn)] = &[("_GKPlayerAuthenticationDidChangeNotificationName", auth_change_name)];
+fn player_change_name(m: &mut Machine) -> GuestPtr {
+    let o = crate::foundation::string::get_or_constant(m, "GKPlayerDidChangeNotificationName");
+    let cell = m.alloc_static(4);
+    m.mem_mut().write_u32(cell, o);
+    cell
+}
+
+pub const DATA: &[(&str, DataFn)] = &[("_GKPlayerAuthenticationDidChangeNotificationName", auth_change_name), ("_GKPlayerDidChangeNotificationName", player_change_name)];
 
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {

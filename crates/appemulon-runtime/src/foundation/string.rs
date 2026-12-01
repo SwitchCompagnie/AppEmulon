@@ -331,6 +331,14 @@ fn string_with_cstring(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn string_with_cstring_length(m: &mut Machine) {
+    let (cls, _sel, p, len): (Class, Sel, GuestPtr, u32) = m.args();
+    let bytes = m.mem().bytes(p, len).to_vec();
+    let s = decode_bytes(&bytes, NS_MACROMAN).unwrap_or_default();
+    let r = make_result(m, cls, &s);
+    m.ret_u32(r);
+}
+
 fn init_with_cstring_encoding(m: &mut Machine) {
     let (this, _sel, p, enc): (Id, Sel, GuestPtr, u32) = m.args();
     let bytes = m.mem().cstr_bytes(p).to_vec();
@@ -1517,6 +1525,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("stringWithUTF8String:", string_with_utf8),
             ("stringWithCString:encoding:", string_with_cstring_encoding),
             ("stringWithCString:", string_with_cstring),
+            ("stringWithCString:length:", string_with_cstring_length),
             ("stringWithCharacters:length:", string_with_characters_length),
             ("stringWithString:", string_with_string),
             ("stringWithContentsOfFile:encoding:error:", string_with_contents_of_file_encoding),

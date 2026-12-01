@@ -203,6 +203,12 @@ fn is_equal(m: &mut Machine) {
     m.ret_bool(a.is_some() && a == b);
 }
 
+fn hash(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ValueData>(this).map(|d| d.bytes.iter().fold(0x811c_9dc5u32, |h, b| (h ^ *b as u32).wrapping_mul(0x0100_0193))).unwrap_or(this);
+    m.ret_u32(r);
+}
+
 fn null(m: &mut Machine) {
     let (cls, _sel): (Class, Sel) = m.args();
     if m.fw.foundation.null_object == 0 {
@@ -289,6 +295,7 @@ pub const VALUE_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
     ("nonretainedObjectValue", pointer_value),
     ("objCType", objc_type),
     ("isEqual:", is_equal),
+    ("hash", hash),
     ("copyWithZone:", copy_with_zone),
 ];
 

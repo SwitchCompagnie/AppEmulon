@@ -1644,6 +1644,32 @@ fn alert_init(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn alert_title(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = alert(m, this).title;
+    m.ret_u32(r);
+}
+
+fn alert_set_title(m: &mut Machine) {
+    let (this, _sel, title): (Id, Sel, Id) = m.args();
+    let t = if title == NIL { NIL } else { objc::msg(m, title, "copy", &[]) };
+    let old = std::mem::replace(&mut alert(m, this).title, t);
+    objc::release(m, old);
+}
+
+fn alert_message(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = alert(m, this).message;
+    m.ret_u32(r);
+}
+
+fn alert_set_message(m: &mut Machine) {
+    let (this, _sel, message): (Id, Sel, Id) = m.args();
+    let t = if message == NIL { NIL } else { objc::msg(m, message, "copy", &[]) };
+    let old = std::mem::replace(&mut alert(m, this).message, t);
+    objc::release(m, old);
+}
+
 fn alert_add_button(m: &mut Machine) {
     let (this, _sel, title): (Id, Sel, Id) = m.args();
     let t = objc::msg(m, title, "copy", &[]);
@@ -2015,6 +2041,10 @@ pub const CLASSES: &[ClassTemplate] = &[
                 alert_init,
             ),
             ("addButtonWithTitle:", alert_add_button),
+            ("title", alert_title),
+            ("setTitle:", alert_set_title),
+            ("message", alert_message),
+            ("setMessage:", alert_set_message),
             ("cancelButtonIndex", alert_cancel_index),
             ("setCancelButtonIndex:", alert_set_cancel_index),
             ("numberOfButtons", alert_number_of_buttons),

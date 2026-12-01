@@ -190,6 +190,11 @@ pub const GUEST_CODE: &[(&str, &[u32], bool)] = &[
     ("_memcmp", &MEMCMP, true),
 ];
 
+fn muldi3(m: &mut Machine) {
+    let (a, b): (u64, u64) = m.args();
+    m.ret_u64(a.wrapping_mul(b));
+}
+
 fn udivdi3(m: &mut Machine) {
     let (a, b): (u64, u64) = m.args();
     if b == 0 {
@@ -332,6 +337,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_ldexp", ldexp),
     ("_ldexpf", ldexpf),
     ("___udivdi3", udivdi3),
+    ("___muldi3", muldi3),
     ("___umoddi3", umoddi3),
     ("___divdi3", divdi3),
     ("___moddi3", moddi3),
