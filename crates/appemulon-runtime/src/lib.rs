@@ -270,6 +270,13 @@ impl Machine {
         r
     }
 
+    pub fn continue_guest(&mut self, level: u32) -> (u32, u32) {
+        self.guest_levels.push(level);
+        self.run_until_return();
+        self.guest_levels.pop();
+        (self.cpu.reg(0), self.cpu.reg(1))
+    }
+
     pub fn call_guest_f32(&mut self, addr: GuestPtr, args: &[u32]) -> f32 {
         f32::from_bits(self.call_guest(addr, args).0)
     }

@@ -437,49 +437,95 @@ fn arguments_retained(m: &mut Machine) {
     m.ret_bool(r);
 }
 
-fn do_invoke(m: &mut Machine, this: Id, target_override: Option<Id>) {
-    let target = target_override.unwrap_or_else(|| word_of(inv(m, this), 0));
+pub struct InvokeFrame {
+    tid: u32,
+    inv: Id,
+    lr: u32,
+    sp: u32,
+    buf: GuestPtr,
+    ret_len: u32,
+}
+
+fn start_invoke(m: &mut Machine, this: Id, target: Id) {
     let sel = word_of(inv(m, this), 1);
     if target == NIL {
         let n = inv(m, this).ret.len();
         inv(m, this).ret = vec![0; n];
         return;
     }
-    let mut words = Vec::new();
+    let s = inv(m, this).sig;
+    let ret_type = sig(m, s).types.first().cloned().unwrap_or_else(|| "v".into());
+    let ret_len = size_of(&ret_type);
+    let buf = if kind(&ret_type) == b'{' && ret_len > 4 { m.heap.alloc(ret_len) } else { 0 };
+    let mut all = Vec::new();
+    if buf != 0 {
+        all.push(buf);
+    }
+    all.push(target);
+    all.push(sel);
     for a in inv(m, this).args.iter().skip(2) {
         let mut b = a.clone();
         b.resize(b.len().div_ceil(4).max(1) * 4, 0);
         for c in b.chunks_exact(4) {
-            words.push(u32::from_le_bytes(c.try_into().unwrap()));
+            all.push(u32::from_le_bytes(c.try_into().unwrap()));
         }
     }
-    let s = inv(m, this).sig;
-    let ret_type = sig(m, s).types.first().cloned().unwrap_or_else(|| "v".into());
-    let ret_len = size_of(&ret_type);
-    if kind(&ret_type) == b'{' && ret_len > 4 {
-        let buf = m.heap.alloc(ret_len);
-        objc::msg_send_stret(m, buf, target, sel, &words);
-        let bytes = m.mem().bytes(buf, ret_len).to_vec();
-        m.heap.free(buf);
-        inv(m, this).ret = bytes;
-    } else {
-        let (lo, hi) = objc::msg_send(m, target, sel, &words);
-        let mut bytes = lo.to_le_bytes().to_vec();
-        bytes.extend_from_slice(&hi.to_le_bytes());
-        bytes.truncate(ret_len as usize);
-        inv(m, this).ret = bytes;
+    objc::retain(m, this);
+    let imp = objc::receiver_lookup(m, target, sel);
+    let lr = m.cpu.reg(14);
+    let sp0 = m.cpu.reg(13);
+    let stack_words = all.len().saturating_sub(4) as u32;
+    let sp = (sp0 - stack_words * 4) & !7;
+    for (i, w) in all.iter().enumerate() {
+        if i < 4 {
+            m.cpu.set_reg(i, *w);
+        } else {
+            m.mem_mut().write_u32(sp + (i as u32 - 4) * 4, *w);
+        }
     }
+    let tid = crate::thread::current_id(m);
+    m.fw.foundation.invoke_frames.push(InvokeFrame { tid, inv: this, lr, sp: sp0, buf, ret_len });
+    if m.fw.foundation.invoke_return == 0 {
+        m.fw.foundation.invoke_return = crate::dyld::host_fn_trampoline(m, "<NSInvocation return>", invoke_return);
+    }
+    let ret = m.fw.foundation.invoke_return;
+    m.cpu.set_reg(13, sp);
+    m.cpu.set_reg(14, ret);
+    m.cpu.set_pc_with_thumb(imp);
+}
+
+fn invoke_return(m: &mut Machine) {
+    let tid = crate::thread::current_id(m);
+    let Some(i) = m.fw.foundation.invoke_frames.iter().rposition(|f| f.tid == tid) else {
+        m.crash("an NSInvocation call returned without a pending invocation frame");
+    };
+    let f = m.fw.foundation.invoke_frames.remove(i);
+    let bytes = if f.buf != 0 {
+        let b = m.mem().bytes(f.buf, f.ret_len).to_vec();
+        m.heap.free(f.buf);
+        b
+    } else {
+        let mut b = m.cpu.reg(0).to_le_bytes().to_vec();
+        b.extend_from_slice(&m.cpu.reg(1).to_le_bytes());
+        b.truncate(f.ret_len as usize);
+        b
+    };
+    inv(m, f.inv).ret = bytes;
+    objc::release(m, f.inv);
+    m.cpu.set_reg(13, f.sp);
+    m.cpu.set_pc_with_thumb(f.lr);
 }
 
 fn invoke(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    do_invoke(m, this, None);
+    let target = word_of(inv(m, this), 0);
+    start_invoke(m, this, target);
 }
 
 fn invoke_with_target(m: &mut Machine) {
     let (this, _sel, t): (Id, Sel, Id) = m.args();
     set_word(m, this, 0, t);
-    do_invoke(m, this, Some(t));
+    start_invoke(m, this, t);
 }
 
 fn get_return_value(m: &mut Machine) {

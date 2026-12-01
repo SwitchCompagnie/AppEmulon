@@ -659,12 +659,13 @@ pub fn call_imp(m: &mut Machine, imp: GuestPtr, args: &[u32]) -> (u32, u32) {
             }
         }
         m.cpu.set_reg(13, sp);
+        let ret = m.dyld.return_trampoline;
+        m.cpu.set_reg(14, ret);
         let before = m.cpu.pc_with_thumb();
         m.call_host_fn_index(idx);
         let after = m.cpu.pc_with_thumb();
         let r = if after != before {
-            let regs = [m.cpu.reg(0), m.cpu.reg(1), m.cpu.reg(2), m.cpu.reg(3)];
-            m.call_guest(after, &regs)
+            m.continue_guest(saved.regs[13])
         } else {
             (m.cpu.reg(0), m.cpu.reg(1))
         };
