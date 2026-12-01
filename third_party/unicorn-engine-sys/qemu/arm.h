@@ -1874,6 +1874,14 @@
 #define helper_vfp_subd helper_vfp_subd_arm
 #define helper_vfp_muls helper_vfp_muls_arm
 #define helper_vfp_muld helper_vfp_muld_arm
+#define helper_vfp_mlas helper_vfp_mlas_arm
+#define helper_vfp_mlad helper_vfp_mlad_arm
+#define helper_vfp_mlss helper_vfp_mlss_arm
+#define helper_vfp_mlsd helper_vfp_mlsd_arm
+#define helper_vfp_nmlas helper_vfp_nmlas_arm
+#define helper_vfp_nmlad helper_vfp_nmlad_arm
+#define helper_vfp_nmlss helper_vfp_nmlss_arm
+#define helper_vfp_nmlsd helper_vfp_nmlsd_arm
 #define helper_vfp_divs helper_vfp_divs_arm
 #define helper_vfp_divd helper_vfp_divd_arm
 #define helper_vfp_mins helper_vfp_mins_arm

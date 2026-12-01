@@ -1542,12 +1542,7 @@ static bool do_vfp_2op_dp(DisasContext *s, VFPGen2OpDPFn *fn, int vd, int vm)
 
 static void gen_VMLA_sp(TCGContext *tcg_ctx, TCGv_i32 vd, TCGv_i32 vn, TCGv_i32 vm, TCGv_ptr fpst)
 {
-    /* Note that order of inputs to the add matters for NaNs */
-    TCGv_i32 tmp = tcg_temp_new_i32(tcg_ctx);
-
-    gen_helper_vfp_muls(tcg_ctx, tmp, vn, vm, fpst);
-    gen_helper_vfp_adds(tcg_ctx, vd, vd, tmp, fpst);
-    tcg_temp_free_i32(tcg_ctx, tmp);
+    gen_helper_vfp_mlas(tcg_ctx, vd, vd, vn, vm, fpst);
 }
 
 static bool trans_VMLA_sp(DisasContext *s, arg_VMLA_sp *a)
@@ -1557,12 +1552,7 @@ static bool trans_VMLA_sp(DisasContext *s, arg_VMLA_sp *a)
 
 static void gen_VMLA_dp(TCGContext *tcg_ctx, TCGv_i64 vd, TCGv_i64 vn, TCGv_i64 vm, TCGv_ptr fpst)
 {
-    /* Note that order of inputs to the add matters for NaNs */
-    TCGv_i64 tmp = tcg_temp_new_i64(tcg_ctx);
-
-    gen_helper_vfp_muld(tcg_ctx, tmp, vn, vm, fpst);
-    gen_helper_vfp_addd(tcg_ctx, vd, vd, tmp, fpst);
-    tcg_temp_free_i64(tcg_ctx, tmp);
+    gen_helper_vfp_mlad(tcg_ctx, vd, vd, vn, vm, fpst);
 }
 
 static bool trans_VMLA_dp(DisasContext *s, arg_VMLA_dp *a)
@@ -1572,16 +1562,7 @@ static bool trans_VMLA_dp(DisasContext *s, arg_VMLA_dp *a)
 
 static void gen_VMLS_sp(TCGContext *tcg_ctx, TCGv_i32 vd, TCGv_i32 vn, TCGv_i32 vm, TCGv_ptr fpst)
 {
-    /*
-     * VMLS: vd = vd + -(vn * vm)
-     * Note that order of inputs to the add matters for NaNs.
-     */
-    TCGv_i32 tmp = tcg_temp_new_i32(tcg_ctx);
-
-    gen_helper_vfp_muls(tcg_ctx, tmp, vn, vm, fpst);
-    gen_helper_vfp_negs(tcg_ctx, tmp, tmp);
-    gen_helper_vfp_adds(tcg_ctx, vd, vd, tmp, fpst);
-    tcg_temp_free_i32(tcg_ctx, tmp);
+    gen_helper_vfp_mlss(tcg_ctx, vd, vd, vn, vm, fpst);
 }
 
 static bool trans_VMLS_sp(DisasContext *s, arg_VMLS_sp *a)
@@ -1591,16 +1572,7 @@ static bool trans_VMLS_sp(DisasContext *s, arg_VMLS_sp *a)
 
 static void gen_VMLS_dp(TCGContext *tcg_ctx, TCGv_i64 vd, TCGv_i64 vn, TCGv_i64 vm, TCGv_ptr fpst)
 {
-    /*
-     * VMLS: vd = vd + -(vn * vm)
-     * Note that order of inputs to the add matters for NaNs.
-     */
-    TCGv_i64 tmp = tcg_temp_new_i64(tcg_ctx);
-
-    gen_helper_vfp_muld(tcg_ctx, tmp, vn, vm, fpst);
-    gen_helper_vfp_negd(tcg_ctx, tmp, tmp);
-    gen_helper_vfp_addd(tcg_ctx, vd, vd, tmp, fpst);
-    tcg_temp_free_i64(tcg_ctx, tmp);
+    gen_helper_vfp_mlsd(tcg_ctx, vd, vd, vn, vm, fpst);
 }
 
 static bool trans_VMLS_dp(DisasContext *s, arg_VMLS_dp *a)
@@ -1610,18 +1582,7 @@ static bool trans_VMLS_dp(DisasContext *s, arg_VMLS_dp *a)
 
 static void gen_VNMLS_sp(TCGContext *tcg_ctx, TCGv_i32 vd, TCGv_i32 vn, TCGv_i32 vm, TCGv_ptr fpst)
 {
-    /*
-     * VNMLS: -fd + (fn * fm)
-     * Note that it isn't valid to replace (-A + B) with (B - A) or similar
-     * plausible looking simplifications because this will give wrong results
-     * for NaNs.
-     */
-    TCGv_i32 tmp = tcg_temp_new_i32(tcg_ctx);
-
-    gen_helper_vfp_muls(tcg_ctx, tmp, vn, vm, fpst);
-    gen_helper_vfp_negs(tcg_ctx, vd, vd);
-    gen_helper_vfp_adds(tcg_ctx, vd, vd, tmp, fpst);
-    tcg_temp_free_i32(tcg_ctx, tmp);
+    gen_helper_vfp_nmlss(tcg_ctx, vd, vd, vn, vm, fpst);
 }
 
 static bool trans_VNMLS_sp(DisasContext *s, arg_VNMLS_sp *a)
@@ -1631,18 +1592,7 @@ static bool trans_VNMLS_sp(DisasContext *s, arg_VNMLS_sp *a)
 
 static void gen_VNMLS_dp(TCGContext *tcg_ctx, TCGv_i64 vd, TCGv_i64 vn, TCGv_i64 vm, TCGv_ptr fpst)
 {
-    /*
-     * VNMLS: -fd + (fn * fm)
-     * Note that it isn't valid to replace (-A + B) with (B - A) or similar
-     * plausible looking simplifications because this will give wrong results
-     * for NaNs.
-     */
-    TCGv_i64 tmp = tcg_temp_new_i64(tcg_ctx);
-
-    gen_helper_vfp_muld(tcg_ctx, tmp, vn, vm, fpst);
-    gen_helper_vfp_negd(tcg_ctx, vd, vd);
-    gen_helper_vfp_addd(tcg_ctx, vd, vd, tmp, fpst);
-    tcg_temp_free_i64(tcg_ctx, tmp);
+    gen_helper_vfp_nmlsd(tcg_ctx, vd, vd, vn, vm, fpst);
 }
 
 static bool trans_VNMLS_dp(DisasContext *s, arg_VNMLS_dp *a)
@@ -1652,14 +1602,7 @@ static bool trans_VNMLS_dp(DisasContext *s, arg_VNMLS_dp *a)
 
 static void gen_VNMLA_sp(TCGContext *tcg_ctx, TCGv_i32 vd, TCGv_i32 vn, TCGv_i32 vm, TCGv_ptr fpst)
 {
-    /* VNMLA: -fd + -(fn * fm) */
-    TCGv_i32 tmp = tcg_temp_new_i32(tcg_ctx);
-
-    gen_helper_vfp_muls(tcg_ctx, tmp, vn, vm, fpst);
-    gen_helper_vfp_negs(tcg_ctx, tmp, tmp);
-    gen_helper_vfp_negs(tcg_ctx, vd, vd);
-    gen_helper_vfp_adds(tcg_ctx, vd, vd, tmp, fpst);
-    tcg_temp_free_i32(tcg_ctx, tmp);
+    gen_helper_vfp_nmlas(tcg_ctx, vd, vd, vn, vm, fpst);
 }
 
 static bool trans_VNMLA_sp(DisasContext *s, arg_VNMLA_sp *a)
@@ -1669,14 +1612,7 @@ static bool trans_VNMLA_sp(DisasContext *s, arg_VNMLA_sp *a)
 
 static void gen_VNMLA_dp(TCGContext *tcg_ctx, TCGv_i64 vd, TCGv_i64 vn, TCGv_i64 vm, TCGv_ptr fpst)
 {
-    /* VNMLA: -fd + (fn * fm) */
-    TCGv_i64 tmp = tcg_temp_new_i64(tcg_ctx);
-
-    gen_helper_vfp_muld(tcg_ctx, tmp, vn, vm, fpst);
-    gen_helper_vfp_negd(tcg_ctx, tmp, tmp);
-    gen_helper_vfp_negd(tcg_ctx, vd, vd);
-    gen_helper_vfp_addd(tcg_ctx, vd, vd, tmp, fpst);
-    tcg_temp_free_i64(tcg_ctx, tmp);
+    gen_helper_vfp_nmlad(tcg_ctx, vd, vd, vn, vm, fpst);
 }
 
 static bool trans_VNMLA_dp(DisasContext *s, arg_VNMLA_dp *a)
@@ -1698,7 +1634,7 @@ static void gen_VNMUL_sp(TCGContext *tcg_ctx, TCGv_i32 vd, TCGv_i32 vn, TCGv_i32
 {
     /* VNMUL: -(fn * fm) */
     gen_helper_vfp_muls(tcg_ctx, vd, vn, vm, fpst);
-    gen_helper_vfp_negs(tcg_ctx, vd, vd);
+    gen_vfp_negs(tcg_ctx, vd, vd);
 }
 
 static bool trans_VNMUL_sp(DisasContext *s, arg_VNMUL_sp *a)
@@ -1710,7 +1646,7 @@ static void gen_VNMUL_dp(TCGContext *tcg_ctx, TCGv_i64 vd, TCGv_i64 vn, TCGv_i64
 {
     /* VNMUL: -(fn * fm) */
     gen_helper_vfp_muld(tcg_ctx, vd, vn, vm, fpst);
-    gen_helper_vfp_negd(tcg_ctx, vd, vd);
+    gen_vfp_negd(tcg_ctx, vd, vd);
 }
 
 static bool trans_VNMUL_dp(DisasContext *s, arg_VNMUL_dp *a)
@@ -1831,12 +1767,12 @@ static bool do_vfm_sp(DisasContext *s, arg_VFMA_sp *a, bool neg_n, bool neg_d)
     neon_load_reg32(tcg_ctx, vm, a->vm);
     if (neg_n) {
         /* VFNMS, VFMS */
-        gen_helper_vfp_negs(tcg_ctx, vn, vn);
+        gen_vfp_negs(tcg_ctx, vn, vn);
     }
     neon_load_reg32(tcg_ctx, vd, a->vd);
     if (neg_d) {
         /* VFNMA, VFNMS */
-        gen_helper_vfp_negs(tcg_ctx, vd, vd);
+        gen_vfp_negs(tcg_ctx, vd, vd);
     }
     fpst = get_fpstatus_ptr(tcg_ctx, 0);
     gen_helper_vfp_muladds(tcg_ctx, vd, vn, vm, vd, fpst);
@@ -1929,12 +1865,12 @@ static bool do_vfm_dp(DisasContext *s, arg_VFMA_dp *a, bool neg_n, bool neg_d)
     neon_load_reg64(tcg_ctx, vm, a->vm);
     if (neg_n) {
         /* VFNMS, VFMS */
-        gen_helper_vfp_negd(tcg_ctx, vn, vn);
+        gen_vfp_negd(tcg_ctx, vn, vn);
     }
     neon_load_reg64(tcg_ctx, vd, a->vd);
     if (neg_d) {
         /* VFNMA, VFNMS */
-        gen_helper_vfp_negd(tcg_ctx, vd, vd);
+        gen_vfp_negd(tcg_ctx, vd, vd);
     }
     fpst = get_fpstatus_ptr(tcg_ctx, 0);
     gen_helper_vfp_muladdd(tcg_ctx, vd, vn, vm, vd, fpst);
@@ -2087,22 +2023,22 @@ static bool trans_VMOV_reg_dp(DisasContext *s, arg_VMOV_reg_dp *a)
 
 static bool trans_VABS_sp(DisasContext *s, arg_VABS_sp *a)
 {
-    return do_vfp_2op_sp(s, gen_helper_vfp_abss, a->vd, a->vm);
+    return do_vfp_2op_sp(s, gen_vfp_abss, a->vd, a->vm);
 }
 
 static bool trans_VABS_dp(DisasContext *s, arg_VABS_dp *a)
 {
-    return do_vfp_2op_dp(s, gen_helper_vfp_absd, a->vd, a->vm);
+    return do_vfp_2op_dp(s, gen_vfp_absd, a->vd, a->vm);
 }
 
 static bool trans_VNEG_sp(DisasContext *s, arg_VNEG_sp *a)
 {
-    return do_vfp_2op_sp(s, gen_helper_vfp_negs, a->vd, a->vm);
+    return do_vfp_2op_sp(s, gen_vfp_negs, a->vd, a->vm);
 }
 
 static bool trans_VNEG_dp(DisasContext *s, arg_VNEG_dp *a)
 {
-    return do_vfp_2op_dp(s, gen_helper_vfp_negd, a->vd, a->vm);
+    return do_vfp_2op_dp(s, gen_vfp_negd, a->vd, a->vm);
 }
 
 static void gen_VSQRT_sp(TCGContext *tcg_ctx, TCGv_i32 vd, TCGv_i32 vm)

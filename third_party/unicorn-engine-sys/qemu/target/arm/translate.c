@@ -1345,6 +1345,26 @@ static TCGv_ptr vfp_reg_ptr(TCGContext *tcg_ctx, bool dp, int reg)
 #define ARM_CP_RW_BIT   (1 << 20)
 
 /* Include the VFP decoder */
+static void gen_vfp_negs(TCGContext *tcg_ctx, TCGv_i32 d, TCGv_i32 a)
+{
+    tcg_gen_xori_i32(tcg_ctx, d, a, 0x80000000u);
+}
+
+static void gen_vfp_abss(TCGContext *tcg_ctx, TCGv_i32 d, TCGv_i32 a)
+{
+    tcg_gen_andi_i32(tcg_ctx, d, a, 0x7fffffff);
+}
+
+static void gen_vfp_negd(TCGContext *tcg_ctx, TCGv_i64 d, TCGv_i64 a)
+{
+    tcg_gen_xori_i64(tcg_ctx, d, a, INT64_MIN);
+}
+
+static void gen_vfp_absd(TCGContext *tcg_ctx, TCGv_i64 d, TCGv_i64 a)
+{
+    tcg_gen_andi_i64(tcg_ctx, d, a, INT64_MAX);
+}
+
 #include "translate-vfp.inc.c"
 
 static inline void iwmmxt_load_reg(TCGContext *tcg_ctx, TCGv_i64 var, int reg)
@@ -5400,7 +5420,7 @@ static int disas_neon_data_insn(DisasContext *s, uint32_t insn)
             TCGv_i32 tmp3 = neon_load_reg(tcg_ctx, rd, pass);
             if (size) {
                 /* VFMS */
-                gen_helper_vfp_negs(tcg_ctx, tmp, tmp);
+                gen_vfp_negs(tcg_ctx, tmp, tmp);
             }
             gen_helper_vfp_muladds(tcg_ctx, tmp, tmp, tmp2, tmp3, fpstatus);
             tcg_temp_free_i32(tcg_ctx, tmp3);
@@ -6715,10 +6735,10 @@ static int disas_neon_data_insn(DisasContext *s, uint32_t insn)
                             break;
                         }
                         case NEON_2RM_VABS_F:
-                            gen_helper_vfp_abss(tcg_ctx, tmp, tmp);
+                            gen_vfp_abss(tcg_ctx, tmp, tmp);
                             break;
                         case NEON_2RM_VNEG_F:
-                            gen_helper_vfp_negs(tcg_ctx, tmp, tmp);
+                            gen_vfp_negs(tcg_ctx, tmp, tmp);
                             break;
                         case NEON_2RM_VSWP:
                             tmp2 = neon_load_reg(tcg_ctx, rd, pass);

@@ -116,12 +116,12 @@ Each game was tested with the version shown. Another version of the same game ma
 | Final Fantasy VI | 1.0.1 | Title screen |
 | Jump Fever | 1.6.1 | Age entry screen |
 | Time Crisis 2nd Strike HD (iPad) | 1.4.0 | Upgrade notice, then plays its intro movie |
-| Hungry Shark Evolution | 1.0.1 | Main menu (very slow: its FMOD audio effects are costly to emulate) |
+| Hungry Shark Evolution | 1.0.1 | Main menu |
 | LEGO 4+ | 1.0 | Main menu |
 | Lost Oddies | 1.0.3 | Main menu |
 | Assassin's Creed Memories | 1.0 | Starts, then stops at its "unable to connect to server" alert (online-only game) |
 | The Dark Knight Rises | 1.0.0 | Main menu (first loading takes about a minute and a half) |
-| Battlefield: Bad Company 2 (iPad) | 1.0.2 | Main menu (about 16 fps in the menu) |
+| Battlefield: Bad Company 2 (iPad) | 1.0.2 | Main menu |
 | RollerCoaster Tycoon 4 Mobile | 1.1.1 | Starts, then stops at its "connection error" screen (online-only game) |
 | Voltron: Defender of the Universe | 1.0 | Main menu |
 

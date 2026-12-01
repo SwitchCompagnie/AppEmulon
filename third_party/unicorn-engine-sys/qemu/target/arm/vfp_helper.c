@@ -23,6 +23,64 @@
 #include "internals.h"
 #include "qemu/log.h"
 #include "fpu/softfloat.h"
+#include "fpu/softfloat-hardfast.h"
+
+#ifdef HF_FAST_AVAILABLE
+#pragma fenv_access (on)
+
+static __forceinline float32 vfp_fast_adds(float32 a, float32 b, float_status *s)
+{
+    HF_FAST2(f32, float32, a, b, s, +, HF_ADD, true, hf_f32_add_exact, float32_add);
+}
+
+static __forceinline float32 vfp_fast_subs(float32 a, float32 b, float_status *s)
+{
+    HF_FAST2(f32, float32, a, b, s, -, HF_SUB, true, hf_f32_sub_exact, float32_sub);
+}
+
+static __forceinline float32 vfp_fast_muls(float32 a, float32 b, float_status *s)
+{
+    HF_FAST2(f32, float32, a, b, s, *, HF_MUL, hf_f32_zero(a) || hf_f32_zero(b),
+             hf_f32_mul_exact, float32_mul);
+}
+
+static __forceinline float32 vfp_fast_divs(float32 a, float32 b, float_status *s)
+{
+    HF_FAST2(f32, float32, a, b, s, /, HF_DIV, hf_f32_zero(a), hf_f32_div_exact,
+             float32_div);
+}
+
+static __forceinline float64 vfp_fast_addd(float64 a, float64 b, float_status *s)
+{
+    HF_FAST2(f64, float64, a, b, s, +, HF_ADD, true, hf_f64_add_exact, float64_add);
+}
+
+static __forceinline float64 vfp_fast_subd(float64 a, float64 b, float_status *s)
+{
+    HF_FAST2(f64, float64, a, b, s, -, HF_SUB, true, hf_f64_sub_exact, float64_sub);
+}
+
+static __forceinline float64 vfp_fast_muld(float64 a, float64 b, float_status *s)
+{
+    HF_FAST2(f64, float64, a, b, s, *, HF_MUL, hf_f64_zero(a) || hf_f64_zero(b),
+             hf_unknown_exact, float64_mul);
+}
+
+static __forceinline float64 vfp_fast_divd(float64 a, float64 b, float_status *s)
+{
+    HF_FAST2(f64, float64, a, b, s, /, HF_DIV, hf_f64_zero(a), hf_unknown_exact,
+             float64_div);
+}
+#else
+#define vfp_fast_adds float32_add
+#define vfp_fast_subs float32_sub
+#define vfp_fast_muls float32_mul
+#define vfp_fast_divs float32_div
+#define vfp_fast_addd float64_add
+#define vfp_fast_subd float64_sub
+#define vfp_fast_muld float64_mul
+#define vfp_fast_divd float64_div
+#endif
 
 /* VFP support.  We follow the convention used for VFP instructions:
    Single precision routines have a "s" suffix, double precision a
@@ -222,15 +280,77 @@ float64 VFP_HELPER(name, d)(float64 a, float64 b, void *fpstp) \
     float_status *fpst = fpstp; \
     return float64_ ## name(a, b, fpst); \
 }
-VFP_BINOP(add)
-VFP_BINOP(sub)
-VFP_BINOP(mul)
-VFP_BINOP(div)
+#define VFP_FAST_BINOP(name) \
+float32 VFP_HELPER(name, s)(float32 a, float32 b, void *fpstp) \
+{ \
+    return vfp_fast_ ## name ## s(a, b, fpstp); \
+} \
+float64 VFP_HELPER(name, d)(float64 a, float64 b, void *fpstp) \
+{ \
+    return vfp_fast_ ## name ## d(a, b, fpstp); \
+}
+VFP_FAST_BINOP(add)
+VFP_FAST_BINOP(sub)
+VFP_FAST_BINOP(mul)
+VFP_FAST_BINOP(div)
+#undef VFP_FAST_BINOP
 VFP_BINOP(min)
 VFP_BINOP(max)
 VFP_BINOP(minnum)
 VFP_BINOP(maxnum)
 #undef VFP_BINOP
+
+float32 VFP_HELPER(mla, s)(float32 d, float32 n, float32 m, void *fpstp)
+{
+    float_status *fpst = fpstp;
+    return vfp_fast_adds(d, vfp_fast_muls(n, m, fpst), fpst);
+}
+
+float64 VFP_HELPER(mla, d)(float64 d, float64 n, float64 m, void *fpstp)
+{
+    float_status *fpst = fpstp;
+    return vfp_fast_addd(d, vfp_fast_muld(n, m, fpst), fpst);
+}
+
+float32 VFP_HELPER(mls, s)(float32 d, float32 n, float32 m, void *fpstp)
+{
+    float_status *fpst = fpstp;
+    return vfp_fast_adds(d, float32_chs(vfp_fast_muls(n, m, fpst)), fpst);
+}
+
+float64 VFP_HELPER(mls, d)(float64 d, float64 n, float64 m, void *fpstp)
+{
+    float_status *fpst = fpstp;
+    return vfp_fast_addd(d, float64_chs(vfp_fast_muld(n, m, fpst)), fpst);
+}
+
+float32 VFP_HELPER(nmls, s)(float32 d, float32 n, float32 m, void *fpstp)
+{
+    float_status *fpst = fpstp;
+    float32 p = vfp_fast_muls(n, m, fpst);
+    return vfp_fast_adds(float32_chs(d), p, fpst);
+}
+
+float64 VFP_HELPER(nmls, d)(float64 d, float64 n, float64 m, void *fpstp)
+{
+    float_status *fpst = fpstp;
+    float64 p = vfp_fast_muld(n, m, fpst);
+    return vfp_fast_addd(float64_chs(d), p, fpst);
+}
+
+float32 VFP_HELPER(nmla, s)(float32 d, float32 n, float32 m, void *fpstp)
+{
+    float_status *fpst = fpstp;
+    float32 p = float32_chs(vfp_fast_muls(n, m, fpst));
+    return vfp_fast_adds(float32_chs(d), p, fpst);
+}
+
+float64 VFP_HELPER(nmla, d)(float64 d, float64 n, float64 m, void *fpstp)
+{
+    float_status *fpst = fpstp;
+    float64 p = float64_chs(vfp_fast_muld(n, m, fpst));
+    return vfp_fast_addd(float64_chs(d), p, fpst);
+}
 
 float32 VFP_HELPER(neg, s)(float32 a)
 {
