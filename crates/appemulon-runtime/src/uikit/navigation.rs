@@ -1119,6 +1119,34 @@ fn nav_init_with_root(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn nav_init_with_coder(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    let r = call_vc(m, this, "initWithCoder:", &[c]);
+    nav(m, r);
+    let nib_bar = coder::decode_object(m, c, "UINavigationBar");
+    if nib_bar != NIL {
+        ensure_nav_view(m, r);
+        let (style, translucent, tint) = {
+            let d = bar(m, nib_bar);
+            (d.style, d.translucent, d.tint)
+        };
+        let tint = objc::retain(m, tint);
+        let b = nav(m, r).bar;
+        let d = bar(m, b);
+        d.style = style;
+        d.translucent = translucent;
+        let old = std::mem::replace(&mut d.tint, tint);
+        objc::release(m, old);
+    }
+    let vcs = coder::decode_object(m, c, "UIViewControllers");
+    if vcs != NIL {
+        for vc in crate::foundation::array::items_of(m, vcs) {
+            push(m, r, vc, false);
+        }
+    }
+    m.ret_u32(r);
+}
+
 fn nav_init_with_nib(m: &mut Machine) {
     let (this, _sel, nib, bundle): (Id, Sel, Id, Id) = m.args();
     let r = call_vc(m, this, "initWithNibName:bundle:", &[nib, bundle]);
@@ -1737,6 +1765,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[],
         instance_methods: &[
             ("initWithRootViewController:", nav_init_with_root),
+            ("initWithCoder:", nav_init_with_coder),
             ("initWithNibName:bundle:", nav_init_with_nib),
             ("loadView", nav_load_view),
             ("pushViewController:animated:", nav_push),
