@@ -92,6 +92,12 @@ fn atexit(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+const USR_LIBS: &[&str] = &[
+    "libSystem.dylib", "libSystem.B.dylib", "libc.dylib", "libm.dylib", "libdl.dylib", "libpthread.dylib", "libinfo.dylib", "libobjc.dylib", "libobjc.A.dylib", "libz.dylib", "libz.1.dylib",
+    "libz.1.2.5.dylib", "libsqlite3.dylib", "libsqlite3.0.dylib", "libxml2.dylib", "libxml2.2.dylib", "libstdc++.dylib", "libstdc++.6.dylib", "libc++.dylib", "libc++.1.dylib", "libc++abi.dylib",
+    "libiconv.dylib", "libiconv.2.dylib", "libbz2.dylib", "libbz2.1.0.dylib", "libresolv.dylib", "libresolv.9.dylib", "libicucore.dylib", "libicucore.A.dylib",
+];
+
 const IOS5_FRAMEWORKS: &[&str] = &[
     "Accounts", "AddressBook", "AddressBookUI", "AssetsLibrary", "AudioToolbox", "AudioUnit", "AVFoundation", "CFNetwork", "CoreAudio", "CoreBluetooth", "CoreData", "CoreFoundation", "CoreGraphics",
     "CoreImage", "CoreLocation", "CoreMedia", "CoreMIDI", "CoreMotion", "CoreTelephony", "CoreText", "CoreVideo", "EventKit", "EventKitUI", "ExternalAccessory", "Foundation", "GameKit", "GLKit",
@@ -106,12 +112,12 @@ fn dlopen(m: &mut Machine) {
         return;
     }
     let p = m.mem().cstr(path);
-    let system = p.starts_with("/System/Library/") || p.starts_with("/usr/lib/");
-    let known = system && {
-        let base = p.rsplit('/').next().unwrap_or("").trim_end_matches(".dylib").to_string();
-        let image = m.dyld.image.dylibs.iter().any(|d| d.name.rsplit('/').next().unwrap_or("").trim_end_matches(".dylib") == base);
-        image || base == "libSystem.B" || base == "libobjc.A" || IOS5_FRAMEWORKS.contains(&base.as_str())
-    };
+    let p = if p.contains('/') { p } else { format!("/usr/lib/{p}") };
+    let file = p.rsplit('/').next().unwrap_or("").to_string();
+    let linked = m.dyld.image.dylibs.iter().any(|d| d.name == p);
+    let known = linked
+        || (p.starts_with("/usr/lib/") && USR_LIBS.contains(&file.as_str()))
+        || (p.starts_with("/System/Library/Frameworks/") && IOS5_FRAMEWORKS.contains(&file.as_str()));
     if !known {
         m.fw.libc.extra3.dl_error = Some(format!("dlopen({p}, 1): image not found"));
         m.ret_u32(0);

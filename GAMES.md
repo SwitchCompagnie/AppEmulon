@@ -118,6 +118,8 @@ Each game was tested with the version shown. Another version of the same game ma
 | Time Crisis 2nd Strike HD (iPad) | 1.4.0 | Upgrade notice, then its intro movie (drawn rotated) |
 | Hungry Shark Evolution | 1.0.1 | Main menu (very slow: its FMOD audio effects are costly to emulate) |
 | LEGO 4+ | 1.0 | Main menu |
+| Lost Oddies | 1.0.3 | Main menu |
+| Assassin's Creed Memories | 1.0 | Starts, then stops at its "unable to connect to server" alert (online-only game) |
 
 Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
 
