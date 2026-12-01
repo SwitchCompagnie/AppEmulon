@@ -202,7 +202,7 @@ fn ensure_drawable(m: &mut Machine, v: Id) -> bool {
         if let Some((fmt, stencil)) = depth_internal {
             g.GenRenderbuffers(1, &mut depth);
             g.BindRenderbuffer(gl::RENDERBUFFER, depth);
-            g.RenderbufferStorage(gl::RENDERBUFFER, fmt, w, h);
+            g.RenderbufferStorage(gl::RENDERBUFFER, fmt, w * crate::gles::render_scale(), h * crate::gles::render_scale());
             if stencil && depth_format != 0 {
                 g.FramebufferRenderbuffer(gl::FRAMEBUFFER, gl::DEPTH_STENCIL_ATTACHMENT, gl::RENDERBUFFER, depth);
             } else if stencil {
@@ -231,11 +231,8 @@ fn bind(m: &mut Machine, v: Id) -> bool {
         return false;
     }
     let (fbo, w, h) = ext_get::<GlkViewData>(m, v).map(|d| (d.fbo, d.width, d.height)).unwrap_or((0, 0, 0));
-    unsafe {
-        let g = host_gl(m);
-        g.BindFramebuffer(gl::FRAMEBUFFER, fbo);
-        g.Viewport(0, 0, w, h);
-    }
+    unsafe { host_gl(m).BindFramebuffer(gl::FRAMEBUFFER, fbo) };
+    crate::gles::set_drawable_viewport(m, [0, 0, w, h]);
     true
 }
 

@@ -4,6 +4,7 @@ mod es1;
 mod es1_shader;
 mod pvrtc;
 mod query;
+mod scale;
 mod tex;
 
 use crate::frameworks::DataFn;
@@ -16,6 +17,7 @@ use std::collections::HashMap;
 
 pub use draw::Attrib;
 pub use eagl::capture as capture_frame;
+pub use scale::{render_scale, set_drawable_viewport, set_render_scale, MAX_RENDER_SCALE};
 
 pub const ES1: u32 = 1;
 pub const ES2: u32 = 2;
@@ -60,6 +62,9 @@ pub struct State {
     pub es1: HashMap<u32, Box<es1::Es1>>,
     pub live_context: u32,
     pub snapshots: HashMap<u32, Snapshot>,
+    pub viewport: Option<[i32; 4]>,
+    pub scissor: Option<[i32; 4]>,
+    pub draw_scale: i32,
 }
 
 #[derive(Clone)]
@@ -73,11 +78,13 @@ pub struct Snapshot {
     renderbuffer: i32,
     program: i32,
     viewport: [i32; 4],
+    guest_viewport: Option<[i32; 4]>,
+    guest_scissor: Option<[i32; 4]>,
 }
 
 impl Default for Snapshot {
     fn default() -> Self {
-        Snapshot { array_buffer: 0, vao: 0, active_unit: 0, bound_2d: [0; MAX_UNITS], unpack_alignment: 4, framebuffer: 0, renderbuffer: 0, program: 0, viewport: [0, 0, 0, 0] }
+        Snapshot { array_buffer: 0, vao: 0, active_unit: 0, bound_2d: [0; MAX_UNITS], unpack_alignment: 4, framebuffer: 0, renderbuffer: 0, program: 0, viewport: [0, 0, 0, 0], guest_viewport: None, guest_scissor: None }
     }
 }
 
@@ -94,7 +101,7 @@ fn save_snapshot(m: &Machine) -> Snapshot {
         g.GetIntegerv(gl::VIEWPORT, vp.as_mut_ptr());
     }
     let st = &m.fw.gles;
-    Snapshot { array_buffer: st.array_buffer, vao: st.vao, active_unit: st.active_unit, bound_2d: st.bound_2d, unpack_alignment: st.unpack_alignment, framebuffer: fb, renderbuffer: rb, program: prog, viewport: vp }
+    Snapshot { array_buffer: st.array_buffer, vao: st.vao, active_unit: st.active_unit, bound_2d: st.bound_2d, unpack_alignment: st.unpack_alignment, framebuffer: fb, renderbuffer: rb, program: prog, viewport: vp, guest_viewport: st.viewport, guest_scissor: st.scissor }
 }
 
 fn restore_snapshot(m: &mut Machine, s: &Snapshot) {
@@ -123,6 +130,9 @@ fn restore_snapshot(m: &mut Machine, s: &Snapshot) {
     st.active_unit = s.active_unit;
     st.bound_2d = s.bound_2d;
     st.unpack_alignment = s.unpack_alignment;
+    st.viewport = s.guest_viewport;
+    st.scissor = s.guest_scissor;
+    scale::apply_draw_scale(m);
 }
 
 pub fn sync_context(m: &mut Machine) {
@@ -211,7 +221,6 @@ macro_rules! gl_fn_ret {
 }
 
 gl_fn!(attach_shader, (p: u32, s: u32), AttachShader);
-gl_fn!(bind_framebuffer, (t: u32, f: u32), BindFramebuffer);
 gl_fn!(bind_renderbuffer, (t: u32, r: u32), BindRenderbuffer);
 gl_fn!(blend_color, (r: f32, g: f32, b: f32, a: f32), BlendColor);
 gl_fn!(blend_equation, (e: u32), BlendEquation);
@@ -236,14 +245,10 @@ gl_fn!(depth_rangef, (n: f32, f: f32), DepthRangef);
 gl_fn!(detach_shader, (p: u32, s: u32), DetachShader);
 gl_fn!(finish, (), Finish);
 gl_fn!(flush, (), Flush);
-gl_fn!(framebuffer_texture_2d, (t: u32, a: u32, tt: u32, tex: u32, l: i32), FramebufferTexture2D);
 gl_fn!(front_face, (mode: u32), FrontFace);
-gl_fn!(line_width, (w: f32), LineWidth);
 gl_fn!(link_program, (p: u32), LinkProgram);
-gl_fn!(polygon_offset, (f: f32, u: f32), PolygonOffset);
 gl_fn!(release_shader_compiler, (), ReleaseShaderCompiler);
 gl_fn!(sample_coverage, (v: f32, i: u8), SampleCoverage);
-gl_fn!(scissor, (x: i32, y: i32, w: i32, h: i32), Scissor);
 gl_fn!(stencil_func, (f: u32, r: i32, mk: u32), StencilFunc);
 gl_fn!(stencil_func_separate, (face: u32, f: u32, r: i32, mk: u32), StencilFuncSeparate);
 gl_fn!(stencil_mask, (mk: u32), StencilMask);
@@ -264,7 +269,6 @@ gl_fn!(vertex_attrib1f, (i: u32, x: f32), VertexAttrib1f);
 gl_fn!(vertex_attrib2f, (i: u32, x: f32, y: f32), VertexAttrib2f);
 gl_fn!(vertex_attrib3f, (i: u32, x: f32, y: f32, z: f32), VertexAttrib3f);
 gl_fn!(vertex_attrib4f, (i: u32, x: f32, y: f32, z: f32, w: f32), VertexAttrib4f);
-gl_fn!(viewport, (x: i32, y: i32, w: i32, h: i32), Viewport);
 gl_fn_ret!(is_buffer, (b: u32), IsBuffer);
 gl_fn_ret!(is_framebuffer, (b: u32), IsFramebuffer);
 gl_fn_ret!(is_program, (b: u32), IsProgram);
@@ -272,6 +276,45 @@ gl_fn_ret!(is_renderbuffer, (b: u32), IsRenderbuffer);
 gl_fn_ret!(is_shader, (b: u32), IsShader);
 gl_fn_ret!(is_texture, (b: u32), IsTexture);
 gl_fn_ret!(is_vertex_array, (b: u32), IsVertexArray);
+
+fn bind_framebuffer(m: &mut Machine) {
+    let (t, f): (u32, u32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    unsafe { host_gl(m).BindFramebuffer(t, f) };
+    if t != gl::READ_FRAMEBUFFER {
+        scale::apply_draw_scale(m);
+    }
+}
+
+fn framebuffer_texture_2d(m: &mut Machine) {
+    let (t, a, tt, tex, l): (u32, u32, u32, u32, i32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    if tt == gl::TEXTURE_2D && l == 0 && tex != 0 {
+        scale::promote_texture(m, tex);
+    }
+    unsafe { host_gl(m).FramebufferTexture2D(t, a, tt, tex, l) };
+    scale::apply_draw_scale(m);
+}
+
+fn line_width(m: &mut Machine) {
+    let (w,): (f32,) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    scale::line_width(m, w);
+}
+
+fn polygon_offset(m: &mut Machine) {
+    let (f, u): (f32, f32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    scale::polygon_offset(m, f, u);
+}
 
 fn get_error(m: &mut Machine) {
     if !require_context(m) {
@@ -441,6 +484,7 @@ fn framebuffer_renderbuffer(m: &mut Machine) {
         return;
     }
     unsafe { host_gl(m).FramebufferRenderbuffer(target, attachment, rbtarget, rb) };
+    scale::apply_draw_scale(m);
     if attachment == gl::COLOR_ATTACHMENT0 {
         let pname = if target == gl::READ_FRAMEBUFFER { gl::READ_FRAMEBUFFER_BINDING } else { gl::DRAW_FRAMEBUFFER_BINDING };
         let fbo = current_binding(m, pname) as u32;
@@ -456,7 +500,8 @@ fn renderbuffer_storage(m: &mut Machine) {
     if !require_context(m) {
         return;
     }
-    unsafe { host_gl(m).RenderbufferStorage(target, fmt, w, h) };
+    let s = render_scale();
+    unsafe { host_gl(m).RenderbufferStorage(target, fmt, w * s, h * s) };
     let rb = current_binding(m, gl::RENDERBUFFER_BINDING) as u32;
     m.fw.gles.rb_size.insert(rb, (w, h));
 }
@@ -468,7 +513,7 @@ fn renderbuffer_storage_multisample(m: &mut Machine) {
     }
     let mut max = 0;
     unsafe { host_gl(m).GetIntegerv(gl::MAX_SAMPLES, &mut max) };
-    unsafe { host_gl(m).RenderbufferStorageMultisample(target, samples.min(max).min(4), fmt, w, h) };
+    unsafe { host_gl(m).RenderbufferStorageMultisample(target, samples.min(max).min(4), fmt, w * render_scale(), h * render_scale()) };
     let rb = current_binding(m, gl::RENDERBUFFER_BINDING) as u32;
     m.fw.gles.rb_size.insert(rb, (w, h));
 }
@@ -498,7 +543,8 @@ fn resolve_multisample_framebuffer(m: &mut Machine) {
     }
     let (rw, rh) = framebuffer_size(m, gl::READ_FRAMEBUFFER_BINDING);
     let (dw, dh) = framebuffer_size(m, gl::DRAW_FRAMEBUFFER_BINDING);
-    let (w, h) = (rw.min(dw), rh.min(dh));
+    let (rs, ds) = (scale::framebuffer_scale(m, gl::READ_FRAMEBUFFER_BINDING), scale::framebuffer_scale(m, gl::DRAW_FRAMEBUFFER_BINDING));
+    let (w, h) = ((rw * rs).min(dw * ds), (rh * rs).min(dh * ds));
     let g = host_gl(m);
     unsafe {
         let scissor = g.IsEnabled(gl::SCISSOR_TEST) != 0;
@@ -542,6 +588,9 @@ fn get_renderbuffer_parameteriv(m: &mut Machine) {
     }
     let mut v = 0i32;
     unsafe { host_gl(m).GetRenderbufferParameteriv(target, pname, &mut v) };
+    if matches!(pname, gl::RENDERBUFFER_WIDTH | gl::RENDERBUFFER_HEIGHT) {
+        v /= render_scale();
+    }
     m.mem_mut().write_u32(out, v as u32);
 }
 
@@ -882,6 +931,7 @@ fn shader_source(m: &mut Machine) {
             src.extend_from_slice(m.mem().bytes(p, len as u32));
         }
     }
+    let src = scale::rewrite_shader(m, shader, src);
     let ptr = src.as_ptr() as *const GLchar;
     let len = src.len() as i32;
     unsafe { host_gl(m).ShaderSource(shader, 1, &ptr, &len) };
@@ -931,6 +981,11 @@ fn read_pixels(m: &mut Machine) {
         return;
     }
     if w <= 0 || h <= 0 {
+        return;
+    }
+    let s = scale::framebuffer_scale(m, gl::READ_FRAMEBUFFER_BINDING);
+    if s > 1 {
+        scale::read_pixels(m, s, x, y, w, h, format, ty, out);
         return;
     }
     let mut align = 4;
@@ -1238,7 +1293,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_glRenderbufferStorageOES", renderbuffer_storage),
     ("_glResolveMultisampleFramebufferAPPLE", resolve_multisample_framebuffer),
     ("_glSampleCoverage", sample_coverage),
-    ("_glScissor", scissor),
+    ("_glScissor", scale::scissor),
     ("_glShaderBinary", shader_binary),
     ("_glShaderSource", shader_source),
     ("_glStencilFunc", stencil_func),
@@ -1286,7 +1341,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_glVertexAttrib4f", vertex_attrib4f),
     ("_glVertexAttrib4fv", vertex_attrib4fv),
     ("_glVertexAttribPointer", draw::vertex_attrib_pointer),
-    ("_glViewport", viewport),
+    ("_glViewport", scale::viewport),
 ];
 
 pub const DATA: &[(&str, DataFn)] = eagl::DATA;

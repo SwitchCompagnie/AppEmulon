@@ -270,7 +270,7 @@ fn compose(m: &mut Machine) {
         let s = objc::sel(m, "drawRect:");
         m.fw.uikit.compositor.view_draw_imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
     }
-    let (hw, hh) = m.fw.uikit.host.as_ref().map(|h| h.size()).unwrap_or((0, 0));
+    let (hw, hh) = m.fw.uikit.host.as_ref().map(|h| h.framebuffer_size()).unwrap_or((0, 0));
     let c = &m.fw.uikit.compositor;
     let (program, vao, vbo, ut) = (c.program, c.vao, c.vbo, c.u_tex);
     let fb = super::game_framebuffer(m);
@@ -604,8 +604,9 @@ pub fn invalidate_layer(m: &mut Machine, layer: Id) {
 }
 
 fn gradient_texture(m: &mut Machine, layer: Id, g: &super::layer::Gradient, b: Rect) -> Option<u32> {
-    let w = ((b.w * super::screen_scale()).ceil() as u32).clamp(1, 512);
-    let h = ((b.h * super::screen_scale()).ceil() as u32).clamp(1, 512);
+    let s = super::raster_scale(b.w, b.h);
+    let w = ((b.w * s).ceil() as u32).clamp(1, 1024);
+    let h = ((b.h * s).ceil() as u32).clamp(1, 1024);
     if let Some((tex, gen, cw, ch)) = m.fw.uikit.compositor.gradients.get(&layer).copied() {
         if gen == g.generation && cw == w && ch == h {
             return Some(tex);
@@ -697,7 +698,7 @@ fn custom_layer_texture(m: &mut Machine, layer: Id, b: Rect) -> Option<u32> {
             return Some(t);
         }
     }
-    let scale = super::screen_scale();
+    let scale = super::raster_scale(b.w, b.h);
     let w = (b.w * scale).ceil();
     let h = (b.h * scale).ceil();
     if w < 1.0 || h < 1.0 || w > 4096.0 || h > 4096.0 {
@@ -908,7 +909,7 @@ fn content(m: &mut Machine, v: Id, s: &Snapshot) -> Option<(u32, Rect)> {
             if let Some(t) = cached {
                 return Some((t, b));
             }
-            let px = super::screen_scale();
+            let px = super::raster_scale(b.w, b.h);
             let d = super::image::stretched(m, ui, (b.w * px).round().max(1.0) as u32, (b.h * px).round().max(1.0) as u32)?;
             let rgba: Vec<u8> = d
                 .rgba
@@ -969,7 +970,7 @@ fn render_drawn(m: &mut Machine, v: Id, b: Rect) -> Option<(Vec<u8>, u32, u32)> 
     if let Some(d) = m.objc.host_mut::<ViewData>(v) {
         d.needs_display = false;
     }
-    let scale = super::screen_scale();
+    let scale = super::raster_scale(b.w, b.h);
     let w = (b.w * scale).ceil();
     let h = (b.h * scale).ceil();
     if w < 1.0 || h < 1.0 || w > 4096.0 || h > 4096.0 {

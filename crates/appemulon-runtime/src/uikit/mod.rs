@@ -82,6 +82,12 @@ pub fn screen_scale() -> f32 {
     }
 }
 
+pub fn raster_scale(w: f32, h: f32) -> f32 {
+    let base = screen_scale();
+    let fit = 4096.0 / w.max(h).max(1.0);
+    (base * crate::gles::render_scale() as f32).min(fit).max(base)
+}
+
 pub fn device_model() -> &'static str {
     match device() {
         Device::IPad => "iPad",

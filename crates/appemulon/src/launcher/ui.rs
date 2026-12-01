@@ -42,9 +42,23 @@ pub struct App {
     launch_choice: Option<usize>,
     phone_view: bool,
     tilt_angle: u32,
+    render_scale: u32,
 }
 
 const DEFAULT_TILT: u32 = 30;
+const RENDER_SCALES: [u32; 4] = [1, 2, 3, 4];
+
+fn display_file(data: &std::path::Path) -> PathBuf {
+    data.join("display.txt")
+}
+
+fn load_render_scale(data: &std::path::Path) -> u32 {
+    std::fs::read_to_string(display_file(data))
+        .ok()
+        .and_then(|s| s.lines().find_map(|l| l.strip_prefix("render_scale=").and_then(|v| v.trim().parse().ok())))
+        .filter(|v| RENDER_SCALES.contains(v))
+        .unwrap_or(1)
+}
 
 fn controls_file(data: &std::path::Path) -> PathBuf {
     data.join("controls.txt")
@@ -218,8 +232,9 @@ impl App {
         let (tx, rx) = channel();
         let (check_tx, check_rx) = channel();
         let signature = runner::emulator_signature();
-        let mut app = App { data, entries, icons: HashMap::new(), importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None, launch_choice: None, phone_view: false, tilt_angle: DEFAULT_TILT };
+        let mut app = App { data, entries, icons: HashMap::new(), importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None, launch_choice: None, phone_view: false, tilt_angle: DEFAULT_TILT, render_scale: 1 };
         app.tilt_angle = load_tilt(&app.data);
+        app.render_scale = load_render_scale(&app.data);
         app.start_checks(&cc.egui_ctx);
         let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
         if args.first().is_some_and(|a| a.as_os_str() == "--play") {
@@ -362,7 +377,7 @@ impl App {
             return;
         }
         let e = &self.entries[index];
-        match runner::launch(index, &e.path, &library::work_dir(&self.data), phone, self.tilt_angle) {
+        match runner::launch(index, &e.path, &library::work_dir(&self.data), phone, self.tilt_angle, self.render_scale) {
             Ok(r) => {
                 self.running = Some(r);
                 self.phone_view = phone;
@@ -723,6 +738,8 @@ impl App {
         let width = tile_w * 2.0 + 14.0;
         let mut close = false;
         let mut start: Option<bool> = None;
+        let current_scale = self.render_scale;
+        let mut picked_scale: Option<u32> = None;
         let modal = egui::Modal::new(egui::Id::new("launch")).backdrop_color(Color32::from_rgba_unmultiplied(3, 3, 8, 200)).frame(modal_frame()).show(ctx, |ui| {
             ui.set_width(width);
             close = modal_header(ui, &name, PURPLE);
@@ -735,7 +752,21 @@ impl App {
                     start = Some(true);
                 }
             });
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Rendering resolution").size(14.0).color(MUTED));
+                ui.add_space(8.0);
+                for s in RENDER_SCALES {
+                    if ui.selectable_label(current_scale == s, RichText::new(format!("{s}×")).size(14.0)).clicked() {
+                        picked_scale = Some(s);
+                    }
+                }
+            });
         });
+        if let Some(s) = picked_scale {
+            self.render_scale = s;
+            let _ = std::fs::write(display_file(&self.data), format!("render_scale={s}\n"));
+        }
         if let Some(phone) = start {
             self.launch_choice = None;
             self.launch(index, phone);

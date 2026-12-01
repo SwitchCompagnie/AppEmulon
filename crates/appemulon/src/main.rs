@@ -43,6 +43,8 @@ enum Cmd {
         phone: bool,
         #[arg(long, default_value_t = 30.0)]
         tilt_angle: f64,
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=appemulon_runtime::MAX_RENDER_SCALE as i64))]
+        render_scale: u32,
     },
 }
 
@@ -80,7 +82,8 @@ fn main() -> ExitCode {
             taps,
             phone,
             tilt_angle,
-        } => do_run(&input, &work, trace, stats, profile, screenshot, screenshot_frame, taps, phone, tilt_angle),
+            render_scale,
+        } => do_run(&input, &work, trace, stats, profile, screenshot, screenshot_frame, taps, phone, tilt_angle, render_scale),
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,
@@ -159,7 +162,9 @@ fn do_run(
     taps: Vec<(f32, f32, f64)>,
     phone: bool,
     tilt_angle: f64,
+    render_scale: u32,
 ) -> Result<(), String> {
+    appemulon_runtime::set_render_scale(render_scale);
     let (bundle, image) = load(input, work)?;
     let mut machine = Machine::new(bundle, image).map_err(|e| e.to_string())?;
     machine.fw.uikit.tilt_angle = tilt_angle.clamp(1.0, 90.0);

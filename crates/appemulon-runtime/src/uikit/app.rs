@@ -289,7 +289,10 @@ pub fn open_host_window(m: &mut Machine) {
     let title = display_name(m);
     let (orientation, w, h) = launch_display(m);
     match appemulon_host::Host::new(&title, w, h) {
-        Ok(host) => m.fw.uikit.host = Some(host),
+        Ok(mut host) => {
+            host.set_render_scale(crate::gles::render_scale() as u32);
+            m.fw.uikit.host = Some(host);
+        }
         Err(e) => m.crash(&format!("cannot open host window: {e}")),
     }
     super::launch::show(m, orientation, w, h);

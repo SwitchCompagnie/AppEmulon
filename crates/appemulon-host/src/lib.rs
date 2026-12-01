@@ -124,7 +124,84 @@ struct Chrome {
     game_size: (u32, u32),
     icon_fbo: u32,
     icon_tex: u32,
+    filter: Option<Filter>,
+    filter_tried: bool,
 }
+
+struct Filter {
+    program: u32,
+    vao: u32,
+    ratio: i32,
+    origin: i32,
+}
+
+const FILTER_VS: &str = "#version 300 es
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+";
+
+const FILTER_FS: &str = "#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D u_tex;
+uniform vec2 u_ratio;
+uniform vec2 u_origin;
+out vec4 o_color;
+void main() {
+    vec2 p = gl_FragCoord.xy - u_origin;
+    vec2 lo = (p - 0.5) * u_ratio;
+    vec2 hi = (p + 0.5) * u_ratio;
+    ivec2 size = textureSize(u_tex, 0);
+    ivec2 a = ivec2(floor(lo));
+    ivec2 b = ivec2(ceil(hi)) - 1;
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    for (int y = a.y; y <= b.y; y++) {
+        float wy = min(hi.y, float(y + 1)) - max(lo.y, float(y));
+        for (int x = a.x; x <= b.x; x++) {
+            float wx = min(hi.x, float(x + 1)) - max(lo.x, float(x));
+            sum += texelFetch(u_tex, clamp(ivec2(x, y), ivec2(0), size - 1), 0).rgb * (wx * wy);
+            total += wx * wy;
+        }
+    }
+    o_color = vec4(sum / max(total, 1e-6), 1.0);
+}
+";
+
+unsafe fn compile_filter(g: &gl::Gles2) -> Option<Filter> {
+    let program = g.CreateProgram();
+    for (kind, src) in [(gl::VERTEX_SHADER, FILTER_VS), (gl::FRAGMENT_SHADER, FILTER_FS)] {
+        let sh = g.CreateShader(kind);
+        let ptr = src.as_ptr() as *const gl::types::GLchar;
+        let len = src.len() as i32;
+        g.ShaderSource(sh, 1, &ptr, &len);
+        g.CompileShader(sh);
+        g.AttachShader(program, sh);
+        g.DeleteShader(sh);
+    }
+    g.LinkProgram(program);
+    let mut linked = 0;
+    g.GetProgramiv(program, gl::LINK_STATUS, &mut linked);
+    if linked == 0 {
+        g.DeleteProgram(program);
+        return None;
+    }
+    let mut vao = 0;
+    g.GenVertexArrays(1, &mut vao);
+    let ratio = g.GetUniformLocation(program, c"u_ratio".as_ptr());
+    let origin = g.GetUniformLocation(program, c"u_origin".as_ptr());
+    let tex = g.GetUniformLocation(program, c"u_tex".as_ptr());
+    let mut prev = 0i32;
+    g.GetIntegerv(gl::CURRENT_PROGRAM, &mut prev);
+    g.UseProgram(program);
+    g.Uniform1i(tex, 0);
+    g.UseProgram(prev as u32);
+    Some(Filter { program, vao, ratio, origin })
+}
+
+const FILTER_CAPS: [u32; 8] = [gl::BLEND, gl::DEPTH_TEST, gl::STENCIL_TEST, gl::CULL_FACE, gl::SCISSOR_TEST, gl::RASTERIZER_DISCARD, gl::SAMPLE_ALPHA_TO_COVERAGE, gl::SAMPLE_COVERAGE];
 
 struct App {
     title: String,
@@ -140,6 +217,7 @@ struct App {
     tilt_right: bool,
     monitor: Option<PhysicalSize<u32>>,
     redraw: bool,
+    render_scale: u32,
 }
 
 const SCREEN_MARGIN_W: u32 = 40;
@@ -150,7 +228,7 @@ impl App {
         let Some(m) = self.monitor else { return 1.0 };
         let avail_w = m.width.saturating_sub(SCREEN_MARGIN_W + SIDEBAR).max(100) as f64;
         let avail_h = m.height.saturating_sub(SCREEN_MARGIN_H).max(100) as f64;
-        (avail_w / self.width.max(1) as f64).min(avail_h / self.height.max(1) as f64).min(1.0)
+        (avail_w / self.width.max(1) as f64).min(avail_h / self.height.max(1) as f64).min(self.render_scale.max(1) as f64)
     }
 
     fn game_area(&self) -> (u32, u32) {
@@ -344,6 +422,7 @@ impl Host {
             tilt_right: false,
             monitor: None,
             redraw: false,
+            render_scale: 1,
         };
         for _ in 0..200 {
             if app.gfx.is_some() || app.error.is_some() {
@@ -419,7 +498,7 @@ impl Host {
         }
         let own_icon = self.chrome.icon_fbo == 0;
         let (icon_tex, icon_fbo) = if own_icon { self.make_icon() } else { (self.chrome.icon_tex, self.chrome.icon_fbo) };
-        self.blit_window(fbo, icon_fbo);
+        self.blit_window(fbo, 0, (w, h), icon_fbo);
         let g = &self.gl;
         unsafe {
             g.DeleteFramebuffers(1, &fbo);
@@ -464,8 +543,20 @@ impl Host {
     }
 
 
+    pub fn set_render_scale(&mut self, scale: u32) {
+        if scale.max(1) == self.app.render_scale {
+            return;
+        }
+        self.app.render_scale = scale.max(1);
+        self.resize_window();
+    }
+
+    pub fn framebuffer_size(&self) -> (u32, u32) {
+        (self.app.width * self.app.render_scale, self.app.height * self.app.render_scale)
+    }
+
     pub fn game_framebuffer(&mut self) -> u32 {
-        let (w, h) = (self.app.width, self.app.height);
+        let (w, h) = self.framebuffer_size();
         let g = &self.gl;
         let c = &mut self.chrome;
         if c.game_size != (w, h) && w > 0 && h > 0 {
@@ -479,6 +570,8 @@ impl Host {
                 }
                 g.BindTexture(gl::TEXTURE_2D, c.game_tex);
                 g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, std::ptr::null());
+                g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::NEAREST as i32);
+                g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::NEAREST as i32);
                 g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, c.game_fbo);
                 g.FramebufferTexture2D(gl::DRAW_FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, c.game_tex, 0);
                 g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, draw as u32);
@@ -522,11 +615,54 @@ impl Host {
         if self.chrome.icon_fbo == 0 {
             (self.chrome.icon_tex, self.chrome.icon_fbo) = self.make_icon();
         }
-        self.blit_window(game, self.chrome.icon_fbo);
+        if !self.chrome.filter_tried {
+            self.chrome.filter_tried = true;
+            self.chrome.filter = unsafe { compile_filter(&self.gl) };
+        }
+        let (tex, size, icon) = (self.chrome.game_tex, self.framebuffer_size(), self.chrome.icon_fbo);
+        self.blit_window(game, tex, size, icon);
     }
 
-    fn blit_window(&self, game: u32, icon_fbo: u32) {
-        let (w, h) = (self.app.width as i32, self.app.height as i32);
+    fn filter_game(&self, tex: u32, src: (i32, i32), dst: (i32, i32, i32, i32)) {
+        let Some(f) = self.chrome.filter.as_ref() else {
+            return;
+        };
+        let g = &self.gl;
+        unsafe {
+            let (mut program, mut vao, mut active, mut bound) = (0i32, 0i32, 0i32, 0i32);
+            let mut viewport = [0i32; 4];
+            g.GetIntegerv(gl::CURRENT_PROGRAM, &mut program);
+            g.GetIntegerv(gl::VERTEX_ARRAY_BINDING, &mut vao);
+            g.GetIntegerv(gl::ACTIVE_TEXTURE, &mut active);
+            g.GetIntegerv(gl::VIEWPORT, viewport.as_mut_ptr());
+            g.ActiveTexture(gl::TEXTURE0);
+            g.GetIntegerv(gl::TEXTURE_BINDING_2D, &mut bound);
+            let caps: Vec<bool> = FILTER_CAPS.iter().map(|c| g.IsEnabled(*c) != 0).collect();
+            for c in FILTER_CAPS {
+                g.Disable(c);
+            }
+            g.UseProgram(f.program);
+            g.BindVertexArray(f.vao);
+            g.BindTexture(gl::TEXTURE_2D, tex);
+            g.Viewport(dst.0, dst.1, dst.2, dst.3);
+            g.Uniform2f(f.ratio, src.0 as f32 / dst.2.max(1) as f32, src.1 as f32 / dst.3.max(1) as f32);
+            g.Uniform2f(f.origin, dst.0 as f32, dst.1 as f32);
+            g.DrawArrays(gl::TRIANGLES, 0, 3);
+            for (c, on) in FILTER_CAPS.iter().zip(caps) {
+                if on {
+                    g.Enable(*c);
+                }
+            }
+            g.BindTexture(gl::TEXTURE_2D, bound as u32);
+            g.ActiveTexture(active as u32);
+            g.BindVertexArray(vao as u32);
+            g.UseProgram(program as u32);
+            g.Viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        }
+    }
+
+    fn blit_window(&self, game: u32, game_tex: u32, src: (u32, u32), icon_fbo: u32) {
+        let (w, h) = (src.0 as i32, src.1 as i32);
         if w <= 0 || h <= 0 {
             return;
         }
@@ -550,8 +686,12 @@ impl Host {
             g.ColorMask(1, 1, 1, 1);
             g.BindFramebuffer(gl::READ_FRAMEBUFFER, game);
             g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, 0);
-            let filter = if (aw, ah) == (w, h) { gl::NEAREST } else { gl::LINEAR };
-            g.BlitFramebuffer(0, 0, w, h, s, 0, s + aw, ah, gl::COLOR_BUFFER_BIT, filter);
+            if game_tex != 0 && self.chrome.filter.is_some() {
+                self.filter_game(game_tex, (w, h), (s, 0, aw, ah));
+            } else {
+                let filter = if (aw, ah) == (w, h) { gl::NEAREST } else { gl::LINEAR };
+                g.BlitFramebuffer(0, 0, w, h, s, 0, s + aw, ah, gl::COLOR_BUFFER_BIT, filter);
+            }
             g.Enable(gl::SCISSOR_TEST);
             g.Scissor(0, 0, s, ah);
             g.ClearColor(SIDEBAR_BG[0] as f32 / 255.0, SIDEBAR_BG[1] as f32 / 255.0, SIDEBAR_BG[2] as f32 / 255.0, 1.0);
@@ -582,6 +722,10 @@ impl Host {
         }
         self.app.width = width;
         self.app.height = height;
+        self.resize_window();
+    }
+
+    fn resize_window(&mut self) {
         if let Some(m) = self.app.gfx.as_ref().and_then(|g| g.window.current_monitor()).map(|m| m.size()).filter(|s| s.width > 0 && s.height > 0) {
             self.app.monitor = Some(m);
         }

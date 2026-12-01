@@ -14,6 +14,7 @@ mod thread;
 mod uikit;
 
 pub use bundle::Bundle;
+pub use gles::{set_render_scale, MAX_RENDER_SCALE};
 
 pub fn app_icon_rgba(bundle: &Bundle, max_size: u32) -> Option<(u32, Vec<u8>)> {
     let icon = uikit::icon::find_bundle_icon(bundle)?;

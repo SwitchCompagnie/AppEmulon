@@ -139,10 +139,11 @@ pub fn vertex_source(k: &Key) -> String {
             s,
             "  float d = length(eye.xyz);\n  float sz = {size} * inversesqrt(u_patt.x + u_patt.y * d + u_patt.z * d * d);\n  float cs = clamp(sz, u_psize.y, u_psize.z);"
         );
+        let rs = super::scale::render_scale() as f32;
         if k.fade {
-            s.push_str("  v_fade = cs < u_psize.w ? (cs / u_psize.w) * (cs / u_psize.w) : 1.0;\n  gl_PointSize = max(cs, u_psize.w);\n");
+            let _ = writeln!(s, "  v_fade = cs < u_psize.w ? (cs / u_psize.w) * (cs / u_psize.w) : 1.0;\n  gl_PointSize = max(cs, u_psize.w) * {rs:?};");
         } else {
-            s.push_str("  v_fade = 1.0;\n  gl_PointSize = cs;\n");
+            let _ = writeln!(s, "  v_fade = 1.0;\n  gl_PointSize = cs * {rs:?};");
         }
     } else {
         s.push_str("  v_fade = 1.0;\n");
