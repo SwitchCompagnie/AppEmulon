@@ -65,6 +65,17 @@ pub fn apply_status_bar_orientation(m: &mut Machine, o: i32) {
     if o != device && (1..=4).contains(&o) && super::app::saved_orientation(m).is_none() {
         super::set_device_orientation(m, o);
     }
+    if !(1..=4).contains(&o) {
+        return;
+    }
+    let mut pairs: Vec<(Id, Id)> = m.fw.uikit.root_controllers.iter().map(|(w, v)| (*w, *v)).collect();
+    pairs.extend(m.fw.uikit.rotating_windows.iter().map(|(w, v)| (*w, *v)));
+    for (win, vc) in pairs {
+        let from = super::controller::links(m, vc).orientation;
+        if from != 0 && from != o && super::controller::supports(m, vc, o) {
+            super::app::rotate_controller(m, vc, win, from, o);
+        }
+    }
 }
 
 fn status_bar_frame(m: &mut Machine) {

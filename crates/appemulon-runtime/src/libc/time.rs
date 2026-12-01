@@ -74,7 +74,7 @@ pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (if mo <= 2 { y + 1 } else { y }, mo, d)
 }
 
-fn fill_tm(m: &mut Machine, out: GuestPtr, t: i64) {
+pub fn fill_tm(m: &mut Machine, out: GuestPtr, t: i64) {
     let days = t.div_euclid(86400);
     let secs = t.rem_euclid(86400);
     let (y, mo, d) = civil_from_days(days);

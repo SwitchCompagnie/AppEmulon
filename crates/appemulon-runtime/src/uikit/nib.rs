@@ -249,6 +249,15 @@ pub fn view_init_with_coder(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+pub fn window_init_with_coder(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    decode_view(m, this, c);
+    if coder::decode_bool(m, c, "UIResizesToFullScreen") {
+        view::set_frame(m, this, super::screen_bounds());
+    }
+    m.ret_u32(this);
+}
+
 pub fn label_init_with_coder(m: &mut Machine) {
     let (this, _sel, c): (Id, Sel, Id) = m.args();
     decode_view(m, this, c);

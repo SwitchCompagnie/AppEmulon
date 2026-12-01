@@ -204,19 +204,23 @@ pub fn adopt_supported_orientation(m: &mut Machine, vc: Id, win: Id) -> bool {
     let Some(o) = candidates.into_iter().find(|o| super::controller::supports(m, vc, *o)) else {
         return false;
     };
-    msg(m, vc, "willRotateToInterfaceOrientation:duration:", &[o as u32, 0, 0]);
     m.fw.uikit.status_bar_orientation = o;
     if saved_orientation(m).is_none() {
         super::set_device_orientation(m, o);
     }
+    rotate_controller(m, vc, win, current, o);
+    true
+}
+
+pub fn rotate_controller(m: &mut Machine, vc: Id, win: Id, from: i32, o: i32) {
+    msg(m, vc, "willRotateToInterfaceOrientation:duration:", &[o as u32, 0, 0]);
     super::controller::fit_to_window(m, vc, win);
     msg(m, vc, "willAnimateRotationToInterfaceOrientation:duration:", &[o as u32, 0, 0]);
     let v = super::controller::view_of(m, vc);
     if v != NIL {
         super::view::layout_tree(m, v);
     }
-    msg(m, vc, "didRotateFromInterfaceOrientation:", &[current as u32]);
-    true
+    msg(m, vc, "didRotateFromInterfaceOrientation:", &[from as u32]);
 }
 
 fn initial_orientation(m: &Machine) -> i32 {

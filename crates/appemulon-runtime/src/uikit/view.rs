@@ -861,9 +861,9 @@ fn window_set_root_vc(m: &mut Machine) {
 fn window_add_subview(m: &mut Machine) {
     let (this, _sel, sub): (Id, Sel, Id) = m.args();
     let vc = view_data(m, sub).map(|d| d.controller).unwrap_or(NIL);
-    let first = vc != NIL && !m.fw.uikit.root_controllers.contains_key(&this) && !m.fw.uikit.rotating_windows.contains(&this);
+    let first = vc != NIL && !m.fw.uikit.root_controllers.contains_key(&this) && !m.fw.uikit.rotating_windows.contains_key(&this);
     if first {
-        m.fw.uikit.rotating_windows.insert(this);
+        m.fw.uikit.rotating_windows.insert(this, vc);
         let o = m.fw.uikit.status_bar_orientation;
         if !super::app::adopt_supported_orientation(m, vc, this) && o != 1 && super::controller::supports(m, vc, o) {
             super::controller::fit_to_window(m, vc, this);
@@ -1245,6 +1245,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[],
         instance_methods: &[
             ("initWithFrame:", window_init_with_frame),
+            ("initWithCoder:", super::nib::window_init_with_coder),
             ("makeKeyAndVisible", window_make_key_and_visible),
             ("makeKeyWindow", window_make_key),
             ("screen", window_screen),

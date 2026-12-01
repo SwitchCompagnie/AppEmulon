@@ -147,6 +147,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     sqlite::FUNCTIONS,
     misc::FUNCTIONS,
     cf2::FUNCTIONS,
+    localnet::FUNCTIONS,
     cf3::FUNCTIONS,
     commoncrypto::FUNCTIONS,
     capture::FUNCTIONS,

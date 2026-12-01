@@ -466,6 +466,23 @@ fn test_and_clear(m: &mut Machine) {
 
 fn asctime(m: &mut Machine) {
     let (tm,): (GuestPtr,) = m.args();
+    let r = asctime_at(m, tm);
+    m.ret_u32(r);
+}
+
+fn ctime(m: &mut Machine) {
+    let (tp,): (GuestPtr,) = m.args();
+    let t = m.mem().read_i32(tp) as i64;
+    if m.fw.libc.static_tm == 0 {
+        m.fw.libc.static_tm = m.alloc_static(44);
+    }
+    let tm = m.fw.libc.static_tm;
+    super::time::fill_tm(m, tm, t);
+    let r = asctime_at(m, tm);
+    m.ret_u32(r);
+}
+
+fn asctime_at(m: &mut Machine, tm: GuestPtr) -> GuestPtr {
     const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let f = |i: u32| m.mem().read_i32(tm + i * 4);
@@ -488,7 +505,7 @@ fn asctime(m: &mut Machine) {
     bytes.truncate(63);
     bytes.push(0);
     m.mem_mut().write_bytes(buf, &bytes);
-    m.ret_u32(buf);
+    buf
 }
 
 fn cvt_out(m: &mut Machine, digits: String, decpt: i32, neg: bool, decpt_p: GuestPtr, sign_p: GuestPtr) {
@@ -601,6 +618,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_modff", modff),
     ("_div", div),
     ("_asctime", asctime),
+    ("_ctime", ctime),
     ("_ecvt", ecvt),
     ("_fcvt", fcvt),
     ("_swscanf", swscanf),

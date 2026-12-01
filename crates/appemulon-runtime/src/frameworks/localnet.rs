@@ -630,4 +630,223 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("dealloc", br_dealloc),
         ],
     },
+    ClassTemplate {
+        name: "__CFNetService",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[("_appemulonNetServiceFailed:", cf_service_failed), ("dealloc", cf_service_dealloc)],
+    },
+    ClassTemplate { name: "__CFNetServiceBrowser", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", cf_browser_dealloc)] },
+];
+
+const STREAM_ERROR_DOMAIN_NET_SERVICES: u32 = 10;
+
+#[derive(Default)]
+struct CfClient {
+    callback: GuestPtr,
+    info: GuestPtr,
+    release: GuestPtr,
+}
+
+#[derive(Default)]
+struct CfNetService {
+    name: Id,
+    kind: Id,
+    domain: Id,
+    client: CfClient,
+}
+
+#[derive(Default)]
+struct CfBrowser {
+    client: CfClient,
+    searching: bool,
+}
+
+fn client_from(m: &mut Machine, callback: GuestPtr, ctx: GuestPtr) -> CfClient {
+    if callback == 0 || ctx == 0 {
+        return CfClient::default();
+    }
+    let (mut info, retain, release) = (m.mem().read_u32(ctx + 4), m.mem().read_u32(ctx + 8), m.mem().read_u32(ctx + 12));
+    if retain != 0 && info != 0 {
+        info = m.call_guest(retain, &[info]).0;
+    }
+    CfClient { callback, info, release }
+}
+
+fn drop_client(m: &mut Machine, c: CfClient) {
+    if c.release != 0 && c.info != 0 {
+        m.call_guest(c.release, &[c.info]);
+    }
+}
+
+fn write_stream_error(m: &mut Machine, out: GuestPtr, code: i32) {
+    if out != 0 {
+        m.mem_mut().write_u32(out, STREAM_ERROR_DOMAIN_NET_SERVICES);
+        m.mem_mut().write_u32(out + 4, code as u32);
+    }
+}
+
+fn cf_service(m: &mut Machine, s: Id) -> &mut CfNetService {
+    if m.objc.host::<CfNetService>(s).is_none() {
+        m.crash(&format!("CFNetService function called on an invalid service {s:#x}"));
+    }
+    m.objc.host_mut::<CfNetService>(s).expect("net service")
+}
+
+fn cf_browser(m: &mut Machine, b: Id) -> &mut CfBrowser {
+    if m.objc.host::<CfBrowser>(b).is_none() {
+        m.crash(&format!("CFNetServiceBrowser function called on an invalid browser {b:#x}"));
+    }
+    m.objc.host_mut::<CfBrowser>(b).expect("net service browser")
+}
+
+fn cf_service_create(m: &mut Machine) {
+    let (_alloc, domain, kind, name, _port): (GuestPtr, Id, Id, Id, i32) = m.args();
+    let (domain, kind, name) = (copy_or_nil(m, domain), copy_or_nil(m, kind), copy_or_nil(m, name));
+    let cls = objc::class_named(m, "__CFNetService");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, CfNetService { name, kind, domain, client: CfClient::default() });
+    m.ret_u32(o);
+}
+
+fn cf_service_set_client(m: &mut Machine) {
+    let (s, callback, ctx): (Id, GuestPtr, GuestPtr) = m.args();
+    let c = client_from(m, callback, ctx);
+    let old = std::mem::replace(&mut cf_service(m, s).client, c);
+    drop_client(m, old);
+    m.ret_u32(1);
+}
+
+fn cf_service_fail_later(m: &mut Machine, s: Id, code: i32, error: GuestPtr) -> bool {
+    write_stream_error(m, error, code);
+    if cf_service(m, s).client.callback == 0 {
+        return false;
+    }
+    let n = crate::foundation::number::new_number_autoreleased(m, crate::foundation::number::NumberData::Int(code as i64));
+    send_later(m, s, "_appemulonNetServiceFailed:", &[n], &[n]);
+    true
+}
+
+fn cf_service_register(m: &mut Machine) {
+    let (s, _options, error): (Id, u32, GuestPtr) = m.args();
+    let r = cf_service_fail_later(m, s, NS_NET_SERVICES_UNKNOWN, error);
+    m.ret_u32(r as u32);
+}
+
+fn cf_service_resolve(m: &mut Machine) {
+    let (s, _timeout, error): (Id, f64, GuestPtr) = m.args();
+    let r = cf_service_fail_later(m, s, NS_NET_SERVICES_NOT_FOUND, error);
+    m.ret_u32(r as u32);
+}
+
+fn cf_service_failed(m: &mut Machine) {
+    let (this, _sel, n): (Id, Sel, Id) = m.args();
+    let code = msg(m, n, "intValue", &[]) as i32;
+    let (callback, info) = match m.objc.host::<CfNetService>(this) {
+        Some(d) => (d.client.callback, d.client.info),
+        None => return,
+    };
+    if callback == 0 {
+        return;
+    }
+    let err = m.heap.alloc(8);
+    write_stream_error(m, err, code);
+    m.call_guest(callback, &[this, err, info]);
+    m.heap.free(err);
+}
+
+fn cf_service_cancel(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    cf_service(m, s);
+}
+
+fn cf_service_get_name(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let r = cf_service(m, s).name;
+    m.ret_u32(r);
+}
+
+fn cf_service_get_addressing(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    cf_service(m, s);
+    m.ret_u32(NIL);
+}
+
+fn cf_service_schedule(m: &mut Machine) {
+    let (s, _rl, _mode): (Id, Id, Id) = m.args();
+    cf_service(m, s);
+}
+
+fn cf_service_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host_mut::<CfNetService>(this) {
+        let objs = [d.name, d.kind, d.domain];
+        let c = std::mem::take(&mut d.client);
+        drop_client(m, c);
+        crate::foundation::util::release_all(m, &objs);
+    }
+    free_object(m, this);
+}
+
+fn cf_browser_create(m: &mut Machine) {
+    let (_alloc, callback, ctx): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let client = client_from(m, callback, ctx);
+    let cls = objc::class_named(m, "__CFNetServiceBrowser");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, CfBrowser { client, searching: false });
+    m.ret_u32(o);
+}
+
+fn cf_browser_search(m: &mut Machine) {
+    let (b, _domain, _kind, error): (Id, Id, Id, GuestPtr) = m.args();
+    if std::mem::replace(&mut cf_browser(m, b).searching, true) {
+        write_stream_error(m, error, NS_NET_SERVICES_ACTIVITY_IN_PROGRESS);
+        m.ret_u32(0);
+        return;
+    }
+    m.ret_u32(1);
+}
+
+fn cf_browser_stop(m: &mut Machine) {
+    let (b, _error): (Id, GuestPtr) = m.args();
+    cf_browser(m, b).searching = false;
+}
+
+fn cf_browser_invalidate(m: &mut Machine) {
+    let (b,): (Id,) = m.args();
+    let c = std::mem::take(&mut cf_browser(m, b).client);
+    cf_browser(m, b).searching = false;
+    drop_client(m, c);
+}
+
+fn cf_browser_schedule(m: &mut Machine) {
+    let (b, _rl, _mode): (Id, Id, Id) = m.args();
+    cf_browser(m, b);
+}
+
+fn cf_browser_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host_mut::<CfBrowser>(this) {
+        let c = std::mem::take(&mut d.client);
+        drop_client(m, c);
+    }
+    free_object(m, this);
+}
+
+pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[
+    ("_CFNetServiceCreate", cf_service_create),
+    ("_CFNetServiceSetClient", cf_service_set_client),
+    ("_CFNetServiceRegisterWithOptions", cf_service_register),
+    ("_CFNetServiceResolveWithTimeout", cf_service_resolve),
+    ("_CFNetServiceCancel", cf_service_cancel),
+    ("_CFNetServiceGetName", cf_service_get_name),
+    ("_CFNetServiceGetAddressing", cf_service_get_addressing),
+    ("_CFNetServiceScheduleWithRunLoop", cf_service_schedule),
+    ("_CFNetServiceUnscheduleFromRunLoop", cf_service_schedule),
+    ("_CFNetServiceBrowserCreate", cf_browser_create),
+    ("_CFNetServiceBrowserSearchForServices", cf_browser_search),
+    ("_CFNetServiceBrowserStopSearch", cf_browser_stop),
+    ("_CFNetServiceBrowserInvalidate", cf_browser_invalidate),
+    ("_CFNetServiceBrowserScheduleWithRunLoop", cf_browser_schedule),
+    ("_CFNetServiceBrowserUnscheduleFromRunLoop", cf_browser_schedule),
 ];
