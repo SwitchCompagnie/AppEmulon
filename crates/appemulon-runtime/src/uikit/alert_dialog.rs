@@ -415,6 +415,7 @@ pub fn draw(m: &mut Machine) {
     }
     ensure_gl(m);
     let (w, h) = m.fw.uikit.host.as_ref().map(|h| h.size()).unwrap_or((0, 0));
+    let (fw, fh) = m.fw.uikit.host.as_ref().map(|h| h.framebuffer_size()).unwrap_or((0, 0));
     let pixels = if m.fw.uikit.overlay.dirty {
         m.fw.uikit.overlay.dirty = false;
         Some(compose(m, w as usize, h as usize))
@@ -452,7 +453,7 @@ pub fn draw(m: &mut Machine) {
         let caps = [gl::BLEND, gl::DEPTH_TEST, gl::CULL_FACE, gl::STENCIL_TEST, gl::SCISSOR_TEST];
         let enabled: Vec<bool> = caps.iter().map(|c| g.IsEnabled(*c) != 0).collect();
         g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, fb);
-        g.Viewport(0, 0, w as i32, h as i32);
+        g.Viewport(0, 0, fw as i32, fh as i32);
         for c in &caps[1..] {
             g.Disable(*c);
         }

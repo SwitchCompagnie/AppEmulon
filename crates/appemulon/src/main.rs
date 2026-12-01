@@ -47,6 +47,8 @@ enum Cmd {
         pad: Vec<Vec<(f64, appemulon_host::PadInput)>>,
         #[arg(long, hide = true)]
         controls: Option<PathBuf>,
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=appemulon_runtime::MAX_RENDER_SCALE as i64))]
+        render_scale: u32,
     },
     Compat {
         #[command(subcommand)]
@@ -90,7 +92,8 @@ fn main() -> ExitCode {
             tilt_angle,
             pad,
             controls,
-        } => do_run(&input, &work, trace, stats, profile, screenshot, screenshot_frame, taps, phone, tilt_angle, pad.concat(), controls),
+            render_scale,
+        } => do_run(&input, &work, trace, stats, profile, screenshot, screenshot_frame, taps, phone, tilt_angle, pad.concat(), controls, render_scale),
         Cmd::Compat { cmd } => return appemulon::compat::main(cmd),
     };
     match res {
@@ -165,7 +168,9 @@ fn do_run(
     tilt_angle: f64,
     pad: Vec<(f64, appemulon_host::PadInput)>,
     controls: Option<PathBuf>,
+    render_scale: u32,
 ) -> Result<(), String> {
+    appemulon_runtime::set_render_scale(render_scale);
     let (bundle, image) = load(input, work)?;
     let controls = controls.unwrap_or_else(|| appemulon::controls_file(&bundle.identifier()));
     let mut machine = Machine::new(bundle, image).map_err(|e| e.to_string())?;

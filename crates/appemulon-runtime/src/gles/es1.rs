@@ -1755,7 +1755,7 @@ fn line_widthx(m: &mut Machine) {
     if !require_context(m) {
         return;
     }
-    unsafe { host_gl(m).LineWidth(fx(w)) };
+    super::scale::line_width(m, fx(w));
 }
 
 fn polygon_offsetx(m: &mut Machine) {
@@ -1763,7 +1763,7 @@ fn polygon_offsetx(m: &mut Machine) {
     if !require_context(m) {
         return;
     }
-    unsafe { host_gl(m).PolygonOffset(fx(f), fx(u)) };
+    super::scale::polygon_offset(m, fx(f), fx(u));
 }
 
 fn sample_coveragex(m: &mut Machine) {
@@ -2088,6 +2088,8 @@ fn draw_tex(m: &mut Machine, x: f32, y: f32, z: f32, w: f32, h: f32) {
     if vp[2] <= 0 || vp[3] <= 0 {
         return;
     }
+    let k = super::scale::draw_scale(m) as f32;
+    let (x, y, w, h) = (x * k, y * k, w * k, h * k);
     let key = build_key(m, gl::TRIANGLE_STRIP, true);
     program_for(m, &key);
     upload_uniforms(m, &key);

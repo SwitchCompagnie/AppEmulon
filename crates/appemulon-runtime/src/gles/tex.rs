@@ -1,4 +1,4 @@
-use super::{host_gl, is_es1, pvrtc, require_context, set_error, MAX_UNITS};
+use super::{host_gl, is_es1, pvrtc, require_context, scale, set_error, MAX_UNITS};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 use appemulon_host::gl;
@@ -19,6 +19,8 @@ pub struct TexInfo {
     pub generate_mipmap: bool,
     pub crop: [i32; 4],
     pub swizzled: bool,
+    pub scale: i32,
+    pub host_fmt: Option<(i32, u32, u32)>,
 }
 
 impl Default for TexInfo {
@@ -33,6 +35,8 @@ impl Default for TexInfo {
             generate_mipmap: false,
             crop: [0; 4],
             swizzled: false,
+            scale: 1,
+            host_fmt: None,
         }
     }
 }
@@ -224,6 +228,12 @@ fn record_level(m: &mut Machine, target: u32, level: i32, base: u32, w: i32, h: 
     }
 }
 
+fn record_storage(m: &mut Machine, target: u32, level: i32, fmt: (i32, u32, u32)) {
+    if let Some(t) = bound_mut(m, target).filter(|_| level == 0) {
+        t.host_fmt = Some(fmt);
+    }
+}
+
 fn after_level0_change(m: &mut Machine, target: u32, level: i32) {
     if level != 0 || !is_es1(m) {
         return;
@@ -264,14 +274,18 @@ fn upload(m: &mut Machine, sub: bool, target: u32, level: i32, internal: i32, x:
     } else {
         m.mem().bytes(pixels, size).as_ptr().cast()
     };
+    let s = scale::texture_scale(m, target);
     unsafe {
-        if sub {
+        if s > 1 {
+            scale::scaled_image(m, sub, level, x, y, w, h, (hf.internal, hf.format, hf.ty), ptr, s);
+        } else if sub {
             host_gl(m).TexSubImage2D(target, level, x, y, w, h, hf.format, hf.ty, ptr);
         } else {
             host_gl(m).TexImage2D(target, level, hf.internal, w, h, 0, hf.format, hf.ty, ptr);
         }
     }
     if !sub {
+        record_storage(m, target, level, (hf.internal, hf.format, hf.ty));
         record_level(m, target, level, base_of(format), w, h);
         if level == 0 && target == gl::TEXTURE_2D {
             apply_swizzle(m, hf.swizzle);
@@ -293,12 +307,18 @@ pub fn tex_sub_image_2d(m: &mut Machine) {
 
 fn upload_rgba(m: &mut Machine, target: u32, level: i32, w: i32, h: i32, rgba: &[u8]) {
     let prev_align = m.fw.gles.unpack_alignment;
+    let s = scale::texture_scale(m, target);
+    let fmt = (gl::RGBA as i32, gl::RGBA, gl::UNSIGNED_BYTE);
     unsafe {
-        let g = host_gl(m);
-        g.PixelStorei(gl::UNPACK_ALIGNMENT, 1);
-        g.TexImage2D(target, level, gl::RGBA as i32, w, h, 0, gl::RGBA, gl::UNSIGNED_BYTE, rgba.as_ptr().cast());
-        g.PixelStorei(gl::UNPACK_ALIGNMENT, if prev_align <= 0 { 4 } else { prev_align });
+        host_gl(m).PixelStorei(gl::UNPACK_ALIGNMENT, 1);
+        if s > 1 {
+            scale::scaled_image(m, false, level, 0, 0, w, h, fmt, rgba.as_ptr().cast(), s);
+        } else {
+            host_gl(m).TexImage2D(target, level, fmt.0, w, h, 0, fmt.1, fmt.2, rgba.as_ptr().cast());
+        }
+        host_gl(m).PixelStorei(gl::UNPACK_ALIGNMENT, if prev_align <= 0 { 4 } else { prev_align });
     }
+    record_storage(m, target, level, fmt);
 }
 
 fn pvrtc_size(w: i32, h: i32, two: bool) -> u32 {
@@ -414,8 +434,19 @@ pub fn copy_tex_image_2d(m: &mut Machine) {
     if !require_context(m) {
         return;
     }
-    unsafe { host_gl(m).CopyTexImage2D(target, level, internal, x, y, w, h, border) };
+    let s = if scale::render_scale() > 1 {
+        scale::copy_tex_image(m, target, level, internal, x, y, w, h, border)
+    } else {
+        unsafe { host_gl(m).CopyTexImage2D(target, level, internal, x, y, w, h, border) };
+        1
+    };
     record_level(m, target, level, internal, w, h);
+    record_storage(m, target, level, (internal as i32, internal, gl::UNSIGNED_BYTE));
+    if level == 0 {
+        if let Some(t) = bound_mut(m, target) {
+            t.scale = s;
+        }
+    }
     after_level0_change(m, target, level);
 }
 
@@ -424,7 +455,11 @@ pub fn copy_tex_sub_image_2d(m: &mut Machine) {
     if !require_context(m) {
         return;
     }
-    unsafe { host_gl(m).CopyTexSubImage2D(target, level, xo, yo, x, y, w, h) };
+    if scale::render_scale() > 1 {
+        scale::copy_tex_sub_image(m, target, level, xo, yo, x, y, w, h);
+    } else {
+        unsafe { host_gl(m).CopyTexSubImage2D(target, level, xo, yo, x, y, w, h) };
+    }
     after_level0_change(m, target, level);
 }
 

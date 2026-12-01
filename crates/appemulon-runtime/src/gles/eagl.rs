@@ -116,7 +116,8 @@ fn renderbuffer_storage_from_drawable(m: &mut Machine) {
             fmt = gl::RGB565;
         }
     }
-    unsafe { host_gl(m).RenderbufferStorage(target, fmt, w, h) };
+    let s = super::render_scale();
+    unsafe { host_gl(m).RenderbufferStorage(target, fmt, w * s, h * s) };
     let rb = current_binding(m, gl::RENDERBUFFER_BINDING) as u32;
     m.fw.gles.rb_size.insert(rb, (w, h));
     crate::uikit::compositor::register_drawable(m, rb, drawable);
@@ -131,7 +132,7 @@ pub fn capture(m: &mut Machine) {
     if m.options.frames_presented != m.options.screenshot_after_frames.max(1) {
         return;
     }
-    let (w, h) = m.fw.uikit.host.as_ref().map(|h| h.size()).unwrap_or((0, 0));
+    let (w, h) = m.fw.uikit.host.as_ref().map(|h| h.framebuffer_size()).unwrap_or((0, 0));
     let mut px = vec![0u8; (w * h * 4) as usize];
     let fb = crate::uikit::game_framebuffer(m);
     let g = host_gl(m);
@@ -184,7 +185,8 @@ fn present_renderbuffer(m: &mut Machine) {
     };
     let (w, h) = m.fw.gles.rb_size.get(&rb).copied().unwrap_or((0, 0));
     wait_for_vsync(m);
-    let r = crate::uikit::compositor::present_gl(m, rb, fbo, w, h);
+    let s = super::render_scale();
+    let r = crate::uikit::compositor::present_gl(m, rb, fbo, w * s, h * s);
     m.ret_bool(r);
 }
 

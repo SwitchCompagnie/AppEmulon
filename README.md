@@ -217,7 +217,8 @@ To make the Windows installer, install [NSIS](https://nsis.sourceforge.io) and r
 <br>
 
 `appemulon run game.ipa` starts a game straight from a terminal. Add `--stats` to print performance figures
-every few seconds, or `--trace` to log every system call the game makes. `appemulon check game.ipa` lists what a
+every few seconds, or `--trace` to log every system call the game makes. `--render-scale 2` (up to 4) renders the
+game at two to four times its original resolution. `appemulon check game.ipa` lists what a
 game needs that AppEmulon doesn't have yet. `appemulon run --help` lists all options.
 To test controller support without a controller, `--pad connect,1 --pad a,3 --pad lx=-1,4` simulates a controller
 connecting at 1 s, A pressed at 3 s and the left stick pushed left at 4 s (`--controls file.txt` picks the mapping file).
