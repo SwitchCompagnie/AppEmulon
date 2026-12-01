@@ -259,6 +259,10 @@ fn longjmp_fn(m: &mut Machine) {
     }
     st.regs[0] = if val == 0 { 1 } else { val as u32 };
     m.cpu.restore(&st);
+    let sp = st.regs[13];
+    if m.guest_levels.last().is_some_and(|outer| sp >= *outer) {
+        std::panic::resume_unwind(Box::new(crate::GuestUnwind { sp }));
+    }
 }
 
 fn dyld_register_func_for_remove_image(m: &mut Machine) {

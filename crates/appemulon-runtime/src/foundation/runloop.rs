@@ -13,6 +13,7 @@ pub struct TimerData {
     pub valid: bool,
     pub scheduled: bool,
     pub thread: u32,
+    pub firing: bool,
 }
 
 pub struct RunLoopData {
@@ -106,7 +107,7 @@ fn run_thread_items(m: &mut Machine, tid: u32) -> bool {
         .timers
         .iter()
         .copied()
-        .filter(|t| m.objc.host::<TimerData>(*t).is_some_and(|d| d.valid && d.thread == tid && d.fire_at <= now))
+        .filter(|t| m.objc.host::<TimerData>(*t).is_some_and(|d| d.valid && !d.firing && d.thread == tid && d.fire_at <= now))
         .collect();
     for t in due {
         fire_timer(m, t);
@@ -126,7 +127,7 @@ fn run_thread_items(m: &mut Machine, tid: u32) -> bool {
 }
 
 fn thread_has_work(m: &Machine, tid: u32, now: f64) -> bool {
-    m.fw.foundation.timers.iter().any(|t| m.objc.host::<TimerData>(*t).is_some_and(|d| d.valid && d.thread == tid && d.fire_at <= now))
+    m.fw.foundation.timers.iter().any(|t| m.objc.host::<TimerData>(*t).is_some_and(|d| d.valid && !d.firing && d.thread == tid && d.fire_at <= now))
         || m.fw.foundation.performs.iter().any(|p| p.thread == tid && p.at <= now)
 }
 
@@ -186,6 +187,7 @@ fn finish_pending(m: &mut Machine, p: Pending) {
             objc::release(m, arg);
         }
         Pending::Timer(t) => {
+            set_firing(m, t, false);
             after_timer_fired(m, t);
             objc::release(m, t);
         }
@@ -220,10 +222,11 @@ fn secondary_step(m: &mut Machine, tid: u32) {
         .timers
         .iter()
         .copied()
-        .find(|t| m.objc.host::<TimerData>(*t).is_some_and(|d| d.valid && d.thread == tid && d.fire_at <= now));
+        .find(|t| m.objc.host::<TimerData>(*t).is_some_and(|d| d.valid && !d.firing && d.thread == tid && d.fire_at <= now));
     let call = if let Some(t) = timer {
         let (target, sel) = m.objc.host::<TimerData>(t).map(|d| (d.target, d.selector)).unwrap_or((NIL, 0));
         objc::retain(m, t);
+        set_firing(m, t, true);
         Some((target, sel, t, Pending::Timer(t)))
     } else if let Some(i) = m.fw.foundation.performs.iter().position(|p| p.thread == tid && p.at <= now) {
         let p = m.fw.foundation.performs.remove(i);
@@ -331,10 +334,21 @@ fn fire_timer(m: &mut Machine, t: Id) {
         return;
     };
     objc::retain(m, t);
-    msg_send(m, target, sel, &[t]);
+    set_firing(m, t, true);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| msg_send(m, target, sel, &[t])));
+    set_firing(m, t, false);
+    if let Err(p) = r {
+        std::panic::resume_unwind(p);
+    }
     let _ = (repeats, interval);
     after_timer_fired(m, t);
     objc::release(m, t);
+}
+
+fn set_firing(m: &mut Machine, t: Id, on: bool) {
+    if let Some(d) = m.objc.host_mut::<TimerData>(t) {
+        d.firing = on;
+    }
 }
 
 fn after_timer_fired(m: &mut Machine, t: Id) {
@@ -528,6 +542,7 @@ fn create_timer(m: &mut Machine, cls: Class, interval: f64, target: Id, s: Sel, 
             valid: true,
             scheduled: false,
             thread: 0,
+            firing: false,
         },
     );
     if schedule {

@@ -393,6 +393,7 @@ fn timer_create(m: &mut Machine) {
             valid: true,
             scheduled: false,
             thread: 0,
+            firing: false,
         },
     );
     m.ret_u32(t);
