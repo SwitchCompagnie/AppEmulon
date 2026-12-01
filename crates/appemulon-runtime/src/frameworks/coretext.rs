@@ -704,6 +704,11 @@ fn plain_dealloc(m: &mut Machine) {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CTFontCreateWithName", font_create_with_name),
+    ("_CTFontCreateWithGraphicsFont", font_create_with_graphics_font),
+    ("_CTFontCreateCopyWithAttributes", font_create_copy_with_attributes),
+    ("_CTFontCopyGraphicsFont", font_copy_graphics_font),
+    ("_CTFontGetSize", font_get_size),
+    ("_CTFontGetUnitsPerEm", font_get_units_per_em),
     ("_CTFontManagerRegisterGraphicsFont", font_manager_register_graphics_font),
     ("_CTParagraphStyleCreate", paragraph_style_create),
     ("_CTFramesetterCreateWithAttributedString", framesetter_create),
@@ -726,3 +731,63 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "CTFrame", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", frame_dealloc)] },
     ClassTemplate { name: "CTFramesetter", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", framesetter_dealloc)] },
 ];
+
+fn require_identity(m: &mut Machine, matrix: GuestPtr, what: &str) {
+    if matrix != 0 {
+        let t = crate::uikit::geometry::Affine::read(m.mem(), matrix);
+        if !t.is_identity() {
+            m.crash(&format!("{what} with a non-identity font matrix is not implemented"));
+        }
+    }
+}
+
+fn ct_font(m: &Machine, f: Id) -> (Rc<Vec<u8>>, f32, String) {
+    match m.objc.host::<CtFont>(f) {
+        Some(x) => (x.bytes.clone(), x.size, x.name.clone()),
+        None => m.crash(&format!("{f:#x} is not a CTFont")),
+    }
+}
+
+fn font_create_with_graphics_font(m: &mut Machine) {
+    let (font, size, matrix, _attrs): (Id, f32, GuestPtr, Id) = m.args();
+    require_identity(m, matrix, "CTFontCreateWithGraphicsFont");
+    let Some(bytes) = cg::font_bytes(m, font) else {
+        m.crash(&format!("CTFontCreateWithGraphicsFont with {font:#x}, which is not a CGFont"));
+    };
+    let name = ttf_parser::Face::parse(&bytes, 0).ok().and_then(|f| cg::face_name(&f, ttf_parser::name_id::POST_SCRIPT_NAME)).unwrap_or_default();
+    let size = if size <= 0.0 { 12.0 } else { size };
+    let o = new_ct_font(m, Rc::new(bytes), size, name);
+    m.ret_u32(o);
+}
+
+fn font_create_copy_with_attributes(m: &mut Machine) {
+    let (font, size, matrix, _attrs): (Id, f32, GuestPtr, Id) = m.args();
+    require_identity(m, matrix, "CTFontCreateCopyWithAttributes");
+    let (bytes, old, name) = ct_font(m, font);
+    let size = if size <= 0.0 { old } else { size };
+    let o = new_ct_font(m, bytes, size, name);
+    m.ret_u32(o);
+}
+
+fn font_copy_graphics_font(m: &mut Machine) {
+    let (font, attrs): (Id, GuestPtr) = m.args();
+    if attrs != 0 {
+        m.mem_mut().write_u32(attrs, 0);
+    }
+    let (bytes, _, _) = ct_font(m, font);
+    let o = cg::new_font(m, bytes.to_vec());
+    m.ret_u32(o);
+}
+
+fn font_get_size(m: &mut Machine) {
+    let (font,): (Id,) = m.args();
+    let (_, size, _) = ct_font(m, font);
+    m.ret_f32(size);
+}
+
+fn font_get_units_per_em(m: &mut Machine) {
+    let (font,): (Id,) = m.args();
+    let (bytes, _, _) = ct_font(m, font);
+    let r = ttf_parser::Face::parse(&bytes, 0).map(|f| f.units_per_em() as u32).unwrap_or(1000);
+    m.ret_u32(r);
+}

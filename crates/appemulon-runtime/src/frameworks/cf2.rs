@@ -415,6 +415,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFNotificationCenterAddObserver", notification_center_add_observer),
     ("_CFRunLoopGetMain", run_loop_main),
     ("_CFRunLoopGetCurrent", run_loop_current),
+    ("_CFRunLoopCopyAllModes", run_loop_copy_all_modes),
     ("_CFStringAppend", string_append),
     ("_CFStringAppendCString", string_append_cstring),
     ("_CFStringAppendFormat", string_append_format),
@@ -535,4 +536,12 @@ fn string_normalize(m: &mut Machine) {
     let n = new_string(m, &out);
     msg(m, s, "setString:", &[n]);
     objc::release(m, n);
+}
+
+fn run_loop_copy_all_modes(m: &mut Machine) {
+    let (_rl,): (Id,) = m.args();
+    let default = get_or_constant(m, "kCFRunLoopDefaultMode");
+    let tracking = get_or_constant(m, "UITrackingRunLoopMode");
+    let r = crate::foundation::array::new_array(m, &[default, tracking]);
+    m.ret_u32(r);
 }

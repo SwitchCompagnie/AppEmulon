@@ -590,6 +590,37 @@ fn pasteboard_set_string(m: &mut Machine) {
     }
 }
 
+fn pasteboard_set_items(m: &mut Machine) {
+    let (this, _sel, arr): (Id, Sel, Id) = m.args();
+    let mut items = Vec::new();
+    for d in crate::foundation::array::items_of(m, arr) {
+        for (k, v) in crate::foundation::dictionary::entries(m, d) {
+            let k = objc::msg(m, k, "copy", &[]);
+            let v = objc::msg(m, v, "copy", &[]);
+            items.push((k, v));
+        }
+    }
+    let old = m.objc.host_mut::<PasteboardData>(this).map(|p| std::mem::replace(&mut p.items, items));
+    for (a, b) in old.unwrap_or_default() {
+        objc::release(m, a);
+        objc::release(m, b);
+    }
+}
+
+fn pasteboard_items(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let items = m.objc.host::<PasteboardData>(this).map(|p| p.items.clone()).unwrap_or_default();
+    let r = if items.is_empty() {
+        crate::foundation::array::new_array_autoreleased(m, &[])
+    } else {
+        let d = crate::foundation::dictionary::new_dict(m, &items);
+        let a = crate::foundation::array::new_array_autoreleased(m, &[d]);
+        objc::release(m, d);
+        a
+    };
+    m.ret_u32(r);
+}
+
 fn pasteboard_set_persistent(m: &mut Machine) {
     let (_this, _sel, _p): (Id, Sel, bool) = m.args();
 }
@@ -1070,7 +1101,23 @@ macro_rules! label_obj_prop {
 
 label_obj_prop!(label_text, label_set_text, text, true);
 label_obj_prop!(label_font, label_set_font, font, false);
-label_obj_prop!(label_color, label_set_color, color, false);
+fn label_set_color(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = objc::retain(m, v);
+    let old = std::mem::replace(&mut label(m, this).color, v);
+    objc::release(m, old);
+    super::view::set_needs_display(m, this);
+}
+
+fn label_color(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if label(m, this).color == NIL {
+        let black = new_color(m, ColorData { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
+        label(m, this).color = black;
+    }
+    let r = label(m, this).color;
+    m.ret_u32(r);
+}
 
 fn label_set_alignment(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, i32) = m.args();
@@ -1941,6 +1988,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setValue:forPasteboardType:", pasteboard_set_data),
             ("string", pasteboard_string),
             ("setString:", pasteboard_set_string),
+            ("setItems:", pasteboard_set_items),
+            ("items", pasteboard_items),
             ("setPersistent:", pasteboard_set_persistent),
             ("name", pasteboard_name),
         ],

@@ -1200,6 +1200,13 @@ fn concat_ctm(m: &mut Machine) {
     g.ctm = t.concat(&g.ctm);
 }
 
+fn is_path_empty(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let ctx = ctx_mut(m, c);
+    let r = ctx.path.iter().all(|sp| sp.is_empty()) && ctx.current.is_none();
+    m.ret_bool(r);
+}
+
 fn begin_path(m: &mut Machine) {
     let (c,): (Id,) = m.args();
     let ctx = ctx_mut(m, c);
@@ -3621,6 +3628,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGContextRotateCTM", rotate_ctm),
     ("_CGContextConcatCTM", concat_ctm),
     ("_CGContextBeginPath", begin_path),
+    ("_CGContextIsPathEmpty", is_path_empty),
     ("_CGContextMoveToPoint", move_to),
     ("_CGContextAddLineToPoint", add_line_to),
     ("_CGContextAddRect", add_rect),

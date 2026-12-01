@@ -12,6 +12,7 @@ pub mod security;
 pub mod avsession;
 pub mod cf4;
 pub mod cf5;
+pub mod cfheap;
 pub mod cfdict;
 pub mod avplayer;
 pub mod libxml;
@@ -108,6 +109,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     libc::mach::FUNCTIONS,
     cf4::FUNCTIONS,
     cf5::FUNCTIONS,
+    cfheap::FUNCTIONS,
     crate::uikit::quartz::FUNCTIONS,
     libxml::FUNCTIONS,
     xpath::FUNCTIONS,
@@ -215,6 +217,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(localnet::CLASSES);
     v.push(cf3::CLASSES);
     v.push(cf5::CLASSES);
+    v.push(cfheap::CLASSES);
     v.push(cfdict::CLASSES);
     v.push(avplayer::CLASSES);
     v.push(libc::dispatch::CLASSES);
