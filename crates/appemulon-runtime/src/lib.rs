@@ -139,11 +139,12 @@ impl Machine {
                 image.cpu
             )));
         }
-        let cpu = Cpu::new()?;
+        let mut cpu = Cpu::new()?;
+        let heap = Allocator::new(HEAP_BASE, HEAP_END, cpu.mem_mut());
         let fs = fs::Fs::new(&bundle);
         let mut m = Machine {
             cpu,
-            heap: Allocator::new(HEAP_BASE, HEAP_END),
+            heap,
             dyld: Dyld::new(image),
             objc: ObjC::default(),
             fw: frameworks::State::default(),
@@ -322,6 +323,13 @@ impl Machine {
     pub fn keep_host_alive(&mut self) {
         if self.cpu.take_tick() {
             uikit::app::keep_alive(self);
+        }
+    }
+
+    pub fn yield_main(&mut self) {
+        if self.threads.current.is_none() && !self.threads.list.is_empty() {
+            thread::run_ready_threads(self);
+            self.last_preempt = Instant::now();
         }
     }
 

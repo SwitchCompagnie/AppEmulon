@@ -44,6 +44,14 @@ impl Memory {
         &mut self.buf[a..a + len as usize]
     }
 
+    pub fn window(&mut self, addr: GuestPtr, len: u32) -> Window {
+        let a = self.check(addr, len);
+        Window {
+            ptr: self.buf[a..a + len as usize].as_mut_ptr(),
+            len: len as usize,
+        }
+    }
+
     pub fn is_valid(&self, addr: GuestPtr, len: u32) -> bool {
         addr >= crate::NULL_PAGE_SIZE && (addr as usize + len as usize) <= self.buf.len()
     }
@@ -137,5 +145,34 @@ impl Memory {
     pub fn write_cstr(&mut self, addr: GuestPtr, s: &[u8]) {
         self.write_bytes(addr, s);
         self.write_u8(addr + s.len() as u32, 0);
+    }
+}
+
+pub struct Window {
+    ptr: *mut u8,
+    len: usize,
+}
+
+impl Window {
+    fn at(&self, off: u32, n: usize) -> *mut u8 {
+        let o = off as usize;
+        assert!(o + n <= self.len, "guest window access of {n} bytes at offset {off:#x} past {:#x}", self.len);
+        unsafe { self.ptr.add(o) }
+    }
+
+    pub fn read_u8(&self, off: u32) -> u8 {
+        unsafe { self.at(off, 1).read() }
+    }
+
+    pub fn write_u8(&mut self, off: u32, v: u8) {
+        unsafe { self.at(off, 1).write(v) }
+    }
+
+    pub fn read_u32(&self, off: u32) -> u32 {
+        u32::from_le(unsafe { self.at(off, 4).cast::<u32>().read_unaligned() })
+    }
+
+    pub fn write_u32(&mut self, off: u32, v: u32) {
+        unsafe { self.at(off, 4).cast::<u32>().write_unaligned(v.to_le()) }
     }
 }

@@ -180,6 +180,12 @@ pub fn block_current_for(m: &mut Machine, d: Duration) -> bool {
     }
 }
 
+pub fn yield_now(m: &mut Machine) {
+    if !block_current_for(m, Duration::ZERO) {
+        m.yield_main();
+    }
+}
+
 fn swap_thread_context(m: &mut Machine, idx: usize, entering: bool) {
     let cell = crate::libc::sjlj_cell(m);
     let cur = m.mem().read_u32(cell);

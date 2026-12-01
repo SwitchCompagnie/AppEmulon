@@ -15,12 +15,17 @@ const MUTEX_SIG_STATIC: u32 = 0x32AA_ABA7;
 const RECURSIVE_SIG_STATIC: u32 = 0x32AA_ABA1;
 const ERRORCHECK_SIG_STATIC: u32 = 0x32AA_ABA2;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Clone, Copy)]
 struct Mutex {
     kind: u32,
     owner: Option<u32>,
     depth: u32,
 }
+
+pub const MUTEX_SIG: u32 = 0x4D55_5458;
+const OWNER: u32 = 4;
+const DEPTH: u32 = 8;
+const KIND: u32 = 12;
 
 #[derive(Default)]
 struct Cond {
@@ -40,7 +45,6 @@ pub struct Attr {
 
 #[derive(Default)]
 pub struct State {
-    mutexes: HashMap<GuestPtr, Mutex>,
     mutex_attrs: HashMap<GuestPtr, u32>,
     conds: HashMap<GuestPtr, Cond>,
     attrs: HashMap<GuestPtr, Attr>,
@@ -49,27 +53,65 @@ pub struct State {
     pub timed_waits: HashMap<(u32, u32), f64>,
     next_port: u32,
     pub thread_ports: HashMap<u32, u32>,
+    last_busy: Option<(u32, GuestPtr, Instant)>,
 }
 
-fn mutex_state(m: &mut Machine, mx: GuestPtr) -> &mut Mutex {
-    if !m.fw.libc.sync.mutexes.contains_key(&mx) {
-        let kind = match m.mem().read_u32(mx) {
+const SPIN_WINDOW: std::time::Duration = std::time::Duration::from_micros(500);
+
+fn self_handle(m: &mut Machine) -> u32 {
+    let cell = super::self_cell(m);
+    m.mem().read_u32(cell)
+}
+
+fn write_mutex(m: &mut Machine, mx: GuestPtr, kind: u32) {
+    let mem = m.mem_mut();
+    mem.write_u32(mx, MUTEX_SIG);
+    mem.write_u32(mx + OWNER, 0);
+    mem.write_u32(mx + DEPTH, 0);
+    mem.write_u32(mx + KIND, kind);
+}
+
+fn mutex_state(m: &mut Machine, mx: GuestPtr) -> Mutex {
+    let sig = m.mem().read_u32(mx);
+    if sig != MUTEX_SIG {
+        let kind = match sig {
             RECURSIVE_SIG_STATIC => MUTEX_RECURSIVE,
             ERRORCHECK_SIG_STATIC => MUTEX_ERRORCHECK,
             _ => MUTEX_NORMAL,
         };
-        m.fw.libc.sync.mutexes.insert(mx, Mutex { kind, owner: None, depth: 0 });
+        write_mutex(m, mx, kind);
     }
-    m.fw.libc.sync.mutexes.get_mut(&mx).expect("mutex")
+    let mem = m.mem();
+    let owner = mem.read_u32(mx + OWNER);
+    Mutex { kind: mem.read_u32(mx + KIND), owner: (owner != 0).then_some(owner), depth: mem.read_u32(mx + DEPTH) }
+}
+
+fn set_owner(m: &mut Machine, mx: GuestPtr, owner: Option<u32>, depth: u32) {
+    let mem = m.mem_mut();
+    mem.write_u32(mx + OWNER, owner.unwrap_or(0));
+    mem.write_u32(mx + DEPTH, depth);
 }
 
 fn mutex_free(m: &Machine, mx: GuestPtr) -> bool {
-    m.fw.libc.sync.mutexes.get(&mx).is_none_or(|x| x.owner.is_none())
+    let mem = m.mem();
+    mem.read_u32(mx) != MUTEX_SIG || mem.read_u32(mx + OWNER) == 0
+}
+
+fn retire_mutex(m: &mut Machine, mx: GuestPtr) {
+    if m.mem().read_u32(mx) != MUTEX_SIG {
+        return;
+    }
+    let sig = match m.mem().read_u32(mx + KIND) {
+        MUTEX_RECURSIVE => RECURSIVE_SIG_STATIC,
+        MUTEX_ERRORCHECK => ERRORCHECK_SIG_STATIC,
+        _ => MUTEX_SIG_STATIC,
+    };
+    m.mem_mut().write_u32(mx, sig);
 }
 
 pub fn forget_mutex(m: &mut Machine, mx: GuestPtr) {
     if mutex_free(m, mx) {
-        m.fw.libc.sync.mutexes.remove(&mx);
+        retire_mutex(m, mx);
     }
 }
 
@@ -80,17 +122,15 @@ pub fn forget_cond(m: &mut Machine, c: GuestPtr) {
 }
 
 fn mutex_take(m: &mut Machine, mx: GuestPtr, depth: u32) {
-    let me = thread::current_id(m);
-    let s = mutex_state(m, mx);
-    s.owner = Some(me);
-    s.depth = depth;
+    let me = self_handle(m);
+    mutex_state(m, mx);
+    set_owner(m, mx, Some(me), depth);
 }
 
 fn mutex_init(m: &mut Machine) {
     let (mx, attr): (GuestPtr, GuestPtr) = m.args();
     let kind = if attr == 0 { MUTEX_NORMAL } else { m.fw.libc.sync.mutex_attrs.get(&attr).copied().unwrap_or(MUTEX_NORMAL) };
-    m.mem_mut().write_u32(mx, MUTEX_SIG_STATIC);
-    m.fw.libc.sync.mutexes.insert(mx, Mutex { kind, owner: None, depth: 0 });
+    write_mutex(m, mx, kind);
     m.ret_i32(0);
 }
 
@@ -100,18 +140,18 @@ fn mutex_destroy(m: &mut Machine) {
         m.ret_i32(EBUSY);
         return;
     }
-    m.fw.libc.sync.mutexes.remove(&mx);
+    retire_mutex(m, mx);
     m.ret_i32(0);
 }
 
 fn mutex_lock(m: &mut Machine) {
     let (mx,): (GuestPtr,) = m.args();
-    let me = thread::current_id(m);
-    let s = *mutex_state(m, mx);
+    let me = self_handle(m);
+    let s = mutex_state(m, mx);
     if s.owner == Some(me) {
         match s.kind {
             MUTEX_RECURSIVE => {
-                mutex_state(m, mx).depth += 1;
+                set_owner(m, mx, Some(me), s.depth + 1);
                 m.ret_i32(0);
             }
             MUTEX_ERRORCHECK => m.ret_i32(EDEADLK),
@@ -127,15 +167,15 @@ fn mutex_lock(m: &mut Machine) {
 }
 
 pub fn trylock_now(m: &mut Machine, mx: GuestPtr) -> i32 {
-    let me = thread::current_id(m);
-    let s = *mutex_state(m, mx);
+    let me = self_handle(m);
+    let s = mutex_state(m, mx);
     if s.owner == Some(me) && s.kind == MUTEX_RECURSIVE {
-        mutex_state(m, mx).depth += 1;
+        set_owner(m, mx, Some(me), s.depth + 1);
         0
     } else if s.owner.is_some() {
         EBUSY
     } else {
-        mutex_take(m, mx, 1);
+        set_owner(m, mx, Some(me), 1);
         0
     }
 }
@@ -144,18 +184,26 @@ fn mutex_trylock(m: &mut Machine) {
     let (mx,): (GuestPtr,) = m.args();
     let r = trylock_now(m, mx);
     m.ret_i32(r);
+    if r == EBUSY {
+        let me = self_handle(m);
+        let now = Instant::now();
+        let spinning = m.fw.libc.sync.last_busy.is_some_and(|(h, p, at)| h == me && p == mx && now.duration_since(at) < SPIN_WINDOW);
+        m.fw.libc.sync.last_busy = Some((me, mx, now));
+        if spinning {
+            thread::yield_now(m);
+        }
+    }
 }
 
 pub fn init_mutex(m: &mut Machine, mx: GuestPtr, recursive: bool) {
     let kind = if recursive { MUTEX_RECURSIVE } else { MUTEX_NORMAL };
-    m.mem_mut().write_u32(mx, MUTEX_SIG_STATIC);
-    m.fw.libc.sync.mutexes.insert(mx, Mutex { kind, owner: None, depth: 0 });
+    write_mutex(m, mx, kind);
 }
 
 fn mutex_unlock(m: &mut Machine) {
     let (mx,): (GuestPtr,) = m.args();
-    let me = thread::current_id(m);
-    let s = *mutex_state(m, mx);
+    let me = self_handle(m);
+    let s = mutex_state(m, mx);
     if s.owner != Some(me) {
         if s.kind == MUTEX_NORMAL {
             s_release(m, mx);
@@ -165,18 +213,14 @@ fn mutex_unlock(m: &mut Machine) {
         }
         return;
     }
-    let st = mutex_state(m, mx);
-    st.depth = st.depth.saturating_sub(1);
-    if st.depth == 0 {
-        st.owner = None;
-    }
+    let depth = s.depth.saturating_sub(1);
+    set_owner(m, mx, (depth > 0).then_some(me), depth);
     m.ret_i32(0);
 }
 
 fn s_release(m: &mut Machine, mx: GuestPtr) {
-    let s = mutex_state(m, mx);
-    s.owner = None;
-    s.depth = 0;
+    mutex_state(m, mx);
+    set_owner(m, mx, None, 0);
 }
 
 fn mutexattr_init(m: &mut Machine) {
@@ -229,9 +273,9 @@ fn cond_wait_common(m: &mut Machine, c: GuestPtr, mx: GuestPtr, deadline: Option
     let me = thread::current_id(m);
     let registered = m.fw.libc.sync.conds.get(&c).is_some_and(|x| x.waiting.contains_key(&me));
     if !registered {
-        let s = *mutex_state(m, mx);
+        let s = mutex_state(m, mx);
         let unlocked_normal = s.kind == MUTEX_NORMAL && s.owner.is_none();
-        if s.owner != Some(me) && !unlocked_normal {
+        if s.owner != Some(self_handle(m)) && !unlocked_normal {
             m.ret_i32(EPERM);
             return;
         }
@@ -437,7 +481,7 @@ fn attr_getschedparam(m: &mut Machine) {
 }
 
 fn yield_np(m: &mut Machine) {
-    thread::block_current_for(m, std::time::Duration::ZERO);
+    thread::yield_now(m);
 }
 
 pub fn new_port(m: &mut Machine) -> u32 {

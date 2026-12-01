@@ -1,6 +1,6 @@
 mod memory;
 
-pub use memory::{GuestPtr, Memory};
+pub use memory::{GuestPtr, Memory, Window};
 
 use std::cell::Cell;
 use std::rc::Rc;

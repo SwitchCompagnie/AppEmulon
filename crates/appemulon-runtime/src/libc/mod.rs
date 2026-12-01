@@ -23,6 +23,7 @@ pub mod fenv;
 pub mod posix2;
 pub mod asl;
 pub mod mach;
+pub mod fast;
 
 use crate::frameworks::DataFn;
 use crate::{HostFn, Machine};

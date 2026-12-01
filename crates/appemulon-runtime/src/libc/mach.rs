@@ -239,6 +239,12 @@ pub fn set_protection(m: &mut Machine, addr: GuestPtr, size: u32, prot: u32) {
     } else {
         m.fw.libc.mach.protected.push((start, end));
     }
+    sync_heap_protection(m);
+}
+
+fn sync_heap_protection(m: &mut Machine) {
+    let ranges = m.fw.libc.mach.protected.clone();
+    m.heap.set_protected(&ranges);
 }
 
 pub fn restore_protection(m: &mut Machine, addr: GuestPtr, len: u32) {
@@ -256,6 +262,7 @@ pub fn restore_protection(m: &mut Machine, addr: GuestPtr, len: u32) {
             m.crash(&format!("restoring the protection of {s:#x}..{e:#x} failed in the CPU emulator"));
         }
     }
+    sync_heap_protection(m);
 }
 
 fn vm_map(m: &mut Machine) {
