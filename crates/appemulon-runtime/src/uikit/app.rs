@@ -41,9 +41,18 @@ pub fn pump_host(m: &mut Machine) {
     super::animation::tick(m);
     super::quartz::tick(m);
     super::compositor::tick(m);
+    let now = m.now_seconds();
     let Some(host) = m.fw.uikit.host.as_mut() else {
         return;
     };
+    let mut i = 0;
+    while i < m.options.pad_script.len() {
+        if now >= m.options.pad_script[i].0 {
+            host.inject_pad(m.options.pad_script.remove(i).1);
+        } else {
+            i += 1;
+        }
+    }
     let mut events = host.pump();
     pump_phone(m, &mut events);
     let now = m.now_seconds();
@@ -71,7 +80,15 @@ pub fn pump_host(m: &mut Machine) {
     }
     for e in events {
         match e {
-            appemulon_host::HostEvent::Touch { phase, x, y } => super::touch::handle_host_touch(m, phase, x, y),
+            appemulon_host::HostEvent::Touch { phase, x, y } => super::touch::handle_host_touch(m, 0, phase, x, y),
+            appemulon_host::HostEvent::Finger { id, phase, x, y } => super::touch::handle_host_touch(m, id, phase, x, y),
+            appemulon_host::HostEvent::Lean { x, y } => {
+                m.fw.uikit.lean = (x.clamp(-1.0, 1.0), y.clamp(-1.0, 1.0));
+                if m.options.trace {
+                    let (gx, gy, gz) = crate::frameworks::devices::gravity(m);
+                    crate::libc::write_stderr(format!("[trace] controller tilt ({x:.2}, {y:.2}) gravity ({gx:.3}, {gy:.3}, {gz:.3})\n").as_bytes());
+                }
+            }
             appemulon_host::HostEvent::Text(t) => super::textinput::insert_text(m, &t),
             appemulon_host::HostEvent::Key(k) => super::textinput::key(m, k),
             appemulon_host::HostEvent::RotateDevice => rotate_device(m),

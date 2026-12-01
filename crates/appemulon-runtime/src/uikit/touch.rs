@@ -136,7 +136,21 @@ fn event_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
-pub fn handle_host_touch(m: &mut Machine, phase: appemulon_host::TouchPhase, nx: f32, ny: f32) {
+fn active(m: &Machine, finger: u32) -> Option<Id> {
+    m.fw.uikit.active_touches.iter().find(|(f, _)| *f == finger).map(|(_, t)| *t)
+}
+
+fn take_active(m: &mut Machine, finger: u32) -> Option<Id> {
+    let i = m.fw.uikit.active_touches.iter().position(|(f, _)| *f == finger)?;
+    Some(m.fw.uikit.active_touches.remove(i).1)
+}
+
+fn view_busy(m: &Machine, view: Id) -> bool {
+    let single = super::view::view_data(m, view).is_some_and(|d| !d.multitouch);
+    single && m.fw.uikit.active_touches.iter().any(|(_, t)| m.objc.host::<TouchData>(*t).is_some_and(|d| d.view == view))
+}
+
+pub fn handle_host_touch(m: &mut Machine, finger: u32, phase: appemulon_host::TouchPhase, nx: f32, ny: f32) {
     if super::alert_dialog::active(m) {
         super::alert_dialog::touch(m, phase, nx, ny);
         return;
@@ -174,6 +188,12 @@ pub fn handle_host_touch(m: &mut Machine, phase: appemulon_host::TouchPhase, nx:
             if target == NIL {
                 return;
             }
+            if let Some(old) = take_active(m, finger) {
+                objc::release(m, old);
+            }
+            if view_busy(m, target) {
+                return;
+            }
             let taps = if now - m.fw.uikit.last_tap_time < 0.35 { m.fw.uikit.last_tap_count + 1 } else { 1 };
             m.fw.uikit.last_tap_time = now;
             m.fw.uikit.last_tap_count = taps;
@@ -186,21 +206,21 @@ pub fn handle_host_touch(m: &mut Machine, phase: appemulon_host::TouchPhase, nx:
                 t,
                 TouchData { location: p, previous: p, phase: PHASE_BEGAN, view: target, window: w, timestamp: now, tap_count: taps },
             );
-            if let Some(old) = m.fw.uikit.active_touch.replace(t) {
-                objc::release(m, old);
-            }
+            m.fw.uikit.active_touches.push((finger, t));
             let sv = super::scroll::scroll_ancestor(m, target);
-            m.fw.uikit.touch_scroll = if sv != NIL && sv != target && !super::textinput::is_text_input(m, target) {
-                let lp = scroll_local(m, sv, p);
-                super::scroll::begin_drag(m, sv, lp);
-                Some((sv, false))
-            } else {
-                None
-            };
+            if m.fw.uikit.touch_scroll.is_none_or(|(f, _, _)| f == finger) {
+                m.fw.uikit.touch_scroll = if sv != NIL && sv != target && !super::textinput::is_text_input(m, target) {
+                    let lp = scroll_local(m, sv, p);
+                    super::scroll::begin_drag(m, sv, lp);
+                    Some((finger, sv, false))
+                } else {
+                    None
+                };
+            }
             (t, PHASE_BEGAN)
         }
         appemulon_host::TouchPhase::Moved => {
-            let Some(t) = m.fw.uikit.active_touch else {
+            let Some(t) = active(m, finger) else {
                 return;
             };
             if let Some(d) = m.objc.host_mut::<TouchData>(t) {
@@ -212,10 +232,10 @@ pub fn handle_host_touch(m: &mut Machine, phase: appemulon_host::TouchPhase, nx:
             if m.objc.host::<TouchData>(t).is_some_and(|d| d.phase == PHASE_STATIONARY) {
                 return;
             }
-            if let Some((sv, false)) = m.fw.uikit.touch_scroll {
+            if let Some((f, sv, false)) = m.fw.uikit.touch_scroll.filter(|s| s.0 == finger) {
                 let lp = scroll_local(m, sv, p);
                 if super::scroll::drag_to(m, sv, lp) {
-                    m.fw.uikit.touch_scroll = Some((sv, true));
+                    m.fw.uikit.touch_scroll = Some((f, sv, true));
                     steal_touch(m, t, sv, now);
                     return;
                 }
@@ -223,11 +243,13 @@ pub fn handle_host_touch(m: &mut Machine, phase: appemulon_host::TouchPhase, nx:
             (t, PHASE_MOVED)
         }
         appemulon_host::TouchPhase::Ended => {
-            let Some(t) = m.fw.uikit.active_touch.take() else {
+            let Some(t) = take_active(m, finger) else {
                 return;
             };
-            if let Some((sv, false)) = m.fw.uikit.touch_scroll.take() {
-                super::scroll::end_drag(m, sv);
+            if m.fw.uikit.touch_scroll.is_some_and(|s| s.0 == finger) {
+                if let Some((_, sv, false)) = m.fw.uikit.touch_scroll.take() {
+                    super::scroll::end_drag(m, sv);
+                }
             }
             if let Some(d) = m.objc.host_mut::<TouchData>(t) {
                 d.previous = d.location;
@@ -240,8 +262,15 @@ pub fn handle_host_touch(m: &mut Machine, phase: appemulon_host::TouchPhase, nx:
     };
     let ecls = objc::class_named(m, "UIEvent");
     let event = alloc_object(m, ecls);
-    let tt = objc::retain(m, touch_obj);
-    m.objc.set_host(event, EventData { touches: vec![tt], timestamp: now });
+    let mut touches = vec![objc::retain(m, touch_obj)];
+    let others: Vec<Id> = m.fw.uikit.active_touches.iter().map(|(_, t)| *t).filter(|t| *t != touch_obj).collect();
+    for o in others {
+        if let Some(d) = m.objc.host_mut::<TouchData>(o) {
+            d.phase = PHASE_STATIONARY;
+        }
+        touches.push(objc::retain(m, o));
+    }
+    m.objc.set_host(event, EventData { touches, timestamp: now });
     let event = autorelease(m, event);
     let win = m.objc.host::<TouchData>(touch_obj).map(|d| d.window).unwrap_or(win);
     msg(m, win, "sendEvent:", &[event]);

@@ -3,6 +3,12 @@ pub mod gl {
     include!(concat!(env!("OUT_DIR"), "/gles_bindings.rs"));
 }
 
+pub mod controls;
+mod overlay;
+mod pad;
+
+pub use controls::{parse_pad_script, PadAxis, PadButton, PadInput};
+
 use glutin::config::{ConfigTemplateBuilder, GlConfig};
 use glutin::context::{ContextApi, ContextAttributesBuilder, PossiblyCurrentContext, Version};
 use glutin::display::{GetGlDisplay, GlDisplay};
@@ -43,6 +49,8 @@ pub enum HostKey {
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostEvent {
     Touch { phase: TouchPhase, x: f32, y: f32 },
+    Finger { id: u32, phase: TouchPhase, x: f32, y: f32 },
+    Lean { x: f32, y: f32 },
     Text(String),
     Key(HostKey),
     Tilt(f32),
@@ -140,6 +148,7 @@ struct App {
     tilt_right: bool,
     monitor: Option<PhysicalSize<u32>>,
     redraw: bool,
+    controls: controls::Controls,
 }
 
 const SCREEN_MARGIN_W: u32 = 40;
@@ -208,16 +217,45 @@ impl App {
         })
     }
 
-    fn touch(&mut self, phase: TouchPhase) {
+    fn normalized_cursor(&self) -> (f32, f32) {
         let (aw, ah) = self.game_area();
         let (w, h) = (aw as f64, ah as f64);
         let x = (self.cursor.x - SIDEBAR as f64).clamp(0.0, w - 1.0);
         let y = self.cursor.y.clamp(0.0, h - 1.0);
-        self.events.push(HostEvent::Touch {
-            phase,
-            x: (x / w) as f32,
-            y: (y / h) as f32,
-        });
+        ((x / w) as f32, (y / h) as f32)
+    }
+
+    fn touch(&mut self, phase: TouchPhase) {
+        let (x, y) = self.normalized_cursor();
+        self.events.push(HostEvent::Touch { phase, x, y });
+    }
+
+    fn mapping_event(&mut self, event: &WindowEvent) -> bool {
+        use winit::keyboard::{Key, NamedKey};
+        match event {
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed && !event.repeat && event.logical_key == Key::Named(NamedKey::F3) => {
+                if self.pressed {
+                    self.pressed = false;
+                    self.touch(TouchPhase::Ended);
+                }
+                self.controls.toggle_mapping(&mut self.events);
+            }
+            _ if !self.controls.is_mapping() => return false,
+            WindowEvent::KeyboardInput { event, .. } if event.logical_key == Key::Named(NamedKey::Escape) => {
+                if event.state == ElementState::Pressed && !event.repeat {
+                    self.controls.mapping_escape(&mut self.events);
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } if self.cursor.x >= SIDEBAR as f64 => {
+                let (x, y) = self.normalized_cursor();
+                self.controls.mapping_click(x, y);
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } => self.controls.mapping_remove(),
+            WindowEvent::MouseInput { button: MouseButton::Left | MouseButton::Right, .. } if self.cursor.x >= SIDEBAR as f64 => {}
+            _ => return false,
+        }
+        self.redraw = true;
+        true
     }
 }
 
@@ -232,6 +270,9 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, _el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if self.mapping_event(&event) {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => self.events.push(HostEvent::Quit),
             WindowEvent::RedrawRequested | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => self.redraw = true,
@@ -321,6 +362,9 @@ pub struct Host {
     last_swap: Instant,
     quit_since: Option<Instant>,
     splash: Option<(u32, u32, Vec<u8>)>,
+    pads: pad::Pads,
+    overlay: overlay::Overlay,
+    start: Instant,
 }
 
 const KEEP_ALIVE_PERIOD: Duration = Duration::from_millis(25);
@@ -344,6 +388,7 @@ impl Host {
             tilt_right: false,
             monitor: None,
             redraw: false,
+            controls: controls::Controls::default(),
         };
         for _ in 0..200 {
             if app.gfx.is_some() || app.error.is_some() {
@@ -364,7 +409,7 @@ impl Host {
         });
         let now = Instant::now();
         let black: Vec<u8> = [0u8, 0, 0, 255].repeat((width * height) as usize);
-        let mut host = Host { event_loop, app, gl, chrome: Chrome::default(), last_pump: now, last_swap: now, quit_since: None, splash: None };
+        let mut host = Host { event_loop, app, gl, chrome: Chrome::default(), last_pump: now, last_swap: now, quit_since: None, splash: None, pads: pad::Pads::new(), overlay: overlay::Overlay::new(), start: now };
         host.show_image(&black);
         Ok(host)
     }
@@ -443,6 +488,7 @@ impl Host {
         if let PumpStatus::Exit(_) = self.event_loop.pump_app_events(Some(Duration::ZERO), &mut self.app) {
             self.app.events.push(HostEvent::Quit);
         }
+        self.poll_pads();
         if self.app.events.contains(&HostEvent::Quit) {
             let since = *self.quit_since.get_or_insert(now);
             if now.duration_since(since) >= QUIT_GRACE {
@@ -523,6 +569,30 @@ impl Host {
             (self.chrome.icon_tex, self.chrome.icon_fbo) = self.make_icon();
         }
         self.blit_window(game, self.chrome.icon_fbo);
+        let (aw, ah) = self.app.game_area();
+        self.app.controls.set_aspect(aw as f32 / ah as f32);
+        let now = self.start.elapsed().as_secs_f64();
+        let items = self.app.controls.overlay(now);
+        self.overlay.draw(&self.gl, &items, SIDEBAR as i32, (aw as i32, ah as i32));
+    }
+
+    fn poll_pads(&mut self) {
+        let mut inputs = Vec::new();
+        self.pads.poll(&mut inputs);
+        let now = self.start.elapsed().as_secs_f64();
+        for input in inputs {
+            self.app.controls.input(input, now, &mut self.app.events);
+        }
+        self.app.controls.tick(now, &mut self.app.events);
+    }
+
+    pub fn inject_pad(&mut self, input: PadInput) {
+        let now = self.start.elapsed().as_secs_f64();
+        self.app.controls.input(input, now, &mut self.app.events);
+    }
+
+    pub fn set_controls_file(&mut self, path: &std::path::Path) {
+        self.app.controls.load(path);
     }
 
     fn blit_window(&self, game: u32, icon_fbo: u32) {
@@ -596,6 +666,7 @@ impl Host {
         if let PumpStatus::Exit(_) = self.event_loop.pump_app_events(Some(Duration::ZERO), &mut self.app) {
             self.app.events.push(HostEvent::Quit);
         }
+        self.poll_pads();
         self.last_pump = Instant::now();
         self.app.redraw = false;
         self.quit_since = None;

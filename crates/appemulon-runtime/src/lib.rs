@@ -105,6 +105,7 @@ pub struct Options {
     pub frames_presented: u64,
     pub taps: Vec<(f32, f32, f64)>,
     pub tap_releases: Vec<(f32, f32, f64)>,
+    pub pad_script: Vec<(f64, appemulon_host::PadInput)>,
 }
 
 pub struct GuestUnwind {
@@ -124,6 +125,12 @@ impl Machine {
 
     pub fn open_window(&mut self) {
         uikit::app::open_host_window(self);
+    }
+
+    pub fn set_controls_file(&mut self, path: &std::path::Path) {
+        if let Some(host) = self.fw.uikit.host.as_mut() {
+            host.set_controls_file(path);
+        }
     }
 
     pub fn unimplemented_imports(&self) -> Vec<String> {

@@ -63,8 +63,9 @@ Drag your files onto the launcher, then start any game with one click. Each one 
 <tr>
 <td>
 
-**🖱️ Mouse and keyboard**<br>
+**🖱️ Mouse, keyboard and controllers**<br>
 Clicks become touches, the button on the left turns the phone, the arrow keys tilt it, and typing works in text fields.
+A game controller tilts the phone and presses the spots you choose ([Controls](#controls)).
 
 </td>
 <td>
@@ -128,6 +129,29 @@ Each game or app keeps its own save data. Everything AppEmulon stores lives in o
 | macOS | `~/Library/Application Support/AppEmulon` |
 | Linux | `~/.local/share/AppEmulon` |
 
+## 🎛️ Controls
+
+| On the phone | With mouse and keyboard | With a controller (Xbox, PlayStation, most USB/Bluetooth pads) |
+| --- | --- | --- |
+| Touch | Click and drag | A button you mapped (see below) |
+| Tilt left/right | Left/right arrow keys | Left stick or d-pad, left/right |
+| Tilt forward/back | | Left stick or d-pad, up/down |
+| Drag a finger | | Right stick moves a cursor, hold RT (or click the right stick) to touch |
+| Turn the phone | Button on the left or F2 | |
+
+Plug in a controller at any time; a short message appears when it connects.
+Buttons do nothing until you map them, and each game keeps its own mapping:
+
+1. In the game window, press **F3**.
+2. Press a controller button (or push the left stick), then click the spot on the screen it should touch.
+   Right-click instead removes that button's mapping, **Esc** cancels.
+3. Repeat for other buttons, then press **F3** again to play.
+
+A mapped d-pad direction touches its spot instead of tilting. A mapped left stick becomes an on-screen
+joystick: it moves a finger around the spot you clicked instead of tilting. Mappings are saved in
+`controllers\<app id>.txt` inside the AppEmulon folder. Buttons are named after the Xbox layout
+(A = Cross, B = Circle, X = Square, Y = Triangle on PlayStation pads).
+
 ## 🧩 When a game or app does not work
 
 AppEmulon is honest about what it can't do. If a game or app needs something AppEmulon hasn't built yet, it stops
@@ -173,6 +197,8 @@ To make the Windows installer, install [NSIS](https://nsis.sourceforge.io) and r
 `appemulon run game.ipa` starts a game straight from a terminal. Add `--stats` to print performance figures
 every few seconds, or `--trace` to log every system call the game makes. `appemulon check game.ipa` lists what a
 game needs that AppEmulon doesn't have yet. `appemulon run --help` lists all options.
+To test controller support without a controller, `--pad connect,1 --pad a,3 --pad lx=-1,4` simulates a controller
+connecting at 1 s, A pressed at 3 s and the left stick pushed left at 4 s (`--controls file.txt` picks the mapping file).
 
 The code is in `crates/`:
 

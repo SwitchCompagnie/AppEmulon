@@ -467,11 +467,21 @@ pub fn gravity(m: &Machine) -> (f64, f64, f64) {
     if let Some(g) = m.fw.uikit.phone_gravity {
         return g;
     }
-    let (x, y, z) = resting_gravity(m);
-    let max = if m.fw.uikit.tilt_angle > 0.0 { m.fw.uikit.tilt_angle } else { 30.0 };
-    let a = m.fw.uikit.tilt as f64 * max.to_radians();
-    let (s, c) = a.sin_cos();
-    (x * c - y * s, x * s + y * c, z)
+    let max = if m.fw.uikit.tilt_angle > 0.0 { m.fw.uikit.tilt_angle } else { 30.0 }.to_radians();
+    let roll = (m.fw.uikit.tilt + m.fw.uikit.lean.0).clamp(-1.0, 1.0) as f64 * max;
+    let pitch = m.fw.uikit.lean.1.clamp(-1.0, 1.0) as f64 * max;
+    tilted(resting_gravity(m), roll, pitch)
+}
+
+fn tilted(d: (f64, f64, f64), roll: f64, pitch: f64) -> (f64, f64, f64) {
+    let (r, f) = if d.2 == 0.0 { ((-d.1, d.0, 0.0), (0.0, 0.0, 1.0)) } else { ((1.0, 0.0, 0.0), (0.0, d.2, 0.0)) };
+    let (sr, cr) = roll.sin_cos();
+    let (sp, cp) = pitch.sin_cos();
+    (
+        cp * (d.0 * cr + r.0 * sr) - f.0 * sp,
+        cp * (d.1 * cr + r.1 * sr) - f.1 * sp,
+        cp * (d.2 * cr + r.2 * sr) - f.2 * sp,
+    )
 }
 
 fn resting_gravity(m: &Machine) -> (f64, f64, f64) {
@@ -985,3 +995,36 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "CMAccelerometerData", superclass: Some("CMLogItem"), class_methods: &[], instance_methods: &[("acceleration", vec3_get)] },
     ClassTemplate { name: "CMGyroData", superclass: Some("CMLogItem"), class_methods: &[], instance_methods: &[("rotationRate", vec3_get)] },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::tilted;
+
+    fn close(a: (f64, f64, f64), b: (f64, f64, f64)) -> bool {
+        (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9 && (a.2 - b.2).abs() < 1e-9
+    }
+
+    #[test]
+    fn roll_matches_the_arrow_key_rotation() {
+        let a: f64 = 0.4;
+        for (x, y) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
+            let (s, c) = a.sin_cos();
+            assert!(close(tilted((x, y, 0.0), a, 0.0), (x * c - y * s, x * s + y * c, 0.0)));
+        }
+    }
+
+    #[test]
+    fn pitch_tilts_the_top_away() {
+        let p: f64 = 0.5;
+        assert!(close(tilted((0.0, -1.0, 0.0), 0.0, p), (0.0, -p.cos(), -p.sin())));
+        assert!(close(tilted((1.0, 0.0, 0.0), 0.0, p), (p.cos(), 0.0, -p.sin())));
+    }
+
+    #[test]
+    fn gravity_stays_unit_length() {
+        for d in [(0.0, -1.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 0.0, -1.0)] {
+            let g = tilted(d, 0.3, -0.7);
+            assert!(((g.0 * g.0 + g.1 * g.1 + g.2 * g.2) - 1.0).abs() < 1e-9);
+        }
+    }
+}
