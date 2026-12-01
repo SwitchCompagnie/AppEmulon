@@ -134,13 +134,6 @@ pub fn format_objc(m: &mut Machine, fmt: Id, va: &mut VaList) -> String {
 pub fn decode_bytes(bytes: &[u8], encoding: u32) -> Option<String> {
     match encoding {
         NS_UTF8 => String::from_utf8(bytes.to_vec()).ok(),
-        NS_ASCII => {
-            if bytes.iter().all(|b| b.is_ascii()) {
-                Some(bytes.iter().map(|&b| b as char).collect())
-            } else {
-                None
-            }
-        }
         NS_UTF16 | 0x9400_0100 | 0x9000_0100 => {
             let mut start = 0;
             let mut be = encoding == 0x9000_0100;
@@ -450,6 +443,20 @@ fn string_with_contents_of_file(m: &mut Machine) {
         None => 0,
     };
     m.ret_u32(r);
+}
+
+fn init_with_contents_of_file(m: &mut Machine) {
+    let (this, _sel, path): (Id, Sel, Id) = m.args();
+    match read_text_file(m, path).and_then(|b| decode_bytes(&b, NS_UTF8).or_else(|| decode_bytes(&b, NS_MACROMAN))) {
+        Some(s) => {
+            let r = init_in_place(m, this, s);
+            m.ret_u32(r);
+        }
+        None => {
+            free_object(m, this);
+            m.ret_u32(0);
+        }
+    }
 }
 
 fn init_with_contents_of_file_encoding(m: &mut Machine) {
@@ -1431,6 +1438,7 @@ const STRING_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
     ("initWithCharacters:length:", init_with_characters_length),
     ("initWithString:", init_with_string),
     ("initWithContentsOfFile:encoding:error:", init_with_contents_of_file_encoding),
+    ("initWithContentsOfFile:", init_with_contents_of_file),
     ("writeToFile:atomically:encoding:error:", write_to_file),
     ("length", length),
     ("characterAtIndex:", character_at_index),

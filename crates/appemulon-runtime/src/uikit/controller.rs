@@ -73,7 +73,7 @@ pub fn fit_to_window(m: &mut Machine, vc: Id, win: Id) {
     super::navigation::relayout_container(m, vc);
 }
 
-fn appear(m: &mut Machine, vc: Id, will: bool, animated: bool) {
+pub fn appear(m: &mut Machine, vc: Id, will: bool, animated: bool) {
     let s = if will { "viewWillAppear:" } else { "viewDidAppear:" };
     msg(m, vc, s, &[animated as u32]);
 }

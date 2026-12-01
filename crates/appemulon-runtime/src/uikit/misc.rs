@@ -725,6 +725,18 @@ fn control_set_selected(m: &mut Machine) {
     super::view::set_needs_display(m, this);
 }
 
+fn control_highlighted(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = control_data(m, this).highlighted;
+    m.ret_bool(r);
+}
+
+fn control_set_highlighted(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    control_data(m, this).highlighted = v;
+    super::view::set_needs_display(m, this);
+}
+
 fn button_with_type(m: &mut Machine) {
     let (cls, _sel, ty): (Class, Sel, i32) = m.args();
     let o = msg(m, cls, "alloc", &[]);
@@ -1934,6 +1946,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setEnabled:", control_set_enabled),
             ("isSelected", control_selected),
             ("setSelected:", control_set_selected),
+            ("isHighlighted", control_highlighted),
+            ("setHighlighted:", control_set_highlighted),
             ("dealloc", control_dealloc),
         ],
     },

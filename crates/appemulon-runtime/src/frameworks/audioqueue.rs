@@ -539,6 +539,21 @@ fn current_time(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn device_current_time(m: &mut Machine) {
+    let (q, ts): (GuestPtr, GuestPtr) = m.args();
+    if !m.fw.audioqueue.queues.contains_key(&q) {
+        m.ret_i32(ERR_INVALID_QUEUE);
+        return;
+    }
+    let now = m.now_seconds();
+    m.mem_mut().fill(ts, 0, 64);
+    m.mem_mut().write_u64(ts, (now * 44100.0).floor().to_bits());
+    m.mem_mut().write_u64(ts + 8, (now * 1e9) as u64);
+    m.mem_mut().write_u64(ts + 16, 1f64.to_bits());
+    m.mem_mut().write_u32(ts + 56, 1 | 2 | 4);
+    m.ret_i32(0);
+}
+
 fn dispose(m: &mut Machine) {
     let (q, _immediate): (GuestPtr, bool) = m.args();
     let Some(queue) = m.fw.audioqueue.queues.remove(&q) else {
@@ -718,6 +733,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_AudioQueueCreateTimeline", create_timeline),
     ("_AudioQueueDisposeTimeline", dispose_timeline),
     ("_AudioQueueGetCurrentTime", current_time),
+    ("_AudioQueueDeviceGetCurrentTime", device_current_time),
     ("_AudioQueuePause", pause),
     ("_AudioQueueStop", stop),
     ("_AudioQueueReset", reset),

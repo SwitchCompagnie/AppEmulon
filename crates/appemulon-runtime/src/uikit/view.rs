@@ -843,8 +843,12 @@ fn window_add_subview(m: &mut Machine) {
         if !super::app::adopt_supported_orientation(m, vc, this) && o != 1 && super::controller::supports(m, vc, o) {
             super::controller::fit_to_window(m, vc, this);
         }
+        super::controller::appear(m, vc, true, false);
     }
     add_subview(m, this, sub);
+    if first {
+        super::controller::appear(m, vc, false, false);
+    }
 }
 
 fn window_send_event(m: &mut Machine) {
