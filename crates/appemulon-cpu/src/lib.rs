@@ -395,6 +395,16 @@ impl Cpu {
         self.last_fault.take()
     }
 
+    fn after_yield_hint(&self) -> bool {
+        let pc = self.pc();
+        if self.thumb() {
+            (self.mem.is_valid(pc.wrapping_sub(2), 2) && self.mem.read_u16(pc - 2) == 0xbf10)
+                || (self.mem.is_valid(pc.wrapping_sub(4), 4) && self.mem.read_u16(pc - 4) == 0xf3af && self.mem.read_u16(pc - 2) == 0x8001)
+        } else {
+            self.mem.is_valid(pc.wrapping_sub(4), 4) && self.mem.read_u32(pc - 4) & 0x0fff_ffff == 0x0320_f001
+        }
+    }
+
     pub fn run(&mut self) -> RunExit {
         self.run_for(0)
     }
@@ -444,6 +454,7 @@ impl Cpu {
         match res {
             Ok(()) if fired => RunExit::Timeout,
             Ok(()) => RunExit::Fault(format!("emulation stopped at pc {:#x}", self.pc())),
+            Err(uc_error::INSN_INVALID) if self.after_yield_hint() => RunExit::Timeout,
             Err(e) => match self.bad_access.take() {
                 Some((write, addr, size)) => {
                     self.last_fault.set(Some((write, addr)));
