@@ -237,6 +237,19 @@ fn initial_orientation(m: &Machine) -> i32 {
     }
 }
 
+fn app_handles_launch(m: &mut Machine, app: Id) -> bool {
+    let cls = objc::class_of_receiver(m, app);
+    let base = objc::class_named(m, "UIApplication");
+    if cls == base {
+        return false;
+    }
+    ["application:didFinishLaunchingWithOptions:", "applicationDidFinishLaunching:"].iter().any(|name| {
+        let s = objc::sel(m, name);
+        let own = m.objc.lookup_imp(cls, s);
+        own.is_some() && own != m.objc.lookup_imp(base, s)
+    })
+}
+
 pub fn ui_application_main(m: &mut Machine) {
     let (_argc, _argv, principal, delegate_name): (i32, GuestPtr, Id, Id) = m.args();
     let title = display_name(m);
@@ -290,6 +303,9 @@ pub fn ui_application_main(m: &mut Machine) {
         objc::push_pool(m);
         super::nib::load_main_nib(m, &nib, app);
         objc::pop_pool(m);
+    }
+    if m.fw.uikit.delegate == NIL && app_handles_launch(m, app) {
+        m.fw.uikit.delegate = app;
     }
     let delegate = m.fw.uikit.delegate;
     if delegate == NIL {

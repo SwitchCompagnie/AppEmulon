@@ -460,6 +460,14 @@ fn dispatch_sync(m: &mut Machine) {
     }
 }
 
+fn dispatch_debug(m: &mut Machine) {
+    let (object, fmt, mut va): (GuestPtr, GuestPtr, crate::abi::VaList) = m.args();
+    let f = m.mem().cstr_bytes(fmt).to_vec();
+    let text = super::printf::format(m, &f, &mut va, false);
+    let line = format!("{object:#x}: {}\n", String::from_utf8_lossy(&text));
+    super::write_stderr(line.as_bytes());
+}
+
 fn dispatch_once(m: &mut Machine) {
     let (pred, block): (GuestPtr, GuestPtr) = m.args();
     if m.mem().read_u32(pred) == u32::MAX {
@@ -966,6 +974,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_dispatch_async_f", dispatch_async_f),
     ("_dispatch_sync", dispatch_sync),
     ("_dispatch_once", dispatch_once),
+    ("_dispatch_debug", dispatch_debug),
     ("_dispatch_get_global_queue", dispatch_get_global_queue),
     ("_dispatch_get_current_queue", dispatch_get_current_queue),
     ("_dispatch_queue_create", dispatch_queue_create),

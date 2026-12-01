@@ -50,6 +50,9 @@ Each game was tested with the version shown. Another version of the same game ma
 | Transformers: Revenge of the Fallen CyberToy | 1.8.0 | Reaches the title screen |
 | Geometry Dash Lite | 1.0 | Reaches the main menu |
 | Theme Park | 1.8.2 | Reaches its age check screen |
+| The Amazing Race | 1337 | Plays its intro movie |
+| Family Feud Decades | 1.0 | Plays its intro movie |
+| Tony Hawk's Pro Skater 2 | 1.2.1 | Plays its intro movie |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |
