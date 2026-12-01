@@ -698,11 +698,13 @@ fn url_get_string(m: &mut Machine) {
 
 fn uuid_get_bytes(m: &mut Machine) {
     let (dest, u): (GuestPtr, Id) = m.args();
-    let b = match m.objc.host::<super::cf::UuidData>(u) {
-        Some(d) => d.0,
+    match m.objc.host::<super::cf::UuidData>(u).map(|d| d.0) {
+        Some(b) => m.mem_mut().write_bytes(dest, &b),
+        None if objc::is_kind_of(m, u, "NSUUID") => {
+            msg(m, u, "getUUIDBytes:", &[dest]);
+        }
         None => m.crash(&format!("CFUUIDGetUUIDBytes on non-UUID {u:#x}")),
-    };
-    m.mem_mut().write_bytes(dest, &b);
+    }
 }
 
 fn uuid_arg_bytes(m: &Machine) -> [u8; 16] {
