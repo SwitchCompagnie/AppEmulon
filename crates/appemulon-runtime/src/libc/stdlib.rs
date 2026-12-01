@@ -513,16 +513,6 @@ fn bsearch(m: &mut Machine) {
     m.ret_u32(0);
 }
 
-fn rand(m: &mut Machine) {
-    let s = &mut m.fw.libc.rand_state;
-    if *s == 0 {
-        *s = 1;
-    }
-    *s = s.wrapping_mul(1103515245).wrapping_add(12345);
-    let r = (*s >> 1) & 0x7fff_ffff;
-    m.ret_u32(r);
-}
-
 fn rand_r(m: &mut Machine) {
     let (ctx,): (GuestPtr,) = m.args();
     let mut v = m.mem().read_u32(ctx) as i64;
@@ -541,7 +531,7 @@ fn rand_r(m: &mut Machine) {
 
 fn srand(m: &mut Machine) {
     let (seed,): (u32,) = m.args();
-    m.fw.libc.rand_state = seed;
+    super::set_rand_seed(m, seed);
 }
 
 pub fn arc4_next(m: &mut Machine) -> u32 {
@@ -655,10 +645,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_strtouq", strtoull),
     ("_qsort", qsort),
     ("_bsearch", bsearch),
-    ("_rand", rand),
     ("_srand", srand),
     ("_rand_r", rand_r),
-    ("_random", rand),
     ("_srandom", srand),
     ("_arc4random", arc4random),
     ("_arc4random_uniform", arc4random_uniform),

@@ -67,7 +67,7 @@ unsafe impl Send for Handle {}
 #[derive(Default)]
 struct WatchState {
     deadline: Option<Instant>,
-    generation: u64,
+    sleeping_until: Option<Instant>,
     fired: bool,
     shutdown: bool,
 }
@@ -100,12 +100,9 @@ impl Watchdog {
                                 unicorn_engine_sys::uc_emu_stop(handle.0);
                             }
                         } else {
-                            let gen = st.generation;
-                            let (g, _) = cv.wait_timeout(st, d - now).expect("watchdog wait");
-                            st = g;
-                            if st.generation != gen {
-                                continue;
-                            }
+                            st.sleeping_until = Some(d);
+                            st = cv.wait_timeout(st, d - now).expect("watchdog wait").0;
+                            st.sleeping_until = None;
                         }
                     }
                 }
@@ -117,18 +114,18 @@ impl Watchdog {
     fn arm(&self, d: Duration) {
         let (lock, cv) = &*self.shared;
         let mut st = lock.lock().expect("watchdog lock");
-        st.generation += 1;
+        let deadline = Instant::now() + d;
         st.fired = false;
-        st.deadline = Some(Instant::now() + d);
-        cv.notify_one();
+        st.deadline = Some(deadline);
+        if st.sleeping_until.is_none_or(|t| t > deadline) {
+            cv.notify_one();
+        }
     }
 
     fn disarm(&self) -> bool {
-        let (lock, cv) = &*self.shared;
+        let (lock, _) = &*self.shared;
         let mut st = lock.lock().expect("watchdog lock");
-        st.generation += 1;
         st.deadline = None;
-        cv.notify_one();
         std::mem::replace(&mut st.fired, false)
     }
 }

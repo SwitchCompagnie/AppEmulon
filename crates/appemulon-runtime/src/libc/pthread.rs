@@ -225,6 +225,11 @@ fn pthread_setspecific(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+pub const GETSPECIFIC: [u32; 8] = [0xEE1D1F70, 0xE3510000, 0x059FF00C, 0xE3500C03, 0x259FF004, 0xE7910100, 0xE12FFF1E, 0];
+pub const SETSPECIFIC: [u32; 9] = [0xEE1D3F70, 0xE3530000, 0x059FF010, 0xE3500C03, 0x259FF008, 0xE7831100, 0xE3A00000, 0xE12FFF1E, 0];
+
+pub const GUEST_CODE: &[(&str, &[u32], bool)] = &[("_pthread_getspecific", &GETSPECIFIC, true), ("_pthread_setspecific", &SETSPECIFIC, true)];
+
 fn sched_yield(m: &mut Machine) {
     thread::block_current_for(m, std::time::Duration::ZERO);
     m.ret_i32(0);

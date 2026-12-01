@@ -206,7 +206,7 @@ pub fn resolve_symbol(m: &mut Machine, name: &str) -> Result<GuestPtr, String> {
             .ok_or_else(|| format!("missing Objective-C metaclass {class}"))?
     } else if let Some(p) = m.dyld.fn_table.get(name).copied().and_then(|f| crate::objc::guest_cache::install(m, name, f)) {
         p
-    } else if let Some((_, code, fallback)) = crate::libc::math::GUEST_CODE.iter().find(|(n, _, _)| *n == name) {
+    } else if let Some((_, code, fallback)) = crate::libc::math::GUEST_CODE.iter().chain(crate::libc::pthread::GUEST_CODE).chain(crate::cxx::tree::GUEST_CODE).find(|(n, _, _)| *n == name) {
         let p = m.alloc_static(code.len() as u32 * 4);
         for (i, w) in code.iter().enumerate() {
             m.mem_mut().write_u32(p + i as u32 * 4, *w);

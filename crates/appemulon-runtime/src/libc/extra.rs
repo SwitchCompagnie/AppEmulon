@@ -310,7 +310,7 @@ fn system(m: &mut Machine) {
 
 fn srandomdev(m: &mut Machine) {
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() ^ d.as_secs() as u32).unwrap_or(1);
-    m.fw.libc.rand_state = seed | 1;
+    super::set_rand_seed(m, seed | 1);
 }
 
 fn lrintf(m: &mut Machine) {
