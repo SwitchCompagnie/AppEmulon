@@ -820,6 +820,18 @@ fn mutex_unlock(m: &mut Machine) {
     tail_to(m, "_pthread_mutex_unlock", &[this]);
 }
 
+fn recursive_mutex_ctor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    crate::libc::sync::init_mutex(m, this, true);
+    m.ret_u32(this);
+}
+
+fn mutex_try_lock(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let r = crate::libc::sync::trylock_now(m, this) == 0;
+    m.ret_bool(r);
+}
+
 fn cond_dtor(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     crate::libc::sync::forget_cond(m, this);
@@ -850,6 +862,14 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__15mutexD2Ev", mutex_dtor),
     ("__ZNSt3__15mutex4lockEv", mutex_lock),
     ("__ZNSt3__15mutex6unlockEv", mutex_unlock),
+    ("__ZNSt3__15mutex8try_lockEv", mutex_try_lock),
+    ("__ZNSt3__115recursive_mutexC1Ev", recursive_mutex_ctor),
+    ("__ZNSt3__115recursive_mutexC2Ev", recursive_mutex_ctor),
+    ("__ZNSt3__115recursive_mutexD1Ev", mutex_dtor),
+    ("__ZNSt3__115recursive_mutexD2Ev", mutex_dtor),
+    ("__ZNSt3__115recursive_mutex4lockEv", mutex_lock),
+    ("__ZNSt3__115recursive_mutex6unlockEv", mutex_unlock),
+    ("__ZNSt3__115recursive_mutex8try_lockEv", mutex_try_lock),
     ("__ZNSt3__118condition_variableD1Ev", cond_dtor),
     ("__ZNSt3__118condition_variableD2Ev", cond_dtor),
     ("__ZNSt3__118condition_variable10notify_oneEv", cond_notify_one),

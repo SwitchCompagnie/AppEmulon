@@ -1,0 +1,635 @@
+use crate::objc::{self, alloc_object, autorelease, free_object, msg, ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+
+const STATE_RUNNING: u32 = 0;
+const STATE_SUSPENDED: u32 = 1;
+const STATE_CANCELING: u32 = 2;
+const STATE_COMPLETED: u32 = 3;
+const KIND_DATA: u32 = 0;
+const KIND_DOWNLOAD: u32 = 1;
+
+#[derive(Clone, Copy)]
+struct ConfigData {
+    identifier: Id,
+    timeout_request: f64,
+    timeout_resource: f64,
+    headers: Id,
+    cellular: bool,
+    cache_policy: u32,
+    max_conns: u32,
+    cache: Id,
+    cookies: Id,
+    set_cookies: bool,
+    cookie_policy: u32,
+    pipelining: bool,
+    discretionary: bool,
+    protocols: Id,
+}
+
+struct SessionData {
+    config: Id,
+    delegate: Id,
+    queue: Id,
+    next_task: u32,
+    invalidated: bool,
+}
+
+struct TaskData {
+    session: Id,
+    request: Id,
+    handler: GuestPtr,
+    id: u32,
+    state: u32,
+    error: Id,
+    description: Id,
+    scheduled: bool,
+}
+
+fn config(m: &Machine, this: Id) -> ConfigData {
+    match m.objc.host::<ConfigData>(this) {
+        Some(c) => *c,
+        None => m.crash(&format!("{this:#x} is not an NSURLSessionConfiguration")),
+    }
+}
+
+fn config_mut(m: &mut Machine, this: Id) -> &mut ConfigData {
+    if m.objc.host::<ConfigData>(this).is_none() {
+        m.crash(&format!("{this:#x} is not an NSURLSessionConfiguration"));
+    }
+    m.objc.host_mut::<ConfigData>(this).expect("configuration")
+}
+
+fn retain_config_objects(m: &mut Machine, c: &ConfigData) {
+    for o in [c.identifier, c.headers, c.cache, c.cookies, c.protocols] {
+        objc::retain(m, o);
+    }
+}
+
+fn new_config(m: &mut Machine, cls: Class, identifier: Id, ephemeral: bool) -> Id {
+    let cache = if ephemeral { NIL } else { objc::msg_class(m, "NSURLCache", "sharedURLCache", &[]) };
+    let cookies = if ephemeral { NIL } else { objc::msg_class(m, "NSHTTPCookieStorage", "sharedHTTPCookieStorage", &[]) };
+    let identifier = if identifier == NIL { NIL } else { msg(m, identifier, "copy", &[]) };
+    let c = ConfigData {
+        identifier,
+        timeout_request: 60.0,
+        timeout_resource: 604800.0,
+        headers: NIL,
+        cellular: true,
+        cache_policy: 0,
+        max_conns: 4,
+        cache: objc::retain(m, cache),
+        cookies: objc::retain(m, cookies),
+        set_cookies: true,
+        cookie_policy: 2,
+        pipelining: false,
+        discretionary: false,
+        protocols: NIL,
+    };
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, c);
+    autorelease(m, o)
+}
+
+fn config_default(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let r = new_config(m, cls, NIL, false);
+    m.ret_u32(r);
+}
+
+fn config_ephemeral(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let r = new_config(m, cls, NIL, true);
+    m.ret_u32(r);
+}
+
+fn config_background(m: &mut Machine) {
+    let (cls, _sel, identifier): (Class, Sel, Id) = m.args();
+    let r = new_config(m, cls, identifier, false);
+    m.ret_u32(r);
+}
+
+fn config_copy(m: &mut Machine) {
+    let (this, _sel, _zone): (Id, Sel, GuestPtr) = m.args();
+    let c = config(m, this);
+    retain_config_objects(m, &c);
+    let cls = objc::isa(m, this);
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, c);
+    m.ret_u32(o);
+}
+
+fn config_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(c) = m.objc.host::<ConfigData>(this).copied() {
+        for o in [c.identifier, c.headers, c.cache, c.cookies, c.protocols] {
+            objc::release(m, o);
+        }
+    }
+    free_object(m, this);
+}
+
+macro_rules! config_object {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = config(m, this).$field;
+            m.ret_u32(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, Id) = m.args();
+            let v = if v == NIL { NIL } else { msg(m, v, "copy", &[]) };
+            let old = std::mem::replace(&mut config_mut(m, this).$field, v);
+            objc::release(m, old);
+        }
+    };
+}
+
+macro_rules! config_retained {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = config(m, this).$field;
+            m.ret_u32(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, Id) = m.args();
+            objc::retain(m, v);
+            let old = std::mem::replace(&mut config_mut(m, this).$field, v);
+            objc::release(m, old);
+        }
+    };
+}
+
+macro_rules! config_f64 {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = config(m, this).$field;
+            m.ret_f64(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, f64) = m.args();
+            config_mut(m, this).$field = v;
+        }
+    };
+}
+
+macro_rules! config_u32 {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = config(m, this).$field;
+            m.ret_u32(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, u32) = m.args();
+            config_mut(m, this).$field = v;
+        }
+    };
+}
+
+macro_rules! config_bool {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = config(m, this).$field;
+            m.ret_bool(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, bool) = m.args();
+            config_mut(m, this).$field = v;
+        }
+    };
+}
+
+config_object!(config_headers, config_set_headers, headers);
+config_object!(config_protocols, config_set_protocols, protocols);
+config_retained!(config_cache, config_set_cache, cache);
+config_retained!(config_cookies, config_set_cookies, cookies);
+config_f64!(config_timeout_request, config_set_timeout_request, timeout_request);
+config_f64!(config_timeout_resource, config_set_timeout_resource, timeout_resource);
+config_u32!(config_cache_policy, config_set_cache_policy, cache_policy);
+config_u32!(config_max_conns, config_set_max_conns, max_conns);
+config_u32!(config_cookie_policy, config_set_cookie_policy, cookie_policy);
+config_bool!(config_cellular, config_set_cellular, cellular);
+config_bool!(config_set_cookies_flag, config_set_set_cookies_flag, set_cookies);
+config_bool!(config_pipelining, config_set_pipelining, pipelining);
+config_bool!(config_discretionary, config_set_discretionary, discretionary);
+
+fn config_identifier(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = config(m, this).identifier;
+    m.ret_u32(r);
+}
+
+fn session(m: &Machine, this: Id) -> &SessionData {
+    match m.objc.host::<SessionData>(this) {
+        Some(s) => s,
+        None => m.crash(&format!("{this:#x} is not an NSURLSession")),
+    }
+}
+
+fn new_session(m: &mut Machine, cls: Class, cfg: Id, delegate: Id, queue: Id) -> Id {
+    let cfg = if cfg == NIL { NIL } else { msg(m, cfg, "copy", &[]) };
+    let delegate = objc::retain(m, delegate);
+    let queue = objc::retain(m, queue);
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, SessionData { config: cfg, delegate, queue, next_task: 1, invalidated: false });
+    o
+}
+
+fn session_shared(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    if m.fw.foundation.shared_url_session == NIL {
+        let ccls = objc::class_named(m, "NSURLSessionConfiguration");
+        let cfg = new_config(m, ccls, NIL, false);
+        let o = new_session(m, cls, cfg, NIL, NIL);
+        m.fw.foundation.shared_url_session = o;
+    }
+    let r = m.fw.foundation.shared_url_session;
+    m.ret_u32(r);
+}
+
+fn session_with_config(m: &mut Machine) {
+    let (cls, _sel, cfg): (Class, Sel, Id) = m.args();
+    let o = new_session(m, cls, cfg, NIL, NIL);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn session_with_config_delegate(m: &mut Machine) {
+    let (cls, _sel, cfg, delegate, queue): (Class, Sel, Id, Id, Id) = m.args();
+    let o = new_session(m, cls, cfg, delegate, queue);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn session_configuration(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let c = session(m, this).config;
+    let r = if c == NIL { NIL } else { msg(m, c, "copy", &[]) };
+    let r = autorelease(m, r);
+    m.ret_u32(r);
+}
+
+fn session_delegate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = session(m, this).delegate;
+    m.ret_u32(r);
+}
+
+fn session_queue(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = session(m, this).queue;
+    m.ret_u32(r);
+}
+
+fn session_invalidate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if this == m.fw.foundation.shared_url_session {
+        return;
+    }
+    let delegate = match m.objc.host_mut::<SessionData>(this) {
+        Some(s) if !s.invalidated => {
+            s.invalidated = true;
+            std::mem::replace(&mut s.delegate, NIL)
+        }
+        _ => return,
+    };
+    if delegate != NIL {
+        if objc::responds_to(m, delegate, "URLSession:didBecomeInvalidWithError:") {
+            msg(m, delegate, "URLSession:didBecomeInvalidWithError:", &[this, NIL]);
+        }
+        objc::release(m, delegate);
+    }
+}
+
+fn session_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((c, d, q)) = m.objc.host::<SessionData>(this).map(|s| (s.config, s.delegate, s.queue)) {
+        objc::release(m, c);
+        objc::release(m, d);
+        objc::release(m, q);
+    }
+    free_object(m, this);
+}
+
+fn make_task(m: &mut Machine, sess: Id, request: Id, handler: GuestPtr, kind: u32) -> Id {
+    if m.objc.host::<SessionData>(sess).is_some_and(|s| s.invalidated) {
+        objc::raise_exception(m, "NSGenericException", "Task created in a session that has been invalidated");
+    }
+    let id = match m.objc.host_mut::<SessionData>(sess) {
+        Some(s) => {
+            s.next_task += 1;
+            s.next_task - 1
+        }
+        None => m.crash(&format!("{sess:#x} is not an NSURLSession")),
+    };
+    let handler = if handler == 0 { 0 } else { crate::libc::blocks::copy_block(m, handler) };
+    let cls_name = if kind == KIND_DOWNLOAD { "NSURLSessionDownloadTask" } else { "NSURLSessionDataTask" };
+    let cls = objc::class_named(m, cls_name);
+    let o = alloc_object(m, cls);
+    let request = objc::retain(m, request);
+    objc::retain(m, sess);
+    m.objc.set_host(o, TaskData { session: sess, request, handler, id, state: STATE_SUSPENDED, error: NIL, description: NIL, scheduled: false });
+    autorelease(m, o)
+}
+
+fn request_for_url(m: &mut Machine, url: Id) -> Id {
+    objc::msg_class(m, "NSURLRequest", "requestWithURL:", &[url])
+}
+
+fn data_task_request(m: &mut Machine) {
+    let (this, _sel, req): (Id, Sel, Id) = m.args();
+    let r = make_task(m, this, req, 0, KIND_DATA);
+    m.ret_u32(r);
+}
+
+fn data_task_request_handler(m: &mut Machine) {
+    let (this, _sel, req, handler): (Id, Sel, Id, GuestPtr) = m.args();
+    let r = make_task(m, this, req, handler, KIND_DATA);
+    m.ret_u32(r);
+}
+
+fn data_task_url(m: &mut Machine) {
+    let (this, _sel, url): (Id, Sel, Id) = m.args();
+    let req = request_for_url(m, url);
+    let r = make_task(m, this, req, 0, KIND_DATA);
+    m.ret_u32(r);
+}
+
+fn data_task_url_handler(m: &mut Machine) {
+    let (this, _sel, url, handler): (Id, Sel, Id, GuestPtr) = m.args();
+    let req = request_for_url(m, url);
+    let r = make_task(m, this, req, handler, KIND_DATA);
+    m.ret_u32(r);
+}
+
+fn download_task_request(m: &mut Machine) {
+    let (this, _sel, req): (Id, Sel, Id) = m.args();
+    let r = make_task(m, this, req, 0, KIND_DOWNLOAD);
+    m.ret_u32(r);
+}
+
+fn download_task_request_handler(m: &mut Machine) {
+    let (this, _sel, req, handler): (Id, Sel, Id, GuestPtr) = m.args();
+    let r = make_task(m, this, req, handler, KIND_DOWNLOAD);
+    m.ret_u32(r);
+}
+
+fn download_task_url(m: &mut Machine) {
+    let (this, _sel, url): (Id, Sel, Id) = m.args();
+    let req = request_for_url(m, url);
+    let r = make_task(m, this, req, 0, KIND_DOWNLOAD);
+    m.ret_u32(r);
+}
+
+fn download_task_url_handler(m: &mut Machine) {
+    let (this, _sel, url, handler): (Id, Sel, Id, GuestPtr) = m.args();
+    let req = request_for_url(m, url);
+    let r = make_task(m, this, req, handler, KIND_DOWNLOAD);
+    m.ret_u32(r);
+}
+
+fn task(m: &Machine, this: Id) -> &TaskData {
+    match m.objc.host::<TaskData>(this) {
+        Some(t) => t,
+        None => m.crash(&format!("{this:#x} is not an NSURLSessionTask")),
+    }
+}
+
+fn task_mut(m: &mut Machine, this: Id) -> &mut TaskData {
+    if m.objc.host::<TaskData>(this).is_none() {
+        m.crash(&format!("{this:#x} is not an NSURLSessionTask"));
+    }
+    m.objc.host_mut::<TaskData>(this).expect("task")
+}
+
+fn schedule_completion(m: &mut Machine, this: Id) {
+    if task(m, this).scheduled {
+        return;
+    }
+    task_mut(m, this).scheduled = true;
+    let s = objc::sel(m, "_appemulonCompleteTask:");
+    crate::foundation::runloop::schedule_perform_on(m, 0, this, s, NIL, 0.0);
+}
+
+fn task_resume(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if task(m, this).state != STATE_SUSPENDED {
+        return;
+    }
+    task_mut(m, this).state = STATE_RUNNING;
+    schedule_completion(m, this);
+}
+
+fn task_suspend(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if task(m, this).state == STATE_RUNNING && !task(m, this).scheduled {
+        task_mut(m, this).state = STATE_SUSPENDED;
+    }
+}
+
+fn task_cancel(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let st = task(m, this).state;
+    if st == STATE_COMPLETED || st == STATE_CANCELING {
+        return;
+    }
+    task_mut(m, this).state = STATE_CANCELING;
+    schedule_completion(m, this);
+}
+
+fn task_complete(m: &mut Machine) {
+    let (this, _sel, _arg): (Id, Sel, Id) = m.args();
+    let (sess, handler, cancelled) = {
+        let t = task(m, this);
+        (t.session, t.handler, t.state == STATE_CANCELING)
+    };
+    let err = if cancelled {
+        super::error::new_error(m, "NSURLErrorDomain", -999, "cancelled")
+    } else {
+        super::error::new_error(m, "NSURLErrorDomain", -1009, "The Internet connection appears to be offline.")
+    };
+    let err = objc::retain(m, err);
+    {
+        let t = task_mut(m, this);
+        t.state = STATE_COMPLETED;
+        t.error = err;
+    }
+    let (delegate, queue) = {
+        let s = session(m, sess);
+        (s.delegate, s.queue)
+    };
+    if handler != 0 {
+        super::ops::enqueue_block_call(m, queue, handler, &[NIL, NIL, err], &[err]);
+    } else if delegate != NIL && objc::responds_to(m, delegate, "URLSession:task:didCompleteWithError:") {
+        msg(m, delegate, "URLSession:task:didCompleteWithError:", &[sess, this, err]);
+    }
+}
+
+fn task_state(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = task(m, this).state;
+    m.ret_u32(r);
+}
+
+fn task_identifier(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = task(m, this).id;
+    m.ret_u32(r);
+}
+
+fn task_request(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = task(m, this).request;
+    m.ret_u32(r);
+}
+
+fn task_response(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    task(m, this);
+    m.ret_u32(NIL);
+}
+
+fn task_error(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = task(m, this).error;
+    m.ret_u32(r);
+}
+
+fn task_zero_count(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    task(m, this);
+    m.ret_u64(0);
+}
+
+fn task_unknown_count(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    task(m, this);
+    m.ret_u64(u64::MAX);
+}
+
+fn task_description(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = task(m, this).description;
+    m.ret_u32(r);
+}
+
+fn task_set_description(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = if v == NIL { NIL } else { msg(m, v, "copy", &[]) };
+    let old = std::mem::replace(&mut task_mut(m, this).description, v);
+    objc::release(m, old);
+}
+
+fn task_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((s, r, h, e, d)) = m.objc.host::<TaskData>(this).map(|t| (t.session, t.request, t.handler, t.error, t.description)) {
+        if h != 0 {
+            crate::libc::blocks::release_block(m, h);
+        }
+        objc::release(m, r);
+        objc::release(m, e);
+        objc::release(m, d);
+        objc::release(m, s);
+    }
+    free_object(m, this);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "NSURLSessionConfiguration",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("defaultSessionConfiguration", config_default),
+            ("ephemeralSessionConfiguration", config_ephemeral),
+            ("backgroundSessionConfiguration:", config_background),
+            ("backgroundSessionConfigurationWithIdentifier:", config_background),
+        ],
+        instance_methods: &[
+            ("copyWithZone:", config_copy),
+            ("identifier", config_identifier),
+            ("HTTPAdditionalHeaders", config_headers),
+            ("setHTTPAdditionalHeaders:", config_set_headers),
+            ("protocolClasses", config_protocols),
+            ("setProtocolClasses:", config_set_protocols),
+            ("URLCache", config_cache),
+            ("setURLCache:", config_set_cache),
+            ("HTTPCookieStorage", config_cookies),
+            ("setHTTPCookieStorage:", config_set_cookies),
+            ("timeoutIntervalForRequest", config_timeout_request),
+            ("setTimeoutIntervalForRequest:", config_set_timeout_request),
+            ("timeoutIntervalForResource", config_timeout_resource),
+            ("setTimeoutIntervalForResource:", config_set_timeout_resource),
+            ("requestCachePolicy", config_cache_policy),
+            ("setRequestCachePolicy:", config_set_cache_policy),
+            ("HTTPMaximumConnectionsPerHost", config_max_conns),
+            ("setHTTPMaximumConnectionsPerHost:", config_set_max_conns),
+            ("HTTPCookieAcceptPolicy", config_cookie_policy),
+            ("setHTTPCookieAcceptPolicy:", config_set_cookie_policy),
+            ("allowsCellularAccess", config_cellular),
+            ("setAllowsCellularAccess:", config_set_cellular),
+            ("HTTPShouldSetCookies", config_set_cookies_flag),
+            ("setHTTPShouldSetCookies:", config_set_set_cookies_flag),
+            ("HTTPShouldUsePipelining", config_pipelining),
+            ("setHTTPShouldUsePipelining:", config_set_pipelining),
+            ("isDiscretionary", config_discretionary),
+            ("setDiscretionary:", config_set_discretionary),
+            ("dealloc", config_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "NSURLSession",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("sharedSession", session_shared),
+            ("sessionWithConfiguration:", session_with_config),
+            ("sessionWithConfiguration:delegate:delegateQueue:", session_with_config_delegate),
+        ],
+        instance_methods: &[
+            ("configuration", session_configuration),
+            ("delegate", session_delegate),
+            ("delegateQueue", session_queue),
+            ("dataTaskWithRequest:", data_task_request),
+            ("dataTaskWithRequest:completionHandler:", data_task_request_handler),
+            ("dataTaskWithURL:", data_task_url),
+            ("dataTaskWithURL:completionHandler:", data_task_url_handler),
+            ("downloadTaskWithRequest:", download_task_request),
+            ("downloadTaskWithRequest:completionHandler:", download_task_request_handler),
+            ("downloadTaskWithURL:", download_task_url),
+            ("downloadTaskWithURL:completionHandler:", download_task_url_handler),
+            ("finishTasksAndInvalidate", session_invalidate),
+            ("invalidateAndCancel", session_invalidate),
+            ("dealloc", session_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "NSURLSessionTask",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("resume", task_resume),
+            ("suspend", task_suspend),
+            ("cancel", task_cancel),
+            ("state", task_state),
+            ("taskIdentifier", task_identifier),
+            ("originalRequest", task_request),
+            ("currentRequest", task_request),
+            ("response", task_response),
+            ("error", task_error),
+            ("countOfBytesReceived", task_zero_count),
+            ("countOfBytesSent", task_zero_count),
+            ("countOfBytesExpectedToSend", task_zero_count),
+            ("countOfBytesExpectedToReceive", task_unknown_count),
+            ("taskDescription", task_description),
+            ("setTaskDescription:", task_set_description),
+            ("_appemulonCompleteTask:", task_complete),
+            ("dealloc", task_dealloc),
+        ],
+    },
+    ClassTemplate { name: "NSURLSessionDataTask", superclass: Some("NSURLSessionTask"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "NSURLSessionDownloadTask", superclass: Some("NSURLSessionTask"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "NSURLSessionUploadTask", superclass: Some("NSURLSessionDataTask"), class_methods: &[], instance_methods: &[] },
+];

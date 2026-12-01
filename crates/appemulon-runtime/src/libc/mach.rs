@@ -115,6 +115,33 @@ fn thread_swap_exception_ports(m: &mut Machine) {
     m.ret_i32(KERN_SUCCESS);
 }
 
+fn write_ports(m: &mut Machine, list: Vec<(u32, u32, u32, u32)>, masks: GuestPtr, count: GuestPtr, ports: GuestPtr, behaviors: GuestPtr, flavors: GuestPtr) {
+    let cap = m.mem().read_u32(count) as usize;
+    let n = list.len().min(cap);
+    for (i, e) in list.iter().take(n).enumerate() {
+        let o = i as u32 * 4;
+        m.mem_mut().write_u32(masks + o, e.0);
+        m.mem_mut().write_u32(ports + o, e.1);
+        m.mem_mut().write_u32(behaviors + o, e.2);
+        m.mem_mut().write_u32(flavors + o, e.3);
+    }
+    m.mem_mut().write_u32(count, n as u32);
+}
+
+fn thread_get_exception_ports(m: &mut Machine) {
+    let (thread, mask, masks, count, ports, behaviors, flavors): (u32, u32, GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let list: Vec<(u32, u32, u32, u32)> = m.fw.libc.mach.thread_handlers.get(&thread).map(|l| l.iter().filter(|e| e.0 & mask != 0).map(|e| (e.0 & mask, e.1, e.2, e.3)).collect()).unwrap_or_default();
+    write_ports(m, list, masks, count, ports, behaviors, flavors);
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn task_get_exception_ports(m: &mut Machine) {
+    let (_task, mask, masks, count, ports, behaviors, flavors): (u32, u32, GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let list: Vec<(u32, u32, u32, u32)> = m.fw.libc.mach.handlers.iter().filter(|e| e.0 & mask != 0).map(|e| (e.0 & mask, e.1, e.2, e.3)).collect();
+    write_ports(m, list, masks, count, ports, behaviors, flavors);
+    m.ret_i32(KERN_SUCCESS);
+}
+
 const PAGE: u32 = 4096;
 
 fn vm_reserve(m: &mut Machine, size: u32) -> GuestPtr {
@@ -380,6 +407,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_mach_port_insert_right", mach_port_insert_right),
     ("_task_set_exception_ports", task_set_exception_ports),
     ("_thread_set_exception_ports", thread_set_exception_ports),
+    ("_thread_get_exception_ports", thread_get_exception_ports),
+    ("_task_get_exception_ports", task_get_exception_ports),
     ("_thread_swap_exception_ports", thread_swap_exception_ports),
     ("_vm_allocate", vm_allocate),
     ("_vm_deallocate", vm_deallocate),

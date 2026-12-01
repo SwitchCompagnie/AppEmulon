@@ -17,6 +17,7 @@ pub mod fileman;
 pub mod invocation;
 pub mod scanner;
 pub mod urlcache;
+pub mod urlsession;
 pub mod formatter;
 pub mod kvo;
 pub mod locale;
@@ -60,6 +61,7 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct State {
+    pub shared_url_session: Id,
     pub default_formatter_behavior: u32,
     pub urlprotocol: urlprotocol::State,
     pub ops: ops::State,
@@ -441,6 +443,22 @@ string_symbols! {
     url_error_domain => "NSURLErrorDomain",
     cocoa_error_domain => "NSCocoaErrorDomain",
     file_size => "NSFileSize",
+    file_append_only => "NSFileAppendOnly",
+    file_busy => "NSFileBusy",
+    file_device_identifier => "NSFileDeviceIdentifier",
+    file_extension_hidden => "NSFileExtensionHidden",
+    file_group_owner_name => "NSFileGroupOwnerAccountName",
+    file_hfs_creator => "NSFileHFSCreatorCode",
+    file_hfs_type => "NSFileHFSTypeCode",
+    file_immutable => "NSFileImmutable",
+    file_owner_name => "NSFileOwnerAccountName",
+    file_reference_count => "NSFileReferenceCount",
+    file_system_file_number => "NSFileSystemFileNumber",
+    file_system_number => "NSFileSystemNumber",
+    file_system_nodes => "NSFileSystemNodes",
+    file_system_free_nodes => "NSFileSystemFreeNodes",
+    file_owner_id => "NSFileOwnerAccountID",
+    file_group_owner_id => "NSFileGroupOwnerAccountID",
     file_type => "NSFileType",
     file_type_directory => "NSFileTypeDirectory",
     file_type_regular => "NSFileTypeRegular",
@@ -502,6 +520,22 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSURLErrorDomain", url_error_domain),
     ("_NSCocoaErrorDomain", cocoa_error_domain),
     ("_NSFileSize", file_size),
+    ("_NSFileAppendOnly", file_append_only),
+    ("_NSFileBusy", file_busy),
+    ("_NSFileDeviceIdentifier", file_device_identifier),
+    ("_NSFileExtensionHidden", file_extension_hidden),
+    ("_NSFileGroupOwnerAccountName", file_group_owner_name),
+    ("_NSFileHFSCreatorCode", file_hfs_creator),
+    ("_NSFileHFSTypeCode", file_hfs_type),
+    ("_NSFileImmutable", file_immutable),
+    ("_NSFileOwnerAccountName", file_owner_name),
+    ("_NSFileReferenceCount", file_reference_count),
+    ("_NSFileSystemFileNumber", file_system_file_number),
+    ("_NSFileSystemNumber", file_system_number),
+    ("_NSFileSystemNodes", file_system_nodes),
+    ("_NSFileSystemFreeNodes", file_system_free_nodes),
+    ("_NSFileOwnerAccountID", file_owner_id),
+    ("_NSFileGroupOwnerAccountID", file_group_owner_id),
     ("_NSFileType", file_type),
     ("_NSFileTypeDirectory", file_type_directory),
     ("_NSFileTypeRegular", file_type_regular),
@@ -556,6 +590,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     invocation::CLASSES,
     scanner::CLASSES,
     urlcache::CLASSES,
+    urlsession::CLASSES,
     archiver::CLASSES,
     xmlparser::CLASSES,
     predicate::CLASSES,

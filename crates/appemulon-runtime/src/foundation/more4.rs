@@ -275,6 +275,14 @@ fn fm_set_attributes(m: &mut Machine) {
         let key = to_rust(m, k);
         match key.as_str() {
             "NSFileProtectionKey" | "NSFileExtendedAttributes" | "NSFilePosixPermissions" | "NSFileOwnerAccountName" | "NSFileGroupOwnerAccountName" => {}
+            "NSFileOwnerAccountID" | "NSFileGroupOwnerAccountID" => {
+                let id = super::number::number_of(m, v).map(|n| n.as_i64()).unwrap_or(-1);
+                if id != 501 {
+                    set_error(m, err, 513, "You don't have permission to change the owner of the file.");
+                    m.ret_bool(false);
+                    return;
+                }
+            }
             "NSFileModificationDate" => {
                 let t = super::date::interval_of(m, v) + 978_307_200.0;
                 let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(t.max(0.0));

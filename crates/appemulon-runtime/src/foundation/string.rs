@@ -575,6 +575,22 @@ fn length_of_bytes(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn maximum_length_of_bytes(m: &mut Machine) {
+    let (this, _sel, enc): (Id, Sel, u32) = m.args();
+    let per = match enc {
+        4 => 3,
+        10 | 0x9000_0100 | 0x9400_0100 => 2,
+        0x8c00_0100 | 0x9800_0100 | 0x9c00_0100 => 4,
+        7 => 6,
+        3 | 8 => 3,
+        1 | 2 | 5 | 6 | 9 | 11..=15 | 30 => 1,
+        _ => m.crash(&format!("-[NSString maximumLengthOfBytesUsingEncoding:] with encoding {enc:#x} is not implemented yet")),
+    };
+    let s = to_rust(m, this);
+    let units = s.encode_utf16().count() as u32;
+    m.ret_u32(units * per);
+}
+
 fn data_using_encoding(m: &mut Machine) {
     let (this, _sel, enc): (Id, Sel, u32) = m.args();
     let s = to_rust(m, this);
@@ -1461,6 +1477,7 @@ const STRING_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
     ("getCString:maxLength:encoding:", get_cstring_max_length_encoding),
     ("getCString:", get_cstring),
     ("lengthOfBytesUsingEncoding:", length_of_bytes),
+    ("maximumLengthOfBytesUsingEncoding:", maximum_length_of_bytes),
     ("dataUsingEncoding:", data_using_encoding),
     ("dataUsingEncoding:allowLossyConversion:", data_using_encoding_lossy),
     ("isEqualToString:", is_equal_to_string),

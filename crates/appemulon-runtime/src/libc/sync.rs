@@ -126,19 +126,30 @@ fn mutex_lock(m: &mut Machine) {
     m.ret_i32(0);
 }
 
-fn mutex_trylock(m: &mut Machine) {
-    let (mx,): (GuestPtr,) = m.args();
+pub fn trylock_now(m: &mut Machine, mx: GuestPtr) -> i32 {
     let me = thread::current_id(m);
     let s = *mutex_state(m, mx);
     if s.owner == Some(me) && s.kind == MUTEX_RECURSIVE {
         mutex_state(m, mx).depth += 1;
-        m.ret_i32(0);
+        0
     } else if s.owner.is_some() {
-        m.ret_i32(EBUSY);
+        EBUSY
     } else {
         mutex_take(m, mx, 1);
-        m.ret_i32(0);
+        0
     }
+}
+
+fn mutex_trylock(m: &mut Machine) {
+    let (mx,): (GuestPtr,) = m.args();
+    let r = trylock_now(m, mx);
+    m.ret_i32(r);
+}
+
+pub fn init_mutex(m: &mut Machine, mx: GuestPtr, recursive: bool) {
+    let kind = if recursive { MUTEX_RECURSIVE } else { MUTEX_NORMAL };
+    m.mem_mut().write_u32(mx, MUTEX_SIG_STATIC);
+    m.fw.libc.sync.mutexes.insert(mx, Mutex { kind, owner: None, depth: 0 });
 }
 
 fn mutex_unlock(m: &mut Machine) {
