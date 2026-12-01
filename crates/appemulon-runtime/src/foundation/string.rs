@@ -131,7 +131,7 @@ pub fn format_objc(m: &mut Machine, fmt: Id, va: &mut VaList) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn decode_bytes(bytes: &[u8], encoding: u32) -> Option<String> {
+pub fn decode_bytes(bytes: &[u8], encoding: u32) -> Option<String> {
     match encoding {
         NS_UTF8 => String::from_utf8(bytes.to_vec()).ok(),
         NS_ASCII => {

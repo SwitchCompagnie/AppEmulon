@@ -156,4 +156,16 @@ fn fpclassify(m: &mut Machine) {
     m.ret_i32(r);
 }
 
-pub const FUNCTIONS: &[(&str, HostFn)] = &[("___fpclassify", fpclassify)];
+fn fpclassifyf(m: &mut Machine) {
+    let (a,): (f32,) = m.args();
+    let r = match a.classify() {
+        std::num::FpCategory::Nan => 1,
+        std::num::FpCategory::Infinite => 2,
+        std::num::FpCategory::Zero => 3,
+        std::num::FpCategory::Normal => 4,
+        std::num::FpCategory::Subnormal => 5,
+    };
+    m.ret_i32(r);
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[("___fpclassify", fpclassify), ("___fpclassifyd", fpclassify), ("___fpclassifyf", fpclassifyf)];

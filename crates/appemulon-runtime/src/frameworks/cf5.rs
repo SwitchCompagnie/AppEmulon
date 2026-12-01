@@ -667,6 +667,22 @@ fn string_lowercase(m: &mut Machine) {
     objc::release(m, n);
 }
 
+fn string_uppercase(m: &mut Machine) {
+    let (s, _locale): (Id, Id) = m.args();
+    let text = to_rust(m, s).to_uppercase();
+    let n = new_string(m, &text);
+    msg(m, s, "setString:", &[n]);
+    objc::release(m, n);
+}
+
+fn locale_create(m: &mut Machine) {
+    let (_alloc, identifier): (GuestPtr, Id) = m.args();
+    let cls = objc::class_named(m, "NSLocale");
+    let l = msg(m, cls, "alloc", &[]);
+    let r = msg(m, l, "initWithLocaleIdentifier:", &[identifier]);
+    m.ret_u32(r);
+}
+
 fn url_copy_scheme(m: &mut Machine) {
     let (u,): (Id,) = m.args();
     let s = msg(m, u, "scheme", &[]);
@@ -1114,6 +1130,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFStringGetCharactersPtr", string_get_characters_ptr),
     ("_CFStringGetFastestEncoding", string_get_fastest_encoding),
     ("_CFStringLowercase", string_lowercase),
+    ("_CFStringUppercase", string_uppercase),
+    ("_CFLocaleCreate", locale_create),
     ("_CFURLCopyScheme", url_copy_scheme),
     ("_CFURLGetString", url_get_string),
     ("_CFUUIDGetUUIDBytes", uuid_get_bytes),

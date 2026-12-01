@@ -175,6 +175,17 @@ fn string_append(m: &mut Machine) {
     msg(m, s, "appendString:", &[add]);
 }
 
+fn string_append_cstring(m: &mut Machine) {
+    let (s, p, enc): (Id, GuestPtr, u32) = m.args();
+    let bytes = m.mem().cstr_bytes(p).to_vec();
+    let ns = super::cf3::ns_encoding_of_cf(enc);
+    let Some(text) = crate::foundation::string::decode_bytes(&bytes, ns) else {
+        m.crash(&format!("CFStringAppendCString with CF encoding {enc:#x} is not implemented"));
+    };
+    let add = crate::foundation::string::new_autoreleased(m, &text);
+    msg(m, s, "appendString:", &[add]);
+}
+
 fn string_append_format(m: &mut Machine) {
     let (s, _opts, fmt, mut va): (Id, Id, Id, VaList) = m.args();
     let text = crate::foundation::string::format_objc(m, fmt, &mut va);
@@ -206,6 +217,24 @@ fn cn_copy_supported_interfaces(m: &mut Machine) {
 fn cn_copy_current_network_info(m: &mut Machine) {
     let (_interface,): (Id,) = m.args();
     m.ret_u32(NIL);
+}
+
+fn string_get_int_value(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let r = msg(m, s, "intValue", &[]);
+    m.ret_u32(r);
+}
+
+fn string_get_character_at_index(m: &mut Machine) {
+    let (s, idx): (Id, u32) = m.args();
+    let r = msg(m, s, "characterAtIndex:", &[idx]);
+    m.ret_u32(r & 0xffff);
+}
+
+fn string_compare_with_options(m: &mut Machine) {
+    let (a, b, loc, len, opts): (Id, Id, u32, u32, u32) = m.args();
+    let r = msg(m, a, "compare:options:range:", &[b, opts, loc, len]);
+    m.ret_u32(r);
 }
 
 fn string_find(m: &mut Machine) {
@@ -387,9 +416,13 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFRunLoopGetMain", run_loop_main),
     ("_CFRunLoopGetCurrent", run_loop_current),
     ("_CFStringAppend", string_append),
+    ("_CFStringAppendCString", string_append_cstring),
     ("_CFStringAppendFormat", string_append_format),
     ("_CFStringCreateWithFormat", string_create_with_format),
     ("_CFStringCompare", string_compare),
+    ("_CFStringCompareWithOptions", string_compare_with_options),
+    ("_CFStringGetCharacterAtIndex", string_get_character_at_index),
+    ("_CFStringGetIntValue", string_get_int_value),
     ("_CFStringFind", string_find),
     ("_CNCopySupportedInterfaces", cn_copy_supported_interfaces),
     ("_CNCopyCurrentNetworkInfo", cn_copy_current_network_info),

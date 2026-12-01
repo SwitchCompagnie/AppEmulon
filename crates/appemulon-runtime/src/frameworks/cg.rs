@@ -57,6 +57,7 @@ struct GState {
     char_spacing: f32,
     text_mode: u32,
     blend: i32,
+    antialias: bool,
 }
 
 impl GState {
@@ -79,6 +80,7 @@ impl GState {
             char_spacing: 0.0,
             text_mode: 0,
             blend: 0,
+            antialias: true,
         }
     }
 }
@@ -98,6 +100,7 @@ pub struct ContextData {
     space: Id,
     clip: Option<std::rc::Rc<Vec<u8>>>,
     blend: i32,
+    allows_antialias: bool,
 }
 
 impl ContextData {
@@ -261,6 +264,7 @@ fn bitmap_context_create(m: &mut Machine) {
         space: NIL,
         clip: None,
         blend: 0,
+        allows_antialias: true,
     };
     if components == 3 && alpha_info == 0 {
         m.ret_u32(0);
@@ -849,6 +853,7 @@ pub fn new_bitmap_context(m: &mut Machine, w: u32, h: u32) -> Id {
         space,
         clip: None,
         blend: 0,
+        allows_antialias: true,
     };
     let cls = objc::class_named(m, "CGContext");
     let o = alloc_object(m, cls);
@@ -1050,6 +1055,7 @@ fn snapshot_ctx(m: &Machine, c: Id) -> ContextData {
         space: NIL,
         clip: x.g().clip.clone(),
         blend: x.g().blend,
+        allows_antialias: x.allows_antialias,
     }
 }
 
@@ -1094,7 +1100,14 @@ fn rasterize(m: &Machine, c: Id, polys: &[Vec<(f32, f32)>]) -> Option<(i32, i32,
             cov.line(a.0 - x0 as f32, a.1 - y0 as f32, b.0 - x0 as f32, b.1 - y0 as f32);
         }
     }
-    Some((x0, y0, bw, bh, cov.finish()))
+    let mut mask = cov.finish();
+    let smooth = m.objc.host::<ContextData>(c).is_none_or(|d| d.allows_antialias && d.g().antialias);
+    if !smooth {
+        for v in mask.iter_mut() {
+            *v = if *v >= 128 { 255 } else { 0 };
+        }
+    }
+    Some((x0, y0, bw, bh, mask))
 }
 
 fn set_fill_color(m: &mut Machine) {
@@ -3025,6 +3038,18 @@ fn image_bitmap_info(m: &mut Machine) {
     image_alpha_info(m)
 }
 
+fn color_create_generic_rgb(m: &mut Machine) {
+    let (r, g, b, a): (f32, f32, f32, f32) = m.args();
+    let o = crate::uikit::misc::new_color(m, crate::uikit::misc::ColorData { r, g, b, a });
+    m.ret_u32(o);
+}
+
+fn color_create_generic_gray(m: &mut Machine) {
+    let (g, a): (f32, f32) = m.args();
+    let o = crate::uikit::misc::new_color(m, crate::uikit::misc::ColorData { r: g, g, b: g, a });
+    m.ret_u32(o);
+}
+
 fn color_create(m: &mut Machine) {
     let (space, comps): (Id, GuestPtr) = m.args();
     let n = space_comps(m, space);
@@ -3448,12 +3473,14 @@ fn cg_path_get_current(m: &mut Machine) {
     m.ret_struct(dest, Point { x: c.0, y: c.1 });
 }
 
-fn set_antialias(m: &mut Machine) {
+fn set_should_antialias(m: &mut Machine) {
     let (c, on): (Id, bool) = m.args();
-    ctx_mut(m, c);
-    if !on {
-        m.crash(&format!("{}: aliased (non-antialiased) drawing is not implemented yet", m.current_fn_name()));
-    }
+    ctx_mut(m, c).g_mut().antialias = on;
+}
+
+fn set_allows_antialiasing(m: &mut Machine) {
+    let (c, on): (Id, bool) = m.args();
+    ctx_mut(m, c).allows_antialias = on;
 }
 
 fn set_font_rendering_option(m: &mut Machine) {
@@ -3542,8 +3569,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGContextShowTextAtPoint", show_text_at_point),
     ("_CGFontGetCapHeight", font_cap_height),
     ("_CGFontGetXHeight", font_x_height),
-    ("_CGContextSetShouldAntialias", set_antialias),
-    ("_CGContextSetAllowsAntialiasing", set_antialias),
+    ("_CGContextSetShouldAntialias", set_should_antialias),
+    ("_CGContextSetAllowsAntialiasing", set_allows_antialiasing),
     ("_CGContextSetAllowsFontSmoothing", set_font_rendering_option),
     ("_CGContextSetShouldSmoothFonts", set_font_rendering_option),
     ("_CGContextSetAllowsFontSubpixelPositioning", set_font_rendering_option),
@@ -3712,6 +3739,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGContextSetInterpolationQuality", set_interpolation_quality),
     ("_CGImageGetBitmapInfo", image_bitmap_info),
     ("_CGColorCreate", color_create),
+    ("_CGColorCreateGenericRGB", color_create_generic_rgb),
+    ("_CGColorCreateGenericGray", color_create_generic_gray),
     ("_CGColorCreateCopyWithAlpha", color_create_copy_with_alpha),
     ("_CGColorCreateCopy", color_create_copy),
     ("_CGColorGetAlpha", color_get_alpha),

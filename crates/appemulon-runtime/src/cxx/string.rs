@@ -877,6 +877,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSs6insertEmPKcm", insert_cstr_n),
     ("__ZNSs6insertEmRKSsmm", insert_str_range),
     ("__ZNSs7replaceEN9__gnu_cxx17__normal_iteratorIPcSsEES2_NS0_IPKcSsEES5_", replace_iter_chars),
+    ("__ZNSs7replaceEN9__gnu_cxx17__normal_iteratorIPcSsEES2_PKcS4_", replace_iter_chars),
     ("__ZNSs9push_backEc", push_back),
     ("__ZSt21__throw_runtime_errorPKc", throw_runtime_error),
     ("__ZNKSs16find_last_not_ofEcm", find_last_not_of_char),

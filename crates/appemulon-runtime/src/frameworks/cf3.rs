@@ -570,10 +570,13 @@ const ENCODINGS: &[(u32, u32, &str)] = &[
     (0x9c00_0100, 0x1c00_0100, "utf-32le"),
 ];
 
+pub fn ns_encoding_of_cf(e: u32) -> u32 {
+    ENCODINGS.iter().find(|x| x.1 == e).map(|x| x.0).unwrap_or(0x8000_0000 | e)
+}
+
 fn cf_to_ns(m: &mut Machine) {
     let (e,): (u32,) = m.args();
-    let r = ENCODINGS.iter().find(|x| x.1 == e).map(|x| x.0).unwrap_or(0x8000_0000 | e);
-    m.ret_u32(r);
+    m.ret_u32(ns_encoding_of_cf(e));
 }
 
 fn ns_to_cf(m: &mut Machine) {

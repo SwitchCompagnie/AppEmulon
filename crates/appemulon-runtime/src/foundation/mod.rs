@@ -251,6 +251,15 @@ fn ns_string_from_range(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn ns_range_from_string(m: &mut Machine) {
+    let (dest, s): (GuestPtr, crate::objc::Id) = m.args();
+    let text = string::to_rust(m, s);
+    let mut nums = text.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).map(|p| p.parse::<u64>().unwrap_or(u64::MAX).min(u32::MAX as u64) as u32);
+    let loc = nums.next().unwrap_or(0);
+    let len = nums.next().unwrap_or(0);
+    write_range(m, dest, loc, len);
+}
+
 fn write_range(m: &mut Machine, dest: GuestPtr, loc: u32, len: u32) {
     m.mem_mut().write_u32(dest, loc);
     m.mem_mut().write_u32(dest + 4, len);
@@ -364,6 +373,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_NSStringFromCGSize", ns_string_from_cgpoint),
     ("_NSStringFromCGRect", ns_string_from_cgrect),
     ("_NSStringFromRange", ns_string_from_range),
+    ("_NSRangeFromString", ns_range_from_string),
     ("_NSUnionRange", ns_union_range),
     ("_NSDecimalString", ns_decimal_string),
     ("_NSIntersectionRange", ns_intersection_range),

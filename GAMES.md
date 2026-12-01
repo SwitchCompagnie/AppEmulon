@@ -67,6 +67,10 @@ Each game was tested with the version shown. Another version of the same game ma
 | Rally-X Rumble | 1.2.0 | Reaches the title screen |
 | Inspector Gadget Lite | 1.0.0 | Reaches the language selection (use the turn button on the left to hold it upright) |
 | Ferrari GT: Evolution | 1.1.0 | Plays its intro movie |
+| The Sims 3 | 1.0.84 | Reaches the main menu |
+| Bejeweled 2 | 1.0 | Reaches the main menu |
+| Super Hockey | 1.0 | Reaches the main menu |
+| Pong World | 1.2 | Plays its intro comic |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |

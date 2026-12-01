@@ -245,6 +245,49 @@ fn compare_ptr(m: &mut Machine) {
     m.ret_i32(cmp(&a, &b));
 }
 
+fn const_begin(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let r = data_ptr(m, s);
+    m.ret_u32(r);
+}
+
+fn const_end(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let r = data_ptr(m, s) + length(m, s) * W;
+    m.ret_u32(r);
+}
+
+fn push_back(m: &mut Machine) {
+    let (s, c): (GuestPtr, u32) = m.args();
+    append_chars(m, s, &[c]);
+}
+
+fn erase_iter_range(m: &mut Machine) {
+    let (s, first, last): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let pos = first.wrapping_sub(data_ptr(m, s)) / W;
+    let n = last.saturating_sub(first) / W;
+    replace_chars(m, s, pos, n, &[]);
+    let r = data_ptr(m, s) + pos * W;
+    m.ret_u32(r);
+}
+
+fn erase_iter(m: &mut Machine) {
+    let (s, at): (GuestPtr, GuestPtr) = m.args();
+    let pos = at.wrapping_sub(data_ptr(m, s)) / W;
+    replace_chars(m, s, pos, 1, &[]);
+    let r = data_ptr(m, s) + pos * W;
+    m.ret_u32(r);
+}
+
+fn erase_range(m: &mut Machine) {
+    let (s, pos, n): (GuestPtr, u32, u32) = m.args();
+    if pos > length(m, s) {
+        super::except::throw_std(m, "St12out_of_range", "basic_string::erase");
+    }
+    replace_chars(m, s, pos, n, &[]);
+    m.ret_u32(s);
+}
+
 fn compare_str(m: &mut Machine) {
     let (s, o): (GuestPtr, GuestPtr) = m.args();
     let a = contents(m, s);
@@ -257,8 +300,34 @@ fn allocator_ctor(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn mut_begin(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    leak(m, s);
+    let r = data_ptr(m, s);
+    m.ret_u32(r);
+}
+
+fn mut_end(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    leak(m, s);
+    let r = data_ptr(m, s) + length(m, s) * W;
+    m.ret_u32(r);
+}
+
+fn leak(m: &mut Machine, s: GuestPtr) {
+    let rep = rep_of(m, s);
+    if refcount(m, rep) < 0 {
+        return;
+    }
+    leak_rep(m, s);
+}
+
 fn leak_hard(m: &mut Machine) {
     let (s,): (GuestPtr,) = m.args();
+    leak_rep(m, s);
+}
+
+fn leak_rep(m: &mut Machine, s: GuestPtr) {
     let rep = rep_of(m, s);
     let er = empty_rep(m);
     if rep == er {
@@ -420,6 +489,14 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSbIwSt11char_traitsIwESaIwEE5rfindEwm", rfind_char),
     ("__ZNKSbIwSt11char_traitsIwESaIwEE7compareEPKw", compare_ptr),
     ("__ZNKSbIwSt11char_traitsIwESaIwEE7compareERKS2_", compare_str),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE5eraseEmm", erase_range),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE5eraseEN9__gnu_cxx17__normal_iteratorIPwS2_EES6_", erase_iter_range),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE5eraseEN9__gnu_cxx17__normal_iteratorIPwS2_EE", erase_iter),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE9push_backEw", push_back),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE5beginEv", const_begin),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE3endEv", const_end),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE5beginEv", mut_begin),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE3endEv", mut_end),
     ("__ZNSaIwEC1Ev", allocator_ctor),
     ("__ZNSaIwEC2Ev", allocator_ctor),
     ("__ZNSaIwED1Ev", allocator_ctor),
