@@ -691,8 +691,9 @@ fn custom_layer_texture(m: &mut Machine, layer: Id, b: Rect) -> Option<u32> {
     }
     let dirty = m.fw.uikit.compositor.dirty_layers.remove(&layer);
     let cached = m.fw.uikit.compositor.views.get(&layer).filter(|c| c.source == NIL).map(|c| (c.tex, c.size));
+    let redraw_on_resize = super::layer::geom(m, layer).is_some_and(|g| g.needs_display_on_bounds);
     if let Some((t, sz)) = cached {
-        if !dirty && sz == (b.w, b.h) {
+        if !dirty && (sz == (b.w, b.h) || !redraw_on_resize) {
             return Some(t);
         }
     }

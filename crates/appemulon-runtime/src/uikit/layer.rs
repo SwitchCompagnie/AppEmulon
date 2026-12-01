@@ -37,6 +37,7 @@ pub struct Geom {
     pub gravity: Id,
     pub gradient: Option<Gradient>,
     pub shadow: (Id, f32, Point, f32),
+    pub needs_display_on_bounds: bool,
 }
 
 impl Default for Geom {
@@ -62,6 +63,7 @@ impl Default for Geom {
             gravity: NIL,
             gradient: None,
             shadow: (NIL, 0.0, Point { x: 0.0, y: -3.0 }, 3.0),
+            needs_display_on_bounds: false,
         }
     }
 }
@@ -88,6 +90,17 @@ fn ensure(m: &mut Machine, layer: Id) {
 fn words(m: &Machine, start: u32, n: usize) -> Vec<u32> {
     let mut c = ArgCursor::new(m, start);
     (0..n).map(|_| c.word(m)).collect()
+}
+
+fn needs_display_on_bounds(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = geom(m, this).is_some_and(|g| g.needs_display_on_bounds);
+    m.ret_bool(r);
+}
+
+fn set_needs_display_on_bounds(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    g(m, this).needs_display_on_bounds = v;
 }
 
 fn redisplay_owner(m: &mut Machine, layer: Id) {
@@ -674,6 +687,8 @@ pub fn release_geom(m: &mut Machine, layer: Id) {
 pub const METHODS: &[(&str, crate::HostFn)] = &[
     ("setFrame:", set_frame),
     ("setBounds:", set_bounds),
+    ("needsDisplayOnBoundsChange", needs_display_on_bounds),
+    ("setNeedsDisplayOnBoundsChange:", set_needs_display_on_bounds),
     ("position", position),
     ("setPosition:", set_position),
     ("anchorPoint", anchor),

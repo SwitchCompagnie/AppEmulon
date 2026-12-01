@@ -186,6 +186,19 @@ fn locale_copy_current(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn locale_copy_preferred_languages(m: &mut Machine) {
+    let cls = objc::class_named(m, "NSLocale");
+    let a = msg(m, cls, "preferredLanguages", &[]);
+    let r = objc::retain(m, a);
+    m.ret_u32(r);
+}
+
+fn notification_center_post(m: &mut Machine) {
+    let (center, name, object, info, _deliver): (Id, Id, Id, Id, bool) = m.args();
+    let note = crate::foundation::notification::new_notification(m, name, object, info);
+    msg(m, center, "postNotification:", &[note]);
+}
+
 fn locale_get_value(m: &mut Machine) {
     let (locale, key): (Id, Id) = m.args();
     let r = msg(m, locale, "objectForKey:", &[key]);
@@ -1055,6 +1068,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFLocaleGetSystem", locale_get_system),
     ("_CFLocaleCopyCurrent", locale_copy_current),
     ("_CFLocaleGetValue", locale_get_value),
+    ("_CFLocaleCopyPreferredLanguages", locale_copy_preferred_languages),
+    ("_CFNotificationCenterPostNotification", notification_center_post),
     ("_CFNotificationCenterRemoveEveryObserver", notification_remove_every),
     ("_CFNumberCreate", number_create),
     ("_CFNumberFormatterCreate", number_formatter_create),

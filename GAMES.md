@@ -42,6 +42,10 @@ Each game was tested with the version shown. Another version of the same game ma
 | Geometry Wars 3: Dimensions | 1.0.0 | Reaches the title screen |
 | Gangstar: West Coast Hustle | 1.0.3 | Plays its intro movie |
 | Battle Sheep | 1.4 | Starts and shows the OpenFeint prompt |
+| The Karate Kid | 2.0 | Reaches the main menu (use the turn button on the left to hold it upright) |
+| Minecraft – Pocket Edition Lite | 0.1.2 | Reaches the main menu |
+| Beyond: Touch | 1.04 | Reaches the main menu |
+| iZombieland | 1.4.9 | Plays its intro |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |

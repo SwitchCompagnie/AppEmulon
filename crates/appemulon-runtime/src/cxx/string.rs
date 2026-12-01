@@ -328,6 +328,17 @@ fn assign_cstr_n(m: &mut Machine) {
     m.ret_u32(s);
 }
 
+fn copy_out(m: &mut Machine) {
+    let (s, dest, n, pos): (GuestPtr, GuestPtr, u32, u32) = m.args();
+    let data = contents(m, s);
+    if pos as usize > data.len() {
+        super::except::throw_std(m, "St12out_of_range", "basic_string::copy");
+    }
+    let count = (n as usize).min(data.len() - pos as usize);
+    m.mem_mut().write_bytes(dest, &data[pos as usize..pos as usize + count]);
+    m.ret_u32(count as u32);
+}
+
 fn assign_str_range(m: &mut Machine) {
     let (s, o, pos, n): (GuestPtr, GuestPtr, u32, u32) = m.args();
     let part = sub_range(m, o, pos, n, "basic_string::assign");
@@ -906,6 +917,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSs6assignEPKcm", assign_cstr_n),
     ("__ZNSs6assignERKSs", assign_str),
     ("__ZNSs6assignERKSsmm", assign_str_range),
+    ("__ZNKSs4copyEPcmm", copy_out),
     ("__ZNSs7reserveEm", reserve),
     ("__ZNSs9_M_mutateEmmm", mutate_fn),
     ("__ZNSsC1EPKcRKSaIcE", ctor_cstr),
