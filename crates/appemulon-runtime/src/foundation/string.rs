@@ -1260,6 +1260,18 @@ fn file_system_representation(m: &mut Machine) {
     utf8_string(m)
 }
 
+fn get_file_system_representation(m: &mut Machine) {
+    let (this, _sel, buf, max): (Id, Sel, GuestPtr, u32) = m.args();
+    let s = to_rust(m, this);
+    let bytes = s.as_bytes();
+    if s.is_empty() || bytes.contains(&0) || bytes.len() as u32 + 1 > max {
+        m.ret_bool(false);
+        return;
+    }
+    m.mem_mut().write_cstr(buf, bytes);
+    m.ret_bool(true);
+}
+
 fn mutable_append_string(m: &mut Machine) {
     let (this, _sel, other): (Id, Sel, Id) = m.args();
     let s = to_rust(m, this) + &to_rust(m, other);
@@ -1505,6 +1517,7 @@ const STRING_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
     ("stringByAddingPercentEscapesUsingEncoding:", adding_percent_escapes),
     ("stringByReplacingPercentEscapesUsingEncoding:", replacing_percent_escapes),
     ("fileSystemRepresentation", file_system_representation),
+    ("getFileSystemRepresentation:maxLength:", get_file_system_representation),
     ("sizeWithFont:", crate::uikit::strings::size_with_font),
     ("sizeWithFont:constrainedToSize:", crate::uikit::strings::size_with_font_constrained),
     (

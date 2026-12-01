@@ -166,7 +166,7 @@ pub struct State {
     pub overlay: alert_dialog::Overlay,
     pub graphics_stack: Vec<Id>,
     pub quartz: quartz::State,
-    pub pending_stops: Vec<(f64, Id, Sel, Vec<u32>)>,
+    pub pending_stops: Vec<(f64, Id, Sel, Vec<u32>, Id)>,
     pub icon_path: Option<std::path::PathBuf>,
     pub local_notifications: Vec<notifications::Scheduled>,
     pub imageview_data: HashMap<Id, imageview::ImageViewData>,
@@ -208,8 +208,9 @@ pub fn schedule_animation_stop(m: &mut Machine, delegate: Id, s: Sel, anim_id: I
         2 => vec![anim_id, finished],
         _ => vec![anim_id, finished, context],
     };
+    let held = objc::retain(m, finished);
     let at = m.now_seconds() + delay;
-    m.fw.uikit.pending_stops.push((at, target, s, args));
+    m.fw.uikit.pending_stops.push((at, target, s, args, held));
 }
 
 fn ui_graphics_get_current_context(m: &mut Machine) {

@@ -14,9 +14,10 @@ fn fire_animation_stops(m: &mut Machine) {
             i += 1;
         }
     }
-    for (_, target, s, args) in due {
+    for (_, target, s, args, held) in due {
         objc::msg_send(m, target, s, &args);
         objc::release(m, target);
+        objc::release(m, held);
     }
 }
 
