@@ -27,6 +27,8 @@ fn build_with_cmake() {
         config.define("CMAKE_C_FLAGS_RELWITHDEBINFO", opt);
         config.define("CMAKE_C_FLAGS_MINSIZEREL", opt);
         config.define("CMAKE_C_FLAGS_DEBUG", opt);
+    } else {
+        config.cflag("-ffp-contract=off");
     }
 
     let mut archs = String::new();
@@ -154,31 +156,5 @@ fn register_dir_files(dir: &std::path::Path, extensions: &[&str]) {
 
 fn main() {
     watch_source_files();
-
-    match pkg_config::Config::new()
-        .atleast_version("2")
-        .cargo_metadata(false)
-        .probe("unicorn")
-    {
-        Ok(lib) => {
-            for dir in lib.link_paths {
-                println!("cargo:rustc-link-search=native={}", dir.to_str().unwrap());
-            }
-            if cfg!(feature = "dynamic_linkage") {
-                if cc::Build::new().get_compiler().is_like_msvc() {
-                    println!("cargo:rustc-link-lib=dylib=unicorn-import");
-                } else {
-                    println!("cargo:rustc-link-lib=dylib=unicorn");
-                }
-            } else {
-                println!("cargo:rustc-link-arg=-Wl,-allow-multiple-definition");
-                println!("cargo:rustc-link-lib=static=unicorn");
-                println!("cargo:rustc-link-lib=pthread");
-                println!("cargo:rustc-link-lib=m");
-            }
-        }
-        Err(_) => {
-            build_with_cmake();
-        }
-    }
+    build_with_cmake();
 }

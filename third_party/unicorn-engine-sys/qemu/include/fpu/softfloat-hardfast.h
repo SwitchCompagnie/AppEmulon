@@ -4,8 +4,18 @@
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
 #include <xmmintrin.h>
 #include <emmintrin.h>
-
 #define HF_FAST_AVAILABLE 1
+#define HF_INLINE static __forceinline
+#define HF_OPAQUE(x) ((void)0)
+#elif (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__) && defined(__SSE2__)
+#include <xmmintrin.h>
+#include <emmintrin.h>
+#define HF_FAST_AVAILABLE 1
+#define HF_INLINE static inline __attribute__((always_inline))
+#define HF_OPAQUE(x) __asm__ __volatile__("" : "+x"(x))
+#endif
+
+#ifdef HF_FAST_AVAILABLE
 
 typedef union {
     float32 s;
@@ -17,41 +27,41 @@ typedef union {
     double h;
 } hf_union_float64;
 
-static __forceinline bool hf_f32_zon(float32 a)
+HF_INLINE bool hf_f32_zon(float32 a)
 {
     uint32_t e = (a >> 23) & 0xff;
     return (uint32_t)(e - 1) < 0xfe || (a & 0x7fffffff) == 0;
 }
 
-static __forceinline bool hf_f64_zon(float64 a)
+HF_INLINE bool hf_f64_zon(float64 a)
 {
     uint64_t e = (a >> 52) & 0x7ff;
     return (uint64_t)(e - 1) < 0x7fe || (a & 0x7fffffffffffffffULL) == 0;
 }
 
-static __forceinline bool hf_f32_zero(float32 r)
+HF_INLINE bool hf_f32_zero(float32 r)
 {
     return (r & 0x7fffffff) == 0;
 }
 
-static __forceinline bool hf_f64_zero(float64 r)
+HF_INLINE bool hf_f64_zero(float64 r)
 {
     return (r & 0x7fffffffffffffffULL) == 0;
 }
 
-static __forceinline bool hf_f32_plain(float32 r)
+HF_INLINE bool hf_f32_plain(float32 r)
 {
     uint32_t m = r & 0x7fffffff;
     return m > 0x00800000 && m < 0x7f800000;
 }
 
-static __forceinline bool hf_f64_plain(float64 r)
+HF_INLINE bool hf_f64_plain(float64 r)
 {
     uint64_t m = r & 0x7fffffffffffffffULL;
     return m > 0x0010000000000000ULL && m < 0x7ff0000000000000ULL;
 }
 
-static __forceinline int hf_f32_add_exact(float a, float b, float r)
+HF_INLINE int hf_f32_add_exact(float a, float b, float r)
 {
     float bb = r - a;
     float err = (a - (r - bb)) + (b - bb);
@@ -61,22 +71,22 @@ static __forceinline int hf_f32_add_exact(float a, float b, float r)
     return err - err == 0.0f ? 0 : -1;
 }
 
-static __forceinline int hf_f32_sub_exact(float a, float b, float r)
+HF_INLINE int hf_f32_sub_exact(float a, float b, float r)
 {
     return hf_f32_add_exact(a, -b, r);
 }
 
-static __forceinline int hf_f32_mul_exact(float a, float b, float r)
+HF_INLINE int hf_f32_mul_exact(float a, float b, float r)
 {
     return (double)a * (double)b == (double)r;
 }
 
-static __forceinline int hf_f32_div_exact(float a, float b, float r)
+HF_INLINE int hf_f32_div_exact(float a, float b, float r)
 {
     return (double)r * (double)b == (double)a;
 }
 
-static __forceinline int hf_f64_add_exact(double a, double b, double r)
+HF_INLINE int hf_f64_add_exact(double a, double b, double r)
 {
     double bb = r - a;
     double err = (a - (r - bb)) + (b - bb);
@@ -86,12 +96,12 @@ static __forceinline int hf_f64_add_exact(double a, double b, double r)
     return err - err == 0.0 ? 0 : -1;
 }
 
-static __forceinline int hf_f64_sub_exact(double a, double b, double r)
+HF_INLINE int hf_f64_sub_exact(double a, double b, double r)
 {
     return hf_f64_add_exact(a, -b, r);
 }
 
-static __forceinline int hf_unknown_exact(double a, double b, double r)
+HF_INLINE int hf_unknown_exact(double a, double b, double r)
 {
     return -1;
 }
@@ -167,12 +177,12 @@ static ctype hf_##fbits##_medium(ctype a, ctype b, float_status *s, int opid,   
     return ur.s;                                                                     \
 }
 
-static __forceinline int hf_f64_mul_exact(double a, double b, double r)
+HF_INLINE int hf_f64_mul_exact(double a, double b, double r)
 {
     return -1;
 }
 
-static __forceinline int hf_f64_div_exact(double a, double b, double r)
+HF_INLINE int hf_f64_div_exact(double a, double b, double r)
 {
     return -1;
 }
@@ -204,7 +214,10 @@ HF_MEDIUM(f64, float64, 0x8000000000000000ULL, 0x7fffffffffffffffULL,
                     return ur_.s;                                           \
                 default:                                                    \
                     _mm_setcsr(_mm_getcsr() & ~0x20u);                      \
+                    HF_OPAQUE(ua_.h);                                       \
+                    HF_OPAQUE(ub_.h);                                       \
                     ur_.h = ua_.h op ub_.h;                                 \
+                    HF_OPAQUE(ur_.h);                                       \
                     if (_mm_getcsr() & 0x20u) {                             \
                         (s)->float_exception_flags |= float_flag_inexact;   \
                     }                                                       \
