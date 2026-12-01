@@ -456,8 +456,16 @@ fn localized_string(m: &mut Machine) {
     let t = if table == NIL { "Localizable".to_string() } else { to_rust(m, table) };
     let k = to_rust(m, key);
     let base = root_of(m, this);
-    let found = load_strings_table(m, &base, &t)
-        .and_then(|d| d.get(&k).and_then(|v| v.as_string()).map(|s| s.to_string()));
+    let cache_key = (base.clone(), t.clone());
+    let table = match m.fw.foundation.strings_tables.get(&cache_key) {
+        Some(d) => d.clone(),
+        None => {
+            let d = load_strings_table(m, &base, &t).map(std::rc::Rc::new);
+            m.fw.foundation.strings_tables.insert(cache_key, d.clone());
+            d
+        }
+    };
+    let found = table.and_then(|d| d.get(&k).and_then(|v| v.as_string()).map(|s| s.to_string()));
     let r = match found {
         Some(s) => new_autoreleased(m, &s),
         None if value != NIL && !to_rust(m, value).is_empty() => value,

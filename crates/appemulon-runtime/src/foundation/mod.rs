@@ -100,6 +100,7 @@ pub struct State {
     pub notification_observers: Vec<notification::ObserverEntry>,
     pub locale: Id,
     pub predefined_charsets: HashMap<u32, Id>,
+    pub strings_tables: HashMap<(String, String), Option<std::rc::Rc<::plist::Dictionary>>>,
     pub null_object: Id,
     pub assertion_handler: Id,
     pub cookie_storage: Id,

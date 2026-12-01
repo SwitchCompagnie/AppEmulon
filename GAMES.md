@@ -79,6 +79,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | Transformers: Dark of the Moon HD (iPad) | 1.0.0 | Reaches the main menu (use the turn button on the left to hold it upright) |
 | Reckless Racing 2 | 1.0.7 | Reaches the profile menu |
 | Trainz Driver | 1.1.4.1 | Reaches the main menu (use the turn button on the left to hold it upright) |
+| Bomberman Dojo | 1.0.1 | Plays its intro story |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |

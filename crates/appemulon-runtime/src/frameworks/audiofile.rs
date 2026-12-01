@@ -782,7 +782,30 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_AudioFileClose", close),
     ("_AudioFileGetPropertyInfo", get_property_info),
     ("_AudioFileGetProperty", get_property),
+    ("_AudioFormatGetProperty", format_get_property),
     ("_AudioFileReadBytes", read_bytes),
     ("_AudioFileReadPackets", read_packets),
     ("_AudioFileReadPacketData", read_packet_data),
 ];
+
+fn format_get_property(m: &mut Machine) {
+    let (id, spec_size, spec, io_size, out): (u32, u32, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    match &id.to_be_bytes() {
+        b"fpfl" => {
+            let playable = [LPCM, MP3, AAC, u32::from_be_bytes(*b"ima4")];
+            let first = (0..spec_size / 48).find(|i| playable.contains(&m.mem().read_u32(spec + i * 48 + 8)));
+            let Some(i) = first else {
+                m.ret_i32(i32::from_be_bytes(*b"fmt?"));
+                return;
+            };
+            if m.mem().read_u32(io_size) < 4 {
+                m.ret_i32(i32::from_be_bytes(*b"!siz"));
+                return;
+            }
+            m.mem_mut().write_u32(out, i);
+            m.mem_mut().write_u32(io_size, 4);
+            m.ret_i32(0);
+        }
+        _ => m.crash(&format!("AudioFormatGetProperty: property '{}' is not implemented yet", String::from_utf8_lossy(&id.to_be_bytes()))),
+    }
+}
