@@ -71,6 +71,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | Bejeweled 2 | 1.0 | Reaches the main menu |
 | Super Hockey | 1.0 | Reaches the main menu |
 | Pong World | 1.2 | Plays its intro comic |
+| The Simpsons Arcade | 1.1.43 | Reaches gameplay |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |

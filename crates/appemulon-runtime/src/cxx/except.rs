@@ -698,6 +698,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZSt24__throw_invalid_argumentPKc", throw_invalid_argument),
     ("__ZSt17__throw_bad_allocv", throw_bad_alloc),
     ("__ZSt16__throw_bad_castv", throw_bad_cast),
+    ("___cxa_bad_cast", throw_bad_cast),
     ("__ZnwmRKSt9nothrow_t", new_nothrow),
     ("__ZnamRKSt9nothrow_t", new_nothrow),
     ("__ZdlPvRKSt9nothrow_t", delete_nothrow),

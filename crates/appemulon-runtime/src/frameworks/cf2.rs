@@ -419,6 +419,11 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFStringAppendCString", string_append_cstring),
     ("_CFStringAppendFormat", string_append_format),
     ("_CFStringCreateWithFormat", string_create_with_format),
+    ("_CFStringCreateWithFormatAndArguments", string_create_with_format_and_arguments),
+    ("_CFStringDelete", string_delete),
+    ("_CFShow", show),
+    ("_CFCharacterSetGetPredefined", character_set_get_predefined),
+    ("_CFCharacterSetIsCharacterMember", character_set_is_character_member),
     ("_CFStringCompare", string_compare),
     ("_CFStringCompareWithOptions", string_compare_with_options),
     ("_CFStringGetCharacterAtIndex", string_get_character_at_index),
@@ -450,3 +455,61 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCFCopyStringDictionaryKeyCallBacks", copy_string_key_callbacks),
     ("_kCFTypeDictionaryValueCallBacks", type_value_callbacks),
 ];
+
+fn string_create_with_format_and_arguments(m: &mut Machine) {
+    let (_alloc, _opts, fmt, ap): (GuestPtr, Id, Id, GuestPtr) = m.args();
+    let mut va = VaList::from_pointer(ap);
+    let text = crate::foundation::string::format_objc(m, fmt, &mut va);
+    let r = new_string(m, &text);
+    m.ret_u32(r);
+}
+
+fn string_delete(m: &mut Machine) {
+    let (s, loc, len): (Id, u32, u32) = m.args();
+    msg(m, s, "deleteCharactersInRange:", &[loc, len]);
+}
+
+fn show(m: &mut Machine) {
+    let (o,): (Id,) = m.args();
+    let text = if o == NIL {
+        "(null)".to_string()
+    } else {
+        let d = msg(m, o, "description", &[]);
+        to_rust(m, d)
+    };
+    crate::libc::write_stderr(format!("{text}\n").as_bytes());
+}
+
+fn character_set_get_predefined(m: &mut Machine) {
+    use crate::foundation::charset::CharSet;
+    let (which,): (u32,) = m.args();
+    if let Some(&o) = m.fw.foundation.predefined_charsets.get(&which) {
+        m.ret_u32(o);
+        return;
+    }
+    let set = match which {
+        1 => CharSet::Explicit((0..0x20).chain(0x7f..0xa0).collect()),
+        2 => CharSet::Whitespace,
+        3 => CharSet::WhitespaceNewline,
+        4 => CharSet::Decimal,
+        5 => CharSet::Letters,
+        6 => CharSet::Lowercase,
+        7 => CharSet::Uppercase,
+        10 => CharSet::Alphanumeric,
+        11 => CharSet::Punctuation,
+        15 => CharSet::Newline,
+        _ => m.crash(&format!("CFCharacterSetGetPredefined: unsupported predefined set {which}")),
+    };
+    let cls = objc::class_named(m, "NSCharacterSet");
+    let o = objc::alloc_object(m, cls);
+    m.objc.refcounts.remove(&o);
+    m.objc.set_host(o, set);
+    m.fw.foundation.predefined_charsets.insert(which, o);
+    m.ret_u32(o);
+}
+
+fn character_set_is_character_member(m: &mut Machine) {
+    let (set, c): (Id, u32) = m.args();
+    let r = crate::foundation::charset::contains(m, set, c & 0xffff);
+    m.ret_bool(r);
+}

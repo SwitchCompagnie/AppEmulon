@@ -99,6 +99,7 @@ pub struct State {
     pub notification_center: Id,
     pub notification_observers: Vec<notification::ObserverEntry>,
     pub locale: Id,
+    pub predefined_charsets: HashMap<u32, Id>,
     pub null_object: Id,
     pub assertion_handler: Id,
     pub cookie_storage: Id,
