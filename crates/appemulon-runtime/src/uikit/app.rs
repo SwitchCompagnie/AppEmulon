@@ -177,7 +177,7 @@ fn orientation_code(name: &str) -> i32 {
 fn plist_orientations(m: &Machine) -> Vec<i32> {
     m.bundle
         .info
-        .get("UISupportedInterfaceOrientations~iphone")
+        .get(device_key("UISupportedInterfaceOrientations"))
         .or_else(|| m.bundle.info.get("UISupportedInterfaceOrientations"))
         .and_then(|v| v.as_array())
         .map(|a| a.iter().filter_map(|x| x.as_string().map(orientation_code)).collect())
@@ -223,12 +223,12 @@ fn initial_orientation(m: &Machine) -> i32 {
     let list = m
         .bundle
         .info
-        .get("UISupportedInterfaceOrientations~iphone")
+        .get(device_key("UISupportedInterfaceOrientations"))
         .or_else(|| m.bundle.info.get("UISupportedInterfaceOrientations"))
         .and_then(|v| v.as_array())
         .map(|a| a.iter().filter_map(|x| x.as_string().map(str::to_string)).collect::<Vec<_>>())
         .unwrap_or_default();
-    let initial = m.bundle.string("UIInterfaceOrientation").map(str::to_string);
+    let initial = m.bundle.string(device_key("UIInterfaceOrientation")).or_else(|| m.bundle.string("UIInterfaceOrientation")).map(str::to_string);
     let pick = initial.or_else(|| if list.iter().any(|o| o == "UIInterfaceOrientationPortrait") { None } else { list.first().cloned() });
     match pick.as_deref() {
         Some("UIInterfaceOrientationLandscapeRight") => 3,
@@ -251,9 +251,20 @@ fn app_handles_launch(m: &mut Machine, app: Id) -> bool {
     })
 }
 
+fn device_key(base: &str) -> &'static str {
+    let ipad = super::device() == super::Device::IPad;
+    match (base, ipad) {
+        ("NSMainNibFile", true) => "NSMainNibFile~ipad",
+        ("NSMainNibFile", false) => "NSMainNibFile~iphone",
+        ("UISupportedInterfaceOrientations", true) => "UISupportedInterfaceOrientations~ipad",
+        ("UISupportedInterfaceOrientations", false) => "UISupportedInterfaceOrientations~iphone",
+        ("UIInterfaceOrientation", true) => "UIInterfaceOrientation~ipad",
+        _ => "UIInterfaceOrientation~iphone",
+    }
+}
+
 fn main_nib_name(m: &Machine) -> Option<String> {
-    let suffix = if super::device() == super::Device::IPad { "NSMainNibFile~ipad" } else { "NSMainNibFile~iphone" };
-    m.bundle.string(suffix).or_else(|| m.bundle.string("NSMainNibFile")).map(str::to_string)
+    m.bundle.string(device_key("NSMainNibFile")).or_else(|| m.bundle.string("NSMainNibFile")).map(str::to_string)
 }
 
 pub fn ui_application_main(m: &mut Machine) {
