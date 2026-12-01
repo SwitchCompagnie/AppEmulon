@@ -53,6 +53,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | The Amazing Race | 1337 | Plays its intro movie |
 | Family Feud Decades | 1.0 | Plays its intro movie |
 | Tony Hawk's Pro Skater 2 | 1.2.1 | Plays its intro movie |
+| LEGO Juniors Quest | 2.0.0.3 | Reaches the title screen |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |

@@ -22,6 +22,7 @@ pub struct MovieData {
     control_style: i32,
     repeat_mode: i32,
     view: Id,
+    background: Id,
     autoplay: bool,
     fullscreen: bool,
     app_session: bool,
@@ -50,6 +51,7 @@ fn movie(m: &mut Machine, this: Id) -> &mut MovieData {
                 control_style: 2,
                 repeat_mode: 0,
                 view: NIL,
+                background: NIL,
                 autoplay: true,
                 fullscreen: false,
                 app_session: true,
@@ -601,6 +603,21 @@ fn view(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn background_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if movie(m, this).background == NIL {
+        let v = ensure_view(m, this);
+        let b = crate::uikit::view::bounds_of(m, v);
+        let bg = msg_class(m, "UIView", "alloc", &[]);
+        let bg = msg(m, bg, "initWithFrame:", &rect_words(0.0, 0.0, b.w, b.h));
+        msg(m, bg, "setAutoresizingMask:", &[18]);
+        msg(m, v, "insertSubview:atIndex:", &[bg, 0]);
+        movie(m, this).background = bg;
+    }
+    let r = movie(m, this).background;
+    m.ret_u32(r);
+}
+
 fn background_color(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let v = ensure_view(m, this);
@@ -750,7 +767,7 @@ fn dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     release_playback(m, this);
     if let Some(d) = m.objc.host::<MovieData>(this) {
-        let all = [d.url, d.view];
+        let all = [d.url, d.view, d.background];
         crate::foundation::util::release_all(m, &all);
     }
     free_object(m, this);
@@ -780,6 +797,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("useApplicationAudioSession", app_session),
         ("setUseApplicationAudioSession:", set_app_session),
         ("view", view),
+        ("backgroundView", background_view),
         ("backgroundColor", background_color),
         ("setBackgroundColor:", set_background_color),
         ("isFullscreen", fullscreen),
