@@ -86,6 +86,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | The Game of Life | 1.0.0 | Reaches the language and sound setup |
 | contr2BrothersSupper (IceFish) | 1.0 | Reaches the main menu |
 | Arcane Stones | 1.0 | Reaches the title screen |
+| SpongeBob Tickler Lite | 1.20 | Reaches its start screen |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |

@@ -675,6 +675,10 @@ pub fn gradient_stops(m: &mut Machine, gd: &Gradient) -> Vec<(f32, [f32; 4])> {
 
 pub fn release_geom(m: &mut Machine, layer: Id) {
     super::quartz::forget_layer(m, layer);
+    if let Some(values) = super::ext_take::<LayerValues>(m, layer) {
+        let ids: Vec<Id> = values.0.into_iter().map(|(_, v)| v).collect();
+        crate::foundation::util::release_all(m, &ids);
+    }
     let Some(d) = super::ext_take::<Geom>(m, layer) else { return };
     let mut all = vec![d.background, d.border_color, d.name, d.mask, d.gravity, d.shadow.0, d.min_filter, d.mag_filter];
     if let Some(gr) = &d.gradient {
@@ -690,7 +694,34 @@ pub fn release_geom(m: &mut Machine, layer: Id) {
     crate::foundation::util::release_all(m, &all);
 }
 
+#[derive(Default)]
+struct LayerValues(Vec<(String, Id)>);
+
+fn value_for_undefined_key(m: &mut Machine) {
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let k = crate::foundation::string::to_rust(m, key);
+    let r = ext_get::<LayerValues>(m, this).and_then(|v| v.0.iter().find(|(n, _)| *n == k).map(|(_, v)| *v)).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn set_value_for_undefined_key(m: &mut Machine) {
+    let (this, _sel, value, key): (Id, Sel, Id, Id) = m.args();
+    let k = crate::foundation::string::to_rust(m, key);
+    let value = objc::retain(m, value);
+    let values = &mut ext::<LayerValues>(m, this).0;
+    let old = match values.iter_mut().find(|(n, _)| *n == k) {
+        Some(slot) => std::mem::replace(&mut slot.1, value),
+        None => {
+            values.push((k, value));
+            NIL
+        }
+    };
+    objc::release(m, old);
+}
+
 pub const METHODS: &[(&str, crate::HostFn)] = &[
+    ("valueForUndefinedKey:", value_for_undefined_key),
+    ("setValue:forUndefinedKey:", set_value_for_undefined_key),
     ("setFrame:", set_frame),
     ("setBounds:", set_bounds),
     ("needsDisplayOnBoundsChange", needs_display_on_bounds),

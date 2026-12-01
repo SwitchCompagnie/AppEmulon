@@ -65,6 +65,8 @@ pub struct TabControllerData {
     pub bar: Id,
     pub delegate: Id,
     pub shown: Id,
+    pub more: Id,
+    pub customizable: Id,
 }
 
 fn rect(r: Rect) -> [u32; 4] {
@@ -1601,6 +1603,30 @@ fn tab_should_autorotate(m: &mut Machine) {
     m.ret_bool(r);
 }
 
+fn tab_more_navigation(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if tabs(m, this).more == NIL {
+        let n = msg_class(m, "UINavigationController", "alloc", &[]);
+        let n = msg(m, n, "initWithNibName:bundle:", &[NIL, NIL]);
+        tabs(m, this).more = n;
+    }
+    let r = tabs(m, this).more;
+    m.ret_u32(r);
+}
+
+fn tab_customizable(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = tabs(m, this).customizable;
+    m.ret_u32(r);
+}
+
+fn tab_set_customizable(m: &mut Machine) {
+    let (this, _sel, arr): (Id, Sel, Id) = m.args();
+    let arr = if arr == NIL { NIL } else { msg(m, arr, "copy", &[]) };
+    let old = std::mem::replace(&mut tabs(m, this).customizable, arr);
+    objc::release(m, old);
+}
+
 fn tab_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = ext_take::<TabControllerData>(m, this) {
@@ -1609,6 +1635,8 @@ fn tab_dealloc(m: &mut Machine) {
         }
         crate::foundation::util::release_all(m, &d.controllers);
         objc::release(m, d.bar);
+        objc::release(m, d.more);
+        objc::release(m, d.customizable);
     }
     call_vc(m, this, "dealloc", &[]);
 }
@@ -1810,6 +1838,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("selectedViewController", tab_selected_vc),
             ("setSelectedViewController:", tab_set_selected_vc),
             ("tabBar", tab_bar_getter),
+            ("moreNavigationController", tab_more_navigation),
+            ("customizableViewControllers", tab_customizable),
+            ("setCustomizableViewControllers:", tab_set_customizable),
             ("delegate", tab_delegate),
             ("setDelegate:", tab_set_delegate),
             ("shouldAutorotateToInterfaceOrientation:", tab_should_autorotate),
