@@ -251,6 +251,11 @@ fn app_handles_launch(m: &mut Machine, app: Id) -> bool {
     })
 }
 
+fn main_nib_name(m: &Machine) -> Option<String> {
+    let suffix = if super::device() == super::Device::IPad { "NSMainNibFile~ipad" } else { "NSMainNibFile~iphone" };
+    m.bundle.string(suffix).or_else(|| m.bundle.string("NSMainNibFile")).map(str::to_string)
+}
+
 pub fn ui_application_main(m: &mut Machine) {
     let (_argc, _argv, principal, delegate_name): (i32, GuestPtr, Id, Id) = m.args();
     let title = display_name(m);
@@ -284,7 +289,7 @@ pub fn ui_application_main(m: &mut Machine) {
     m.fw.uikit.application = app;
     let app = msg(m, app, "init", &[]);
     m.fw.uikit.application = app;
-    let main_nib = m.bundle.string("NSMainNibFile").or_else(|| m.bundle.string("NSMainNibFile~iphone")).map(str::to_string);
+    let main_nib = main_nib_name(m);
     if delegate_name != NIL {
         let dn = string::to_rust(m, delegate_name);
         let dcls = m
@@ -313,7 +318,7 @@ pub fn ui_application_main(m: &mut Machine) {
         m.crash("the application has no delegate: UIApplicationMain named none, the application object did not set one and no main nib connected one");
     }
     let storyboard_window = match super::storyboard::main_storyboard_name(m) {
-        Some(name) if m.bundle.string("NSMainNibFile").is_none() && m.bundle.string("NSMainNibFile~iphone").is_none() => {
+        Some(name) if main_nib_name(m).is_none() => {
             objc::push_pool(m);
             let w = super::storyboard::load_main_interface(m, &name, delegate);
             objc::pop_pool(m);

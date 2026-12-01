@@ -91,6 +91,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | Back to the Future: The Game (iPad) | 1.4.20 | Reaches the episode menu (the Play button shows in Russian) |
 | The Walking Dead | 1.0.59 | Reaches the title screen |
 | MotoHeroz | 1.0 | Reaches the main menu |
+| Invaders HD (iPad) | 1.0.1 | Starts; the game screen shows behind an OpenFeint welcome panel that draws incompletely |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |
