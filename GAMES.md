@@ -115,7 +115,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | Bravoman: Binja Bash! | 1.01 | Plays its intro comic |
 | Final Fantasy VI | 1.0.1 | Title screen |
 | Jump Fever | 1.6.1 | Age entry screen |
-| Time Crisis 2nd Strike HD (iPad) | 1.4.0 | Upgrade notice, then its intro movie (drawn rotated) |
+| Time Crisis 2nd Strike HD (iPad) | 1.4.0 | Upgrade notice, then plays its intro movie |
 | Hungry Shark Evolution | 1.0.1 | Main menu (very slow: its FMOD audio effects are costly to emulate) |
 | LEGO 4+ | 1.0 | Main menu |
 | Lost Oddies | 1.0.3 | Main menu |

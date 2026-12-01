@@ -298,6 +298,9 @@ fn ensure_view(m: &mut Machine, this: Id) -> Id {
 }
 
 fn present(m: &mut Machine, this: Id) {
+    if movie(m, this).owner_vc != NIL {
+        return;
+    }
     let v = ensure_view(m, this);
     if crate::uikit::view::window_of(m, v) != NIL {
         return;
