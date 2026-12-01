@@ -58,7 +58,14 @@ const STRNCASECMP: [u32; 22] = [
 
 pub const GUEST_CODE: &[(&str, &[u32], bool)] = &[("_strcmp", &STRCMP, false), ("_strcasecmp", &STRCASECMP, false), ("_strncmp", &STRNCMP, false), ("_strncasecmp", &STRNCASECMP, false)];
 
+enum Literals {
+    Heap,
+    Mutex,
+    Hosts,
+}
+
 struct Block {
+    kind: Literals,
     code: &'static [u32],
     entries: &'static [(&'static str, u32)],
     fallbacks: &'static [&'static str],
@@ -66,6 +73,7 @@ struct Block {
 }
 
 const HEAP_BLOCK: Block = Block {
+    kind: Literals::Heap,
     code: &HEAP,
     entries: &[("_malloc", 0), ("_free", 26), ("_calloc", 74), ("_realloc", 94)],
     fallbacks: &["_malloc", "_free", "_calloc", "_realloc"],
@@ -73,6 +81,7 @@ const HEAP_BLOCK: Block = Block {
 };
 
 const MUTEX_BLOCK: Block = Block {
+    kind: Literals::Mutex,
     code: &MUTEX,
     entries: &[("_pthread_mutex_lock", 0), ("_pthread_mutex_trylock", 28), ("_pthread_mutex_unlock", 56)],
     fallbacks: &["_pthread_mutex_lock", "_pthread_mutex_trylock", "_pthread_mutex_unlock"],
@@ -80,6 +89,7 @@ const MUTEX_BLOCK: Block = Block {
 };
 
 const SORT_BLOCK: Block = Block {
+    kind: Literals::Hosts,
     code: &SORT,
     entries: &[("_bsearch", 0), ("_qsort", 22)],
     fallbacks: &["_qsort"],
@@ -89,14 +99,16 @@ const SORT_BLOCK: Block = Block {
 const BLOCKS: [&Block; 3] = [&HEAP_BLOCK, &MUTEX_BLOCK, &SORT_BLOCK];
 
 fn prefix(m: &mut Machine, b: &Block) -> Vec<u32> {
-    if std::ptr::eq(b, &HEAP_BLOCK) {
-        let h = m.heap.guest_heap();
-        vec![h.base, h.span, h.pages, h.bits, h.stacks]
-    } else if std::ptr::eq(b, &MUTEX_BLOCK) {
-        let cell = super::self_cell(m);
-        vec![cell, super::sync::MUTEX_SIG]
-    } else {
-        Vec::new()
+    match b.kind {
+        Literals::Heap => {
+            let h = m.heap.guest_heap();
+            vec![h.base, h.span, h.pages, h.bits, h.stacks]
+        }
+        Literals::Mutex => {
+            let cell = super::self_cell(m);
+            vec![cell, super::sync::MUTEX_SIG]
+        }
+        Literals::Hosts => Vec::new(),
     }
 }
 
@@ -117,8 +129,8 @@ pub fn install(m: &mut Machine, name: &str) -> Option<GuestPtr> {
     }
     let pre = prefix(m, b);
     let words = link(b.code, b.literals, &pre, &hosts);
-    let size = words.len() as u32 * 4;
-    let at = (m.alloc_static(size + 0xfff) + 0xfff) & !0xfff;
+    let pages = (words.len() as u32 * 4 + 0xfff) & !0xfff;
+    let at = (m.alloc_static(pages + 0xfff) + 0xfff) & !0xfff;
     for (i, w) in words.iter().enumerate() {
         m.mem_mut().write_u32(at + i as u32 * 4, *w);
     }
@@ -172,7 +184,11 @@ mod tests {
         }
 
         fn load(&mut self, b: &Block, at: u32, prefix: &[u32]) {
-            let hosts: Vec<u32> = (0..b.fallbacks.len() as u32).map(|i| HOSTS + i * 4).collect();
+            self.load_at(b, at, prefix, 1);
+        }
+
+        fn load_at(&mut self, b: &Block, at: u32, prefix: &[u32], first_svc: u32) {
+            let hosts: Vec<u32> = (0..b.fallbacks.len() as u32).map(|i| HOSTS + (first_svc - 1 + i) * 4).collect();
             for (i, w) in link(b.code, b.literals, prefix, &hosts).iter().enumerate() {
                 self.cpu.mem_mut().write_u32(at + i as u32 * 4, *w);
             }
@@ -222,6 +238,22 @@ mod tests {
 
     fn entry(b: &Block, name: &str) -> u32 {
         CODE + b.entries.iter().find(|(n, _)| *n == name).unwrap().1 * 4
+    }
+
+    #[test]
+    fn blocks_fit_one_page() {
+        for b in BLOCKS {
+            assert!(b.code.len() * 4 <= 0x1000);
+            assert_eq!(b.literals as usize + b.fallbacks.len() + prefix_len(b), b.code.len());
+        }
+    }
+
+    fn prefix_len(b: &Block) -> usize {
+        match b.kind {
+            Literals::Heap => 5,
+            Literals::Mutex => 2,
+            Literals::Hosts => 0,
+        }
     }
 
     fn capacity(size: u32) -> u32 {
@@ -366,6 +398,121 @@ mod tests {
         heap.set_protected(&[]);
         assert!(matches!(r.run(realloc, &[p, 8]), Exit::Done(q) if q == p));
         assert!(matches!(r.run(free, &[p]), Exit::Done(_)));
+    }
+
+    const STRESS: [u32; 33] = [
+        0xE3A06000, 0xE59F0060, 0xE59FC064, 0xE12FFF3C, 0xE59F2058, 0xE5921000, 0xE2811001, 0xE5821000, 0xE59F0044, 0xE59FC04C, 0xE12FFF3C, 0xE206007F,
+        0xE0800007, 0xE59FC040, 0xE12FFF3C, 0xE5806000, 0xE1A08000, 0xE206100F, 0xE7950101, 0xE7858101, 0xE3500000, 0x159FC024, 0x112FFF3C, 0xE2866001,
+        0xE1560004, 0x3AFFFFE6, 0xEF000009, 0, 0, 0, 0, 0, 0,
+    ];
+
+    #[test]
+    fn preempted_threads() {
+        const SELF: u32 = SCRATCH;
+        const MX: u32 = SCRATCH + 0x200;
+        const COUNTER: u32 = SCRATCH + 0x300;
+        const RINGS: u32 = SCRATCH + 0x1000;
+        const MUTEX_AT: u32 = CODE + 0x1000;
+        const PROG_AT: u32 = CODE + 0x2000;
+        const ITER: u32 = 1_000_000;
+        let mut r = Rig::new();
+        let mut heap = Allocator::new(crate::HEAP_BASE, crate::HEAP_END, r.cpu.mem_mut());
+        let h = heap.guest_heap();
+        r.load_at(&HEAP_BLOCK, CODE, &[h.base, h.span, h.pages, h.bits, h.stacks], 1);
+        r.load_at(&MUTEX_BLOCK, MUTEX_AT, &[SELF, crate::libc::sync::MUTEX_SIG], 5);
+        let lits = [MX, COUNTER, MUTEX_AT, entry(&MUTEX_BLOCK, "_pthread_mutex_unlock") - CODE + MUTEX_AT, entry(&HEAP_BLOCK, "_malloc"), entry(&HEAP_BLOCK, "_free")];
+        for (i, w) in STRESS.iter().take(27).chain(lits.iter()).enumerate() {
+            r.cpu.mem_mut().write_u32(PROG_AT + i as u32 * 4, *w);
+        }
+        for (i, w) in [crate::libc::sync::MUTEX_SIG, 0, 0, 0].iter().enumerate() {
+            r.cpu.mem_mut().write_u32(MX + i as u32 * 4, *w);
+        }
+        let handles = [0x0f10_0040u32, 0x0f10_0080];
+        let mut states: Vec<_> = (0..2u32)
+            .map(|t| {
+                r.cpu.set_reg(4, ITER);
+                r.cpu.set_reg(5, RINGS + t * 64);
+                r.cpu.set_reg(7, t * 200);
+                r.cpu.set_reg(13, STACK - t * 0x1_0000);
+                r.cpu.set_reg(14, RET);
+                r.cpu.set_pc_with_thumb(PROG_AT);
+                r.cpu.save()
+            })
+            .collect();
+        let mut done = [false; 2];
+        let mut inside = 0u32;
+        let mut t = 0usize;
+        while !done.iter().all(|d| *d) {
+            if done[t] {
+                t ^= 1;
+            }
+            r.cpu.restore(&states[t]);
+            r.cpu.mem_mut().write_u32(SELF, handles[t]);
+            let slice = 1 + r.next() % 300;
+            loop {
+                let resume = |cpu: &mut Cpu, v: u32| {
+                    cpu.set_reg(0, v);
+                    let lr = cpu.lr();
+                    cpu.set_pc_with_thumb(lr);
+                };
+                match r.cpu.run_for(slice) {
+                    RunExit::Timeout => {
+                        let pc = r.cpu.pc();
+                        if (CODE..CODE + 0x2000).contains(&pc) {
+                            inside += 1;
+                        }
+                        break;
+                    }
+                    RunExit::Svc(9) => {
+                        done[t] = true;
+                        break;
+                    }
+                    RunExit::Svc(1) => {
+                        let p = heap.alloc(r.cpu.reg(0));
+                        resume(&mut r.cpu, p);
+                    }
+                    RunExit::Svc(2) => {
+                        assert!(heap.free(r.cpu.reg(0)));
+                        resume(&mut r.cpu, 0);
+                    }
+                    RunExit::Svc(5) => {
+                        let owner = r.cpu.mem().read_u32(MX + 4);
+                        assert_ne!(owner, handles[t]);
+                        if owner == 0 {
+                            r.cpu.mem_mut().write_u32(MX + 4, handles[t]);
+                            r.cpu.mem_mut().write_u32(MX + 8, 1);
+                            resume(&mut r.cpu, 0);
+                        } else {
+                            r.cpu.set_pc_with_thumb(MUTEX_AT);
+                            break;
+                        }
+                    }
+                    RunExit::Svc(7) => panic!("unlock of a mutex held once by its owner fell back"),
+                    e => panic!("{e:?}"),
+                }
+            }
+            states[t] = r.cpu.save();
+            t ^= 1;
+        }
+        assert_eq!(r.cpu.mem().read_u32(COUNTER), 2 * ITER);
+        assert!(inside > 100, "only {inside} preemptions inside the routines");
+        let mut live: Vec<(u32, u32)> = Vec::new();
+        for t in 0..2u32 {
+            for k in 0..16u32 {
+                let p = r.cpu.mem().read_u32(RINGS + t * 64 + k * 4);
+                let i = r.cpu.mem().read_u32(p);
+                assert_eq!(i % 16, k);
+                let cap = heap.capacity_of(p).unwrap();
+                assert_eq!(cap, capacity((i & 127) + t * 200));
+                live.push((p, cap));
+            }
+        }
+        live.sort();
+        assert!(live.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0));
+        for (p, _) in live {
+            assert!(heap.free(p));
+        }
+        assert_eq!(heap.used_bytes(), 0);
     }
 
     #[test]
