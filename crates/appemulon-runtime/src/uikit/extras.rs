@@ -313,6 +313,17 @@ fn screen_set_brightness(m: &mut Machine) {
     m.fw.uikit.brightness = v.clamp(0.0, 1.0);
 }
 
+fn screen_overscan(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let r = m.fw.uikit.overscan;
+    m.ret_u32(r);
+}
+
+fn screen_set_overscan(m: &mut Machine) {
+    let (_this, _sel, v): (Id, Sel, u32) = m.args();
+    m.fw.uikit.overscan = v;
+}
+
 fn screen_nil(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     m.ret_u32(NIL);
@@ -355,6 +366,8 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("availableModes", screen_available_modes),
             ("brightness", screen_brightness),
             ("setBrightness:", screen_set_brightness),
+            ("overscanCompensation", screen_overscan),
+            ("setOverscanCompensation:", screen_set_overscan),
             ("mirroredScreen", screen_nil),
         ],
     },

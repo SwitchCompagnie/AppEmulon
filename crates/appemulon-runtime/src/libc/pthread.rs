@@ -7,7 +7,7 @@ pub struct PthreadState {
     pub handles: HashMap<u32, GuestPtr>,
     pub by_handle: HashMap<GuestPtr, u32>,
     pub keys: Vec<GuestPtr>,
-    pub specific: HashMap<(u32, u32), GuestPtr>,
+    pub tsd: HashMap<u32, GuestPtr>,
     pub cancel: HashMap<u32, (i32, i32)>,
     pub cancel_pending: std::collections::HashSet<u32>,
 }
@@ -163,25 +163,65 @@ fn pthread_join(m: &mut Machine) {
     }
 }
 
+pub const FIRST_KEY: u32 = 256;
+const TSD_SLOTS: u32 = 768;
+
+pub fn tsd_base(m: &mut Machine, tid: u32) -> GuestPtr {
+    if let Some(p) = m.fw.libc.pthread.tsd.get(&tid) {
+        return *p;
+    }
+    let p = m.heap.alloc(TSD_SLOTS * 4);
+    m.mem_mut().fill(p, 0, TSD_SLOTS * 4);
+    let h = handle_for(m, tid);
+    m.mem_mut().write_u32(p, h);
+    m.fw.libc.pthread.tsd.insert(tid, p);
+    p
+}
+
+pub fn install_thread_register(m: &mut Machine, tid: u32) {
+    let p = tsd_base(m, tid);
+    m.cpu.set_thread_register(p);
+}
+
+pub fn key_valid(m: &Machine, k: u32) -> bool {
+    k >= FIRST_KEY && k < FIRST_KEY + m.fw.libc.pthread.keys.len() as u32
+}
+
 fn pthread_key_create(m: &mut Machine) {
     let (out, dtor): (GuestPtr, GuestPtr) = m.args();
-    let k = m.fw.libc.pthread.keys.len() as u32 + 1;
+    let k = FIRST_KEY + m.fw.libc.pthread.keys.len() as u32;
+    if k >= TSD_SLOTS {
+        m.ret_i32(35);
+        return;
+    }
     m.fw.libc.pthread.keys.push(dtor);
+    let tid = thread::current_id(m);
+    install_thread_register(m, tid);
     m.mem_mut().write_u32(out, k);
     m.ret_i32(0);
 }
 
 fn pthread_getspecific(m: &mut Machine) {
     let (k,): (u32,) = m.args();
+    if k >= TSD_SLOTS {
+        m.ret_u32(0);
+        return;
+    }
     let tid = thread::current_id(m);
-    let r = m.fw.libc.pthread.specific.get(&(tid, k)).copied().unwrap_or(0);
+    let base = tsd_base(m, tid);
+    let r = m.mem().read_u32(base + k * 4);
     m.ret_u32(r);
 }
 
 fn pthread_setspecific(m: &mut Machine) {
     let (k, v): (u32, GuestPtr) = m.args();
+    if k >= TSD_SLOTS {
+        m.ret_i32(22);
+        return;
+    }
     let tid = thread::current_id(m);
-    m.fw.libc.pthread.specific.insert((tid, k), v);
+    let base = tsd_base(m, tid);
+    m.mem_mut().write_u32(base + k * 4, v);
     m.ret_i32(0);
 }
 

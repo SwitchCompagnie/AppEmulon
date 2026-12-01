@@ -57,7 +57,7 @@ const FLAG_SIGNED: u32 = 4;
 const FLAG_NON_INTERLEAVED: u32 = 32;
 const RENDER_OUTPUT_IS_SILENCE: u32 = 16;
 
-const SLICE_FRAMES: u32 = 512;
+pub const SLICE_FRAMES: u32 = 512;
 const BUFFERED_SECONDS: f64 = 0.12;
 
 #[derive(Clone, Copy, PartialEq)]

@@ -199,6 +199,9 @@ fn swap_thread_context(m: &mut Machine, idx: usize, entering: bool) {
     let self_cell = crate::libc::self_cell(m);
     let h = crate::libc::pthread::handle_for(m, if entering { tid } else { 0 });
     m.mem_mut().write_u32(self_cell, h);
+    if !m.fw.libc.pthread.keys.is_empty() {
+        crate::libc::pthread::install_thread_register(m, if entering { tid } else { 0 });
+    }
 }
 
 fn run_slice(m: &mut Machine, idx: usize) {

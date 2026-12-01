@@ -197,6 +197,7 @@ pub struct State {
     pub animations: animation::State,
     pub screen_mode: Id,
     pub brightness: f32,
+    pub overscan: u32,
 }
 
 pub fn schedule_animation_stop(m: &mut Machine, delegate: Id, s: Sel, anim_id: Id, finished: Id, context: GuestPtr, delay: f64) {

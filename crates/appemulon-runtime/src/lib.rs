@@ -395,6 +395,26 @@ impl Machine {
         }
     }
 
+    fn frame_chain(&self, mut fp: u32) -> String {
+        let mut out = String::new();
+        for _ in 0..6 {
+            if fp == 0 || fp & 3 != 0 || !self.mem().is_valid(fp, 8) {
+                break;
+            }
+            let lr = self.mem().read_u32(fp + 4);
+            if lr == 0 {
+                break;
+            }
+            out.push_str(&format!(" <- {}", self.dyld.describe_addr(lr)));
+            let next = self.mem().read_u32(fp);
+            if next <= fp {
+                break;
+            }
+            fp = next;
+        }
+        out
+    }
+
     fn report_stats(&mut self) {
         let now = self.now_seconds();
         if now - self.stats.last_print < 5.0 {
@@ -418,13 +438,30 @@ impl Machine {
             (Some(_), Some(s)) => (s.regs[15], s.regs[14]),
             _ => (self.cpu.pc(), self.cpu.lr()),
         };
+        let main_r7 = match (self.threads.current, &self.threads.main_state) {
+            (Some(_), Some(s)) => s.regs[7],
+            _ => self.cpu.reg(7),
+        };
         s.push_str(&format!(
-            "[stats] main at {} called from {}{}
+            "[stats] main at {} called from {}{}{}
 ",
             self.dyld.describe_addr(main_pc),
             self.dyld.describe_addr(main_lr),
+            self.frame_chain(main_r7),
             if self.threads.main_suspended > 0 { " (suspended)" } else { "" }
         ));
+        for t in self.threads.list.iter().filter(|t| t.started && !t.finished) {
+            let st = &t.state;
+            s.push_str(&format!(
+                "[stats] T{} at {} called from {}{}{}
+",
+                t.id,
+                self.dyld.describe_addr(st.regs[15]),
+                self.dyld.describe_addr(st.regs[14]),
+                self.frame_chain(st.regs[7]),
+                if t.suspended > 0 { " (suspended)" } else { "" }
+            ));
+        }
         for (k, (c, t)) in top.iter().take(12) {
             let name = self.dyld.host_fns.get(*k as usize).map(|e| e.name.as_str()).unwrap_or("?");
             s.push_str(&format!("[stats]   {c:>9} calls {t:>8.3}s {name}

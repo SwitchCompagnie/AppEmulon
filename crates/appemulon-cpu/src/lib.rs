@@ -274,6 +274,10 @@ impl Cpu {
         let _ = self.uc.reg_write(RegisterARM::PC, addr as u64);
     }
 
+    pub fn set_thread_register(&mut self, v: u32) {
+        let _ = self.uc.reg_write(RegisterARM::C13_C0_3, v as u64);
+    }
+
     pub fn d_reg(&self, n: usize) -> u64 {
         self.uc
             .reg_read(RegisterARM::D0 as i32 + n as i32)

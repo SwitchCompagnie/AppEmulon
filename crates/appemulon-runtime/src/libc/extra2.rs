@@ -364,12 +364,14 @@ fn stacksize_np(m: &mut Machine) {
 
 fn key_delete(m: &mut Machine) {
     let (k,): (u32,) = m.args();
-    let n = m.fw.libc.pthread.keys.len() as u32;
-    if k == 0 || k > n {
+    if !super::pthread::key_valid(m, k) {
         m.ret_i32(EINVAL);
         return;
     }
-    m.fw.libc.pthread.specific.retain(|(_, key), _| *key != k);
+    let bases: Vec<GuestPtr> = m.fw.libc.pthread.tsd.values().copied().collect();
+    for b in bases {
+        m.mem_mut().write_u32(b + k * 4, 0);
+    }
     m.ret_i32(0);
 }
 

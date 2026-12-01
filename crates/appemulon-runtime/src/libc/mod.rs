@@ -307,6 +307,33 @@ fn setlocale(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn newlocale(m: &mut Machine) {
+    let (_mask, locale, base): (i32, GuestPtr, GuestPtr) = m.args();
+    let name = if locale == 0 { None } else { Some(m.mem().cstr(locale)) };
+    match name.as_deref() {
+        Some("" | "C" | "POSIX") => {
+            let r = if base != 0 && base != u32::MAX { base } else { m.heap.alloc(16) };
+            m.ret_u32(r);
+        }
+        Some(_) => {
+            set_errno(m, 2);
+            m.ret_u32(0);
+        }
+        None => {
+            set_errno(m, 22);
+            m.ret_u32(0);
+        }
+    }
+}
+
+fn freelocale(m: &mut Machine) {
+    let (loc,): (GuestPtr,) = m.args();
+    if loc != 0 && loc != u32::MAX && m.heap.is_live(loc) {
+        m.heap.free(loc);
+    }
+    m.ret_i32(0);
+}
+
 fn stack_chk_guard(m: &mut Machine) -> GuestPtr {
     let p = m.alloc_static(4);
     m.mem_mut().write_u32(p, 0x2f8a_51c3);
@@ -443,6 +470,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__dyld_register_func_for_remove_image", dyld_register_func_for_remove_image),
     ("_localeconv", localeconv),
     ("_setlocale", setlocale),
+    ("_newlocale", newlocale),
+    ("_freelocale", freelocale),
 ];
 
 pub const DATA: &[(&str, DataFn)] = &[

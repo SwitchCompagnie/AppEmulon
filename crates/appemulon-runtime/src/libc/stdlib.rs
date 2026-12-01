@@ -641,6 +641,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_atoll", atoll),
     ("_atof", atof),
     ("_strtod", strtod),
+    ("_strtod_l", strtod),
     ("_strtof", strtof),
     ("_strtol", strtol),
     ("_strtoul", strtoul),

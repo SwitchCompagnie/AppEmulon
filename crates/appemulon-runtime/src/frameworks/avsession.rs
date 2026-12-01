@@ -142,6 +142,11 @@ fn preferred_buffer(m: &mut Machine) {
     m.ret_f64(r);
 }
 
+fn io_buffer_duration(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_f64(super::audiounit::SLICE_FRAMES as f64 / 44100.0);
+}
+
 fn output_channels(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     m.ret_u32(2);
@@ -252,6 +257,10 @@ constants! {
     cat_record => "AVAudioSessionCategoryRecord",
     cat_play_record => "AVAudioSessionCategoryPlayAndRecord",
     cat_processing => "AVAudioSessionCategoryAudioProcessing",
+    cat_multi_route => "AVAudioSessionCategoryMultiRoute",
+    media_reset => "AVAudioSessionMediaServicesWereResetNotification",
+    port_receiver => "Receiver",
+    route_previous => "AVAudioSessionRouteChangePreviousRouteKey",
     mode_default => "AVAudioSessionModeDefault",
     mode_voice_chat => "AVAudioSessionModeVoiceChat",
     mode_game_chat => "AVAudioSessionModeGameChat",
@@ -269,6 +278,10 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_AVAudioSessionCategoryRecord", cat_record),
     ("_AVAudioSessionCategoryPlayAndRecord", cat_play_record),
     ("_AVAudioSessionCategoryAudioProcessing", cat_processing),
+    ("_AVAudioSessionCategoryMultiRoute", cat_multi_route),
+    ("_AVAudioSessionMediaServicesWereResetNotification", media_reset),
+    ("_AVAudioSessionPortBuiltInReceiver", port_receiver),
+    ("_AVAudioSessionRouteChangePreviousRouteKey", route_previous),
     ("_AVAudioSessionModeDefault", mode_default),
     ("_AVAudioSessionModeVoiceChat", mode_voice_chat),
     ("_AVAudioSessionModeGameChat", mode_game_chat),
@@ -304,6 +317,13 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("currentHardwareOutputNumberOfChannels", output_channels),
             ("currentHardwareInputNumberOfChannels", input_channels),
             ("inputIsAvailable", input_available),
+            ("isInputAvailable", input_available),
+            ("sampleRate", current_rate),
+            ("preferredSampleRate", preferred_rate),
+            ("setPreferredSampleRate:error:", set_preferred_rate),
+            ("IOBufferDuration", io_buffer_duration),
+            ("outputNumberOfChannels", output_channels),
+            ("inputNumberOfChannels", input_channels),
         ],
     },
     ClassTemplate {
