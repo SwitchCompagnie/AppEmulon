@@ -165,9 +165,9 @@ impl ttf_parser::OutlineBuilder for Outline<'_> {
     }
 }
 
-pub fn font_data(bold: bool) -> Option<&'static [u8]> {
-    static REGULAR: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-    static BOLD: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+fn system_font(bold: bool) -> Option<&'static (std::path::PathBuf, Vec<u8>)> {
+    static REGULAR: OnceLock<Option<(std::path::PathBuf, Vec<u8>)>> = OnceLock::new();
+    static BOLD: OnceLock<Option<(std::path::PathBuf, Vec<u8>)>> = OnceLock::new();
     let cell = if bold { &BOLD } else { &REGULAR };
     cell.get_or_init(|| {
         let names: &[&str] = if bold {
@@ -184,14 +184,23 @@ pub fn font_data(bold: bool) -> Option<&'static [u8]> {
         ];
         for d in dirs.iter().filter(|d| !d.is_empty()) {
             for n in names {
-                if let Ok(b) = std::fs::read(std::path::Path::new(d).join(n)) {
-                    return Some(b);
+                let path = std::path::Path::new(d).join(n);
+                if let Ok(b) = std::fs::read(&path) {
+                    return Some((path, b));
                 }
             }
         }
         None
     })
-    .as_deref()
+    .as_ref()
+}
+
+pub fn font_data(bold: bool) -> Option<&'static [u8]> {
+    system_font(bold).map(|f| f.1.as_slice())
+}
+
+pub fn font_path(bold: bool) -> Option<&'static std::path::Path> {
+    system_font(bold).map(|f| f.0.as_path())
 }
 
 pub struct RenderedText {

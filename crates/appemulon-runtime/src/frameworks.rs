@@ -23,6 +23,8 @@ pub mod cf2;
 pub mod cf3;
 pub mod cg;
 pub mod coretext;
+pub mod ctlayout;
+pub mod cfattributed;
 pub mod commoncrypto;
 pub mod devices;
 pub mod localnet;
@@ -136,6 +138,8 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     cf::FUNCTIONS,
     cg::FUNCTIONS,
     coretext::FUNCTIONS,
+    ctlayout::FUNCTIONS,
+    cfattributed::FUNCTIONS,
     audio::FUNCTIONS,
     audiofile::FUNCTIONS,
     extaudiofile::FUNCTIONS,
@@ -198,6 +202,7 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     cf5::DATA,
     libxml::DATA,
     addressbook::DATA,
+    coretext::DATA,
 ];
 
 pub fn category_lists() -> Vec<&'static [objc::CategoryTemplate]> {
@@ -240,6 +245,8 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(capture::CLASSES);
     v.push(security::CLASSES);
     v.push(coretext::CLASSES);
+    v.push(ctlayout::CLASSES);
+    v.push(cfattributed::CLASSES);
     v.push(cf4::CLASSES);
     v.push(addressbook::CLASSES);
     v

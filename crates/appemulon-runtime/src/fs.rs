@@ -13,6 +13,7 @@ pub struct Fs {
     pub cwd: String,
     links: BTreeMap<String, String>,
     links_file: PathBuf,
+    system_files: BTreeMap<String, PathBuf>,
 }
 
 impl Fs {
@@ -35,6 +36,7 @@ impl Fs {
             sandbox_host: bundle.sandbox.clone(),
             exec_name: bundle.executable_name().to_string(),
             cwd: "/".to_string(),
+            system_files: BTreeMap::new(),
         }
     }
 
@@ -145,8 +147,16 @@ impl Fs {
         self.resolve_raw(&norm)
     }
 
+    pub fn add_system_file(&mut self, guest: &str, host: PathBuf) {
+        let norm = self.normalize(guest);
+        self.system_files.insert(norm, host);
+    }
+
     fn resolve_raw(&self, norm: &str) -> Option<HostPath> {
         let norm = norm.to_string();
+        if let Some(h) = self.system_files.get(&norm) {
+            return Some(HostPath { host: h.clone(), writable: false });
+        }
         if let Some(rest) = strip_dir(&norm, &self.bundle_guest) {
             return Some(HostPath {
                 host: join_rel(&self.bundle_host, rest),
@@ -170,7 +180,7 @@ impl Fs {
         if norm == "/" {
             return true;
         }
-        for prefix in [self.home.as_str(), self.bundle_guest.as_str()] {
+        for prefix in [self.home.as_str(), self.bundle_guest.as_str()].into_iter().chain(self.system_files.keys().map(|k| k.as_str())) {
             if prefix.starts_with(&norm) && prefix.as_bytes().get(norm.len()) == Some(&b'/') {
                 return true;
             }
