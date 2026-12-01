@@ -2437,6 +2437,34 @@ fn image_create_in_rect(m: &mut Machine) {
     m.ret_u32(o);
 }
 
+fn image_create_with_mask(m: &mut Machine) {
+    let (img, mask): (Id, Id) = m.args();
+    let Some((w, h, mut rgba, gray)) = image_of(m, img).map(|d| (d.width, d.height, d.rgba.clone(), d.gray)) else {
+        m.ret_u32(NIL);
+        return;
+    };
+    let Some((mw, mh, mpx)) = image_of(m, mask).map(|d| (d.width, d.height, d.rgba.clone())) else {
+        m.ret_u32(NIL);
+        return;
+    };
+    if mw == 0 || mh == 0 {
+        m.ret_u32(NIL);
+        return;
+    }
+    for y in 0..h {
+        let my = (y as u64 * mh as u64 / h.max(1) as u64) as u32;
+        for x in 0..w {
+            let mx = (x as u64 * mw as u64 / w.max(1) as u64) as u32;
+            let mo = ((my * mw + mx) * 4) as usize;
+            let s = (0.299 * mpx[mo] as f32 + 0.587 * mpx[mo + 1] as f32 + 0.114 * mpx[mo + 2] as f32) / 255.0;
+            let o = ((y * w + x) * 4 + 3) as usize;
+            rgba[o] = (rgba[o] as f32 * (1.0 - s) + 0.5) as u8;
+        }
+    }
+    let o = new_image(m, crate::uikit::png::Decoded { width: w, height: h, rgba, has_alpha: true, gray });
+    m.ret_u32(o);
+}
+
 fn bitmap_context_create_image(m: &mut Machine) {
     let (c,): (Id,) = m.args();
     if let Some(img) = image_from_context(m, c) {
@@ -3727,6 +3755,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGDataProviderCopyData", provider_copy_data),
     ("_CGImageCreate", image_create),
     ("_CGImageCreateWithImageInRect", image_create_in_rect),
+    ("_CGImageCreateWithMask", image_create_with_mask),
     ("_CGBitmapContextCreateImage", bitmap_context_create_image),
     ("_CGBitmapContextGetData", bitmap_context_get_data),
     ("_CGBitmapContextGetWidth", bitmap_context_get_width),

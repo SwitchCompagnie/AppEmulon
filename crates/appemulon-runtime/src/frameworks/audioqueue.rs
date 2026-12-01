@@ -48,6 +48,7 @@ pub struct Queue {
     recorded: f64,
     metering: bool,
     levels: Vec<(f32, f32)>,
+    codec_policy: u32,
 }
 
 #[derive(Default)]
@@ -116,6 +117,7 @@ fn create_queue(m: &mut Machine, format: Asbd, callback: GuestPtr, user: GuestPt
             recorded: 0.0,
             metering: false,
             levels: Vec::new(),
+            codec_policy: 0,
         },
     );
     m.mem_mut().write_u32(out, h);
@@ -673,6 +675,7 @@ fn get_property(m: &mut Machine) {
         b"aqcl" => queue.layout.clone(),
         b"aqsr" => device_rate.to_le_bytes().to_vec(),
         b"aqme" => (queue.metering as u32).to_le_bytes().to_vec(),
+        b"aqcp" => queue.codec_policy.to_le_bytes().to_vec(),
         b"aqmv" => meter_bytes(queue, false),
         b"aqmd" => meter_bytes(queue, true),
         b"aqdc" => 2u32.to_le_bytes().to_vec(),
@@ -723,6 +726,7 @@ fn get_property_size(m: &mut Machine) {
         b"aqcl" => queue.layout.len() as u32,
         b"aqsr" => 8,
         b"aqme" => 4,
+        b"aqcp" => 4,
         b"aqmv" | b"aqmd" => queue.format.channels.max(1) * 8,
         b"aqdc" => 4,
         b"aqft" => 40,
@@ -746,6 +750,7 @@ fn set_property(m: &mut Machine) {
         }
         b"aqcl" => queue.layout = bytes,
         b"aqme" => queue.metering = bytes.first().is_some_and(|v| *v != 0),
+        b"aqcp" => queue.codec_policy = bytes.get(..4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(0),
         k => m.crash(&format!("AudioQueueSetProperty: property '{}' is not implemented yet", String::from_utf8_lossy(k))),
     }
     m.ret_i32(0);

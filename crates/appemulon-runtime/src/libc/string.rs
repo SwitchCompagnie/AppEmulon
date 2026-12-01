@@ -62,6 +62,17 @@ fn memchr(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn memccpy(m: &mut Machine) {
+    let (dst, src, c, n): (GuestPtr, GuestPtr, i32, u32) = m.args();
+    let bytes = m.mem().bytes(src, n).to_vec();
+    let (len, r) = match bytes.iter().position(|&b| b == c as u8) {
+        Some(i) => (i + 1, dst + i as u32 + 1),
+        None => (bytes.len(), 0),
+    };
+    m.mem_mut().write_bytes(dst, &bytes[..len]);
+    m.ret_u32(r);
+}
+
 fn strlen(m: &mut Machine) {
     let (s,): (GuestPtr,) = m.args();
     let n = m.mem().cstr_len(s);
@@ -401,6 +412,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_memcmp", memcmp),
     ("_bcmp", memcmp),
     ("_memchr", memchr),
+    ("_memccpy", memccpy),
     ("_strlen", strlen),
     ("_strnlen", strnlen),
     ("_strcmp", strcmp),

@@ -205,6 +205,12 @@ fn locale_get_value(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn locale_get_identifier(m: &mut Machine) {
+    let (locale,): (Id,) = m.args();
+    let r = msg(m, locale, "localeIdentifier", &[]);
+    m.ret_u32(r);
+}
+
 fn locale_country_code(m: &mut Machine) -> GuestPtr {
     let o = crate::foundation::string::get_or_constant(m, "kCFLocaleCountryCodeKey");
     let c = m.alloc_static(4);
@@ -1128,6 +1134,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFLocaleGetSystem", locale_get_system),
     ("_CFLocaleCopyCurrent", locale_copy_current),
     ("_CFLocaleGetValue", locale_get_value),
+    ("_CFLocaleGetIdentifier", locale_get_identifier),
     ("_CFLocaleCopyPreferredLanguages", locale_copy_preferred_languages),
     ("_CFNotificationCenterPostNotification", notification_center_post),
     ("_CFNotificationCenterRemoveEveryObserver", notification_remove_every),

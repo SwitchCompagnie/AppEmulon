@@ -382,6 +382,8 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "ALAssetsLibrary", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "CATextLayer", superclass: Some("CALayer"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "NSDataDetector", superclass: Some("NSRegularExpression"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "AVCaptureStillImageOutput", superclass: Some("AVCaptureOutput"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "AVCaptureVideoPreviewLayer", superclass: Some("CALayer"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "AVAssetReader", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "AVAssetReaderOutput", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "AVAssetReaderTrackOutput", superclass: Some("AVAssetReaderOutput"), class_methods: &[], instance_methods: &[] },
