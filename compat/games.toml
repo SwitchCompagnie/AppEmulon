@@ -1,0 +1,27 @@
+[[game]]
+name = "Temple Run"
+bundle_id = "com.imangi.templerun"
+version = "1.5"
+score = 7
+status = "Playable"
+
+[[game]]
+name = "Nyan Cat Adventure"
+bundle_id = "com.21stgames.nyancatadventure"
+version = "1.0"
+score = 7
+status = "Playable"
+
+[[game]]
+name = "Zuma's Revenge HD (iPad)"
+bundle_id = "com.popcap.ios.ZumaHD"
+version = "1.1"
+score = 7
+status = "Playable"
+
+[[game]]
+name = "Asphalt 5"
+bundle_id = "com.gameloft.Asphalt5"
+version = "1.1.0"
+score = 7
+status = "Playable"

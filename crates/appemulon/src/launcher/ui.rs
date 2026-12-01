@@ -2,9 +2,11 @@ use crate::library::{self, Entry, Status};
 use crate::runner::{self, Finished, Report, Running};
 use crate::theme::{self, AMBER, BG, FG, GREEN, LINE, MUTED, PINK, PURPLE, SURFACE};
 use eframe::egui::{self, Align, Color32, Layout, RichText, TextureHandle, Vec2};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
+
+mod cards;
 
 type ImportResult = Result<Entry, (PathBuf, String)>;
 
@@ -23,7 +25,7 @@ struct ReportView {
 pub struct App {
     data: PathBuf,
     entries: Vec<Entry>,
-    icons: HashMap<PathBuf, Option<TextureHandle>>,
+    browse: cards::Browse,
     importing: usize,
     tx: Sender<ImportResult>,
     rx: Receiver<ImportResult>,
@@ -218,7 +220,8 @@ impl App {
         let (tx, rx) = channel();
         let (check_tx, check_rx) = channel();
         let signature = runner::emulator_signature();
-        let mut app = App { data, entries, icons: HashMap::new(), importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None, launch_choice: None, phone_view: false, tilt_angle: DEFAULT_TILT };
+        let browse = cards::Browse::new(&cc.egui_ctx, &data);
+        let mut app = App { data, entries, browse, importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None, launch_choice: None, phone_view: false, tilt_angle: DEFAULT_TILT };
         app.tilt_angle = load_tilt(&app.data);
         app.start_checks(&cc.egui_ctx);
         let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
@@ -302,6 +305,7 @@ impl App {
     }
 
     fn save(&mut self) {
+        self.browse.forget_logs();
         if let Err(e) = library::save(&self.data, &self.entries) {
             self.notice = Some(format!("could not save the library: {e}"));
         }
@@ -316,9 +320,7 @@ impl App {
                         let last = old.last_played;
                         let keep = if e.status == Status::Encrypted { Status::Encrypted } else { old.status.clone() };
                         *old = Entry { last_played: last, status: keep, ..e };
-                        if let Some(icon) = &old.icon {
-                            self.icons.remove(icon);
-                        }
+                        self.browse.forget_art(&self.data, old);
                     } else {
                         self.entries.push(e);
                     }
@@ -344,19 +346,6 @@ impl App {
         }
     }
 
-    fn icon(&mut self, ctx: &egui::Context, path: &Option<PathBuf>) -> Option<TextureHandle> {
-        let p = path.as_ref()?;
-        if let Some(t) = self.icons.get(p) {
-            return t.clone();
-        }
-        let tex = std::fs::read(p).ok().and_then(|b| appemulon_runtime::decode_png(&b)).map(|(w, h, rgba)| {
-            let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-            ctx.load_texture(p.to_string_lossy(), img, egui::TextureOptions::LINEAR)
-        });
-        self.icons.insert(p.clone(), tex.clone());
-        tex
-    }
-
     fn launch(&mut self, index: usize, phone: bool) {
         if self.running.is_some() {
             return;
@@ -374,6 +363,11 @@ impl App {
     }
 
     fn finish(&mut self, f: Finished) {
+        if let Some(id) = self.entries.get(f.index).map(|e| e.bundle_id.clone()) {
+            if let Err(e) = self.browse.record_play(&self.data, &id, f.played.as_secs()) {
+                self.notice = Some(format!("could not save the play time: {e}"));
+            }
+        }
         let Some(entry) = self.entries.get_mut(f.index) else { return };
         let log_path = entry.log_path(&self.data);
         if let Some(dir) = log_path.parent() {
@@ -518,97 +512,6 @@ impl App {
             Status::Crashed(s) => Some(crash_reason(s)),
             Status::Damaged => Some("This copy is damaged and cannot run.".into()),
             _ => None,
-        }
-    }
-
-    fn list(&mut self, ui: &mut egui::Ui) {
-        let mut order: Vec<usize> = (0..self.entries.len()).collect();
-        order.sort_by_key(|i| std::cmp::Reverse(self.entries[*i].recency()));
-        let needle = self.filter.to_lowercase();
-        let mut play = None;
-        let mut details = None;
-        let mut remove = None;
-        let busy = self.running.is_some();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.add_space(14.0);
-            for i in order {
-                let e = self.entries[i].clone();
-                if !needle.is_empty() && !e.name.to_lowercase().contains(&needle) && !e.bundle_id.to_lowercase().contains(&needle) {
-                    continue;
-                }
-                let tex = self.icon(ui.ctx(), &e.icon);
-                let playing = self.running.as_ref().is_some_and(|r| r.index == i);
-                let resp = egui::Frame::new().fill(SURFACE).stroke(egui::Stroke::new(1.0_f32, if playing { GREEN } else { LINE })).corner_radius(18).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        match &tex {
-                            Some(t) => {
-                                ui.add(egui::Image::new((t.id(), Vec2::splat(68.0))).corner_radius(16));
-                            }
-                            None => {
-                                let (r, _) = ui.allocate_exact_size(Vec2::splat(68.0), egui::Sense::hover());
-                                theme::gradient_rect(ui.painter(), r, PURPLE, PINK);
-                                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, e.name.chars().next().unwrap_or('?'), egui::FontId::new(28.0, theme::title()), Color32::WHITE);
-                            }
-                        }
-                        ui.add_space(10.0);
-                        let buttons_w = if e.log_path(&self.data).exists() { 350.0 } else { 250.0 };
-                        let text_w = (ui.available_width() - buttons_w).max(140.0);
-                        ui.allocate_ui_with_layout(Vec2::new(text_w, 68.0), Layout::top_down(Align::Min), |ui| {
-                            ui.set_max_width(text_w);
-                            ui.add_space(2.0);
-                            ui.add(egui::Label::new(RichText::new(&e.name).size(19.0).strong().color(FG)).truncate());
-                            let mut meta = Vec::new();
-                            if !e.version.is_empty() {
-                                meta.push(format!("Version {}", e.version));
-                            }
-                            if !e.min_os.is_empty() {
-                                meta.push(format!("iOS {}+", e.min_os));
-                            }
-                            ui.add(egui::Label::new(theme::caps(&meta.join("   ·   "), 10.0).color(MUTED)).truncate());
-                            ui.horizontal(|ui| {
-                                let checking = self.checking.contains(&e.path);
-                                Self::status_chip(ui, &e, checking);
-                                if let Some(t) = Self::status_text(&e).filter(|_| !checking) {
-                                    ui.add(egui::Label::new(RichText::new(t).size(13.0).color(MUTED)).truncate());
-                                }
-                            });
-                        });
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.add(theme::secondary("Remove")).on_hover_text("Remove from the library (your .ipa file is kept)").clicked() {
-                                remove = Some(i);
-                            }
-                            if e.log_path(&self.data).exists() && ui.add(theme::secondary("Details")).clicked() {
-                                details = Some(i);
-                            }
-                            let can_play = !busy && e.status != Status::Encrypted;
-                            let label = if playing { "Running" } else { "▶  Launch" };
-                            if ui.add_enabled(can_play, theme::primary(label).min_size(Vec2::new(112.0, 38.0))).clicked() {
-                                play = Some(i);
-                            }
-                            if playing {
-                                theme::spinner(ui, 24.0);
-                            }
-                        });
-                    });
-                });
-                if resp.response.hovered() && !playing {
-                    ui.painter().rect_stroke(resp.response.rect, 18.0, egui::Stroke::new(1.0_f32, PURPLE.gamma_multiply(0.8)), egui::StrokeKind::Inside);
-                }
-                ui.add_space(10.0);
-            }
-        });
-        if let Some(i) = play {
-            self.launch_choice = Some(i);
-        }
-        if let Some(i) = details {
-            self.show_details(i);
-        }
-        if let Some(i) = remove {
-            if !busy {
-                self.entries.remove(i);
-                self.save();
-            }
         }
     }
 
@@ -865,7 +768,7 @@ impl eframe::App for App {
             if self.entries.is_empty() {
                 self.empty_state(ui);
             } else {
-                self.list(ui);
+                self.grid(ui);
             }
         });
         self.report_window(ctx);

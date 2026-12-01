@@ -2,7 +2,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const LOG_LIMIT: usize = 4 << 20;
 
@@ -27,6 +27,7 @@ pub struct Finished {
     pub success: bool,
     pub stopped_by_user: bool,
     pub log: String,
+    pub played: Duration,
 }
 
 fn emulator_exe() -> PathBuf {
@@ -131,10 +132,10 @@ impl Running {
             Ok(Some(status)) => {
                 std::thread::sleep(std::time::Duration::from_millis(50));
                 let log = self.log.lock().map(|l| l.clone()).unwrap_or_default();
-                Some(Finished { index: self.index, success: status.success(), stopped_by_user: false, log })
+                Some(Finished { index: self.index, success: status.success(), stopped_by_user: false, log, played: self.started.elapsed() })
             }
             Ok(None) => None,
-            Err(e) => Some(Finished { index: self.index, success: false, stopped_by_user: false, log: format!("could not query the emulator process: {e}") }),
+            Err(e) => Some(Finished { index: self.index, success: false, stopped_by_user: false, log: format!("could not query the emulator process: {e}"), played: self.started.elapsed() }),
         }
     }
 
@@ -142,7 +143,7 @@ impl Running {
         let _ = self.child.kill();
         let _ = self.child.wait();
         let log = self.log.lock().map(|l| l.clone()).unwrap_or_default();
-        Finished { index: self.index, success: true, stopped_by_user: true, log }
+        Finished { index: self.index, success: true, stopped_by_user: true, log, played: self.started.elapsed() }
     }
 }
 
