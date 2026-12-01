@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 use zip::ZipArchive;
@@ -40,28 +40,59 @@ pub fn locate_app(path: &Path, work: &Path) -> Result<PathBuf, BundleError> {
     )))
 }
 
-fn extract_ipa(ipa: &Path, work: &Path) -> Result<(), BundleError> {
-    fs::create_dir_all(work)?;
-    let file = fs::File::open(ipa)?;
-    let mut archive = ZipArchive::new(file)?;
-    for i in 0..archive.len() {
+fn extract_ipa(ipa: &Path, dest: &Path) -> Result<(), BundleError> {
+    let name = dest.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "app".into());
+    let staging = dest.with_file_name(format!("{name}.extracting-{}", std::process::id()));
+    if staging.exists() {
+        fs::remove_dir_all(&staging)?;
+    }
+    fs::create_dir_all(&staging)?;
+    if let Err(e) = extract_all(ipa, &staging) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(e);
+    }
+    if dest.join("Payload").is_dir() {
+        fs::remove_dir_all(&staging)?;
+        return Ok(());
+    }
+    if dest.exists() {
+        fs::remove_dir_all(dest)?;
+    }
+    fs::rename(&staging, dest)?;
+    Ok(())
+}
+
+fn extract_all(ipa: &Path, out: &Path) -> Result<(), BundleError> {
+    let count = ZipArchive::new(fs::File::open(ipa)?)?.len();
+    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 8).min(count.max(1));
+    std::thread::scope(|s| {
+        let handles: Vec<_> = (0..workers).map(|first| s.spawn(move || extract_share(ipa, out, first, workers))).collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|_| Err(BundleError::Msg("an extraction thread panicked".into()))))
+            .collect::<Result<Vec<()>, BundleError>>()
+    })?;
+    Ok(())
+}
+
+fn extract_share(ipa: &Path, out: &Path, first: usize, step: usize) -> Result<(), BundleError> {
+    let mut archive = ZipArchive::new(fs::File::open(ipa)?)?;
+    for i in (first..archive.len()).step_by(step) {
         let mut file = archive.by_index(i)?;
         let name = file
             .enclosed_name()
-            .ok_or_else(|| BundleError::Msg("bad zip path".into()))?
-            .to_path_buf();
-        let out = work.join(&name);
+            .ok_or_else(|| BundleError::Msg("bad zip path".into()))?;
+        let path = out.join(&name);
         if file.name().ends_with('/') {
-            fs::create_dir_all(&out)?;
+            fs::create_dir_all(&path)?;
             continue;
         }
-        if let Some(parent) = out.parent() {
+        if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut outfile = fs::File::create(&out)?;
-        let mut buf = Vec::new();
-        file.read_to_end(&mut buf)?;
-        outfile.write_all(&buf)?;
+        let mut outfile = io::BufWriter::with_capacity(1 << 20, fs::File::create(&path)?);
+        io::copy(&mut file, &mut outfile)?;
+        outfile.flush()?;
     }
     Ok(())
 }

@@ -19,6 +19,7 @@ pub struct Dyld {
     fn_table: HashMap<&'static str, HostFn>,
     data_table: HashMap<&'static str, frameworks::DataFn>,
     defined: Vec<(u32, String)>,
+    local: HashMap<String, GuestPtr>,
 }
 
 impl Dyld {
@@ -45,6 +46,10 @@ impl Dyld {
             })
             .collect();
         defined.sort();
+        let mut local = HashMap::new();
+        for s in image.symbols.iter().filter(|s| s.is_defined_sect()) {
+            local.entry(s.name.clone()).or_insert(s.n_value as u32 | ((s.n_desc & 0x0008) != 0) as u32);
+        }
         Dyld {
             image,
             host_fns: Vec::new(),
@@ -53,6 +58,7 @@ impl Dyld {
             fn_table,
             data_table,
             defined,
+            local,
         }
     }
 
@@ -185,7 +191,7 @@ pub fn lookup_existing(m: &mut Machine, name: &str) -> Option<GuestPtr> {
     let known = m.dyld.symbols.contains_key(name)
         || m.dyld.fn_table.contains_key(name)
         || m.dyld.data_table.contains_key(name)
-        || m.dyld.image.symbols.iter().any(|s| s.name == name && s.is_defined_sect())
+        || m.dyld.local.contains_key(name)
         || name.strip_prefix("_OBJC_CLASS_$_").is_some_and(|c| m.objc.class_named(c).is_some());
     if known {
         resolve_symbol(m, name).ok()
@@ -228,15 +234,8 @@ pub fn resolve_symbol(m: &mut Machine, name: &str) -> Result<GuestPtr, String> {
     } else if let Some(class) = name.strip_prefix("_OBJC_EHTYPE_$_") {
         crate::objc::ehtype_symbol(m, class)
             .ok_or_else(|| format!("missing exception type for class {class}"))?
-    } else if let Some(local) = m
-        .dyld
-        .image
-        .symbols
-        .iter()
-        .find(|s| s.name == name && s.is_defined_sect())
-    {
-        let thumb = (local.n_desc & 0x0008) != 0;
-        (local.n_value as u32) | thumb as u32
+    } else if let Some(local) = m.dyld.local.get(name).copied() {
+        local
     } else {
         host_fn_trampoline(m, name, unimplemented_function)
     };
@@ -343,7 +342,7 @@ fn apply_bind(m: &mut Machine, b: &BindAction) -> Result<(), String> {
 }
 
 fn local_definition(m: &Machine, name: &str) -> Option<GuestPtr> {
-    m.dyld.image.symbols.iter().find(|s| s.name == name && s.is_defined_sect()).map(|s| s.n_value as u32 | ((s.n_desc & 0x0008) != 0) as u32)
+    m.dyld.local.get(name).copied()
 }
 
 fn patch_mov_imm(word: u32, imm: u32) -> Option<u32> {

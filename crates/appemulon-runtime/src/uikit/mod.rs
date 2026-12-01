@@ -10,6 +10,7 @@ pub mod extras;
 pub mod geometry;
 pub mod gesture;
 pub mod icon;
+pub mod launch;
 pub mod image;
 pub mod imageview;
 pub mod layer;
@@ -460,8 +461,13 @@ pub fn set_device_orientation(m: &mut Machine, o: i32) {
     m.fw.uikit.device_orientation = o;
     let (dw, dh) = display_size(m);
     let s = screen_scale();
-    if let Some(h) = m.fw.uikit.host.as_mut() {
-        h.set_size((dw * s) as u32, (dh * s) as u32);
+    let (w, h) = ((dw * s) as u32, (dh * s) as u32);
+    let Some(host) = m.fw.uikit.host.as_mut() else {
+        return;
+    };
+    host.set_size(w, h);
+    if host.showing_splash() {
+        launch::show(m, o, w, h);
     }
 }
 

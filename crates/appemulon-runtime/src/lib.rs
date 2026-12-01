@@ -122,6 +122,10 @@ impl Machine {
         self.fw.uikit.phone.as_ref().and_then(|p| p.lock().ok().map(|s| s.clients > 0)).unwrap_or(false)
     }
 
+    pub fn open_window(&mut self) {
+        uikit::app::open_host_window(self);
+    }
+
     pub fn unimplemented_imports(&self) -> Vec<String> {
         dyld::unimplemented_imports(self)
     }
@@ -304,6 +308,7 @@ impl Machine {
                         thread::run_ready_threads(self);
                         self.last_preempt = Instant::now();
                     }
+                    self.keep_host_alive();
                 }
                 RunExit::Fault(msg) => {
                     if !crate::libc::extra3::deliver_fault(self) {
@@ -311,6 +316,12 @@ impl Machine {
                     }
                 }
             }
+        }
+    }
+
+    pub fn keep_host_alive(&mut self) {
+        if self.cpu.take_tick() {
+            uikit::app::keep_alive(self);
         }
     }
 
@@ -363,6 +374,9 @@ impl Machine {
             self.report_stats();
         }
         self.current_host_fn = prev;
+        if result.is_ok() {
+            self.keep_host_alive();
+        }
         if let Err(payload) = result {
             if let Some(u) = payload.downcast_ref::<GuestUnwind>() {
                 let boundary = if my_level == 0 {
