@@ -75,6 +75,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | Candy Ninja 2 | 1.1 | Reaches the main menu |
 | SAS: Zombie Assault 3 | 2.025 | Reaches the loadout menu |
 | Jumping Knights | 1.2.0 | Reaches the main menu |
+| SpongeBob JellyFish Jam | 3.0 | Reaches the language menu |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |

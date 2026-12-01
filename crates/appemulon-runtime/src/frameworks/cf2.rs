@@ -421,6 +421,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFStringCreateWithFormat", string_create_with_format),
     ("_CFStringCreateWithFormatAndArguments", string_create_with_format_and_arguments),
     ("_CFStringDelete", string_delete),
+    ("_CFStringInsert", string_insert),
+    ("_CFStringNormalize", string_normalize),
     ("_CFShow", show),
     ("_CFCharacterSetGetPredefined", character_set_get_predefined),
     ("_CFCharacterSetIsCharacterMember", character_set_is_character_member),
@@ -512,4 +514,25 @@ fn character_set_is_character_member(m: &mut Machine) {
     let (set, c): (Id, u32) = m.args();
     let r = crate::foundation::charset::contains(m, set, c & 0xffff);
     m.ret_bool(r);
+}
+
+fn string_insert(m: &mut Machine) {
+    let (s, idx, add): (Id, u32, Id) = m.args();
+    msg(m, s, "insertString:atIndex:", &[add, idx]);
+}
+
+fn string_normalize(m: &mut Machine) {
+    use unicode_normalization::UnicodeNormalization;
+    let (s, form): (Id, u32) = m.args();
+    let text = to_rust(m, s);
+    let out: String = match form {
+        0 => text.nfd().collect(),
+        1 => text.nfkd().collect(),
+        2 => text.nfc().collect(),
+        3 => text.nfkc().collect(),
+        _ => m.crash(&format!("CFStringNormalize: unknown normalization form {form}")),
+    };
+    let n = new_string(m, &out);
+    msg(m, s, "setString:", &[n]);
+    objc::release(m, n);
 }

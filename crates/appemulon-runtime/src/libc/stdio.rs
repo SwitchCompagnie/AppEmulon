@@ -811,8 +811,18 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_vsprintf", vsprintf),
     ("_vsnprintf", vsnprintf),
     ("_sscanf", sscanf),
+    ("_vsscanf", vsscanf),
     ("_fscanf", fscanf),
     ("_remove", remove),
     ("_unlink", remove),
     ("_rename", rename),
 ];
+
+fn vsscanf(m: &mut Machine) {
+    let (s, fmt, ap): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let input = m.mem().cstr_bytes(s).to_vec();
+    let fmt = m.mem().cstr_bytes(fmt).to_vec();
+    let mut va = VaList::from_pointer(ap);
+    let r = printf::scan(m, &input, &fmt, &mut va);
+    m.ret_i32(r);
+}

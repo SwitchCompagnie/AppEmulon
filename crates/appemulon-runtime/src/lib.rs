@@ -293,8 +293,8 @@ impl Machine {
                         *self.stats.samples.entry(pc).or_insert(0) += 1;
                     }
                     if self.threads.current.is_none() && !self.threads.list.is_empty() {
-                        self.last_preempt = Instant::now();
                         thread::run_ready_threads(self);
+                        self.last_preempt = Instant::now();
                     }
                 }
                 RunExit::Fault(msg) => self.crash(&msg),
@@ -307,8 +307,8 @@ impl Machine {
             return;
         }
         if self.threads.start_pending {
-            self.last_preempt = Instant::now();
             thread::run_ready_threads(self);
+            self.last_preempt = Instant::now();
             return;
         }
         self.preempt_counter = self.preempt_counter.wrapping_add(1);
@@ -319,8 +319,8 @@ impl Machine {
         if now.duration_since(self.last_preempt) < std::time::Duration::from_millis(4) {
             return;
         }
-        self.last_preempt = now;
         thread::run_ready_threads(self);
+        self.last_preempt = Instant::now();
     }
 
     fn dispatch_svc(&mut self, n: u32) {

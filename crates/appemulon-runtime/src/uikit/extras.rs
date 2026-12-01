@@ -58,7 +58,7 @@ fn set_status_bar_orientation(m: &mut Machine) {
     let (_this, _sel, o): (Id, Sel, i32) = m.args();
     m.fw.uikit.status_bar_orientation = o;
     let device = m.fw.uikit.device_orientation;
-    if matches!((o, device), (3, 4) | (4, 3)) && super::app::saved_orientation(m).is_none() {
+    if o != device && (1..=4).contains(&o) && super::app::saved_orientation(m).is_none() {
         super::set_device_orientation(m, o);
     }
 }

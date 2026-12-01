@@ -384,6 +384,13 @@ fn mkdir(m: &mut Machine) {
 fn getcwd(m: &mut Machine) {
     let (buf, size): (GuestPtr, u32) = m.args();
     let cwd = m.fs.cwd.clone();
+    if buf == 0 {
+        let need = (cwd.len() as u32 + 1).max(size);
+        let p = crate::libc::stdlib::guest_alloc(m, need);
+        m.mem_mut().write_cstr(p, cwd.as_bytes());
+        m.ret_u32(p);
+        return;
+    }
     if cwd.len() as u32 + 1 > size {
         set_errno(m, 34);
         m.ret_u32(0);
