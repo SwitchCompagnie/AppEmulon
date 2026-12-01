@@ -10,6 +10,7 @@ struct Accessibility {
     value: Id,
     element: Option<bool>,
     traits: u64,
+    language: Id,
 }
 
 #[derive(Default)]
@@ -84,6 +85,17 @@ fn set_acc_obj(m: &mut Machine, this: Id, v: Id, pick: fn(&mut Accessibility) ->
     let v = if v == NIL { NIL } else { msg(m, v, "copy", &[]) };
     let old = std::mem::replace(pick(acc(m, this)), v);
     objc::release(m, old);
+}
+
+fn set_acc_language(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    set_acc_obj(m, this, v, |a| &mut a.language);
+}
+
+fn acc_language(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<Accessibility>(m, this).map(|a| a.language).unwrap_or(NIL);
+    m.ret_u32(r);
 }
 
 fn set_acc_label(m: &mut Machine) {
@@ -361,6 +373,14 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         instance_methods: &[
             ("insertSubview:aboveSubview:", insert_above),
             ("insertSubview:belowSubview:", insert_below),
+        ],
+    },
+    CategoryTemplate {
+        class: "NSObject",
+        class_methods: &[],
+        instance_methods: &[
+            ("setAccessibilityLanguage:", set_acc_language),
+            ("accessibilityLanguage", acc_language),
             ("setAccessibilityLabel:", set_acc_label),
             ("accessibilityLabel", acc_label),
             ("setAccessibilityHint:", set_acc_hint),

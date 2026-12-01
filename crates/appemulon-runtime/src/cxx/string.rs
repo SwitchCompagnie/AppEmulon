@@ -328,6 +328,18 @@ fn assign_cstr_n(m: &mut Machine) {
     m.ret_u32(s);
 }
 
+fn internal_begin(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let r = data_ptr(m, s);
+    m.ret_u32(r);
+}
+
+fn internal_end(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let r = data_ptr(m, s) + length(m, s);
+    m.ret_u32(r);
+}
+
 fn copy_out(m: &mut Machine) {
     let (s, dest, n, pos): (GuestPtr, GuestPtr, u32, u32) = m.args();
     let data = contents(m, s);
@@ -941,6 +953,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSs6assignERKSs", assign_str),
     ("__ZNSs6assignERKSsmm", assign_str_range),
     ("__ZNKSs4copyEPcmm", copy_out),
+    ("__ZNKSs9_M_ibeginEv", internal_begin),
+    ("__ZNKSs7_M_iendEv", internal_end),
     ("__ZNSs7reserveEm", reserve),
     ("__ZNSs9_M_mutateEmmm", mutate_fn),
     ("__ZNSsC1EPKcRKSaIcE", ctor_cstr),

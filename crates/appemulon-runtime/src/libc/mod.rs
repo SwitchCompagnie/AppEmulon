@@ -58,6 +58,8 @@ pub struct State {
     pub xattrs: HashMap<(String, String), Vec<u8>>,
     pub ifaddrs: HashMap<GuestPtr, Vec<GuestPtr>>,
     pub unwinding: GuestPtr,
+    pub default_zone: GuestPtr,
+    pub keymgr: HashMap<u32, (GuestPtr, Option<u32>)>,
     pub atexit: Vec<(GuestPtr, GuestPtr)>,
     pub files: HashMap<GuestPtr, stdio::GuestFile>,
     pub file_pool: Vec<GuestPtr>,

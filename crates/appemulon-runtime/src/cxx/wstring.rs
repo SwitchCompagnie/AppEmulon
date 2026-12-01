@@ -245,6 +245,18 @@ fn compare_ptr(m: &mut Machine) {
     m.ret_i32(cmp(&a, &b));
 }
 
+fn compare_str(m: &mut Machine) {
+    let (s, o): (GuestPtr, GuestPtr) = m.args();
+    let a = contents(m, s);
+    let b = contents(m, o);
+    m.ret_i32(cmp(&a, &b));
+}
+
+fn allocator_ctor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    m.ret_u32(this);
+}
+
 fn leak_hard(m: &mut Machine) {
     let (s,): (GuestPtr,) = m.args();
     let rep = rep_of(m, s);
@@ -407,6 +419,11 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSbIwSt11char_traitsIwESaIwEE4findEwm", find_char),
     ("__ZNKSbIwSt11char_traitsIwESaIwEE5rfindEwm", rfind_char),
     ("__ZNKSbIwSt11char_traitsIwESaIwEE7compareEPKw", compare_ptr),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE7compareERKS2_", compare_str),
+    ("__ZNSaIwEC1Ev", allocator_ctor),
+    ("__ZNSaIwEC2Ev", allocator_ctor),
+    ("__ZNSaIwED1Ev", allocator_ctor),
+    ("__ZNSaIwED2Ev", allocator_ctor),
     ("__ZNSbIwSt11char_traitsIwESaIwEE12_M_leak_hardEv", leak_hard),
     ("__ZNSbIwSt11char_traitsIwESaIwEE4_Rep10_M_destroyERKS1_", rep_destroy),
     ("__ZNSbIwSt11char_traitsIwESaIwEE4swapERS2_", swap),

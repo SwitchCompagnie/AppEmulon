@@ -82,6 +82,132 @@ fn malloc_size(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn zone_size(m: &mut Machine) {
+    let (_zone, p): (GuestPtr, GuestPtr) = m.args();
+    let r = m.heap.capacity_of(p).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn zone_malloc(m: &mut Machine) {
+    let (_zone, size): (GuestPtr, u32) = m.args();
+    let p = guest_alloc(m, size);
+    m.ret_u32(p);
+}
+
+fn zone_calloc(m: &mut Machine) {
+    let (_zone, n, size): (GuestPtr, u32, u32) = m.args();
+    let total = n.checked_mul(size).unwrap_or_else(|| m.crash("malloc_zone_calloc size overflow"));
+    let p = m.heap.alloc(total);
+    m.mem_mut().fill(p, 0, total.max(1));
+    m.ret_u32(p);
+}
+
+fn zone_valloc(m: &mut Machine) {
+    let (_zone, size): (GuestPtr, u32) = m.args();
+    let p = guest_alloc(m, size.max(1).div_ceil(0x1000) * 0x1000);
+    m.ret_u32(p);
+}
+
+fn zone_free(m: &mut Machine) {
+    let (_zone, p): (GuestPtr, GuestPtr) = m.args();
+    free_ptr(m, p);
+}
+
+fn zone_realloc(m: &mut Machine) {
+    let (_zone, p, size): (GuestPtr, GuestPtr, u32) = m.args();
+    let r = realloc_ptr(m, p, size);
+    m.ret_u32(r);
+}
+
+fn zone_destroy(m: &mut Machine) {
+    let (_zone,): (GuestPtr,) = m.args();
+    m.crash("malloc_destroy_zone on the default malloc zone");
+}
+
+fn zone_memalign(m: &mut Machine) {
+    let (_zone, align, size): (GuestPtr, u32, u32) = m.args();
+    let p = if align > 16 { guest_alloc(m, size.max(align).next_power_of_two().max(0x1000)) } else { guest_alloc(m, size) };
+    m.ret_u32(p);
+}
+
+fn zone_free_definite(m: &mut Machine) {
+    let (_zone, p, _size): (GuestPtr, GuestPtr, u32) = m.args();
+    free_ptr(m, p);
+}
+
+fn malloc_default_zone(m: &mut Machine) {
+    if m.fw.libc.default_zone == 0 {
+        let z = m.alloc_static(64);
+        m.mem_mut().fill(z, 0, 64);
+        let t = crate::dyld::host_fn_trampoline;
+        let fns: [(u32, GuestPtr); 9] = [
+            (8, t(m, "<malloc zone size>", zone_size)),
+            (12, t(m, "<malloc zone malloc>", zone_malloc)),
+            (16, t(m, "<malloc zone calloc>", zone_calloc)),
+            (20, t(m, "<malloc zone valloc>", zone_valloc)),
+            (24, t(m, "<malloc zone free>", zone_free)),
+            (28, t(m, "<malloc zone realloc>", zone_realloc)),
+            (32, t(m, "<malloc zone destroy>", zone_destroy)),
+            (56, t(m, "<malloc zone memalign>", zone_memalign)),
+            (60, t(m, "<malloc zone free definite size>", zone_free_definite)),
+        ];
+        for (off, f) in fns {
+            m.mem_mut().write_u32(z + off, f);
+        }
+        let name = m.alloc_static_cstr("DefaultMallocZone");
+        m.mem_mut().write_u32(z + 36, name);
+        m.mem_mut().write_u32(z + 52, 6);
+        m.fw.libc.default_zone = z;
+    }
+    let r = m.fw.libc.default_zone;
+    m.ret_u32(r);
+}
+
+fn keymgr_lock(m: &mut Machine, key: u32) -> bool {
+    let me = crate::thread::current_id(m);
+    let owner = m.fw.libc.keymgr.get(&key).and_then(|e| e.1);
+    if owner.is_some_and(|o| o != me) && !crate::thread::wait_until(m, "a keymgr process-wide pointer lock", move |m| m.fw.libc.keymgr.get(&key).and_then(|e| e.1).is_none()) {
+        return false;
+    }
+    m.fw.libc.keymgr.entry(key).or_insert((0, None)).1 = Some(me);
+    true
+}
+
+fn keymgr_get_and_lock(m: &mut Machine) {
+    let (key,): (u32,) = m.args();
+    if !keymgr_lock(m, key) {
+        return;
+    }
+    let r = m.fw.libc.keymgr.get(&key).map(|e| e.0).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn keymgr_get_and_lock_2(m: &mut Machine) {
+    let (key, out): (u32, GuestPtr) = m.args();
+    if !keymgr_lock(m, key) {
+        return;
+    }
+    let r = m.fw.libc.keymgr.get(&key).map(|e| e.0).unwrap_or(0);
+    if out != 0 {
+        m.mem_mut().write_u32(out, r);
+    }
+    m.ret_i32(0);
+}
+
+fn keymgr_set_and_unlock(m: &mut Machine) {
+    let (key, ptr): (u32, GuestPtr) = m.args();
+    m.fw.libc.keymgr.insert(key, (ptr, None));
+    m.ret_i32(0);
+}
+
+fn keymgr_unlock(m: &mut Machine) {
+    let (key,): (u32,) = m.args();
+    if let Some(e) = m.fw.libc.keymgr.get_mut(&key) {
+        e.1 = None;
+    }
+    m.ret_i32(0);
+}
+
 fn posix_memalign(m: &mut Machine) {
     let (out, align, size): (GuestPtr, u32, u32) = m.args();
     if align > 16 {
@@ -427,6 +553,11 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_realloc", realloc),
     ("_free", free),
     ("_malloc_size", malloc_size),
+    ("_malloc_default_zone", malloc_default_zone),
+    ("__keymgr_get_and_lock_processwide_ptr", keymgr_get_and_lock),
+    ("__keymgr_get_and_lock_processwide_ptr_2", keymgr_get_and_lock_2),
+    ("__keymgr_set_and_unlock_processwide_ptr", keymgr_set_and_unlock),
+    ("__keymgr_unlock_processwide_ptr", keymgr_unlock),
     ("_posix_memalign", posix_memalign),
     ("_atoi", atoi),
     ("_atol", atoi),

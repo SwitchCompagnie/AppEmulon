@@ -22,25 +22,58 @@ pub struct State {
     log: Vec<Vec<(String, String)>>,
     msgs: HashMap<GuestPtr, Msg>,
     responses: HashMap<GuestPtr, (Vec<GuestPtr>, usize)>,
+    clients: HashMap<GuestPtr, (String, String, u32)>,
 }
 
 pub fn record(m: &mut Machine, message: &str) {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let sender = m.bundle.executable_name().to_string();
+    record_entry(m, message, 4, sender, "user".to_string());
+}
+
+fn record_entry(m: &mut Machine, message: &str, level: u32, sender: String, facility: String) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let id = m.fw.libc.asl.log.len() + 1;
     let entry = vec![
         ("ASLMessageID".to_string(), id.to_string()),
         ("Time".to_string(), now.to_string()),
         ("Host".to_string(), "localhost".to_string()),
         ("Sender".to_string(), sender),
-        ("Facility".to_string(), "user".to_string()),
+        ("Facility".to_string(), facility),
         ("PID".to_string(), "4242".to_string()),
         ("UID".to_string(), "501".to_string()),
         ("GID".to_string(), "501".to_string()),
-        ("Level".to_string(), "4".to_string()),
+        ("Level".to_string(), level.to_string()),
         ("Message".to_string(), message.to_string()),
     ];
     m.fw.libc.asl.log.push(entry);
+}
+
+fn asl_open(m: &mut Machine) {
+    let (ident, facility, opts): (GuestPtr, GuestPtr, u32) = m.args();
+    let sender = if ident == 0 { m.bundle.executable_name().to_string() } else { m.mem().cstr(ident) };
+    let facility = if facility == 0 { "user".to_string() } else { m.mem().cstr(facility) };
+    let h = m.heap.alloc(4);
+    m.fw.libc.asl.clients.insert(h, (sender, facility, opts));
+    m.ret_u32(h);
+}
+
+fn asl_close(m: &mut Machine) {
+    let (client,): (GuestPtr,) = m.args();
+    if m.fw.libc.asl.clients.remove(&client).is_some() {
+        m.heap.free(client);
+    }
+}
+
+fn asl_log(m: &mut Machine) {
+    let (client, _msg, level, fmt, mut va): (GuestPtr, GuestPtr, u32, GuestPtr, crate::abi::VaList) = m.args();
+    let f = m.mem().cstr_bytes(fmt).to_vec();
+    let text = String::from_utf8_lossy(&super::printf::format(m, &f, &mut va, true)).into_owned();
+    let (sender, facility, opts) = m.fw.libc.asl.clients.get(&client).cloned().unwrap_or_else(|| (m.bundle.executable_name().to_string(), "user".to_string(), 0));
+    if opts & 1 != 0 {
+        super::write_stderr(format!("{sender}: {text}\n").as_bytes());
+    }
+    record_entry(m, &text, level, sender, facility);
+    m.ret_i32(0);
 }
 
 fn new_msg(m: &mut Machine, pairs: Vec<(String, String, u32)>) -> GuestPtr {
@@ -209,6 +242,9 @@ fn asl_key(m: &mut Machine) {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_asl_new", asl_new),
+    ("_asl_open", asl_open),
+    ("_asl_close", asl_close),
+    ("_asl_log", asl_log),
     ("_asl_free", asl_free),
     ("_asl_set_query", asl_set_query),
     ("_asl_search", asl_search),

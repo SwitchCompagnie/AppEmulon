@@ -156,6 +156,34 @@ fn url_create_with_string(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn url_create_with_bytes(m: &mut Machine) {
+    let (_alloc, bytes, len, enc, base): (GuestPtr, GuestPtr, u32, u32, Id) = m.args();
+    let raw = m.mem().bytes(bytes, len).to_vec();
+    let text = match enc {
+        0x0600 | 0x0201 | 0x0500 | 0x08000100 => String::from_utf8_lossy(&raw).into_owned(),
+        _ => m.crash(&format!("CFURLCreateWithBytes with string encoding {enc:#x} is not implemented")),
+    };
+    let s = crate::foundation::string::new_autoreleased(m, &text);
+    let cls = objc::class_named(m, "NSURL");
+    let u = if base == NIL { msg(m, cls, "URLWithString:", &[s]) } else { msg(m, cls, "URLWithString:relativeToURL:", &[s, base]) };
+    let r = objc::retain(m, u);
+    m.ret_u32(r);
+}
+
+fn make_constant_string(m: &mut Machine) {
+    let (p,): (GuestPtr,) = m.args();
+    let s = m.mem().cstr(p);
+    let r = get_or_constant(m, &s);
+    m.ret_u32(r);
+}
+
+fn bundle_copy_localizations(m: &mut Machine) {
+    let (bundle,): (Id,) = m.args();
+    let a = msg(m, bundle, "localizations", &[]);
+    let r = objc::retain(m, a);
+    m.ret_u32(r);
+}
+
 fn uuid_create_from_string(m: &mut Machine) {
     let (_alloc, s): (GuestPtr, Id) = m.args();
     if s == NIL {
@@ -321,6 +349,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFHostStartInfoResolution", host_start_resolution),
     ("_CFHostGetAddressing", host_get_addressing),
     ("_CFURLCreateWithString", url_create_with_string),
+    ("_CFURLCreateWithBytes", url_create_with_bytes),
+    ("___CFStringMakeConstantString", make_constant_string),
+    ("_CFBundleCopyBundleLocalizations", bundle_copy_localizations),
     ("_CFUUIDCreateFromString", uuid_create_from_string),
 ];
 

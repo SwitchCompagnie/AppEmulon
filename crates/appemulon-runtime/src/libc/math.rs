@@ -49,6 +49,17 @@ fn c_fmodf(x: f32, y: f32) -> f32 {
     x % y
 }
 
+fn c_remainder(x: f64, y: f64) -> f64 {
+    if y == 0.0 || x.is_infinite() || x.is_nan() || y.is_nan() {
+        return f64::NAN;
+    }
+    x - (x / y).round_ties_even() * y
+}
+
+fn c_remainderf(x: f32, y: f32) -> f32 {
+    c_remainder(x as f64, y as f64) as f32
+}
+
 fn c_round(x: f64) -> f64 {
     x.round()
 }
@@ -100,6 +111,8 @@ f32_unary!(fabsf, f32::abs);
 f32_binary!(atan2f, f32::atan2);
 f32_binary!(powf, f32::powf);
 f32_binary!(fmodf, c_fmodf);
+f32_binary!(remainderf, c_remainderf);
+f64_binary!(remainder, c_remainder);
 f32_binary!(hypotf, f32::hypot);
 f32_binary!(fminf, f32::min);
 f32_binary!(fmaxf, f32::max);
@@ -326,6 +339,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_atan2f", atan2f),
     ("_powf", powf),
     ("_fmodf", fmodf),
+    ("_remainderf", remainderf),
+    ("_remainder", remainder),
     ("_hypotf", hypotf),
     ("_fminf", fminf),
     ("_fmaxf", fmaxf),
