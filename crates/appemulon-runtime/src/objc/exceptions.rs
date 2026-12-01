@@ -368,13 +368,14 @@ pub fn ehtype_symbol(m: &mut Machine, class: &str) -> Option<GuestPtr> {
 }
 
 pub fn throw_objc_exception(m: &mut Machine, obj: Id) -> ! {
-    if m.options.trace {
-        let data = m.objc.host::<crate::foundation::exception::ExceptionData>(obj).map(|d| (d.name, d.reason));
-        if let Some((n, r)) = data {
-            let n = if n == 0 { String::new() } else { crate::foundation::string::to_rust(m, n) };
-            let r = if r == 0 { String::new() } else { crate::foundation::string::to_rust(m, r) };
+    let data = m.objc.host::<crate::foundation::exception::ExceptionData>(obj).map(|d| (d.name, d.reason));
+    if let Some((n, r)) = data {
+        let n = if n == 0 { String::new() } else { crate::foundation::string::to_rust(m, n) };
+        let r = if r == 0 { String::new() } else { crate::foundation::string::to_rust(m, r) };
+        if m.options.trace {
             eprintln!("[trace] exception {n}: {r}");
         }
+        m.fw.libc.last_exception = format!("{n}: {r}");
     }
     let block = make_exception_object(m, Thrown::Objc(obj));
     unwind(m, block)

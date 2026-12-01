@@ -208,6 +208,19 @@ fn c_find_n(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn c_rfind_n(m: &mut Machine) {
+    let (s, p, pos, n): (GuestPtr, GuestPtr, u32, u32) = m.args();
+    let hay = contents(m, s);
+    let nd = m.mem().bytes(p, n).to_vec();
+    let r = if nd.len() > hay.len() {
+        NPOS
+    } else {
+        let start = (pos as usize).min(hay.len() - nd.len());
+        (0..=start).rev().find(|&i| hay[i..i + nd.len()] == nd[..]).map(|i| i as u32).unwrap_or(NPOS)
+    };
+    m.ret_u32(r);
+}
+
 fn c_find_first_of_n(m: &mut Machine) {
     let (s, p, pos, n): (GuestPtr, GuestPtr, u32, u32) = m.args();
     let hay = contents(m, s);
@@ -299,6 +312,17 @@ fn s_compare_sub_cstr(m: &mut Machine, w: u32) {
     let n1 = n1.min(i.size - pos);
     let n = unit_len(m, p, w);
     let r = compare_units(m, i.data + pos * w, n1, p, n, w);
+    m.ret_i32(r);
+}
+
+fn s_compare_sub_buf(m: &mut Machine, w: u32) {
+    let (s, pos, n1, p, n2): (GuestPtr, u32, u32, GuestPtr, u32) = m.args();
+    let i = info(m, s, w);
+    if pos > i.size {
+        out_of_range(m);
+    }
+    let n1 = n1.min(i.size - pos);
+    let r = compare_units(m, i.data + pos * w, n1, p, n2, w);
     m.ret_i32(r);
 }
 
@@ -590,6 +614,7 @@ both!(c_find, w_find, s_find);
 both!(c_rfind, w_rfind, s_rfind);
 both!(c_compare_cstr, w_compare_cstr, s_compare_cstr);
 narrow!(c_compare_sub_cstr, s_compare_sub_cstr);
+narrow!(c_compare_sub_buf, s_compare_sub_buf);
 both!(c_erase, w_erase, s_erase);
 both!(c_init_ptr_len, w_init_ptr_len, s_init_ptr_len);
 both!(c_init_ptr_len_reserve, w_init_ptr_len_reserve, s_init_ptr_len_reserve);
@@ -883,8 +908,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__112__rs_defaultclEv", rs_default_call),
     ("__ZNSt3__16__sortIRNS_6__lessIffEEPfEEvT0_S5_T_", sort_less_float),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE5rfindEcm", c_rfind),
+    ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE5rfindEPKcmm", c_rfind_n),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEPKc", c_compare_cstr),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEmmPKc", c_compare_sub_cstr),
+    ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEmmPKcm", c_compare_sub_buf),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE5eraseEmm", c_erase),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6__initEPKcm", c_init_ptr_len),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6__initEPKcmm", c_init_ptr_len_reserve),

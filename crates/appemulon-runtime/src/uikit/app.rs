@@ -36,6 +36,7 @@ pub fn pump_host(m: &mut Machine) {
     super::misc::deliver_accelerometer(m);
     super::scroll::animate_scroll_views(m);
     crate::frameworks::movieplayer::tick_movies(m);
+    crate::frameworks::avplayback::tick(m);
     super::textinput::tick(m);
     super::gesture::tick(m);
     super::animation::tick(m);

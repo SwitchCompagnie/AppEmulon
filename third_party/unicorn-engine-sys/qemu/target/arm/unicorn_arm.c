@@ -442,6 +442,7 @@ uc_err reg_write(void *_env, int mode, unsigned int regid, const void *value,
                 env->uc->thumb = (*(uint32_t *)value & 1);
             }
             env->regs[15] = (*(uint32_t *)value & ~1);
+            env->exclusive_addr = -1;
             *setpc = 1;
             break;
         case UC_ARM_REG_C1_C0_2:

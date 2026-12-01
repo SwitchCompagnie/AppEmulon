@@ -167,7 +167,12 @@ void HELPER(exit_atomic)(CPUArchState *env)
 
 void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot) {
     uc_engine *uc = p;
+    bool after_access = (in_delay_slot & 2) != 0;
 
+    in_delay_slot &= 1;
+    if (after_access && uc->invalid_error == UC_ERR_OK) {
+        return;
+    }
     if (cpu_loop_exit_requested(uc->cpu) && !in_delay_slot) {
         // There are stil something we have to before exiting to be compatible with previous behaviors
 

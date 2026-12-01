@@ -5,7 +5,7 @@ mod es1_shader;
 mod pvrtc;
 mod query;
 mod scale;
-mod tex;
+pub(crate) mod tex;
 
 use crate::frameworks::DataFn;
 use crate::objc::ClassTemplate;
@@ -491,11 +491,17 @@ fn delete_buffers(m: &mut Machine) {
 fn delete_vertex_arrays(m: &mut Machine) {
     let v = read_names(m);
     unsafe { host_gl(m).DeleteVertexArrays(v.len() as i32, v.as_ptr()) };
-    for a in v.into_iter().filter(|a| *a != 0) {
+    let old = m.fw.gles.vao;
+    for a in v.iter().copied().filter(|a| *a != 0) {
         m.fw.gles.vaos.remove(&a);
         if m.fw.gles.vao == a {
             m.fw.gles.vao = 0;
         }
+    }
+    if is_es1(m) {
+        let now = m.fw.gles.vao;
+        es1::vertex_array_bound(m, old, now);
+        es1::vertex_arrays_deleted(m, &v);
     }
 }
 
@@ -505,8 +511,12 @@ fn bind_vertex_array(m: &mut Machine) {
         return;
     }
     unsafe { host_gl(m).BindVertexArray(a) };
+    let old = m.fw.gles.vao;
     m.fw.gles.vao = a;
     m.fw.gles.vao_mut();
+    if is_es1(m) {
+        es1::vertex_array_bound(m, old, a);
+    }
 }
 
 pub fn current_binding(m: &Machine, pname: GLenum) -> i32 {

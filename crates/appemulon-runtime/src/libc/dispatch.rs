@@ -84,6 +84,8 @@ pub struct DispatchState {
     pub sema_waits: HashMap<u32, (GuestPtr, Option<f64>)>,
     pub specific: HashMap<(GuestPtr, GuestPtr), GuestPtr>,
     pub concurrent_attr: GuestPtr,
+    pub contexts: HashMap<GuestPtr, GuestPtr>,
+    pub finalizers: HashMap<GuestPtr, GuestPtr>,
 }
 
 fn tag(m: &mut Machine, p: GuestPtr, class: &str) {
@@ -610,11 +612,37 @@ fn dispatch_release(m: &mut Machine) {
     release_obj(m, q);
 }
 
+fn object_freed(m: &mut Machine, q: GuestPtr) {
+    let ctx = m.fw.libc.dispatch.contexts.remove(&q).unwrap_or(0);
+    if let Some(f) = m.fw.libc.dispatch.finalizers.remove(&q) {
+        if f != 0 {
+            push_main(m, MainWork::Function(f, ctx));
+        }
+    }
+}
+
+fn dispatch_set_context(m: &mut Machine) {
+    let (obj, ctx): (GuestPtr, GuestPtr) = m.args();
+    m.fw.libc.dispatch.contexts.insert(obj, ctx);
+}
+
+fn dispatch_get_context(m: &mut Machine) {
+    let (obj,): (GuestPtr,) = m.args();
+    let r = m.fw.libc.dispatch.contexts.get(&obj).copied().unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn dispatch_set_finalizer_f(m: &mut Machine) {
+    let (obj, f): (GuestPtr, GuestPtr) = m.args();
+    m.fw.libc.dispatch.finalizers.insert(obj, f);
+}
+
 pub fn release_obj(m: &mut Machine, q: GuestPtr) {
     if let Some(x) = m.fw.libc.dispatch.semaphores.get_mut(&q) {
         x.refcount = x.refcount.saturating_sub(1);
         if x.refcount == 0 {
             m.fw.libc.dispatch.semaphores.remove(&q);
+            object_freed(m, q);
         }
         return;
     }
@@ -626,6 +654,7 @@ pub fn release_obj(m: &mut Machine, q: GuestPtr) {
                     release_block(m, s.handler);
                 }
             }
+            object_freed(m, q);
         }
         return;
     }
@@ -633,6 +662,7 @@ pub fn release_obj(m: &mut Machine, q: GuestPtr) {
         x.refcount = x.refcount.saturating_sub(1);
         if x.refcount == 0 {
             m.fw.libc.dispatch.groups.remove(&q);
+            object_freed(m, q);
         }
         return;
     }
@@ -648,6 +678,7 @@ pub fn release_obj(m: &mut Machine, q: GuestPtr) {
     };
     if remove {
         m.fw.libc.dispatch.queues.remove(&q);
+        object_freed(m, q);
     }
 }
 
@@ -1044,6 +1075,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_dispatch_queue_create", dispatch_queue_create),
     ("_dispatch_retain", dispatch_retain),
     ("_dispatch_release", dispatch_release),
+    ("_dispatch_set_context", dispatch_set_context),
+    ("_dispatch_get_context", dispatch_get_context),
+    ("_dispatch_set_finalizer_f", dispatch_set_finalizer_f),
     ("_dispatch_set_target_queue", dispatch_set_target_queue),
     ("_dispatch_queue_get_label", dispatch_queue_get_label),
     ("_dispatch_time", dispatch_time),

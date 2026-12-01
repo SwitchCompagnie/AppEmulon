@@ -426,7 +426,36 @@ fn lseek(m: &mut Machine) {
     m.ret_u64(r as u64);
 }
 
-fn write_stat(m: &mut Machine, out: GuestPtr, meta: &std::fs::Metadata) {
+#[cfg(windows)]
+fn file_identity(f: &File) -> Option<(u32, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(HANDLE(f.as_raw_handle()), &mut info) }.ok()?;
+    Some((info.dwVolumeSerialNumber, (info.nFileIndexHigh as u64) << 32 | info.nFileIndexLow as u64))
+}
+
+#[cfg(windows)]
+fn path_identity(path: &Path) -> Option<(u32, u64)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(0x0200_0000).open(path).ok()?;
+    file_identity(&f)
+}
+
+#[cfg(unix)]
+fn file_identity(f: &File) -> Option<(u32, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    f.metadata().ok().map(|m| (m.dev() as u32, m.ino()))
+}
+
+#[cfg(unix)]
+fn path_identity(path: &Path) -> Option<(u32, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| (m.dev() as u32, m.ino()))
+}
+
+fn write_stat(m: &mut Machine, out: GuestPtr, meta: &std::fs::Metadata, id: Option<(u32, u64)>) {
     m.mem_mut().fill(out, 0, 108);
     let mode: u16 = if meta.is_dir() { 0o040755 } else { 0o100644 };
     let mtime = meta
@@ -435,11 +464,12 @@ fn write_stat(m: &mut Machine, out: GuestPtr, meta: &std::fs::Metadata) {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs() as u32)
         .unwrap_or(0);
+    let (dev, ino) = id.unwrap_or((1, 1));
     let mem = m.mem_mut();
-    mem.write_u32(out, 1);
+    mem.write_u32(out, dev);
     mem.write_u16(out + 4, mode);
     mem.write_u16(out + 6, 1);
-    mem.write_u64(out + 8, 1);
+    mem.write_u64(out + 8, ino);
     mem.write_u32(out + 16, 501);
     mem.write_u32(out + 20, 501);
     for ts in [28, 36, 44, 52] {
@@ -453,14 +483,15 @@ fn write_stat(m: &mut Machine, out: GuestPtr, meta: &std::fs::Metadata) {
 fn stat_path(m: &mut Machine, path: &str, out: GuestPtr) -> i32 {
     if let Some(hp) = m.fs.resolve(path) {
         if let Ok(meta) = std::fs::metadata(&hp.host) {
-            write_stat(m, out, &meta);
+            let id = path_identity(&hp.host);
+            write_stat(m, out, &meta, id);
             return 0;
         }
     }
     if m.fs.is_dir(path) {
         let meta = std::fs::metadata(Path::new(".")).ok();
         if let Some(meta) = meta {
-            write_stat(m, out, &meta);
+            write_stat(m, out, &meta, None);
             return 0;
         }
     }
@@ -485,12 +516,12 @@ fn stat(m: &mut Machine) {
 fn fstat(m: &mut Machine) {
     let (fd, out): (i32, GuestPtr) = m.args();
     let meta = match m.fw.libc.fds.get(&fd) {
-        Some(Fd::File(f)) => f.metadata().ok(),
+        Some(Fd::File(f)) => f.metadata().ok().map(|meta| (meta, file_identity(f))),
         _ => None,
     };
     match meta {
-        Some(meta) => {
-            write_stat(m, out, &meta);
+        Some((meta, id)) => {
+            write_stat(m, out, &meta, id);
             m.ret_i32(0);
         }
         None => {

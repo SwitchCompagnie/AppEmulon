@@ -8,6 +8,7 @@ const STATE_CANCELING: u32 = 2;
 const STATE_COMPLETED: u32 = 3;
 const KIND_DATA: u32 = 0;
 const KIND_DOWNLOAD: u32 = 1;
+const KIND_UPLOAD: u32 = 2;
 
 #[derive(Clone, Copy)]
 struct ConfigData {
@@ -327,7 +328,11 @@ fn make_task(m: &mut Machine, sess: Id, request: Id, handler: GuestPtr, kind: u3
         None => m.crash(&format!("{sess:#x} is not an NSURLSession")),
     };
     let handler = if handler == 0 { 0 } else { crate::libc::blocks::copy_block(m, handler) };
-    let cls_name = if kind == KIND_DOWNLOAD { "NSURLSessionDownloadTask" } else { "NSURLSessionDataTask" };
+    let cls_name = match kind {
+        KIND_DOWNLOAD => "NSURLSessionDownloadTask",
+        KIND_UPLOAD => "NSURLSessionUploadTask",
+        _ => "NSURLSessionDataTask",
+    };
     let cls = objc::class_named(m, cls_name);
     let o = alloc_object(m, cls);
     let request = objc::retain(m, request);
@@ -349,6 +354,26 @@ fn data_task_request(m: &mut Machine) {
 fn data_task_request_handler(m: &mut Machine) {
     let (this, _sel, req, handler): (Id, Sel, Id, GuestPtr) = m.args();
     let r = make_task(m, this, req, handler, KIND_DATA);
+    m.ret_u32(r);
+}
+
+fn upload_request(m: &mut Machine, req: Id, body: Id) -> Id {
+    let copy = objc::msg(m, req, "mutableCopy", &[]);
+    objc::msg(m, copy, "setHTTPBody:", &[body]);
+    autorelease(m, copy)
+}
+
+fn upload_task_request_data(m: &mut Machine) {
+    let (this, _sel, req, body): (Id, Sel, Id, Id) = m.args();
+    let req = upload_request(m, req, body);
+    let r = make_task(m, this, req, 0, KIND_UPLOAD);
+    m.ret_u32(r);
+}
+
+fn upload_task_request_data_handler(m: &mut Machine) {
+    let (this, _sel, req, body, handler): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let req = upload_request(m, req, body);
+    let r = make_task(m, this, req, handler, KIND_UPLOAD);
     m.ret_u32(r);
 }
 
@@ -596,6 +621,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("dataTaskWithRequest:completionHandler:", data_task_request_handler),
             ("dataTaskWithURL:", data_task_url),
             ("dataTaskWithURL:completionHandler:", data_task_url_handler),
+            ("uploadTaskWithRequest:fromData:", upload_task_request_data),
+            ("uploadTaskWithRequest:fromData:completionHandler:", upload_task_request_data_handler),
             ("downloadTaskWithRequest:", download_task_request),
             ("downloadTaskWithRequest:completionHandler:", download_task_request_handler),
             ("downloadTaskWithURL:", download_task_url),

@@ -1,4 +1,11 @@
 pub const HOST_TYPES: &[(&str, &str, &str)] = &[
+    ("AVPlayer", "status", "i@:"),
+    ("AVPlayer", "rate", "f@:"),
+    ("AVPlayer", "currentItem", "@@:"),
+    ("AVPlayerItem", "status", "i@:"),
+    ("AVPlayerItem", "loadedTimeRanges", "@@:"),
+    ("AVPlayerItem", "duration", "{?=qiIq}@:"),
+    ("AVPlayerItem", "isPlaybackLikelyToKeepUp", "c@:"),
     ("CMAccelerometerData", "acceleration", "{CMAcceleration=ddd}@:"),
     ("CMMotionManager", "accelerometerUpdateInterval", "d@:"),
     ("UIView", "accessibilityTraits", "Q@:"),

@@ -260,6 +260,7 @@ const FLOATUNDISF: [u32; 19] = [
 ];
 const MULDI3: [u32; 5] = [0xE00C0390, 0xE02CC291, 0xE0810290, 0xE081100C, 0xE12FFF1E];
 const STRLEN: [u32; 7] = [0xE1A0C000, 0xE4DC3001, 0xE3530000, 0x1AFFFFFC, 0xE04C0000, 0xE2400001, 0xE12FFF1E];
+const STRCMP: [u32; 7] = [0xE4D02001, 0xE4D13001, 0xE3520001, 0x21520003, 0x0AFFFFFA, 0xE0420003, 0xE12FFF1E];
 const FABS: [u32; 2] = [0xE3C11102, 0xE12FFF1E];
 const FABSF: [u32; 2] = [0xE3C00102, 0xE12FFF1E];
 
@@ -286,6 +287,7 @@ pub const GUEST_CODE: &[(&str, &[u32], bool)] = &[
     ("___floatundisf", &FLOATUNDISF, false),
     ("___muldi3", &MULDI3, false),
     ("_strlen", &STRLEN, false),
+    ("_strcmp", &STRCMP, false),
     ("_fabs", &FABS, false),
     ("_fabsf", &FABSF, false),
 ];
@@ -671,6 +673,17 @@ mod tests {
         let len = r.load(&STRLEN, false);
         let abs = r.load(&FABS, false);
         let absf = r.load(&FABSF, false);
+        let cmp = r.load(&STRCMP, false);
+        for n in 0..300u32 {
+            let a: Vec<u8> = (0..n % 40).map(|_| (r.next() % 3) as u8 + 0x7f).chain([0]).collect();
+            let b: Vec<u8> = (0..(n / 3) % 40).map(|_| (r.next() % 3) as u8 + 0x7f).chain([0]).collect();
+            r.cpu.mem_mut().write_bytes(BUF, &a);
+            r.cpu.mem_mut().write_bytes(BUF + 0x100 + n % 4, &b);
+            let got = r.call(cmp, [BUF, BUF + 0x100 + n % 4, 0, 0]).unwrap().0 as i32;
+            let want = a.iter().zip(b.iter()).find(|(x, y)| x != y || **x == 0).map(|(x, y)| *x as i32 - *y as i32).unwrap_or(0);
+            assert_eq!(got.signum(), want.signum(), "strcmp {a:?} {b:?}");
+            assert_eq!(got, want);
+        }
         for n in 0..300u32 {
             let s: Vec<u8> = (0..n).map(|_| (r.next() % 255) as u8 + 1).chain([0, 7]).collect();
             r.cpu.mem_mut().write_bytes(BUF + n % 4, &s);

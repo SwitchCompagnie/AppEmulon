@@ -28,15 +28,7 @@ fn sk_load_product(m: &mut Machine) {
 }
 
 pub const CLASSES: &[ClassTemplate] = &[
-    ClassTemplate { name: "AVAsset", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "AVURLAsset", superclass: Some("AVAsset"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "AVAudioMix", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "AVMutableAudioMix", superclass: Some("AVAudioMix"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "AVAudioMixInputParameters", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "AVMutableAudioMixInputParameters", superclass: Some("AVAudioMixInputParameters"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "AVAssetImageGenerator", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "AVPlayer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "AVPlayerItem", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "AVPlayerLayer", superclass: Some("CALayer"), class_methods: &[], instance_methods: &[] },
     ClassTemplate {
         name: "SKStoreProductViewController",

@@ -14,6 +14,7 @@ pub struct TimerData {
     pub scheduled: bool,
     pub thread: u32,
     pub firing: bool,
+    pub tolerance: f64,
 }
 
 pub struct RunLoopData {
@@ -543,6 +544,7 @@ fn create_timer(m: &mut Machine, cls: Class, interval: f64, target: Id, s: Sel, 
             scheduled: false,
             thread: 0,
             firing: false,
+            tolerance: 0.0,
         },
     );
     if schedule {
@@ -616,6 +618,19 @@ fn timer_user_info(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = m.objc.host::<TimerData>(this).map(|d| d.user_info).unwrap_or(0);
     m.ret_u32(r);
+}
+
+fn timer_tolerance(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<TimerData>(this).map(|d| d.tolerance).unwrap_or(0.0);
+    m.ret_f64(r);
+}
+
+fn timer_set_tolerance(m: &mut Machine) {
+    let (this, _sel, t): (Id, Sel, f64) = m.args();
+    if let Some(d) = m.objc.host_mut::<TimerData>(this) {
+        d.tolerance = t.max(0.0);
+    }
 }
 
 fn timer_interval(m: &mut Machine) {
@@ -767,6 +782,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("fire", timer_fire),
             ("userInfo", timer_user_info),
             ("timeInterval", timer_interval),
+            ("tolerance", timer_tolerance),
+            ("setTolerance:", timer_set_tolerance),
             ("fireDate", timer_fire_date),
             ("setFireDate:", timer_set_fire_date),
             ("dealloc", timer_dealloc),

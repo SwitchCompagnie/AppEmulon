@@ -294,6 +294,8 @@ pub const VALUE_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
     ("pointerValue", pointer_value),
     ("nonretainedObjectValue", pointer_value),
     ("objCType", objc_type),
+    ("CMTimeValue", cmtime_value),
+    ("CMTimeRangeValue", cmtime_range_value),
     ("isEqual:", is_equal),
     ("hash", hash),
     ("copyWithZone:", copy_with_zone),
@@ -303,6 +305,26 @@ fn copy_with_zone(m: &mut Machine) {
     let (this, _sel, _zone): (crate::objc::Id, crate::objc::Sel, GuestPtr) = m.args();
     let r = crate::objc::retain(m, this);
     m.ret_u32(r);
+}
+
+pub fn new_value_bytes(m: &mut Machine, bytes: Vec<u8>, ty: &str) -> Id {
+    let cls = crate::objc::class_named(m, "NSValue");
+    make(m, cls, bytes, ty)
+}
+
+fn struct_value(m: &mut Machine, len: usize) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let mut b = m.objc.host::<ValueData>(this).map(|d| d.bytes.clone()).unwrap_or_default();
+    b.resize(len, 0);
+    m.mem_mut().write_bytes(dest, &b);
+}
+
+fn cmtime_value(m: &mut Machine) {
+    struct_value(m, 24);
+}
+
+fn cmtime_range_value(m: &mut Machine) {
+    struct_value(m, 48);
 }
 
 pub fn new_value(m: &mut Machine, floats: &[f32], ty: &str) -> Id {
