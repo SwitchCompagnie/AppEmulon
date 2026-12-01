@@ -37,7 +37,7 @@ enum Cmd {
         screenshot: Option<PathBuf>,
         #[arg(long, default_value_t = 120)]
         screenshot_frame: u64,
-        #[arg(long = "tap", value_parser = parse_tap)]
+        #[arg(long = "tap", value_parser = appemulon::compat::catalog::parse_tap)]
         taps: Vec<(f32, f32, f64)>,
         #[arg(long)]
         phone: bool,
@@ -47,6 +47,10 @@ enum Cmd {
         pad: Vec<Vec<(f64, appemulon_host::PadInput)>>,
         #[arg(long, hide = true)]
         controls: Option<PathBuf>,
+    },
+    Compat {
+        #[command(subcommand)]
+        cmd: appemulon::compat::Command,
     },
 }
 
@@ -87,6 +91,7 @@ fn main() -> ExitCode {
             pad,
             controls,
         } => do_run(&input, &work, trace, stats, profile, screenshot, screenshot_frame, taps, phone, tilt_angle, pad.concat(), controls),
+        Cmd::Compat { cmd } => return appemulon::compat::main(cmd),
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,
@@ -95,17 +100,6 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-fn parse_tap(s: &str) -> Result<(f32, f32, f64), String> {
-    let parts: Vec<&str> = s.split(',').collect();
-    if parts.len() != 3 {
-        return Err("expected x,y,seconds in screen points".into());
-    }
-    let x = parts[0].trim().parse::<f32>().map_err(|e| e.to_string())?;
-    let y = parts[1].trim().parse::<f32>().map_err(|e| e.to_string())?;
-    let t = parts[2].trim().parse::<f64>().map_err(|e| e.to_string())?;
-    Ok((x, y, t))
 }
 
 fn parse_pad(s: &str) -> Result<Vec<(f64, appemulon_host::PadInput)>, String> {
