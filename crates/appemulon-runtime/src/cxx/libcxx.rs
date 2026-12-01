@@ -782,7 +782,68 @@ fn vt_bad_weak_ptr(m: &mut Machine) -> GuestPtr {
     p
 }
 
+fn tail_to(m: &mut Machine, symbol: &str, args: &[u32]) {
+    let target = match crate::dyld::resolve_symbol(m, symbol) {
+        Ok(a) => a,
+        Err(e) => m.crash(&format!("cannot resolve {symbol}: {e}")),
+    };
+    for (i, a) in args.iter().enumerate() {
+        m.cpu.set_reg(i, *a);
+    }
+    m.cpu.set_pc_with_thumb(target);
+}
+
+fn mutex_dtor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    crate::libc::sync::forget_mutex(m, this);
+    m.ret_u32(this);
+}
+
+fn mutex_lock(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    tail_to(m, "_pthread_mutex_lock", &[this]);
+}
+
+fn mutex_unlock(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    tail_to(m, "_pthread_mutex_unlock", &[this]);
+}
+
+fn cond_dtor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    crate::libc::sync::forget_cond(m, this);
+    m.ret_u32(this);
+}
+
+fn cond_notify_one(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    tail_to(m, "_pthread_cond_signal", &[this]);
+}
+
+fn cond_notify_all(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    tail_to(m, "_pthread_cond_broadcast", &[this]);
+}
+
+fn cond_wait(m: &mut Machine) {
+    let (this, lock): (GuestPtr, GuestPtr) = m.args();
+    let mutex = m.mem().read_u32(lock);
+    if mutex == 0 || m.mem().read_u8(lock + 4) == 0 {
+        m.crash("std::condition_variable::wait with a unique_lock that does not own its mutex");
+    }
+    tail_to(m, "_pthread_cond_wait", &[this, mutex]);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("__ZNSt3__15mutexD1Ev", mutex_dtor),
+    ("__ZNSt3__15mutexD2Ev", mutex_dtor),
+    ("__ZNSt3__15mutex4lockEv", mutex_lock),
+    ("__ZNSt3__15mutex6unlockEv", mutex_unlock),
+    ("__ZNSt3__118condition_variableD1Ev", cond_dtor),
+    ("__ZNSt3__118condition_variableD2Ev", cond_dtor),
+    ("__ZNSt3__118condition_variable10notify_oneEv", cond_notify_one),
+    ("__ZNSt3__118condition_variable10notify_allEv", cond_notify_all),
+    ("__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE", cond_wait),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE4findEcm", c_find),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE4findEPKcmm", c_find_n),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE13find_first_ofEPKcmm", c_find_first_of_n),

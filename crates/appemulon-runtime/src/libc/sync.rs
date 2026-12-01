@@ -67,6 +67,18 @@ fn mutex_free(m: &Machine, mx: GuestPtr) -> bool {
     m.fw.libc.sync.mutexes.get(&mx).is_none_or(|x| x.owner.is_none())
 }
 
+pub fn forget_mutex(m: &mut Machine, mx: GuestPtr) {
+    if mutex_free(m, mx) {
+        m.fw.libc.sync.mutexes.remove(&mx);
+    }
+}
+
+pub fn forget_cond(m: &mut Machine, c: GuestPtr) {
+    if m.fw.libc.sync.conds.get(&c).is_none_or(|x| x.waiting.is_empty()) {
+        m.fw.libc.sync.conds.remove(&c);
+    }
+}
+
 fn mutex_take(m: &mut Machine, mx: GuestPtr, depth: u32) {
     let me = thread::current_id(m);
     let s = mutex_state(m, mx);
