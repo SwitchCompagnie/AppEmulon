@@ -54,6 +54,13 @@ Each game was tested with the version shown. Another version of the same game ma
 | Family Feud Decades | 1.0 | Plays its intro movie |
 | Tony Hawk's Pro Skater 2 | 1.2.1 | Plays its intro movie |
 | LEGO Juniors Quest | 2.0.0.3 | Reaches the title screen |
+| PAC-MAN (iPad) | 1.0.2 | Reaches the title screen |
+| Tekken Bowl | 1.0.2 | Reaches gameplay |
+| Alert Meteor 2 | 1.3 | Reaches gameplay (use the turn button on the left to hold it upright) |
+| Alpine Racer | 1.0.0 | Reaches the character selection (use the turn button on the left to hold it upright) |
+| Real Soccer 2010 | 1.1.0 | Plays its intro |
+| Splatterhouse | 1.1.0 | Plays its intro (use the turn button on the left to hold it upright) |
+| N.O.V.A. 2 | 1.0.0 | Plays its intro cutscene |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |
