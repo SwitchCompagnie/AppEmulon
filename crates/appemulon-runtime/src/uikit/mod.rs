@@ -142,6 +142,7 @@ pub struct State {
     pub windows: Vec<Id>,
     pub all_windows: Vec<Id>,
     pub root_controllers: HashMap<Id, Id>,
+    pub root_views: HashMap<Id, Id>,
     pub rotating_windows: std::collections::HashSet<Id>,
     pub main_screen: Id,
     pub device: Id,

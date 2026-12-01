@@ -91,6 +91,7 @@ pub fn install_root(m: &mut Machine, win: Id, vc: Id) {
     appear(m, vc, true, false);
     fit_to_window(m, vc, win);
     add_subview(m, win, v);
+    m.fw.uikit.root_views.insert(win, v);
     appear(m, vc, false, false);
 }
 

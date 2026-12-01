@@ -795,6 +795,21 @@ fn window_make_key_and_visible(m: &mut Machine) {
     }
     m.fw.uikit.key_window = this;
     view_mut(m, this).hidden = false;
+    let vc = m.fw.uikit.root_controllers.get(&this).copied().unwrap_or(NIL);
+    if vc == NIL {
+        return;
+    }
+    let v = super::controller::loaded_view(m, vc);
+    if v == NIL || view_data(m, v).map(|d| d.superview) == Some(this) {
+        return;
+    }
+    let old = m.fw.uikit.root_views.get(&this).copied().unwrap_or(NIL);
+    if old != NIL && old != v && view_data(m, old).map(|d| d.superview) == Some(this) {
+        remove_from_superview(m, old);
+    }
+    super::controller::fit_to_window(m, vc, this);
+    add_subview(m, this, v);
+    m.fw.uikit.root_views.insert(this, v);
 }
 
 fn window_init_with_frame(m: &mut Machine) {
