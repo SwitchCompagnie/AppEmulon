@@ -18,6 +18,8 @@ pub struct Gfx {
     display: egl::Display,
     surface: egl::Surface,
     layer: *mut c_void,
+    config: egl::Config,
+    context: egl::Context,
 }
 
 #[link(name = "objc", kind = "dylib")]
@@ -51,6 +53,11 @@ fn library_dir() -> PathBuf {
 
 fn egl_err(what: &str, e: egl::Error) -> String {
     format!("ANGLE {what}: {e}")
+}
+
+fn new_context(egl: &Egl, display: egl::Display, config: egl::Config) -> Result<egl::Context, String> {
+    let ctx_attrs = [egl::CONTEXT_CLIENT_VERSION, 3, egl::NONE];
+    egl.create_context(display, config, None, &ctx_attrs).map_err(|e| format!("OpenGL ES 3.0 context unavailable through ANGLE: {e}"))
 }
 
 impl Gfx {
@@ -92,13 +99,19 @@ impl Gfx {
             .map_err(|e| egl_err("choose config", e))?
             .ok_or("ANGLE has no RGBA8 / depth 24 / stencil 8 OpenGL ES 3.0 configuration")?;
         let surface = unsafe { egl.create_window_surface(display, config, layer, None) }.map_err(|e| egl_err("window surface", e))?;
-        let ctx_attrs = [egl::CONTEXT_CLIENT_VERSION, 3, egl::NONE];
-        let context = egl
-            .create_context(display, config, None, &ctx_attrs)
-            .map_err(|e| format!("OpenGL ES 3.0 context unavailable through ANGLE: {e}"))?;
+        let context = new_context(&egl, display, config)?;
         egl.make_current(display, Some(surface), Some(surface), Some(context)).map_err(|e| egl_err("make current", e))?;
         let _ = egl.swap_interval(display, 1);
-        Ok(Gfx { window, egl, gles, display, surface, layer })
+        Ok(Gfx { window, egl, gles, display, surface, layer, config, context })
+    }
+
+    pub fn reset_context(&mut self) -> Result<(), String> {
+        let fresh = new_context(&self.egl, self.display, self.config)?;
+        self.egl.make_current(self.display, Some(self.surface), Some(self.surface), Some(fresh)).map_err(|e| egl_err("make current", e))?;
+        let _ = self.egl.destroy_context(self.display, self.context);
+        self.context = fresh;
+        let _ = self.egl.swap_interval(self.display, 1);
+        Ok(())
     }
 
     pub fn proc_address(&self, name: &CStr) -> *const c_void {

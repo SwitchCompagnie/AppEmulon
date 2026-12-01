@@ -14,7 +14,6 @@ pub use load::{load_image, run_load_methods};
 use crate::dyld::{host_fn_trampoline, Dyld};
 use crate::{frameworks, HostFn, Machine};
 use appemulon_cpu::GuestPtr;
-use std::any::Any;
 use std::collections::HashMap;
 
 pub type Id = u32;
@@ -34,19 +33,20 @@ pub struct ClassTemplate {
     pub instance_methods: &'static [(&'static str, HostFn)],
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Method {
     pub imp: GuestPtr,
     pub handle: GuestPtr,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Ivar {
     pub name: String,
     pub offset_ptr: GuestPtr,
     pub handle: GuestPtr,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ClassInfo {
     pub name: String,
     pub is_meta: bool,
@@ -62,6 +62,7 @@ pub struct ClassInfo {
 }
 
 #[derive(Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ObjC {
     pub classes: HashMap<Class, ClassInfo>,
     pub class_by_name: HashMap<String, Class>,
@@ -71,7 +72,7 @@ pub struct ObjC {
     cache: HashMap<(Class, Sel), GuestPtr>,
     pub refcounts: HashMap<Id, u32>,
     pub deallocating: std::collections::HashSet<Id>,
-    pub host_data: HashMap<Id, Box<dyn Any>>,
+    pub host_data: HashMap<Id, crate::savestate::HostBox>,
     pub pools: Vec<Vec<Id>>,
     pub protocols: HashMap<String, GuestPtr>,
     pub empty_cache: GuestPtr,
@@ -114,8 +115,8 @@ impl ObjC {
         self.host_data.get_mut(&id).and_then(|b| b.downcast_mut::<T>())
     }
 
-    pub fn set_host<T: 'static>(&mut self, id: Id, v: T) {
-        self.host_data.insert(id, Box::new(v));
+    pub fn set_host<T: 'static + serde::Serialize + serde::de::DeserializeOwned>(&mut self, id: Id, v: T) {
+        self.host_data.insert(id, crate::savestate::HostBox::new(v));
     }
 
     pub fn invalidate_cache(&mut self) {

@@ -11,7 +11,7 @@ const NS_NET_SERVICES_UNKNOWN: i32 = -72000;
 const NS_NET_SERVICES_NOT_FOUND: i32 = -72002;
 const NS_NET_SERVICES_ACTIVITY_IN_PROGRESS: i32 = -72003;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Session {
     session_id: Id,
     display_name: Id,
@@ -194,7 +194,7 @@ fn gk_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct VoiceChat {
     client: Id,
     muted: bool,
@@ -283,7 +283,7 @@ fn vc_set_volume(m: &mut Machine) {
     vc(m, this).volume = v.clamp(0.0, 1.0);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct NetService {
     domain: Id,
     kind: Id,
@@ -427,7 +427,7 @@ fn ns_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Browser {
     delegate: Id,
     searching: bool,
@@ -496,7 +496,7 @@ fn br_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     voice: Id,
 }
@@ -641,14 +641,14 @@ pub const CLASSES: &[ClassTemplate] = &[
 
 const STREAM_ERROR_DOMAIN_NET_SERVICES: u32 = 10;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct CfClient {
     callback: GuestPtr,
     info: GuestPtr,
     release: GuestPtr,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct CfNetService {
     name: Id,
     kind: Id,
@@ -656,7 +656,7 @@ struct CfNetService {
     client: CfClient,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct CfBrowser {
     client: CfClient,
     searching: bool,

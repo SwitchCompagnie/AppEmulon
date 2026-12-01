@@ -29,7 +29,7 @@ fn send_actions_for(m: &mut Machine) {
     super::misc::send_actions(m, this, events, NIL);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct ProgressData {
     progress: f32,
     style: i32,
@@ -157,7 +157,7 @@ fn progress_dealloc(m: &mut Machine) {
     super_call(m, "UIView", this, "dealloc", &[]);
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Segment {
     title: Id,
     image: Id,
@@ -165,6 +165,7 @@ struct Segment {
     width: f32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SegData {
     items: Vec<Segment>,
     selected: i32,
@@ -537,7 +538,7 @@ fn seg_dealloc(m: &mut Machine) {
     super_call(m, "UIControl", this, "dealloc", &[]);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct TableVcData {
     style: i32,
     table: Id,
@@ -655,7 +656,7 @@ fn tvc_dealloc(m: &mut Machine) {
 
 pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate { class: "UIControl", class_methods: &[], instance_methods: &[("sendActionsForControlEvents:", send_actions_for)] }];
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct PageData {
     pages: i32,
     current: i32,
@@ -844,6 +845,7 @@ fn page_dealloc(m: &mut Machine) {
     super_call(m, "UIControl", this, "dealloc", &[]);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct SliderData {
     value: f32,
     min: f32,
@@ -1109,7 +1111,7 @@ fn slider_dealloc(m: &mut Machine) {
     super_call(m, "UIControl", this, "dealloc", &[]);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct SwitchData {
     on: bool,
     on_tint: Id,

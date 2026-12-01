@@ -13,14 +13,30 @@ const KEEP: Duration = Duration::from_secs(60);
 const KEEP_FAILURE: Duration = Duration::from_secs(5);
 const LIMIT: Duration = Duration::from_secs(30);
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Entry {
     Pending,
-    Done(Instant, Result<Vec<IpAddr>, i32>),
+    Done(#[serde(with = "crate::savestate::moment")] Instant, Result<Vec<IpAddr>, i32>),
 }
 
 #[derive(Default, Clone)]
 pub struct Cache {
     map: Arc<Mutex<HashMap<String, Entry>>>,
+}
+
+impl serde::Serialize for Cache {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        let done: Vec<(&String, &Entry)> = map.iter().filter(|(_, e)| matches!(e, Entry::Done(..))).collect();
+        done.serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Cache {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let done: Vec<(String, Entry)> = serde::Deserialize::deserialize(d)?;
+        Ok(Cache { map: Arc::new(Mutex::new(done.into_iter().collect())) })
+    }
 }
 
 fn resolve(host: &str) -> Result<Vec<IpAddr>, i32> {

@@ -2,12 +2,14 @@ use super::string::to_rust;
 use crate::objc::{self, alloc_object, free_object, msg, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct UrlCacheData {
     memory: u32,
     disk: u32,
     entries: Vec<(String, Id)>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CachedResponseData {
     response: Id,
     data: Id,

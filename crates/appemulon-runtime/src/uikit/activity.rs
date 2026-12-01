@@ -20,7 +20,7 @@ const TYPES: &[(&str, &str)] = &[
     ("_UIActivityTypeSaveToCameraRoll", "com.apple.UIKit.activity.SaveToCameraRoll"),
 ];
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct ActivityData {
     items: Id,
     excluded: Id,

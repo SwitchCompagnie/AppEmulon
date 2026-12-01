@@ -28,6 +28,7 @@ const AL_PLAYING: i32 = 0x1012;
 const AL_PAUSED: i32 = 0x1013;
 const AL_STOPPED: i32 = 0x1014;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SourceData {
     pub buffer: u32,
     pub voice: Option<u64>,
@@ -76,6 +77,7 @@ impl Default for SourceData {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Listener {
     pub position: [f32; 3],
     pub velocity: [f32; 3],
@@ -90,7 +92,7 @@ impl Default for Listener {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub buffers: HashMap<u32, Arc<Sound>>,
     pub sources: HashMap<u32, SourceData>,

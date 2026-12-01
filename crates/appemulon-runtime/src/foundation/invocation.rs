@@ -2,12 +2,13 @@ use crate::objc::{self, alloc_object, autorelease, free_object, isa, ClassTempla
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SignatureData {
     pub types: Vec<String>,
     pub cstrs: Vec<GuestPtr>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct InvocationData {
     sig: Id,
     args: Vec<Vec<u8>>,
@@ -437,6 +438,7 @@ fn arguments_retained(m: &mut Machine) {
     m.ret_bool(r);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct InvokeFrame {
     tid: u32,
     inv: Id,

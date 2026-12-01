@@ -10,7 +10,7 @@ use appemulon_cpu::GuestPtr;
 
 const ROW: f32 = 44.0;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct PickerData {
     data_source: Id,
     delegate: Id,
@@ -433,7 +433,7 @@ fn picker_dealloc(m: &mut Machine) {
     call_view(m, this, "dealloc", &[]);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct SheetData {
     title: Id,
     delegate: Id,
@@ -630,7 +630,7 @@ fn sheet_dealloc(m: &mut Machine) {
     call_view(m, this, "dealloc", &[]);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct ImagePickerData {
     source: i32,
     allows_editing: bool,

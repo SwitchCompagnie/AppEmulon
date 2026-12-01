@@ -6,7 +6,7 @@ use crate::objc::{self, msg, msg_class, ClassTemplate, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Gradient {
     pub colors: Id,
     pub locations: Id,
@@ -15,7 +15,7 @@ pub struct Gradient {
     pub generation: u32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Geom {
     pub bounds: Rect,
     pub position: Point,
@@ -694,7 +694,7 @@ pub fn release_geom(m: &mut Machine, layer: Id) {
     crate::foundation::util::release_all(m, &all);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct LayerValues(Vec<(String, Id)>);
 
 fn value_for_undefined_key(m: &mut Machine) {

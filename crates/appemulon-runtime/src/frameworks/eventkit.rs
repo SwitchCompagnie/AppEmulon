@@ -3,7 +3,7 @@ use crate::objc::{self, alloc_object, autorelease, free_object, msg, msg_class, 
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct EventData {
     title: Id,
     location: Id,
@@ -18,30 +18,32 @@ pub struct EventData {
     rules: Vec<Id>,
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct AlarmData {
     offset: f64,
     date: Id,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct StoreData {
     events: Vec<Id>,
     calendar: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CalendarData {
     title: Id,
     identifier: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PredicateData {
     start: f64,
     end: f64,
     calendars: Vec<Id>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     next_id: u32,
 }
@@ -366,6 +368,7 @@ pub fn error_domain(m: &mut Machine) -> GuestPtr {
     c
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RecurrenceRule {
     frequency: u32,
     interval: u32,
@@ -378,11 +381,13 @@ pub struct RecurrenceRule {
     end: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RecurrenceEnd {
     date: Id,
     count: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct DayOfWeek {
     day: u32,
     week: i32,

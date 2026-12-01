@@ -1,7 +1,7 @@
 use crate::objc::{self, alloc_object, autorelease, isa, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum NumberData {
     Bool(bool),
     Int(i64),

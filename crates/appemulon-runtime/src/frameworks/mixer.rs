@@ -8,6 +8,7 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Sound {
     pub frames: Vec<f32>,
     pub rate: u32,
@@ -20,6 +21,7 @@ impl Sound {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Voice {
     pub sound: Arc<Sound>,
     pub pos: f64,
@@ -31,13 +33,14 @@ pub struct Voice {
     pub pan: (f32, f32),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Chunk {
     pub tag: u32,
     pub frames: Vec<f32>,
     pub rate: u32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct StreamVoice {
     pub chunks: VecDeque<Chunk>,
     pub pos: f64,
@@ -49,7 +52,7 @@ pub struct StreamVoice {
     pub looping: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Shared {
     voices: HashMap<u64, Voice>,
     streams: HashMap<u64, StreamVoice>,
@@ -57,10 +60,20 @@ struct Shared {
     out_rate: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Mixer {
     shared: Arc<Mutex<Shared>>,
+    #[serde(skip)]
     _stream: Option<cpal::Stream>,
     next: u64,
+}
+
+impl Mixer {
+    pub fn reopen(&mut self) {
+        if self._stream.is_none() {
+            self._stream = open_stream(self.shared.clone());
+        }
+    }
 }
 
 impl Default for Mixer {

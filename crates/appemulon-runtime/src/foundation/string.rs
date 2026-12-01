@@ -6,6 +6,7 @@ use crate::objc::{
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct StringData {
     pub s: String,
     pub cstr: Option<GuestPtr>,

@@ -10,7 +10,7 @@ const KIND_DATA: u32 = 0;
 const KIND_DOWNLOAD: u32 = 1;
 const KIND_UPLOAD: u32 = 2;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct ConfigData {
     identifier: Id,
     timeout_request: f64,
@@ -28,6 +28,7 @@ struct ConfigData {
     protocols: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct SessionData {
     config: Id,
     delegate: Id,
@@ -36,6 +37,7 @@ struct SessionData {
     invalidated: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct TaskData {
     session: Id,
     request: Id,

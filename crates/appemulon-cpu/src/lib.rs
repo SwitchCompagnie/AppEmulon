@@ -53,7 +53,7 @@ const GPRS: [RegisterARM; 16] = [
     RegisterARM::PC,
 ];
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CpuState {
     pub regs: [u32; 16],
     pub cpsr: u32,

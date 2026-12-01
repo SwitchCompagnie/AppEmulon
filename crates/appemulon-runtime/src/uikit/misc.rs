@@ -4,7 +4,7 @@ use crate::foundation::string::{new_autoreleased, to_rust};
 use crate::objc::{self, alloc_object, autorelease, free_object, msg, msg_send, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct ColorData {
     pub r: f32,
     pub g: f32,
@@ -116,6 +116,7 @@ pub fn color_of(m: &Machine, c: Id) -> ColorData {
     m.objc.host::<ColorData>(c).copied().unwrap_or(ColorData { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct FontData {
     pub size: f32,
     pub bold: bool,
@@ -274,6 +275,7 @@ fn device_noop1(m: &mut Machine) {
     let (_this, _sel, _a): (Id, Sel, u32) = m.args();
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AccelerometerData {
     pub delegate: Id,
     pub interval: f64,
@@ -318,6 +320,7 @@ fn accel_interval(m: &mut Machine) {
     m.ret_f64(r);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AccelerationData {
     x: f64,
     y: f64,
@@ -367,6 +370,7 @@ fn acc_t(m: &mut Machine) {
     acceleration_component(m, |a| a.t)
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct DisplayLinkData {
     pub target: Id,
     pub selector: Sel,
@@ -497,6 +501,7 @@ pub fn next_display_link_time(m: &Machine) -> Option<f64> {
         .fold(None, |a: Option<f64>, b| Some(a.map_or(b, |x| x.min(b))))
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PasteboardData {
     pub name: Id,
     pub items: Vec<(Id, Id)>,
@@ -631,6 +636,7 @@ fn pasteboard_name(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ControlData {
     pub targets: Vec<(Id, Sel, u32)>,
     pub enabled: bool,
@@ -1057,6 +1063,7 @@ fn control_dealloc(m: &mut Machine) {
     objc::call_imp(m, imp, &[this, s]);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct LabelData {
     pub text: Id,
     pub font: Id,
@@ -1380,6 +1387,7 @@ fn fitted_font(m: &mut Machine, this: Id, text: &str, font: Id, width: f32) -> I
     make_font(m, cls, target, bold, &name)
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SpinnerData {
     pub animating: bool,
     pub hides_when_stopped: bool,
@@ -1512,6 +1520,7 @@ fn spinner_draw_rect(m: &mut Machine) {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct WebViewData {
     pub delegate: Id,
     pub loading: bool,
@@ -1681,6 +1690,7 @@ fn webview_noop1(m: &mut Machine) {
     let (_this, _sel, _v): (Id, Sel, u32) = m.args();
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AlertData {
     pub title: Id,
     pub message: Id,

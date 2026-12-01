@@ -3,6 +3,7 @@ use crate::objc::{self, alloc_object, free_object, msg, ClassTemplate, Id, Sel, 
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct CfAllocator {
     info: u32,
     release: u32,

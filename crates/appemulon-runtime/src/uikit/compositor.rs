@@ -11,6 +11,7 @@ use std::collections::HashMap;
 const VS: &str = "attribute vec2 a_pos; attribute vec2 a_uv; varying vec2 v_uv; void main() { v_uv = a_uv; gl_Position = vec4(a_pos, 0.0, 1.0); }";
 const FS: &str = "precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform vec4 u_color; uniform float u_opaque; void main() { vec4 t = texture2D(u_tex, v_uv); t.a = mix(t.a, 1.0, u_opaque); gl_FragColor = t * u_color; }";
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Content {
     tex: u32,
     w: u32,
@@ -19,6 +20,7 @@ struct Content {
     size: (f32, f32),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct GlLayer {
     tex: u32,
     fbo: u32,
@@ -26,27 +28,42 @@ pub struct GlLayer {
     h: i32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Compositor {
+    #[serde(skip)]
     program: u32,
+    #[serde(skip)]
     vao: u32,
+    #[serde(skip)]
     vbo: u32,
+    #[serde(skip)]
     white: u32,
+    #[serde(skip)]
     u_color: i32,
+    #[serde(skip)]
     u_opaque: i32,
+    #[serde(skip)]
     u_tex: i32,
+    #[serde(skip)]
     views: HashMap<Id, Content>,
+    #[serde(skip)]
     patterns: HashMap<Id, (u32, f32, f32)>,
+    #[serde(skip)]
     videos: HashMap<Id, (u32, u32, u32, i32)>,
+    #[serde(skip)]
     gradients: HashMap<Id, (u32, u32, u32, u32)>,
     dirty_layers: std::collections::HashSet<Id>,
+    #[serde(skip)]
     gl_layers: HashMap<Id, GlLayer>,
     pub rb_layer: HashMap<u32, Id>,
     last_compose: f64,
     last_present: f64,
     view_draw_imp: u32,
+    #[serde(skip)]
     last_frame: u32,
+    #[serde(skip)]
     last_frame_size: (u32, u32),
+    #[serde(skip)]
     transition_shots: HashMap<Id, (u32, [i32; 4], (u32, u32))>,
 }
 

@@ -3,6 +3,7 @@ use crate::objc::{self, alloc_object, free_object, isa, msg, msg_class, ClassTem
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ViewData {
     pub bounds: Rect,
     pub center: Point,
@@ -26,6 +27,7 @@ pub struct ViewData {
     pub needs_display: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct LayerData {
     pub view: Id,
     pub contents_scale: f32,
@@ -34,12 +36,14 @@ pub struct LayerData {
     pub contents: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ControllerData {
     pub view: Id,
     pub nib_name: Id,
     pub title: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ScreenData;
 
 pub fn view_data(m: &Machine, v: Id) -> Option<&ViewData> {

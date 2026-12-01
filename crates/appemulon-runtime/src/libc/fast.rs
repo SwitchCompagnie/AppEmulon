@@ -163,7 +163,7 @@ pub fn install(m: &mut Machine, name: &str) -> Option<GuestPtr> {
     found
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     atomic: Vec<(GuestPtr, GuestPtr)>,
     trap: GuestPtr,

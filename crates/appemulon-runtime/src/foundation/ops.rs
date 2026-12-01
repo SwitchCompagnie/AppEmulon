@@ -5,7 +5,7 @@ use crate::{thread, Machine};
 use appemulon_cpu::GuestPtr;
 use std::collections::HashMap;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct OpData {
     cancelled: bool,
     executing: bool,
@@ -24,7 +24,7 @@ pub struct OpData {
     keep: Vec<Id>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct QueueData {
     ops: Vec<Id>,
     running: Vec<Id>,
@@ -34,7 +34,7 @@ pub struct QueueData {
     main: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     main_queue: Id,
     queues: Vec<Id>,

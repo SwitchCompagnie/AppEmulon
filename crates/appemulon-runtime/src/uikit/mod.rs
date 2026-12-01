@@ -126,7 +126,7 @@ pub fn screen_bounds() -> Rect {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Animation {
     pub duration: f64,
     pub delegate: Id,
@@ -140,8 +140,9 @@ pub struct Animation {
     pub from_current: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
+    #[serde(skip)]
     pub host: Option<appemulon_host::Host>,
     pub application: Id,
     pub delegate: Id,
@@ -179,7 +180,8 @@ pub struct State {
     pub imageview_data: HashMap<Id, imageview::ImageViewData>,
     pub image_contexts: Vec<image::ImageContext>,
     pub main_nib_objects: Vec<Id>,
-    pub ext: HashMap<(Id, std::any::TypeId), Box<dyn std::any::Any>>,
+    #[serde(with = "crate::savestate::typed_ext")]
+    pub ext: HashMap<(Id, std::any::TypeId), crate::savestate::HostBox>,
     pub glk_controllers: Vec<Id>,
     pub font_cache: HashMap<(objc::Class, String, u32, bool), Id>,
     pub glk_pending: Vec<Id>,
@@ -191,6 +193,7 @@ pub struct State {
     pub tilt: f32,
     pub lean: (f32, f32),
     pub tilt_angle: f64,
+    #[serde(skip)]
     pub phone: Option<std::sync::Arc<std::sync::Mutex<crate::phone::Shared>>>,
     pub phone_gravity: Option<(f64, f64, f64)>,
     pub phone_rotation: (f64, f64, f64),
@@ -431,12 +434,12 @@ pub fn linked_sdk_major(m: &Machine) -> u32 {
     linked_sdk_version(m).0
 }
 
-pub fn ext<T: Default + 'static>(m: &mut Machine, id: Id) -> &mut T {
+pub fn ext<T: Default + 'static + serde::Serialize + serde::de::DeserializeOwned>(m: &mut Machine, id: Id) -> &mut T {
     m.fw
         .uikit
         .ext
         .entry((id, std::any::TypeId::of::<T>()))
-        .or_insert_with(|| Box::new(T::default()))
+        .or_insert_with(|| crate::savestate::HostBox::new(T::default()))
         .downcast_mut::<T>()
         .expect("ext type")
 }
@@ -450,7 +453,7 @@ pub fn ext_get<T: 'static>(m: &Machine, id: Id) -> Option<&T> {
 }
 
 pub fn ext_take<T: 'static>(m: &mut Machine, id: Id) -> Option<T> {
-    m.fw.uikit.ext.remove(&(id, std::any::TypeId::of::<T>())).and_then(|b| b.downcast::<T>().ok()).map(|b| *b)
+    m.fw.uikit.ext.remove(&(id, std::any::TypeId::of::<T>())).and_then(|b| b.take::<T>().ok())
 }
 
 pub fn ext_forget(m: &mut Machine, id: Id) {

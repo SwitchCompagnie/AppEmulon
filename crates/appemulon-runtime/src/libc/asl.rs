@@ -12,12 +12,13 @@ const OP_SUBSTRING: u32 = 0x60;
 const OP_NUMERIC: u32 = 0x80;
 const OP_REGEX: u32 = 0x100;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Msg {
     pairs: Vec<(String, String, u32)>,
     strings: Vec<GuestPtr>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     log: Vec<Vec<(String, String)>>,
     msgs: HashMap<GuestPtr, Msg>,

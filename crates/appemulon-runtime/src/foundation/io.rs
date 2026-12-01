@@ -16,13 +16,21 @@ const EV_SPACE: u32 = 4;
 const EV_ERROR: u32 = 8;
 const EV_END: u32 = 16;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Source {
     Bytes { data: Vec<u8>, pos: usize },
-    File { path: String, file: Option<std::fs::File>, append: bool, out: bool },
+    File {
+        path: String,
+        #[serde(with = "crate::savestate::opt_file")]
+        file: Option<std::fs::File>,
+        append: bool,
+        out: bool,
+    },
     Memory(Vec<u8>),
     Buffer { ptr: GuestPtr, cap: u32, used: u32 },
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct StreamData {
     source: Source,
     status: u32,
@@ -34,7 +42,7 @@ pub struct StreamData {
     input: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     scheduled: Vec<Id>,
     process_info: Id,
@@ -467,7 +475,9 @@ pub fn pump(m: &mut Machine) {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct FileHandleData {
+    #[serde(with = "crate::savestate::opt_file")]
     file: Option<std::fs::File>,
     std: i32,
     fd: i32,
@@ -823,7 +833,7 @@ fn pi_uptime(m: &mut Machine) {
     m.ret_f64(r);
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct CondData {
     owner: Option<u32>,
     waiting: HashMap<u32, u64>,
@@ -938,6 +948,7 @@ fn c_set_name(m: &mut Machine) {
     objc::release(m, old);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PortData {
     port: u32,
     delegate: Id,

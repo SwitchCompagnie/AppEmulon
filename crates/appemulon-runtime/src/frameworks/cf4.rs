@@ -67,6 +67,7 @@ fn data_append_bytes(m: &mut Machine) {
     msg(m, d, "appendBytes:length:", &[bytes, n]);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct HostData {
     name: String,
     addresses: Id,

@@ -5,7 +5,7 @@ use crate::uikit::text::Coverage;
 use crate::{GuestStruct, HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub rgb_space: Id,
     pub gray_space: Id,
@@ -13,6 +13,7 @@ pub struct State {
     layers: std::collections::HashMap<Id, Vec<LayerSave>>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct LayerSave {
     data: GuestPtr,
     bpr: u32,
@@ -26,6 +27,7 @@ struct LayerSave {
     bounds: Option<(f32, f32, f32, f32)>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ImageData {
     pub width: u32,
     pub height: u32,
@@ -34,11 +36,12 @@ pub struct ImageData {
     pub gray: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ColorSpaceData {
     pub components: u32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct GState {
     ctm: Affine,
     fill: [f32; 4],
@@ -85,6 +88,7 @@ impl GState {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ContextData {
     data: GuestPtr,
     owned: bool,
@@ -2056,6 +2060,7 @@ fn get_ctm(m: &mut Machine) {
     m.ret_struct(dest, t);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct GradientData {
     stops: Vec<(f32, [f32; 4])>,
 }
@@ -2183,6 +2188,7 @@ fn draw_radial_gradient(m: &mut Machine) {
     paint_gradient(m, c, g, &f);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ProviderData {
     data: GuestPtr,
     size: u32,
@@ -2506,6 +2512,7 @@ fn bitmap_context_get_bpr(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct LayerData {
     ctx: Id,
     w: f32,
@@ -2564,6 +2571,7 @@ fn layer_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct FontFile {
     bytes: Vec<u8>,
 }
@@ -2964,6 +2972,7 @@ fn show_glyphs_at_point(m: &mut Machine) {
 }
 
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PathData {
     subpaths: Vec<Vec<(f32, f32)>>,
     current: Option<(f32, f32)>,
@@ -3901,6 +3910,7 @@ fn rect_divide(m: &mut Machine) {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PatternData {
     pub info: GuestPtr,
     pub bounds: Rect,

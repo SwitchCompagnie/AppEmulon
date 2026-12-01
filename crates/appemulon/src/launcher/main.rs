@@ -8,6 +8,7 @@ mod library;
 mod network;
 mod playtime;
 mod runner;
+mod saves;
 mod theme;
 mod ui;
 

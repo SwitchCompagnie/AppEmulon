@@ -68,6 +68,8 @@ enum Action {
     Remove(usize),
     Report(usize),
     Network(usize, bool),
+    BackupSaves(usize),
+    RestoreSaves(usize),
 }
 
 pub struct Browse {
@@ -287,6 +289,8 @@ impl App {
                     self.save();
                 }
             }
+            Some(Action::BackupSaves(i)) => self.backup_saves(i),
+            Some(Action::RestoreSaves(i)) => self.restore_saves(i),
             Some(Action::Network(i, on)) => {
                 if let Some(id) = self.entries.get(i).map(|e| e.bundle_id.clone()) {
                     if let Err(e) = self.network.set(&id, on) {
@@ -450,12 +454,50 @@ impl App {
             if ui.checkbox(&mut online, "Allow internet access").on_hover_text("Off by default: the game sees a device without internet. When on, the game can reach its servers through this PC (takes effect at the next launch).").changed() {
                 action = Some(Action::Network(i, online));
             }
+            if ui.button("Back up saves").on_hover_text("Save this game's Documents and Library folders to a .zip file").clicked() {
+                action = Some(Action::BackupSaves(i));
+                ui.close_menu();
+            }
+            if ui.add_enabled(!busy, egui::Button::new("Restore saves")).on_hover_text("Replace this game's Documents and Library folders with a backup").on_disabled_hover_text("Close the running game first").clicked() {
+                action = Some(Action::RestoreSaves(i));
+                ui.close_menu();
+            }
             if ui.add_enabled(!busy, egui::Button::new("Remove from library")).on_hover_text("Your .ipa file is kept").clicked() {
                 action = Some(Action::Remove(i));
                 ui.close_menu();
             }
         });
         action
+    }
+
+    fn backup_saves(&mut self, i: usize) {
+        let Some(e) = self.entries.get(i).cloned() else { return };
+        let name = format!("{} saves.zip", crate::library::sanitize(&e.name));
+        let Some(dest) = rfd::FileDialog::new().add_filter("Zip archive", &["zip"]).set_file_name(name).set_title("Back up saves").save_file() else { return };
+        self.notice = Some(match crate::saves::backup(&self.data, &e.bundle_id, &dest) {
+            Ok(n) => format!("Backed up {n} saved files of {} to {}", e.name, dest.display()),
+            Err(err) => format!("Could not back up the saves of {}: {err}", e.name),
+        });
+    }
+
+    fn restore_saves(&mut self, i: usize) {
+        if self.running.is_some() {
+            return;
+        }
+        let Some(e) = self.entries.get(i).cloned() else { return };
+        let Some(src) = rfd::FileDialog::new().add_filter("Zip archive", &["zip"]).set_title("Restore saves").pick_file() else { return };
+        let confirm = rfd::MessageDialog::new()
+            .set_title("Restore saves")
+            .set_description(format!("Replace the saved data of {} with {}? Its current Documents and Library folders are deleted.", e.name, src.display()))
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show();
+        if confirm != rfd::MessageDialogResult::Yes {
+            return;
+        }
+        self.notice = Some(match crate::saves::restore(&self.data, &e.bundle_id, &src) {
+            Ok(n) => format!("Restored {n} saved files of {}", e.name),
+            Err(err) => format!("Could not restore the saves of {}: {err}", e.name),
+        });
     }
 
     fn report_problem(&mut self, i: usize, ctx: &egui::Context) {

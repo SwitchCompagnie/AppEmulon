@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 const NOT_FOUND: u32 = 0x7fff_ffff;
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 struct IndexSet(BTreeSet<u32>);
 
 fn indexes(m: &Machine, o: Id) -> BTreeSet<u32> {

@@ -3,7 +3,7 @@ use crate::objc::{self, msg, msg_class, ClassTemplate, Class, Id, Sel, NIL};
 use crate::uikit::{ext, ext_get, ext_take};
 use crate::Machine;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct ComposeData {
     delegate: Id,
     fields: Vec<(String, Id)>,

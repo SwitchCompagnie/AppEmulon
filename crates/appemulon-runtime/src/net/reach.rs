@@ -6,6 +6,7 @@ const REACHABLE: u32 = 1 << 1;
 const IS_LOCAL_ADDRESS: u32 = 1 << 16;
 const IS_DIRECT: u32 = 1 << 17;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Reach {
     flags: u32,
     callback: GuestPtr,

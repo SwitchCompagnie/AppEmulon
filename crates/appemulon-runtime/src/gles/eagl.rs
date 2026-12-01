@@ -5,6 +5,7 @@ use crate::Machine;
 use appemulon_cpu::GuestPtr;
 use appemulon_host::gl;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ContextData {
     pub api: u32,
     pub sharegroup: Id,
@@ -126,12 +127,21 @@ fn renderbuffer_storage_from_drawable(m: &mut Machine) {
 
 pub fn capture(m: &mut Machine) {
     m.options.frames_presented += 1;
+    let wall = m.options.clock.map(|c| c.elapsed().as_secs_f64()).unwrap_or(0.0);
+    if let Some(i) = m.options.shots.iter().position(|(t, _)| wall >= *t) {
+        let (_, path) = m.options.shots.remove(i);
+        write_screenshot(m, &path);
+    }
     let Some(path) = m.options.screenshot.clone() else {
         return;
     };
     if m.options.frames_presented != m.options.screenshot_after_frames.max(1) {
         return;
     }
+    write_screenshot(m, &path);
+}
+
+fn write_screenshot(m: &mut Machine, path: &std::path::Path) {
     let (w, h) = m.fw.uikit.host.as_ref().map(|h| h.framebuffer_size()).unwrap_or((0, 0));
     let mut px = vec![0u8; (w * h * 4) as usize];
     let fb = crate::uikit::game_framebuffer(m);
@@ -152,7 +162,7 @@ pub fn capture(m: &mut Machine) {
         p[3] = 255;
     }
     let png = crate::uikit::png::encode(w, h, &flipped);
-    let _ = std::fs::write(&path, png);
+    let _ = std::fs::write(path, png);
     if m.options.trace {
         crate::uikit::view::dump_tree(m);
     }

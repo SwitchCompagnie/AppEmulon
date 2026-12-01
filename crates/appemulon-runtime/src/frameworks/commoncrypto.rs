@@ -4,20 +4,25 @@ use appemulon_cpu::GuestPtr;
 use md5::Digest;
 use std::collections::HashMap;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
+    #[serde(with = "crate::savestate::idle_digest")]
     sha1: HashMap<GuestPtr, sha1::Sha1>,
+    #[serde(with = "crate::savestate::idle_digest")]
     sha256: HashMap<GuestPtr, sha2::Sha256>,
+    #[serde(with = "crate::savestate::idle_digest")]
     md5: HashMap<GuestPtr, md5::Md5>,
     hmac: HashMap<GuestPtr, (u32, Vec<u8>, Vec<u8>)>,
     cryptors: HashMap<GuestPtr, Cryptor>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Engine {
     Block { cipher: Cipher, bs: usize, chain: Vec<u8>, pad: bool, ecb: bool },
     Stream { s: Vec<u8>, i: usize, j: usize },
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Cryptor {
     encrypt: bool,
     engine: Engine,
@@ -140,8 +145,23 @@ const ALIGNMENT_ERROR: i32 = -4303;
 const DECODE_ERROR: i32 = -4304;
 
 enum Cipher {
-    Aes(Box<dyn Fn(&mut [u8; 16], bool)>),
-    Des(Box<dyn Fn(&mut [u8; 8], bool)>),
+    Aes(Box<dyn Fn(&mut [u8; 16], bool)>, u32, Vec<u8>),
+    Des(Box<dyn Fn(&mut [u8; 8], bool)>, u32, Vec<u8>),
+}
+
+impl serde::Serialize for Cipher {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Cipher::Aes(_, alg, key) | Cipher::Des(_, alg, key) => (alg, key).serialize(s),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Cipher {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let (alg, key): (u32, Vec<u8>) = serde::Deserialize::deserialize(d)?;
+        block_cipher(alg, &key).ok_or_else(|| <D::Error as serde::de::Error>::custom("a saved cipher key is invalid"))
+    }
 }
 
 fn block_cipher(alg: u32, key: &[u8]) -> Option<Cipher> {
@@ -158,7 +178,7 @@ fn block_cipher(alg: u32, key: &[u8]) -> Option<Cipher> {
                         } else {
                             c.decrypt_block(ga)
                         }
-                    })))
+                    }), 0, k.clone()))
                 }
                 24 => {
                     let c = aes::Aes192::new_from_slice(&k).ok()?;
@@ -169,7 +189,7 @@ fn block_cipher(alg: u32, key: &[u8]) -> Option<Cipher> {
                         } else {
                             c.decrypt_block(ga)
                         }
-                    })))
+                    }), 0, k.clone()))
                 }
                 32 => {
                     let c = aes::Aes256::new_from_slice(&k).ok()?;
@@ -180,7 +200,7 @@ fn block_cipher(alg: u32, key: &[u8]) -> Option<Cipher> {
                         } else {
                             c.decrypt_block(ga)
                         }
-                    })))
+                    }), 0, k.clone()))
                 }
                 _ => None,
             }
@@ -194,7 +214,7 @@ fn block_cipher(alg: u32, key: &[u8]) -> Option<Cipher> {
                 } else {
                     c.decrypt_block(ga)
                 }
-            })))
+            }), 1, key.to_vec()))
         }
         2 if key.len() == 24 => {
             let c = des::TdesEde3::new_from_slice(key).ok()?;
@@ -205,7 +225,7 @@ fn block_cipher(alg: u32, key: &[u8]) -> Option<Cipher> {
                 } else {
                     c.decrypt_block(ga)
                 }
-            })))
+            }), 2, key.to_vec()))
         }
         _ => None,
     }
@@ -213,8 +233,8 @@ fn block_cipher(alg: u32, key: &[u8]) -> Option<Cipher> {
 
 fn run_blocks(cipher: &Cipher, data: &mut [u8], iv: &[u8], encrypt: bool, ecb: bool) {
     let bs = match cipher {
-        Cipher::Aes(_) => 16,
-        Cipher::Des(_) => 8,
+        Cipher::Aes(..) => 16,
+        Cipher::Des(..) => 8,
     };
     let mut prev = iv.to_vec();
     prev.resize(bs, 0);
@@ -226,13 +246,13 @@ fn run_blocks(cipher: &Cipher, data: &mut [u8], iv: &[u8], encrypt: bool, ecb: b
             }
         }
         match cipher {
-            Cipher::Aes(f) => {
+            Cipher::Aes(f, ..) => {
                 let mut b = [0u8; 16];
                 b.copy_from_slice(chunk);
                 f(&mut b, encrypt);
                 chunk.copy_from_slice(&b);
             }
-            Cipher::Des(f) => {
+            Cipher::Des(f, ..) => {
                 let mut b = [0u8; 8];
                 b.copy_from_slice(chunk);
                 f(&mut b, encrypt);

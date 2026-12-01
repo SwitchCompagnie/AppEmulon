@@ -1,6 +1,7 @@
 use crate::objc::{self, free_object, ClassTemplate, Id, Sel, NIL};
 use crate::Machine;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CacheData {
     dict: Id,
     order: Vec<Id>,

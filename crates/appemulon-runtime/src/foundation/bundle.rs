@@ -2,6 +2,7 @@ use super::string::{new_autoreleased, path_append, to_rust};
 use crate::objc::{self, alloc_object, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct BundleData {
     path: String,
     info: Id,

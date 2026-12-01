@@ -4,6 +4,7 @@ use crate::objc::{self, alloc_object, autorelease, free_object, msg, msg_class, 
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct MusicPlayerData {
     repeat: i32,
     shuffle: i32,
@@ -11,24 +12,25 @@ pub struct MusicPlayerData {
     notifying: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct QueryData {
     predicates: Vec<Id>,
     grouping: i32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PropertyPredicateData {
     value: Id,
     property: Id,
     comparison: i32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct CollectionData {
     items: Vec<Id>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct PickerData {
     delegate: Id,
     media_types: u32,
@@ -538,7 +540,7 @@ string_data!(prop_persistent_id, "persistentID");
 string_data!(prop_duration, "playbackDuration");
 string_data!(prop_asset_url, "assetURL");
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub ipod_player: Id,
     pub app_player: Id,

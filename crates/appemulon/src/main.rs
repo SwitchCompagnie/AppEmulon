@@ -51,6 +51,14 @@ enum Cmd {
         render_scale: u32,
         #[arg(long)]
         network: bool,
+        #[arg(long = "state-dir", hide = true)]
+        state_dir: Option<PathBuf>,
+        #[arg(long = "state-save", hide = true, value_parser = parse_state_save)]
+        state_saves: Vec<(f64, appemulon_host::StateRequest)>,
+        #[arg(long = "state-load", hide = true, value_parser = parse_state_load)]
+        state_loads: Vec<(f64, appemulon_host::StateRequest)>,
+        #[arg(long = "shot", hide = true, value_parser = parse_shot)]
+        shots: Vec<(f64, PathBuf)>,
     },
     Compat {
         #[command(subcommand)]
@@ -96,7 +104,24 @@ fn main() -> ExitCode {
             controls,
             render_scale,
             network,
-        } => do_run(&input, &work, RunFlags { trace, stats, profile, network }, screenshot, screenshot_frame, taps, phone, tilt_angle, pad.concat(), controls, render_scale),
+            state_dir,
+            state_saves,
+            state_loads,
+            shots,
+        } => do_run(
+            &input,
+            &work,
+            RunFlags { trace, stats, profile, network },
+            screenshot,
+            screenshot_frame,
+            taps,
+            phone,
+            tilt_angle,
+            pad.concat(),
+            controls,
+            render_scale,
+            StateFlags { dir: state_dir, script: state_saves.into_iter().chain(state_loads).collect(), shots },
+        ),
         Cmd::Compat { cmd } => return appemulon::compat::main(cmd),
     };
     match res {
@@ -106,6 +131,27 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn parse_state(s: &str) -> Result<(u32, f64), String> {
+    let (slot, at) = s.split_once('@').ok_or("expected SLOT@SECONDS")?;
+    let slot: u32 = slot.parse().map_err(|_| "the slot must be a number")?;
+    let at: f64 = at.parse().map_err(|_| "the time must be a number of seconds")?;
+    Ok((slot, at))
+}
+
+fn parse_state_save(s: &str) -> Result<(f64, appemulon_host::StateRequest), String> {
+    parse_state(s).map(|(slot, at)| (at, appemulon_host::StateRequest::Save(slot)))
+}
+
+fn parse_state_load(s: &str) -> Result<(f64, appemulon_host::StateRequest), String> {
+    parse_state(s).map(|(slot, at)| (at, appemulon_host::StateRequest::Load(slot)))
+}
+
+fn parse_shot(s: &str) -> Result<(f64, PathBuf), String> {
+    let (at, path) = s.split_once(':').ok_or("expected SECONDS:PATH")?;
+    let at: f64 = at.parse().map_err(|_| "the time must be a number of seconds")?;
+    Ok((at, PathBuf::from(path)))
 }
 
 fn parse_pad(s: &str) -> Result<Vec<(f64, appemulon_host::PadInput)>, String> {
@@ -158,6 +204,12 @@ fn do_check(input: &Path, work: &Path) -> Result<(), String> {
     Ok(())
 }
 
+struct StateFlags {
+    dir: Option<PathBuf>,
+    script: Vec<(f64, appemulon_host::StateRequest)>,
+    shots: Vec<(f64, PathBuf)>,
+}
+
 struct RunFlags {
     trace: bool,
     stats: bool,
@@ -177,11 +229,13 @@ fn do_run(
     pad: Vec<(f64, appemulon_host::PadInput)>,
     controls: Option<PathBuf>,
     render_scale: u32,
+    states: StateFlags,
 ) -> Result<(), String> {
     let RunFlags { trace, stats, profile, network } = flags;
     appemulon_runtime::set_render_scale(render_scale);
     let (bundle, image) = load(input, work)?;
     let controls = controls.unwrap_or_else(|| appemulon::controls_file(&bundle.identifier()));
+    let states_dir = states.dir.unwrap_or_else(|| appemulon::states_dir(&bundle.identifier()));
     let mut machine = Machine::new(bundle, image).map_err(|e| e.to_string())?;
     machine.fw.uikit.tilt_angle = tilt_angle.clamp(1.0, 90.0);
     if phone {
@@ -212,5 +266,9 @@ fn do_run(
     machine.options.screenshot_after_frames = screenshot_frame;
     machine.options.taps = taps;
     machine.options.pad_script = pad;
-    machine.run_entry()
+    machine.options.states_dir = Some(states_dir);
+    machine.options.state_script = states.script;
+    machine.options.shots = states.shots;
+    machine.options.clock = Some(std::time::Instant::now());
+    machine.run()
 }

@@ -5,12 +5,14 @@ use crate::objc::{self, alloc_object, msg, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Connection,
     Task,
     Block { queue: Id, handler: GuestPtr },
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Active {
     pub owner: Id,
     pub job: Job,

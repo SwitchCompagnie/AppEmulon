@@ -64,7 +64,7 @@ const TI_OSTREAM: &str = "NSt3__113basic_ostreamIcNS_11char_traitsIcEEEE";
 const TI_IOSTREAM: &str = "NSt3__114basic_iostreamIcNS_11char_traitsIcEEEE";
 const TI_STDOUTBUF: &str = "NSt3__111__stdoutbufIcEE";
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 enum Facet {
     CtypeChar,
     CtypeWchar,
@@ -74,9 +74,11 @@ enum Facet {
     CollateChar,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
+    #[serde(with = "crate::savestate::static_keys")]
     tramps: HashMap<&'static str, GuestPtr>,
+    #[serde(with = "crate::savestate::static_keys")]
     vtables: HashMap<&'static str, GuestPtr>,
     ids: HashMap<GuestPtr, Facet>,
     id_of: HashMap<Facet, GuestPtr>,

@@ -20,7 +20,7 @@ const MSG: u32 = 24;
 const STATE: u32 = 28;
 const ADLER: u32 = 48;
 
-#[derive(PartialEq, Clone, Copy)]
+#[derive(PartialEq, Clone, Copy, serde::Serialize, serde::Deserialize)]
 enum Wrap {
     Zlib,
     Raw,
@@ -28,6 +28,7 @@ enum Wrap {
     Auto,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Gz {
     Header(Vec<u8>),
     Body,
@@ -56,18 +57,20 @@ struct Deflate {
     adler: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Z {
     In(Box<Inflate>),
     Out(Box<Deflate>),
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     streams: HashMap<GuestPtr, Z>,
     crc_table: GuestPtr,
     gz_files: HashMap<GuestPtr, GzFile>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct GzFile {
     data: Vec<u8>,
     pos: usize,
@@ -646,3 +649,6 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_gzread", gzread),
     ("_gzclose", gzclose),
 ];
+
+crate::unsaveable!(Inflate, "a zlib inflate stream is open");
+crate::unsaveable!(Deflate, "a zlib deflate stream is open");

@@ -17,13 +17,16 @@ const MATCH_ANCHORED: u32 = 4;
 const MATCH_TRANSPARENT: u32 = 8;
 const MATCH_NO_ANCHORING: u32 = 16;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct RegexData {
     pattern: Id,
     options: u32,
+    #[serde(with = "crate::savestate::regex_fancy")]
     re: fancy_regex::Regex,
     groups: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ResultData {
     ranges: Vec<(u32, u32)>,
     regex: Id,

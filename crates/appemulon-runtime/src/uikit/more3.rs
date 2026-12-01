@@ -3,24 +3,25 @@ use crate::objc::{self, alloc_object, autorelease, free_object, msg, msg_class, 
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct AppExtras {
     remote_control: bool,
     notification_settings: Id,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct ControllerExtras {
     transitioning_delegate: Id,
     captures_status_bar: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct ButtonExtras {
     adjusts_when_highlighted: Option<bool>,
     adjusts_when_disabled: Option<bool>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct NotificationSettings {
     types: u32,
     categories: Id,

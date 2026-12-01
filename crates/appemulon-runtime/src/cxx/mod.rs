@@ -10,7 +10,7 @@ use crate::frameworks::DataFn;
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub empty_rep: GuestPtr,
     pub empty_wrep: GuestPtr,

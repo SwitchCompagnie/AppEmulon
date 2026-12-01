@@ -8,6 +8,7 @@ license.workspace = true
 unicorn-engine.workspace = true
 unicorn-engine-sys.workspace = true
 thiserror.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

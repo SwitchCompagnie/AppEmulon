@@ -24,6 +24,7 @@ pub const ES2: u32 = 2;
 pub const MAX_ATTRIBS: usize = 16;
 pub const MAX_UNITS: usize = 8;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Vao {
     pub attribs: [Attrib; MAX_ATTRIBS],
     pub element_buffer: u32,
@@ -35,19 +36,21 @@ impl Default for Vao {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Mapped {
     pub ptr: GuestPtr,
     pub size: u32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub last_vsync: f64,
     pub array_buffer: u32,
     pub vao: u32,
     pub vaos: HashMap<u32, Vao>,
+    #[serde(skip)]
     pub stream_vbo: u32,
+    #[serde(skip)]
     pub stream_ibo: u32,
     pub unpack_alignment: i32,
     pub rb_attachment: HashMap<u32, u32>,
@@ -67,9 +70,55 @@ pub struct State {
     pub viewport: Option<[i32; 4]>,
     pub scissor: Option<[i32; 4]>,
     pub draw_scale: i32,
+    pub objects: Objects,
+    pub links: HashMap<u32, LinkRecord>,
 }
 
-#[derive(Clone)]
+#[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Kind {
+    #[default]
+    Texture,
+    Buffer,
+    Framebuffer,
+    Renderbuffer,
+    VertexArray,
+    Program,
+    Shader,
+}
+
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Objects {
+    pub names: std::collections::BTreeMap<Kind, std::collections::BTreeSet<u32>>,
+}
+
+impl Objects {
+    pub fn of(&self, k: Kind) -> Vec<u32> {
+        self.names.get(&k).map(|s| s.iter().copied().collect()).unwrap_or_default()
+    }
+}
+
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LinkRecord {
+    pub shaders: Vec<(u32, String)>,
+    pub attribs: Vec<(String, u32)>,
+}
+
+pub fn track(m: &mut Machine, k: Kind, name: u32) {
+    if name != 0 {
+        m.fw.gles.objects.names.entry(k).or_default().insert(name);
+    }
+}
+
+pub fn untrack(m: &mut Machine, k: Kind, name: u32) {
+    if let Some(s) = m.fw.gles.objects.names.get_mut(&k) {
+        s.remove(&name);
+    }
+    if k == Kind::Program {
+        m.fw.gles.links.remove(&name);
+    }
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Snapshot {
     array_buffer: u32,
     vao: u32,
@@ -223,7 +272,14 @@ macro_rules! gl_fn_ret {
 }
 
 gl_fn!(attach_shader, (p: u32, s: u32), AttachShader);
-gl_fn!(bind_renderbuffer, (t: u32, r: u32), BindRenderbuffer);
+fn bind_renderbuffer(m: &mut Machine) {
+    let (t, r): (u32, u32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    unsafe { host_gl(m).BindRenderbuffer(t, r) };
+    track(m, Kind::Renderbuffer, r);
+}
 gl_fn!(blend_color, (r: f32, g: f32, b: f32, a: f32), BlendColor);
 gl_fn!(blend_equation, (e: u32), BlendEquation);
 gl_fn!(blend_equation_separate, (a: u32, b: u32), BlendEquationSeparate);
@@ -236,11 +292,44 @@ gl_fn!(clear_depthf, (d: f32), ClearDepthf);
 gl_fn!(clear_stencil, (s: i32), ClearStencil);
 gl_fn!(color_mask, (r: u8, g: u8, b: u8, a: u8), ColorMask);
 gl_fn!(compile_shader, (s: u32), CompileShader);
-gl_fn_ret!(create_program, (), CreateProgram);
-gl_fn_ret!(create_shader, (t: u32), CreateShader);
+fn create_program(m: &mut Machine) {
+    if !require_context(m) {
+        return;
+    }
+    let p = unsafe { host_gl(m).CreateProgram() };
+    track(m, Kind::Program, p);
+    m.ret_u32(p);
+}
+
+fn create_shader(m: &mut Machine) {
+    let (t,): (u32,) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let s = unsafe { host_gl(m).CreateShader(t) };
+    track(m, Kind::Shader, s);
+    m.ret_u32(s);
+}
 gl_fn!(cull_face, (mode: u32), CullFace);
-gl_fn!(delete_program, (p: u32), DeleteProgram);
-gl_fn!(delete_shader, (s: u32), DeleteShader);
+fn delete_program(m: &mut Machine) {
+    let (p,): (u32,) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    unsafe { host_gl(m).DeleteProgram(p) };
+    if p != 0 && unsafe { host_gl(m).IsProgram(p) } == 0 {
+        untrack(m, Kind::Program, p);
+    }
+}
+
+fn delete_shader(m: &mut Machine) {
+    let (s,): (u32,) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    unsafe { host_gl(m).DeleteShader(s) };
+    untrack(m, Kind::Shader, s);
+}
 gl_fn!(depth_func, (f: u32), DepthFunc);
 gl_fn!(depth_mask, (f: u8), DepthMask);
 gl_fn!(depth_rangef, (n: f32, f: f32), DepthRangef);
@@ -248,7 +337,65 @@ gl_fn!(detach_shader, (p: u32, s: u32), DetachShader);
 gl_fn!(finish, (), Finish);
 gl_fn!(flush, (), Flush);
 gl_fn!(front_face, (mode: u32), FrontFace);
-gl_fn!(link_program, (p: u32), LinkProgram);
+fn link_program(m: &mut Machine) {
+    let (p,): (u32,) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let g = host_gl(m);
+    unsafe { g.LinkProgram(p) };
+    let record = unsafe { link_record(g, p) };
+    if let Some(r) = record {
+        m.fw.gles.links.insert(p, r);
+    }
+}
+
+unsafe fn link_record(g: &gl::Gles2, p: u32) -> Option<LinkRecord> {
+    let mut linked = 0;
+    g.GetProgramiv(p, gl::LINK_STATUS, &mut linked);
+    if linked == 0 {
+        return None;
+    }
+    let mut count = 0;
+    g.GetProgramiv(p, gl::ATTACHED_SHADERS, &mut count);
+    let mut names = vec![0u32; count.max(0) as usize];
+    let mut got = 0;
+    g.GetAttachedShaders(p, count, &mut got, names.as_mut_ptr());
+    names.truncate(got.max(0) as usize);
+    let mut shaders = Vec::new();
+    for sh in names {
+        let mut kind = 0;
+        g.GetShaderiv(sh, gl::SHADER_TYPE, &mut kind);
+        let mut len = 0;
+        g.GetShaderiv(sh, gl::SHADER_SOURCE_LENGTH, &mut len);
+        let mut buf = vec![0u8; len.max(1) as usize];
+        let mut written = 0;
+        g.GetShaderSource(sh, buf.len() as i32, &mut written, buf.as_mut_ptr().cast());
+        buf.truncate(written.max(0) as usize);
+        shaders.push((kind as u32, String::from_utf8_lossy(&buf).into_owned()));
+    }
+    let mut n = 0;
+    g.GetProgramiv(p, gl::ACTIVE_ATTRIBUTES, &mut n);
+    let mut max = 0;
+    g.GetProgramiv(p, gl::ACTIVE_ATTRIBUTE_MAX_LENGTH, &mut max);
+    let mut attribs = Vec::new();
+    for i in 0..n.max(0) as u32 {
+        let mut buf = vec![0u8; max.max(1) as usize + 1];
+        let (mut len, mut size, mut ty) = (0, 0, 0);
+        g.GetActiveAttrib(p, i, buf.len() as i32, &mut len, &mut size, &mut ty, buf.as_mut_ptr().cast());
+        buf.truncate(len.max(0) as usize);
+        let name = String::from_utf8_lossy(&buf).into_owned();
+        if name.starts_with("gl_") {
+            continue;
+        }
+        let Ok(c) = std::ffi::CString::new(name.clone()) else { continue };
+        let loc = g.GetAttribLocation(p, c.as_ptr());
+        if loc >= 0 {
+            attribs.push((name, loc as u32));
+        }
+    }
+    Some(LinkRecord { shaders, attribs })
+}
 gl_fn!(release_shader_compiler, (), ReleaseShaderCompiler);
 gl_fn!(sample_coverage, (v: f32, i: u8), SampleCoverage);
 gl_fn!(stencil_func, (f: u32, r: i32, mk: u32), StencilFunc);
@@ -285,6 +432,7 @@ fn bind_framebuffer(m: &mut Machine) {
         return;
     }
     unsafe { host_gl(m).BindFramebuffer(t, f) };
+    track(m, Kind::Framebuffer, f);
     if t != gl::READ_FRAMEBUFFER {
         scale::apply_draw_scale(m);
     }
@@ -338,6 +486,7 @@ fn bind_buffer(m: &mut Machine) {
         _ => {}
     }
     unsafe { host_gl(m).BindBuffer(target, buf) };
+    track(m, Kind::Buffer, buf);
 }
 
 fn buffer_data(m: &mut Machine) {
@@ -389,7 +538,7 @@ fn buffer_sub_data(m: &mut Machine) {
     }
 }
 
-fn gen_names(m: &mut Machine, f: unsafe fn(&gl::Gles2, GLsizei, *mut GLuint)) {
+fn gen_names(m: &mut Machine, f: unsafe fn(&gl::Gles2, GLsizei, *mut GLuint), kind: Kind) {
     let (n, out): (i32, GuestPtr) = m.args();
     if !require_context(m) {
         return;
@@ -401,6 +550,7 @@ fn gen_names(m: &mut Machine, f: unsafe fn(&gl::Gles2, GLsizei, *mut GLuint)) {
     unsafe { f(host_gl(m), n, v.as_mut_ptr()) };
     for (i, x) in v.iter().enumerate() {
         m.mem_mut().write_u32(out + i as u32 * 4, *x);
+        track(m, kind, *x);
     }
 }
 
@@ -429,31 +579,35 @@ unsafe fn gl_gen_vertex_arrays(g: &gl::Gles2, n: GLsizei, p: *mut GLuint) {
 }
 
 fn gen_textures(m: &mut Machine) {
-    gen_names(m, gl_gen_textures)
+    gen_names(m, gl_gen_textures, Kind::Texture)
 }
 fn gen_framebuffers(m: &mut Machine) {
-    gen_names(m, gl_gen_framebuffers)
+    gen_names(m, gl_gen_framebuffers, Kind::Framebuffer)
 }
 fn gen_renderbuffers(m: &mut Machine) {
-    gen_names(m, gl_gen_renderbuffers)
+    gen_names(m, gl_gen_renderbuffers, Kind::Renderbuffer)
 }
 fn gen_buffers(m: &mut Machine) {
-    gen_names(m, gl_gen_buffers)
+    gen_names(m, gl_gen_buffers, Kind::Buffer)
 }
 fn gen_vertex_arrays(m: &mut Machine) {
-    gen_names(m, gl_gen_vertex_arrays)
+    gen_names(m, gl_gen_vertex_arrays, Kind::VertexArray)
 }
 
 fn delete_framebuffers(m: &mut Machine) {
     let v = read_names(m);
     unsafe { host_gl(m).DeleteFramebuffers(v.len() as i32, v.as_ptr()) };
     m.fw.gles.rb_attachment.retain(|_, f| !v.contains(f));
+    for f in &v {
+        untrack(m, Kind::Framebuffer, *f);
+    }
 }
 
 fn delete_renderbuffers(m: &mut Machine) {
     let v = read_names(m);
     unsafe { host_gl(m).DeleteRenderbuffers(v.len() as i32, v.as_ptr()) };
     for r in v {
+        untrack(m, Kind::Renderbuffer, r);
         m.fw.gles.rb_attachment.remove(&r);
         m.fw.gles.rb_size.remove(&r);
     }
@@ -462,6 +616,9 @@ fn delete_renderbuffers(m: &mut Machine) {
 fn delete_buffers(m: &mut Machine) {
     let v = read_names(m);
     unsafe { host_gl(m).DeleteBuffers(v.len() as i32, v.as_ptr()) };
+    for b in &v {
+        untrack(m, Kind::Buffer, *b);
+    }
     let g = &mut m.fw.gles;
     for b in v.iter().copied().filter(|b| *b != 0) {
         if g.array_buffer == b {
@@ -491,6 +648,9 @@ fn delete_buffers(m: &mut Machine) {
 fn delete_vertex_arrays(m: &mut Machine) {
     let v = read_names(m);
     unsafe { host_gl(m).DeleteVertexArrays(v.len() as i32, v.as_ptr()) };
+    for a in &v {
+        untrack(m, Kind::VertexArray, *a);
+    }
     let old = m.fw.gles.vao;
     for a in v.iter().copied().filter(|a| *a != 0) {
         m.fw.gles.vaos.remove(&a);

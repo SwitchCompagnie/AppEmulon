@@ -1,6 +1,7 @@
 use crate::objc::{self, alloc_object, autorelease, free_object, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ErrorData {
     pub domain: Id,
     pub code: i32,

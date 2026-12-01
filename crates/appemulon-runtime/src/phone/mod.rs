@@ -12,11 +12,12 @@ const PAGE: &str = include_str!("page.html");
 const PREFERRED_PORT: u16 = 47223;
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Shared {
     pub clients: u32,
     pub gravity: Option<[f64; 3]>,
     pub rotation: [f64; 3],
+    #[serde(skip)]
     pub touches: Vec<(TouchPhase, f32, f32)>,
     pub display: (u32, u32),
     touch_down: Option<(f32, f32)>,

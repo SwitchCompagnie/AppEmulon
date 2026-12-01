@@ -7,13 +7,15 @@ use std::io::{Read, Seek, SeekFrom, Write};
 
 const FILE_STRUCT_SIZE: u32 = 88;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Stream {
-    Disk(File),
+    Disk(#[serde(with = "crate::savestate::file")] File),
     Stdout,
     Stderr,
     Stdin,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct GuestFile {
     pub stream: Stream,
     pub eof: bool,

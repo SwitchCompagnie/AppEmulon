@@ -6,10 +6,12 @@ use std::time::{Duration, Instant};
 
 const SLICE_US: u64 = 4000;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct GuestThread {
     pub id: u32,
     pub state: CpuState,
     pub stack: GuestPtr,
+    #[serde(with = "crate::savestate::opt_moment")]
     pub wake_at: Option<Instant>,
     pub finished: bool,
     pub exit_value: u32,
@@ -30,6 +32,7 @@ pub struct GuestThread {
 }
 
 #[derive(Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Threads {
     pub list: Vec<GuestThread>,
     pub current: Option<usize>,
@@ -131,6 +134,10 @@ pub fn spawn_with_stack(m: &mut Machine, entry: GuestPtr, args: &[u32], nsthread
         block_current_for(m, Duration::ZERO);
     }
     id
+}
+
+pub fn stack_extent(m: &Machine) -> GuestPtr {
+    m.threads.stack_bump
 }
 
 pub fn stack_bounds(m: &Machine, tid: u32) -> Option<(GuestPtr, u32)> {

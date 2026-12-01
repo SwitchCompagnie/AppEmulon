@@ -9,8 +9,9 @@ use crate::{thread, Machine};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
+    #[serde(skip)]
     deadlines: HashMap<u32, Instant>,
     pub dns: dns::Cache,
     pub sync_fetches: HashMap<u32, http::Job>,

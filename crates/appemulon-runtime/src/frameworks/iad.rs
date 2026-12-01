@@ -11,14 +11,14 @@ const LANDSCAPE: &str = "ADBannerContentSizeLandscape";
 const P320: &str = "ADBannerContentSize320x50";
 const L480: &str = "ADBannerContentSize480x32";
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct BannerData {
     delegate: Id,
     required: Id,
     current: Id,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct InterstitialData {
     delegate: Id,
 }

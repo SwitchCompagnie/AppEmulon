@@ -121,6 +121,8 @@ Your library remembers every game and app you add. The ones you opened last appe
 | See what went wrong | Click **Details** on its card |
 | Find something | Type in the search box |
 | Remove it from the list | Click **Remove** (your file is not deleted) |
+| Back up a game's saves | **•••** → **Back up saves** writes its `Documents` and `Library` folders to a .zip |
+| Put saves back | **•••** → **Restore saves** replaces those folders with a backup (game closed) |
 
 Each game or app keeps its own save data. Everything AppEmulon stores lives in one folder:
 
@@ -152,6 +154,42 @@ A mapped d-pad direction touches its spot instead of tilting. A mapped left stic
 joystick: it moves a finger around the spot you clicked instead of tilting. Mappings are saved in
 `controllers\<app id>.txt` inside the AppEmulon folder. Buttons are named after the Xbox layout
 (A = Cross, B = Circle, X = Square, Y = Triangle on PlayStation pads).
+
+## 💾 Save states
+
+A save state freezes the whole running game and lets you jump back to that exact moment later.
+
+| To… | In the game window, press |
+| --- | --- |
+| Save to slot 1 | **F5** |
+| Load slot 1 | **F9** |
+| Save to slot 1, 2, 3 or 4 | **Shift+F5**, **Shift+F6**, **Shift+F7**, **Shift+F8** |
+| Load slot 1, 2, 3 or 4 | **Shift+F9**, **Shift+F10**, **Shift+F11**, **Shift+F12** |
+
+A message at the top of the game confirms each save and load, or says why it could not be done.
+States are stored in `states\<app id>\slotN.state` inside the AppEmulon folder.
+
+How it works:
+
+- **What is saved**: the emulated memory, every CPU and thread register, the memory allocator, the
+  Objective-C runtime and the state of every emulated framework (UIKit, Foundation, Core Foundation,
+  OpenGL ES, audio, timers, run loops…), plus a copy of the game's own files (`Documents`, `Library`,
+  `tmp`), so files on disk always match the game's memory. The file is compressed and starts with
+  the AppEmulon version and a fingerprint of the exact emulator build.
+- **What is rebuilt on load**: AppEmulon starts a fresh machine, puts the saved files and memory back,
+  then rebuilds what lives outside the emulator: OpenGL ES textures, buffers, renderbuffers,
+  framebuffers, shaders and programs are read back from the GPU when saving and re-created under their
+  original names in a new OpenGL context; sound restarts from the saved playback positions; open files
+  and SQLite databases are reopened at the same place; network connections come back closed (the game
+  sees a lost connection).
+- **When saving waits**: the game is saved between two turns of its main loop, so a save happens a few
+  milliseconds after the key press. A game stuck in a nested loop or a long loading step cannot be
+  saved; the message says so.
+- **What refuses to save**, with a message naming the reason: a running camera or microphone, a video
+  being decoded, an open zlib stream, a CommonCrypto digest in progress, an SQLite query in the middle
+  of its results, an in-memory SQLite database, 3D or integer textures, more than 512 MB of game files.
+- **Compatibility**: a state only loads in the same AppEmulon build that made it, and only for the
+  same game. Loading a state also puts the game's files back as they were when it was saved.
 
 ## 🧩 When a game or app does not work
 
@@ -222,6 +260,9 @@ game at two to four times its original resolution. `appemulon check game.ipa` li
 game needs that AppEmulon doesn't have yet. `appemulon run --help` lists all options.
 To test controller support without a controller, `--pad connect,1 --pad a,3 --pad lx=-1,4` simulates a controller
 connecting at 1 s, A pressed at 3 s and the left stick pushed left at 4 s (`--controls file.txt` picks the mapping file).
+To test save states, `--state-save 1@30 --state-load 1@50 --shot 29:before.png --shot 52:after.png` saves slot 1
+30 s after launch, loads it at 50 s and captures the game screen at those wall-clock times (`--state-dir DIR`
+stores the states elsewhere).
 
 **Compatibility runs.** [`compat/games.toml`](compat/games.toml) lists every tested game with its score out of 10,
 its status, its `.ipa` file name, the frame to capture (`frames`) and optional `taps` (same syntax as `--tap`).

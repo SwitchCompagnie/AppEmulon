@@ -4,6 +4,7 @@ use crate::objc::{self, alloc_object, autorelease, ClassTemplate, Class, Id, Sel
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct State {
     session: Id,
     delegate: Id,
@@ -184,6 +185,7 @@ fn input_channels(m: &mut Machine) {
     m.ret_u32(super::mic::host_has_input() as u32);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct AccountType {
     identifier: Id,
 }

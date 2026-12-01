@@ -53,6 +53,7 @@ pub mod zlib;
 pub type DataFn = fn(&mut Machine) -> GuestPtr;
 
 #[derive(Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub libc: libc::State,
     pub cxx: cxx::State,

@@ -20,6 +20,8 @@ crc32fast = "1"
 hmac = "0.12"
 libsqlite3-sys = { version = "0.30", features = ["bundled"] }
 thiserror.workspace = true
+serde.workspace = true
+bincode.workspace = true
 plist.workspace = true
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 chrono-tz = "0.10.4"

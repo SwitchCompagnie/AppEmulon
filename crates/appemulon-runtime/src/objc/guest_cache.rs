@@ -15,7 +15,7 @@ const MSG_SEND_STRET: [u32; 23] = [
     0xE085C20C, 0xE59C5000, 0xE1550004, 0x059C5004, 0x01550002, 0x059CC008, 0xE8BD0030, 0x012FFF1C, 0xE59FF000, 0, 0,
 ];
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     table: GuestPtr,
     used: Vec<u32>,

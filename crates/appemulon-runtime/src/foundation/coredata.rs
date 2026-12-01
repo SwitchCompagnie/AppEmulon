@@ -9,7 +9,7 @@ use std::collections::HashMap;
 const TRANSFORMABLE: u32 = 1800;
 const BINARY_DATA: u32 = 1000;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Bag {
     objs: Vec<(String, Id)>,
     nums: Vec<(String, f64)>,
@@ -174,6 +174,7 @@ fn mm_entities_by_name(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Store {
     model: Id,
     url: Id,
@@ -181,6 +182,7 @@ struct Store {
     objects: Vec<Id>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Context {
     kind: u32,
     queue: GuestPtr,
@@ -191,6 +193,7 @@ struct Context {
     merge_policy: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Managed {
     entity: Id,
     context: Id,
@@ -886,6 +889,7 @@ fn mo_description(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct MergePolicy {
     kind: u32,
 }

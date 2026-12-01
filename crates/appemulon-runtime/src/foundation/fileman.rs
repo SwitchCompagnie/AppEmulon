@@ -213,6 +213,7 @@ fn subpaths(m: &mut Machine, root: &str, rel: &str, out: &mut Vec<String>) {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct DirEnum {
     root: String,
     items: Vec<String>,

@@ -3,18 +3,19 @@ use crate::foundation::string::to_rust;
 use crate::objc::{self, alloc_object, free_object, msg, msg_class, responds_to, Class, ClassTemplate, Id, Sel, NIL};
 use crate::Machine;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct StoryboardData {
     dir: String,
     nibs: Vec<(String, String)>,
     initial: Option<String>,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct StoryboardLink {
     storyboard: Id,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct SceneData {
     controller: Id,
 }

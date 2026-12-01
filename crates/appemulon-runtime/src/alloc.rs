@@ -40,6 +40,23 @@ pub struct GuestHeap {
     pub stacks: GuestPtr,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct AllocImage {
+    base: GuestPtr,
+    end: GuestPtr,
+    first: GuestPtr,
+    bump: GuestPtr,
+    pages: u32,
+    bits: u32,
+    stacks: u32,
+    runs: [(GuestPtr, GuestPtr); SMALL_CLASSES],
+    spill: [Vec<GuestPtr>; SMALL_CLASSES],
+    carved: [u64; SMALL_CLASSES],
+    large_free: BTreeMap<GuestPtr, u32>,
+    large_live: HashMap<GuestPtr, u32>,
+    protected: Vec<u32>,
+}
+
 pub struct Allocator {
     base: GuestPtr,
     end: GuestPtr,
@@ -55,6 +72,12 @@ pub struct Allocator {
     large_free: BTreeMap<GuestPtr, u32>,
     large_live: HashMap<GuestPtr, u32>,
     protected: Vec<u32>,
+}
+
+impl AllocImage {
+    pub fn high_water(&self) -> GuestPtr {
+        self.bump
+    }
 }
 
 impl Allocator {
@@ -81,6 +104,48 @@ impl Allocator {
             large_live: HashMap::new(),
             protected: Vec::new(),
         }
+    }
+
+    pub fn image(&self) -> AllocImage {
+        AllocImage {
+            base: self.base,
+            end: self.end,
+            first: self.first,
+            bump: self.bump,
+            pages: self.pages,
+            bits: self.bits,
+            stacks: self.stacks,
+            runs: self.runs,
+            spill: self.spill.clone(),
+            carved: self.carved,
+            large_free: self.large_free.clone(),
+            large_live: self.large_live.clone(),
+            protected: self.protected.clone(),
+        }
+    }
+
+    pub fn from_image(i: AllocImage, mem: &mut Memory) -> Self {
+        let meta = mem.window(i.base, i.first - i.base);
+        Self {
+            base: i.base,
+            end: i.end,
+            first: i.first,
+            bump: i.bump,
+            meta,
+            pages: i.pages,
+            bits: i.bits,
+            stacks: i.stacks,
+            runs: i.runs,
+            spill: i.spill,
+            carved: i.carved,
+            large_free: i.large_free,
+            large_live: i.large_live,
+            protected: i.protected,
+        }
+    }
+
+    pub fn high_water(&self) -> GuestPtr {
+        self.bump
     }
 
     pub fn guest_heap(&self) -> GuestHeap {

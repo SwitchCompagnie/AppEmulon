@@ -24,6 +24,7 @@ const BUF_DESC_CAPACITY: u32 = 16;
 const BUF_DESCS: u32 = 20;
 const BUF_DESC_COUNT: u32 = 24;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Queue {
     format: Asbd,
     callback: GuestPtr,
@@ -33,6 +34,7 @@ pub struct Queue {
     listeners: Vec<(u32, GuestPtr, GuestPtr)>,
     running: bool,
     stopping: bool,
+    #[serde(skip)]
     decoder: Option<Box<dyn Decoder>>,
     cookie: Vec<u8>,
     layout: Vec<u8>,
@@ -51,7 +53,7 @@ pub struct Queue {
     codec_policy: u32,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     queues: HashMap<GuestPtr, Queue>,
 }

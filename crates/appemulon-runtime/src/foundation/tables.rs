@@ -3,6 +3,7 @@ use crate::objc::{self, alloc_object, autorelease, free_object, msg, ClassTempla
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct UuidData([u8; 16]);
 
 fn parse_uuid(s: &str) -> Option<[u8; 16]> {
@@ -115,7 +116,7 @@ const PERS_POINTER: u32 = 0x200;
 const PERS_INTEGER: u32 = 0x500;
 const COPY_IN: u32 = 0x10000;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 enum Ref {
     Strong(Id),
     Weak(GuestPtr),
@@ -184,6 +185,7 @@ fn same(m: &mut Machine, a: u32, b: u32, opts: u32) -> bool {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct HashTable {
     opts: u32,
     items: Vec<Ref>,
@@ -367,6 +369,7 @@ fn i_hash_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct MapTable {
     key_opts: u32,
     value_opts: u32,

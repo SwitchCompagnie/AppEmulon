@@ -15,7 +15,7 @@ const ERR_BAD_PARAM: i32 = i32::from_be_bytes(*b"prm?");
 const ERR_NOT_FOUND: i32 = -43;
 const ERR_EOF: i32 = -39;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct Asbd {
     pub rate: f64,
     pub format: u32,
@@ -100,6 +100,7 @@ pub fn pcm_to_stereo(f: &Asbd, data: &[u8]) -> Vec<f32> {
     out
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AudioFile {
     pub file_type: u32,
     pub format: Asbd,
@@ -512,7 +513,7 @@ pub fn parse(b: Vec<u8>) -> Result<Option<AudioFile>, String> {
     Ok(None)
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub files: std::collections::HashMap<GuestPtr, AudioFile>,
 }

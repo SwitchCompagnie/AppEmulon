@@ -9,7 +9,7 @@ const EINVAL: i32 = 22;
 const ENOENT: i32 = 2;
 const EINPROGRESS: i32 = 36;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     aio: HashMap<GuestPtr, (i32, i32)>,
     dl_handles: HashMap<String, GuestPtr>,

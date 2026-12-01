@@ -41,23 +41,29 @@ const MODE_IN: u32 = 8;
 const MODE_OUT: u32 = 16;
 const MODE_TRUNC: u32 = 32;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Backing {
     Stdout,
     Stderr,
     Text { data: Vec<u8>, read: usize, write: usize },
-    File { file: Option<std::fs::File> },
+    File {
+        #[serde(with = "crate::savestate::opt_file")]
+        file: Option<std::fs::File>,
+    },
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct StreamState {
     pub object: GuestPtr,
     pub buf: GuestPtr,
     pub backing: Backing,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Streams {
     pub by_ios: HashMap<GuestPtr, StreamState>,
     pub buf_to_ios: HashMap<GuestPtr, GuestPtr>,
+    #[serde(with = "crate::savestate::static_keys")]
     vtables: HashMap<&'static str, GuestPtr>,
     pub cout: GuestPtr,
     pub cerr: GuestPtr,

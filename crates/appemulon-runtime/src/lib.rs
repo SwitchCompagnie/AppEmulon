@@ -11,6 +11,7 @@ mod gles;
 mod libc;
 mod net;
 pub mod objc;
+mod savestate;
 mod thread;
 mod uikit;
 
@@ -84,6 +85,7 @@ pub struct Machine {
     pub threads: thread::Threads,
     pub options: Options,
     pub stats: Stats,
+    pub(crate) state: savestate::Control,
 }
 
 #[derive(Default, Clone)]
@@ -109,6 +111,10 @@ pub struct Options {
     pub tap_releases: Vec<(f32, f32, f64)>,
     pub pad_script: Vec<(f64, appemulon_host::PadInput)>,
     pub network: bool,
+    pub states_dir: Option<std::path::PathBuf>,
+    pub state_script: Vec<(f64, appemulon_host::StateRequest)>,
+    pub shots: Vec<(f64, std::path::PathBuf)>,
+    pub clock: Option<Instant>,
 }
 
 pub struct GuestUnwind {
@@ -171,6 +177,7 @@ impl Machine {
             threads: thread::Threads::default(),
             options: Options::default(),
             stats: Stats::default(),
+            state: savestate::Control::default(),
         };
         m.dyld_init()?;
         Ok(m)
@@ -397,6 +404,9 @@ impl Machine {
             self.keep_host_alive();
         }
         if let Err(payload) = result {
+            if savestate::is_reload(&*payload) {
+                std::panic::resume_unwind(payload);
+            }
             if let Some(u) = payload.downcast_ref::<GuestUnwind>() {
                 let boundary = if my_level == 0 {
                     u32::MAX
@@ -584,6 +594,45 @@ impl Machine {
             report.push_str(&format!("  host frame: {f}\n"));
         }
         panic!("{report}");
+    }
+
+    pub fn run(mut self) -> ! {
+        let mut resume: Option<Box<savestate::Reload>> = None;
+        loop {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match resume.take() {
+                Some(req) => savestate::resume(&mut self, *req),
+                None => self.run_entry(),
+            }));
+            let payload = match r {
+                Ok(()) => libc::exit_process(&mut self, 0),
+                Err(p) => p,
+            };
+            match payload.downcast::<savestate::Reload>() {
+                Ok(req) => {
+                    self = self.rebuild();
+                    resume = Some(req);
+                }
+                Err(p) => std::panic::resume_unwind(p),
+            }
+        }
+    }
+
+    fn rebuild(self) -> Machine {
+        let (bundle, image, host, phone, options) = {
+            let Machine { bundle, dyld, mut fw, options, .. } = self;
+            (bundle, dyld.image, fw.uikit.host.take(), fw.uikit.phone.take(), options)
+        };
+        let mut m = match Machine::new(bundle, image) {
+            Ok(m) => m,
+            Err(e) => panic!("the emulated machine could not be rebuilt to load a save state: {e}"),
+        };
+        if host.is_some() {
+            m.cpu.set_tick(Some(appemulon_host::Host::keep_alive_period()));
+        }
+        m.fw.uikit.host = host;
+        m.fw.uikit.phone = phone;
+        m.options = options;
+        m
     }
 
     pub fn run_entry(&mut self) -> ! {

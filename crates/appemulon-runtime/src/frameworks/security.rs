@@ -11,8 +11,9 @@ const ERR_PARAM: i32 = -50;
 const ERR_DUPLICATE: i32 = -25299;
 const ERR_NOT_FOUND: i32 = -25300;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
+    #[serde(with = "crate::savestate::opt_plist_dicts")]
     items: Option<Vec<Dictionary>>,
 }
 
@@ -68,6 +69,7 @@ fn primary_keys(class: &str) -> &'static [&'static str] {
 const PREF: &str = "pref";
 const PREF_TAG: &[u8] = b"appemulon-keychain-item:";
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct KeyData {
     pub bytes: Vec<u8>,
     pub key_type: String,

@@ -11,13 +11,13 @@ const PHONE: i32 = 3;
 const EMAIL: i32 = 4;
 const MIDDLE_NAME: i32 = 6;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct PersonData {
     values: HashMap<i32, Id>,
     image: Id,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct MultiValueData {
     entries: Vec<(Id, Id)>,
 }
@@ -260,7 +260,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kABPersonEmailProperty", k_email),
 ];
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct PickerData {
     delegate: Id,
     properties: Id,

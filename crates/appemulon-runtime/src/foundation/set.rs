@@ -3,7 +3,7 @@ use crate::abi::VaList;
 use crate::objc::{self, alloc_object, autorelease, free_object, isa, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct SetData {
     pub items: Vec<Id>,
     pub counts: Vec<u32>,

@@ -15,9 +15,17 @@ pub struct Gfx {
     pub window: Window,
     surface: Surface<WindowSurface>,
     context: PossiblyCurrentContext,
+    config: glutin::config::Config,
 }
 
 const PREFERENCE: ApiPreference = if cfg!(windows) { ApiPreference::FallbackEgl } else { ApiPreference::PreferEgl };
+
+fn new_context(config: &glutin::config::Config, handle: RawWindowHandle) -> Result<glutin::context::NotCurrentContext, String> {
+    let ctx_attrs = ContextAttributesBuilder::new()
+        .with_context_api(ContextApi::Gles(Some(Version::new(3, 0))))
+        .build(Some(handle));
+    unsafe { config.display().create_context(config, &ctx_attrs) }.map_err(|e| format!("OpenGL ES 3.0 context unavailable on this GPU driver: {e}"))
+}
 
 impl Gfx {
     pub fn create(el: &ActiveEventLoop, attrs: WindowAttributes) -> Result<Gfx, String> {
@@ -37,11 +45,7 @@ impl Gfx {
             .map_err(|e| format!("window handle: {e}"))?
             .as_raw();
         let display = config.display();
-        let ctx_attrs = ContextAttributesBuilder::new()
-            .with_context_api(ContextApi::Gles(Some(Version::new(3, 0))))
-            .build(Some(handle));
-        let not_current = unsafe { display.create_context(&config, &ctx_attrs) }
-            .map_err(|e| format!("OpenGL ES 3.0 context unavailable on this GPU driver: {e}"))?;
+        let not_current = new_context(&config, handle)?;
         let size = window.inner_size();
         let surf_attrs = SurfaceAttributesBuilder::<WindowSurface>::new().build(
             handle,
@@ -62,7 +66,26 @@ impl Gfx {
             window,
             surface,
             context,
+            config,
         })
+    }
+
+    pub fn reset_context(&mut self) -> Result<(), String> {
+        let handle = self
+            .window
+            .window_handle()
+            .map_err(|e| format!("window handle: {e}"))?
+            .as_raw();
+        let fresh = new_context(&self.config, handle)?
+            .make_current(&self.surface)
+            .map_err(|e| format!("make current: {e}"))?;
+        let interval = match handle {
+            RawWindowHandle::Wayland(_) => SwapInterval::DontWait,
+            _ => SwapInterval::Wait(NonZeroU32::new(1).expect("one")),
+        };
+        let _ = self.surface.set_swap_interval(&fresh, interval);
+        self.context = fresh;
+        Ok(())
     }
 
     pub fn proc_address(&self, name: &CStr) -> *const c_void {

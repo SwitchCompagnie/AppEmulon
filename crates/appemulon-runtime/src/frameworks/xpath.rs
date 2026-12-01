@@ -3,7 +3,7 @@ use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 use std::collections::HashMap;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     namespaces: HashMap<GuestPtr, HashMap<String, String>>,
 }

@@ -7,7 +7,7 @@ use appemulon_cpu::GuestPtr;
 
 const DENIED: i32 = 2;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct ManagerData {
     delegate: Id,
     accuracy: f64,
@@ -17,7 +17,7 @@ pub struct ManagerData {
     updating: bool,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct LocationData {
     lat: f64,
     lon: f64,
@@ -29,7 +29,7 @@ pub struct LocationData {
     time: f64,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct MotionData {
     acc_interval: f64,
     gyro_interval: f64,
@@ -45,6 +45,7 @@ pub struct MotionData {
     motion_next: f64,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct DeviceMotionData {
     attitude: Id,
     gravity: (f64, f64, f64),
@@ -52,12 +53,12 @@ pub struct DeviceMotionData {
     t: f64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct AttitudeData {
     q: [f64; 4],
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct Vec3Data {
     x: f64,
     y: f64,
@@ -65,7 +66,7 @@ pub struct Vec3Data {
     t: f64,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     managers: Vec<Id>,
     pending_fail: Vec<Id>,
@@ -759,7 +760,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCLErrorDomain", error_domain),
 ];
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct ManagerExtras {
     pauses: Option<bool>,
     activity: i32,
@@ -805,7 +806,7 @@ fn lm_request_authorization(m: &mut Machine) {
 
 const CL_ERROR_NETWORK: i32 = 2;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct GeocoderData {
     pending: u32,
 }

@@ -17,9 +17,89 @@ pub struct Stmt {
     pub column_text: Vec<GuestPtr>,
     pub needs_reset: bool,
     pub column_names: Vec<GuestPtr>,
+    pub restored_sql: Option<String>,
 }
 
-#[derive(Default)]
+impl serde::Serialize for Db {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let name = unsafe { ffi::sqlite3_db_filename(self.raw, c"main".as_ptr()) };
+        let path = if name.is_null() { String::new() } else { unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned() };
+        if path.is_empty() {
+            return crate::savestate::refuse::<S>("an in-memory SQLite database is open");
+        }
+        (path, self.errmsg).serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Db {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let (path, errmsg): (String, GuestPtr) = serde::Deserialize::deserialize(d)?;
+        let c = CString::new(path.clone()).map_err(<D::Error as serde::de::Error>::custom)?;
+        let mut raw: *mut ffi::sqlite3 = std::ptr::null_mut();
+        let rc = unsafe { ffi::sqlite3_open_v2(c.as_ptr(), &mut raw, ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE, std::ptr::null()) };
+        if rc != ffi::SQLITE_OK {
+            return Err(<D::Error as serde::de::Error>::custom(format!("cannot reopen the SQLite database {path} (error {rc})")));
+        }
+        Ok(Db { raw, errmsg })
+    }
+}
+
+impl serde::Serialize for Stmt {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if unsafe { ffi::sqlite3_stmt_busy(self.raw) } != 0 {
+            return crate::savestate::refuse::<S>("an SQLite query is being read");
+        }
+        let text = unsafe { ffi::sqlite3_sql(self.raw) };
+        let sql = if text.is_null() { String::new() } else { unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned() };
+        (sql, self.db, &self.column_text, self.needs_reset, &self.column_names).serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Stmt {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let (sql, db, column_text, needs_reset, column_names): (String, GuestPtr, Vec<GuestPtr>, bool, Vec<GuestPtr>) = serde::Deserialize::deserialize(d)?;
+        Ok(Stmt { raw: std::ptr::null_mut(), db, column_text, needs_reset, column_names, restored_sql: Some(sql) })
+    }
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        for st in self.stmts.values() {
+            if !st.raw.is_null() {
+                unsafe { ffi::sqlite3_finalize(st.raw) };
+            }
+        }
+        for db in self.dbs.values() {
+            if !db.raw.is_null() {
+                unsafe { ffi::sqlite3_close(db.raw) };
+            }
+        }
+    }
+}
+
+pub fn after_load(m: &mut Machine) -> Result<(), String> {
+    let handles: Vec<GuestPtr> = m.fw.sqlite.stmts.keys().copied().collect();
+    for h in handles {
+        let Some(st) = m.fw.sqlite.stmts.get_mut(&h) else { continue };
+        let Some(sql) = st.restored_sql.take() else { continue };
+        let db = st.db;
+        let Some(raw_db) = m.fw.sqlite.dbs.get(&db).map(|d| d.raw) else {
+            return Err("a saved SQLite statement belongs to a closed database".to_string());
+        };
+        let c = CString::new(sql.clone()).map_err(|e| e.to_string())?;
+        let mut stmt: *mut ffi::sqlite3_stmt = std::ptr::null_mut();
+        let rc = unsafe { ffi::sqlite3_prepare_v2(raw_db, c.as_ptr(), -1, &mut stmt, std::ptr::null_mut()) };
+        if rc != ffi::SQLITE_OK || stmt.is_null() {
+            return Err(format!("cannot prepare the saved SQLite statement {sql:?} again (error {rc})"));
+        }
+        if let Some(st) = m.fw.sqlite.stmts.get_mut(&h) {
+            st.raw = stmt;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub dbs: HashMap<GuestPtr, Db>,
     pub stmts: HashMap<GuestPtr, Stmt>,
@@ -235,7 +315,7 @@ fn prepare_with(m: &mut Machine, legacy: bool) {
         m.mem_mut().write_u32(out, 0);
     } else {
         let g = m.alloc_static(16);
-        m.fw.sqlite.stmts.insert(g, Stmt { raw: stmt, db: h, column_text: Vec::new(), needs_reset: false, column_names: Vec::new() });
+        m.fw.sqlite.stmts.insert(g, Stmt { raw: stmt, db: h, column_text: Vec::new(), needs_reset: false, column_names: Vec::new(), restored_sql: None });
         m.mem_mut().write_u32(out, g);
     }
     if rc != 0 {

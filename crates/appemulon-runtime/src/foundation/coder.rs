@@ -4,7 +4,7 @@ use crate::uikit::geometry::{Affine, Point, Rect, Size};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Val {
     Int(i64),
     Bool(bool),
@@ -16,18 +16,21 @@ pub enum Val {
     Array(Vec<Val>),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     pub classes: Vec<String>,
     pub values: Vec<(String, Val)>,
     pub prim: Option<Val>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Archive {
     pub nib: bool,
     pub entries: Vec<Entry>,
     pub root: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CoderData {
     archive: Archive,
     decoded: Vec<Option<Id>>,
@@ -567,7 +570,7 @@ fn unkeyed(m: &mut Machine) {
 fn coder_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.objc.host_data.remove(&this) {
-        if let Ok(cd) = d.downcast::<CoderData>() {
+        if let Ok(cd) = d.take::<CoderData>() {
             let mut objs: Vec<Id> = cd.decoded.iter().flatten().copied().filter(|o| *o != NIL).collect();
             objs.extend(cd.extra.iter().copied());
             for p in &cd.buffers {

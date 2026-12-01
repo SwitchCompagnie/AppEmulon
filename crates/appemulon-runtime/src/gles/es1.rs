@@ -89,7 +89,7 @@ const COORD_REPLACE: u32 = 0x8862;
 const SMOOTH: u32 = 0x1D01;
 const FLAT: u32 = 0x1D00;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Light {
     ambient: [f32; 4],
     diffuse: [f32; 4],
@@ -101,7 +101,7 @@ struct Light {
     att: [f32; 3],
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Material {
     ambient: [f32; 4],
     diffuse: [f32; 4],
@@ -110,7 +110,7 @@ struct Material {
     shininess: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct TexEnv {
     mode: u32,
     combine: [u32; 14],
@@ -148,8 +148,10 @@ impl Default for TexEnv {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Program {
     id: u32,
+    #[serde(with = "crate::savestate::static_keys")]
     loc: HashMap<&'static str, i32>,
     units: Vec<(u8, [i32; 4])>,
 }
@@ -159,6 +161,7 @@ const UNIFORMS: &[&str] = &[
     "u_latt", "u_psize", "u_patt", "u_fogc", "u_fogp", "u_aref", "u_clip", "u_pal", "u_proj",
 ];
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Es1 {
     matrix_mode: u32,
     modelview: Vec<Mat>,
@@ -214,11 +217,12 @@ pub struct Es1 {
     point_att: [f32; 3],
     shade: u32,
     hints: HashMap<u32, u32>,
+    #[serde(skip)]
     programs: HashMap<Key, Program>,
     vao_arrays: HashMap<u32, ClientArrays>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct ClientArrays {
     vertex: Attrib,
     color: Attrib,

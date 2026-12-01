@@ -136,9 +136,10 @@ fn display_name(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CalendarData;
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Components {
     pub year: i64,
     pub month: i64,
@@ -357,6 +358,7 @@ fn date_by_adding(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct FormatterData {
     style: u32,
     min_fraction: i32,

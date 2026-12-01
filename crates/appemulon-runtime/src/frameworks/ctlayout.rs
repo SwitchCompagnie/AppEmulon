@@ -8,7 +8,7 @@ use appemulon_cpu::GuestPtr;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct ParaStyle {
     alignment: u8,
     line_break: u8,
@@ -296,7 +296,7 @@ fn break_lines(glyphs: &[Glyph], width: f32, mode: Option<u8>) -> Vec<Laid> {
     lines
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct G {
     id: u16,
     x: f32,
@@ -307,7 +307,7 @@ struct G {
     ws: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Paint {
     color: Option<[f32; 4]>,
     underline: i32,
@@ -316,7 +316,7 @@ struct Paint {
     stroke_color: Option<[f32; 4]>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Run {
     attrs: Id,
     font: Rc<Vec<u8>>,
@@ -339,6 +339,7 @@ impl Run {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CtLine {
     runs: Vec<Run>,
     ascent: f32,
@@ -368,15 +369,18 @@ impl CtLine {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct CtRun {
     run: Run,
     bufs: [GuestPtr; 4],
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct CtTypesetter {
     string: Id,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CtFrame {
     lines: Id,
     origins: Vec<(f32, f32)>,
@@ -385,6 +389,7 @@ pub struct CtFrame {
     len: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CtFramesetter {
     string: Id,
 }

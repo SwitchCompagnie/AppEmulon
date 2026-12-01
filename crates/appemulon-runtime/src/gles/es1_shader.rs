@@ -30,7 +30,7 @@ pub const FOG_LINEAR: u32 = 0x2601;
 pub const FOG_EXP: u32 = 0x0800;
 pub const FOG_EXP2: u32 = 0x0801;
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct UnitKey {
     pub unit: u8,
     pub base: u32,
@@ -39,7 +39,7 @@ pub struct UnitKey {
     pub coord_replace: bool,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub struct Key {
     pub lighting: bool,
     pub lights: u8,

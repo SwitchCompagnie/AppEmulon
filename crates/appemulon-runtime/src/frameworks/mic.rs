@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 const RING_SECONDS: usize = 2;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Ring {
     samples: VecDeque<f32>,
     cap: usize,
@@ -18,7 +18,7 @@ pub struct Mic {
     pos: f64,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     mic: Option<Mic>,
     failure: Option<String>,
@@ -135,3 +135,5 @@ pub fn read_available(m: &mut Machine, rate: f64) -> Vec<f32> {
     let n = available(m, rate);
     read(m, n, rate)
 }
+
+crate::unsaveable!(Mic, "the microphone is recording");

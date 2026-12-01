@@ -4,6 +4,7 @@ use crate::{thread, Machine};
 use appemulon_cpu::GuestPtr;
 use std::time::Duration;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct NSThreadData {
     pub target: Id,
     pub selector: Sel,

@@ -6,7 +6,7 @@ use crate::objc::{CategoryTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum Value {
     Center(Point),
     Size(f32, f32),
@@ -36,7 +36,7 @@ impl Value {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Running {
     view: Id,
     from: Value,
@@ -48,7 +48,7 @@ pub struct Running {
     autoreverse: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub running: Vec<Running>,
     pub completions: Vec<(f64, GuestPtr)>,

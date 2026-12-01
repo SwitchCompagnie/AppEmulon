@@ -17,6 +17,7 @@ const FLAG_BIG_ENDIAN: u32 = 2;
 const FLAG_SIGNED: u32 = 4;
 const FLAG_NON_INTERLEAVED: u32 = 32;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ExtFile {
     file_format: Asbd,
     client: Option<Asbd>,
@@ -26,7 +27,7 @@ pub struct ExtFile {
     converter: GuestPtr,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     files: HashMap<GuestPtr, ExtFile>,
 }

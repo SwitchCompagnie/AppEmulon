@@ -15,18 +15,20 @@ const ERR_FORMAT_NOT_SUPPORTED: i32 = i32::from_be_bytes(*b"fmt?");
 const ERR_BAD_PARAM: i32 = -50;
 const PROP_DECOMPRESSION_COOKIE: u32 = u32::from_be_bytes(*b"dmgc");
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Converter {
     src: Asbd,
     dst: Asbd,
     pending: Vec<f32>,
     pos: f64,
     eof: bool,
+    #[serde(skip)]
     decoder: Option<Box<dyn Decoder>>,
     cookie: Vec<u8>,
     prime: (u32, u32),
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     converters: HashMap<GuestPtr, Converter>,
 }

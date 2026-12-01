@@ -3,12 +3,13 @@ use crate::objc::{self, alloc_object, autorelease, free_object, ClassTemplate, C
 use crate::Machine;
 use chrono::{Offset, TimeZone};
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum Zone {
     Fixed(i32),
-    Named(chrono_tz::Tz),
+    Named(#[serde(with = "crate::savestate::time_zone")] chrono_tz::Tz),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TimeZoneData {
     pub zone: Zone,
     pub name: String,

@@ -7,7 +7,7 @@ use crate::objc::{self, autorelease, msg, msg_class, msg_send, responds_to, Clas
 use crate::foundation::coder;
 use crate::Machine;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct BarItemData {
     pub title: Id,
     pub image: Id,
@@ -23,7 +23,7 @@ pub struct BarItemData {
     pub owner: Id,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct NavItemData {
     pub title: Id,
     pub title_view: Id,
@@ -35,7 +35,7 @@ pub struct NavItemData {
     pub bar: Id,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct BarData {
     pub items: Vec<Id>,
     pub style: i32,
@@ -47,7 +47,7 @@ pub struct BarData {
     pub owner: Id,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct NavControllerData {
     pub stack: Vec<Id>,
     pub bar: Id,
@@ -58,7 +58,7 @@ pub struct NavControllerData {
     pub shown: Id,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct TabControllerData {
     pub controllers: Vec<Id>,
     pub selected: usize,
