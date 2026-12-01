@@ -614,7 +614,7 @@ fn thread_info(m: &mut Machine) {
         m.ret_i32(4);
         return;
     };
-    let suspended = m.threads.list.iter().find(|t| t.id == tid).map(|t| t.suspended).unwrap_or(0);
+    let suspended = if tid == 0 { m.threads.main_suspended } else { m.threads.list.iter().find(|t| t.id == tid).map(|t| t.suspended).unwrap_or(0) };
     let n = m.mem().read_u32(count).min(10);
     m.mem_mut().fill(out, 0, n * 4);
     if n >= 10 {

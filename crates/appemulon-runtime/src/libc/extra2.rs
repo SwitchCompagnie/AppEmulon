@@ -748,7 +748,7 @@ fn poll(m: &mut Machine) {
         let fd = m.mem().read_u32(p) as i32;
         let events = m.mem().read_u16(p + 4);
         let revents: u16 = match m.fw.libc.fds.get(&fd) {
-            Some(Fd::File(_)) => events & 0x0005,
+            Some(Fd::File(_) | Fd::Random) => events & 0x0005,
             Some(Fd::Socket(s)) if super::loopback::is_udp4(s) => {
                 let r = if s.queue.is_empty() { 0 } else { events & 0x0041 };
                 r | (events & 0x0004)

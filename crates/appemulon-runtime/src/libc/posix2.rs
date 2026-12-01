@@ -96,6 +96,7 @@ fn dup2(m: &mut Machine) {
                 return;
             }
         },
+        Some(Fd::Random) => Fd::Random,
         Some(Fd::Socket(_)) => m.crash("dup2 of a socket is not implemented yet"),
         None if (0..3).contains(&old) => m.crash("dup2 of a standard stream is not implemented yet"),
         None => {

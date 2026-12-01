@@ -116,6 +116,8 @@ Each game was tested with the version shown. Another version of the same game ma
 | Final Fantasy VI | 1.0.1 | Title screen |
 | Jump Fever | 1.6.1 | Age entry screen |
 | Time Crisis 2nd Strike HD (iPad) | 1.4.0 | Upgrade notice, then its intro movie (drawn rotated) |
+| Hungry Shark Evolution | 1.0.1 | Main menu (very slow: its FMOD audio effects are costly to emulate) |
+| LEGO 4+ | 1.0 | Main menu |
 
 Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
 

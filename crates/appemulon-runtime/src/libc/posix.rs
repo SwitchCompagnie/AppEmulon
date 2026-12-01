@@ -9,6 +9,7 @@ use std::path::Path;
 pub enum Fd {
     File(File),
     Socket(SocketState),
+    Random,
 }
 
 pub struct SocketState {
@@ -46,6 +47,11 @@ fn open(m: &mut Machine) {
         m.ret_i32(-1);
         return;
     };
+    if path == "/dev/urandom" || path == "/dev/random" {
+        let fd = alloc_fd(m, Fd::Random);
+        m.ret_i32(fd);
+        return;
+    }
     let acc = flags & 3;
     let f = OpenFlags {
         read: acc != O_WRONLY,
@@ -96,7 +102,7 @@ pub fn pread_fd(m: &mut Machine, fd: i32, buf: GuestPtr, n: u32, off: i64) -> Re
             f.seek(std::io::SeekFrom::Start(cur)).map_err(|_| 22)?;
             k
         }
-        Some(Fd::Socket(_)) => return Err(29),
+        Some(Fd::Socket(_) | Fd::Random) => return Err(29),
         None => return Err(9),
     };
     m.mem_mut().write_bytes(buf, &tmp[..r]);
@@ -105,9 +111,16 @@ pub fn pread_fd(m: &mut Machine, fd: i32, buf: GuestPtr, n: u32, off: i64) -> Re
 
 fn read(m: &mut Machine) {
     let (fd, buf, n): (i32, GuestPtr, u32) = m.args();
+    if matches!(m.fw.libc.fds.get(&fd), Some(Fd::Random)) {
+        let bytes: Vec<u8> = (0..n.div_ceil(4)).flat_map(|_| super::stdlib::arc4_next(m).to_le_bytes()).take(n as usize).collect();
+        m.mem_mut().write_bytes(buf, &bytes);
+        m.ret_i32(n as i32);
+        return;
+    }
     let mut tmp = vec![0u8; n as usize];
     let r = match m.fw.libc.fds.get_mut(&fd) {
         Some(Fd::File(f)) => f.read(&mut tmp).map(|k| k as i32).unwrap_or(-1),
+        Some(Fd::Random) => unreachable!("/dev/urandom reads are served before file reads"),
         Some(Fd::Socket(_)) => {
             set_errno(m, 57);
             -1
@@ -156,7 +169,7 @@ fn pread(m: &mut Machine) {
                 }
             }
         }
-        Some(Fd::Socket(_)) => {
+        Some(Fd::Socket(_) | Fd::Random) => {
             set_errno(m, 29);
             -1
         }
@@ -196,7 +209,7 @@ fn pwrite(m: &mut Machine) {
                 }
             }
         }
-        Some(Fd::Socket(_)) => {
+        Some(Fd::Socket(_) | Fd::Random) => {
             set_errno(m, 29);
             -1
         }
@@ -228,6 +241,7 @@ pub fn write_fd(m: &mut Machine, fd: i32, data: &[u8]) -> i32 {
         }
         _ => match m.fw.libc.fds.get_mut(&fd) {
             Some(Fd::File(f)) => f.write(data).map(|k| k as i32).unwrap_or(-1),
+            Some(Fd::Random) => n as i32,
             Some(Fd::Socket(_)) => {
                 set_errno(m, 57);
                 -1
