@@ -236,7 +236,7 @@ GEN_INPUT_FLUSH3(float64_input_flush3, float64)
 #endif
 
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
-#include <xmmintrin.h>
+#include "fpu/softfloat-hardfast.h"
 #pragma fenv_access (on)
 #define HF_TRACK 1
 #else
@@ -1229,28 +1229,65 @@ static float64 float64_addsub(float64 a, float64 b, float_status *s,
                         f64_is_zon2, f64_addsub_post, NULL, NULL);
 }
 
-float32 QEMU_FLATTEN
-float32_add(float32 a, float32 b, float_status *s)
+
+static float32 float32_add_slow(float32 a, float32 b, float_status *s)
 {
     return float32_addsub(a, b, s, hard_f32_add, soft_f32_add);
 }
 
 float32 QEMU_FLATTEN
-float32_sub(float32 a, float32 b, float_status *s)
+float32_add(float32 a, float32 b, float_status *s)
+{
+#if HF_TRACK
+    HF_FAST2(f32, float32, a, b, s, +, HF_ADD, true, hf_f32_add_exact, float32_add_slow);
+#else
+    return float32_add_slow(a, b, s);
+#endif
+}
+
+static float32 float32_sub_slow(float32 a, float32 b, float_status *s)
 {
     return float32_addsub(a, b, s, hard_f32_sub, soft_f32_sub);
 }
 
-float64 QEMU_FLATTEN
-float64_add(float64 a, float64 b, float_status *s)
+float32 QEMU_FLATTEN
+float32_sub(float32 a, float32 b, float_status *s)
+{
+#if HF_TRACK
+    HF_FAST2(f32, float32, a, b, s, -, HF_SUB, true, hf_f32_sub_exact, float32_sub_slow);
+#else
+    return float32_sub_slow(a, b, s);
+#endif
+}
+
+static float64 float64_add_slow(float64 a, float64 b, float_status *s)
 {
     return float64_addsub(a, b, s, hard_f64_add, soft_f64_add);
 }
 
 float64 QEMU_FLATTEN
-float64_sub(float64 a, float64 b, float_status *s)
+float64_add(float64 a, float64 b, float_status *s)
+{
+#if HF_TRACK
+    HF_FAST2(f64, float64, a, b, s, +, HF_ADD, true, hf_f64_add_exact, float64_add_slow);
+#else
+    return float64_add_slow(a, b, s);
+#endif
+}
+
+static float64 float64_sub_slow(float64 a, float64 b, float_status *s)
 {
     return float64_addsub(a, b, s, hard_f64_sub, soft_f64_sub);
+}
+
+float64 QEMU_FLATTEN
+float64_sub(float64 a, float64 b, float_status *s)
+{
+#if HF_TRACK
+    HF_FAST2(f64, float64, a, b, s, -, HF_SUB, true, hf_f64_sub_exact, float64_sub_slow);
+#else
+    return float64_sub_slow(a, b, s);
+#endif
 }
 
 /*
@@ -1367,18 +1404,36 @@ static float64 f64_mul_fast_op(float64 a, float64 b, float_status *s)
     return float64_set_sign(float64_zero, signbit);
 }
 
-float32 QEMU_FLATTEN
-float32_mul(float32 a, float32 b, float_status *s)
+static float32 float32_mul_slow(float32 a, float32 b, float_status *s)
 {
     return float32_gen2(a, b, s, hard_f32_mul, soft_f32_mul,
                         f32_is_zon2, NULL, f32_mul_fast_test, f32_mul_fast_op);
 }
 
-float64 QEMU_FLATTEN
-float64_mul(float64 a, float64 b, float_status *s)
+float32 QEMU_FLATTEN
+float32_mul(float32 a, float32 b, float_status *s)
+{
+#if HF_TRACK
+    HF_FAST2(f32, float32, a, b, s, *, HF_MUL, hf_f32_zero(a) || hf_f32_zero(b), hf_f32_mul_exact, float32_mul_slow);
+#else
+    return float32_mul_slow(a, b, s);
+#endif
+}
+
+static float64 float64_mul_slow(float64 a, float64 b, float_status *s)
 {
     return float64_gen2(a, b, s, hard_f64_mul, soft_f64_mul,
                         f64_is_zon2, NULL, f64_mul_fast_test, f64_mul_fast_op);
+}
+
+float64 QEMU_FLATTEN
+float64_mul(float64 a, float64 b, float_status *s)
+{
+#if HF_TRACK
+    HF_FAST2(f64, float64, a, b, s, *, HF_MUL, hf_f64_zero(a) || hf_f64_zero(b), hf_unknown_exact, float64_mul_slow);
+#else
+    return float64_mul_slow(a, b, s);
+#endif
 }
 
 /*
@@ -1917,18 +1972,36 @@ static bool f64_div_post(union_float64 a, union_float64 b)
     return !float64_is_zero(a.s);
 }
 
-float32 QEMU_FLATTEN
-float32_div(float32 a, float32 b, float_status *s)
+static float32 float32_div_slow(float32 a, float32 b, float_status *s)
 {
     return float32_gen2(a, b, s, hard_f32_div, soft_f32_div,
                         f32_div_pre, f32_div_post, NULL, NULL);
 }
 
-float64 QEMU_FLATTEN
-float64_div(float64 a, float64 b, float_status *s)
+float32 QEMU_FLATTEN
+float32_div(float32 a, float32 b, float_status *s)
+{
+#if HF_TRACK
+    HF_FAST2(f32, float32, a, b, s, /, HF_DIV, hf_f32_zero(a), hf_f32_div_exact, float32_div_slow);
+#else
+    return float32_div_slow(a, b, s);
+#endif
+}
+
+static float64 float64_div_slow(float64 a, float64 b, float_status *s)
 {
     return float64_gen2(a, b, s, hard_f64_div, soft_f64_div,
                         f64_div_pre, f64_div_post, NULL, NULL);
+}
+
+float64 QEMU_FLATTEN
+float64_div(float64 a, float64 b, float_status *s)
+{
+#if HF_TRACK
+    HF_FAST2(f64, float64, a, b, s, /, HF_DIV, hf_f64_zero(a), hf_unknown_exact, float64_div_slow);
+#else
+    return float64_div_slow(a, b, s);
+#endif
 }
 
 /*
@@ -2188,6 +2261,105 @@ float64 float64_round_to_int(float64 a, float_status *s)
  * is returned.
 */
 
+#if HF_TRACK
+static __forceinline double hf_pow2(int scale)
+{
+    union_float64 u;
+    u.s = (uint64_t)(1023 + scale) << 52;
+    return u.h;
+}
+
+static __forceinline bool hf_f32_to_double(float32 a, int scale, double *v)
+{
+    union_float32 u;
+    if (scale < -128 || scale > 128 || !hf_f32_zon(a)) {
+        return false;
+    }
+    u.s = a;
+    *v = (double)u.h * hf_pow2(scale);
+    return true;
+}
+
+static __forceinline bool hf_f64_to_double(float64 a, int scale, double *v)
+{
+    union_float64 u;
+    uint64_t e = (a >> 52) & 0x7ff;
+    if (scale < -128 || scale > 128 ||
+        ((e < 0x200 || e >= 0x600) && (a & 0x7fffffffffffffffULL) != 0)) {
+        return false;
+    }
+    u.s = a;
+    *v = u.h * hf_pow2(scale);
+    return true;
+}
+
+static __forceinline bool hf_round_int(double v, int rmode, int64_t min,
+                                       int64_t max, float_status *s,
+                                       int64_t *out)
+{
+    int64_t r;
+    if (!(v > -4.0e18 && v < 4.0e18)) {
+        return false;
+    }
+    if (rmode == float_round_to_zero) {
+        r = (int64_t)v;
+#if defined(_M_X64)
+    } else if (rmode == float_round_nearest_even) {
+        r = _mm_cvtsd_si64(_mm_set_sd(v));
+#endif
+    } else {
+        return false;
+    }
+    if (r < min || r > max) {
+        return false;
+    }
+    if ((double)r != v) {
+        s->float_exception_flags |= float_flag_inexact;
+    }
+    *out = r;
+    return true;
+}
+
+#define HF_TO_INT(fbits, a, rmode, scale, min, max, s)                    \
+    do {                                                                \
+        double v_;                                                      \
+        int64_t r_;                                                     \
+        if (hf_##fbits##_to_double((a), (scale), &v_) &&               \
+            hf_round_int(v_, (rmode), (min), (max), (s), &r_)) {        \
+            return r_;                                                  \
+        }                                                               \
+    } while (0)
+
+static __forceinline bool hf_int_to_double(int64_t a, int scale, float_status *s,
+                                           double *d)
+{
+    if (s->float_rounding_mode != float_round_nearest_even ||
+        scale < -64 || scale > 64 ||
+        a < -(INT64_C(1) << 53) || a > (INT64_C(1) << 53)) {
+        return false;
+    }
+    *d = (double)a * hf_pow2(scale);
+    return true;
+}
+
+static __forceinline float32 hf_double_to_f32(double d, float_status *s)
+{
+    union_float32 u;
+    u.h = (float)d;
+    if ((double)u.h != d) {
+        s->float_exception_flags |= float_flag_inexact;
+    }
+    return u.s;
+}
+
+static __forceinline float64 hf_double_to_f64(double d)
+{
+    union_float64 u;
+    u.h = d;
+    return u.s;
+}
+#endif
+
 static int64_t round_to_int_and_pack(FloatParts in, int rmode, int scale,
                                      int64_t min, int64_t max,
                                      float_status *s)
@@ -2264,6 +2436,9 @@ int64_t float16_to_int64_scalbn(float16 a, int rmode, int scale,
 int16_t float32_to_int16_scalbn(float32 a, int rmode, int scale,
                                 float_status *s)
 {
+#if HF_TRACK
+    HF_TO_INT(f32, a, rmode, scale, INT16_MIN, INT16_MAX, s);
+#endif
     return round_to_int_and_pack(float32_unpack_canonical(a, s),
                                  rmode, scale, INT16_MIN, INT16_MAX, s);
 }
@@ -2271,6 +2446,9 @@ int16_t float32_to_int16_scalbn(float32 a, int rmode, int scale,
 int32_t float32_to_int32_scalbn(float32 a, int rmode, int scale,
                                 float_status *s)
 {
+#if HF_TRACK
+    HF_TO_INT(f32, a, rmode, scale, INT32_MIN, INT32_MAX, s);
+#endif
     return round_to_int_and_pack(float32_unpack_canonical(a, s),
                                  rmode, scale, INT32_MIN, INT32_MAX, s);
 }
@@ -2278,6 +2456,9 @@ int32_t float32_to_int32_scalbn(float32 a, int rmode, int scale,
 int64_t float32_to_int64_scalbn(float32 a, int rmode, int scale,
                                 float_status *s)
 {
+#if HF_TRACK
+    HF_TO_INT(f32, a, rmode, scale, INT64_MIN, INT64_MAX, s);
+#endif
     return round_to_int_and_pack(float32_unpack_canonical(a, s),
                                  rmode, scale, INT64_MIN, INT64_MAX, s);
 }
@@ -2285,6 +2466,9 @@ int64_t float32_to_int64_scalbn(float32 a, int rmode, int scale,
 int16_t float64_to_int16_scalbn(float64 a, int rmode, int scale,
                                 float_status *s)
 {
+#if HF_TRACK
+    HF_TO_INT(f64, a, rmode, scale, INT16_MIN, INT16_MAX, s);
+#endif
     return round_to_int_and_pack(float64_unpack_canonical(a, s),
                                  rmode, scale, INT16_MIN, INT16_MAX, s);
 }
@@ -2292,6 +2476,9 @@ int16_t float64_to_int16_scalbn(float64 a, int rmode, int scale,
 int32_t float64_to_int32_scalbn(float64 a, int rmode, int scale,
                                 float_status *s)
 {
+#if HF_TRACK
+    HF_TO_INT(f64, a, rmode, scale, INT32_MIN, INT32_MAX, s);
+#endif
     return round_to_int_and_pack(float64_unpack_canonical(a, s),
                                  rmode, scale, INT32_MIN, INT32_MAX, s);
 }
@@ -2299,6 +2486,9 @@ int32_t float64_to_int32_scalbn(float64 a, int rmode, int scale,
 int64_t float64_to_int64_scalbn(float64 a, int rmode, int scale,
                                 float_status *s)
 {
+#if HF_TRACK
+    HF_TO_INT(f64, a, rmode, scale, INT64_MIN, INT64_MAX, s);
+#endif
     return round_to_int_and_pack(float64_unpack_canonical(a, s),
                                  rmode, scale, INT64_MIN, INT64_MAX, s);
 }
@@ -2477,6 +2667,9 @@ uint64_t float16_to_uint64_scalbn(float16 a, int rmode, int scale,
 uint16_t float32_to_uint16_scalbn(float32 a, int rmode, int scale,
                                   float_status *s)
 {
+#if HF_TRACK
+    HF_TO_INT(f32, a, rmode, scale, 0, UINT16_MAX, s);
+#endif
     return round_to_uint_and_pack(float32_unpack_canonical(a, s),
                                   rmode, scale, UINT16_MAX, s);
 }
@@ -2484,6 +2677,9 @@ uint16_t float32_to_uint16_scalbn(float32 a, int rmode, int scale,
 uint32_t float32_to_uint32_scalbn(float32 a, int rmode, int scale,
                                   float_status *s)
 {
+#if HF_TRACK
+    HF_TO_INT(f32, a, rmode, scale, 0, UINT32_MAX, s);
+#endif
     return round_to_uint_and_pack(float32_unpack_canonical(a, s),
                                   rmode, scale, UINT32_MAX, s);
 }
@@ -2491,6 +2687,9 @@ uint32_t float32_to_uint32_scalbn(float32 a, int rmode, int scale,
 uint64_t float32_to_uint64_scalbn(float32 a, int rmode, int scale,
                                   float_status *s)
 {
+#if HF_TRACK
+    HF_TO_INT(f32, a, rmode, scale, 0, INT64_MAX, s);
+#endif
     return round_to_uint_and_pack(float32_unpack_canonical(a, s),
                                   rmode, scale, UINT64_MAX, s);
 }
@@ -2498,6 +2697,9 @@ uint64_t float32_to_uint64_scalbn(float32 a, int rmode, int scale,
 uint16_t float64_to_uint16_scalbn(float64 a, int rmode, int scale,
                                   float_status *s)
 {
+#if HF_TRACK
+    HF_TO_INT(f64, a, rmode, scale, 0, UINT16_MAX, s);
+#endif
     return round_to_uint_and_pack(float64_unpack_canonical(a, s),
                                   rmode, scale, UINT16_MAX, s);
 }
@@ -2505,6 +2707,9 @@ uint16_t float64_to_uint16_scalbn(float64 a, int rmode, int scale,
 uint32_t float64_to_uint32_scalbn(float64 a, int rmode, int scale,
                                   float_status *s)
 {
+#if HF_TRACK
+    HF_TO_INT(f64, a, rmode, scale, 0, UINT32_MAX, s);
+#endif
     return round_to_uint_and_pack(float64_unpack_canonical(a, s),
                                   rmode, scale, UINT32_MAX, s);
 }
@@ -2512,6 +2717,9 @@ uint32_t float64_to_uint32_scalbn(float64 a, int rmode, int scale,
 uint64_t float64_to_uint64_scalbn(float64 a, int rmode, int scale,
                                   float_status *s)
 {
+#if HF_TRACK
+    HF_TO_INT(f64, a, rmode, scale, 0, INT64_MAX, s);
+#endif
     return round_to_uint_and_pack(float64_unpack_canonical(a, s),
                                   rmode, scale, UINT64_MAX, s);
 }
@@ -2676,6 +2884,14 @@ float16 int16_to_float16(int16_t a, float_status *status)
 
 float32 int64_to_float32_scalbn(int64_t a, int scale, float_status *status)
 {
+#if HF_TRACK
+    {
+        double d_;
+        if (true && hf_int_to_double((int64_t)a, scale, status, &d_)) {
+            return hf_double_to_f32(d_, status);
+        }
+    }
+#endif
     FloatParts pa = int_to_float(a, scale, status);
     return float32_round_pack_canonical(pa, status);
 }
@@ -2707,6 +2923,14 @@ float32 int16_to_float32(int16_t a, float_status *status)
 
 float64 int64_to_float64_scalbn(int64_t a, int scale, float_status *status)
 {
+#if HF_TRACK
+    {
+        double d_;
+        if (true && hf_int_to_double((int64_t)a, scale, status, &d_)) {
+            return hf_double_to_f64(d_);
+        }
+    }
+#endif
     FloatParts pa = int_to_float(a, scale, status);
     return float64_round_pack_canonical(pa, status);
 }
@@ -2801,6 +3025,14 @@ float16 uint16_to_float16(uint16_t a, float_status *status)
 
 float32 uint64_to_float32_scalbn(uint64_t a, int scale, float_status *status)
 {
+#if HF_TRACK
+    {
+        double d_;
+        if (a <= (UINT64_C(1) << 53) && hf_int_to_double((int64_t)a, scale, status, &d_)) {
+            return hf_double_to_f32(d_, status);
+        }
+    }
+#endif
     FloatParts pa = uint_to_float(a, scale, status);
     return float32_round_pack_canonical(pa, status);
 }
@@ -2832,6 +3064,14 @@ float32 uint16_to_float32(uint16_t a, float_status *status)
 
 float64 uint64_to_float64_scalbn(uint64_t a, int scale, float_status *status)
 {
+#if HF_TRACK
+    {
+        double d_;
+        if (a <= (UINT64_C(1) << 53) && hf_int_to_double((int64_t)a, scale, status, &d_)) {
+            return hf_double_to_f64(d_);
+        }
+    }
+#endif
     FloatParts pa = uint_to_float(a, scale, status);
     return float64_round_pack_canonical(pa, status);
 }

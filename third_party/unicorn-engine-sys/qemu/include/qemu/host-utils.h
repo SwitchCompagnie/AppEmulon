@@ -27,6 +27,9 @@
 #define HOST_UTILS_H
 
 #include "qemu/bswap.h"
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
 #include "qemu/int128.h"
 
 #ifdef CONFIG_INT128
@@ -140,6 +143,9 @@ static inline int clz32(uint32_t val)
 {
 #ifndef _MSC_VER
     return val ? __builtin_clz(val) : 32;
+#elif defined(_M_X64) || defined(_M_IX86)
+    unsigned long idx;
+    return _BitScanReverse(&idx, val) ? 31 - (int)idx : 32;
 #else
     /* Binary search for the leading one bit.  */
     int cnt = 0;
@@ -193,6 +199,9 @@ static inline int clz64(uint64_t val)
 {
 #ifndef _MSC_VER
     return val ? __builtin_clzll(val) : 64;
+#elif defined(_M_X64)
+    unsigned long idx;
+    return _BitScanReverse64(&idx, val) ? 63 - (int)idx : 64;
 #else
     int cnt = 0;
 

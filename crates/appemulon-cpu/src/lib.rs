@@ -67,15 +67,18 @@ unsafe impl Send for Handle {}
 #[derive(Default)]
 struct WatchState {
     deadline: Option<Instant>,
-    generation: u64,
     fired: bool,
     shutdown: bool,
+    parked: bool,
 }
 
 struct Watchdog {
     shared: Arc<(Mutex<WatchState>, Condvar)>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
+
+const WATCHDOG_IDLE_POLL: Duration = Duration::from_millis(2);
+const WATCHDOG_IDLE_ROUNDS: u32 = 50;
 
 impl Watchdog {
     fn new(handle: Handle) -> Self {
@@ -84,14 +87,27 @@ impl Watchdog {
         let thread = std::thread::spawn(move || {
             let handle = handle;
             let (lock, cv) = &*s2;
-            let mut st = lock.lock().expect("watchdog lock");
+            let mut idle_rounds = 0u32;
             loop {
+                let mut st = lock.lock().expect("watchdog lock");
                 if st.shutdown {
                     return;
                 }
-                match st.deadline {
-                    None => st = cv.wait(st).expect("watchdog wait"),
+                let pause = match st.deadline {
+                    None if idle_rounds >= WATCHDOG_IDLE_ROUNDS => {
+                        st.parked = true;
+                        while st.parked && !st.shutdown {
+                            st = cv.wait(st).expect("watchdog wait");
+                        }
+                        idle_rounds = 0;
+                        continue;
+                    }
+                    None => {
+                        idle_rounds += 1;
+                        WATCHDOG_IDLE_POLL
+                    }
                     Some(d) => {
+                        idle_rounds = 0;
                         let now = Instant::now();
                         if now >= d {
                             st.deadline = None;
@@ -99,16 +115,13 @@ impl Watchdog {
                             unsafe {
                                 unicorn_engine_sys::uc_emu_stop(handle.0);
                             }
-                        } else {
-                            let gen = st.generation;
-                            let (g, _) = cv.wait_timeout(st, d - now).expect("watchdog wait");
-                            st = g;
-                            if st.generation != gen {
-                                continue;
-                            }
+                            continue;
                         }
+                        d - now
                     }
-                }
+                };
+                drop(st);
+                std::thread::sleep(pause);
             }
         });
         Watchdog { shared, thread: Some(thread) }
@@ -117,18 +130,18 @@ impl Watchdog {
     fn arm(&self, d: Duration) {
         let (lock, cv) = &*self.shared;
         let mut st = lock.lock().expect("watchdog lock");
-        st.generation += 1;
         st.fired = false;
         st.deadline = Some(Instant::now() + d);
-        cv.notify_one();
+        if st.parked {
+            st.parked = false;
+            cv.notify_one();
+        }
     }
 
     fn disarm(&self) -> bool {
-        let (lock, cv) = &*self.shared;
+        let (lock, _) = &*self.shared;
         let mut st = lock.lock().expect("watchdog lock");
-        st.generation += 1;
         st.deadline = None;
-        cv.notify_one();
         std::mem::replace(&mut st.fired, false)
     }
 }
@@ -139,6 +152,7 @@ impl Drop for Watchdog {
             let (lock, cv) = &*self.shared;
             let mut st = lock.lock().expect("watchdog lock");
             st.shutdown = true;
+            st.parked = false;
             cv.notify_one();
         }
         if let Some(t) = self.thread.take() {

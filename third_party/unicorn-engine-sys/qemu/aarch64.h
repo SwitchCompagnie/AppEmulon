@@ -2863,6 +2863,14 @@
 #define helper_vfp_subd helper_vfp_subd_aarch64
 #define helper_vfp_muls helper_vfp_muls_aarch64
 #define helper_vfp_muld helper_vfp_muld_aarch64
+#define helper_vfp_mlas helper_vfp_mlas_aarch64
+#define helper_vfp_mlad helper_vfp_mlad_aarch64
+#define helper_vfp_mlss helper_vfp_mlss_aarch64
+#define helper_vfp_mlsd helper_vfp_mlsd_aarch64
+#define helper_vfp_nmlas helper_vfp_nmlas_aarch64
+#define helper_vfp_nmlad helper_vfp_nmlad_aarch64
+#define helper_vfp_nmlss helper_vfp_nmlss_aarch64
+#define helper_vfp_nmlsd helper_vfp_nmlsd_aarch64
 #define helper_vfp_divs helper_vfp_divs_aarch64
 #define helper_vfp_divd helper_vfp_divd_aarch64
 #define helper_vfp_mins helper_vfp_mins_aarch64
