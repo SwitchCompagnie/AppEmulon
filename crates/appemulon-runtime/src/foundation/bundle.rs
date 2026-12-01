@@ -176,6 +176,11 @@ pub fn find_resource_under(m: &Machine, base: &str, name: &str, ext: &str, dir: 
 }
 
 fn find_resource_in(m: &Machine, base: &str, name: &str, ext: &str, dir: &str) -> Option<String> {
+    let langs = preferred_lproj_in(m, base);
+    find_resource_for(m, base, name, ext, dir, &langs)
+}
+
+fn find_resource_for(m: &Machine, base: &str, name: &str, ext: &str, dir: &str, langs: &[String]) -> Option<String> {
     let file = if ext.is_empty() {
         name.to_string()
     } else {
@@ -194,7 +199,7 @@ fn find_resource_in(m: &Machine, base: &str, name: &str, ext: &str, dir: &str) -
         }
     };
     candidates.push(in_dir(base));
-    for l in preferred_lproj_in(m, base) {
+    for l in langs {
         candidates.push(in_dir(&path_append(base, &format!("{l}.lproj"))));
     }
     let found = candidates.into_iter().find(|c| m.fs.resolve(c).is_some_and(|h| h.host.exists()));
@@ -241,6 +246,21 @@ fn path_for_resource_in_directory(m: &mut Machine) {
     let d = to_rust(m, dir);
     let base = root_of(m, this);
     let r = match find_resource_in(m, &base, &n, &e, &d) {
+        Some(p) => new_autoreleased(m, &p),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn path_for_resource_for_localization(m: &mut Machine) {
+    let (this, _sel, name, ext, dir, loc): (Id, Sel, Id, Id, Id, Id) = m.args();
+    let n = to_rust(m, name);
+    let e = to_rust(m, ext);
+    let d = to_rust(m, dir);
+    let l = to_rust(m, loc);
+    let base = root_of(m, this);
+    let langs = if l.is_empty() { Vec::new() } else { vec![l] };
+    let r = match find_resource_for(m, &base, &n, &e, &d, &langs) {
         Some(p) => new_autoreleased(m, &p),
         None => NIL,
     };
@@ -534,6 +554,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("executablePath", executable_path),
         ("pathForResource:ofType:", path_for_resource),
         ("pathForResource:ofType:inDirectory:", path_for_resource_in_directory),
+        ("pathForResource:ofType:inDirectory:forLocalization:", path_for_resource_for_localization),
         ("pathsForResourcesOfType:inDirectory:", paths_for_resources_of_type),
         ("URLForResource:withExtension:", url_for_resource),
         ("infoDictionary", info_dictionary_m),

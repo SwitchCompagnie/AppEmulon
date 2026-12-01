@@ -822,4 +822,5 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("thumbnailImageAtTime:timeOption:", thumbnail_at),
         ("dealloc", dealloc),
     ],
-}];
+},
+ClassTemplate { name: "MPVideoView", superclass: Some("UIView"), class_methods: &[], instance_methods: &[] }];

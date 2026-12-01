@@ -300,4 +300,5 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("dealloc", vc_dealloc),
         ],
     },
+    ClassTemplate { name: "GKPeerPickerController", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
 ];

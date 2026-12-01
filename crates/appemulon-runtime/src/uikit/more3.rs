@@ -341,4 +341,5 @@ pub const CLASSES: &[ClassTemplate] = &[
     },
     ClassTemplate { name: "UITextPosition", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "UITextRange", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "UIMenuController", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
 ];
