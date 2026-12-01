@@ -120,6 +120,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | LEGO 4+ | 1.0 | Main menu |
 | Lost Oddies | 1.0.3 | Main menu |
 | Assassin's Creed Memories | 1.0 | Starts, then stops at its "unable to connect to server" alert (online-only game) |
+| The Dark Knight Rises | 1.0.0 | Main menu (first loading takes about a minute and a half) |
 
 Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
 

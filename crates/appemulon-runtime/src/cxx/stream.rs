@@ -2516,6 +2516,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSi4peekEv", is_peek),
     ("__ZNSiD1Ev", istream_d1),
     ("__ZNSiC2EPSt15basic_streambufIcSt11char_traitsIcEE", istream_ctor_base),
+    ("__ZNSdC2Ev", iostream_ctor_base),
+    ("__ZNSdD2Ev", stream_d2),
     ("__ZNSoC1EPSt15basic_streambufIcSt11char_traitsIcEE", ostream_ctor_complete),
     ("__ZNSoC2EPSt15basic_streambufIcSt11char_traitsIcEE", ostream_ctor_base),
     ("__ZNSoD1Ev", istream_d1),
@@ -2665,6 +2667,23 @@ fn istream_ctor_base(m: &mut Machine) {
 fn ostream_ctor_base(m: &mut Machine) {
     let (this, vtt, sb): (GuestPtr, GuestPtr, GuestPtr) = m.args();
     ctor_from_vtt(m, this, vtt, sb);
+    m.ret_u32(this);
+}
+
+fn iostream_ctor_base(m: &mut Machine) {
+    let (this, vtt): (GuestPtr, GuestPtr) = m.args();
+    ctor_from_vtt(m, this, vtt + 4, 0);
+    m.mem_mut().write_u32(this + 4, 0);
+    let ostream_vt = m.mem().read_u32(vtt + 12);
+    let ostream = (this as i32 - m.mem().read_i32(ostream_vt - 8)) as u32;
+    m.mem_mut().write_u32(ostream, ostream_vt);
+    let own = m.mem().read_u32(vtt);
+    m.mem_mut().write_u32(this, own);
+    for slot in [20, 24] {
+        let vt = m.mem().read_u32(vtt + slot);
+        let at = (this as i32 - m.mem().read_i32(vt - 8)) as u32;
+        m.mem_mut().write_u32(at, vt);
+    }
     m.ret_u32(this);
 }
 
