@@ -215,6 +215,32 @@ pub struct Es1 {
     shade: u32,
     hints: HashMap<u32, u32>,
     programs: HashMap<Key, Program>,
+    vao_arrays: HashMap<u32, ClientArrays>,
+}
+
+#[derive(Clone, Copy)]
+struct ClientArrays {
+    vertex: Attrib,
+    color: Attrib,
+    normal: Attrib,
+    psize: Attrib,
+    tex: [Attrib; MAX_UNITS],
+    midx: Attrib,
+    weight: Attrib,
+}
+
+impl ClientArrays {
+    fn initial() -> Self {
+        ClientArrays {
+            vertex: Attrib { size: 4, ty: gl::FLOAT, ..Default::default() },
+            color: Attrib { size: 4, ty: gl::FLOAT, ..Default::default() },
+            normal: Attrib { size: 3, ty: gl::FLOAT, ..Default::default() },
+            psize: Attrib { size: 1, ty: gl::FLOAT, ..Default::default() },
+            tex: [Attrib { size: 4, ty: gl::FLOAT, ..Default::default() }; MAX_UNITS],
+            midx: Attrib::default(),
+            weight: Attrib::default(),
+        }
+    }
 }
 
 impl Es1 {
@@ -294,6 +320,7 @@ impl Es1 {
             shade: SMOOTH,
             hints: HashMap::new(),
             programs: HashMap::new(),
+            vao_arrays: HashMap::new(),
         }
     }
 
@@ -423,6 +450,30 @@ fn read_fxs(m: &Machine, p: GuestPtr, n: usize) -> Vec<f32> {
 
 fn read_ints(m: &Machine, p: GuestPtr, n: usize) -> Vec<i32> {
     (0..n as u32).map(|i| m.mem().read_i32(p + i * 4)).collect()
+}
+
+pub fn vertex_array_bound(m: &mut Machine, old: u32, new: u32) {
+    if old == new {
+        return;
+    }
+    let s = st(m);
+    let cur = ClientArrays { vertex: s.vertex_arr, color: s.color_arr, normal: s.normal_arr, psize: s.psize_arr, tex: s.tex_arr, midx: s.midx_arr, weight: s.weight_arr };
+    s.vao_arrays.insert(old, cur);
+    let next = s.vao_arrays.remove(&new).unwrap_or_else(ClientArrays::initial);
+    s.vertex_arr = next.vertex;
+    s.color_arr = next.color;
+    s.normal_arr = next.normal;
+    s.psize_arr = next.psize;
+    s.tex_arr = next.tex;
+    s.midx_arr = next.midx;
+    s.weight_arr = next.weight;
+}
+
+pub fn vertex_arrays_deleted(m: &mut Machine, names: &[u32]) {
+    let s = st(m);
+    for n in names.iter().filter(|n| **n != 0) {
+        s.vao_arrays.remove(n);
+    }
 }
 
 pub fn buffers_deleted(m: &mut Machine, names: &[u32]) {
