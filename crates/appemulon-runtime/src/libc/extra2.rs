@@ -55,6 +55,11 @@ fn opendir(m: &mut Machine) {
             names.extend(v);
         }
     }
+    if let Some(b) = m.fs.bundle_in(&p) {
+        if !names.iter().any(|(n, _)| *n == b) {
+            names.push((b, 4));
+        }
+    }
     for l in m.fs.links_in(&p) {
         names.push((l, 10));
     }

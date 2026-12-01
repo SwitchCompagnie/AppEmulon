@@ -56,6 +56,10 @@ fn enabled_remote_types(m: &mut Machine) {
 
 fn set_status_bar_orientation(m: &mut Machine) {
     let (_this, _sel, o): (Id, Sel, i32) = m.args();
+    apply_status_bar_orientation(m, o);
+}
+
+pub fn apply_status_bar_orientation(m: &mut Machine, o: i32) {
     m.fw.uikit.status_bar_orientation = o;
     let device = m.fw.uikit.device_orientation;
     if o != device && (1..=4).contains(&o) && super::app::saved_orientation(m).is_none() {

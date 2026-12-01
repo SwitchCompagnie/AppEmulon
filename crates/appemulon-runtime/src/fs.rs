@@ -108,6 +108,11 @@ impl Fs {
         self.links.keys().filter(|k| parent_of(k) == d.trim_end_matches('/') || (d == "/" && parent_of(k).is_empty())).map(|k| k.rsplit('/').next().unwrap_or("").to_string()).collect()
     }
 
+    pub fn bundle_in(&self, dir: &str) -> Option<String> {
+        let d = self.follow(self.normalize(dir));
+        (parent_of(&self.bundle_guest) == d.trim_end_matches('/')).then(|| self.bundle_guest.rsplit('/').next().unwrap_or("").to_string())
+    }
+
     pub fn add_link(&mut self, path: &str, dest: &str) -> bool {
         let key = self.link_key(path);
         if self.links.contains_key(&key) || self.resolve_raw(&key).is_none_or(|h| !h.writable || h.host.exists()) {
