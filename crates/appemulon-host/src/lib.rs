@@ -3,22 +3,22 @@ pub mod gl {
     include!(concat!(env!("OUT_DIR"), "/gles_bindings.rs"));
 }
 
-use glutin::config::{ConfigTemplateBuilder, GlConfig};
-use glutin::context::{ContextApi, ContextAttributesBuilder, PossiblyCurrentContext, Version};
-use glutin::display::{GetGlDisplay, GlDisplay};
-use glutin::prelude::{GlSurface, NotCurrentGlContext};
-use glutin::surface::{Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface};
-use glutin_winit::DisplayBuilder;
-use raw_window_handle::HasWindowHandle;
+#[cfg(not(target_os = "macos"))]
+#[path = "context_glutin.rs"]
+mod context;
+#[cfg(target_os = "macos")]
+#[path = "context_angle.rs"]
+mod context;
+
+use context::Gfx;
 use std::ffi::CString;
-use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
-use winit::window::{Icon, Window, WindowAttributes, WindowId};
+use winit::window::{Icon, WindowAttributes, WindowId};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TouchPhase {
@@ -48,12 +48,6 @@ pub enum HostEvent {
     Tilt(f32),
     RotateDevice,
     Quit,
-}
-
-struct Gfx {
-    window: Window,
-    surface: Surface<WindowSurface>,
-    context: PossiblyCurrentContext,
 }
 
 const SIDEBAR: u32 = 56;
@@ -169,43 +163,7 @@ impl App {
             .with_title(self.title.clone())
             .with_resizable(false)
             .with_inner_size(self.window_size());
-        let template = ConfigTemplateBuilder::new().with_alpha_size(8).with_depth_size(24).with_stencil_size(8);
-        let (window, config) = DisplayBuilder::new()
-            .with_window_attributes(Some(attrs))
-            .build(el, template, |configs| {
-                configs
-                    .reduce(|a, b| if b.num_samples() < a.num_samples() { b } else { a })
-                    .expect("no OpenGL configuration available")
-            })
-            .map_err(|e| format!("display: {e}"))?;
-        let window = window.ok_or("window creation failed")?;
-        let handle = window
-            .window_handle()
-            .map_err(|e| format!("window handle: {e}"))?
-            .as_raw();
-        let display = config.display();
-        let ctx_attrs = ContextAttributesBuilder::new()
-            .with_context_api(ContextApi::Gles(Some(Version::new(3, 0))))
-            .build(Some(handle));
-        let not_current = unsafe { display.create_context(&config, &ctx_attrs) }
-            .map_err(|e| format!("OpenGL ES 3.0 context unavailable on this GPU driver: {e}"))?;
-        let size = window.inner_size();
-        let surf_attrs = SurfaceAttributesBuilder::<WindowSurface>::new().build(
-            handle,
-            NonZeroU32::new(size.width.max(1)).expect("width"),
-            NonZeroU32::new(size.height.max(1)).expect("height"),
-        );
-        let surface = unsafe { display.create_window_surface(&config, &surf_attrs) }
-            .map_err(|e| format!("surface: {e}"))?;
-        let context = not_current
-            .make_current(&surface)
-            .map_err(|e| format!("make current: {e}"))?;
-        let _ = surface.set_swap_interval(&context, SwapInterval::Wait(NonZeroU32::new(1).expect("one")));
-        Ok(Gfx {
-            window,
-            surface,
-            context,
-        })
+        Gfx::create(el, attrs)
     }
 
     fn touch(&mut self, phase: TouchPhase) {
@@ -357,10 +315,9 @@ impl Host {
             return Err(e);
         }
         let gfx = app.gfx.as_ref().ok_or("window did not open")?;
-        let display = gfx.context.display();
         let gl = gl::Gles2::load_with(|name| {
             let c = CString::new(name).expect("gl symbol name");
-            display.get_proc_address(c.as_c_str()).cast()
+            gfx.proc_address(c.as_c_str())
         });
         let now = Instant::now();
         let black: Vec<u8> = [0u8, 0, 0, 255].repeat((width * height) as usize);
@@ -430,7 +387,7 @@ impl Host {
             }
         }
         if let Some(g) = &self.app.gfx {
-            let _ = g.surface.swap_buffers(&g.context);
+            g.swap();
         }
     }
 
@@ -456,7 +413,7 @@ impl Host {
             } else {
                 self.draw_chrome();
                 if let Some(g) = &self.app.gfx {
-                    let _ = g.surface.swap_buffers(&g.context);
+                    g.swap();
                 }
             }
         }
@@ -588,7 +545,7 @@ impl Host {
         let size = self.app.window_size();
         if let Some(g) = &self.app.gfx {
             let _ = g.window.request_inner_size(size);
-            g.surface.resize(&g.context, NonZeroU32::new(size.width.max(1)).expect("width"), NonZeroU32::new(size.height.max(1)).expect("height"));
+            g.resize(size);
         }
     }
 
@@ -607,7 +564,7 @@ impl Host {
         self.last_swap = Instant::now();
         self.splash = None;
         if let Some(g) = &self.app.gfx {
-            let _ = g.surface.swap_buffers(&g.context);
+            g.swap();
             g.window.request_redraw();
         }
     }

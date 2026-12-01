@@ -235,12 +235,15 @@ GEN_INPUT_FLUSH3(float64_input_flush3, float64)
 # define QEMU_SOFTFLOAT_ATTR
 #endif
 
-#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
 #include "fpu/softfloat-hardfast.h"
+#ifdef HF_FAST_AVAILABLE
+#ifdef _MSC_VER
 #pragma fenv_access (on)
+#endif
 #define HF_TRACK 1
 #else
 #define HF_TRACK 0
+#define HF_OPAQUE(x) ((void)0)
 #endif
 
 static inline bool can_use_fpu_flagged(const float_status *s)
@@ -409,7 +412,10 @@ float32_gen2(float32 xa, float32 xb, float_status *s,
 
     {
         unsigned t = hf_begin(s);
+        HF_OPAQUE(ua.h);
+        HF_OPAQUE(ub.h);
         ur.h = hard(ua.h, ub.h);
+        HF_OPAQUE(ur.h);
         hf_end(s, t);
     }
     if (unlikely(f32_is_inf(ur))) {
@@ -450,7 +456,10 @@ float64_gen2(float64 xa, float64 xb, float_status *s,
 
     {
         unsigned t = hf_begin(s);
+        HF_OPAQUE(ua.h);
+        HF_OPAQUE(ub.h);
         ur.h = hard(ua.h, ub.h);
+        HF_OPAQUE(ur.h);
         hf_end(s, t);
     }
     if (unlikely(f64_is_inf(ur))) {
@@ -2262,14 +2271,14 @@ float64 float64_round_to_int(float64 a, float_status *s)
 */
 
 #if HF_TRACK
-static __forceinline double hf_pow2(int scale)
+HF_INLINE double hf_pow2(int scale)
 {
     union_float64 u;
     u.s = (uint64_t)(1023 + scale) << 52;
     return u.h;
 }
 
-static __forceinline bool hf_f32_to_double(float32 a, int scale, double *v)
+HF_INLINE bool hf_f32_to_double(float32 a, int scale, double *v)
 {
     union_float32 u;
     if (scale < -128 || scale > 128 || !hf_f32_zon(a)) {
@@ -2280,7 +2289,7 @@ static __forceinline bool hf_f32_to_double(float32 a, int scale, double *v)
     return true;
 }
 
-static __forceinline bool hf_f64_to_double(float64 a, int scale, double *v)
+HF_INLINE bool hf_f64_to_double(float64 a, int scale, double *v)
 {
     union_float64 u;
     uint64_t e = (a >> 52) & 0x7ff;
@@ -2293,7 +2302,7 @@ static __forceinline bool hf_f64_to_double(float64 a, int scale, double *v)
     return true;
 }
 
-static __forceinline bool hf_round_int(double v, int rmode, int64_t min,
+HF_INLINE bool hf_round_int(double v, int rmode, int64_t min,
                                        int64_t max, float_status *s,
                                        int64_t *out)
 {
@@ -2303,7 +2312,7 @@ static __forceinline bool hf_round_int(double v, int rmode, int64_t min,
     }
     if (rmode == float_round_to_zero) {
         r = (int64_t)v;
-#if defined(_M_X64)
+#if defined(_M_X64) || defined(__x86_64__)
     } else if (rmode == float_round_nearest_even) {
         r = _mm_cvtsd_si64(_mm_set_sd(v));
 #endif
@@ -2330,7 +2339,7 @@ static __forceinline bool hf_round_int(double v, int rmode, int64_t min,
         }                                                               \
     } while (0)
 
-static __forceinline bool hf_int_to_double(int64_t a, int scale, float_status *s,
+HF_INLINE bool hf_int_to_double(int64_t a, int scale, float_status *s,
                                            double *d)
 {
     if (s->float_rounding_mode != float_round_nearest_even ||
@@ -2342,7 +2351,7 @@ static __forceinline bool hf_int_to_double(int64_t a, int scale, float_status *s
     return true;
 }
 
-static __forceinline float32 hf_double_to_f32(double d, float_status *s)
+HF_INLINE float32 hf_double_to_f32(double d, float_status *s)
 {
     union_float32 u;
     u.h = (float)d;
@@ -2352,7 +2361,7 @@ static __forceinline float32 hf_double_to_f32(double d, float_status *s)
     return u.s;
 }
 
-static __forceinline float64 hf_double_to_f64(double d)
+HF_INLINE float64 hf_double_to_f64(double d)
 {
     union_float64 u;
     u.h = d;
@@ -3540,7 +3549,9 @@ float32 QEMU_FLATTEN float32_sqrt(float32 xa, float_status *s)
     }
     {
         unsigned t = hf_begin(s);
+        HF_OPAQUE(ua.h);
         ur.h = sqrtf(ua.h);
+        HF_OPAQUE(ur.h);
         hf_end(s, t);
     }
     return ur.s;
@@ -3571,7 +3582,9 @@ float64 QEMU_FLATTEN float64_sqrt(float64 xa, float_status *s)
     }
     {
         unsigned t = hf_begin(s);
+        HF_OPAQUE(ua.h);
         ur.h = sqrt(ua.h);
+        HF_OPAQUE(ur.h);
         hf_end(s, t);
     }
     return ur.s;

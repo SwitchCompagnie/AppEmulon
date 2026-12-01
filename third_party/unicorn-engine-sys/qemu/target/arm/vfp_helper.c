@@ -26,47 +26,49 @@
 #include "fpu/softfloat-hardfast.h"
 
 #ifdef HF_FAST_AVAILABLE
+#ifdef _MSC_VER
 #pragma fenv_access (on)
+#endif
 
-static __forceinline float32 vfp_fast_adds(float32 a, float32 b, float_status *s)
+HF_INLINE float32 vfp_fast_adds(float32 a, float32 b, float_status *s)
 {
     HF_FAST2(f32, float32, a, b, s, +, HF_ADD, true, hf_f32_add_exact, float32_add);
 }
 
-static __forceinline float32 vfp_fast_subs(float32 a, float32 b, float_status *s)
+HF_INLINE float32 vfp_fast_subs(float32 a, float32 b, float_status *s)
 {
     HF_FAST2(f32, float32, a, b, s, -, HF_SUB, true, hf_f32_sub_exact, float32_sub);
 }
 
-static __forceinline float32 vfp_fast_muls(float32 a, float32 b, float_status *s)
+HF_INLINE float32 vfp_fast_muls(float32 a, float32 b, float_status *s)
 {
     HF_FAST2(f32, float32, a, b, s, *, HF_MUL, hf_f32_zero(a) || hf_f32_zero(b),
              hf_f32_mul_exact, float32_mul);
 }
 
-static __forceinline float32 vfp_fast_divs(float32 a, float32 b, float_status *s)
+HF_INLINE float32 vfp_fast_divs(float32 a, float32 b, float_status *s)
 {
     HF_FAST2(f32, float32, a, b, s, /, HF_DIV, hf_f32_zero(a), hf_f32_div_exact,
              float32_div);
 }
 
-static __forceinline float64 vfp_fast_addd(float64 a, float64 b, float_status *s)
+HF_INLINE float64 vfp_fast_addd(float64 a, float64 b, float_status *s)
 {
     HF_FAST2(f64, float64, a, b, s, +, HF_ADD, true, hf_f64_add_exact, float64_add);
 }
 
-static __forceinline float64 vfp_fast_subd(float64 a, float64 b, float_status *s)
+HF_INLINE float64 vfp_fast_subd(float64 a, float64 b, float_status *s)
 {
     HF_FAST2(f64, float64, a, b, s, -, HF_SUB, true, hf_f64_sub_exact, float64_sub);
 }
 
-static __forceinline float64 vfp_fast_muld(float64 a, float64 b, float_status *s)
+HF_INLINE float64 vfp_fast_muld(float64 a, float64 b, float_status *s)
 {
     HF_FAST2(f64, float64, a, b, s, *, HF_MUL, hf_f64_zero(a) || hf_f64_zero(b),
              hf_unknown_exact, float64_mul);
 }
 
-static __forceinline float64 vfp_fast_divd(float64 a, float64 b, float_status *s)
+HF_INLINE float64 vfp_fast_divd(float64 a, float64 b, float_status *s)
 {
     HF_FAST2(f64, float64, a, b, s, /, HF_DIV, hf_f64_zero(a), hf_unknown_exact,
              float64_div);

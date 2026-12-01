@@ -289,6 +289,8 @@ dependencies = [
  "gl_generator",
  "glutin",
  "glutin-winit",
+ "khronos-egl",
+ "libloading",
  "notify-rust",
  "raw-window-handle",
  "winit",

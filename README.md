@@ -11,7 +11,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/SwitchCompagnie/AppEmulon?style=for-the-badge&color=9a5fd6&label=release)](https://github.com/SwitchCompagnie/AppEmulon/releases)
 [![Downloads](https://img.shields.io/github/downloads/SwitchCompagnie/AppEmulon/total?style=for-the-badge&color=c79bf2)](https://github.com/SwitchCompagnie/AppEmulon/releases)
-[![Platform](https://img.shields.io/badge/platform-Windows-a97ff5?style=for-the-badge)](#what-you-need)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-a97ff5?style=for-the-badge)](#what-you-need)
 [![Apps](https://img.shields.io/badge/apps-iPhone%20OS%202%20to%20iOS%206%20(32--bit)-d3b4f7?style=for-the-badge)](#what-you-need)
 <br>
 [![Made with Rust](https://img.shields.io/badge/made%20with-Rust-ce422b?style=for-the-badge&logo=rust&logoColor=white)](#building-it-yourself)
@@ -36,8 +36,9 @@
 
 AppEmulon is a free, open-source program that opens games and apps made for the first generations of iPhone
 (the 32-bit era, iPhone OS 2 to iOS 6, roughly 2008–2014) and runs them in a window on your computer.
-It is developed and tested on **Windows**. It should also build on macOS and Linux, but those are untested and
-video playback currently works on Windows only.
+It is developed and tested on **Windows** and also runs on **Linux** (tested on Ubuntu 24.04). macOS builds are
+made automatically but have not been tested on a Mac yet. Some video formats and PC cameras currently work on
+Windows only; elsewhere AppEmulon says so when a game needs them.
 
 > [!NOTE]
 > **Early project.** A good number of games already work well, and many games and apps do not work yet.
@@ -161,6 +162,27 @@ cargo build --release
 
 You get two programs in `target/release/`: `appemulon-launcher` (the window with your library) and `appemulon`
 (the engine it uses). Keep them in the same folder.
+
+On Linux (Ubuntu 24.04 or similar), install the build dependencies first:
+
+```
+sudo apt install cmake ninja-build libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+  libxrandr-dev libxi-dev libegl1-mesa-dev libgles2-mesa-dev libgtk-3-dev libdbus-1-dev
+```
+
+The game window uses OpenGL ES 3.0 through EGL (Mesa provides it on X11 and Wayland).
+
+On macOS there is no native OpenGL ES, so the game window renders through
+[ANGLE](https://chromium.googlesource.com/angle/angle) (OpenGL ES 3.0 on top of Metal). This keeps exactly the same
+graphics code on every system instead of maintaining a second desktop-OpenGL path. `libEGL.dylib` and
+`libGLESv2.dylib` from ANGLE must sit next to `appemulon`; the release archives include them, and a source build
+can get them from [vcpkg](https://vcpkg.io) with `vcpkg install "angle[metal]:arm64-osx-dynamic"` (copy the
+`.dylib` files from `installed/arm64-osx-dynamic/lib`). Without them, `appemulon run` stops with a message saying
+which library is missing. The macOS archives are not signed: run `xattr -dr com.apple.quarantine` on the unpacked
+folder before the first start.
+
+Each push to `main` and each `v*` tag builds Windows, Linux and macOS archives with GitHub Actions
+(`.github/workflows/build.yml`).
 
 To make the Windows installer, install [NSIS](https://nsis.sourceforge.io) and run
 `makensis /DVERSION=1.0.1 installer\appemulon.nsi` after building. The installer lands in `dist\`.
