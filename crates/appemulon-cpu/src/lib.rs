@@ -482,3 +482,296 @@ impl Cpu {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CODE: u32 = 0x1_0000;
+    const DATA: u32 = 0x2_0000;
+    const SVC0: u32 = 0xEF00_0000;
+    const NEXT_BLOCK: u32 = 0xEAFF_FFFF;
+
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    struct Probe {
+        cpu: Cpu,
+        count: Rc<Cell<u64>>,
+        stop_at: Rc<Cell<u64>>,
+        _serial: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Probe {
+        fn new() -> Self {
+            let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+            let mut cpu = Cpu::new().unwrap();
+            let count = Rc::new(Cell::new(0u64));
+            let stop_at = Rc::new(Cell::new(0u64));
+            let (c, s) = (count.clone(), stop_at.clone());
+            cpu.uc
+                .add_mem_hook(HookType::MEM_READ | HookType::MEM_WRITE, 1, 0, move |uc, _kind, _addr, _size, _value| {
+                    c.set(c.get() + 1);
+                    if s.get() != 0 && c.get() == s.get() {
+                        let h = Handle(uc.get_handle());
+                        std::thread::scope(|scope| {
+                            scope.spawn(move || {
+                                let h = h;
+                                unsafe {
+                                    unicorn_engine_sys::uc_emu_stop(h.0);
+                                }
+                            });
+                        });
+                    }
+                    true
+                })
+                .unwrap();
+            Probe { cpu, count, stop_at, _serial: serial }
+        }
+
+        fn load(&mut self, at: u32, words: &[u32]) {
+            for (i, w) in words.iter().enumerate() {
+                self.cpu.mem_mut().write_u32(at + i as u32 * 4, *w);
+            }
+            self.cpu.invalidate_code(at, words.len() as u32 * 4).unwrap();
+        }
+
+        fn go(&mut self) -> RunExit {
+            self.cpu.svc.set(None);
+            self.cpu.bad_access.set(None);
+            let begin = self.cpu.pc_with_thumb() as u64;
+            let res = self.cpu.uc.emu_start(begin, u64::MAX, 0, 0);
+            self.cpu.exit_of(res, true)
+        }
+
+        fn accesses(&mut self, setup: &dyn Fn(&mut Cpu)) -> u64 {
+            setup(&mut self.cpu);
+            self.cpu.set_pc_with_thumb(CODE);
+            self.stop_at.set(0);
+            self.count.set(0);
+            assert!(matches!(self.go(), RunExit::Svc(0)));
+            self.count.get()
+        }
+
+        fn stop_inside(&mut self, insn: u32, setup: &dyn Fn(&mut Cpu), other_thread: &dyn Fn(&mut Cpu), check: &dyn Fn(&Cpu)) -> u64 {
+            self.load(CODE, &[insn, NEXT_BLOCK, SVC0]);
+            let n = self.accesses(setup);
+            assert!(n > 0);
+            for k in 1..=n {
+                setup(&mut self.cpu);
+                self.cpu.set_pc_with_thumb(CODE);
+                self.count.set(0);
+                self.stop_at.set(k);
+                assert!(matches!(self.go(), RunExit::Timeout), "{insn:#x} access {k}");
+                assert_eq!(self.cpu.pc(), CODE + 8, "{insn:#x} stopped inside the instruction at access {k}");
+                self.stop_at.set(0);
+                other_thread(&mut self.cpu);
+                assert!(matches!(self.go(), RunExit::Svc(0)));
+                check(&self.cpu);
+            }
+            n
+        }
+    }
+
+    fn words(cpu: &Cpu, at: u32, n: u32) -> Vec<u32> {
+        (0..n).map(|i| cpu.mem().read_u32(at + i * 4)).collect()
+    }
+
+    fn put(cpu: &mut Cpu, at: u32, v: &[u32]) {
+        for (i, w) in v.iter().enumerate() {
+            cpu.mem_mut().write_u32(at + i as u32 * 4, *w);
+        }
+    }
+
+    #[test]
+    fn multi_access_instructions_never_replay_after_a_stop() {
+        let mut p = Probe::new();
+        let n = p.stop_inside(
+            0xE8A0_001E,
+            &|c| {
+                put(c, DATA, &[0; 4]);
+                c.set_reg(0, DATA);
+                for r in 1..5 {
+                    c.set_reg(r, r as u32);
+                }
+            },
+            &|c| put(c, DATA, &[0xB0, 0xB1, 0xB2, 0xB3]),
+            &|c| {
+                assert_eq!(words(c, DATA, 4), [0xB0, 0xB1, 0xB2, 0xB3], "stmia replayed its stores");
+                assert_eq!(c.reg(0), DATA + 16);
+            },
+        );
+        assert_eq!(n, 4);
+        p.stop_inside(
+            0xE8B6_0780,
+            &|c| {
+                put(c, DATA, &[10, 11, 12, 13]);
+                c.set_reg(6, DATA);
+                for r in 7..11 {
+                    c.set_reg(r, 0);
+                }
+            },
+            &|c| put(c, DATA, &[20, 21, 22, 23]),
+            &|c| {
+                assert_eq!((7..11).map(|r| c.reg(r)).collect::<Vec<_>>(), [10, 11, 12, 13], "ldmia reloaded after a stop");
+                assert_eq!(c.reg(6), DATA + 16);
+            },
+        );
+        p.stop_inside(
+            0xE92D_00F0,
+            &|c| {
+                put(c, DATA + 0xF0, &[0; 4]);
+                c.set_reg(13, DATA + 0x100);
+                for r in 4..8 {
+                    c.set_reg(r, r as u32);
+                }
+            },
+            &|c| put(c, DATA + 0xF0, &[0xC0, 0xC1, 0xC2, 0xC3]),
+            &|c| {
+                assert_eq!(words(c, DATA + 0xF0, 4), [0xC0, 0xC1, 0xC2, 0xC3], "push replayed its stores");
+                assert_eq!(c.sp(), DATA + 0xF0);
+            },
+        );
+        p.stop_inside(
+            0xE1C0_20F0,
+            &|c| {
+                put(c, DATA, &[0; 2]);
+                c.set_reg(0, DATA);
+                c.set_reg(2, 0x22);
+                c.set_reg(3, 0x33);
+            },
+            &|c| put(c, DATA, &[0xD0, 0xD1]),
+            &|c| assert_eq!(words(c, DATA, 2), [0xD0, 0xD1], "strd replayed its stores"),
+        );
+    }
+
+    #[test]
+    fn swap_and_vector_stores_never_replay_after_a_stop() {
+        let mut p = Probe::new();
+        p.stop_inside(
+            0xE100_1092,
+            &|c| {
+                put(c, DATA, &[5]);
+                c.set_reg(0, DATA);
+                c.set_reg(1, 0);
+                c.set_reg(2, 7);
+            },
+            &|c| put(c, DATA, &[9]),
+            &|c| {
+                assert_eq!(c.reg(1), 5, "swp loaded twice");
+                assert_eq!(words(c, DATA, 1), [9], "swp stored twice");
+            },
+        );
+        let n = p.stop_inside(
+            0xECA0_0B04,
+            &|c| {
+                put(c, DATA, &[0; 4]);
+                let mut s = c.save();
+                s.d[0] = 0x1111_1111_2222_2222;
+                s.d[1] = 0x3333_3333_4444_4444;
+                s.regs[0] = DATA;
+                c.restore(&s);
+            },
+            &|c| put(c, DATA, &[0xE0, 0xE1, 0xE2, 0xE3]),
+            &|c| {
+                assert_eq!(words(c, DATA, 4), [0xE0, 0xE1, 0xE2, 0xE3], "vstmia replayed its stores");
+                assert_eq!(c.reg(0), DATA + 16);
+            },
+        );
+        assert!(n >= 2);
+    }
+
+    #[test]
+    fn interleaved_stores_land_exactly_once() {
+        let mut p = Probe::new();
+        p.load(CODE, &[0xE480_5004, 0xE254_4001, 0x1AFF_FFFC, SVC0]);
+        for k in (1..=64u32).step_by(3) {
+            put(&mut p.cpu, DATA, &[0; 64]);
+            p.cpu.set_reg(0, DATA);
+            p.cpu.set_reg(4, 64);
+            p.cpu.set_reg(5, 0xA);
+            p.cpu.set_pc_with_thumb(CODE);
+            p.count.set(0);
+            p.stop_at.set(k as u64);
+            assert!(matches!(p.go(), RunExit::Timeout));
+            p.stop_at.set(0);
+            put(&mut p.cpu, DATA, &[0xB; 64]);
+            assert!(matches!(p.go(), RunExit::Svc(0)));
+            let want: Vec<u32> = (0..64).map(|i| if i < k { 0xB } else { 0xA }).collect();
+            assert_eq!(words(&p.cpu, DATA, 64), want, "stop after store {k}");
+            assert_eq!(p.cpu.reg(0), DATA + 256);
+        }
+    }
+
+    #[test]
+    fn exclusive_increments_stay_exact_across_stops() {
+        const PER_THREAD: u32 = 300;
+        let mut p = Probe::new();
+        p.load(CODE, &[0xE190_1F9F, 0xE281_1001, 0xE180_2F91, 0xE352_0000, 0x1AFF_FFFA, 0xE254_4001, 0x1AFF_FFF8, SVC0]);
+        put(&mut p.cpu, DATA, &[0]);
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut states: Vec<CpuState> = (0..2)
+            .map(|_| {
+                p.cpu.set_reg(0, DATA);
+                p.cpu.set_reg(4, PER_THREAD);
+                p.cpu.set_pc_with_thumb(CODE);
+                p.cpu.save()
+            })
+            .collect();
+        let mut done = [false; 2];
+        let mut t = 0usize;
+        let mut stops = 0u32;
+        while !done.iter().all(|d| *d) {
+            if done[t] {
+                t ^= 1;
+            }
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            p.cpu.restore(&states[t]);
+            p.count.set(0);
+            p.stop_at.set(1 + seed % 9);
+            match p.go() {
+                RunExit::Timeout => stops += 1,
+                RunExit::Svc(0) => done[t] = true,
+                e => panic!("{e:?}"),
+            }
+            states[t] = p.cpu.save();
+            t ^= 1;
+        }
+        assert!(stops > 100);
+        assert_eq!(p.cpu.mem().read_u32(DATA), 2 * PER_THREAD, "an exclusive increment was applied twice or lost");
+    }
+
+    #[test]
+    fn instruction_count_stops_before_the_next_instruction() {
+        let mut p = Probe::new();
+        let mut code = vec![0xE280_0001u32; 64];
+        code.push(SVC0);
+        p.load(CODE, &code);
+        for n in [1usize, 5, 37, 63] {
+            p.cpu.set_reg(0, 0);
+            p.cpu.set_pc_with_thumb(CODE);
+            assert!(matches!(p.cpu.run_steps(n), RunExit::Timeout));
+            assert_eq!(p.cpu.reg(0), n as u32);
+            assert_eq!(p.cpu.pc(), CODE + n as u32 * 4);
+        }
+    }
+
+    #[test]
+    fn faulting_store_stops_before_later_stores() {
+        let mut p = Probe::new();
+        p.load(CODE, &[0xE582_1000, 0xE584_3000, SVC0]);
+        assert!(p.cpu.protect(DATA + 0x1000, 0x1000, 1));
+        for bad in [DATA + 0x1000, 0x5000_0000] {
+            put(&mut p.cpu, DATA, &[0x77]);
+            p.cpu.set_reg(1, 0x11);
+            p.cpu.set_reg(2, bad);
+            p.cpu.set_reg(3, 0x33);
+            p.cpu.set_reg(4, DATA);
+            p.cpu.set_pc_with_thumb(CODE);
+            assert!(matches!(p.go(), RunExit::Fault(_)), "store to {bad:#x}");
+            assert_eq!(p.cpu.pc(), CODE);
+            assert_eq!(words(&p.cpu, DATA, 1), [0x77], "a store after the fault ran");
+        }
+    }
+}

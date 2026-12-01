@@ -42,7 +42,6 @@ const SORT: [u32; 167] = [
     0xE4913004, 0xE4803004, 0xE2522004, 0x1AFFFFFB, 0xE12FFF1E, 0xE4D13001, 0xE4C03001, 0xE2522001, 0x1AFFFFFB, 0xE12FFF1E, 0,
 ];
 
-const STRCMP: [u32; 9] = [0xE4D02001, 0xE4D13001, 0xE3520001, 0x21520003, 0x0AFFFFFA, 0xE0520003, 0x83A00001, 0x33E00000, 0xE12FFF1E];
 const STRCASECMP: [u32; 15] = [
     0xE4D02001, 0xE4D13001, 0xE242C041, 0xE35C001A, 0x32822020, 0xE243C041, 0xE35C001A, 0x32833020, 0xE3520001, 0x21520003, 0x0AFFFFF4, 0xE0520003,
     0x83A00001, 0x33E00000, 0xE12FFF1E,
@@ -56,7 +55,7 @@ const STRNCASECMP: [u32; 22] = [
     0xE2522001, 0x0A000002, 0xE3530001, 0x2153000C, 0x0AFFFFF2, 0xE8BD0010, 0xE053000C, 0x83A00001, 0x33E00000, 0xE12FFF1E,
 ];
 
-pub const GUEST_CODE: &[(&str, &[u32], bool)] = &[("_strcmp", &STRCMP, false), ("_strcasecmp", &STRCASECMP, false), ("_strncmp", &STRNCMP, false), ("_strncasecmp", &STRNCASECMP, false)];
+pub const GUEST_CODE: &[(&str, &[u32], bool)] = &[("_strcasecmp", &STRCASECMP, false), ("_strncmp", &STRNCMP, false), ("_strncasecmp", &STRNCASECMP, false)];
 
 enum Literals {
     Heap,
