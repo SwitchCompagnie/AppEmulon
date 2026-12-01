@@ -291,6 +291,7 @@ impl Machine {
             let t0 = if self.options.stats { Some(Instant::now()) } else { None };
             let sliced = self.options.stats || (self.threads.current.is_none() && !self.threads.list.is_empty());
             let exit = if sliced { self.cpu.run_for(MAIN_SLICE_US) } else { self.cpu.run() };
+            let exit = libc::fast::finish_preempted(self, exit);
             if let Some(t0) = t0 {
                 self.stats.guest_time += t0.elapsed().as_secs_f64();
             }

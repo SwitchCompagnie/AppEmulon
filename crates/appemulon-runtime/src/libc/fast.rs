@@ -1,5 +1,5 @@
 use crate::Machine;
-use appemulon_cpu::GuestPtr;
+use appemulon_cpu::{Cpu, GuestPtr, RunExit};
 
 const HEAP: [u32; 132] = [
     0xE3500A01, 0x8A000016, 0xE2501001, 0x33A01000, 0xE381100F, 0xE16F1F11, 0xE261101C, 0xE59FC1C8, 0xE79C2101, 0xE2522001, 0x259F31CC, 0x20833881,
@@ -70,6 +70,7 @@ struct Block {
     entries: &'static [(&'static str, u32)],
     fallbacks: &'static [&'static str],
     literals: u32,
+    atomic: &'static [(u32, u32)],
 }
 
 const HEAP_BLOCK: Block = Block {
@@ -78,6 +79,7 @@ const HEAP_BLOCK: Block = Block {
     entries: &[("_malloc", 0), ("_free", 26), ("_calloc", 74), ("_realloc", 94)],
     fallbacks: &["_malloc", "_free", "_calloc", "_realloc"],
     literals: 123,
+    atomic: &[(0, 74), (94, 123)],
 };
 
 const CXX_HEAP_BLOCK: Block = Block {
@@ -86,6 +88,7 @@ const CXX_HEAP_BLOCK: Block = Block {
     entries: &[("__Znwm", 0), ("__Znam", 0), ("__ZdlPv", 26), ("__ZdaPv", 26)],
     fallbacks: &["__Znwm", "__ZdlPv", "_calloc", "_realloc"],
     literals: 123,
+    atomic: &[(0, 74), (94, 123)],
 };
 
 const MUTEX_BLOCK: Block = Block {
@@ -94,6 +97,7 @@ const MUTEX_BLOCK: Block = Block {
     entries: &[("_pthread_mutex_lock", 0), ("_pthread_mutex_trylock", 28), ("_pthread_mutex_unlock", 56)],
     fallbacks: &["_pthread_mutex_lock", "_pthread_mutex_trylock", "_pthread_mutex_unlock"],
     literals: 77,
+    atomic: &[(0, 77)],
 };
 
 const SORT_BLOCK: Block = Block {
@@ -102,6 +106,7 @@ const SORT_BLOCK: Block = Block {
     entries: &[("_bsearch", 0), ("_qsort", 22)],
     fallbacks: &["_qsort"],
     literals: 166,
+    atomic: &[],
 };
 
 const BLOCKS: [&Block; 4] = [&HEAP_BLOCK, &CXX_HEAP_BLOCK, &MUTEX_BLOCK, &SORT_BLOCK];
@@ -142,6 +147,12 @@ pub fn install(m: &mut Machine, name: &str) -> Option<GuestPtr> {
     for (i, w) in words.iter().enumerate() {
         m.mem_mut().write_u32(at + i as u32 * 4, *w);
     }
+    if m.fw.libc.fast.trap == 0 {
+        m.fw.libc.fast.trap = crate::dyld::host_fn_trampoline(m, "<preempted routine return>", stray_trap);
+    }
+    for (s, e) in b.atomic {
+        m.fw.libc.fast.atomic.push((at + s * 4, at + e * 4));
+    }
     let mut found = None;
     for (n, off) in b.entries {
         let p = at + off * 4;
@@ -151,6 +162,50 @@ pub fn install(m: &mut Machine, name: &str) -> Option<GuestPtr> {
         }
     }
     found
+}
+
+#[derive(Default)]
+pub struct State {
+    atomic: Vec<(GuestPtr, GuestPtr)>,
+    trap: GuestPtr,
+}
+
+fn stray_trap(m: &mut Machine) {
+    m.crash("the preempted routine return trampoline was reached outside a preempted routine");
+}
+
+pub fn finish(cpu: &mut Cpu, atomic: &[(GuestPtr, GuestPtr)], trap: GuestPtr, run: fn(&mut Cpu) -> RunExit) -> Option<RunExit> {
+    let pc = cpu.pc();
+    if !atomic.iter().any(|&(s, e)| pc >= s && pc < e) {
+        return None;
+    }
+    let lr = cpu.lr();
+    cpu.set_reg(14, trap);
+    loop {
+        match run(cpu) {
+            RunExit::Timeout => {}
+            RunExit::Svc(_) if cpu.pc().wrapping_sub(4) == trap => {
+                cpu.set_pc_with_thumb(lr);
+                return None;
+            }
+            other => {
+                if cpu.lr() == trap {
+                    cpu.set_reg(14, lr);
+                }
+                return Some(other);
+            }
+        }
+    }
+}
+
+pub fn finish_preempted(m: &mut Machine, exit: RunExit) -> RunExit {
+    match exit {
+        RunExit::Timeout if !m.fw.libc.fast.atomic.is_empty() => {
+            let st = &m.fw.libc.fast;
+            finish(&mut m.cpu, &st.atomic, st.trap, Cpu::run).unwrap_or(RunExit::Timeout)
+        }
+        e => e,
+    }
 }
 
 #[cfg(test)]
@@ -420,55 +475,73 @@ mod tests {
     const STRESS_RINGS: u32 = SCRATCH + 0x1000;
     const STRESS_MUTEX_AT: u32 = CODE + 0x1000;
     const STRESS_PROG_AT: u32 = CODE + 0x2000;
-    const STRESS_ITER: u32 = 500_000;
+    const STRESS_TRAP: u32 = HOSTS + 7 * 4;
 
-    #[test]
-    fn preempted_threads() {
-        const SELF: u32 = STRESS_SELF;
-        const MX: u32 = STRESS_MX;
-        const COUNTER: u32 = STRESS_COUNTER;
-        const MUTEX_AT: u32 = STRESS_MUTEX_AT;
-        const PROG_AT: u32 = STRESS_PROG_AT;
+    #[derive(Clone, Copy, PartialEq)]
+    enum Preempt {
+        Steps,
+        Watchdog,
+    }
+
+    struct Stress {
+        r: Rig,
+        heap: Allocator,
+        atomic: Vec<(u32, u32)>,
+        inside: u32,
+    }
+
+    fn stress_rig() -> Stress {
         let mut r = Rig::new();
-        let mut heap = Allocator::new(crate::HEAP_BASE, crate::HEAP_END, r.cpu.mem_mut());
+        let heap = Allocator::new(crate::HEAP_BASE, crate::HEAP_END, r.cpu.mem_mut());
         let h = heap.guest_heap();
         r.load_at(&HEAP_BLOCK, CODE, &[h.base, h.span, h.pages, h.bits, h.stacks], 1);
-        r.load_at(&MUTEX_BLOCK, MUTEX_AT, &[SELF, crate::libc::sync::MUTEX_SIG], 5);
-        let lits = [MX, COUNTER, MUTEX_AT, entry(&MUTEX_BLOCK, "_pthread_mutex_unlock") - CODE + MUTEX_AT, entry(&HEAP_BLOCK, "_malloc"), entry(&HEAP_BLOCK, "_free")];
+        r.load_at(&MUTEX_BLOCK, STRESS_MUTEX_AT, &[STRESS_SELF, crate::libc::sync::MUTEX_SIG], 5);
+        let unlock = entry(&MUTEX_BLOCK, "_pthread_mutex_unlock") - CODE + STRESS_MUTEX_AT;
+        let lits = [STRESS_MX, STRESS_COUNTER, STRESS_MUTEX_AT, unlock, entry(&HEAP_BLOCK, "_malloc"), entry(&HEAP_BLOCK, "_free")];
         for (i, w) in STRESS.iter().take(27).chain(lits.iter()).enumerate() {
-            r.cpu.mem_mut().write_u32(PROG_AT + i as u32 * 4, *w);
+            r.cpu.mem_mut().write_u32(STRESS_PROG_AT + i as u32 * 4, *w);
         }
-        let mut inside = 0u32;
+        let mut atomic: Vec<(u32, u32)> = HEAP_BLOCK.atomic.iter().map(|(s, e)| (CODE + s * 4, CODE + e * 4)).collect();
+        atomic.extend(MUTEX_BLOCK.atomic.iter().map(|(s, e)| (STRESS_MUTEX_AT + s * 4, STRESS_MUTEX_AT + e * 4)));
+        Stress { r, heap, atomic, inside: 0 }
+    }
+
+    #[test]
+    fn preempted_every_few_instructions() {
+        let mut s = stress_rig();
+        for _ in 0..4 {
+            stress_round(&mut s, Preempt::Steps, 20_000);
+        }
+        assert!(s.inside > 1000, "only {} preemptions inside the routines", s.inside);
+    }
+
+    #[test]
+    fn preempted_by_watchdog() {
+        let mut s = stress_rig();
         let mut rounds = 0u32;
-        while inside < 100 {
+        while s.inside < 100 {
             rounds += 1;
-            assert!(rounds <= 50, "only {inside} preemptions inside the routines");
-            stress_round(&mut r, &mut heap, &mut inside);
+            assert!(rounds <= 50, "only {} preemptions inside the routines", s.inside);
+            stress_round(&mut s, Preempt::Watchdog, 500_000);
         }
     }
 
-    fn stress_round(r: &mut Rig, heap: &mut Allocator, inside: &mut u32) {
-        const SELF: u32 = STRESS_SELF;
-        const MX: u32 = STRESS_MX;
-        const COUNTER: u32 = STRESS_COUNTER;
-        const RINGS: u32 = STRESS_RINGS;
-        const MUTEX_AT: u32 = STRESS_MUTEX_AT;
-        const PROG_AT: u32 = STRESS_PROG_AT;
-        const ITER: u32 = STRESS_ITER;
+    fn stress_round(s: &mut Stress, mode: Preempt, iter: u32) {
+        let r = &mut s.r;
         for (i, w) in [crate::libc::sync::MUTEX_SIG, 0, 0, 0].iter().enumerate() {
-            r.cpu.mem_mut().write_u32(MX + i as u32 * 4, *w);
+            r.cpu.mem_mut().write_u32(STRESS_MX + i as u32 * 4, *w);
         }
-        r.cpu.mem_mut().write_u32(COUNTER, 0);
-        r.cpu.mem_mut().fill(RINGS, 0, 128);
+        r.cpu.mem_mut().write_u32(STRESS_COUNTER, 0);
+        r.cpu.mem_mut().fill(STRESS_RINGS, 0, 128);
         let handles = [0x0f10_0040u32, 0x0f10_0080];
         let mut states: Vec<_> = (0..2u32)
             .map(|t| {
-                r.cpu.set_reg(4, ITER);
-                r.cpu.set_reg(5, RINGS + t * 64);
+                r.cpu.set_reg(4, iter);
+                r.cpu.set_reg(5, STRESS_RINGS + t * 64);
                 r.cpu.set_reg(7, t * 200);
                 r.cpu.set_reg(13, STACK - t * 0x1_0000);
                 r.cpu.set_reg(14, RET);
-                r.cpu.set_pc_with_thumb(PROG_AT);
+                r.cpu.set_pc_with_thumb(STRESS_PROG_AT);
                 r.cpu.save()
             })
             .collect();
@@ -479,61 +552,68 @@ mod tests {
                 t ^= 1;
             }
             r.cpu.restore(&states[t]);
-            r.cpu.mem_mut().write_u32(SELF, handles[t]);
-            let slice = 1 + r.next() % 300;
+            r.cpu.mem_mut().write_u32(STRESS_SELF, handles[t]);
             loop {
                 let resume = |cpu: &mut Cpu, v: u32| {
                     cpu.set_reg(0, v);
                     let lr = cpu.lr();
                     cpu.set_pc_with_thumb(lr);
                 };
-                match r.cpu.run_for(slice) {
+                let n = r.next();
+                let exit = match mode {
+                    Preempt::Steps => r.cpu.run_steps(1 + (n % 150) as usize),
+                    Preempt::Watchdog => r.cpu.run_for(1 + n % 300),
+                };
+                let exit = match exit {
                     RunExit::Timeout => {
                         let pc = r.cpu.pc();
-                        if (CODE..CODE + 0x2000).contains(&pc) {
-                            *inside += 1;
+                        if s.atomic.iter().any(|&(a, b)| pc >= a && pc < b) {
+                            s.inside += 1;
                         }
-                        break;
+                        finish(&mut r.cpu, &s.atomic, STRESS_TRAP, if mode == Preempt::Steps { |c: &mut Cpu| c.run_steps(1 << 20) } else { Cpu::run }).unwrap_or(RunExit::Timeout)
                     }
+                    e => e,
+                };
+                match exit {
+                    RunExit::Timeout => break,
                     RunExit::Svc(9) => {
                         done[t] = true;
                         break;
                     }
                     RunExit::Svc(1) => {
-                        let p = heap.alloc(r.cpu.reg(0));
+                        let p = s.heap.alloc(r.cpu.reg(0));
                         resume(&mut r.cpu, p);
                     }
                     RunExit::Svc(2) => {
-                        assert!(heap.free(r.cpu.reg(0)));
+                        assert!(s.heap.free(r.cpu.reg(0)));
                         resume(&mut r.cpu, 0);
                     }
                     RunExit::Svc(5) => {
-                        let owner = r.cpu.mem().read_u32(MX + 4);
+                        let owner = r.cpu.mem().read_u32(STRESS_MX + 4);
                         assert_ne!(owner, handles[t]);
                         if owner == 0 {
-                            r.cpu.mem_mut().write_u32(MX + 4, handles[t]);
-                            r.cpu.mem_mut().write_u32(MX + 8, 1);
+                            r.cpu.mem_mut().write_u32(STRESS_MX + 4, handles[t]);
+                            r.cpu.mem_mut().write_u32(STRESS_MX + 8, 1);
                             resume(&mut r.cpu, 0);
                         } else {
-                            r.cpu.set_pc_with_thumb(MUTEX_AT);
+                            r.cpu.set_pc_with_thumb(STRESS_MUTEX_AT);
                             break;
                         }
                     }
-                    RunExit::Svc(7) => panic!("unlock of a mutex held once by its owner fell back"),
-                    e => panic!("{e:?}"),
+                    e => panic!("{e:?} at {:#x}", r.cpu.pc()),
                 }
             }
             states[t] = r.cpu.save();
             t ^= 1;
         }
-        assert_eq!(r.cpu.mem().read_u32(COUNTER), 2 * ITER);
+        assert_eq!(r.cpu.mem().read_u32(STRESS_COUNTER), 2 * iter);
         let mut live: Vec<(u32, u32)> = Vec::new();
         for t in 0..2u32 {
             for k in 0..16u32 {
-                let p = r.cpu.mem().read_u32(RINGS + t * 64 + k * 4);
+                let p = r.cpu.mem().read_u32(STRESS_RINGS + t * 64 + k * 4);
                 let i = r.cpu.mem().read_u32(p);
                 assert_eq!(i % 16, k);
-                let cap = heap.capacity_of(p).unwrap();
+                let cap = s.heap.capacity_of(p).unwrap_or_else(|| panic!("ring block {p:#x} of thread {t} is not live"));
                 assert_eq!(cap, capacity((i & 127) + t * 200));
                 live.push((p, cap));
             }
@@ -541,9 +621,9 @@ mod tests {
         live.sort();
         assert!(live.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0));
         for (p, _) in live {
-            assert!(heap.free(p));
+            assert!(s.heap.free(p));
         }
-        assert_eq!(heap.used_bytes(), 0);
+        assert_eq!(s.heap.used_bytes(), 0);
     }
 
     #[test]

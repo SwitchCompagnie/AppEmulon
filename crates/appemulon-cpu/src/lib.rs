@@ -424,6 +424,19 @@ impl Cpu {
         } else {
             ticked && self.watchdog.end_untimed()
         };
+        self.exit_of(res, fired)
+    }
+
+    pub fn run_steps(&mut self, steps: usize) -> RunExit {
+        self.svc.set(None);
+        self.bad_access.set(None);
+        self.last_fault.set(None);
+        let begin = self.pc_with_thumb() as u64;
+        let res = self.uc.emu_start(begin, u64::MAX, 0, steps.max(1));
+        self.exit_of(res, true)
+    }
+
+    fn exit_of(&self, res: Result<(), uc_error>, fired: bool) -> RunExit {
         if let Some(code) = self.svc.take() {
             if code & 0x0200_0000 != 0 {
                 return RunExit::Fault(format!(
