@@ -43,6 +43,10 @@ enum Cmd {
         phone: bool,
         #[arg(long, default_value_t = 30.0)]
         tilt_angle: f64,
+        #[arg(long = "pad", hide = true, value_parser = parse_pad)]
+        pad: Vec<Vec<(f64, appemulon_host::PadInput)>>,
+        #[arg(long, hide = true)]
+        controls: Option<PathBuf>,
     },
 }
 
@@ -80,7 +84,9 @@ fn main() -> ExitCode {
             taps,
             phone,
             tilt_angle,
-        } => do_run(&input, &work, trace, stats, profile, screenshot, screenshot_frame, taps, phone, tilt_angle),
+            pad,
+            controls,
+        } => do_run(&input, &work, trace, stats, profile, screenshot, screenshot_frame, taps, phone, tilt_angle, pad.concat(), controls),
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,
@@ -100,6 +106,10 @@ fn parse_tap(s: &str) -> Result<(f32, f32, f64), String> {
     let y = parts[1].trim().parse::<f32>().map_err(|e| e.to_string())?;
     let t = parts[2].trim().parse::<f64>().map_err(|e| e.to_string())?;
     Ok((x, y, t))
+}
+
+fn parse_pad(s: &str) -> Result<Vec<(f64, appemulon_host::PadInput)>, String> {
+    appemulon_host::parse_pad_script(s)
 }
 
 fn do_info(input: &Path, work: &Path) -> Result<(), String> {
@@ -159,8 +169,11 @@ fn do_run(
     taps: Vec<(f32, f32, f64)>,
     phone: bool,
     tilt_angle: f64,
+    pad: Vec<(f64, appemulon_host::PadInput)>,
+    controls: Option<PathBuf>,
 ) -> Result<(), String> {
     let (bundle, image) = load(input, work)?;
+    let controls = controls.unwrap_or_else(|| appemulon::controls_file(&bundle.identifier()));
     let mut machine = Machine::new(bundle, image).map_err(|e| e.to_string())?;
     machine.fw.uikit.tilt_angle = tilt_angle.clamp(1.0, 90.0);
     if phone {
@@ -180,6 +193,7 @@ fn do_run(
         }
     }
     machine.open_window();
+    machine.set_controls_file(&controls);
     machine.options.trace = trace;
     machine.options.stats = stats || profile;
     if profile {
@@ -188,5 +202,6 @@ fn do_run(
     machine.options.screenshot = screenshot;
     machine.options.screenshot_after_frames = screenshot_frame;
     machine.options.taps = taps;
+    machine.options.pad_script = pad;
     machine.run_entry()
 }
