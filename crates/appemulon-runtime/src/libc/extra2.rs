@@ -536,6 +536,59 @@ fn wcscmp(m: &mut Machine) {
     }
 }
 
+fn realpath(m: &mut Machine) {
+    let (path, resolved): (GuestPtr, GuestPtr) = m.args();
+    let Some(p) = user_path(m, path) else {
+        m.ret_u32(0);
+        return;
+    };
+    let norm = m.fs.normalize(&p);
+    let exists = m.fs.is_dir(&norm) || m.fs.resolve(&norm).is_some_and(|h| h.host.exists());
+    if !exists {
+        set_errno(m, ENOENT);
+        m.ret_u32(0);
+        return;
+    }
+    if norm.len() >= 1024 {
+        set_errno(m, 63);
+        m.ret_u32(0);
+        return;
+    }
+    let out = if resolved == 0 { super::stdlib::guest_alloc(m, norm.len() as u32 + 1) } else { resolved };
+    m.mem_mut().write_cstr(out, norm.as_bytes());
+    m.ret_u32(out);
+}
+
+fn shm_open(m: &mut Machine) {
+    let (_name, _flags, _mode): (GuestPtr, i32, u32) = m.args();
+    set_errno(m, 1);
+    m.ret_i32(-1);
+}
+
+fn shm_unlink(m: &mut Machine) {
+    let (_name,): (GuestPtr,) = m.args();
+    set_errno(m, 1);
+    m.ret_i32(-1);
+}
+
+fn wcscat(m: &mut Machine) {
+    let (dst, src): (GuestPtr, GuestPtr) = m.args();
+    let mut end = dst;
+    while m.mem().read_u32(end) != 0 {
+        end += 4;
+    }
+    let mut i = 0;
+    loop {
+        let c = m.mem().read_u32(src + i * 4);
+        m.mem_mut().write_u32(end + i * 4, c);
+        if c == 0 {
+            break;
+        }
+        i += 1;
+    }
+    m.ret_u32(dst);
+}
+
 fn wcscpy(m: &mut Machine) {
     let (dst, src): (GuestPtr, GuestPtr) = m.args();
     let mut i = 0;
@@ -849,6 +902,11 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_memset_pattern16", memset_pattern16),
     ("_wcscmp", wcscmp),
     ("_wcscpy", wcscpy),
+    ("_wcscat", wcscat),
+    ("_realpath", realpath),
+    ("_realpath$DARWIN_EXTSN", realpath),
+    ("_shm_open", shm_open),
+    ("_shm_unlink", shm_unlink),
     ("_dlsym", dlsym),
     ("_objc_terminate", objc_terminate),
     ("_getaddrinfo", getaddrinfo),

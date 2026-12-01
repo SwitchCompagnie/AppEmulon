@@ -185,6 +185,18 @@ fn string_compare(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn cn_copy_supported_interfaces(m: &mut Machine) {
+    let en0 = new_string(m, "en0");
+    let a = crate::foundation::array::new_array(m, &[en0]);
+    objc::release(m, en0);
+    m.ret_u32(a);
+}
+
+fn cn_copy_current_network_info(m: &mut Machine) {
+    let (_interface,): (Id,) = m.args();
+    m.ret_u32(NIL);
+}
+
 fn string_find(m: &mut Machine) {
     let (dest, s, find, opts): (GuestPtr, Id, Id, u32) = m.args();
     let sel = objc::sel(m, "rangeOfString:options:");
@@ -366,6 +378,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFStringCreateWithFormat", string_create_with_format),
     ("_CFStringCompare", string_compare),
     ("_CFStringFind", string_find),
+    ("_CNCopySupportedInterfaces", cn_copy_supported_interfaces),
+    ("_CNCopyCurrentNetworkInfo", cn_copy_current_network_info),
     ("_CFStringCreateArrayBySeparatingStrings", string_create_array_by_separating),
     ("_CFStringCreateCopy", string_create_copy),
     ("_CFStringCreateMutableCopy", string_create_mutable_copy),

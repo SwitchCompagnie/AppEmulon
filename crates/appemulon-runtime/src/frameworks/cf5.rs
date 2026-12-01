@@ -179,6 +179,33 @@ fn locale_get_system(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn locale_copy_current(m: &mut Machine) {
+    let cls = objc::class_named(m, "NSLocale");
+    let l = msg(m, cls, "currentLocale", &[]);
+    let r = objc::retain(m, l);
+    m.ret_u32(r);
+}
+
+fn locale_get_value(m: &mut Machine) {
+    let (locale, key): (Id, Id) = m.args();
+    let r = msg(m, locale, "objectForKey:", &[key]);
+    m.ret_u32(r);
+}
+
+fn locale_country_code(m: &mut Machine) -> GuestPtr {
+    let o = crate::foundation::string::get_or_constant(m, "kCFLocaleCountryCodeKey");
+    let c = m.alloc_static(4);
+    m.mem_mut().write_u32(c, o);
+    c
+}
+
+fn locale_language_code(m: &mut Machine) -> GuestPtr {
+    let o = crate::foundation::string::get_or_constant(m, "kCFLocaleLanguageCodeKey");
+    let c = m.alloc_static(4);
+    m.mem_mut().write_u32(c, o);
+    c
+}
+
 fn notification_remove_every(m: &mut Machine) {
     let (_center, observer): (Id, Id) = m.args();
     crate::foundation::notification::remove_c_observers(m, observer);
@@ -1008,6 +1035,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFErrorCopyDescription", error_copy_description),
     ("_CFErrorCopyUserInfo", error_copy_user_info),
     ("_CFLocaleGetSystem", locale_get_system),
+    ("_CFLocaleCopyCurrent", locale_copy_current),
+    ("_CFLocaleGetValue", locale_get_value),
     ("_CFNotificationCenterRemoveEveryObserver", notification_remove_every),
     ("_CFNumberCreate", number_create),
     ("_CFNumberFormatterCreate", number_formatter_create),
@@ -1040,6 +1069,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 
 pub const DATA: &[(&str, DataFn)] = &[
     ("_kCFAllocatorNull", k_allocator_null),
+    ("_kCFLocaleCountryCode", locale_country_code),
+    ("_kCFLocaleLanguageCode", locale_language_code),
     ("__objc_empty_cache", objc_empty),
     ("__objc_empty_vtable", objc_empty),
     ("_UIEdgeInsetsZero", edge_insets_zero),

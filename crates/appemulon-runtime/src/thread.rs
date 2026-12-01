@@ -40,6 +40,8 @@ pub struct Threads {
     stack_bump: GuestPtr,
     pub exit_trampoline: GuestPtr,
     pub main_nsthread: Id,
+    pub main_state: Option<appemulon_cpu::CpuState>,
+    pub main_suspended: u32,
 }
 
 fn thread_exit(m: &mut Machine) {
@@ -202,6 +204,7 @@ fn swap_thread_context(m: &mut Machine, idx: usize, entering: bool) {
 fn run_slice(m: &mut Machine, idx: usize) {
     let started = Instant::now();
     let main_state = m.cpu.save();
+    m.threads.main_state = Some(main_state.clone());
     let main_levels = std::mem::take(&mut m.guest_levels);
     let st = m.threads.list[idx].state.clone();
     m.cpu.restore(&st);
@@ -281,6 +284,23 @@ pub fn run_ready_threads(m: &mut Machine) -> bool {
             m.threads.list[idx].wake_at = None;
             run_slice(m, idx);
             ran = true;
+        }
+    }
+    while m.threads.main_suspended > 0 {
+        if !m.threads.list.iter().any(|t| !t.finished && t.suspended == 0) {
+            m.crash("deadlock: the main thread is suspended and no other thread can run to resume it");
+        }
+        let now = Instant::now();
+        let ids: Vec<u32> = m.threads.list.iter().filter(|t| !t.finished && t.suspended == 0 && t.wake_at.is_none_or(|w| w <= now)).map(|t| t.id).collect();
+        for id in ids {
+            if let Some(idx) = m.threads.list.iter().position(|t| t.id == id) {
+                m.threads.list[idx].wake_at = None;
+                run_slice(m, idx);
+            }
+        }
+        if m.threads.main_suspended > 0 {
+            let pause = next_wake(m).map(|w| w.saturating_duration_since(Instant::now())).unwrap_or(Duration::from_millis(1));
+            std::thread::sleep(pause.min(Duration::from_millis(1)));
         }
     }
     ran

@@ -27,6 +27,7 @@ pub mod devices;
 pub mod localnet;
 pub mod eventkit;
 pub mod gamekit_ui;
+pub mod gamecontroller;
 pub mod iad;
 pub mod mapkit;
 pub mod messageui;
@@ -165,6 +166,7 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     foundation::netobj::DATA,
     devices::DATA,
     social::DATA,
+    gamecontroller::DATA,
     localnet::DATA,
     iad::DATA,
     eventkit::DATA,
@@ -221,6 +223,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(messageui::CLASSES);
     v.push(eventkit::CLASSES);
     v.push(gamekit_ui::CLASSES);
+    v.push(gamecontroller::CLASSES);
     v.push(movieplayer::VC_CLASSES);
     v.push(avsession::CLASSES);
     v.push(capture::CLASSES);

@@ -33,6 +33,12 @@ Each game was tested with the version shown. Another version of the same game ma
 | Ninja (Ketchapp) | 1.1.1 | Reaches gameplay |
 | Zombie Carnaval | 1.0.0 | Reaches the main menu |
 | Iron Man 2 HD (iPad) | 1.0.0 | Reaches the title screen (use the turn button on the left to hold it upright) |
+| Zombie Infection | 1.0.0 | Reaches the title screen |
+| Splinter Cell: Conviction | 1.0.0 | Reaches the title screen (use the turn button on the left to hold it upright) |
+| Crash Bandicoot Nitro Kart 2 | 1.0.4 | Reaches the title screen (use the turn button on the left to hold it upright) |
+| Death Dome | 0.3.0 | Plays its intro |
+| Shrek Kart | 1.0.7 | Plays its intro movie |
+| Spider-Man: Total Mayhem | 1.0.1 | Plays its intro movie |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |

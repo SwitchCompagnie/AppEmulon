@@ -355,6 +355,31 @@ fn getrusage(m: &mut Machine) {
 
 fn getsectbynamefromheader(m: &mut Machine) {
     let (mh, seg, sect): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let r = find_section(m, mh, seg, sect).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn getsectdatafromheader(m: &mut Machine) {
+    let (mh, seg, sect, size): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    match find_section(m, mh, seg, sect) {
+        Some(s) => {
+            let addr = m.mem().read_u32(s + 32);
+            let len = m.mem().read_u32(s + 36);
+            if size != 0 {
+                m.mem_mut().write_u32(size, len);
+            }
+            m.ret_u32(addr);
+        }
+        None => {
+            if size != 0 {
+                m.mem_mut().write_u32(size, 0);
+            }
+            m.ret_u32(0);
+        }
+    }
+}
+
+fn find_section(m: &Machine, mh: GuestPtr, seg: GuestPtr, sect: GuestPtr) -> Option<GuestPtr> {
     let segname = m.mem().cstr(seg);
     let sectname = m.mem().cstr(sect);
     let name16 = |m: &Machine, p: GuestPtr| -> String {
@@ -371,8 +396,7 @@ fn getsectbynamefromheader(m: &mut Machine) {
             for i in 0..nsects {
                 let s = p + 56 + i * 68;
                 if name16(m, s) == sectname && name16(m, s + 16) == segname {
-                    m.ret_u32(s);
-                    return;
+                    return Some(s);
                 }
             }
         }
@@ -381,7 +405,7 @@ fn getsectbynamefromheader(m: &mut Machine) {
         }
         p += size;
     }
-    m.ret_u32(0);
+    None
 }
 
 fn dyld_vmaddr_slide(m: &mut Machine) {
@@ -1009,6 +1033,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_setpriority", setpriority),
     ("_getrusage", getrusage),
     ("_getsectbynamefromheader", getsectbynamefromheader),
+    ("_getsectdatafromheader", getsectdatafromheader),
     ("__dyld_get_image_vmaddr_slide", dyld_vmaddr_slide),
     ("_inet_pton", inet_pton),
     ("_isatty", isatty),

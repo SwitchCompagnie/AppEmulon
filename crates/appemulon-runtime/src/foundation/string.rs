@@ -544,6 +544,15 @@ fn get_cstring_max_length_encoding(m: &mut Machine) {
     }
 }
 
+fn get_cstring(m: &mut Machine) {
+    let (this, _sel, buf): (Id, Sel, GuestPtr) = m.args();
+    let s = to_rust(m, this);
+    match encode(&s, 30) {
+        Some(bytes) => m.mem_mut().write_cstr(buf, &bytes),
+        None => objc::raise_exception(m, "NSCharacterConversionException", "Conversion to encoding 30 failed"),
+    }
+}
+
 fn length_of_bytes(m: &mut Machine) {
     let (this, _sel, enc): (Id, Sel, u32) = m.args();
     let s = to_rust(m, this);
@@ -1422,6 +1431,7 @@ const STRING_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
     ("UTF8String", utf8_string),
     ("cStringUsingEncoding:", cstring_using_encoding),
     ("getCString:maxLength:encoding:", get_cstring_max_length_encoding),
+    ("getCString:", get_cstring),
     ("lengthOfBytesUsingEncoding:", length_of_bytes),
     ("dataUsingEncoding:", data_using_encoding),
     ("dataUsingEncoding:allowLossyConversion:", data_using_encoding_lossy),

@@ -328,6 +328,14 @@ fn assign_cstr_n(m: &mut Machine) {
     m.ret_u32(s);
 }
 
+fn assign_str_range(m: &mut Machine) {
+    let (s, o, pos, n): (GuestPtr, GuestPtr, u32, u32) = m.args();
+    let part = sub_range(m, o, pos, n, "basic_string::assign");
+    let len = length(m, s);
+    replace_bytes(m, s, 0, len, &part);
+    m.ret_u32(s);
+}
+
 fn assign_str(m: &mut Machine) {
     let (s, o): (GuestPtr, GuestPtr) = m.args();
     if rep_of(m, s) != rep_of(m, o) {
@@ -895,6 +903,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSs6appendERKSsmm", append_str_range),
     ("__ZNSs6assignEPKcm", assign_cstr_n),
     ("__ZNSs6assignERKSs", assign_str),
+    ("__ZNSs6assignERKSsmm", assign_str_range),
     ("__ZNSs7reserveEm", reserve),
     ("__ZNSs9_M_mutateEmmm", mutate_fn),
     ("__ZNSsC1EPKcRKSaIcE", ctor_cstr),

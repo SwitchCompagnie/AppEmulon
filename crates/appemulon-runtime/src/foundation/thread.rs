@@ -14,6 +14,7 @@ pub struct NSThreadData {
     pub finished: bool,
     pub priority: f64,
     pub cancelled: bool,
+    pub stack_size: u32,
 }
 
 fn msg_send_addr(m: &mut Machine) -> GuestPtr {
@@ -72,6 +73,7 @@ fn new_thread_data(m: &mut Machine, ns: Id, target: Id, sel: Sel, arg: Id) {
             finished: false,
             priority: 0.5,
             cancelled: false,
+            stack_size: crate::THREAD_STACK_SIZE,
         },
     );
 }
@@ -93,7 +95,26 @@ fn start(m: &mut Machine, ns: Id) {
     }
     objc::retain(m, ns);
     let entry = m.fw.foundation.nsthread_entry;
-    thread::spawn(m, entry, &[ns], ns);
+    let size = m.objc.host::<NSThreadData>(ns).map(|d| d.stack_size).unwrap_or(crate::THREAD_STACK_SIZE);
+    thread::spawn_with_stack(m, entry, &[ns], ns, None, size);
+}
+
+fn stack_size(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<NSThreadData>(this).map(|d| d.stack_size).unwrap_or(crate::THREAD_STACK_SIZE);
+    m.ret_u32(r);
+}
+
+fn set_stack_size(m: &mut Machine) {
+    let (this, _sel, size): (Id, Sel, u32) = m.args();
+    if m.objc.host::<NSThreadData>(this).is_none() {
+        new_thread_data(m, this, NIL, 0, NIL);
+    }
+    if let Some(d) = m.objc.host_mut::<NSThreadData>(this) {
+        if !d.started {
+            d.stack_size = size.div_ceil(4096) * 4096;
+        }
+    }
 }
 
 pub fn spawn_selector_returning(m: &mut Machine, target: Id, s: Sel, arg: Id) -> Id {
@@ -333,6 +354,8 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("setName:", set_name),
         ("isFinished", is_finished),
         ("isExecuting", is_executing),
+        ("stackSize", stack_size),
+        ("setStackSize:", set_stack_size),
         ("dealloc", dealloc),
     ],
 }];

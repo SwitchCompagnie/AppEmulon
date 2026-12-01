@@ -110,6 +110,13 @@ fn make_rep_from(m: &mut Machine, chars: &[u32]) -> GuestPtr {
     rep
 }
 
+fn ctor_default(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let er = empty_rep(m);
+    m.mem_mut().write_u32(s, er + REP);
+    m.ret_u32(s);
+}
+
 pub fn construct(m: &mut Machine, s: GuestPtr, chars: &[u32]) {
     let rep = make_rep_from(m, chars);
     m.mem_mut().write_u32(s, rep + REP);
@@ -402,6 +409,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSbIwSt11char_traitsIwESaIwEE6assignERKS2_", assign_str),
     ("__ZNSbIwSt11char_traitsIwESaIwEE7reserveEm", reserve),
     ("__ZNSbIwSt11char_traitsIwESaIwEE9_M_mutateEmmm", mutate_fn),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEC1Ev", ctor_default),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEC2Ev", ctor_default),
     ("__ZNSbIwSt11char_traitsIwESaIwEEC1EPKwRKS1_", ctor_ptr),
     ("__ZNSbIwSt11char_traitsIwESaIwEEC2EPKwRKS1_", ctor_ptr),
     ("__ZNSbIwSt11char_traitsIwESaIwEEC1EPKwmRKS1_", ctor_ptr_n),

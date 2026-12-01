@@ -289,7 +289,14 @@ pub const VALUE_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
     ("nonretainedObjectValue", pointer_value),
     ("objCType", objc_type),
     ("isEqual:", is_equal),
+    ("copyWithZone:", copy_with_zone),
 ];
+
+fn copy_with_zone(m: &mut Machine) {
+    let (this, _sel, _zone): (crate::objc::Id, crate::objc::Sel, GuestPtr) = m.args();
+    let r = crate::objc::retain(m, this);
+    m.ret_u32(r);
+}
 
 pub fn new_value(m: &mut Machine, floats: &[f32], ty: &str) -> Id {
     let cls = crate::objc::class_named(m, "NSValue");

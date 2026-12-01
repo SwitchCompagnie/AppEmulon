@@ -28,6 +28,7 @@ pub struct Track {
     pub esds: Vec<u8>,
     pub movie_timescale: u32,
     pub edit: Option<(i64, u64)>,
+    pub sample_bits: u32,
 }
 
 #[derive(Default)]
@@ -159,6 +160,7 @@ fn sample_entry(track: &mut Track, stsd: &[u8]) {
     } else if &track.handler == b"soun" {
         let version = be16(e, 8).unwrap_or(0);
         track.channels = be16(e, 16).unwrap_or(1) as u32;
+        track.sample_bits = be16(e, 18).unwrap_or(16) as u32;
         track.rate = be32(e, 24).unwrap_or(0) >> 16;
         let skip = match version {
             1 => 28 + 16,
@@ -462,7 +464,49 @@ impl Video {
     }
 }
 
+fn decode_pcm(track: &Track, file: &[u8], little: bool) -> Result<super::mixer::Sound, String> {
+    let bits = track.sample_bits;
+    if bits != 8 && bits != 16 {
+        return Err(format!("unsupported {}-bit PCM movie audio", bits));
+    }
+    let channels = track.channels.max(1) as usize;
+    let bytes_per_frame = channels * bits as usize / 8;
+    let mut frames = Vec::new();
+    let mut prev: Option<(u64, u32, usize)> = None;
+    for s in &track.samples {
+        let start = match prev {
+            Some((raw, size, actual)) if raw + size as u64 == s.offset => actual,
+            _ => s.offset as usize,
+        };
+        let len = (s.size as usize).max(bytes_per_frame);
+        let Some(data) = file.get(start..start + len) else {
+            return Err("movie audio sample lies outside the file".into());
+        };
+        for f in data.chunks_exact(bytes_per_frame) {
+            let value = |c: usize| -> f32 {
+                if bits == 8 {
+                    f[c] as i8 as f32 / 128.0
+                } else {
+                    let pair = [f[c * 2], f[c * 2 + 1]];
+                    (if little { i16::from_le_bytes(pair) } else { i16::from_be_bytes(pair) }) as f32 / 32768.0
+                }
+            };
+            let l = value(0);
+            let r = if channels > 1 { value(1) } else { l };
+            frames.push(l);
+            frames.push(r);
+        }
+        prev = Some((s.offset, s.size, start + len));
+    }
+    Ok(super::mixer::Sound { frames, rate: track.rate.max(1), mono: channels == 1 })
+}
+
 pub fn decode_audio(track: &Track, file: &[u8]) -> Result<super::mixer::Sound, String> {
+    match &track.format {
+        b"sowt" => return decode_pcm(track, file, true),
+        b"twos" => return decode_pcm(track, file, false),
+        _ => {}
+    }
     if &track.format != b"mp4a" {
         return Err(format!("unsupported movie audio codec {}", String::from_utf8_lossy(&track.format)));
     }

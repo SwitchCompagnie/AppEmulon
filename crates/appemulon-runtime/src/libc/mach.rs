@@ -285,8 +285,13 @@ fn thread_suspend(m: &mut Machine) {
         m.ret_i32(KERN_INVALID_ARGUMENT);
         return;
     };
-    if tid == 0 || tid == thread::current_id(m) {
-        m.crash(&format!("thread_suspend of thread {tid} (main or current thread) is not implemented"));
+    if tid == thread::current_id(m) {
+        m.crash(&format!("thread_suspend of the calling thread {tid} is not implemented"));
+    }
+    if tid == 0 {
+        m.threads.main_suspended += 1;
+        m.ret_i32(KERN_SUCCESS);
+        return;
     }
     if let Some(t) = m.threads.list.iter_mut().find(|t| t.id == tid) {
         t.suspended += 1;
@@ -301,6 +306,10 @@ fn thread_resume(m: &mut Machine) {
         return;
     };
     let mut ok = false;
+    if tid == 0 && m.threads.main_suspended > 0 {
+        m.threads.main_suspended -= 1;
+        ok = true;
+    }
     if let Some(t) = m.threads.list.iter_mut().find(|t| t.id == tid) {
         if t.suspended > 0 {
             t.suspended -= 1;
@@ -327,7 +336,10 @@ fn thread_get_state(m: &mut Machine) {
     let st = if tid == thread::current_id(m) {
         m.cpu.save()
     } else if tid == 0 {
-        m.crash("thread_get_state of the main thread from a secondary thread is not implemented");
+        match m.threads.main_state.clone() {
+            Some(s) => s,
+            None => m.crash("thread_get_state of the main thread without a saved main thread state"),
+        }
     } else {
         match m.threads.list.iter().find(|t| t.id == tid) {
             Some(t) => t.state.clone(),

@@ -18,6 +18,7 @@ struct ControllerExtras {
 #[derive(Default)]
 struct ButtonExtras {
     adjusts_when_highlighted: Option<bool>,
+    adjusts_when_disabled: Option<bool>,
 }
 
 struct NotificationSettings {
@@ -260,6 +261,17 @@ fn button_adjusts_image(m: &mut Machine) {
     m.ret_bool(r);
 }
 
+fn button_set_adjusts_disabled(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    ext::<ButtonExtras>(m, this).adjusts_when_disabled = Some(v);
+}
+
+fn button_adjusts_disabled(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<ButtonExtras>(m, this).and_then(|e| e.adjusts_when_disabled).unwrap_or(true);
+    m.ret_bool(r);
+}
+
 fn label_set_min_scale(m: &mut Machine) {
     let (_this, _sel, _v): (Id, Sel, f32) = m.args();
 }
@@ -308,7 +320,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate {
         class: "UIButton",
         class_methods: &[],
-        instance_methods: &[("setAdjustsImageWhenHighlighted:", button_set_adjusts_image), ("adjustsImageWhenHighlighted", button_adjusts_image)],
+        instance_methods: &[("setAdjustsImageWhenHighlighted:", button_set_adjusts_image), ("adjustsImageWhenHighlighted", button_adjusts_image), ("setAdjustsImageWhenDisabled:", button_set_adjusts_disabled), ("adjustsImageWhenDisabled", button_adjusts_disabled)],
     },
     CategoryTemplate { class: "UILabel", class_methods: &[], instance_methods: &[("setMinimumScaleFactor:", label_set_min_scale)] },
     CategoryTemplate { class: "UIActivityIndicatorView", class_methods: &[], instance_methods: &[("hidesWhenStopped", spinner_hides_when_stopped)] },
