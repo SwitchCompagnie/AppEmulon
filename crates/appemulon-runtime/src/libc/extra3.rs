@@ -98,8 +98,8 @@ const USR_LIBS: &[&str] = &[
     "libiconv.dylib", "libiconv.2.dylib", "libbz2.dylib", "libbz2.1.0.dylib", "libresolv.dylib", "libresolv.9.dylib", "libicucore.dylib", "libicucore.A.dylib",
 ];
 
-const IOS5_FRAMEWORKS: &[&str] = &[
-    "Accounts", "AddressBook", "AddressBookUI", "AssetsLibrary", "AudioToolbox", "AudioUnit", "AVFoundation", "CFNetwork", "CoreAudio", "CoreBluetooth", "CoreData", "CoreFoundation", "CoreGraphics",
+pub const SYSTEM_FRAMEWORKS: &[&str] = &[
+    "Accounts", "AddressBook", "AddressBookUI", "AdSupport", "AssetsLibrary", "AudioToolbox", "AudioUnit", "AVFoundation", "CFNetwork", "CoreAudio", "CoreBluetooth", "CoreData", "CoreFoundation", "CoreGraphics",
     "CoreImage", "CoreLocation", "CoreMedia", "CoreMIDI", "CoreMotion", "CoreTelephony", "CoreText", "CoreVideo", "EventKit", "EventKitUI", "ExternalAccessory", "Foundation", "GameKit", "GLKit",
     "iAd", "ImageIO", "MapKit", "MediaPlayer", "MessageUI", "MobileCoreServices", "NewsstandKit", "OpenAL", "OpenGLES", "QuartzCore", "QuickLook", "Security", "StoreKit", "SystemConfiguration",
     "Twitter", "UIKit",
@@ -117,7 +117,7 @@ fn dlopen(m: &mut Machine) {
     let linked = m.dyld.image.dylibs.iter().any(|d| d.name == p);
     let known = linked
         || (p.starts_with("/usr/lib/") && USR_LIBS.contains(&file.as_str()))
-        || (p.starts_with("/System/Library/Frameworks/") && IOS5_FRAMEWORKS.contains(&file.as_str()));
+        || (p.starts_with("/System/Library/Frameworks/") && SYSTEM_FRAMEWORKS.contains(&file.as_str()));
     if !known {
         m.fw.libc.extra3.dl_error = Some(format!("dlopen({p}, 1): image not found"));
         m.ret_u32(0);

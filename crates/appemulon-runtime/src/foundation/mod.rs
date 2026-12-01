@@ -169,19 +169,26 @@ fn ns_selector_from_string(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+pub fn class_in_app(m: &Machine, cls: u32) -> bool {
+    m.dyld.image.segments.iter().any(|g| (g.vmaddr..g.vmaddr + g.vmsize).contains(&(cls as u64)))
+}
+
+pub fn class_for_name(m: &Machine, n: &str) -> u32 {
+    let cls = m.objc.class_named(n).unwrap_or(0);
+    if cls != 0 && !class_in_app(m, cls) && crate::dyld::absent_on_ios5(n) {
+        0
+    } else {
+        cls
+    }
+}
+
 fn ns_class_from_string(m: &mut Machine) {
     let (s,): (Id,) = m.args();
     let r = if s == NIL {
         0
     } else {
         let n = string::to_rust(m, s);
-        let cls = m.objc.class_named(&n).unwrap_or(0);
-        let in_app = m.dyld.image.segments.iter().any(|g| (g.vmaddr..g.vmaddr + g.vmsize).contains(&(cls as u64)));
-        if cls != 0 && !in_app && crate::dyld::absent_on_ios5(&n) {
-            0
-        } else {
-            cls
-        }
+        class_for_name(m, &n)
     };
     m.ret_u32(r);
 }

@@ -1,5 +1,5 @@
 use crate::Bundle;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const APP_UUID: &str = "A1B2C3D4-0000-4000-8000-A9910E5C0DE5";
@@ -14,6 +14,7 @@ pub struct Fs {
     links: BTreeMap<String, String>,
     links_file: PathBuf,
     system_files: BTreeMap<String, PathBuf>,
+    system_dirs: BTreeSet<String>,
 }
 
 impl Fs {
@@ -37,6 +38,7 @@ impl Fs {
             exec_name: bundle.executable_name().to_string(),
             cwd: "/".to_string(),
             system_files: BTreeMap::new(),
+            system_dirs: crate::libc::extra3::SYSTEM_FRAMEWORKS.iter().map(|f| format!("/System/Library/Frameworks/{f}.framework")).collect(),
         }
     }
 
@@ -147,6 +149,11 @@ impl Fs {
         self.resolve_raw(&norm)
     }
 
+    pub fn add_system_dir(&mut self, guest: &str) {
+        let norm = self.normalize(guest);
+        self.system_dirs.insert(norm);
+    }
+
     pub fn add_system_file(&mut self, guest: &str, host: PathBuf) {
         let norm = self.normalize(guest);
         self.system_files.insert(norm, host);
@@ -177,10 +184,10 @@ impl Fs {
             return false;
         }
         let norm = self.follow(self.normalize(path));
-        if norm == "/" {
+        if norm == "/" || self.system_dirs.contains(&norm) {
             return true;
         }
-        for prefix in [self.home.as_str(), self.bundle_guest.as_str()].into_iter().chain(self.system_files.keys().map(|k| k.as_str())) {
+        for prefix in [self.home.as_str(), self.bundle_guest.as_str()].into_iter().chain(self.system_files.keys().map(|k| k.as_str())).chain(self.system_dirs.iter().map(|k| k.as_str())) {
             if prefix.starts_with(&norm) && prefix.as_bytes().get(norm.len()) == Some(&b'/') {
                 return true;
             }

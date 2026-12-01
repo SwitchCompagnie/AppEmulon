@@ -565,6 +565,21 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("preferredLocalizations", preferred_localizations),
         ("localizations", all_localizations),
         ("load", load),
+        ("classNamed:", class_named),
         ("isLoaded", is_loaded),
     ],
 }];
+
+fn class_named(m: &mut Machine) {
+    let (this, _sel, name): (Id, Sel, Id) = m.args();
+    if name == NIL {
+        m.ret_u32(NIL);
+        return;
+    }
+    let n = to_rust(m, name);
+    let cls = super::class_for_name(m, &n);
+    let in_app = cls != 0 && super::class_in_app(m, cls);
+    let system = root_of(m, this).starts_with("/System/Library/Frameworks/");
+    let r = if (is_main(m, this) && in_app) || (system && cls != 0 && !in_app) { cls } else { NIL };
+    m.ret_u32(r);
+}

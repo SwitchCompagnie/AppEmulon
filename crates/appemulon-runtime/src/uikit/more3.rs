@@ -162,7 +162,7 @@ fn advertising_identifier(m: &mut Machine) {
 
 fn advertising_tracking_enabled(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
-    m.ret_bool(true);
+    m.ret_bool(false);
 }
 
 fn device_battery_monitoring(m: &mut Machine) {
