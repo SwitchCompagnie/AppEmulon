@@ -48,7 +48,10 @@ pub fn view_data(m: &Machine, v: Id) -> Option<&ViewData> {
 
 fn view_mut(m: &mut Machine, v: Id) -> &mut ViewData {
     if m.objc.host::<ViewData>(v).is_none() {
-        m.crash(&format!("UIView method on uninitialised view {v:#x}"));
+        if !objc::is_kind_of(m, v, "UIView") {
+            m.crash(&format!("UIView method on {v:#x}, which is not a UIView"));
+        }
+        init_view(m, v, Rect::new(0.0, 0.0, 0.0, 0.0));
     }
     m.objc.host_mut::<ViewData>(v).expect("view")
 }
@@ -166,6 +169,7 @@ pub fn layer_class_for(m: &mut Machine, cls: Class) -> Class {
 }
 
 pub fn init_view(m: &mut Machine, this: Id, frame: Rect) {
+    let early = m.objc.host::<ViewData>(this).map(|d| (d.layer, d.multitouch, d.interaction));
     if objc::is_kind_of(m, this, "UIWindow") && !m.fw.uikit.all_windows.contains(&this) {
         m.fw.uikit.all_windows.push(this);
     }
@@ -198,6 +202,12 @@ pub fn init_view(m: &mut Machine, this: Id, frame: Rect) {
             needs_display: true,
         },
     );
+    if let Some((old_layer, multitouch, interaction)) = early {
+        let d = view_mut(m, this);
+        d.multitouch = multitouch;
+        d.interaction = interaction;
+        objc::release(m, old_layer);
+    }
 }
 
 fn view_layer_class(m: &mut Machine) {

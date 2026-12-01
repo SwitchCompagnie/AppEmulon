@@ -50,6 +50,37 @@ fn basename(m: &mut Machine) {
     m.ret_u32(buf);
 }
 
+fn dirname_of(path: &[u8]) -> Vec<u8> {
+    let mut end = path.len();
+    while end > 1 && path[end - 1] == b'/' {
+        end -= 1;
+    }
+    let trimmed = &path[..end];
+    match trimmed.iter().rposition(|c| *c == b'/') {
+        None => b".".to_vec(),
+        Some(i) => {
+            let mut j = i;
+            while j > 0 && trimmed[j - 1] == b'/' {
+                j -= 1;
+            }
+            if j == 0 { b"/".to_vec() } else { trimmed[..j].to_vec() }
+        }
+    }
+}
+
+fn dirname(m: &mut Machine) {
+    let (p,): (GuestPtr,) = m.args();
+    let src = if p == 0 { Vec::new() } else { m.mem().cstr_bytes(p).to_vec() };
+    let out = dirname_of(&src);
+    if m.fw.libc.dirname_buf == 0 {
+        m.fw.libc.dirname_buf = m.alloc_static(1024);
+    }
+    let buf = m.fw.libc.dirname_buf;
+    let n = out.len().min(1023);
+    m.mem_mut().write_cstr(buf, &out[..n]);
+    m.ret_u32(buf);
+}
+
 fn exe_name(m: &Machine) -> String {
     let p = m.fs.guest_executable_path();
     String::from_utf8_lossy(&basename_of(p.as_bytes())).into_owned()
@@ -570,6 +601,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_wcsstr", wcsstr),
     ("_arc4random_buf", arc4random_buf),
     ("_basename", basename),
+    ("_dirname", dirname),
+    ("_res_9_init", res_init),
     ("_getprogname", getprogname),
     ("_gethostname", gethostname),
     ("__NSGetExecutablePath", ns_get_executable_path),
@@ -596,4 +629,30 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_funlockfile", funlockfile),
 ];
 
-pub const DATA: &[(&str, DataFn)] = &[("_vm_page_size", vm_page_size)];
+pub const DATA: &[(&str, DataFn)] = &[("_vm_page_size", vm_page_size), ("__res", res_state_data)];
+
+const RES_STATE_SIZE: u32 = 1024;
+
+fn res_state(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.res_state == 0 {
+        let p = m.alloc_static(RES_STATE_SIZE);
+        m.mem_mut().fill(p, 0, RES_STATE_SIZE);
+        m.fw.libc.res_state = p;
+    }
+    m.fw.libc.res_state
+}
+
+fn res_state_data(m: &mut Machine) -> GuestPtr {
+    res_state(m)
+}
+
+fn res_init(m: &mut Machine) {
+    let p = res_state(m);
+    let mem = m.mem_mut();
+    mem.fill(p, 0, RES_STATE_SIZE);
+    mem.write_u32(p, 5);
+    mem.write_u32(p + 4, 4);
+    mem.write_u32(p + 8, 0x2c1);
+    mem.write_u32(p + 12, 0);
+    m.ret_i32(0);
+}

@@ -69,6 +69,14 @@ pub fn type_info(m: &mut Machine, key: &'static str) -> GuestPtr {
             let b = type_info(m, "c");
             ("pointer", vec![0, b])
         }
+        "PKv" => {
+            let b = type_info(m, "v");
+            ("pointer", vec![1, b])
+        }
+        "Pv" => {
+            let b = type_info(m, "v");
+            ("pointer", vec![0, b])
+        }
         _ => match super::libcxx_io::type_info_shape(key) {
             Some((kind, bases, flags)) => {
                 let mut extra = Vec::new();
@@ -586,6 +594,10 @@ ti_data!(ti_bad_cast, "St8bad_cast");
 ti_data!(ti_bad_typeid, "St10bad_typeid");
 ti_data!(ti_pkc, "PKc");
 ti_data!(ti_pc, "Pc");
+ti_data!(ti_pkv, "PKv");
+ti_data!(ti_pv, "Pv");
+ti_data!(ti_h, "h");
+ti_data!(ti_ostream, "So");
 ti_data!(ti_b, "b");
 ti_data!(ti_c, "c");
 ti_data!(ti_d, "d");
@@ -725,6 +737,10 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__ZTISt9bad_alloc", ti_bad_alloc),
     ("__ZTVSt9bad_alloc", vt_bad_alloc),
     ("__ZTIPKc", ti_pkc),
+    ("__ZTIPKv", ti_pkv),
+    ("__ZTIPv", ti_pv),
+    ("__ZTIh", ti_h),
+    ("__ZTISo", ti_ostream),
     ("__ZTIPc", ti_pc),
     ("__ZTIb", ti_b),
     ("__ZTIc", ti_c),

@@ -2663,6 +2663,26 @@ fn font_glyph_advances(m: &mut Machine) {
     m.ret_bool(true);
 }
 
+fn font_glyph_bboxes(m: &mut Machine) {
+    let (f, glyphs, count, out): (Id, GuestPtr, u32, GuestPtr) = m.args();
+    let ids: Vec<u16> = (0..count).map(|i| m.mem().read_u16(glyphs + i * 2)).collect();
+    let Some(boxes) = with_face(m, f, |x| {
+        ids.iter()
+            .map(|g| match x.glyph_bounding_box(ttf_parser::GlyphId(*g)) {
+                Some(b) => Rect::new(b.x_min as f32, b.y_min as f32, (b.x_max - b.x_min) as f32, (b.y_max - b.y_min) as f32),
+                None => Rect::new(0.0, 0.0, 0.0, 0.0),
+            })
+            .collect::<Vec<Rect>>()
+    }) else {
+        m.ret_bool(false);
+        return;
+    };
+    for (i, r) in boxes.iter().enumerate() {
+        r.write(m.mem_mut(), out + i as u32 * 16);
+    }
+    m.ret_bool(true);
+}
+
 fn font_copy_table(m: &mut Machine) {
     let (f, tag): (Id, u32) = m.args();
     let bytes = with_face(m, f, |x| x.raw_face().table(ttf_parser::Tag(tag)).map(|t| t.to_vec())).flatten();
@@ -3730,6 +3750,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGFontGetLeading", font_leading),
     ("_CGFontGetNumberOfGlyphs", font_number_of_glyphs),
     ("_CGFontGetGlyphAdvances", font_glyph_advances),
+    ("_CGFontGetGlyphBBoxes", font_glyph_bboxes),
     ("_CGFontCopyTableForTag", font_copy_table),
     ("_CGContextSetFont", set_font),
     ("_CGContextSetFontSize", set_font_size),

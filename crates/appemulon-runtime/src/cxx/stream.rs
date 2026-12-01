@@ -965,6 +965,10 @@ fn ios_base_ctor(m: &mut Machine) {
 
 fn basic_ios_init(m: &mut Machine) {
     let (this, sb): (GuestPtr, GuestPtr) = m.args();
+    ios_fields(m, this, sb);
+}
+
+fn ios_fields(m: &mut Machine, this: GuestPtr, sb: GuestPtr) {
     let mem = m.mem_mut();
     mem.write_u32(this + IOS_PRECISION, 6);
     mem.write_u32(this + IOS_WIDTH, 0);
@@ -2481,6 +2485,16 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSi3getEv", is_get_int),
     ("__ZNSi4peekEv", is_peek),
     ("__ZNSiD1Ev", istream_d1),
+    ("__ZNSiC2EPSt15basic_streambufIcSt11char_traitsIcEE", istream_ctor_base),
+    ("__ZNSoC1EPSt15basic_streambufIcSt11char_traitsIcEE", ostream_ctor_complete),
+    ("__ZNSoC2EPSt15basic_streambufIcSt11char_traitsIcEE", ostream_ctor_base),
+    ("__ZNSoD1Ev", istream_d1),
+    ("__ZNSoD0Ev", istream_d0),
+    ("__ZNSoD2Ev", stream_d2),
+    ("__ZNSiD2Ev", stream_d2),
+    ("__ZTv0_n12_NSoD1Ev", istream_thunk_d1),
+    ("__ZTv0_n12_NSoD0Ev", istream_thunk_d0),
+    ("__ZNSt9basic_iosIcSt11char_traitsIcEED2Ev", stream_d2),
     ("__ZNSiD0Ev", istream_d0),
     ("__ZTv0_n12_NSiD1Ev", istream_thunk_d1),
     ("__ZTv0_n12_NSiD0Ev", istream_thunk_d0),
@@ -2488,6 +2502,20 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSo9_M_insertIdEERSoT_", os_insert_double),
     ("__ZNSo9_M_insertIyEERSoT_", os_insert_ulonglong),
     ("__ZNSt15basic_streambufIcSt11char_traitsIcEE4syncEv", base_sync),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEEC1Ev", streambuf_ctor_default),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEEC2Ev", streambuf_ctor_default),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEED1Ev", base_d1),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEED2Ev", base_d1),
+    ("__ZNKSt15basic_streambufIcSt11char_traitsIcEE5ebackEv", sb_eback),
+    ("__ZNKSt15basic_streambufIcSt11char_traitsIcEE4gptrEv", sb_gptr),
+    ("__ZNKSt15basic_streambufIcSt11char_traitsIcEE5egptrEv", sb_egptr),
+    ("__ZNKSt15basic_streambufIcSt11char_traitsIcEE5pbaseEv", sb_pbase),
+    ("__ZNKSt15basic_streambufIcSt11char_traitsIcEE4pptrEv", sb_pptr),
+    ("__ZNKSt15basic_streambufIcSt11char_traitsIcEE5epptrEv", sb_epptr),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE4setpEPcS3_", sb_setp),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE4setgEPcS3_S3_", sb_setg),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE5pbumpEi", sb_pbump),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE5gbumpEi", sb_gbump),
     ("__ZNSt15basic_streambufIcSt11char_traitsIcEE5imbueERKSt6locale", base_imbue),
     ("__ZNSt15basic_streambufIcSt11char_traitsIcEE5uflowEv", base_uflow),
     ("__ZNSt15basic_streambufIcSt11char_traitsIcEE6setbufEPci", base_setbuf),
@@ -2530,3 +2558,95 @@ pub const DATA: &[(&str, crate::frameworks::DataFn)] =
     ("__ZNSt8numpunctIwE2idE", numpunct_wchar_id),
     ("__ZTISi", ti_istream),
     ("__ZTISt15basic_streambufIcSt11char_traitsIcEE", ti_streambuf)];
+
+fn streambuf_ctor_default(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let vt = base_streambuf_vtable(m);
+    m.mem_mut().fill(this, 0, 32);
+    m.mem_mut().write_u32(this, vt);
+    m.ret_u32(this);
+}
+
+macro_rules! sb_field {
+    ($name:ident, $off:expr) => {
+        fn $name(m: &mut Machine) {
+            let (this,): (GuestPtr,) = m.args();
+            let r = m.mem().read_u32(this + $off);
+            m.ret_u32(r);
+        }
+    };
+}
+
+sb_field!(sb_eback, 4);
+sb_field!(sb_gptr, 8);
+sb_field!(sb_egptr, 12);
+sb_field!(sb_pbase, 16);
+sb_field!(sb_pptr, 20);
+sb_field!(sb_epptr, 24);
+
+fn sb_setp(m: &mut Machine) {
+    let (this, b, e): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let mem = m.mem_mut();
+    mem.write_u32(this + 16, b);
+    mem.write_u32(this + 20, b);
+    mem.write_u32(this + 24, e);
+}
+
+fn sb_setg(m: &mut Machine) {
+    let (this, b, n, e): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let mem = m.mem_mut();
+    mem.write_u32(this + 4, b);
+    mem.write_u32(this + 8, n);
+    mem.write_u32(this + 12, e);
+}
+
+fn sb_pbump(m: &mut Machine) {
+    let (this, n): (GuestPtr, i32) = m.args();
+    let p = m.mem().read_u32(this + 20);
+    m.mem_mut().write_u32(this + 20, p.wrapping_add(n as u32));
+}
+
+fn sb_gbump(m: &mut Machine) {
+    let (this, n): (GuestPtr, i32) = m.args();
+    let p = m.mem().read_u32(this + 8);
+    m.mem_mut().write_u32(this + 8, p.wrapping_add(n as u32));
+}
+
+fn ctor_from_vtt(m: &mut Machine, this: GuestPtr, vtt: GuestPtr, sb: GuestPtr) {
+    let own = m.mem().read_u32(vtt);
+    let base_vt = m.mem().read_u32(vtt + 4);
+    m.mem_mut().write_u32(this, own);
+    let off = m.mem().read_i32(own - 12);
+    let ios = (this as i32 + off) as u32;
+    m.mem_mut().write_u32(ios, base_vt);
+    ios_fields(m, ios, sb);
+}
+
+fn istream_ctor_base(m: &mut Machine) {
+    let (this, vtt, sb): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    ctor_from_vtt(m, this, vtt, sb);
+    m.mem_mut().write_u32(this + 4, 0);
+    m.ret_u32(this);
+}
+
+fn ostream_ctor_base(m: &mut Machine) {
+    let (this, vtt, sb): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    ctor_from_vtt(m, this, vtt, sb);
+    m.ret_u32(this);
+}
+
+fn ostream_ctor_complete(m: &mut Machine) {
+    let (this, sb): (GuestPtr, GuestPtr) = m.args();
+    let vt = vtable(m, "ostream.complete", 4, 0);
+    let ios_vt = vtable(m, "ostream.complete.ios", 0, -4);
+    m.mem_mut().write_u32(this, vt);
+    m.mem_mut().fill(this + 4, 0, IOS_SIZE);
+    m.mem_mut().write_u32(this + 4, ios_vt);
+    ios_fields(m, this + 4, sb);
+    m.ret_u32(this);
+}
+
+fn stream_d2(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    m.ret_u32(this);
+}
