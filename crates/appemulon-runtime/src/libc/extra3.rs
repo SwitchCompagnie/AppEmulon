@@ -535,9 +535,11 @@ fn sigaltstack(m: &mut Machine) {
     m.ret_i32(0);
 }
 
-fn sigprocmask(m: &mut Machine) {
-    let (how, set, old): (i32, GuestPtr, GuestPtr) = m.args();
+fn change_sig_mask(m: &mut Machine, how: i32, set: GuestPtr, old: GuestPtr) -> bool {
     let cur = m.fw.libc.extra3.sig_mask;
+    if set != 0 && !(1..=3).contains(&how) {
+        return false;
+    }
     if old != 0 {
         m.mem_mut().write_u32(old, cur);
     }
@@ -546,15 +548,26 @@ fn sigprocmask(m: &mut Machine) {
         m.fw.libc.extra3.sig_mask = match how {
             1 => cur | s,
             2 => cur & !s,
-            3 => s,
-            _ => {
-                set_errno(m, EINVAL);
-                m.ret_i32(-1);
-                return;
-            }
+            _ => s,
         };
     }
-    m.ret_i32(0);
+    true
+}
+
+fn sigprocmask(m: &mut Machine) {
+    let (how, set, old): (i32, GuestPtr, GuestPtr) = m.args();
+    if change_sig_mask(m, how, set, old) {
+        m.ret_i32(0);
+    } else {
+        set_errno(m, EINVAL);
+        m.ret_i32(-1);
+    }
+}
+
+fn pthread_sigmask(m: &mut Machine) {
+    let (how, set, old): (i32, GuestPtr, GuestPtr) = m.args();
+    let r = if change_sig_mask(m, how, set, old) { 0 } else { EINVAL };
+    m.ret_i32(r);
 }
 
 fn task_info(m: &mut Machine) {
@@ -840,6 +853,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_readlink", readlink),
     ("_sigaltstack", sigaltstack),
     ("_sigprocmask", sigprocmask),
+    ("_pthread_sigmask", pthread_sigmask),
     ("_task_info", task_info),
     ("_tmpfile", tmpfile),
     ("_uuid_generate", uuid_generate),

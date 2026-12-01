@@ -41,6 +41,7 @@ use thiserror::Error;
 pub type HostFn = fn(&mut Machine);
 
 const MAIN_SLICE_US: u64 = 4000;
+const SVC_WORD: u32 = 0xef00_0000;
 pub const TRAMPOLINE_BASE: GuestPtr = 0x0f00_0000;
 pub const TRAMPOLINE_SIZE: u32 = 0x0010_0000;
 pub const DATA_BASE: GuestPtr = 0x0f10_0000;
@@ -369,6 +370,11 @@ impl Machine {
             let pc = self.dyld.describe_addr(self.cpu.pc());
             libc::write_stderr(format!("appemulon:   in {name} called from {caller}{thread} (guest pc {pc})
 ").as_bytes());
+            let text = payload.downcast_ref::<String>().cloned().unwrap_or_default();
+            let svc = text.rsplit("0x").next().and_then(|h| u32::from_str_radix(h.trim(), 16).ok()).filter(|a| text.contains("guest memory fault") && a & 0xff00_0000 == SVC_WORD);
+            if let Some(e) = svc.and_then(|a| self.dyld.host_fns.get((a & 0x00ff_ffff) as usize)) {
+                libc::write_stderr(format!("appemulon:   that address is the SVC instruction of {}: a data symbol was bound to this host function\n", e.name).as_bytes());
+            }
             if !self.backtrace_shown {
                 self.backtrace_shown = true;
                 let bt = self.guest_backtrace();

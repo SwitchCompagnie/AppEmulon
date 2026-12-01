@@ -709,6 +709,11 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CTFontCopyGraphicsFont", font_copy_graphics_font),
     ("_CTFontGetSize", font_get_size),
     ("_CTFontGetUnitsPerEm", font_get_units_per_em),
+    ("_CTFontGetBoundingBox", font_get_bounding_box),
+    ("_CTFontGetGlyphsForCharacters", font_get_glyphs_for_characters),
+    ("_CTFontGetAdvancesForGlyphs", font_get_advances_for_glyphs),
+    ("_CTFontGetBoundingRectsForGlyphs", font_get_bounding_rects_for_glyphs),
+    ("_CTFontCreateForString", font_create_for_string),
     ("_CTFontManagerRegisterGraphicsFont", font_manager_register_graphics_font),
     ("_CTParagraphStyleCreate", paragraph_style_create),
     ("_CTFramesetterCreateWithAttributedString", framesetter_create),
@@ -790,4 +795,103 @@ fn font_get_units_per_em(m: &mut Machine) {
     let (bytes, _, _) = ct_font(m, font);
     let r = ttf_parser::Face::parse(&bytes, 0).map(|f| f.units_per_em() as u32).unwrap_or(1000);
     m.ret_u32(r);
+}
+
+fn with_ct_face<T>(m: &Machine, font: Id, f: impl FnOnce(&ttf_parser::Face, f32) -> T) -> T {
+    let (bytes, size, _) = ct_font(m, font);
+    match ttf_parser::Face::parse(&bytes, 0) {
+        Ok(face) => {
+            let scale = size / face.units_per_em().max(1) as f32;
+            f(&face, scale)
+        }
+        Err(_) => m.crash(&format!("CTFont {font:#x} holds font data that cannot be parsed")),
+    }
+}
+
+fn font_get_bounding_box(m: &mut Machine) {
+    let (dest, (font,)): (GuestPtr, (Id,)) = m.args_stret();
+    let r = with_ct_face(m, font, |face, s| {
+        let b = face.global_bounding_box();
+        Rect::new(b.x_min as f32 * s, b.y_min as f32 * s, (b.x_max - b.x_min) as f32 * s, (b.y_max - b.y_min) as f32 * s)
+    });
+    m.ret_struct(dest, r);
+}
+
+fn font_get_glyphs_for_characters(m: &mut Machine) {
+    let (font, chars, glyphs, count): (Id, GuestPtr, GuestPtr, u32) = m.args();
+    let units: Vec<u16> = (0..count).map(|i| m.mem().read_u16(chars + i * 2)).collect();
+    let ids: Vec<u16> = with_ct_face(m, font, |face, _| {
+        char::decode_utf16(units.iter().copied()).map(|c| c.ok().and_then(|c| face.glyph_index(c)).map(|g| g.0).unwrap_or(0)).collect()
+    });
+    let mut all = true;
+    for (i, g) in ids.iter().enumerate() {
+        m.mem_mut().write_u16(glyphs + i as u32 * 2, *g);
+        all &= *g != 0;
+    }
+    for i in ids.len() as u32..count {
+        m.mem_mut().write_u16(glyphs + i * 2, 0);
+        all = false;
+    }
+    m.ret_bool(all);
+}
+
+fn font_get_advances_for_glyphs(m: &mut Machine) {
+    let (font, orientation, glyphs, out, count): (Id, u32, GuestPtr, GuestPtr, u32) = m.args();
+    let ids: Vec<u16> = (0..count).map(|i| m.mem().read_u16(glyphs + i * 2)).collect();
+    let vertical = orientation == 2;
+    let adv: Vec<f32> = with_ct_face(m, font, |face, s| {
+        ids.iter()
+            .map(|g| {
+                let id = ttf_parser::GlyphId(*g);
+                let a = if vertical { face.glyph_ver_advance(id) } else { face.glyph_hor_advance(id) };
+                a.unwrap_or(0) as f32 * s
+            })
+            .collect()
+    });
+    if out != 0 {
+        for (i, a) in adv.iter().enumerate() {
+            let size = if vertical { crate::uikit::geometry::Size { w: 0.0, h: *a } } else { crate::uikit::geometry::Size { w: *a, h: 0.0 } };
+            size.write(m.mem_mut(), out + i as u32 * 8);
+        }
+    }
+    m.ret_f64(adv.iter().map(|a| *a as f64).sum());
+}
+
+fn font_get_bounding_rects_for_glyphs(m: &mut Machine) {
+    let (dest, (font, _orientation, glyphs, out, count)): (GuestPtr, (Id, u32, GuestPtr, GuestPtr, u32)) = m.args_stret();
+    let ids: Vec<u16> = (0..count).map(|i| m.mem().read_u16(glyphs + i * 2)).collect();
+    let rects: Vec<Rect> = with_ct_face(m, font, |face, s| {
+        ids.iter()
+            .map(|g| match face.glyph_bounding_box(ttf_parser::GlyphId(*g)) {
+                Some(b) => Rect::new(b.x_min as f32 * s, b.y_min as f32 * s, (b.x_max - b.x_min) as f32 * s, (b.y_max - b.y_min) as f32 * s),
+                None => Rect::new(0.0, 0.0, 0.0, 0.0),
+            })
+            .collect()
+    });
+    if out != 0 {
+        for (i, r) in rects.iter().enumerate() {
+            r.write(m.mem_mut(), out + i as u32 * 16);
+        }
+    }
+    let mut total: Option<Rect> = None;
+    for r in rects.iter().filter(|r| r.w > 0.0 || r.h > 0.0) {
+        total = Some(match total {
+            None => *r,
+            Some(t) => {
+                let x0 = t.x.min(r.x);
+                let y0 = t.y.min(r.y);
+                let x1 = (t.x + t.w).max(r.x + r.w);
+                let y1 = (t.y + t.h).max(r.y + r.h);
+                Rect::new(x0, y0, x1 - x0, y1 - y0)
+            }
+        });
+    }
+    m.ret_struct(dest, total.unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0)));
+}
+
+fn font_create_for_string(m: &mut Machine) {
+    let (font, _string, _loc, _len): (Id, Id, u32, u32) = m.args();
+    let (bytes, size, name) = ct_font(m, font);
+    let o = new_ct_font(m, bytes, size, name);
+    m.ret_u32(o);
 }

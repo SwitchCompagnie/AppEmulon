@@ -59,6 +59,7 @@ pub struct State {
     pub ifaddrs: HashMap<GuestPtr, Vec<GuestPtr>>,
     pub unwinding: GuestPtr,
     pub default_zone: GuestPtr,
+    pub zones: HashMap<GuestPtr, std::collections::HashSet<GuestPtr>>,
     pub keymgr: HashMap<u32, (GuestPtr, Option<u32>)>,
     pub atexit: Vec<(GuestPtr, GuestPtr)>,
     pub files: HashMap<GuestPtr, stdio::GuestFile>,

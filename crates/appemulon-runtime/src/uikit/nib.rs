@@ -427,6 +427,12 @@ fn connection_init(m: &mut Machine, event: bool) {
     m.ret_u32(this);
 }
 
+fn generic_connection_init_with_coder(m: &mut Machine) {
+    let (_this, _sel, c): (Id, Sel, Id) = m.args();
+    let event = coder::contains_key(m, c, "UIEventMask");
+    connection_init(m, event)
+}
+
 fn outlet_init_with_coder(m: &mut Machine) {
     connection_init(m, false)
 }
@@ -526,7 +532,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         name: "UIRuntimeConnection",
         superclass: Some("NSObject"),
         class_methods: &[],
-        instance_methods: &[("connect", connection_connect), ("dealloc", connection_dealloc)],
+        instance_methods: &[("initWithCoder:", generic_connection_init_with_coder), ("connect", connection_connect), ("dealloc", connection_dealloc)],
     },
     ClassTemplate {
         name: "UIRuntimeOutletConnection",

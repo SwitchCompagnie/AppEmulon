@@ -88,80 +88,149 @@ fn zone_size(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn zone_record(m: &mut Machine, zone: GuestPtr, p: GuestPtr) -> GuestPtr {
+    if p != 0 {
+        if let Some(set) = m.fw.libc.zones.get_mut(&zone) {
+            set.insert(p);
+        }
+    }
+    p
+}
+
+fn zone_forget(m: &mut Machine, zone: GuestPtr, p: GuestPtr) {
+    if let Some(set) = m.fw.libc.zones.get_mut(&zone) {
+        set.remove(&p);
+    }
+}
+
 fn zone_malloc(m: &mut Machine) {
-    let (_zone, size): (GuestPtr, u32) = m.args();
+    let (zone, size): (GuestPtr, u32) = m.args();
     let p = guest_alloc(m, size);
+    let p = zone_record(m, zone, p);
     m.ret_u32(p);
 }
 
 fn zone_calloc(m: &mut Machine) {
-    let (_zone, n, size): (GuestPtr, u32, u32) = m.args();
+    let (zone, n, size): (GuestPtr, u32, u32) = m.args();
     let total = n.checked_mul(size).unwrap_or_else(|| m.crash("malloc_zone_calloc size overflow"));
     let p = m.heap.alloc(total);
     m.mem_mut().fill(p, 0, total.max(1));
+    let p = zone_record(m, zone, p);
     m.ret_u32(p);
 }
 
 fn zone_valloc(m: &mut Machine) {
-    let (_zone, size): (GuestPtr, u32) = m.args();
+    let (zone, size): (GuestPtr, u32) = m.args();
     let p = guest_alloc(m, size.max(1).div_ceil(0x1000) * 0x1000);
+    let p = zone_record(m, zone, p);
     m.ret_u32(p);
 }
 
 fn zone_free(m: &mut Machine) {
-    let (_zone, p): (GuestPtr, GuestPtr) = m.args();
+    let (zone, p): (GuestPtr, GuestPtr) = m.args();
+    zone_forget(m, zone, p);
     free_ptr(m, p);
 }
 
 fn zone_realloc(m: &mut Machine) {
-    let (_zone, p, size): (GuestPtr, GuestPtr, u32) = m.args();
+    let (zone, p, size): (GuestPtr, GuestPtr, u32) = m.args();
+    zone_forget(m, zone, p);
     let r = realloc_ptr(m, p, size);
+    let r = zone_record(m, zone, r);
     m.ret_u32(r);
 }
 
 fn zone_destroy(m: &mut Machine) {
-    let (_zone,): (GuestPtr,) = m.args();
-    m.crash("malloc_destroy_zone on the default malloc zone");
+    let (zone,): (GuestPtr,) = m.args();
+    let Some(ptrs) = m.fw.libc.zones.remove(&zone) else {
+        m.crash("malloc_destroy_zone on the default malloc zone");
+    };
+    for p in ptrs {
+        free_ptr(m, p);
+    }
 }
 
 fn zone_memalign(m: &mut Machine) {
-    let (_zone, align, size): (GuestPtr, u32, u32) = m.args();
+    let (zone, align, size): (GuestPtr, u32, u32) = m.args();
     let p = if align > 16 { guest_alloc(m, size.max(align).next_power_of_two().max(0x1000)) } else { guest_alloc(m, size) };
+    let p = zone_record(m, zone, p);
     m.ret_u32(p);
 }
 
 fn zone_free_definite(m: &mut Machine) {
-    let (_zone, p, _size): (GuestPtr, GuestPtr, u32) = m.args();
+    let (zone, p, _size): (GuestPtr, GuestPtr, u32) = m.args();
+    zone_forget(m, zone, p);
     free_ptr(m, p);
+}
+
+fn build_zone(m: &mut Machine, name: &str) -> GuestPtr {
+    let z = m.alloc_static(64);
+    m.mem_mut().fill(z, 0, 64);
+    let t = crate::dyld::host_fn_trampoline;
+    let fns: [(u32, GuestPtr); 9] = [
+        (8, t(m, "<malloc zone size>", zone_size)),
+        (12, t(m, "<malloc zone malloc>", zone_malloc)),
+        (16, t(m, "<malloc zone calloc>", zone_calloc)),
+        (20, t(m, "<malloc zone valloc>", zone_valloc)),
+        (24, t(m, "<malloc zone free>", zone_free)),
+        (28, t(m, "<malloc zone realloc>", zone_realloc)),
+        (32, t(m, "<malloc zone destroy>", zone_destroy)),
+        (56, t(m, "<malloc zone memalign>", zone_memalign)),
+        (60, t(m, "<malloc zone free definite size>", zone_free_definite)),
+    ];
+    for (off, f) in fns {
+        m.mem_mut().write_u32(z + off, f);
+    }
+    let name = m.alloc_static_cstr(name);
+    m.mem_mut().write_u32(z + 36, name);
+    m.mem_mut().write_u32(z + 52, 6);
+    z
 }
 
 fn malloc_default_zone(m: &mut Machine) {
     if m.fw.libc.default_zone == 0 {
-        let z = m.alloc_static(64);
-        m.mem_mut().fill(z, 0, 64);
-        let t = crate::dyld::host_fn_trampoline;
-        let fns: [(u32, GuestPtr); 9] = [
-            (8, t(m, "<malloc zone size>", zone_size)),
-            (12, t(m, "<malloc zone malloc>", zone_malloc)),
-            (16, t(m, "<malloc zone calloc>", zone_calloc)),
-            (20, t(m, "<malloc zone valloc>", zone_valloc)),
-            (24, t(m, "<malloc zone free>", zone_free)),
-            (28, t(m, "<malloc zone realloc>", zone_realloc)),
-            (32, t(m, "<malloc zone destroy>", zone_destroy)),
-            (56, t(m, "<malloc zone memalign>", zone_memalign)),
-            (60, t(m, "<malloc zone free definite size>", zone_free_definite)),
-        ];
-        for (off, f) in fns {
-            m.mem_mut().write_u32(z + off, f);
-        }
-        let name = m.alloc_static_cstr("DefaultMallocZone");
-        m.mem_mut().write_u32(z + 36, name);
-        m.mem_mut().write_u32(z + 52, 6);
+        let z = build_zone(m, "DefaultMallocZone");
         m.fw.libc.default_zone = z;
     }
     let r = m.fw.libc.default_zone;
     m.ret_u32(r);
 }
+
+fn malloc_create_zone(m: &mut Machine) {
+    let (_start, _flags): (u32, u32) = m.args();
+    let z = build_zone(m, "");
+    m.mem_mut().write_u32(z + 36, 0);
+    m.fw.libc.zones.insert(z, std::collections::HashSet::new());
+    m.ret_u32(z);
+}
+
+fn jump_to_zone_fn(m: &mut Machine, offset: u32, what: &str) {
+    let zone = m.cpu.reg(0);
+    if zone == 0 {
+        m.crash(&format!("{what} on a NULL malloc zone"));
+    }
+    let f = m.mem().read_u32(zone + offset);
+    if f == 0 {
+        m.crash(&format!("{what} on a malloc zone without that function"));
+    }
+    m.cpu.set_pc_with_thumb(f);
+}
+
+macro_rules! zone_call {
+    ($name:ident, $off:expr, $what:expr) => {
+        fn $name(m: &mut Machine) {
+            jump_to_zone_fn(m, $off, $what);
+        }
+    };
+}
+
+zone_call!(zone_call_malloc, 12, "malloc_zone_malloc");
+zone_call!(zone_call_calloc, 16, "malloc_zone_calloc");
+zone_call!(zone_call_valloc, 20, "malloc_zone_valloc");
+zone_call!(zone_call_free, 24, "malloc_zone_free");
+zone_call!(zone_call_realloc, 28, "malloc_zone_realloc");
+zone_call!(zone_call_destroy, 32, "malloc_destroy_zone");
+zone_call!(zone_call_memalign, 56, "malloc_zone_memalign");
 
 fn keymgr_lock(m: &mut Machine, key: u32) -> bool {
     let me = crate::thread::current_id(m);
@@ -554,6 +623,14 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_free", free),
     ("_malloc_size", malloc_size),
     ("_malloc_default_zone", malloc_default_zone),
+    ("_malloc_create_zone", malloc_create_zone),
+    ("_malloc_zone_malloc", zone_call_malloc),
+    ("_malloc_zone_calloc", zone_call_calloc),
+    ("_malloc_zone_valloc", zone_call_valloc),
+    ("_malloc_zone_free", zone_call_free),
+    ("_malloc_zone_realloc", zone_call_realloc),
+    ("_malloc_zone_memalign", zone_call_memalign),
+    ("_malloc_destroy_zone", zone_call_destroy),
     ("__keymgr_get_and_lock_processwide_ptr", keymgr_get_and_lock),
     ("__keymgr_get_and_lock_processwide_ptr_2", keymgr_get_and_lock_2),
     ("__keymgr_set_and_unlock_processwide_ptr", keymgr_set_and_unlock),

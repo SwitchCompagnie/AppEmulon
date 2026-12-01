@@ -1728,6 +1728,9 @@ const_str!(k_proxy_port_key, "kCFProxyPortNumberKey", "kCFProxyPortNumberKey");
 const_str!(k_proxy_pac_key, "kCFProxyAutoConfigurationURLKey", "kCFProxyAutoConfigurationURLKey");
 const_str!(k_proxy_http, "kCFProxyTypeHTTP", "kCFProxyTypeHTTP");
 const_str!(k_proxy_https, "kCFProxyTypeHTTPS", "kCFProxyTypeHTTPS");
+const_str!(k_proxies_http_enable, "kCFNetworkProxiesHTTPEnable", "HTTPEnable");
+const_str!(k_proxies_http_port, "kCFNetworkProxiesHTTPPort", "HTTPPort");
+const_str!(k_proxies_http_proxy, "kCFNetworkProxiesHTTPProxy", "HTTPProxy");
 const_str!(k_proxy_socks, "kCFProxyTypeSOCKS", "kCFProxyTypeSOCKS");
 const_str!(k_proxy_none, "kCFProxyTypeNone", "kCFProxyTypeNone");
 const_str!(k_proxy_pac, "kCFProxyTypeAutoConfigurationURL", "kCFProxyTypeAutoConfigurationURL");
@@ -1951,6 +1954,9 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCFProxyPortNumberKey", k_proxy_port_key),
     ("_kCFProxyAutoConfigurationURLKey", k_proxy_pac_key),
     ("_kCFProxyTypeHTTP", k_proxy_http),
+    ("_kCFNetworkProxiesHTTPEnable", k_proxies_http_enable),
+    ("_kCFNetworkProxiesHTTPPort", k_proxies_http_port),
+    ("_kCFNetworkProxiesHTTPProxy", k_proxies_http_proxy),
     ("_kCFProxyTypeHTTPS", k_proxy_https),
     ("_kCFProxyTypeSOCKS", k_proxy_socks),
     ("_kCFProxyTypeNone", k_proxy_none),
