@@ -115,6 +115,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | Bravoman: Binja Bash! | 1.01 | Plays its intro comic |
 | Final Fantasy VI | 1.0.1 | Title screen |
 | Jump Fever | 1.6.1 | Age entry screen |
+| Time Crisis 2nd Strike HD (iPad) | 1.4.0 | Upgrade notice, then its intro movie (drawn rotated) |
 
 Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
 
