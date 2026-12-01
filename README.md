@@ -163,7 +163,7 @@ You get two programs in `target/release/`: `appemulon-launcher` (the window with
 (the engine it uses). Keep them in the same folder.
 
 To make the Windows installer, install [NSIS](https://nsis.sourceforge.io) and run
-`makensis /DVERSION=1.0.0 installer\appemulon.nsi` after building. The installer lands in `dist\`.
+`makensis /DVERSION=1.0.1 installer\appemulon.nsi` after building. The installer lands in `dist\`.
 
 <details>
 <summary><b>For developers</b></summary>

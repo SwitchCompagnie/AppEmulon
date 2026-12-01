@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "appemulon"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "appemulon-host",
  "appemulon-macho",
@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "appemulon-cpu"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "thiserror 2.0.21",
  "unicorn-engine",
@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "appemulon-host"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "gl_generator",
  "glutin",
@@ -296,14 +296,14 @@ dependencies = [
 
 [[package]]
 name = "appemulon-macho"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "appemulon-runtime"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aes",
  "appemulon-cpu",
