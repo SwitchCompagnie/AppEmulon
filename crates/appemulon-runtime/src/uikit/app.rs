@@ -271,9 +271,6 @@ pub fn ui_application_main(m: &mut Machine) {
     let app = msg(m, app, "init", &[]);
     m.fw.uikit.application = app;
     let main_nib = m.bundle.string("NSMainNibFile").or_else(|| m.bundle.string("NSMainNibFile~iphone")).map(str::to_string);
-    if delegate_name == NIL && main_nib.is_none() {
-        m.crash("UIApplicationMain called without a delegate class name or main nib");
-    }
     if delegate_name != NIL {
         let dn = string::to_rust(m, delegate_name);
         let dcls = m
@@ -296,7 +293,7 @@ pub fn ui_application_main(m: &mut Machine) {
     }
     let delegate = m.fw.uikit.delegate;
     if delegate == NIL {
-        m.crash("the main nib did not connect an application delegate");
+        m.crash("the application has no delegate: UIApplicationMain named none, the application object did not set one and no main nib connected one");
     }
     let storyboard_window = match super::storyboard::main_storyboard_name(m) {
         Some(name) if m.bundle.string("NSMainNibFile").is_none() && m.bundle.string("NSMainNibFile~iphone").is_none() => {

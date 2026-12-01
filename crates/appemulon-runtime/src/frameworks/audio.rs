@@ -83,6 +83,16 @@ fn session_add_listener(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn session_remove_listener(m: &mut Machine) {
+    let (_id, _proc): (u32, GuestPtr) = m.args();
+    m.ret_i32(0);
+}
+
+fn session_remove_listener_with_data(m: &mut Machine) {
+    let (_id, _proc, _data): (u32, GuestPtr, GuestPtr) = m.args();
+    m.ret_i32(0);
+}
+
 const VIBRATE: u32 = 4095;
 const ERR_BAD_SOUND: i32 = -1500;
 
@@ -368,6 +378,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_AudioSessionSetProperty", session_set_property),
     ("_AudioSessionGetProperty", session_get_property),
     ("_AudioSessionAddPropertyListener", session_add_listener),
+    ("_AudioSessionRemovePropertyListener", session_remove_listener),
+    ("_AudioSessionRemovePropertyListenerWithUserData", session_remove_listener_with_data),
     ("_AudioServicesPlaySystemSound", play_system_sound),
     ("_AudioServicesPlayAlertSound", play_system_sound),
     ("_AudioServicesCreateSystemSoundID", create_system_sound),

@@ -142,12 +142,12 @@ fn find_all(m: &mut Machine, this: Id, string: Id, opts: u32, loc: u32, len: u32
     if string == NIL {
         objc::raise_exception(m, "NSInvalidArgumentException", "-[NSRegularExpression enumerateMatchesInString:options:range:usingBlock:]: nil argument");
     }
-    if opts & (MATCH_TRANSPARENT | MATCH_NO_ANCHORING) != 0 {
-        m.crash(&format!("NSRegularExpression matching options {opts:#x} (transparent / non-anchoring bounds) are not implemented"));
-    }
     let raw = to_rust(m, string);
     let t = text_of(raw);
     let units = t.unit_to_byte.len() as u32 - 1;
+    if opts & (MATCH_TRANSPARENT | MATCH_NO_ANCHORING) != 0 && !(loc == 0 && len == units) {
+        m.crash(&format!("NSRegularExpression matching options {opts:#x} (transparent / non-anchoring bounds) on a partial range are not implemented"));
+    }
     if loc as u64 + len as u64 > units as u64 {
         objc::raise_exception(m, "NSRangeException", &format!("-[NSRegularExpression enumerateMatchesInString:options:range:usingBlock:]: Range {{{loc}, {len}}} out of bounds; string length {units}"));
     }

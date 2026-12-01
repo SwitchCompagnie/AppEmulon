@@ -18,6 +18,18 @@ fn time_fn(m: &mut Machine) {
     m.ret_u32(t);
 }
 
+fn ftime(m: &mut Machine) {
+    let (tb,): (GuestPtr,) = m.args();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
+    if tb != 0 {
+        m.mem_mut().write_u32(tb, now.as_secs() as u32);
+        m.mem_mut().write_u16(tb + 4, now.subsec_millis() as u16);
+        m.mem_mut().write_u16(tb + 6, 0);
+        m.mem_mut().write_u16(tb + 8, 0);
+    }
+    m.ret_i32(0);
+}
+
 fn gettimeofday(m: &mut Machine) {
     let (tv, tz): (GuestPtr, GuestPtr) = m.args();
     let now = SystemTime::now()
@@ -359,6 +371,7 @@ fn mach_timebase_info(m: &mut Machine) {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_time", time_fn),
     ("_gettimeofday", gettimeofday),
+    ("_ftime", ftime),
     ("_clock", clock),
     ("_gmtime", gmtime),
     ("_gmtime_r", gmtime_r),

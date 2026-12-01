@@ -48,6 +48,8 @@ Each game was tested with the version shown. Another version of the same game ma
 | iZombieland | 1.4.9 | Plays its intro |
 | Tentacles: Enter the Dolphin | 1.1 | Reaches the main menu |
 | Transformers: Revenge of the Fallen CyberToy | 1.8.0 | Reaches the title screen |
+| Geometry Dash Lite | 1.0 | Reaches the main menu |
+| Theme Park | 1.8.2 | Reaches its age check screen |
 | TRON: Legacy | 1.31 | Playable |
 | Jetpack Joyride | 1.6.2 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | Playable |

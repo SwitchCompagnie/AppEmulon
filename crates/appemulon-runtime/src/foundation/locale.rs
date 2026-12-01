@@ -67,6 +67,30 @@ fn components_from_identifier(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn canonical_identifier(id: &str) -> String {
+    let mut out = Vec::new();
+    for (k, v) in identifier_components(id) {
+        let part = match k {
+            "kCFLocaleLanguageCodeKey" => v.to_lowercase(),
+            "kCFLocaleScriptCodeKey" => {
+                let mut c = v.chars();
+                c.next().map(|f| f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase()).unwrap_or_default()
+            }
+            "kCFLocaleCountryCodeKey" => v.to_uppercase(),
+            _ => v.to_uppercase(),
+        };
+        out.push(part);
+    }
+    out.join("_")
+}
+
+fn canonical_locale_identifier(m: &mut Machine) {
+    let (_cls, _sel, s): (Class, Sel, Id) = m.args();
+    let text = to_rust(m, s);
+    let r = new_autoreleased(m, &canonical_identifier(&text));
+    m.ret_u32(r);
+}
+
 fn locale_identifier(m: &mut Machine) {
     let r = new_autoreleased(m, LOCALE_ID);
     m.ret_u32(r);
@@ -529,6 +553,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("autoupdatingCurrentLocale", current_locale),
             ("preferredLanguages", preferred_languages),
             ("componentsFromLocaleIdentifier:", components_from_identifier),
+            ("canonicalLocaleIdentifierFromString:", canonical_locale_identifier),
         ],
         instance_methods: &[
             ("initWithLocaleIdentifier:", init_with_identifier),

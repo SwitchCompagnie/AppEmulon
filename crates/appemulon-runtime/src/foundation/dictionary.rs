@@ -326,8 +326,23 @@ fn init_with_objects_for_keys_count(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn init_with_contents_of_url(m: &mut Machine) {
+    let (this, _sel, url): (Id, Sel, Id) = m.args();
+    let path = if url != NIL && msg(m, url, "isFileURL", &[]) != 0 { msg(m, url, "path", &[]) } else { NIL };
+    init_from_path(m, this, path);
+}
+
 fn init_with_contents_of_file(m: &mut Machine) {
     let (this, _sel, path): (Id, Sel, Id) = m.args();
+    init_from_path(m, this, path);
+}
+
+fn init_from_path(m: &mut Machine, this: Id, path: Id) {
+    if path == NIL {
+        free_object(m, this);
+        m.ret_u32(0);
+        return;
+    }
     match read_plist(m, path) {
         Some(o) => {
             let pairs = entries(m, o);
@@ -602,6 +617,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initWithObjects:forKeys:", init_with_objects_for_keys),
             ("initWithObjects:forKeys:count:", init_with_objects_for_keys_count),
             ("initWithContentsOfFile:", init_with_contents_of_file),
+            ("initWithContentsOfURL:", init_with_contents_of_url),
             ("dealloc", dealloc),
             ("count", count),
             ("objectForKey:", object_for_key),
