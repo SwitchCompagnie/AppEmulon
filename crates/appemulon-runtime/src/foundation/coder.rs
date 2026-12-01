@@ -441,6 +441,10 @@ fn decode_object_for_key(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+pub fn contains_key(m: &mut Machine, c: Id, key: &str) -> bool {
+    value(m, c, key).is_some()
+}
+
 fn contains_value_for_key(m: &mut Machine) {
     let (this, _sel, key): (Id, Sel, Id) = m.args();
     let k = key_arg(m, key);

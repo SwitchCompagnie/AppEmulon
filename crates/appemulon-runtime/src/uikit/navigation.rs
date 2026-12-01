@@ -251,14 +251,37 @@ fn tab_item_init(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn tab_item_init_with_coder(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    let tag = coder::decode_int(m, c, "UITag") as i32;
+    if coder::contains_key(m, c, "UISystemItem") {
+        let system = coder::decode_int(m, c, "UISystemItem") as i32;
+        init_system_tab_item(m, this, system, tag);
+    } else {
+        let title = coder::decode_object(m, c, "UITitle");
+        let image = coder::decode_object(m, c, "UIImage");
+        init_item(m, this, title, image, 0, NIL, 0, -1);
+        bar_item(m, this).tag = tag;
+    }
+    let badge = coder::decode_object(m, c, "UIBadgeValue");
+    if badge != NIL {
+        msg(m, this, "setBadgeValue:", &[badge]);
+    }
+    m.ret_u32(this);
+}
+
 fn tab_item_init_system(m: &mut Machine) {
     let (this, _sel, system, tag): (Id, Sel, i32, i32) = m.args();
+    init_system_tab_item(m, this, system, tag);
+    m.ret_u32(this);
+}
+
+fn init_system_tab_item(m: &mut Machine, this: Id, system: i32, tag: i32) {
     let names = ["More", "Favorites", "Featured", "Top Rated", "Recents", "Contacts", "History", "Bookmarks", "Search", "Downloads", "Most Recent", "Most Viewed"];
     let t = names.get(system as usize).copied().unwrap_or("");
     let title = new_autoreleased(m, t);
     init_item(m, this, title, NIL, 0, NIL, 0, system);
     bar_item(m, this).tag = tag;
-    m.ret_u32(this);
 }
 
 fn item_fire(m: &mut Machine) {
@@ -1610,6 +1633,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("initWithTitle:image:tag:", tab_item_init),
             ("initWithTabBarSystemItem:tag:", tab_item_init_system),
+            ("initWithCoder:", tab_item_init_with_coder),
             ("badgeValue", item_badge),
             ("setBadgeValue:", item_set_badge),
         ],

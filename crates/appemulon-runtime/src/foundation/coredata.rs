@@ -836,6 +836,14 @@ fn string_const(m: &mut Machine, v: &str) -> GuestPtr {
     c
 }
 
+fn k_migrate(m: &mut Machine) -> GuestPtr {
+    string_const(m, "NSMigratePersistentStoresAutomaticallyOption")
+}
+
+fn k_infer_mapping(m: &mut Machine) -> GuestPtr {
+    string_const(m, "NSInferMappingModelAutomaticallyOption")
+}
+
 fn k_sqlite(m: &mut Machine) -> GuestPtr {
     string_const(m, "SQLite")
 }
@@ -874,6 +882,8 @@ fn mo_description(m: &mut Machine) {
 
 pub const DATA: &[(&str, DataFn)] = &[
     ("_NSSQLiteStoreType", k_sqlite),
+    ("_NSMigratePersistentStoresAutomaticallyOption", k_migrate),
+    ("_NSInferMappingModelAutomaticallyOption", k_infer_mapping),
     ("_NSInMemoryStoreType", k_in_memory),
     ("_NSBinaryStoreType", k_binary),
     ("_NSInsertedObjectsKey", k_inserted),

@@ -757,6 +757,7 @@ fn draw_layer(m: &mut Machine, layer: Id, parent: &Affine, alpha: f32, clip: Opt
         if let Some(tex) = layer_image_texture(m, layer, contents, b) {
             apply_clip(m, clip);
             let r = gravity_rect(m, layer, contents, b);
+            apply_layer_filters(m, layer, tex);
             quad(m, &mx, r, tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], false);
         }
     } else if let Some(tex) = custom_layer_texture(m, layer, b) {
@@ -773,6 +774,22 @@ fn draw_layer(m: &mut Machine, layer: Id, parent: &Affine, alpha: f32, clip: Opt
     subs.sort_by(|x, y| x.1.total_cmp(&y.1));
     for (l, _) in subs {
         draw_layer(m, l, &mx, a, child_clip, px, depth + 1);
+    }
+}
+
+fn apply_layer_filters(m: &mut Machine, layer: Id, tex: u32) {
+    let (min, mag) = super::layer::geom(m, layer).map(|g| (g.min_filter, g.mag_filter)).unwrap_or((NIL, NIL));
+    let nearest = |m: &mut Machine, f: Id| f != NIL && crate::foundation::string::to_rust(m, f) == "nearest";
+    let min_n = nearest(m, min);
+    let mag_n = nearest(m, mag);
+    let g = host_gl(m);
+    unsafe {
+        let mut prev = 0i32;
+        g.GetIntegerv(gl::TEXTURE_BINDING_2D, &mut prev);
+        g.BindTexture(gl::TEXTURE_2D, tex);
+        g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, if min_n { gl::NEAREST } else { gl::LINEAR } as i32);
+        g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, if mag_n { gl::NEAREST } else { gl::LINEAR } as i32);
+        g.BindTexture(gl::TEXTURE_2D, prev as u32);
     }
 }
 

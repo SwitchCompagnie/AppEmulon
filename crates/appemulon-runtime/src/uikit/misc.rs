@@ -1098,6 +1098,13 @@ fn label_shadow_color(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn label_shadow_offset_getter(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let (w, h) = label(m, this).shadow_offset;
+    m.mem_mut().write_f32(dest, w);
+    m.mem_mut().write_f32(dest + 4, h);
+}
+
 fn label_set_shadow_offset(m: &mut Machine) {
     let (this, _sel, w, h): (Id, Sel, f32, f32) = m.args();
     label(m, this).shadow_offset = (w, h);
@@ -1980,6 +1987,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setShadowColor:", label_set_shadow_color),
             ("shadowColor", label_shadow_color),
             ("setShadowOffset:", label_set_shadow_offset),
+            ("shadowOffset", label_shadow_offset_getter),
             ("setHighlighted:", label_set_highlighted),
             ("isHighlighted", label_is_highlighted),
             ("setHighlightedTextColor:", label_set_highlighted_color),

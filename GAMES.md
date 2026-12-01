@@ -62,6 +62,7 @@ Each game was tested with the version shown. Another version of the same game ma
 | Glow Hockey | 2.2.4 | Reaches the menu (use the turn button on the left to hold it upright) |
 | Galaxy Life: Pocket Adventures (iOS 4 version) | 1.2.7 | Reaches the main menu and options |
 | Galaxy Life: Pocket Adventures | 35.1 | Starts, then stops at its "internet connection required" screen (online-only game) |
+| FarmVille | 2.01 | Starts, then stops at its "internet connection required" screen (online-only game) |
 
 Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
 

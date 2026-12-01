@@ -38,6 +38,8 @@ pub struct Geom {
     pub gradient: Option<Gradient>,
     pub shadow: (Id, f32, Point, f32),
     pub needs_display_on_bounds: bool,
+    pub min_filter: Id,
+    pub mag_filter: Id,
 }
 
 impl Default for Geom {
@@ -64,6 +66,8 @@ impl Default for Geom {
             gradient: None,
             shadow: (NIL, 0.0, Point { x: 0.0, y: -3.0 }, 3.0),
             needs_display_on_bounds: false,
+            min_filter: NIL,
+            mag_filter: NIL,
         }
     }
 }
@@ -319,6 +323,8 @@ obj_prop!(border_color, set_border_color, border_color);
 obj_prop!(name, set_name, name);
 obj_prop!(mask, set_mask, mask);
 obj_prop!(gravity, set_gravity, gravity);
+obj_prop!(min_filter, set_min_filter, min_filter);
+obj_prop!(mag_filter, set_mag_filter, mag_filter);
 
 fn masks(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
@@ -670,7 +676,7 @@ pub fn gradient_stops(m: &mut Machine, gd: &Gradient) -> Vec<(f32, [f32; 4])> {
 pub fn release_geom(m: &mut Machine, layer: Id) {
     super::quartz::forget_layer(m, layer);
     let Some(d) = super::ext_take::<Geom>(m, layer) else { return };
-    let mut all = vec![d.background, d.border_color, d.name, d.mask, d.gravity, d.shadow.0];
+    let mut all = vec![d.background, d.border_color, d.name, d.mask, d.gravity, d.shadow.0, d.min_filter, d.mag_filter];
     if let Some(gr) = &d.gradient {
         all.push(gr.colors);
         all.push(gr.locations);
@@ -689,6 +695,10 @@ pub const METHODS: &[(&str, crate::HostFn)] = &[
     ("setBounds:", set_bounds),
     ("needsDisplayOnBoundsChange", needs_display_on_bounds),
     ("setNeedsDisplayOnBoundsChange:", set_needs_display_on_bounds),
+    ("minificationFilter", min_filter),
+    ("setMinificationFilter:", set_min_filter),
+    ("magnificationFilter", mag_filter),
+    ("setMagnificationFilter:", set_mag_filter),
     ("position", position),
     ("setPosition:", set_position),
     ("anchorPoint", anchor),
