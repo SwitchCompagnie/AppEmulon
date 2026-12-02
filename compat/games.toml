@@ -1071,3 +1071,12 @@ score = 3
 status = "Main menu"
 ipa = "[Voltron][Voltron.app][i-funbox.com][iOS_v2.0_and_above].ipa"
 frames = 600
+
+[[game]]
+name = "Michael Jackson: The Experience HD"
+bundle_id = "UBI-059-WW"
+version = "1.0.3"
+score = 5
+status = "Reaches the dance gameplay; controls not tested"
+ipa = "MichaelJackson-(UBI-059-WW)-1.0.3-(iOS_4.2)-1b76f20259ae5d5e1081bae200ff483a.ipa"
+frames = 600

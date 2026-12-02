@@ -181,6 +181,11 @@ fn task_get_exception_ports(m: &mut Machine) {
 }
 
 const PAGE: u32 = 4096;
+const VM_PAGE_QUERY_PAGE_PRESENT: u32 = 0x1;
+const VM_PAGE_QUERY_PAGE_REF: u32 = 0x4;
+const VM_PAGE_QUERY_PAGE_DIRTY: u32 = 0x8;
+const VM_REGION_BASIC_INFO: i32 = 10;
+const VM_REGION_BASIC_INFO_64: i32 = 9;
 
 fn vm_reserve(m: &mut Machine, size: u32) -> GuestPtr {
     let len = size.max(1).div_ceil(PAGE) * PAGE;
@@ -189,6 +194,65 @@ fn vm_reserve(m: &mut Machine, size: u32) -> GuestPtr {
     m.mem_mut().fill(aligned, 0, len);
     m.fw.libc.mach.vm_regions.insert(aligned, (raw, len));
     aligned
+}
+
+fn vm_map_page_query(m: &mut Machine) {
+    let (_map, offset, disposition, ref_count): (u32, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let page = offset & !(PAGE - 1);
+    if !m.mem().is_valid(page, PAGE) {
+        m.ret_i32(KERN_INVALID_ADDRESS);
+        return;
+    }
+    if disposition != 0 {
+        m.mem_mut().write_u32(disposition, VM_PAGE_QUERY_PAGE_PRESENT | VM_PAGE_QUERY_PAGE_REF | VM_PAGE_QUERY_PAGE_DIRTY);
+    }
+    if ref_count != 0 {
+        m.mem_mut().write_u32(ref_count, 1);
+    }
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn region_at(m: &Machine, addr: GuestPtr) -> Option<(GuestPtr, u32, u32)> {
+    if let Some(s) = m.dyld.image.segments.iter().find(|s| s.vmsize > 0 && (s.vmaddr..s.vmaddr + s.vmsize).contains(&(addr as u64))) {
+        return Some((s.vmaddr as GuestPtr, s.vmsize as u32, s.prot));
+    }
+    if let Some((start, (_, len))) = m.fw.libc.mach.vm_regions.iter().find(|(start, (_, len))| addr >= **start && addr < **start + *len) {
+        return Some((*start, *len, 3));
+    }
+    let page = addr & !(PAGE - 1);
+    m.mem().is_valid(page, PAGE).then_some((page, PAGE, 3))
+}
+
+fn vm_region(m: &mut Machine) {
+    let (_task, address, size, flavor, info, count, object): (u32, GuestPtr, GuestPtr, i32, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let words = match flavor {
+        VM_REGION_BASIC_INFO => 8,
+        VM_REGION_BASIC_INFO_64 => 9,
+        other => m.crash(&format!("vm_region flavor {other} is not implemented yet (only VM_REGION_BASIC_INFO and VM_REGION_BASIC_INFO_64)")),
+    };
+    if m.mem().read_u32(count) < words {
+        m.ret_i32(KERN_INVALID_ARGUMENT);
+        return;
+    }
+    let addr = m.mem().read_u32(address);
+    let Some((start, len, prot)) = region_at(m, addr) else {
+        m.ret_i32(KERN_INVALID_ADDRESS);
+        return;
+    };
+    let mut v = vec![prot, 7, 1, 0, 0, 0, 0, 0];
+    if flavor == VM_REGION_BASIC_INFO_64 {
+        v.push(0);
+    }
+    for (i, w) in v.iter().enumerate() {
+        m.mem_mut().write_u32(info + i as u32 * 4, *w);
+    }
+    m.mem_mut().write_u32(address, start);
+    m.mem_mut().write_u32(size, len);
+    m.mem_mut().write_u32(count, words);
+    if object != 0 {
+        m.mem_mut().write_u32(object, 0);
+    }
+    m.ret_i32(KERN_SUCCESS);
 }
 
 fn vm_allocate(m: &mut Machine) {
@@ -378,6 +442,35 @@ fn tid_of_port(m: &Machine, port: u32) -> Option<u32> {
     m.fw.libc.sync.thread_ports.iter().find(|(_, p)| **p == port).map(|(t, _)| *t)
 }
 
+const MACH_PORT_TYPE_SEND: u32 = 0x1_0000;
+const MACH_PORT_TYPE_RECEIVE: u32 = 0x2_0000;
+const MACH_PORT_TYPE_PORT_SET: u32 = 0x8_0000;
+const MACH_PORT_TYPE_DEAD_NAME: u32 = 0x10_0000;
+const TASK_SELF_PORT: u32 = 0x103;
+
+fn mach_port_type(m: &mut Machine) {
+    let (_task, name, out): (u32, u32, GuestPtr) = m.args();
+    let ty = if m.fw.libc.mach.sets.contains_key(&name) {
+        Some(MACH_PORT_TYPE_PORT_SET)
+    } else if m.fw.libc.mach.queues.contains_key(&name) {
+        Some(MACH_PORT_TYPE_RECEIVE | MACH_PORT_TYPE_SEND)
+    } else if name == TASK_SELF_PORT || super::sync::is_semaphore(m, name) {
+        Some(MACH_PORT_TYPE_SEND)
+    } else {
+        tid_of_port(m, name).map(|tid| {
+            let alive = tid == 0 || m.threads.list.iter().any(|t| t.id == tid && !t.finished);
+            if alive { MACH_PORT_TYPE_SEND } else { MACH_PORT_TYPE_DEAD_NAME }
+        })
+    };
+    match ty {
+        Some(t) => {
+            m.mem_mut().write_u32(out, t);
+            m.ret_i32(KERN_SUCCESS);
+        }
+        None => m.ret_i32(KERN_INVALID_NAME),
+    }
+}
+
 fn task_threads(m: &mut Machine) {
     let (_task, list, count): (u32, GuestPtr, GuestPtr) = m.args();
     let mut tids = vec![0u32];
@@ -499,6 +592,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_task_get_exception_ports", task_get_exception_ports),
     ("_thread_swap_exception_ports", thread_swap_exception_ports),
     ("_vm_allocate", vm_allocate),
+    ("_vm_map_page_query", vm_map_page_query),
+    ("_vm_region", vm_region),
+    ("_mach_port_type", mach_port_type),
     ("_vm_deallocate", vm_deallocate),
     ("_vm_protect", vm_protect),
     ("_vm_map", vm_map),

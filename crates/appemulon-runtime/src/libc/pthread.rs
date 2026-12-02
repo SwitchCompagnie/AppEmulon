@@ -23,11 +23,24 @@ pub fn handle_for(m: &mut Machine, tid: u32) -> GuestPtr {
 }
 
 fn pthread_create(m: &mut Machine) {
+    create_thread(m, false);
+}
+
+fn pthread_create_suspended_np(m: &mut Machine) {
+    create_thread(m, true);
+}
+
+fn create_thread(m: &mut Machine, suspended: bool) {
     let (out, attr, start, arg): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
     let attrs = if attr == 0 { None } else { super::sync::attr_of(m, attr) };
     let custom = attrs.filter(|a| a.stack_top != 0).map(|a| (a.stack_top - a.stack_size, a.stack_size));
     let size = attrs.map(|a| a.stack_size).unwrap_or(crate::THREAD_STACK_SIZE);
     let tid = thread::spawn_with_stack(m, start, &[arg], 0, custom, size);
+    if suspended {
+        if let Some(t) = m.threads.list.iter_mut().find(|t| t.id == tid) {
+            t.suspended = 1;
+        }
+    }
     if attr != 0 && super::sync::attr_of(m, attr).is_some_and(|a| a.detached) {
         if let Some(t) = m.threads.list.iter_mut().find(|t| t.id == tid) {
             t.detached = true;
@@ -281,6 +294,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_pthread_testcancel", pthread_testcancel),
     ("_pthread_setcanceltype", pthread_setcanceltype),
     ("_pthread_create", pthread_create),
+    ("_pthread_create_suspended_np", pthread_create_suspended_np),
     ("_pthread_detach", pthread_detach),
     ("_pthread_equal", pthread_equal),
     ("_pthread_exit", pthread_exit),

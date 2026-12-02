@@ -525,6 +525,10 @@ fn thread_port(m: &mut Machine, tid: u32) -> u32 {
     p
 }
 
+pub fn is_semaphore(m: &Machine, port: u32) -> bool {
+    m.fw.libc.sync.semaphores.contains_key(&port)
+}
+
 pub fn thread_port_of(m: &mut Machine, tid: u32) -> u32 {
     thread_port(m, tid)
 }

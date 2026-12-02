@@ -38,6 +38,7 @@ The table below is generated from [`compat/games.toml`](compat/games.toml) with 
 | Jetpack Joyride | 1.6.2 | 8/10 | Playable (first start takes about 25 seconds) |
 | Cooking Mama | 2.0.0 | 8/10 | Playable |
 | Bejeweled Blitz | 1.11.0 | 7/10 | Playable, a bit slow |
+| Michael Jackson: The Experience HD | 1.0.3 | 5/10 | Reaches the dance gameplay; controls not tested |
 | Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay |
 | Tekken Bowl | 1.0.2 | 4/10 | Reaches gameplay |
 | Alert Meteor 2 | 1.3 | 4/10 | Reaches gameplay (use the turn button on the left to hold it upright) |
