@@ -272,29 +272,30 @@ fn next_thread_event(m: &Machine, tid: u32) -> Option<f64> {
 fn secondary_run(m: &mut Machine, limit: f64, single: bool) -> Option<bool> {
     let tid = thread::current_id(m);
     let deadline = *m.fw.foundation.runloop_deadlines.entry(tid).or_insert(limit);
-    objc::push_pool(m);
-    let did = run_thread_items(m, tid);
-    objc::pop_pool(m);
-    let now = m.now_seconds();
-    if (did && single) || now >= deadline {
-        m.fw.foundation.runloop_deadlines.remove(&tid);
-        return Some(did);
-    }
-    let ready = move |m: &Machine| {
+    loop {
+        objc::push_pool(m);
+        let did = run_thread_items(m, tid);
+        objc::pop_pool(m);
         let now = m.now_seconds();
-        now >= deadline || thread_has_work(m, tid, now)
-    };
-    if !thread::wait_until(m, "a background run loop", ready) {
-        return None;
+        if (did && single) || now >= deadline {
+            m.fw.foundation.runloop_deadlines.remove(&tid);
+            return Some(did);
+        }
+        let ready = move |m: &Machine| {
+            let now = m.now_seconds();
+            now >= deadline || thread_has_work(m, tid, now)
+        };
+        let until = Duration::try_from_secs_f64(deadline - now).ok().and_then(|d| Instant::now().checked_add(d));
+        if !thread::wait_until_deadline(m, "a background run loop", ready, until) {
+            return None;
+        }
+        if !thread::in_nested_call(m) {
+            let pc = m.cpu.pc();
+            m.cpu.set_pc_with_thumb(pc - 4);
+            thread::block_current_for(m, Duration::ZERO);
+            return None;
+        }
     }
-    let pc = m.cpu.pc();
-    m.rewind_host_call();
-    if !thread::block_current_for(m, Duration::ZERO) {
-        m.cpu.set_pc_with_thumb(pc);
-        m.crash("a background run loop cannot wait inside a nested guest call");
-    }
-    thread::restore_svc_args(m);
-    None
 }
 
 pub fn cancel_perform(m: &mut Machine, target: Id, which: Option<(Sel, Id)>) {

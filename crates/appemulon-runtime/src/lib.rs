@@ -416,10 +416,17 @@ impl Machine {
         }
         let prev = self.current_host_fn.replace(n);
         let my_level = self.guest_levels.len();
+        let entry_pc = self.cpu.pc();
+        let entry_args = [self.cpu.reg(0), self.cpu.reg(1), self.cpu.reg(2), self.cpu.reg(3)];
         let t0 = if self.options.stats { Some(Instant::now()) } else { None };
         self.entry_args.push([self.cpu.reg(0), self.cpu.reg(1), self.cpu.reg(2), self.cpu.reg(3)]);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
         self.entry_args.pop();
+        if result.is_ok() && self.cpu.pc() == entry_pc.wrapping_sub(4) {
+            for (i, v) in entry_args.iter().enumerate() {
+                self.cpu.set_reg(i, *v);
+            }
+        }
         if let Some(t0) = t0 {
             let dt = t0.elapsed().as_secs_f64();
             self.stats.svc += 1;

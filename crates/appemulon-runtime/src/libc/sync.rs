@@ -98,6 +98,18 @@ fn mutex_free(m: &Machine, mx: GuestPtr) -> bool {
     mem.read_u32(mx) != MUTEX_SIG || mem.read_u32(mx + OWNER) == 0
 }
 
+fn mutex_holder(m: &Machine, mx: GuestPtr) -> Option<u32> {
+    let mem = m.mem();
+    if mem.read_u32(mx) != MUTEX_SIG {
+        return None;
+    }
+    let h = mem.read_u32(mx + OWNER);
+    if h == 0 {
+        return None;
+    }
+    m.fw.libc.pthread.by_handle.get(&h).copied()
+}
+
 fn retire_mutex(m: &mut Machine, mx: GuestPtr) {
     if m.mem().read_u32(mx) != MUTEX_SIG {
         return;
@@ -175,7 +187,7 @@ fn mutex_lock(m: &mut Machine) {
         }
         return;
     }
-    if !thread::wait_until(m, "a pthread mutex", |m| mutex_free(m, mx)) {
+    if !thread::wait_until_held(m, "a pthread mutex", |m| mutex_free(m, mx), |m| mutex_holder(m, mx)) {
         return;
     }
     mutex_take(m, mx, 1);

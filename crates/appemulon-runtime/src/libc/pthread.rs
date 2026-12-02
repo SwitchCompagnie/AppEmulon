@@ -168,11 +168,9 @@ fn pthread_join(m: &mut Machine) {
         pthread_join(m);
         return;
     }
-    let pc = m.cpu.pc();
-    m.rewind_host_call();
-    if !thread::block_current_for(m, std::time::Duration::from_millis(1)) {
-        m.cpu.set_pc_with_thumb(pc);
-        m.crash("pthread_join from a nested guest call on a secondary thread");
+    let ended = move |m: &Machine| !m.threads.list.iter().any(|t| t.id == tid && !t.finished);
+    if thread::wait_until_held(m, "pthread_join", ended, move |_| Some(tid)) {
+        pthread_join(m);
     }
     thread::restore_svc_args(m);
 }

@@ -237,7 +237,7 @@ fn perform_on(m: &mut Machine, this: Id, s: Sel, tid: u32, arg: Id, wait: bool) 
     if !wait {
         return;
     }
-    if !crate::thread::wait_until(m, "performSelector:onThread:waitUntilDone:", move |m| super::runloop::perform_done(m, seq)) {
+    if !crate::thread::wait_until_held(m, "performSelector:onThread:waitUntilDone:", move |m| super::runloop::perform_done(m, seq), move |_| Some(tid)) {
         return;
     }
     m.fw.foundation.pending_waits.remove(&key);

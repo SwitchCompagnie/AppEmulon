@@ -281,6 +281,11 @@ pub fn decode(bytes: Vec<u8>, ext: &str) -> Result<Sound, String> {
         let frames = super::audiofile::pcm_to_stereo(&af.format, &af.bytes[af.data_offset..end]);
         return Ok(Sound { frames, rate: af.format.rate as u32, mono: af.format.channels == 1 });
     }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        let tracks = super::movie::parse(&bytes)?;
+        let track = tracks.iter().find(|t| &t.handler == b"soun" && !t.samples.is_empty()).ok_or("MPEG-4 audio file has no sound track")?;
+        return super::movie::decode_audio(track, &bytes);
+    }
     let mss = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
     let mut hint = Hint::new();
     if !ext.is_empty() {
