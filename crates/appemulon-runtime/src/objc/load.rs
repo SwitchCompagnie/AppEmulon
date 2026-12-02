@@ -203,6 +203,59 @@ fn realize_class(
     }
 }
 
+fn is_callback(sel: &str) -> bool {
+    let mut words = Vec::new();
+    let mut cur = String::new();
+    for c in sel.chars() {
+        if c == ':' || c.is_ascii_uppercase() {
+            if !cur.is_empty() {
+                words.push(std::mem::take(&mut cur));
+            }
+            if c == ':' {
+                continue;
+            }
+        }
+        cur.push(c.to_ascii_lowercase());
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    words.iter().any(|w| matches!(w.as_str(), "did" | "will" | "should"))
+}
+
+pub fn unimplemented_selectors(m: &Machine) -> Vec<String> {
+    let mut implemented: HashSet<Sel> = m.objc.classes.values().flat_map(|c| c.methods.keys().copied()).collect();
+    for p in m.objc.protocols.values().copied() {
+        if !m.mem().is_valid(p, 28) {
+            continue;
+        }
+        for off in [12u32, 16, 20, 24] {
+            let list = m.mem().read_u32(p + off);
+            if list == 0 || !m.mem().is_valid(list, 8) {
+                continue;
+            }
+            let entsize = (m.mem().read_u32(list) & !3).max(12);
+            let count = m.mem().read_u32(list + 4);
+            for i in 0..count {
+                let e = list + 8 + i * entsize;
+                if !m.mem().is_valid(e, 4) {
+                    break;
+                }
+                implemented.insert(m.mem().read_u32(e));
+            }
+        }
+    }
+    let mut out: Vec<String> = pointers(m, "__objc_selrefs")
+        .into_iter()
+        .filter(|(_, sel)| *sel != 0 && !implemented.contains(sel))
+        .filter_map(|(_, sel)| m.objc.sel_name(sel).map(str::to_string))
+        .filter(|name| !name.starts_with('_') && !is_callback(name))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 pub fn load_image(m: &mut Machine) {
     for (slot, ptr) in pointers(m, "__objc_selrefs") {
         if ptr != 0 {
@@ -310,5 +363,21 @@ pub fn run_load_methods(m: &mut Machine) {
                 m.call_guest(imp, &[cls, load]);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_callback;
+
+    #[test]
+    fn spots_delegate_callbacks() {
+        assert!(is_callback("didDownloadBlob:"));
+        assert!(is_callback("adView:willChangeAdSizeTo:"));
+        assert!(is_callback("applifierImpactDidOpen:"));
+        assert!(is_callback("gestureRecognizerShouldBegin:"));
+        assert!(!is_callback("addConstraint:"));
+        assert!(!is_callback("alertControllerWithTitle:message:preferredStyle:"));
+        assert!(!is_callback("dividerImage"));
     }
 }

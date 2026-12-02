@@ -269,9 +269,32 @@ To test save states, `--state-save 1@30 --state-load 1@50 --shot 29:before.png -
 30 s after launch, loads it at 50 s and captures the game screen at those wall-clock times (`--state-dir DIR`
 stores the states elsewhere).
 
-**Compatibility runs.** [`compat/games.toml`](compat/games.toml) lists every tested game with its score out of 10,
-its status, its `.ipa` file name, the frame to capture (`frames`) and optional `taps` (same syntax as `--tap`).
-[GAMES.md](GAMES.md) is generated from it with `appemulon compat games-md` (`--check` fails if it is out of date).
+**Compatibility scan: run it before every push.** [`compat/games.toml`](compat/games.toml) lists every tested game
+with its score out of 10, its status, its `.ipa` file name, the frame to capture (`frames`), optional `taps` (same
+syntax as `--tap`), `verified = true` when a person checked the score, and `missing`: what the game uses that
+AppEmulon does not implement. [GAMES.md](GAMES.md) is generated from it. Both are kept up to date by one command:
+
+```
+appemulon compat scan                 # every .ipa in Downloads (or --ipa-dir D:\ipas)
+appemulon compat scan --changed       # only IPAs, or all of them if the emulator changed, since the last scan
+appemulon compat scan --only "temple run"
+```
+
+The scan reads each `.ipa` (name, bundle id, version, executable), skips identical copies, then starts each game
+(`--jobs 3` at a time, `--timeout 60` seconds each) in a temporary folder that is deleted right after. It records
+what the app imports or calls that AppEmulon lacks, crashes, frames and fps, alert boxes, and three screenshots
+(at 25%, 60% and 97% of the run), and turns them into a score: 0 encrypted, 64-bit only, missing classes or a
+crash before the first frame · 1 stops after drawing, or ends on an online/update alert · 2 blank, frozen or
+unchanging screen · 3 the screen keeps changing until the end with no crash. It never gives more than 3; higher
+scores come from a person (set the score and status by hand: the entry is then treated as verified). A verified
+score is kept as long as the game still draws, does not crash and does not stay blank (score 1: still draws
+something); otherwise the scan prints a **regression** (with the screenshot) and exits with 1, and `--accept` writes
+the lower automatic score instead. New IPAs are added, missing ones stay listed (`--prune` removes them). The
+report (`scan.md`, `scan.json`, `shots/`, `logs/`) goes to `--out` (a temporary folder by default) and the per-IPA
+results are cached in `%LOCALAPPDATA%\AppEmulon\compat-cache.json` for `--changed`; `--dry-run` writes nothing
+but the report. `appemulon compat games-md` regenerates only GAMES.md (`--check` fails if it is out of date).
+
+**Compatibility runs.** For screenshot-by-screenshot comparisons between two builds:
 
 ```
 appemulon compat run --out runs/base --ipa-dir D:\ipas --jobs 3
