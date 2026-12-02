@@ -236,6 +236,11 @@ fn isnand(m: &mut Machine) {
     m.ret_i32(x.is_nan() as i32);
 }
 
+fn isinfd(m: &mut Machine) {
+    let (x,): (f64,) = m.args();
+    m.ret_i32(x.is_infinite() as i32);
+}
+
 fn isnanf(m: &mut Machine) {
     let (x,): (f32,) = m.args();
     m.ret_i32(x.is_nan() as i32);
@@ -783,6 +788,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("___exp10f", exp10f),
     ("___isfinited", isfinited),
     ("___isnand", isnand),
+    ("___isinfd", isinfd),
     ("___isnanf", isnanf),
     ("___isinff", isinff),
     ("___isfinitef", isfinitef),
