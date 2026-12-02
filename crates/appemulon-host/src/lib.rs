@@ -644,6 +644,10 @@ impl Host {
         self.app.controls.actions()
     }
 
+    pub fn editing(&self) -> bool {
+        self.app.controls.editing()
+    }
+
     pub fn press_action(&mut self, index: usize, down: bool) -> Result<(), String> {
         self.app.controls.press_action(index, down, &mut self.app.events)
     }

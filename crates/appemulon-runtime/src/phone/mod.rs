@@ -1,4 +1,5 @@
-use appemulon_host::TouchPhase;
+use appemulon_host::controls::{Action, ActionInfo};
+use appemulon_host::{Host, TouchPhase};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use std::collections::hash_map::RandomState;
@@ -12,6 +13,20 @@ const PAGE: &str = include_str!("page.html");
 const PREFERRED_PORT: u16 = 47223;
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 pub const FIRST_FINGER: u32 = 100;
+const MAX_ACTIONS: f64 = 4096.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Command {
+    Press(usize, bool),
+    Vector(usize, f32, f32),
+}
+
+#[derive(Clone, Copy)]
+struct Hold {
+    client: u32,
+    index: usize,
+    vector: bool,
+}
 
 #[derive(Clone, Copy)]
 struct Held {
@@ -34,6 +49,16 @@ pub struct Shared {
     held: Vec<Held>,
     #[serde(skip)]
     next_client: u32,
+    #[serde(skip)]
+    pub game: String,
+    #[serde(skip)]
+    commands: Vec<Command>,
+    #[serde(skip)]
+    holds: Vec<Hold>,
+    #[serde(skip)]
+    controls: String,
+    #[serde(skip)]
+    controls_version: u64,
 }
 
 impl Shared {
@@ -46,6 +71,60 @@ impl Shared {
         self.held = kept;
         for h in gone {
             self.touches.push((h.finger, TouchPhase::Ended, h.at.0, h.at.1));
+        }
+        let (gone, kept): (Vec<Hold>, Vec<Hold>) = self.holds.iter().partition(|h| h.client == client);
+        self.holds = kept;
+        for h in gone {
+            self.commands.push(if h.vector { Command::Vector(h.index, 0.0, 0.0) } else { Command::Press(h.index, false) });
+        }
+    }
+
+    fn hold(&self, client: u32, index: usize) -> Option<usize> {
+        self.holds.iter().position(|h| h.client == client && h.index == index)
+    }
+
+    fn press(&mut self, client: u32, index: usize, down: bool) {
+        match (down, self.hold(client, index)) {
+            (true, None) => {
+                self.holds.push(Hold { client, index, vector: false });
+                self.commands.push(Command::Press(index, true));
+            }
+            (false, Some(i)) => {
+                self.holds.remove(i);
+                self.commands.push(Command::Press(index, false));
+            }
+            _ => {}
+        }
+    }
+
+    fn vector(&mut self, client: u32, index: usize, x: f32, y: f32) {
+        let (x, y) = (x.clamp(-1.0, 1.0), y.clamp(-1.0, 1.0));
+        match (x == 0.0 && y == 0.0, self.hold(client, index)) {
+            (true, None) => return,
+            (true, Some(i)) => {
+                self.holds.remove(i);
+            }
+            (false, None) => self.holds.push(Hold { client, index, vector: true }),
+            (false, Some(_)) => {}
+        }
+        if let Some(Command::Vector(last, lx, ly)) = self.commands.last_mut() {
+            if *last == index {
+                (*lx, *ly) = (x, y);
+                return;
+            }
+        }
+        self.commands.push(Command::Vector(index, x, y));
+    }
+
+    pub fn take_commands(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.commands)
+    }
+
+    pub fn set_controls(&mut self, text: String) {
+        if text != self.controls {
+            self.controls = text;
+            self.controls_version += 1;
+            self.holds.clear();
         }
     }
 
@@ -68,6 +147,63 @@ impl Shared {
             }
             _ => {}
         }
+    }
+}
+
+fn json_text(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn json_list(items: &[String]) -> String {
+    format!("[{}]", items.iter().map(|s| json_text(s)).collect::<Vec<_>>().join(","))
+}
+
+pub fn controls_message(game: &str, actions: &[ActionInfo], editing: bool) -> String {
+    let items: Vec<String> = actions
+        .iter()
+        .map(|a| {
+            let (kind, x, y) = match a.action {
+                Action::Touch(x, y) => ("touch", x, y),
+                Action::Stick(x, y) => ("stick", x, y),
+                Action::Tilt => ("tilt", 0.0, 0.0),
+                Action::Rotate => ("rotate", 0.0, 0.0),
+                Action::Save(_) => ("save", 0.0, 0.0),
+                Action::Load(_) => ("load", 0.0, 0.0),
+            };
+            format!(
+                "{{\"kind\":\"{kind}\",\"x\":{x:.4},\"y\":{y:.4},\"label\":{},\"pad\":{},\"keys\":{}}}",
+                json_text(&a.label),
+                json_list(&a.gamepad),
+                json_list(&a.keyboard)
+            )
+        })
+        .collect();
+    format!("c {{\"game\":{},\"editing\":{editing},\"actions\":[{}]}}", json_text(game), items.join(","))
+}
+
+pub fn sync(shared: &Mutex<Shared>, host: &mut Host) {
+    let Ok(mut sh) = shared.lock() else {
+        return;
+    };
+    for c in sh.take_commands() {
+        let _ = match c {
+            Command::Press(i, down) => host.press_action(i, down),
+            Command::Vector(i, x, y) => host.action_vector(i, x, y),
+        };
+    }
+    if sh.clients > 0 {
+        let text = controls_message(&sh.game, &host.actions(), host.editing());
+        sh.set_controls(text);
     }
 }
 
@@ -260,9 +396,12 @@ fn send_text(s: &mut Tls, text: &str) -> Result<(), String> {
     let mut frame = vec![0x81u8];
     if b.len() < 126 {
         frame.push(b.len() as u8);
-    } else {
+    } else if b.len() <= u16::MAX as usize {
         frame.push(126);
         frame.extend_from_slice(&(b.len() as u16).to_be_bytes());
+    } else {
+        frame.push(127);
+        frame.extend_from_slice(&(b.len() as u64).to_be_bytes());
     }
     frame.extend_from_slice(b);
     s.write_all(&frame).and_then(|_| s.flush()).map_err(|e| e.to_string())
@@ -270,11 +409,19 @@ fn send_text(s: &mut Tls, text: &str) -> Result<(), String> {
 
 fn websocket(s: &mut Tls, shared: &Arc<Mutex<Shared>>, client: u32) -> Result<(), String> {
     let mut sent = (0, 0, 0);
+    let mut sent_controls = 0;
     loop {
-        let now = shared.lock().map(|sh| (sh.display.0, sh.display.1, sh.orientation)).unwrap_or((640, 960, 1));
+        let (now, controls) = shared
+            .lock()
+            .map(|sh| ((sh.display.0, sh.display.1, sh.orientation), (sh.controls_version != sent_controls).then(|| (sh.controls_version, sh.controls.clone()))))
+            .unwrap_or(((640, 960, 1), None));
         if now != sent {
             send_text(s, &format!("d {} {} {}", now.0, now.1, now.2))?;
             sent = now;
+        }
+        if let Some((version, text)) = controls {
+            send_text(s, &text)?;
+            sent_controls = version;
         }
         let mut h = [0u8; 2];
         s.read_exact(&mut h).map_err(|e| e.to_string())?;
@@ -330,8 +477,14 @@ fn handle_message(text: &str, sh: &mut Shared, client: u32) {
             sh.rotation = [*rx, *ry, *rz];
         }
         ("tb" | "tm" | "te", [id, x, y]) if id.is_finite() && *id >= 0.0 => sh.touch(client, kind, *id as u64, *x as f32, *y as f32),
+        ("ap", [i, down]) if action_index(*i) => sh.press(client, *i as usize, *down != 0.0),
+        ("av", [i, x, y]) if action_index(*i) && x.is_finite() && y.is_finite() => sh.vector(client, *i as usize, *x as f32, *y as f32),
         _ => {}
     }
+}
+
+fn action_index(v: f64) -> bool {
+    v.is_finite() && v >= 0.0 && v < MAX_ACTIONS && v.fract() == 0.0
 }
 
 #[cfg(test)]
@@ -369,5 +522,74 @@ tm 3 0.1 0.1");
         sh.release_client(1);
         assert_eq!(std::mem::take(&mut sh.touches), vec![(FIRST_FINGER, TouchPhase::Ended, 0.1, 0.1)]);
         assert_eq!(sh.held_points(), vec![(0.9, 0.9)]);
+    }
+
+    fn commands(sh: &mut Shared, client: u32, lines: &str) -> Vec<Command> {
+        feed(sh, client, lines);
+        sh.take_commands()
+    }
+
+    #[test]
+    fn button_presses_are_held_once_per_client() {
+        let mut sh = Shared::default();
+        assert_eq!(commands(&mut sh, 1, "ap 2 1\nap 2 1\nap 0 1"), vec![Command::Press(2, true), Command::Press(0, true)]);
+        assert_eq!(commands(&mut sh, 2, "ap 2 1"), vec![Command::Press(2, true)]);
+        assert_eq!(commands(&mut sh, 1, "ap 2 0\nap 2 0\nap 5 0"), vec![Command::Press(2, false)]);
+        assert!(commands(&mut sh, 1, "ap -1 1\nap 1.5 1\nap 99999 1\nap x 1\nap 3\nap NaN 1").is_empty());
+    }
+
+    #[test]
+    fn stick_vectors_coalesce_clamp_and_release() {
+        let mut sh = Shared::default();
+        assert!(commands(&mut sh, 1, "av 4 0 0").is_empty());
+        assert_eq!(commands(&mut sh, 1, "av 4 0.2 0.1\nav 4 0.5 -3"), vec![Command::Vector(4, 0.5, -1.0)]);
+        assert_eq!(commands(&mut sh, 1, "av 4 0.5 0.5\nav 6 1 0\nav 4 0 0"), vec![Command::Vector(4, 0.5, 0.5), Command::Vector(6, 1.0, 0.0), Command::Vector(4, 0.0, 0.0)]);
+        assert!(commands(&mut sh, 1, "av 4 0 0\nav 4 inf 0\nav 4 0.3").is_empty());
+    }
+
+    #[test]
+    fn a_closed_client_releases_its_buttons_and_sticks() {
+        let mut sh = Shared::default();
+        commands(&mut sh, 1, "ap 1 1\nav 3 0.4 0.4");
+        commands(&mut sh, 2, "ap 1 1");
+        sh.release_client(1);
+        assert_eq!(sh.take_commands(), vec![Command::Press(1, false), Command::Vector(3, 0.0, 0.0)]);
+        assert!(commands(&mut sh, 1, "ap 1 0").is_empty());
+        assert_eq!(commands(&mut sh, 2, "ap 1 0"), vec![Command::Press(1, false)]);
+    }
+
+    #[test]
+    fn a_new_action_list_forgets_held_controls() {
+        let mut sh = Shared::default();
+        sh.set_controls("c 1".into());
+        let first = sh.controls_version;
+        commands(&mut sh, 1, "ap 0 1");
+        sh.set_controls("c 1".into());
+        assert_eq!(sh.controls_version, first);
+        assert_eq!(commands(&mut sh, 1, "ap 0 0"), vec![Command::Press(0, false)]);
+        commands(&mut sh, 1, "ap 0 1");
+        sh.set_controls("c 2".into());
+        assert_eq!(sh.controls_version, first + 1);
+        assert!(commands(&mut sh, 1, "ap 0 0").is_empty());
+    }
+
+    #[test]
+    fn the_action_list_is_json() {
+        let actions = vec![
+            ActionInfo { action: Action::Touch(0.25, 0.5), label: "TOUCH 25,50".into(), keyboard: vec!["K".into()], gamepad: vec!["A".into()] },
+            ActionInfo { action: Action::Stick(0.1, 0.8), label: "STICK 10,80".into(), keyboard: vec!["WASD".into()], gamepad: vec![] },
+            ActionInfo { action: Action::Touch(1.0, 0.0), label: "TOUCH".into(), keyboard: vec!["\"".into(), "\\".into(), "\n".into()], gamepad: vec![] },
+            ActionInfo { action: Action::Save(2), label: "SAVE 2".into(), keyboard: vec![], gamepad: vec![] },
+        ];
+        assert_eq!(
+            controls_message("com.example.\"game\"", &actions, true),
+            concat!(
+                "c {\"game\":\"com.example.\\\"game\\\"\",\"editing\":true,\"actions\":[",
+                "{\"kind\":\"touch\",\"x\":0.2500,\"y\":0.5000,\"label\":\"TOUCH 25,50\",\"pad\":[\"A\"],\"keys\":[\"K\"]},",
+                "{\"kind\":\"stick\",\"x\":0.1000,\"y\":0.8000,\"label\":\"STICK 10,80\",\"pad\":[],\"keys\":[\"WASD\"]},",
+                "{\"kind\":\"touch\",\"x\":1.0000,\"y\":0.0000,\"label\":\"TOUCH\",\"pad\":[],\"keys\":[\"\\\"\",\"\\\\\",\"\\u000a\"]},",
+                "{\"kind\":\"save\",\"x\":0.0000,\"y\":0.0000,\"label\":\"SAVE 2\",\"pad\":[],\"keys\":[]}]}"
+            )
+        );
     }
 }
