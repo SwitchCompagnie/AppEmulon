@@ -14,6 +14,7 @@ pub mod sectrust;
 pub mod avsession;
 pub mod cf4;
 pub mod cf5;
+pub mod cftransform;
 pub mod cfheap;
 pub mod cfdict;
 pub mod avplayer;
@@ -138,6 +139,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     libc::mach::FUNCTIONS,
     cf4::FUNCTIONS,
     cf5::FUNCTIONS,
+    cftransform::FUNCTIONS,
     cfheap::FUNCTIONS,
     crate::uikit::quartz::FUNCTIONS,
     libxml::FUNCTIONS,
@@ -227,6 +229,7 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     avsession::DATA,
     cf4::DATA,
     cf5::DATA,
+    cftransform::DATA,
     libxml::DATA,
     addressbook::DATA,
     assetslibrary::DATA,

@@ -12,6 +12,8 @@ const E2BIG: i32 = 7;
 const EBADF: i32 = 9;
 const ECHILD: i32 = 10;
 const EINVAL: i32 = 22;
+const EACCES: i32 = 13;
+const EISDIR: i32 = 21;
 const ENOTTY: i32 = 25;
 const ERANGE: i32 = 34;
 const EAGAIN: i32 = 35;
@@ -26,6 +28,8 @@ pub struct State {
     langinfo: HashMap<i32, GuestPtr>,
     protocols: HashMap<String, GuestPtr>,
     convs: HashMap<GuestPtr, Conv>,
+    passwd: GuestPtr,
+    atfork: Vec<(GuestPtr, GuestPtr, GuestPtr)>,
 }
 
 fn vasprintf(m: &mut Machine) {
@@ -160,7 +164,8 @@ fn pack_strings(m: &mut Machine, buf: GuestPtr, len: u32, strings: &[&str]) -> O
 }
 
 fn fill_passwd(m: &mut Machine, pwd: GuestPtr, buf: GuestPtr, len: u32, result: GuestPtr) {
-    let Some(p) = pack_strings(m, buf, len, &[MOBILE.name, "*", "", "Mobile User", "/var/mobile", "/bin/sh"]) else {
+    let home = m.fs.guest_home().to_string();
+    let Some(p) = pack_strings(m, buf, len, &[MOBILE.name, "*", "", "Mobile User", &home, "/bin/sh"]) else {
         m.mem_mut().write_u32(result, 0);
         m.ret_i32(ERANGE);
         return;
@@ -177,6 +182,66 @@ fn fill_passwd(m: &mut Machine, pwd: GuestPtr, buf: GuestPtr, len: u32, result: 
     mem.write_u32(pwd + 32, p[5]);
     mem.write_u32(pwd + 36, 0);
     mem.write_u32(result, pwd);
+    m.ret_i32(0);
+}
+
+fn static_passwd(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.posix2.passwd != 0 {
+        return m.fw.libc.posix2.passwd;
+    }
+    let len = 64 + m.fs.guest_home().len() as u32;
+    let pwd = m.alloc_static(40 + len);
+    let result = m.alloc_static(4);
+    fill_passwd(m, pwd, pwd + 40, len, result);
+    m.fw.libc.posix2.passwd = pwd;
+    pwd
+}
+
+fn getpwuid(m: &mut Machine) {
+    let (uid,): (u32,) = m.args();
+    let r = if uid == MOBILE.id { static_passwd(m) } else { 0 };
+    m.ret_u32(r);
+}
+
+fn getpwnam(m: &mut Machine) {
+    let (name,): (GuestPtr,) = m.args();
+    let r = if name != 0 && m.mem().cstr(name) == MOBILE.name { static_passwd(m) } else { 0 };
+    m.ret_u32(r);
+}
+
+fn truncate(m: &mut Machine) {
+    let (path, len): (GuestPtr, i64) = m.args();
+    let Some(p) = user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    if len < 0 {
+        set_errno(m, EINVAL);
+        m.ret_i32(-1);
+        return;
+    }
+    let Some(hp) = m.fs.resolve(&p).filter(|h| h.host.is_file()) else {
+        set_errno(m, if m.fs.is_dir(&p) { EISDIR } else { ENOENT });
+        m.ret_i32(-1);
+        return;
+    };
+    if !hp.writable {
+        set_errno(m, EPERM);
+        m.ret_i32(-1);
+        return;
+    }
+    match std::fs::OpenOptions::new().write(true).open(&hp.host).and_then(|f| f.set_len(len as u64)) {
+        Ok(()) => m.ret_i32(0),
+        Err(_) => {
+            set_errno(m, EACCES);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn pthread_atfork(m: &mut Machine) {
+    let (prepare, parent, child): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    m.fw.libc.posix2.atfork.push((prepare, parent, child));
     m.ret_i32(0);
 }
 
@@ -1023,6 +1088,13 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_waitpid", waitpid),
     ("_flock", flock),
     ("_getdtablesize", getdtablesize),
+    ("_getpwuid", getpwuid),
+    ("_getpwnam", getpwnam),
+    ("_truncate", truncate),
+    ("_pthread_atfork", pthread_atfork),
+    ("_execl", denied),
+    ("_execlp", denied),
+    ("_execvp", denied),
     ("_getpwuid_r", getpwuid_r),
     ("_getpwnam_r", getpwnam_r),
     ("_getgrgid_r", getgrgid_r),
@@ -1053,3 +1125,54 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_iconv", iconv),
     ("_iconv_close", iconv_close),
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn getpwuid_and_getpwnam_describe_the_mobile_user() {
+        let mut b = Bench::new();
+        let home = b.fs.guest_home().to_string();
+        let pw = b.call_u32("_getpwuid", &[501]);
+        assert_ne!(pw, 0);
+        assert_eq!(b.read_cstr(b.read_u32(pw)), "mobile");
+        assert_eq!(b.read_u32(pw + 8), 501);
+        assert_eq!(b.read_u32(pw + 12), 501);
+        assert_eq!(b.read_cstr(b.read_u32(pw + 28)), home);
+        assert_eq!(b.read_cstr(b.read_u32(pw + 32)), "/bin/sh");
+        assert_eq!(b.call_u32("_getpwuid", &[0]), 0);
+        let name = b.cstr("mobile");
+        assert_eq!(b.call_u32("_getpwnam", &[name]), pw);
+        let other = b.cstr("root");
+        assert_eq!(b.call_u32("_getpwnam", &[other]), 0);
+        let uid = b.call_u32("_getuid", &[]);
+        assert_eq!(b.call_u32("_getpwuid", &[uid]), pw);
+    }
+
+    #[test]
+    fn truncate_and_valloc() {
+        let mut b = Bench::new();
+        let home = b.fs.guest_home().to_string();
+        let path = b.cstr(&format!("{home}/Documents/t.bin"));
+        let mode = b.cstr("w");
+        let f = b.call_u32("_fopen", &[path, mode]);
+        assert_ne!(f, 0);
+        let data = b.bytes(&[7u8; 100]);
+        b.call_u32("_fwrite", &[data, 1, 100, f]);
+        b.call_u32("_fclose", &[f]);
+        assert_eq!(b.call_u32("_truncate", &[path, 10, 0]), 0);
+        let host = b.fs.resolve(&format!("{home}/Documents/t.bin")).expect("resolved").host;
+        assert_eq!(std::fs::metadata(&host).expect("file").len(), 10);
+        let missing = b.cstr(&format!("{home}/Documents/none.bin"));
+        assert_eq!(b.call_u32("_truncate", &[missing, 0, 0]) as i32, -1);
+        for size in [1, 100, 5000, 70000] {
+            let p = b.call_u32("_valloc", &[size]);
+            assert_eq!(p % 4096, 0);
+            assert!(b.call_u32("_malloc_size", &[p]) >= size);
+            b.call_u32("_free", &[p]);
+        }
+        let mask = crate::dyld::resolve_symbol(&mut b.m, "_vm_page_mask").expect("vm_page_mask");
+        assert_eq!(b.read_u32(mask), 4095);
+    }
+}

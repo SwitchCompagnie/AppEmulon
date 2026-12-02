@@ -279,6 +279,12 @@ fn keymgr_unlock(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn valloc(m: &mut Machine) {
+    let (size,): (u32,) = m.args();
+    let p = guest_alloc(m, size.max(1).next_multiple_of(0x1000));
+    m.ret_u32(p);
+}
+
 fn posix_memalign(m: &mut Machine) {
     let (out, align, size): (GuestPtr, u32, u32) = m.args();
     if align > 16 {
@@ -638,6 +644,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__keymgr_set_and_unlock_processwide_ptr", keymgr_set_and_unlock),
     ("__keymgr_unlock_processwide_ptr", keymgr_unlock),
     ("_posix_memalign", posix_memalign),
+    ("_valloc", valloc),
     ("_atoi", atoi),
     ("_atol", atoi),
     ("_atoll", atoll),

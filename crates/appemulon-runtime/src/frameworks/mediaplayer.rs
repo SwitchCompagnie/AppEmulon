@@ -542,6 +542,7 @@ string_data!(now_playing_movie_changed, "MPMoviePlayerNowPlayingMovieDidChangeNo
 string_data!(library_changed, "MPMediaLibraryDidChangeNotification");
 string_data!(prop_title, "title");
 string_data!(prop_artist, "artist");
+string_data!(prop_genre, "genre");
 string_data!(prop_album, "albumTitle");
 string_data!(prop_media_type, "mediaType");
 string_data!(prop_persistent_id, "persistentID");
@@ -579,6 +580,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_MPMediaLibraryDidChangeNotification", library_changed),
     ("_MPMediaItemPropertyTitle", prop_title),
     ("_MPMediaItemPropertyArtist", prop_artist),
+    ("_MPMediaItemPropertyGenre", prop_genre),
     ("_MPMediaItemPropertyAlbumTitle", prop_album),
     ("_MPMediaItemPropertyMediaType", prop_media_type),
     ("_MPMediaItemPropertyPersistentID", prop_persistent_id),

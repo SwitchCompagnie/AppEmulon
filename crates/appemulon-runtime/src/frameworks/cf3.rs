@@ -1413,6 +1413,22 @@ fn run_loop_wake_up(m: &mut Machine) {
     let (_rl,): (Id,) = m.args();
 }
 
+fn run_loop_perform_block(m: &mut Machine) {
+    let (rl, _mode, block): (Id, Id, GuestPtr) = m.args();
+    if rl == NIL || block == 0 {
+        return;
+    }
+    let tid = m.objc.host::<crate::foundation::runloop::RunLoopData>(rl).map(|r| r.thread);
+    match tid {
+        Some(0) => {
+            let b = crate::libc::blocks::copy_block(m, block);
+            crate::libc::dispatch::push_main(m, crate::foundation::runloop::MainWork::Block(b));
+        }
+        Some(t) => m.crash(&format!("CFRunLoopPerformBlock on the run loop of secondary thread {t} is not implemented")),
+        None => m.crash(&format!("CFRunLoopPerformBlock: {rl:#x} is not a run loop")),
+    }
+}
+
 fn http_message(m: &mut Machine, this: Id) -> &mut HttpMessage {
     if m.objc.host::<HttpMessage>(this).is_none() {
         m.crash(&format!("{this:#x} is not a CFHTTPMessage"));
@@ -2408,6 +2424,10 @@ const_str!(ns_level_ssl3, "NSStreamSocketSecurityLevelSSLv3", "kCFStreamSocketSe
 const_str!(ns_level_tls1, "NSStreamSocketSecurityLevelTLSv1", "kCFStreamSocketSecurityLevelTLSv1");
 const_str!(ns_level_negotiated, "NSStreamSocketSecurityLevelNegotiatedSSL", "kCFStreamSocketSecurityLevelNegotiatedSSL");
 const_str!(k_stream_final_url, "kCFStreamPropertyHTTPFinalURL", "kCFStreamPropertyHTTPFinalURL");
+const_str!(k_stream_data_written, "kCFStreamPropertyDataWritten", "kCFStreamPropertyDataWritten");
+const_str!(ns_stream_data_written, "NSStreamDataWrittenToMemoryStreamKey", "kCFStreamPropertyDataWritten");
+const_str!(k_stream_file_offset, "kCFStreamPropertyFileCurrentOffset", "kCFStreamPropertyFileCurrentOffset");
+const_str!(ns_stream_file_offset, "NSStreamFileCurrentOffsetKey", "kCFStreamPropertyFileCurrentOffset");
 
 fn k_stream_error_http(m: &mut Machine) -> GuestPtr {
     cell(m, "kCFStreamErrorDomainHTTP", 4)
@@ -2523,6 +2543,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFRunLoopRunInMode", run_loop_run_in_mode),
     ("_CFRunLoopStop", run_loop_stop),
     ("_CFRunLoopWakeUp", run_loop_wake_up),
+    ("_CFRunLoopPerformBlock", run_loop_perform_block),
     ("_CFHTTPMessageCreateRequest", message_create_request),
     ("_CFHTTPMessageCreateEmpty", message_create_empty),
     ("_CFHTTPMessageCreateResponse", message_create_response),
@@ -2653,6 +2674,10 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSStreamSocketSecurityLevelTLSv1", ns_level_tls1),
     ("_NSStreamSocketSecurityLevelNegotiatedSSL", ns_level_negotiated),
     ("_kCFStreamPropertyHTTPFinalURL", k_stream_final_url),
+    ("_kCFStreamPropertyDataWritten", k_stream_data_written),
+    ("_NSStreamDataWrittenToMemoryStreamKey", ns_stream_data_written),
+    ("_kCFStreamPropertyFileCurrentOffset", k_stream_file_offset),
+    ("_NSStreamFileCurrentOffsetKey", ns_stream_file_offset),
 ];
 
 pub const CLASSES: &[ClassTemplate] = &[

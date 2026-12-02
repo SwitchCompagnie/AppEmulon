@@ -871,6 +871,12 @@ fn ctor_fill(m: &mut Machine) {
     m.ret_u32(s);
 }
 
+fn s_max_size(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(4);
+    m.mem_mut().write_u32(p, (u32::MAX - 12 - 1) / 4);
+    p
+}
+
 fn s_terminal(m: &mut Machine) -> GuestPtr {
     let p = m.alloc_static(4);
     m.mem_mut().fill(p, 0, 4);
@@ -991,7 +997,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 ];
 
 pub const DATA: &[(&str, crate::frameworks::DataFn)] =
-    &[("__ZNSs4_Rep20_S_empty_rep_storageE", empty_rep_data), ("__ZNSs4_Rep11_S_terminalE", s_terminal)];
+    &[("__ZNSs4_Rep20_S_empty_rep_storageE", empty_rep_data), ("__ZNSs4_Rep11_S_terminalE", s_terminal), ("__ZNSs4_Rep11_S_max_sizeE", s_max_size)];
 
 pub fn assign_reserving(m: &mut Machine, s: GuestPtr, bytes: &[u8], reserve: u32) {
     let old = rep_of(m, s);

@@ -84,6 +84,7 @@ pub struct ObjC {
     pub associated: HashMap<Id, HashMap<GuestPtr, (Id, bool)>>,
     cxx_chains: HashMap<Class, (Vec<GuestPtr>, Vec<GuestPtr>)>,
     pub guest_cache: guest_cache::State,
+    pub added_properties: HashMap<Class, Vec<GuestPtr>>,
 }
 
 impl ObjC {

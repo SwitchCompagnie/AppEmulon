@@ -46,7 +46,7 @@ fn drop_all(m: &mut Machine, a: Id, items: &[Id]) {
     }
 }
 
-fn same(m: &mut Machine, a: Id, x: Id, y: Id) -> bool {
+pub fn same(m: &mut Machine, a: Id, x: Id, y: Id) -> bool {
     match callbacks(m, a) {
         None => obj_equal(m, x, y),
         Some(c) if c.equal != 0 => x == y || m.call_guest(c.equal, &[x, y]).0 & 0xff != 0,
