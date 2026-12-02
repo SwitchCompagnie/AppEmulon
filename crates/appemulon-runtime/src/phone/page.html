@@ -4,81 +4,166 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#030308">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
 <title>AppEmulon Controller</title>
 <style>
 :root { --bg: #030308; --fg: #eeeef8; --muted: #8c8ca0; --surface: #0d0d18; --line: #262638; --purple: #a97ff5; --pink: #ff006a; --green: #60d696; --amber: #ffb048; }
-* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none; }
-body { display: flex; flex-direction: column; padding: max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom)); gap: 12px; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+html, body { margin: 0; position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-text-size-adjust: 100%; }
+#intro { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 12px; padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
 header { display: flex; align-items: center; gap: 10px; }
 .brand { font-weight: 800; letter-spacing: .14em; font-size: 15px; }
 .bar { height: 2px; background: linear-gradient(90deg, var(--purple), var(--pink)); border-radius: 2px; }
-.chip { margin-left: auto; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; border: 1px solid; }
-.chip.off { color: var(--amber); border-color: rgba(255,176,72,.5); background: rgba(255,176,72,.1); }
-.chip.on { color: var(--green); border-color: rgba(96,214,150,.5); background: rgba(96,214,150,.1); }
-#intro { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 18px; text-align: center; }
-#intro h1 { margin: 0; font-size: 22px; }
-#intro p { margin: 0; color: var(--muted); }
-button { font: inherit; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; border: 0; border-radius: 999px; padding: 16px 22px; background: #fff; color: #080810; }
-#pad-wrap { flex: 1; display: none; align-items: center; justify-content: center; min-height: 0; }
-#pad { position: relative; border-radius: 18px; border: 1px solid var(--line); background: radial-gradient(circle at 50% 40%, #1a1a2e, var(--surface)); }
-#pad .label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; text-align: center; padding: 20px; pointer-events: none; }
-#dot { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; border: 2px solid var(--pink); background: rgba(255,0,106,.15); display: none; pointer-events: none; }
-#status { color: var(--muted); font-size: 12.5px; text-align: center; min-height: 18px; }
+.chip { margin-left: auto; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; border: 1px solid; color: var(--amber); border-color: rgba(255,176,72,.5); background: rgba(255,176,72,.1); }
+#welcome { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 18px; text-align: center; }
+#welcome h1 { margin: 0; font-size: 22px; }
+#welcome p { margin: 0; color: var(--muted); max-width: 30em; }
+@media (orientation: landscape) { #intro header, #intro .bar { display: none; } }
+button { font: inherit; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; border: 0; border-radius: 999px; padding: 16px 22px; background: #fff; color: #080810; touch-action: manipulation; }
+#stage { position: absolute; inset: 0; display: none; background: #000; }
+body.play #intro { display: none; }
+body.play #stage { display: block; }
+#area { position: absolute; top: env(safe-area-inset-top); right: env(safe-area-inset-right); bottom: env(safe-area-inset-bottom); left: env(safe-area-inset-left); }
+#pad { position: absolute; overflow: hidden; background: radial-gradient(circle at 50% 40%, #16162a, var(--surface)); }
+#label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; text-align: center; padding: 20px; pointer-events: none; }
+.finger { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; border: 2px solid var(--pink); background: rgba(255,0,106,.15); pointer-events: none; }
+#note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: calc(100% - 32px); padding: 10px 18px; border-radius: 999px; border: 1px solid var(--line); background: rgba(13,13,24,.9); color: var(--muted); font-size: 13px; text-align: center; pointer-events: none; display: none; }
+#rotate { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; background: var(--bg); text-align: center; }
+#rotate h2 { margin: 0; font-size: 20px; }
+#rotate p { margin: 0; color: var(--muted); max-width: 22em; }
+#device { width: 44px; height: 76px; margin: 22px; border: 3px solid var(--fg); border-radius: 9px; position: relative; }
+#device::after { content: ""; position: absolute; left: 50%; bottom: 5px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--pink); }
+#rotate.to-land #device { animation: to-land 2s ease-in-out infinite; }
+#rotate.to-port #device { animation: to-port 2s ease-in-out infinite; }
+@keyframes to-land { 0%, 25% { transform: rotate(0deg); } 65%, 100% { transform: rotate(-90deg); } }
+@keyframes to-port { 0%, 25% { transform: rotate(-90deg); } 65%, 100% { transform: rotate(0deg); } }
 </style>
 </head>
 <body>
-<header><span class="brand">APPEMULON</span><span id="chip" class="chip off">Not connected</span></header>
-<div class="bar"></div>
 <section id="intro">
-  <h1>Use this phone as the iPhone</h1>
-  <p>Its motion sensors and touch screen go straight to the game running on your computer.</p>
-  <button id="go">Connect</button>
+  <header><span class="brand">APPEMULON</span><span class="chip">Not connected</span></header>
+  <div class="bar"></div>
+  <div id="welcome">
+    <h1>Use this phone as the iPhone</h1>
+    <p>Its touch screen and motion sensors go straight to the game running on your computer. Several fingers work at once.</p>
+    <button id="go">Connect</button>
+  </div>
 </section>
-<div id="pad-wrap"><div id="pad"><div class="label">Touch here like the game screen.<br>Tilt and turn the phone to move.</div><div id="dot"></div></div></div>
-<div id="status"></div>
+<section id="stage">
+  <div id="area"><div id="pad"><div id="label">Touch here like the game screen.<br>Tilt and turn the phone to move.</div></div></div>
+  <div id="note"></div>
+  <div id="rotate"><div id="device"></div><h2 id="rotate-title"></h2><p id="rotate-text"></p><button id="full">Full screen</button></div>
+</section>
 <script>
 const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-const chip = document.getElementById("chip");
-const status = document.getElementById("status");
-const pad = document.getElementById("pad");
-const wrap = document.getElementById("pad-wrap");
-const dot = document.getElementById("dot");
+const byId = (id) => document.getElementById(id);
+const stage = byId("stage"), area = byId("area"), pad = byId("pad"), label = byId("label"), note = byId("note");
+const rotate = byId("rotate"), rotateTitle = byId("rotate-title"), rotateText = byId("rotate-text"), full = byId("full");
+const angles = { 1: 0, 2: 180, 3: 90, 4: 270 };
+const fingers = new Map();
 let ws = null;
+let connected = false;
 let display = [640, 960];
-let touchId = null;
+let gameAngle = 0;
 let lastMotion = 0;
 let wake = null;
+let flash = "";
+let flashTimer = 0;
 
-function setState(on, text) {
-  chip.className = "chip " + (on ? "on" : "off");
-  chip.textContent = on ? "Connected" : "Not connected";
-  status.textContent = text;
+function gameLandscape() { return display[0] > display[1]; }
+function phoneLandscape() { return window.innerWidth > window.innerHeight; }
+function wrongWay() { return gameLandscape() !== phoneLandscape(); }
+
+function phoneAngle() {
+  const o = screen.orientation;
+  if (o && Number.isFinite(o.angle)) return o.angle;
+  const w = Number(window.orientation);
+  if (Number.isFinite(w)) return (w + 360) % 360;
+  return phoneLandscape() ? 90 : 0;
+}
+
+function fullscreenElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+function canFullscreen() { const d = document.documentElement; return typeof d.requestFullscreen === "function" || typeof d.webkitRequestFullscreen === "function"; }
+
+function lockOrientation() {
+  const o = screen.orientation;
+  if (!o || typeof o.lock !== "function" || !fullscreenElement()) return;
+  o.lock(gameLandscape() ? "landscape" : "portrait").catch(() => {});
+}
+
+async function enterFullscreen() {
+  const d = document.documentElement;
+  try {
+    if (typeof d.requestFullscreen === "function") await d.requestFullscreen({ navigationUI: "hide" });
+    else if (typeof d.webkitRequestFullscreen === "function") d.webkitRequestFullscreen();
+  } catch (_) {}
+  lockOrientation();
+  layout();
+}
+
+function send(lines) {
+  if (lines.length && ws && ws.readyState === 1) ws.send(lines.join("\n"));
+}
+
+function releaseAll() {
+  const out = [];
+  for (const [id, f] of fingers) { out.push("te " + id + " " + f.p[0].toFixed(4) + " " + f.p[1].toFixed(4)); f.el.remove(); }
+  fingers.clear();
+  send(out);
 }
 
 function layout() {
-  const w = wrap.clientWidth, h = wrap.clientHeight;
+  const w = area.clientWidth, h = area.clientHeight;
   const ratio = display[0] / display[1];
   let pw = w, ph = w / ratio;
   if (ph > h) { ph = h; pw = h * ratio; }
   pad.style.width = pw + "px";
   pad.style.height = ph + "px";
+  pad.style.left = (w - pw) / 2 + "px";
+  pad.style.top = (h - ph) / 2 + "px";
+  const wrong = wrongWay();
+  if (wrong && fingers.size) releaseAll();
+  rotate.className = gameLandscape() ? "to-land" : "to-port";
+  rotate.style.display = wrong ? "flex" : "none";
+  rotateTitle.textContent = gameLandscape() ? "Turn your phone sideways" : "Turn your phone upright";
+  rotateText.textContent = "The game is in " + (gameLandscape() ? "landscape" : "portrait") + ": hold the phone the same way to play.";
+  full.style.display = canFullscreen() && !fullscreenElement() ? "" : "none";
+  const text = flash || (connected ? "" : "Waiting for a game to start on the computer…");
+  note.textContent = text;
+  note.style.display = text && !wrong ? "block" : "none";
 }
 
-function send(text) {
-  if (ws && ws.readyState === 1) ws.send(text);
+function showFlash(text) {
+  flash = text;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { flash = ""; layout(); }, 5000);
+  layout();
 }
 
 function connect() {
   const path = location.pathname.replace(/\/$/, "");
   ws = new WebSocket("wss://" + location.host + path + "/ws");
-  ws.onopen = () => setState(true, "Keep this page open: it reconnects by itself for every game.");
+  ws.onopen = () => { connected = true; layout(); };
   ws.onmessage = (e) => {
-    const p = e.data.split(" ");
-    if (p[0] === "d") { display = [Number(p[1]), Number(p[2])]; layout(); }
+    const p = String(e.data).split(" ");
+    if (p[0] !== "d") return;
+    const w = Number(p[1]), h = Number(p[2]), o = Number(p[3]);
+    if (!(w > 0 && h > 0)) return;
+    const turned = (w > h) !== gameLandscape();
+    display = [w, h];
+    gameAngle = o in angles ? angles[o] : (w > h ? 90 : 0);
+    if (turned) releaseAll();
+    layout();
+    lockOrientation();
   };
-  ws.onclose = () => { setState(false, "Waiting for a game to start on the computer…"); setTimeout(connect, 1000); };
+  ws.onclose = () => {
+    connected = false;
+    for (const f of fingers.values()) f.el.remove();
+    fingers.clear();
+    layout();
+    setTimeout(connect, 1000);
+  };
   ws.onerror = () => ws.close();
 }
 
@@ -88,71 +173,119 @@ function onMotion(e) {
   lastMotion = now;
   const g = e.accelerationIncludingGravity || {};
   const r = e.rotationRate || {};
-  const s = ios ? 1 : -1;
-  const k = s / 9.80665;
+  const n = (v) => (Number.isFinite(v) ? v : 0);
+  const k = (ios ? 1 : -1) / 9.80665;
   const d = Math.PI / 180;
-  const f = (v) => (Number.isFinite(v) ? v : 0).toFixed(4);
-  send(["m", f(g.x * k), f(g.y * k), f(g.z * k), f(r.beta * d), f(r.gamma * d), f(r.alpha * d)].join(" "));
+  const a = (phoneAngle() - gameAngle) * d;
+  const c = Math.round(Math.cos(a)), s = Math.round(Math.sin(a));
+  const turn = (x, y) => [x * c - y * s, x * s + y * c];
+  const [gx, gy] = turn(n(g.x) * k, n(g.y) * k);
+  const [rx, ry] = turn(n(r.beta) * d, n(r.gamma) * d);
+  send([["m", gx, gy, n(g.z) * k, rx, ry, n(r.alpha) * d].map((v) => (typeof v === "number" ? v.toFixed(4) : v)).join(" ")]);
 }
 
 function point(t) {
   const b = pad.getBoundingClientRect();
-  return [((t.clientX - b.left) / b.width).toFixed(4), ((t.clientY - b.top) / b.height).toFixed(4)];
+  return [(t.clientX - b.left) / b.width, (t.clientY - b.top) / b.height];
 }
 
-function showDot(t) {
-  const b = pad.getBoundingClientRect();
-  dot.style.left = (t.clientX - b.left) + "px";
-  dot.style.top = (t.clientY - b.top) + "px";
+function clamp(p) { return [Math.min(1, Math.max(0, p[0])), Math.min(1, Math.max(0, p[1]))]; }
+
+function place(f) {
+  f.el.style.left = f.p[0] * 100 + "%";
+  f.el.style.top = f.p[1] * 100 + "%";
 }
 
-pad.addEventListener("touchstart", (e) => {
+function line(kind, id, p) { return kind + " " + id + " " + p[0].toFixed(4) + " " + p[1].toFixed(4); }
+
+stage.addEventListener("touchstart", (e) => {
   e.preventDefault();
-  if (touchId !== null) return;
-  const t = e.changedTouches[0];
-  touchId = t.identifier;
-  dot.style.display = "block";
-  showDot(t);
-  send("tb " + point(t).join(" "));
+  if (wrongWay()) return;
+  const out = [];
+  for (const t of e.changedTouches) {
+    const p = point(t);
+    if (fingers.has(t.identifier) || p[0] < 0 || p[0] > 1 || p[1] < 0 || p[1] > 1) continue;
+    const el = document.createElement("div");
+    el.className = "finger";
+    pad.appendChild(el);
+    const f = { el, p };
+    place(f);
+    fingers.set(t.identifier, f);
+    out.push(line("tb", t.identifier, p));
+  }
+  if (out.length) label.style.display = "none";
+  send(out);
 }, { passive: false });
 
-pad.addEventListener("touchmove", (e) => {
+stage.addEventListener("touchmove", (e) => {
   e.preventDefault();
-  for (const t of e.changedTouches) if (t.identifier === touchId) { showDot(t); send("tm " + point(t).join(" ")); }
+  const out = [];
+  for (const t of e.changedTouches) {
+    const f = fingers.get(t.identifier);
+    if (!f) continue;
+    f.p = clamp(point(t));
+    place(f);
+    out.push(line("tm", t.identifier, f.p));
+  }
+  send(out);
 }, { passive: false });
 
-function end(e) {
+function lift(e) {
   e.preventDefault();
-  for (const t of e.changedTouches) if (t.identifier === touchId) { touchId = null; dot.style.display = "none"; send("te " + point(t).join(" ")); }
+  const out = [];
+  for (const t of e.changedTouches) {
+    const f = fingers.get(t.identifier);
+    if (!f) continue;
+    if (e.type === "touchend") f.p = clamp(point(t));
+    f.el.remove();
+    fingers.delete(t.identifier);
+    out.push(line("te", t.identifier, f.p));
+  }
+  send(out);
 }
-pad.addEventListener("touchend", end, { passive: false });
-pad.addEventListener("touchcancel", end, { passive: false });
+stage.addEventListener("touchend", lift, { passive: false });
+stage.addEventListener("touchcancel", lift, { passive: false });
+
+for (const type of ["contextmenu", "gesturestart", "gesturechange", "dblclick", "selectstart"]) {
+  document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+}
 
 async function keepAwake() {
   try { if ("wakeLock" in navigator) wake = await navigator.wakeLock.request("screen"); } catch (_) { wake = null; }
 }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") keepAwake(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") keepAwake();
+  else releaseAll();
+});
 
-document.getElementById("go").addEventListener("click", async () => {
+full.addEventListener("click", enterFullscreen);
+
+byId("go").addEventListener("click", async () => {
+  let problem = "";
   try {
     if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
       const answer = await DeviceMotionEvent.requestPermission();
-      if (answer !== "granted") { status.textContent = "Motion access was refused: tilting will not work, touch still will."; }
+      if (answer !== "granted") problem = "Motion access was refused: tilting will not work, touch still will.";
     }
   } catch (_) {
-    status.textContent = "Motion access is not available: tilting will not work, touch still will.";
+    problem = "Motion access is not available: tilting will not work, touch still will.";
   }
+  if (canFullscreen()) await enterFullscreen();
   window.addEventListener("devicemotion", onMotion);
-  document.getElementById("intro").style.display = "none";
-  wrap.style.display = "flex";
+  document.body.classList.add("play");
+  if (problem) showFlash(problem);
   layout();
   keepAwake();
-  setInterval(() => send("k"), 500);
+  setInterval(() => send(["k"]), 250);
   connect();
 });
 
-window.addEventListener("resize", layout);
-setState(false, "");
+function relayout() { layout(); setTimeout(layout, 250); }
+window.addEventListener("resize", relayout);
+window.addEventListener("orientationchange", relayout);
+if (screen.orientation) screen.orientation.addEventListener("change", relayout);
+document.addEventListener("fullscreenchange", () => { lockOrientation(); relayout(); });
+document.addEventListener("webkitfullscreenchange", () => { lockOrientation(); relayout(); });
 </script>
 </body>
 </html>

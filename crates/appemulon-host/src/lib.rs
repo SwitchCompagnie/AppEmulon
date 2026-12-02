@@ -325,6 +325,7 @@ impl ApplicationHandler for App {
                 self.cursor = position;
                 if self.pressed {
                     self.touch(TouchPhase::Moved);
+                    self.redraw = true;
                 }
             }
             WindowEvent::MouseInput {
@@ -340,10 +341,12 @@ impl ApplicationHandler for App {
                 ElementState::Pressed if !self.pressed => {
                     self.pressed = true;
                     self.touch(TouchPhase::Began);
+                    self.redraw = true;
                 }
                 ElementState::Released if self.pressed => {
                     self.pressed = false;
                     self.touch(TouchPhase::Ended);
+                    self.redraw = true;
                 }
                 _ => {}
             },
@@ -397,6 +400,7 @@ impl ApplicationHandler for App {
             WindowEvent::CursorLeft { .. } if self.pressed => {
                 self.pressed = false;
                 self.touch(TouchPhase::Ended);
+                self.redraw = true;
             }
             _ => {}
         }
@@ -434,6 +438,7 @@ pub struct Host {
     overlay: overlay::Overlay,
     start: Instant,
     notice: Option<(String, f64)>,
+    touch_points: Vec<(f32, f32)>,
 }
 
 const KEEP_ALIVE_PERIOD: Duration = Duration::from_millis(25);
@@ -480,7 +485,7 @@ impl Host {
         });
         let now = Instant::now();
         let black: Vec<u8> = [0u8, 0, 0, 255].repeat((width * height) as usize);
-        let mut host = Host { event_loop, app, gl, chrome: Chrome::default(), last_pump: now, last_swap: now, quit_since: None, splash: None, pads: pad::Pads::new(), overlay: overlay::Overlay::new(), start: now, notice: None };
+        let mut host = Host { event_loop, app, gl, chrome: Chrome::default(), last_pump: now, last_swap: now, quit_since: None, splash: None, pads: pad::Pads::new(), overlay: overlay::Overlay::new(), start: now, notice: None, touch_points: Vec::new() };
         host.show_image(&black);
         Ok(host)
     }
@@ -494,6 +499,13 @@ impl Host {
             None
         } else {
             Some(self.app.state_requests.remove(0))
+        }
+    }
+
+    pub fn set_touch_points(&mut self, points: Vec<(f32, f32)>) {
+        if points != self.touch_points {
+            self.touch_points = points;
+            self.app.redraw = true;
         }
     }
 
@@ -706,6 +718,11 @@ impl Host {
             }
         }
         self.overlay.draw(&self.gl, &items, SIDEBAR as i32, (aw as i32, ah as i32));
+        let mut points = self.touch_points.clone();
+        if self.app.pressed && !self.app.controls.is_mapping() {
+            points.push(self.app.normalized_cursor());
+        }
+        overlay::dots(&self.gl, &points, SIDEBAR as i32, (aw as i32, ah as i32));
     }
 
     fn poll_pads(&mut self) {

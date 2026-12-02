@@ -11,6 +11,15 @@ use std::sync::{Arc, Mutex};
 const PAGE: &str = include_str!("page.html");
 const PREFERRED_PORT: u16 = 47223;
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+pub const FIRST_FINGER: u32 = 100;
+
+#[derive(Clone, Copy)]
+struct Held {
+    client: u32,
+    id: u64,
+    finger: u32,
+    at: (f32, f32),
+}
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Shared {
@@ -18,9 +27,48 @@ pub struct Shared {
     pub gravity: Option<[f64; 3]>,
     pub rotation: [f64; 3],
     #[serde(skip)]
-    pub touches: Vec<(TouchPhase, f32, f32)>,
+    pub touches: Vec<(u32, TouchPhase, f32, f32)>,
     pub display: (u32, u32),
-    touch_down: Option<(f32, f32)>,
+    pub orientation: i32,
+    #[serde(skip)]
+    held: Vec<Held>,
+    #[serde(skip)]
+    next_client: u32,
+}
+
+impl Shared {
+    pub fn held_points(&self) -> Vec<(f32, f32)> {
+        self.held.iter().map(|h| h.at).collect()
+    }
+
+    fn release_client(&mut self, client: u32) {
+        let (gone, kept): (Vec<Held>, Vec<Held>) = self.held.iter().partition(|h| h.client == client);
+        self.held = kept;
+        for h in gone {
+            self.touches.push((h.finger, TouchPhase::Ended, h.at.0, h.at.1));
+        }
+    }
+
+    fn touch(&mut self, client: u32, kind: &str, id: u64, x: f32, y: f32) {
+        let at = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
+        let found = self.held.iter().position(|h| h.client == client && h.id == id);
+        match (kind, found) {
+            ("tb", None) => {
+                let finger = (FIRST_FINGER..).find(|f| !self.held.iter().any(|h| h.finger == *f)).unwrap_or(FIRST_FINGER);
+                self.held.push(Held { client, id, finger, at });
+                self.touches.push((finger, TouchPhase::Began, at.0, at.1));
+            }
+            ("tm", Some(i)) => {
+                self.held[i].at = at;
+                self.touches.push((self.held[i].finger, TouchPhase::Moved, at.0, at.1));
+            }
+            ("te", Some(i)) => {
+                let h = self.held.remove(i);
+                self.touches.push((h.finger, TouchPhase::Ended, at.0, at.1));
+            }
+            _ => {}
+        }
+    }
 }
 
 pub struct Phone {
@@ -97,7 +145,7 @@ pub fn start(dir: &Path) -> Result<Phone, String> {
         .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))
         .map_err(|e| format!("cannot listen on the network: {e}"))?;
     let port = listener.local_addr().map_err(|e| format!("cannot read the listening port: {e}"))?.port();
-    let shared = Arc::new(Mutex::new(Shared { display: (640, 960), ..Default::default() }));
+    let shared = Arc::new(Mutex::new(Shared { display: (640, 960), orientation: 1, ..Default::default() }));
     let token = id.token.clone();
     let s2 = shared.clone();
     std::thread::spawn(move || {
@@ -179,20 +227,23 @@ fn serve(tcp: TcpStream, config: Arc<ServerConfig>, shared: Arc<Mutex<Shared>>, 
     let accept = base64(&sha1::Sha1::digest(format!("{key}{WS_GUID}").as_bytes()));
     let reply = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n");
     s.write_all(reply.as_bytes()).and_then(|_| s.flush()).map_err(|e| e.to_string())?;
-    if let Ok(mut sh) = shared.lock() {
-        sh.clients += 1;
-    }
+    let client = match shared.lock() {
+        Ok(mut sh) => {
+            sh.clients += 1;
+            sh.next_client = sh.next_client.wrapping_add(1);
+            sh.next_client
+        }
+        Err(_) => return Err("the phone link state is unavailable".into()),
+    };
     announce("connected");
-    let r = websocket(&mut s, &shared);
+    let r = websocket(&mut s, &shared, client);
     if let Ok(mut sh) = shared.lock() {
         sh.clients = sh.clients.saturating_sub(1);
         if sh.clients == 0 {
             sh.gravity = None;
             sh.rotation = [0.0; 3];
         }
-        if let Some((x, y)) = sh.touch_down.take() {
-            sh.touches.push((TouchPhase::Ended, x, y));
-        }
+        sh.release_client(client);
     }
     announce("disconnected");
     r
@@ -217,13 +268,13 @@ fn send_text(s: &mut Tls, text: &str) -> Result<(), String> {
     s.write_all(&frame).and_then(|_| s.flush()).map_err(|e| e.to_string())
 }
 
-fn websocket(s: &mut Tls, shared: &Arc<Mutex<Shared>>) -> Result<(), String> {
-    let mut sent_display = (0, 0);
+fn websocket(s: &mut Tls, shared: &Arc<Mutex<Shared>>, client: u32) -> Result<(), String> {
+    let mut sent = (0, 0, 0);
     loop {
-        let display = shared.lock().map(|sh| sh.display).unwrap_or((640, 960));
-        if display != sent_display {
-            send_text(s, &format!("d {} {}", display.0, display.1))?;
-            sent_display = display;
+        let now = shared.lock().map(|sh| (sh.display.0, sh.display.1, sh.orientation)).unwrap_or((640, 960, 1));
+        if now != sent {
+            send_text(s, &format!("d {} {} {}", now.0, now.1, now.2))?;
+            sent = now;
         }
         let mut h = [0u8; 2];
         s.read_exact(&mut h).map_err(|e| e.to_string())?;
@@ -250,7 +301,14 @@ fn websocket(s: &mut Tls, shared: &Arc<Mutex<Shared>>) -> Result<(), String> {
             *b ^= mask[i % 4];
         }
         match opcode {
-            0x1 => handle_message(&String::from_utf8_lossy(&payload), shared),
+            0x1 => {
+                let text = String::from_utf8_lossy(&payload);
+                if let Ok(mut sh) = shared.lock() {
+                    for line in text.lines() {
+                        handle_message(line, &mut sh, client);
+                    }
+                }
+            }
             0x8 => return Ok(()),
             0x9 => {
                 let mut frame = vec![0x8a, payload.len() as u8];
@@ -262,32 +320,54 @@ fn websocket(s: &mut Tls, shared: &Arc<Mutex<Shared>>) -> Result<(), String> {
     }
 }
 
-fn handle_message(text: &str, shared: &Arc<Mutex<Shared>>) {
+fn handle_message(text: &str, sh: &mut Shared, client: u32) {
     let mut it = text.split_whitespace();
     let kind = it.next().unwrap_or_default();
     let nums: Vec<f64> = it.filter_map(|v| v.parse().ok()).collect();
-    let Ok(mut sh) = shared.lock() else { return };
     match (kind, nums.as_slice()) {
         ("m", [gx, gy, gz, rx, ry, rz]) => {
             sh.gravity = Some([*gx, *gy, *gz]);
             sh.rotation = [*rx, *ry, *rz];
         }
-        ("tb" | "tm" | "te", [x, y]) => {
-            let (x, y) = ((*x as f32).clamp(0.0, 1.0), (*y as f32).clamp(0.0, 1.0));
-            let phase = match kind {
-                "tb" => TouchPhase::Began,
-                "tm" => TouchPhase::Moved,
-                _ => TouchPhase::Ended,
-            };
-            if phase == TouchPhase::Began && sh.touch_down.is_some() {
-                return;
-            }
-            if phase != TouchPhase::Began && sh.touch_down.is_none() {
-                return;
-            }
-            sh.touch_down = if phase == TouchPhase::Ended { None } else { Some((x, y)) };
-            sh.touches.push((phase, x, y));
-        }
+        ("tb" | "tm" | "te", [id, x, y]) if id.is_finite() && *id >= 0.0 => sh.touch(client, kind, *id as u64, *x as f32, *y as f32),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feed(sh: &mut Shared, client: u32, lines: &str) -> Vec<(u32, TouchPhase, f32, f32)> {
+        for l in lines.lines() {
+            handle_message(l, sh, client);
+        }
+        std::mem::take(&mut sh.touches)
+    }
+
+    #[test]
+    fn every_finger_is_a_separate_touch() {
+        let mut sh = Shared::default();
+        let down = feed(&mut sh, 1, "tb 7 0.25 0.5
+tb 9 0.75 0.5");
+        assert_eq!(down, vec![(FIRST_FINGER, TouchPhase::Began, 0.25, 0.5), (FIRST_FINGER + 1, TouchPhase::Began, 0.75, 0.5)]);
+        assert_eq!(sh.held_points(), vec![(0.25, 0.5), (0.75, 0.5)]);
+        let moved = feed(&mut sh, 1, "tm 9 0.8 0.4
+tm 3 0.1 0.1");
+        assert_eq!(moved, vec![(FIRST_FINGER + 1, TouchPhase::Moved, 0.8, 0.4)]);
+        let up = feed(&mut sh, 1, "te 7 0.3 0.5");
+        assert_eq!(up, vec![(FIRST_FINGER, TouchPhase::Ended, 0.3, 0.5)]);
+        let again = feed(&mut sh, 1, "tb 11 2 -1");
+        assert_eq!(again, vec![(FIRST_FINGER, TouchPhase::Began, 1.0, 0.0)]);
+    }
+
+    #[test]
+    fn a_closed_client_lifts_its_fingers_only() {
+        let mut sh = Shared::default();
+        feed(&mut sh, 1, "tb 1 0.1 0.1");
+        feed(&mut sh, 2, "tb 1 0.9 0.9");
+        sh.release_client(1);
+        assert_eq!(std::mem::take(&mut sh.touches), vec![(FIRST_FINGER, TouchPhase::Ended, 0.1, 0.1)]);
+        assert_eq!(sh.held_points(), vec![(0.9, 0.9)]);
     }
 }
