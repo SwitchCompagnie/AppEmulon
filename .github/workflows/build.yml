@@ -82,7 +82,7 @@ jobs:
           cp crates/appemulon/assets/OFL-*.txt "dist/$dir/licenses/"
           if [ "$RUNNER_OS" = "macOS" ]; then
             cp -a "$ANGLE_LIB"/*.dylib "dist/$dir/"
-            otool -L "dist/$dir/libEGL.dylib" "dist/$dir/libGLESv2.dylib"
+            otool -L "dist/$dir"/*.dylib
           fi
           cd dist
           if [ "$RUNNER_OS" = "Windows" ]; then

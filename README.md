@@ -239,7 +239,7 @@ On macOS there is no native OpenGL ES, so the game window renders through
 graphics code on every system instead of maintaining a second desktop-OpenGL path. `libEGL.dylib` and
 `libGLESv2.dylib` from ANGLE must sit next to `appemulon`; the release archives include them, and a source build
 can get them from [vcpkg](https://vcpkg.io) with `vcpkg install "angle[metal]:arm64-osx-dynamic"` (copy the
-`.dylib` files from `installed/arm64-osx-dynamic/lib`). Without them, `appemulon run` stops with a message saying
+`.dylib` files from `installed/arm64-osx-dynamic/lib`; vcpkg names them `liblibEGL_angle.dylib` and `liblibGLESv2_angle.dylib`, which also work). Without them, `appemulon run` stops with a message saying
 which library is missing. The macOS archives are not signed: run `xattr -dr com.apple.quarantine` on the unpacked
 folder before the first start.
 

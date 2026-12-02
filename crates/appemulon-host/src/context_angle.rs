@@ -6,8 +6,8 @@ use winit::dpi::PhysicalSize;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowAttributes};
 
-const EGL_LIBRARY: &str = "libEGL.dylib";
-const GLES_LIBRARY: &str = "libGLESv2.dylib";
+const EGL_LIBRARIES: [&str; 2] = ["libEGL.dylib", "liblibEGL_angle.dylib"];
+const GLES_LIBRARIES: [&str; 2] = ["libGLESv2.dylib", "liblibGLESv2_angle.dylib"];
 
 type Egl = egl::DynamicInstance<egl::EGL1_4>;
 
@@ -51,6 +51,10 @@ fn library_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+fn library_path(dir: &Path, names: &[&str]) -> PathBuf {
+    names.iter().map(|n| dir.join(n)).find(|p| p.exists()).unwrap_or_else(|| dir.join(names[0]))
+}
+
 fn egl_err(what: &str, e: egl::Error) -> String {
     format!("ANGLE {what}: {e}")
 }
@@ -63,14 +67,16 @@ fn new_context(egl: &Egl, display: egl::Display, config: egl::Config) -> Result<
 impl Gfx {
     pub fn create(el: &ActiveEventLoop, attrs: WindowAttributes) -> Result<Gfx, String> {
         let dir = library_dir();
-        let missing = |name: &str, e: String| {
+        let missing = |path: &Path, e: String| {
             format!(
-                "OpenGL ES 3.0 on macOS is provided by ANGLE: {name} could not be loaded from {} ({e}); place ANGLE's libEGL.dylib and libGLESv2.dylib next to the appemulon executable",
-                dir.display()
+                "OpenGL ES 3.0 on macOS is provided by ANGLE: {} could not be loaded ({e}); place ANGLE's libEGL.dylib and libGLESv2.dylib (or vcpkg's liblibEGL_angle.dylib and liblibGLESv2_angle.dylib) next to the appemulon executable",
+                path.display()
             )
         };
-        let gles = unsafe { libloading::Library::new(dir.join(GLES_LIBRARY)) }.map_err(|e| missing(GLES_LIBRARY, e.to_string()))?;
-        let egl = unsafe { Egl::load_required_from_filename(dir.join(EGL_LIBRARY)) }.map_err(|e| missing(EGL_LIBRARY, e.to_string()))?;
+        let gles_path = library_path(&dir, &GLES_LIBRARIES);
+        let egl_path = library_path(&dir, &EGL_LIBRARIES);
+        let gles = unsafe { libloading::Library::new(&gles_path) }.map_err(|e| missing(&gles_path, e.to_string()))?;
+        let egl = unsafe { Egl::load_required_from_filename(&egl_path) }.map_err(|e| missing(&egl_path, e.to_string()))?;
         let window = el.create_window(attrs).map_err(|e| format!("window creation failed: {e}"))?;
         let view = match window.window_handle().map_err(|e| format!("window handle: {e}"))?.as_raw() {
             RawWindowHandle::AppKit(h) => h.ns_view.as_ptr(),
