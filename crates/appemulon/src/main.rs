@@ -39,6 +39,8 @@ enum Cmd {
         screenshot_frame: u64,
         #[arg(long = "tap", value_parser = appemulon::compat::catalog::parse_tap)]
         taps: Vec<(f32, f32, f64)>,
+        #[arg(long = "center-tap")]
+        center_taps: Vec<f64>,
         #[arg(long)]
         phone: bool,
         #[arg(long, default_value_t = 30.0)]
@@ -102,6 +104,7 @@ fn main() -> ExitCode {
             screenshot,
             screenshot_frame,
             taps,
+            center_taps,
             phone,
             tilt_angle,
             pad,
@@ -120,7 +123,7 @@ fn main() -> ExitCode {
             RunFlags { trace, stats, profile, network },
             screenshot,
             screenshot_frame,
-            taps,
+            Taps { at: taps, center: center_taps },
             phone,
             tilt_angle,
             pad.concat(),
@@ -232,13 +235,18 @@ struct RunFlags {
     network: bool,
 }
 
+struct Taps {
+    at: Vec<(f32, f32, f64)>,
+    center: Vec<f64>,
+}
+
 fn do_run(
     input: &Path,
     work: &Path,
     flags: RunFlags,
     screenshot: Option<PathBuf>,
     screenshot_frame: u64,
-    taps: Vec<(f32, f32, f64)>,
+    taps: Taps,
     phone: bool,
     tilt_angle: f64,
     pad: Vec<(f64, appemulon_host::PadInput)>,
@@ -279,7 +287,8 @@ fn do_run(
     }
     machine.options.screenshot = screenshot;
     machine.options.screenshot_after_frames = screenshot_frame;
-    machine.options.taps = taps;
+    machine.options.taps = taps.at;
+    machine.options.center_taps = taps.center;
     machine.options.pad_script = pad;
     machine.options.states_dir = Some(states_dir);
     machine.options.state_script = states.script;

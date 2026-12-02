@@ -223,6 +223,7 @@ pub fn forget_view(m: &mut Machine, v: Id) {
 fn begin_block(m: &mut Machine, duration: f64, delay: f64, options: u32) {
     let repeat = if options & (1 << 3) != 0 { -1.0 } else { 1.0 };
     m.fw.uikit.animation_stack.push(super::Animation {
+        id: NIL,
         duration,
         delegate: NIL,
         did_stop: 0,

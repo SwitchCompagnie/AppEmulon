@@ -56,6 +56,13 @@ fn view(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn gesture_recognizers(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let grs = super::gesture::touch_recognizers(m, this);
+    let r = crate::foundation::array::new_array_autoreleased(m, &grs);
+    m.ret_u32(r);
+}
+
 fn window(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = touch(m, this).map(|t| t.window).unwrap_or(NIL);
@@ -346,6 +353,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("phase", phase),
             ("view", view),
             ("window", window),
+            ("gestureRecognizers", gesture_recognizers),
             ("timestamp", timestamp),
             ("tapCount", tap_count),
             ("dealloc", touch_dealloc),

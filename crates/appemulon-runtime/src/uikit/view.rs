@@ -680,6 +680,9 @@ pub fn layout_tree(m: &mut Machine, v: Id) {
             msg(m, v, "updateConstraints", &[]);
         }
         msg(m, v, "layoutSubviews", &[]);
+        if let Some(d) = m.objc.host_mut::<ViewData>(v) {
+            d.needs_layout = false;
+        }
     }
     let subs = view_data(m, v).map(|d| d.subviews.clone()).unwrap_or_default();
     for s in subs {
@@ -706,8 +709,9 @@ fn view_next_responder(m: &mut Machine) {
 }
 
 fn class_begin_animations(m: &mut Machine) {
-    let (_cls, _sel, _id, ctx): (Class, Sel, Id, GuestPtr) = m.args();
-    m.fw.uikit.animation_stack.push(super::Animation { duration: 0.2, delegate: NIL, did_stop: 0, will_start: 0, context: ctx, delay: 0.0, curve: 0, repeat: 1.0, autoreverse: false, from_current: false });
+    let (_cls, _sel, id, ctx): (Class, Sel, Id, GuestPtr) = m.args();
+    let id = objc::retain(m, id);
+    m.fw.uikit.animation_stack.push(super::Animation { id, duration: 0.2, delegate: NIL, did_stop: 0, will_start: 0, context: ctx, delay: 0.0, curve: 0, repeat: 1.0, autoreverse: false, from_current: false });
 }
 
 fn class_commit_animations(m: &mut Machine) {
@@ -715,14 +719,15 @@ fn class_commit_animations(m: &mut Machine) {
         return;
     };
     if a.delegate != NIL && a.will_start != 0 && { let n = objc::sel_name(m, a.will_start); objc::responds_to(m, a.delegate, &n) } {
-        objc::msg_send(m, a.delegate, a.will_start, &[NIL, a.context]);
+        objc::msg_send(m, a.delegate, a.will_start, &[a.id, a.context]);
     }
     if a.delegate != NIL && a.did_stop != 0 {
         let finished = crate::foundation::number::new_number_autoreleased(m, crate::foundation::number::NumberData::Bool(true));
-        let anim_id = NIL;
+        let anim_id = a.id;
         let total = a.delay + if a.repeat > 1.0 { a.duration * a.repeat as f64 } else { a.duration } * if a.autoreverse { 2.0 } else { 1.0 };
         super::schedule_animation_stop(m, a.delegate, a.did_stop, anim_id, finished, a.context, total);
     }
+    objc::release(m, a.id);
 }
 
 fn class_set_animation_duration(m: &mut Machine) {

@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const SHOT_POINTS: [f64; 3] = [0.25, 0.6, 0.97];
+const NEUTRAL_TAPS: [f64; 2] = [0.58, 0.75];
 const DEFAULT_GAME_SECONDS: f64 = 75.0;
 const STATIC_JOBS: usize = 8;
 const RUN_JOBS: usize = 8;
@@ -319,6 +320,11 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
     }
     for t in &job.taps {
         cmd.arg(format!("--tap={t}"));
+    }
+    if job.taps.is_empty() {
+        for p in NEUTRAL_TAPS {
+            cmd.arg("--center-tap").arg(format!("{:.1}", job.timeout * p));
+        }
     }
     let run = Arc::new(Mutex::new(RunLog::default()));
     let log_path = s.out.join("logs").join(format!("{}.log", job.slug));
