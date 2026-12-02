@@ -11,6 +11,7 @@ pub mod audioconverter;
 pub mod audiounit;
 pub mod security;
 pub mod sectrust;
+pub mod securetransport;
 pub mod avsession;
 pub mod cf4;
 pub mod cf5;
@@ -172,6 +173,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     security::FUNCTIONS,
     mapview::FUNCTIONS,
     sectrust::FUNCTIONS,
+    securetransport::FUNCTIONS,
     zlib::FUNCTIONS,
     openal::FUNCTIONS,
     sqlite::FUNCTIONS,
@@ -282,6 +284,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(coremedia::CLASSES);
     v.push(security::CLASSES);
     v.push(sectrust::CLASSES);
+    v.push(securetransport::CLASSES);
     v.push(coretext::CLASSES);
     v.push(ctlayout::CLASSES);
     v.push(cfattributed::CLASSES);
