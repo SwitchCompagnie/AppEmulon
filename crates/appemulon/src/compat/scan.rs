@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 const SHOT_POINTS: [f64; 3] = [0.25, 0.6, 0.97];
 const DEFAULT_GAME_SECONDS: f64 = 75.0;
 const STATIC_JOBS: usize = 8;
+const RUN_JOBS: usize = 8;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(600);
 const START_ALLOWANCE: Duration = Duration::from_secs(120);
 
@@ -35,8 +36,8 @@ pub struct ScanArgs {
     pub work: Option<PathBuf>,
     #[arg(long)]
     pub cache: Option<PathBuf>,
-    #[arg(long, default_value_t = 3)]
-    pub jobs: usize,
+    #[arg(long)]
+    pub jobs: Option<usize>,
     #[arg(long, default_value_t = 60)]
     pub timeout: u64,
     #[arg(long)]
@@ -633,7 +634,7 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
         estimate += duration;
         jobs.push(Job { target: ti, ipa: ipa_dir.join(&info.file), slug: t.slug.clone(), timeout, taps: entry.map(|g| g.taps.clone()).unwrap_or_default(), missing: now });
     }
-    let jobs_n = a.jobs.max(1);
+    let jobs_n = a.jobs.unwrap_or_else(|| std::thread::available_parallelism().map(|n| (n.get() / 4).clamp(3, RUN_JOBS)).unwrap_or(3)).max(1);
     let total = jobs.len();
     if mode != Mode::Changed && mode != Mode::All {
         println!("--run would start {} games, about {:.0} min with {jobs_n} jobs", changed_estimate.0, changed_estimate.1 / jobs_n as f64 / 60.0);
