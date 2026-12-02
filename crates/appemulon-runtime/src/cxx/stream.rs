@@ -1116,6 +1116,53 @@ fn is_get_int(m: &mut Machine) {
     }
 }
 
+fn get_into_streambuf(m: &mut Machine, is: GuestPtr, sb: GuestPtr, delim: u8) {
+    let ios = ios_of(m, is);
+    let mut extracted = 0u32;
+    let mut st = 0;
+    if state(m, ios) & (BADBIT | FAILBIT | EOFBIT) != 0 {
+        st |= FAILBIT;
+    } else {
+        loop {
+            match read_byte(m, ios) {
+                None => {
+                    st |= EOFBIT;
+                    break;
+                }
+                Some(c) if c == delim => {
+                    unread(m, ios);
+                    break;
+                }
+                Some(c) => {
+                    if !sb_putn(m, sb, &[c]) {
+                        unread(m, ios);
+                        break;
+                    }
+                    extracted += 1;
+                }
+            }
+        }
+    }
+    if extracted == 0 {
+        st |= FAILBIT;
+    }
+    set_gcount(m, is, extracted);
+    if st != 0 {
+        add_state(m, ios, st);
+    }
+    m.ret_u32(is);
+}
+
+fn is_get_streambuf_delim(m: &mut Machine) {
+    let (is, sb, delim): (GuestPtr, GuestPtr, u8) = m.args();
+    get_into_streambuf(m, is, sb, delim);
+}
+
+fn is_get_streambuf(m: &mut Machine) {
+    let (is, sb): (GuestPtr, GuestPtr) = m.args();
+    get_into_streambuf(m, is, sb, b'\n');
+}
+
 fn is_peek(m: &mut Machine) {
     let (is,): (GuestPtr,) = m.args();
     let ios = ios_of(m, is);
@@ -1612,6 +1659,17 @@ fn ios_rdbuf(m: &mut Machine) {
     let (ios,): (GuestPtr,) = m.args();
     let buf = guest_buf(m, ios);
     m.ret_u32(buf);
+}
+
+fn ios_set_rdbuf(m: &mut Machine) {
+    let (ios, buf): (GuestPtr, GuestPtr) = m.args();
+    let old = guest_buf(m, ios);
+    if registered(m, ios) && buf != old {
+        m.crash("std::basic_ios::rdbuf(streambuf*) replacing the buffer of a host-backed stream is not implemented yet");
+    }
+    m.mem_mut().write_u32(ios + IOS_STREAMBUF, buf);
+    set_state(m, ios, 0);
+    m.ret_u32(old);
 }
 
 fn ios_eof(m: &mut Machine) {
@@ -2563,6 +2621,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ),
     ("__ZNKSt9basic_iosIcSt11char_traitsIcEE5widenEc", ios_widen),
     ("__ZNKSt9basic_iosIcSt11char_traitsIcEE5rdbufEv", ios_rdbuf),
+    ("__ZNSt9basic_iosIcSt11char_traitsIcEE5rdbufEPSt15basic_streambufIcS1_E", ios_set_rdbuf),
     ("__ZNSt6locale7classicEv", locale_classic),
     ("__ZNSt9basic_iosIcSt11char_traitsIcEE5imbueERKSt6locale", ios_imbue),
     ("__ZNKSt9basic_iosIcSt11char_traitsIcEE3eofEv", ios_eof),
@@ -2677,6 +2736,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZStrsIcSt11char_traitsIcEERSt13basic_istreamIT_T0_ES6_RS3_", is_extract_char),
     ("__ZNSi10_M_extractIjEERSiRT_", is_extract_uint),
     ("__ZNSi3getEv", is_get_int),
+    ("__ZNSi3getERSt15basic_streambufIcSt11char_traitsIcEEc", is_get_streambuf_delim),
+    ("__ZNSi3getERSt15basic_streambufIcSt11char_traitsIcEE", is_get_streambuf),
     ("__ZNSi4peekEv", is_peek),
     ("__ZNSiD1Ev", istream_d1),
     ("__ZNSiC2EPSt15basic_streambufIcSt11char_traitsIcEE", istream_ctor_base),

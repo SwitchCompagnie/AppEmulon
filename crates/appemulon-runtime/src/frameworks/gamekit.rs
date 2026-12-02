@@ -514,6 +514,108 @@ fn player_change_name(m: &mut Machine) -> GuestPtr {
     cell
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ChallengeData {
+    issuing_player: Id,
+    receiving_player: Id,
+    state: u32,
+    issue_date: Id,
+    completion_date: Id,
+    message: Id,
+    subject: Id,
+}
+
+fn challenge(m: &mut Machine, this: Id) -> &mut ChallengeData {
+    if m.objc.host::<ChallengeData>(this).is_none() {
+        m.objc.set_host(this, ChallengeData::default());
+    }
+    m.objc.host_mut::<ChallengeData>(this).expect("challenge")
+}
+
+fn challenge_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    challenge(m, this);
+    m.ret_u32(this);
+}
+
+fn challenge_load_received(m: &mut Machine) {
+    let (_cls, _sel, handler): (Class, Sel, GuestPtr) = m.args();
+    let e = gk_error(m, NOT_AUTHENTICATED);
+    call_block_later(m, handler, &[NIL, e]);
+}
+
+macro_rules! challenge_obj {
+    ($get:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = challenge(m, this).$field;
+            m.ret_u32(r);
+        }
+    };
+}
+
+challenge_obj!(challenge_issuing_player, issuing_player);
+challenge_obj!(challenge_receiving_player, receiving_player);
+challenge_obj!(challenge_issue_date, issue_date);
+challenge_obj!(challenge_completion_date, completion_date);
+challenge_obj!(challenge_message, message);
+challenge_obj!(challenge_subject, subject);
+
+fn challenge_state(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = challenge(m, this).state;
+    m.ret_u32(r);
+}
+
+fn challenge_decline(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let d = challenge(m, this);
+    if d.state == 1 {
+        d.state = 3;
+    }
+}
+
+fn challenge_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host::<ChallengeData>(this) {
+        let all = [d.issuing_player, d.receiving_player, d.issue_date, d.completion_date, d.message, d.subject];
+        crate::foundation::util::release_all(m, &all);
+    }
+    free_object(m, this);
+}
+
+fn challenge_event_handler(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    if m.fw.gamekit.challenge_handler == NIL {
+        let o = alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        m.fw.gamekit.challenge_handler = o;
+    }
+    let r = m.fw.gamekit.challenge_handler;
+    m.ret_u32(r);
+}
+
+fn challenge_handler_delegate(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let r = m.fw.gamekit.challenge_delegate;
+    m.ret_u32(r);
+}
+
+fn challenge_handler_set_delegate(m: &mut Machine) {
+    let (_this, _sel, delegate): (Id, Sel, Id) = m.args();
+    m.fw.gamekit.challenge_delegate = delegate;
+}
+
+fn issue_challenge(m: &mut Machine) {
+    let (_this, _sel, _players, _message): (Id, Sel, Id, Id) = m.args();
+}
+
+fn select_challengeable(m: &mut Machine) {
+    let (_this, _sel, _players, handler): (Id, Sel, Id, GuestPtr) = m.args();
+    let e = gk_error(m, NOT_AUTHENTICATED);
+    call_block_later(m, handler, &[NIL, e]);
+}
+
 pub const DATA: &[(&str, DataFn)] = &[("_GKPlayerAuthenticationDidChangeNotificationName", auth_change_name), ("_GKPlayerDidChangeNotificationName", player_change_name)];
 
 pub const CLASSES: &[ClassTemplate] = &[
@@ -595,6 +697,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("playerID", nil_getter),
             ("rank", score_rank),
             ("reportScoreWithCompletionHandler:", report_with_handler),
+            ("issueChallengeToPlayers:message:", issue_challenge),
             ("dealloc", score_dealloc),
         ],
     },
@@ -615,6 +718,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("showsCompletionBanner", ach_banner),
             ("setShowsCompletionBanner:", ach_set_banner),
             ("reportAchievementWithCompletionHandler:", report_with_handler),
+            ("issueChallengeToPlayers:message:", issue_challenge),
+            ("selectChallengeablePlayerIDs:withCompletionHandler:", select_challengeable),
             ("dealloc", ach_dealloc),
         ],
     },
@@ -640,6 +745,30 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("dealloc", board_dealloc),
         ],
     },
+    ClassTemplate {
+        name: "GKChallenge",
+        superclass: Some("NSObject"),
+        class_methods: &[("loadReceivedChallengesWithCompletionHandler:", challenge_load_received)],
+        instance_methods: &[
+            ("init", challenge_init),
+            ("issuingPlayerID", challenge_issuing_player),
+            ("receivingPlayerID", challenge_receiving_player),
+            ("state", challenge_state),
+            ("issueDate", challenge_issue_date),
+            ("completionDate", challenge_completion_date),
+            ("message", challenge_message),
+            ("decline", challenge_decline),
+            ("dealloc", challenge_dealloc),
+        ],
+    },
+    ClassTemplate { name: "GKScoreChallenge", superclass: Some("GKChallenge"), class_methods: &[], instance_methods: &[("score", challenge_subject)] },
+    ClassTemplate { name: "GKAchievementChallenge", superclass: Some("GKChallenge"), class_methods: &[], instance_methods: &[("achievement", challenge_subject)] },
+    ClassTemplate {
+        name: "GKChallengeEventHandler",
+        superclass: Some("NSObject"),
+        class_methods: &[("challengeEventHandler", challenge_event_handler)],
+        instance_methods: &[("delegate", challenge_handler_delegate), ("setDelegate:", challenge_handler_set_delegate)],
+    },
 ];
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -648,4 +777,6 @@ pub struct State {
     matchmaker: Id,
     invite_handler: GuestPtr,
     authenticate_handler: GuestPtr,
+    challenge_handler: Id,
+    challenge_delegate: Id,
 }

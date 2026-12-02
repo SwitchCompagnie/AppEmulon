@@ -145,8 +145,17 @@ fn mutex_destroy(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn valid_mutex(m: &Machine, mx: GuestPtr) -> bool {
+    let sig = m.mem().read_u32(mx);
+    sig == MUTEX_SIG || sig & 0xffff_fff0 == 0x32AA_ABA0
+}
+
 fn mutex_lock(m: &mut Machine) {
     let (mx,): (GuestPtr,) = m.args();
+    if !valid_mutex(m, mx) {
+        m.ret_i32(EINVAL);
+        return;
+    }
     let me = self_handle(m);
     let s = mutex_state(m, mx);
     if s.owner == Some(me) {
@@ -189,6 +198,10 @@ pub fn trylock_now(m: &mut Machine, mx: GuestPtr) -> i32 {
 
 fn mutex_trylock(m: &mut Machine) {
     let (mx,): (GuestPtr,) = m.args();
+    if !valid_mutex(m, mx) {
+        m.ret_i32(EINVAL);
+        return;
+    }
     let r = trylock_now(m, mx);
     m.ret_i32(r);
     if r == EBUSY {
@@ -209,6 +222,10 @@ pub fn init_mutex(m: &mut Machine, mx: GuestPtr, recursive: bool) {
 
 fn mutex_unlock(m: &mut Machine) {
     let (mx,): (GuestPtr,) = m.args();
+    if !valid_mutex(m, mx) {
+        m.ret_i32(EINVAL);
+        return;
+    }
     let me = self_handle(m);
     let s = mutex_state(m, mx);
     if s.owner != Some(me) {
@@ -658,13 +675,26 @@ fn thread_policy_set(m: &mut Machine) {
 
 fn thread_info(m: &mut Machine) {
     let (port, flavor, out, count): (u32, u32, GuestPtr, GuestPtr) = m.args();
-    if flavor != 3 {
+    if flavor != 3 && flavor != 4 {
         m.crash(&format!("thread_info: flavor {flavor} is not implemented yet"));
     }
     let Some(tid) = m.fw.libc.sync.thread_ports.iter().find(|(_, p)| **p == port).map(|(t, _)| *t) else {
         m.ret_i32(4);
         return;
     };
+    if flavor == 4 {
+        if m.mem().read_u32(count) < 6 {
+            m.ret_i32(4);
+            return;
+        }
+        let handle = m.fw.libc.pthread.by_handle.iter().find(|(_, t)| **t == tid).map(|(h, _)| *h).unwrap_or(0);
+        m.mem_mut().write_u64(out, 0x1_0000 + tid as u64);
+        m.mem_mut().write_u64(out + 8, handle as u64);
+        m.mem_mut().write_u64(out + 16, 0);
+        m.mem_mut().write_u32(count, 6);
+        m.ret_i32(0);
+        return;
+    }
     let suspended = if tid == 0 { m.threads.main_suspended } else { m.threads.list.iter().find(|t| t.id == tid).map(|t| t.suspended).unwrap_or(0) };
     let n = m.mem().read_u32(count).min(10);
     m.mem_mut().fill(out, 0, n * 4);

@@ -35,6 +35,7 @@ pub mod gamekit_ui;
 pub mod gamecontroller;
 pub mod iad;
 pub mod mapkit;
+pub mod mapview;
 pub mod messageui;
 pub mod gamekit;
 pub mod mediaplayer;
@@ -160,6 +161,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     audioconverter::FUNCTIONS,
     audiounit::FUNCTIONS,
     security::FUNCTIONS,
+    mapview::FUNCTIONS,
     zlib::FUNCTIONS,
     openal::FUNCTIONS,
     sqlite::FUNCTIONS,
@@ -255,6 +257,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(libc::dispatch::CLASSES);
     v.push(iad::CLASSES);
     v.push(mapkit::CLASSES);
+    v.push(mapview::CLASSES);
     v.push(messageui::CLASSES);
     v.push(eventkit::CLASSES);
     v.push(gamekit_ui::CLASSES);

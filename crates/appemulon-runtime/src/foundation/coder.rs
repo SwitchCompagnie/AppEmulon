@@ -242,6 +242,24 @@ pub fn value(m: &mut Machine, c: Id, key: &str) -> Option<Val> {
     d.archive.entries.get(idx)?.values.iter().find(|(k, _)| k == key).map(|x| x.1.clone())
 }
 
+pub fn current_index(m: &mut Machine, c: Id) -> Option<usize> {
+    data(m, c).stack.last().copied()
+}
+
+pub fn root_index(m: &mut Machine, c: Id) -> Option<usize> {
+    let d = data(m, c);
+    let top = d.archive.entries.get(d.archive.root)?;
+    match top.values.iter().find(|(k, _)| k == "root").map(|x| &x.1) {
+        Some(Val::Obj(i)) => Some(*i),
+        _ => None,
+    }
+}
+
+pub fn entry_at(m: &mut Machine, c: Id, i: usize) -> Option<(Vec<String>, Vec<(String, Val)>, Option<Val>)> {
+    let e = data(m, c).archive.entries.get(i)?;
+    Some((e.classes.clone(), e.values.clone(), e.prim.clone()))
+}
+
 pub fn values_named(m: &mut Machine, c: Id, key: &str) -> Vec<Val> {
     let d = data(m, c);
     let Some(idx) = d.stack.last().copied() else {

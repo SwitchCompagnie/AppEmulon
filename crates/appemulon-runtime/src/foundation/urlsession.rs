@@ -26,6 +26,10 @@ struct ConfigData {
     pipelining: bool,
     discretionary: bool,
     protocols: Id,
+    launch_events: bool,
+    service_type: u32,
+    container: Id,
+    proxy: Id,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -35,6 +39,7 @@ struct SessionData {
     queue: Id,
     next_task: u32,
     invalidated: bool,
+    tasks: Vec<Id>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -68,7 +73,7 @@ fn config_mut(m: &mut Machine, this: Id) -> &mut ConfigData {
 }
 
 fn retain_config_objects(m: &mut Machine, c: &ConfigData) {
-    for o in [c.identifier, c.headers, c.cache, c.cookies, c.protocols] {
+    for o in [c.identifier, c.headers, c.cache, c.cookies, c.protocols, c.container, c.proxy] {
         objc::retain(m, o);
     }
 }
@@ -92,6 +97,10 @@ fn new_config(m: &mut Machine, cls: Class, identifier: Id, ephemeral: bool) -> I
         pipelining: false,
         discretionary: false,
         protocols: NIL,
+        launch_events: true,
+        service_type: 0,
+        container: NIL,
+        proxy: NIL,
     };
     let o = alloc_object(m, cls);
     m.objc.set_host(o, c);
@@ -129,7 +138,7 @@ fn config_copy(m: &mut Machine) {
 fn config_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(c) = m.objc.host::<ConfigData>(this).copied() {
-        for o in [c.identifier, c.headers, c.cache, c.cookies, c.protocols] {
+        for o in [c.identifier, c.headers, c.cache, c.cookies, c.protocols, c.container, c.proxy] {
             objc::release(m, o);
         }
     }
@@ -223,6 +232,10 @@ config_bool!(config_cellular, config_set_cellular, cellular);
 config_bool!(config_set_cookies_flag, config_set_set_cookies_flag, set_cookies);
 config_bool!(config_pipelining, config_set_pipelining, pipelining);
 config_bool!(config_discretionary, config_set_discretionary, discretionary);
+config_bool!(config_launch_events, config_set_launch_events, launch_events);
+config_u32!(config_service_type, config_set_service_type, service_type);
+config_object!(config_container, config_set_container, container);
+config_object!(config_proxy, config_set_proxy, proxy);
 
 fn config_identifier(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
@@ -242,7 +255,7 @@ fn new_session(m: &mut Machine, cls: Class, cfg: Id, delegate: Id, queue: Id) ->
     let delegate = objc::retain(m, delegate);
     let queue = objc::retain(m, queue);
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, SessionData { config: cfg, delegate, queue, next_task: 1, invalidated: false });
+    m.objc.set_host(o, SessionData { config: cfg, delegate, queue, next_task: 1, invalidated: false, tasks: Vec::new() });
     o
 }
 
@@ -290,6 +303,36 @@ fn session_queue(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = session(m, this).queue;
     m.ret_u32(r);
+}
+
+fn session_get_tasks(m: &mut Machine) {
+    let (this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    let (tasks, queue) = {
+        let s = session(m, this);
+        (s.tasks.clone(), s.queue)
+    };
+    let mut groups: [Vec<Id>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    let upload = objc::class_named(m, "NSURLSessionUploadTask");
+    let download = objc::class_named(m, "NSURLSessionDownloadTask");
+    for t in tasks {
+        if task(m, t).state == STATE_COMPLETED {
+            continue;
+        }
+        let cls = objc::isa(m, t);
+        let g = if m.objc.is_subclass(cls, upload) {
+            1
+        } else if m.objc.is_subclass(cls, download) {
+            2
+        } else {
+            0
+        };
+        groups[g].push(t);
+    }
+    let mut arrays = Vec::new();
+    for g in &groups {
+        arrays.push(super::array::new_array_autoreleased(m, g));
+    }
+    super::ops::enqueue_block_call(m, queue, handler, &arrays, &arrays);
 }
 
 fn session_invalidate(m: &mut Machine) {
@@ -343,6 +386,9 @@ fn make_task(m: &mut Machine, sess: Id, request: Id, handler: GuestPtr, kind: u3
     let o = alloc_object(m, cls);
     let request = objc::retain(m, request);
     objc::retain(m, sess);
+    if let Some(s) = m.objc.host_mut::<SessionData>(sess) {
+        s.tasks.push(o);
+    }
     m.objc.set_host(o, TaskData { session: sess, request, handler, id, state: STATE_SUSPENDED, error: NIL, description: NIL, scheduled: false, response: NIL, body: Vec::new(), received: 0, expected: -1 });
     autorelease(m, o)
 }
@@ -378,6 +424,27 @@ fn upload_task_request_data(m: &mut Machine) {
 
 fn upload_task_request_data_handler(m: &mut Machine) {
     let (this, _sel, req, body, handler): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let req = upload_request(m, req, body);
+    let r = make_task(m, this, req, handler, KIND_UPLOAD);
+    m.ret_u32(r);
+}
+
+fn file_body(m: &mut Machine, file: Id) -> Id {
+    let d = if file == NIL { NIL } else { objc::msg_class(m, "NSData", "dataWithContentsOfURL:", &[file]) };
+    if d == NIL { objc::msg_class(m, "NSData", "data", &[]) } else { d }
+}
+
+fn upload_task_request_file(m: &mut Machine) {
+    let (this, _sel, req, file): (Id, Sel, Id, Id) = m.args();
+    let body = file_body(m, file);
+    let req = upload_request(m, req, body);
+    let r = make_task(m, this, req, 0, KIND_UPLOAD);
+    m.ret_u32(r);
+}
+
+fn upload_task_request_file_handler(m: &mut Machine) {
+    let (this, _sel, req, file, handler): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let body = file_body(m, file);
     let req = upload_request(m, req, body);
     let r = make_task(m, this, req, handler, KIND_UPLOAD);
     m.ret_u32(r);
@@ -700,6 +767,9 @@ fn task_set_description(m: &mut Machine) {
 fn task_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some((s, r, h, e, d, resp)) = m.objc.host::<TaskData>(this).map(|t| (t.session, t.request, t.handler, t.error, t.description, t.response)) {
+        if let Some(sd) = m.objc.host_mut::<SessionData>(s) {
+            sd.tasks.retain(|t| *t != this);
+        }
         if h != 0 {
             crate::libc::blocks::release_block(m, h);
         }
@@ -751,6 +821,14 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setHTTPShouldUsePipelining:", config_set_pipelining),
             ("isDiscretionary", config_discretionary),
             ("setDiscretionary:", config_set_discretionary),
+            ("sessionSendsLaunchEvents", config_launch_events),
+            ("setSessionSendsLaunchEvents:", config_set_launch_events),
+            ("networkServiceType", config_service_type),
+            ("setNetworkServiceType:", config_set_service_type),
+            ("sharedContainerIdentifier", config_container),
+            ("setSharedContainerIdentifier:", config_set_container),
+            ("connectionProxyDictionary", config_proxy),
+            ("setConnectionProxyDictionary:", config_set_proxy),
             ("dealloc", config_dealloc),
         ],
     },
@@ -772,6 +850,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("dataTaskWithURL:completionHandler:", data_task_url_handler),
             ("uploadTaskWithRequest:fromData:", upload_task_request_data),
             ("uploadTaskWithRequest:fromData:completionHandler:", upload_task_request_data_handler),
+            ("uploadTaskWithRequest:fromFile:", upload_task_request_file),
+            ("getTasksWithCompletionHandler:", session_get_tasks),
+            ("uploadTaskWithRequest:fromFile:completionHandler:", upload_task_request_file_handler),
             ("downloadTaskWithRequest:", download_task_request),
             ("downloadTaskWithRequest:completionHandler:", download_task_request_handler),
             ("downloadTaskWithURL:", download_task_url),
