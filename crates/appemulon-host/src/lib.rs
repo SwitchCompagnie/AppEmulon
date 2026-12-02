@@ -6,8 +6,9 @@ pub mod gl {
 pub mod controls;
 mod overlay;
 mod pad;
+mod panel;
 
-pub use controls::{parse_pad_script, PadAxis, PadButton, PadInput};
+pub use controls::{parse_key_script, parse_pad_script, PadAxis, PadButton, PadInput};
 
 #[cfg(not(target_os = "macos"))]
 #[path = "context_glutin.rs"]
@@ -59,7 +60,6 @@ pub enum HostEvent {
     Lean { x: f32, y: f32 },
     Text(String),
     Key(HostKey),
-    Tilt(f32),
     RotateDevice,
     Quit,
 }
@@ -67,11 +67,62 @@ pub enum HostEvent {
 const SIDEBAR: u32 = 56;
 const ICON: u32 = 40;
 const ICON_TOP: u32 = 14;
+const ICON_GAP: u32 = 12;
+const ICON_COUNT: u32 = 2;
 const SIDEBAR_BG: [u8; 3] = [16, 16, 26];
+const ICON_ACTIVE_BG: [u8; 3] = [86, 52, 128];
 
-fn icon_hit(x: f64, y: f64) -> bool {
+fn icon_top(i: u32) -> u32 {
+    ICON_TOP + i * (ICON + ICON_GAP)
+}
+
+fn sidebar_icon(x: f64, y: f64) -> Option<u32> {
     let x0 = ((SIDEBAR - ICON) / 2) as f64;
-    x >= x0 && x < x0 + ICON as f64 && y >= ICON_TOP as f64 && y < (ICON_TOP + ICON) as f64
+    if x < x0 || x >= x0 + ICON as f64 {
+        return None;
+    }
+    (0..ICON_COUNT).find(|i| y >= icon_top(*i) as f64 && y < (icon_top(*i) + ICON) as f64)
+}
+
+fn paint_icon(size: u32, bg: [u8; 3], covered: impl Fn(f32, f32) -> bool) -> Vec<u8> {
+    let mut out = vec![0u8; (size * size * 4) as usize];
+    for py in 0..size {
+        for px in 0..size {
+            let mut n = 0u32;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    if covered(px as f32 + (sx as f32 + 0.5) / 4.0, py as f32 + (sy as f32 + 0.5) / 4.0) {
+                        n += 1;
+                    }
+                }
+            }
+            let a = n * 255 / 16;
+            let o = ((py * size + px) * 4) as usize;
+            for k in 0..3 {
+                out[o + k] = ((255 * a + bg[k] as u32 * (255 - a)) / 255) as u8;
+            }
+            out[o + 3] = 255;
+        }
+    }
+    out
+}
+
+fn controls_icon(size: u32, bg: [u8; 3]) -> Vec<u8> {
+    let s = size as f32;
+    let rounded = |x: f32, y: f32, c: (f32, f32), half: (f32, f32), r: f32| {
+        let dx = ((x - c.0).abs() - (half.0 - r)).max(0.0);
+        let dy = ((y - c.1).abs() - (half.1 - r)).max(0.0);
+        dx * dx + dy * dy <= r * r
+    };
+    let disc = |x: f32, y: f32, c: (f32, f32), r: f32| (x - c.0).powi(2) + (y - c.1).powi(2) <= r * r;
+    paint_icon(size, bg, |x, y| {
+        let (u, v) = (x / s, y / s);
+        let body = rounded(u, v, (0.5, 0.46), (0.38, 0.17), 0.13) || disc(u, v, (0.25, 0.6), 0.14) || disc(u, v, (0.75, 0.6), 0.14);
+        let (dx, dy) = ((u - 0.28).abs(), (v - 0.47).abs());
+        let cross = (dx <= 0.03 && dy <= 0.09) || (dy <= 0.03 && dx <= 0.09);
+        let buttons = disc(u, v, (0.69, 0.41), 0.045) || disc(u, v, (0.78, 0.51), 0.045);
+        body && !cross && !buttons
+    })
 }
 
 fn rotate_icon(size: u32) -> Vec<u8> {
@@ -103,26 +154,7 @@ fn rotate_icon(size: u32) -> Vec<u8> {
         let in_phone = dx.abs() <= pw && dy.abs() <= ph && !(dx.abs() <= pw - pt && dy.abs() <= ph - pt);
         on_arc || in_tri((x, y)) || in_phone
     };
-    let mut out = vec![0u8; (size * size * 4) as usize];
-    for py in 0..size {
-        for px in 0..size {
-            let mut n = 0u32;
-            for sy in 0..4 {
-                for sx in 0..4 {
-                    if covered(px as f32 + (sx as f32 + 0.5) / 4.0, py as f32 + (sy as f32 + 0.5) / 4.0) {
-                        n += 1;
-                    }
-                }
-            }
-            let a = n * 255 / 16;
-            let o = ((py * size + px) * 4) as usize;
-            for k in 0..3 {
-                out[o + k] = ((255 * a + SIDEBAR_BG[k] as u32 * (255 - a)) / 255) as u8;
-            }
-            out[o + 3] = 255;
-        }
-    }
-    out
+    paint_icon(size, SIDEBAR_BG, covered)
 }
 
 #[derive(Default)]
@@ -130,8 +162,7 @@ struct Chrome {
     game_fbo: u32,
     game_tex: u32,
     game_size: (u32, u32),
-    icon_fbo: u32,
-    icon_tex: u32,
+    icons: Vec<(u32, u32)>,
     filter: Option<Filter>,
     filter_tried: bool,
 }
@@ -221,14 +252,13 @@ struct App {
     cursor: PhysicalPosition<f64>,
     pressed: bool,
     focused: bool,
-    tilt_left: bool,
-    tilt_right: bool,
     monitor: Option<PhysicalSize<u32>>,
     redraw: bool,
     controls: controls::Controls,
     render_scale: u32,
     shift: bool,
-    state_requests: Vec<StateRequest>,
+    typing: bool,
+    held_keys: std::collections::HashMap<winit::keyboard::PhysicalKey, String>,
 }
 
 const SCREEN_MARGIN_W: u32 = 40;
@@ -274,33 +304,190 @@ impl App {
         self.events.push(HostEvent::Touch { phase, x, y });
     }
 
-    fn mapping_event(&mut self, event: &WindowEvent) -> bool {
-        use winit::keyboard::{Key, NamedKey};
+    fn release_mouse(&mut self) {
+        if self.pressed {
+            self.pressed = false;
+            self.touch(TouchPhase::Ended);
+        }
+    }
+
+    fn toggle_panel(&mut self) {
+        self.release_mouse();
+        self.controls.toggle_panel(&mut self.events);
+        self.update_hover();
+        self.redraw = true;
+    }
+
+    fn area(&self) -> (usize, usize) {
+        let (w, h) = self.game_area();
+        (w as usize, h as usize)
+    }
+
+    fn panel_hit(&self) -> controls::Hit {
+        match self.controls.panel_view() {
+            Some(v) => panel::hit(&v, self.area(), self.cursor.x - SIDEBAR as f64, self.cursor.y),
+            None => controls::Hit::Outside,
+        }
+    }
+
+    fn update_hover(&mut self) -> bool {
+        let hit = self.panel_hit();
+        self.controls.panel_hover(hit)
+    }
+
+    fn edit_mouse(&mut self, event: &WindowEvent) -> bool {
+        use winit::event::MouseScrollDelta;
+        if !self.controls.editing() {
+            return false;
+        }
+        let in_game = self.cursor.x >= SIDEBAR as f64;
         match event {
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed && !event.repeat && event.logical_key == Key::Named(NamedKey::F3) => {
-                if self.pressed {
-                    self.pressed = false;
-                    self.touch(TouchPhase::Ended);
-                }
-                self.controls.toggle_mapping(&mut self.events);
-            }
-            _ if !self.controls.is_mapping() => return false,
-            WindowEvent::KeyboardInput { event, .. } if event.logical_key == Key::Named(NamedKey::Escape) => {
-                if event.state == ElementState::Pressed && !event.repeat {
-                    self.controls.mapping_escape(&mut self.events);
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = *position;
+                if !self.update_hover() {
+                    return true;
                 }
             }
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } if self.cursor.x >= SIDEBAR as f64 => {
-                let (x, y) = self.normalized_cursor();
-                self.controls.mapping_click(x, y);
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } if in_game => {
+                if self.controls.picking() {
+                    let (x, y) = self.normalized_cursor();
+                    self.controls.mapping_click(x, y);
+                } else if self.controls.is_panel() {
+                    let hit = self.panel_hit();
+                    self.controls.panel_click(hit, &mut self.events);
+                }
+                self.update_hover();
             }
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } => self.controls.mapping_remove(),
-            WindowEvent::MouseInput { button: MouseButton::Left | MouseButton::Right, .. } if self.cursor.x >= SIDEBAR as f64 => {}
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } if in_game => {
+                if self.controls.is_panel() && !self.controls.picking() {
+                    let hit = self.panel_hit();
+                    self.controls.panel_right_click(hit);
+                } else {
+                    self.controls.mapping_remove();
+                }
+                self.update_hover();
+            }
+            WindowEvent::MouseInput { button: MouseButton::Left | MouseButton::Right, .. } if in_game => {}
+            WindowEvent::MouseWheel { delta, .. } => {
+                let y = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => *y as f64,
+                    MouseScrollDelta::PixelDelta(p) => p.y / 24.0,
+                };
+                let lines = if y == 0.0 { 0 } else { -(y.signum() * y.abs().ceil()) as i32 };
+                let visible = panel::geometry(self.area()).visible;
+                self.controls.panel_scroll(lines, visible);
+                self.update_hover();
+            }
             _ => return false,
         }
         self.redraw = true;
         true
     }
+
+    fn keyboard(&mut self, event: &winit::event::KeyEvent) {
+        let down = event.state == ElementState::Pressed;
+        let name = if down {
+            let name = key_name(event, self.shift);
+            if let Some(n) = &name {
+                self.held_keys.insert(event.physical_key, n.clone());
+            }
+            name
+        } else {
+            self.held_keys.remove(&event.physical_key)
+        };
+        let text = if down { event.text.as_ref().map(|t| t.to_string()).filter(|t| !t.is_empty() && t.chars().all(|c| !c.is_control())) } else { None };
+        self.key(name.as_deref(), down, event.repeat, text);
+    }
+
+    fn key(&mut self, name: Option<&str>, down: bool, repeat: bool, text: Option<String>) {
+        let base = name.map(|n| n.strip_prefix("shift+").unwrap_or(n));
+        if down && !repeat {
+            match base {
+                Some("f1") => {
+                    self.toggle_panel();
+                    return;
+                }
+                Some("f3") => {
+                    self.release_mouse();
+                    self.controls.toggle_mapping(&mut self.events);
+                    self.redraw = true;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if self.controls.editing() {
+            if let (true, false, Some(n)) = (down, repeat, name) {
+                self.controls.edit_key(n, &mut self.events);
+                self.update_hover();
+            }
+            self.redraw = true;
+            return;
+        }
+        let edit = base.and_then(host_key);
+        let for_text = down && self.typing && (edit.is_some() || text.is_some());
+        if !for_text {
+            if let Some(n) = name {
+                if self.controls.key(n, down, &mut self.events) {
+                    return;
+                }
+            }
+        }
+        if down {
+            if let Some(k) = edit {
+                self.events.push(HostEvent::Key(k));
+            } else if let Some(t) = text {
+                self.events.push(HostEvent::Text(t));
+            }
+        }
+    }
+}
+
+fn named_key(n: &winit::keyboard::NamedKey) -> String {
+    use winit::keyboard::NamedKey;
+    match n {
+        NamedKey::ArrowUp => "up".to_string(),
+        NamedKey::ArrowDown => "down".to_string(),
+        NamedKey::ArrowLeft => "left".to_string(),
+        NamedKey::ArrowRight => "right".to_string(),
+        NamedKey::Control => "ctrl".to_string(),
+        _ => format!("{n:?}").to_lowercase(),
+    }
+}
+
+fn key_name(event: &winit::event::KeyEvent, shift: bool) -> Option<String> {
+    use winit::keyboard::{Key, NamedKey};
+    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+    match event.key_without_modifiers() {
+        Key::Character(s) => {
+            let mut chars = s.chars();
+            let c = chars.next()?;
+            if chars.next().is_some() {
+                return None;
+            }
+            Some(if c.is_alphanumeric() { c.to_lowercase().collect() } else { format!("u+{:04x}", c as u32) })
+        }
+        Key::Named(n) => {
+            let base = named_key(&n);
+            Some(if shift && n != NamedKey::Shift { format!("shift+{base}") } else { base })
+        }
+        _ => None,
+    }
+}
+
+fn host_key(name: &str) -> Option<HostKey> {
+    Some(match name {
+        "backspace" => HostKey::Backspace,
+        "delete" => HostKey::Delete,
+        "enter" => HostKey::Enter,
+        "escape" => HostKey::Escape,
+        "tab" => HostKey::Tab,
+        "left" => HostKey::Left,
+        "right" => HostKey::Right,
+        "home" => HostKey::Home,
+        "end" => HostKey::End,
+        _ => return None,
+    })
 }
 
 impl ApplicationHandler for App {
@@ -314,13 +501,23 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, _el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        if self.mapping_event(&event) {
+        if let WindowEvent::KeyboardInput { event, .. } = &event {
+            self.keyboard(event);
+            return;
+        }
+        if self.edit_mouse(&event) {
             return;
         }
         match event {
             WindowEvent::CloseRequested => self.events.push(HostEvent::Quit),
             WindowEvent::RedrawRequested | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => self.redraw = true,
-            WindowEvent::Focused(f) => self.focused = f,
+            WindowEvent::Focused(f) => {
+                self.focused = f;
+                if !f {
+                    self.held_keys.clear();
+                    self.controls.release_keys(&mut self.events);
+                }
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = position;
                 if self.pressed {
@@ -333,11 +530,11 @@ impl ApplicationHandler for App {
                 button: MouseButton::Left,
                 ..
             } => match state {
-                ElementState::Pressed if self.cursor.x < SIDEBAR as f64 => {
-                    if icon_hit(self.cursor.x, self.cursor.y) {
-                        self.events.push(HostEvent::RotateDevice);
-                    }
-                }
+                ElementState::Pressed if self.cursor.x < SIDEBAR as f64 => match sidebar_icon(self.cursor.x, self.cursor.y) {
+                    Some(0) => self.events.push(HostEvent::RotateDevice),
+                    Some(_) => self.toggle_panel(),
+                    None => {}
+                },
                 ElementState::Pressed if !self.pressed => {
                     self.pressed = true;
                     self.touch(TouchPhase::Began);
@@ -351,52 +548,6 @@ impl ApplicationHandler for App {
                 _ => {}
             },
             WindowEvent::ModifiersChanged(m) => self.shift = m.state().shift_key(),
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed && !event.repeat && state_key(&event.logical_key, self.shift).is_some() => {
-                if let Some(r) = state_key(&event.logical_key, self.shift) {
-                    self.state_requests.push(r);
-                }
-            }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed && !event.repeat && event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::F2) => {
-                self.events.push(HostEvent::RotateDevice);
-            }
-            WindowEvent::KeyboardInput { event, .. }
-                if !event.repeat && matches!(event.logical_key, winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowLeft | winit::keyboard::NamedKey::ArrowRight)) =>
-            {
-                let down = event.state == ElementState::Pressed;
-                let left = event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowLeft);
-                if left {
-                    self.tilt_left = down;
-                } else {
-                    self.tilt_right = down;
-                }
-                self.events.push(HostEvent::Tilt(self.tilt_right as i32 as f32 - self.tilt_left as i32 as f32));
-                if down {
-                    self.events.push(HostEvent::Key(if left { HostKey::Left } else { HostKey::Right }));
-                }
-            }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                use winit::keyboard::{Key, NamedKey};
-                let key = match &event.logical_key {
-                    Key::Named(NamedKey::Backspace) => Some(HostKey::Backspace),
-                    Key::Named(NamedKey::Delete) => Some(HostKey::Delete),
-                    Key::Named(NamedKey::Enter) => Some(HostKey::Enter),
-                    Key::Named(NamedKey::Escape) => Some(HostKey::Escape),
-                    Key::Named(NamedKey::Tab) => Some(HostKey::Tab),
-                    Key::Named(NamedKey::ArrowLeft) => Some(HostKey::Left),
-                    Key::Named(NamedKey::ArrowRight) => Some(HostKey::Right),
-                    Key::Named(NamedKey::Home) => Some(HostKey::Home),
-                    Key::Named(NamedKey::End) => Some(HostKey::End),
-                    _ => None,
-                };
-                match key {
-                    Some(k) => self.events.push(HostEvent::Key(k)),
-                    None => {
-                        if let Some(t) = event.text.as_ref().filter(|t| t.chars().all(|c| !c.is_control())) {
-                            self.events.push(HostEvent::Text(t.to_string()));
-                        }
-                    }
-                }
-            }
             WindowEvent::CursorLeft { .. } if self.pressed => {
                 self.pressed = false;
                 self.touch(TouchPhase::Ended);
@@ -404,22 +555,6 @@ impl ApplicationHandler for App {
             }
             _ => {}
         }
-    }
-}
-
-fn state_key(key: &winit::keyboard::Key, shift: bool) -> Option<StateRequest> {
-    use winit::keyboard::{Key, NamedKey};
-    let Key::Named(k) = key else { return None };
-    match (k, shift) {
-        (NamedKey::F5, _) => Some(StateRequest::Save(1)),
-        (NamedKey::F6, true) => Some(StateRequest::Save(2)),
-        (NamedKey::F7, true) => Some(StateRequest::Save(3)),
-        (NamedKey::F8, true) => Some(StateRequest::Save(4)),
-        (NamedKey::F9, _) => Some(StateRequest::Load(1)),
-        (NamedKey::F10, true) => Some(StateRequest::Load(2)),
-        (NamedKey::F11, true) => Some(StateRequest::Load(3)),
-        (NamedKey::F12, true) => Some(StateRequest::Load(4)),
-        _ => None,
     }
 }
 
@@ -458,14 +593,13 @@ impl Host {
             cursor: PhysicalPosition::new(0.0, 0.0),
             pressed: false,
             focused: true,
-            tilt_left: false,
-            tilt_right: false,
             monitor: None,
             redraw: false,
             controls: controls::Controls::default(),
             render_scale: 1,
             shift: false,
-            state_requests: Vec::new(),
+            typing: false,
+            held_keys: std::collections::HashMap::new(),
         };
         for _ in 0..200 {
             if app.gfx.is_some() || app.error.is_some() {
@@ -495,11 +629,60 @@ impl Host {
     }
 
     pub fn take_state_request(&mut self) -> Option<StateRequest> {
-        if self.app.state_requests.is_empty() {
-            None
-        } else {
-            Some(self.app.state_requests.remove(0))
+        self.app.controls.take_state()
+    }
+
+    pub fn set_typing(&mut self, typing: bool) {
+        self.app.typing = typing;
+    }
+
+    pub fn inject_key(&mut self, name: &str, down: bool) {
+        self.app.key(Some(name), down, false, None);
+    }
+
+    pub fn actions(&self) -> Vec<controls::ActionInfo> {
+        self.app.controls.actions()
+    }
+
+    pub fn press_action(&mut self, index: usize, down: bool) -> Result<(), String> {
+        self.app.controls.press_action(index, down, &mut self.app.events)
+    }
+
+    pub fn action_vector(&mut self, index: usize, x: f32, y: f32) -> Result<(), String> {
+        self.app.controls.action_vector(index, x, y, &mut self.app.events)
+    }
+
+    pub fn read_window(&mut self) -> Option<(u32, u32, Vec<u8>)> {
+        self.draw_chrome();
+        let size = self.app.gfx.as_ref()?.window.inner_size();
+        let (w, h) = (size.width, size.height);
+        if w == 0 || h == 0 {
+            return None;
         }
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let g = &self.gl;
+        unsafe {
+            let (mut read, mut pack, mut align) = (0i32, 0i32, 4i32);
+            g.GetIntegerv(gl::READ_FRAMEBUFFER_BINDING, &mut read);
+            g.GetIntegerv(gl::PIXEL_PACK_BUFFER_BINDING, &mut pack);
+            g.GetIntegerv(gl::PACK_ALIGNMENT, &mut align);
+            g.BindFramebuffer(gl::READ_FRAMEBUFFER, 0);
+            g.BindBuffer(gl::PIXEL_PACK_BUFFER, 0);
+            g.PixelStorei(gl::PACK_ALIGNMENT, 1);
+            g.ReadPixels(0, 0, w as i32, h as i32, gl::RGBA, gl::UNSIGNED_BYTE, px.as_mut_ptr().cast());
+            g.PixelStorei(gl::PACK_ALIGNMENT, align);
+            g.BindBuffer(gl::PIXEL_PACK_BUFFER, pack as u32);
+            g.BindFramebuffer(gl::READ_FRAMEBUFFER, read as u32);
+        }
+        let row = w as usize * 4;
+        let mut flipped = Vec::with_capacity(px.len());
+        for r in (0..h as usize).rev() {
+            flipped.extend_from_slice(&px[r * row..(r + 1) * row]);
+        }
+        for p in flipped.chunks_exact_mut(4) {
+            p[3] = 255;
+        }
+        Some((w, h, flipped))
     }
 
     pub fn set_touch_points(&mut self, points: Vec<(f32, f32)>) {
@@ -580,16 +763,18 @@ impl Host {
             g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, draw as u32);
             g.BindTexture(gl::TEXTURE_2D, bound as u32);
         }
-        let own_icon = self.chrome.icon_fbo == 0;
-        let (icon_tex, icon_fbo) = if own_icon { self.make_icon() } else { (self.chrome.icon_tex, self.chrome.icon_fbo) };
-        self.blit_window(fbo, 0, (w, h), icon_fbo);
+        let own_icons = self.chrome.icons.is_empty();
+        let icons = if own_icons { self.make_icons() } else { self.chrome.icons.clone() };
+        self.blit_window(fbo, 0, (w, h), &self.icon_fbos(&icons));
         let g = &self.gl;
         unsafe {
             g.DeleteFramebuffers(1, &fbo);
             g.DeleteTextures(1, &tex);
-            if own_icon {
-                g.DeleteFramebuffers(1, &icon_fbo);
-                g.DeleteTextures(1, &icon_tex);
+            if own_icons {
+                for (t, f) in &icons {
+                    g.DeleteFramebuffers(1, f);
+                    g.DeleteTextures(1, t);
+                }
             }
         }
         if let Some(g) = &self.app.gfx {
@@ -668,10 +853,18 @@ impl Host {
     }
 
 
-    fn make_icon(&self) -> (u32, u32) {
+    fn make_icons(&self) -> Vec<(u32, u32)> {
+        [rotate_icon(ICON), controls_icon(ICON, SIDEBAR_BG), controls_icon(ICON, ICON_ACTIVE_BG)].iter().map(|px| self.make_icon(px)).collect()
+    }
+
+    fn icon_fbos(&self, icons: &[(u32, u32)]) -> Vec<u32> {
+        let controls = if self.app.controls.is_panel() { 2 } else { 1 };
+        [0, controls].iter().filter_map(|i| icons.get(*i).map(|(_, f)| *f)).collect()
+    }
+
+    fn make_icon(&self, px: &[u8]) -> (u32, u32) {
         let g = &self.gl;
         let icon = ICON as i32;
-        let px = rotate_icon(ICON);
         let (mut tex, mut fbo) = (0u32, 0u32);
         unsafe {
             let (mut bound, mut draw, mut align) = (0i32, 0i32, 4i32);
@@ -697,15 +890,15 @@ impl Host {
             return;
         }
         let game = self.game_framebuffer();
-        if self.chrome.icon_fbo == 0 {
-            (self.chrome.icon_tex, self.chrome.icon_fbo) = self.make_icon();
+        if self.chrome.icons.is_empty() {
+            self.chrome.icons = self.make_icons();
         }
         if !self.chrome.filter_tried {
             self.chrome.filter_tried = true;
             self.chrome.filter = unsafe { compile_filter(&self.gl) };
         }
-        let (tex, size, icon) = (self.chrome.game_tex, self.framebuffer_size(), self.chrome.icon_fbo);
-        self.blit_window(game, tex, size, icon);
+        let (tex, size, icons) = (self.chrome.game_tex, self.framebuffer_size(), self.icon_fbos(&self.chrome.icons));
+        self.blit_window(game, tex, size, &icons);
         let (aw, ah) = self.app.game_area();
         self.app.controls.set_aspect(aw as f32 / ah as f32);
         let now = self.start.elapsed().as_secs_f64();
@@ -782,7 +975,7 @@ impl Host {
         }
     }
 
-    fn blit_window(&self, game: u32, game_tex: u32, src: (u32, u32), icon_fbo: u32) {
+    fn blit_window(&self, game: u32, game_tex: u32, src: (u32, u32), icons: &[u32]) {
         let (w, h) = (src.0 as i32, src.1 as i32);
         if w <= 0 || h <= 0 {
             return;
@@ -818,9 +1011,11 @@ impl Host {
             g.ClearColor(SIDEBAR_BG[0] as f32 / 255.0, SIDEBAR_BG[1] as f32 / 255.0, SIDEBAR_BG[2] as f32 / 255.0, 1.0);
             g.Clear(gl::COLOR_BUFFER_BIT);
             g.Disable(gl::SCISSOR_TEST);
-            let (x0, y0) = ((s - icon) / 2, ah - ICON_TOP as i32 - icon);
-            g.BindFramebuffer(gl::READ_FRAMEBUFFER, icon_fbo);
-            g.BlitFramebuffer(0, 0, icon, icon, x0, y0, x0 + icon, y0 + icon, gl::COLOR_BUFFER_BIT, gl::NEAREST);
+            for (i, fbo) in icons.iter().enumerate() {
+                let (x0, y0) = ((s - icon) / 2, ah - icon_top(i as u32) as i32 - icon);
+                g.BindFramebuffer(gl::READ_FRAMEBUFFER, *fbo);
+                g.BlitFramebuffer(0, 0, icon, icon, x0, y0, x0 + icon, y0 + icon, gl::COLOR_BUFFER_BIT, gl::NEAREST);
+            }
             g.BindFramebuffer(gl::READ_FRAMEBUFFER, read as u32);
             g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, draw as u32);
             if scissor_on {

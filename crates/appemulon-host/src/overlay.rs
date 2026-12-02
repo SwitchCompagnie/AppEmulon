@@ -51,26 +51,42 @@ const GLYPHS: &[(char, [u8; 7])] = &[
     ('/', [0b00000, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b00000]),
     ('_', [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b11111]),
     ('=', [0b00000, 0b00000, 0b11111, 0b00000, 0b11111, 0b00000, 0b00000]),
+    ('&', [0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101]),
+    ('"', [0b01010, 0b01010, 0b01010, 0b00000, 0b00000, 0b00000, 0b00000]),
+    ('#', [0b01010, 0b01010, 0b11111, 0b01010, 0b11111, 0b01010, 0b01010]),
+    ('*', [0b00000, 0b00100, 0b10101, 0b01110, 0b10101, 0b00100, 0b00000]),
+    ('<', [0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010]),
+    ('>', [0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000]),
+    ('[', [0b01110, 0b01000, 0b01000, 0b01000, 0b01000, 0b01000, 0b01110]),
+    (']', [0b01110, 0b00010, 0b00010, 0b00010, 0b00010, 0b00010, 0b01110]),
+    (';', [0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b00100, 0b01000]),
+    ('%', [0b11000, 0b11001, 0b00010, 0b00100, 0b01000, 0b10011, 0b00011]),
+    ('^', [0b00100, 0b01010, 0b10001, 0b00000, 0b00000, 0b00000, 0b00000]),
+    ('|', [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100]),
+    ('@', [0b01110, 0b10001, 0b10111, 0b10101, 0b10111, 0b10000, 0b01110]),
+    ('$', [0b00100, 0b01111, 0b10100, 0b01110, 0b00101, 0b11110, 0b00100]),
+    ('~', [0b00000, 0b00000, 0b01000, 0b10101, 0b00010, 0b00000, 0b00000]),
+    ('\\', [0b00000, 0b10000, 0b01000, 0b00100, 0b00010, 0b00001, 0b00000]),
 ];
 
 const PIXEL: usize = 2;
 const PAD: usize = 6;
-const PANEL: [u8; 3] = [24, 22, 36];
-const ACCENT: [u8; 3] = [154, 95, 214];
-const INK: [u8; 3] = [245, 240, 255];
+pub(crate) const PANEL: [u8; 3] = [24, 22, 36];
+pub(crate) const ACCENT: [u8; 3] = [154, 95, 214];
+pub(crate) const INK: [u8; 3] = [245, 240, 255];
 
-struct Image {
-    w: usize,
-    h: usize,
-    rgb: Vec<u8>,
+pub(crate) struct Image {
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) rgb: Vec<u8>,
 }
 
 impl Image {
-    fn new(w: usize, h: usize, fill: [u8; 3]) -> Image {
+    pub(crate) fn new(w: usize, h: usize, fill: [u8; 3]) -> Image {
         Image { w, h, rgb: fill.repeat(w * h) }
     }
 
-    fn rect(&mut self, x: usize, y: usize, w: usize, h: usize, c: [u8; 3]) {
+    pub(crate) fn rect(&mut self, x: usize, y: usize, w: usize, h: usize, c: [u8; 3]) {
         for yy in y..(y + h).min(self.h) {
             for xx in x..(x + w).min(self.w) {
                 let o = (yy * self.w + xx) * 3;
@@ -79,17 +95,41 @@ impl Image {
         }
     }
 
-    fn frame(&mut self, c: [u8; 3]) {
+    pub(crate) fn frame(&mut self, c: [u8; 3]) {
         let (w, h) = (self.w, self.h);
         self.rect(0, 0, w, 1, c);
         self.rect(0, h - 1, w, 1, c);
         self.rect(0, 0, 1, h, c);
         self.rect(w - 1, 0, 1, h, c);
     }
+
+    pub(crate) fn text(&mut self, x: usize, y: usize, text: &str, scale: usize, c: [u8; 3]) {
+        for (i, ch) in text.chars().enumerate() {
+            for (r, bits) in glyph(ch).iter().enumerate() {
+                for col in 0..5 {
+                    if bits & (0b10000 >> col) != 0 {
+                        self.rect(x + (i * 6 + col) * scale, y + r * scale, scale, scale, c);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn base_letter(c: char) -> char {
+    match c {
+        'à' | 'á' | 'â' | 'ä' | 'À' | 'Á' | 'Â' | 'Ä' => 'A',
+        'é' | 'è' | 'ê' | 'ë' | 'É' | 'È' | 'Ê' | 'Ë' => 'E',
+        'î' | 'ï' | 'Î' | 'Ï' => 'I',
+        'ô' | 'ö' | 'Ô' | 'Ö' => 'O',
+        'ù' | 'ú' | 'û' | 'ü' | 'Ù' | 'Ú' | 'Û' | 'Ü' => 'U',
+        'ç' | 'Ç' => 'C',
+        _ => c.to_ascii_uppercase(),
+    }
 }
 
 fn glyph(c: char) -> [u8; 7] {
-    let c = c.to_ascii_uppercase();
+    let c = base_letter(c);
     GLYPHS.iter().find(|(g, _)| *g == c).map(|(_, rows)| *rows).unwrap_or([0; 7])
 }
 
@@ -118,16 +158,7 @@ fn text_image(text: &str, bg: [u8; 3], border: [u8; 3]) -> Image {
     img.frame(border);
     for (li, line) in lines.iter().enumerate() {
         let x0 = PAD + (w - 2 * PAD - (line.chars().count() * 6 * PIXEL).saturating_sub(PIXEL)) / 2;
-        for (i, c) in line.chars().enumerate() {
-            let rows = glyph(c);
-            for (r, bits) in rows.iter().enumerate() {
-                for col in 0..5 {
-                    if bits & (0b10000 >> col) != 0 {
-                        img.rect(x0 + (i * 6 + col) * PIXEL, PAD + (li * 10 + r) * PIXEL, PIXEL, PIXEL, INK);
-                    }
-                }
-            }
-        }
+        img.text(x0, PAD + li * 10 * PIXEL, line, PIXEL, INK);
     }
     img
 }
@@ -146,6 +177,7 @@ enum Anchor {
     Top,
     Bottom,
     Center(f32, f32),
+    TopLeft(usize, usize),
 }
 
 pub struct Overlay {
@@ -160,7 +192,8 @@ impl Overlay {
         Overlay { tex: 0, fbo: 0, key: Vec::new(), slots: Vec::new() }
     }
 
-    fn build(&mut self, g: &gl::Gles2, items: &[OverlayItem], area_w: usize) {
+    fn build(&mut self, g: &gl::Gles2, items: &[OverlayItem], area: (usize, usize)) {
+        let area_w = area.0;
         let key: Vec<String> = items
             .iter()
             .map(|i| match i {
@@ -168,6 +201,7 @@ impl Overlay {
                 OverlayItem::Hint(t) => format!("h{t}"),
                 OverlayItem::Marker(t, _, _) => format!("m{t}"),
                 OverlayItem::Cursor(_, _, p) => format!("c{p}"),
+                OverlayItem::Panel(v) => format!("p{}x{}{v:?}", area.0, area.1),
             })
             .collect();
         let mut images = Vec::new();
@@ -178,6 +212,10 @@ impl Overlay {
                 OverlayItem::Hint(t) => (text_image(&fit(t, area_w), PANEL, ACCENT), Anchor::Bottom),
                 OverlayItem::Marker(t, x, y) => (text_image(t, ACCENT, INK), Anchor::Center(*x, *y)),
                 OverlayItem::Cursor(x, y, p) => (cursor_image(*p), Anchor::Center(*x, *y)),
+                OverlayItem::Panel(v) => {
+                    let (img, x, y) = crate::panel::render(v, area);
+                    (img, Anchor::TopLeft(x, y))
+                }
             };
             images.push(img);
             anchors.push(anchor);
@@ -233,7 +271,7 @@ impl Overlay {
             return;
         }
         let (aw, ah) = area;
-        self.build(g, items, aw.max(1) as usize);
+        self.build(g, items, (aw.max(1) as usize, ah.max(1) as usize));
         unsafe {
             let (mut read, mut draw) = (0i32, 0i32);
             g.GetIntegerv(gl::READ_FRAMEBUFFER_BINDING, &mut read);
@@ -251,6 +289,7 @@ impl Overlay {
                         (left + (nx * aw as f32) as i32 - w / 2).clamp(left, (left + aw - w).max(left)),
                         (ah - (ny * ah as f32) as i32 - h / 2).clamp(0, (ah - h).max(0)),
                     ),
+                    Anchor::TopLeft(px, py) => (left + *px as i32, ah - *py as i32 - h),
                 };
                 g.BlitFramebuffer(0, sy, w, sy + h, x, y, x + w, y + h, gl::COLOR_BUFFER_BIT, gl::NEAREST);
             }

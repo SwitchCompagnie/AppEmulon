@@ -469,7 +469,7 @@ pub fn gravity(m: &Machine) -> (f64, f64, f64) {
         return g;
     }
     let max = if m.fw.uikit.tilt_angle > 0.0 { m.fw.uikit.tilt_angle } else { 30.0 }.to_radians();
-    let roll = (m.fw.uikit.tilt + m.fw.uikit.lean.0).clamp(-1.0, 1.0) as f64 * max;
+    let roll = m.fw.uikit.lean.0.clamp(-1.0, 1.0) as f64 * max;
     let pitch = m.fw.uikit.lean.1.clamp(-1.0, 1.0) as f64 * max;
     tilted(resting_gravity(m), roll, pitch)
 }
