@@ -176,7 +176,7 @@ pub fn class_in_app(m: &Machine, cls: u32) -> bool {
 
 pub fn class_for_name(m: &Machine, n: &str) -> u32 {
     let cls = m.objc.class_named(n).unwrap_or(0);
-    if cls != 0 && !class_in_app(m, cls) && crate::dyld::absent_on_ios5(n) {
+    if cls != 0 && !class_in_app(m, cls) && crate::dyld::absent_on_ios5(m, n) {
         0
     } else {
         cls
