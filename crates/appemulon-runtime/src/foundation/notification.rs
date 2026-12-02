@@ -226,6 +226,199 @@ fn note_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
+const POST_WHEN_IDLE: u32 = 1;
+const POST_ASAP: u32 = 2;
+const POST_NOW: u32 = 3;
+const COALESCE_ON_NAME: u32 = 1;
+const COALESCE_ON_SENDER: u32 = 2;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct QueuedNotification {
+    note: Id,
+    style: u32,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct NotificationQueueData {
+    center: Id,
+    queued: Vec<QueuedNotification>,
+    flush_pending: bool,
+}
+
+fn note_name_object(m: &mut Machine, note: Id) -> (Id, Id) {
+    if let Some(r) = m.objc.host::<NotificationData>(note).map(|d| (d.name, d.object)) {
+        return r;
+    }
+    let name = objc::msg(m, note, "name", &[]);
+    let object = objc::msg(m, note, "object", &[]);
+    (name, object)
+}
+
+fn queue_init_with_center(m: &mut Machine) {
+    let (this, _sel, center): (Id, Sel, Id) = m.args();
+    let center = objc::retain(m, center);
+    m.objc.set_host(this, NotificationQueueData { center, queued: Vec::new(), flush_pending: false });
+    m.ret_u32(this);
+}
+
+fn queue_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let center = objc::msg_class(m, "NSNotificationCenter", "defaultCenter", &[]);
+    let center = objc::retain(m, center);
+    m.objc.set_host(this, NotificationQueueData { center, queued: Vec::new(), flush_pending: false });
+    m.ret_u32(this);
+}
+
+fn default_queue(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let tid = crate::thread::current_id(m);
+    if let Some(q) = m.fw.foundation.notification_queues.get(&tid).copied() {
+        m.ret_u32(q);
+        return;
+    }
+    let center = objc::msg_class(m, "NSNotificationCenter", "defaultCenter", &[]);
+    let o = objc::msg(m, cls, "alloc", &[]);
+    let o = objc::msg(m, o, "initWithNotificationCenter:", &[center]);
+    m.objc.refcounts.remove(&o);
+    m.fw.foundation.notification_queues.insert(tid, o);
+    m.ret_u32(o);
+}
+
+fn coalesce_matches(m: &mut Machine, queued: Id, note: Id, mask: u32) -> bool {
+    if mask & (COALESCE_ON_NAME | COALESCE_ON_SENDER) == 0 {
+        return queued == note;
+    }
+    let (qn, qo) = note_name_object(m, queued);
+    let (nn, no) = note_name_object(m, note);
+    if mask & COALESCE_ON_SENDER != 0 && qo != no {
+        return false;
+    }
+    if mask & COALESCE_ON_NAME != 0 && !obj_equal(m, qn, nn) {
+        return false;
+    }
+    true
+}
+
+fn dequeue_matching(m: &mut Machine, queue: Id, note: Id, mask: u32) {
+    let Some(list) = m.objc.host_mut::<NotificationQueueData>(queue).map(|d| std::mem::take(&mut d.queued)) else {
+        return;
+    };
+    let mut keep = Vec::new();
+    let mut dropped = Vec::new();
+    for q in list {
+        if coalesce_matches(m, q.note, note, mask) {
+            dropped.push(q.note);
+        } else {
+            keep.push(q);
+        }
+    }
+    if let Some(d) = m.objc.host_mut::<NotificationQueueData>(queue) {
+        keep.append(&mut d.queued);
+        d.queued = keep;
+    }
+    for n in dropped {
+        objc::release(m, n);
+    }
+}
+
+fn queue_center(m: &Machine, queue: Id) -> Id {
+    m.objc.host::<NotificationQueueData>(queue).map(|d| d.center).unwrap_or(NIL)
+}
+
+fn schedule_flush(m: &mut Machine, queue: Id) {
+    let pending = match m.objc.host_mut::<NotificationQueueData>(queue) {
+        Some(d) => std::mem::replace(&mut d.flush_pending, true),
+        None => return,
+    };
+    if !pending {
+        let s = objc::sel(m, "_appemulonPostQueued:");
+        crate::foundation::runloop::schedule_perform_current(m, queue, s, NIL, 0.0);
+    }
+}
+
+fn enqueue(m: &mut Machine, queue: Id, note: Id, style: u32, mask: u32) {
+    if note == NIL {
+        m.crash("-[NSNotificationQueue enqueueNotification:postingStyle:] called with a nil notification");
+    }
+    if m.objc.host::<NotificationQueueData>(queue).is_none() {
+        m.crash("NSNotificationQueue used without being initialized");
+    }
+    if mask != 0 {
+        dequeue_matching(m, queue, note, mask);
+    }
+    match style {
+        POST_NOW => {
+            let center = queue_center(m, queue);
+            objc::retain(m, note);
+            objc::msg(m, center, "postNotification:", &[note]);
+            objc::release(m, note);
+        }
+        POST_ASAP | POST_WHEN_IDLE => {
+            let note = objc::retain(m, note);
+            if let Some(d) = m.objc.host_mut::<NotificationQueueData>(queue) {
+                d.queued.push(QueuedNotification { note, style });
+            }
+            schedule_flush(m, queue);
+        }
+        other => m.crash(&format!("NSNotificationQueue posting style {other} is not a valid NSPostingStyle")),
+    }
+}
+
+fn enqueue_style(m: &mut Machine) {
+    let (this, _sel, note, style): (Id, Sel, Id, u32) = m.args();
+    enqueue(m, this, note, style, COALESCE_ON_NAME | COALESCE_ON_SENDER);
+}
+
+fn enqueue_full(m: &mut Machine) {
+    let (this, _sel, note, style, mask, _modes): (Id, Sel, Id, u32, u32, Id) = m.args();
+    enqueue(m, this, note, style, mask);
+}
+
+fn dequeue_notifications(m: &mut Machine) {
+    let (this, _sel, note, mask): (Id, Sel, Id, u32) = m.args();
+    dequeue_matching(m, this, note, mask);
+}
+
+fn take_style(m: &mut Machine, queue: Id, style: u32) -> Vec<Id> {
+    let Some(d) = m.objc.host_mut::<NotificationQueueData>(queue) else {
+        return Vec::new();
+    };
+    let (take, keep): (Vec<QueuedNotification>, Vec<QueuedNotification>) = std::mem::take(&mut d.queued).into_iter().partition(|q| q.style == style);
+    d.queued = keep;
+    take.into_iter().map(|q| q.note).collect()
+}
+
+fn post_queued(m: &mut Machine) {
+    let (this, _sel, _arg): (Id, Sel, Id) = m.args();
+    if let Some(d) = m.objc.host_mut::<NotificationQueueData>(this) {
+        d.flush_pending = false;
+    }
+    let center = queue_center(m, this);
+    let asap = take_style(m, this, POST_ASAP);
+    let idle = if asap.is_empty() { take_style(m, this, POST_WHEN_IDLE) } else { Vec::new() };
+    for note in asap.into_iter().chain(idle) {
+        objc::msg(m, center, "postNotification:", &[note]);
+        objc::release(m, note);
+    }
+    let remaining = m.objc.host::<NotificationQueueData>(this).is_some_and(|d| !d.queued.is_empty());
+    if remaining {
+        schedule_flush(m, this);
+    }
+}
+
+fn queue_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host_mut::<NotificationQueueData>(this) {
+        let center = d.center;
+        let notes: Vec<Id> = std::mem::take(&mut d.queued).into_iter().map(|q| q.note).collect();
+        objc::release(m, center);
+        for n in notes {
+            objc::release(m, n);
+        }
+    }
+    free_object(m, this);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "NSNotificationCenter",
@@ -253,6 +446,20 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("object", note_object),
             ("userInfo", note_user_info),
             ("dealloc", note_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "NSNotificationQueue",
+        superclass: Some("NSObject"),
+        class_methods: &[("defaultQueue", default_queue)],
+        instance_methods: &[
+            ("init", queue_init),
+            ("initWithNotificationCenter:", queue_init_with_center),
+            ("enqueueNotification:postingStyle:", enqueue_style),
+            ("enqueueNotification:postingStyle:coalesceMask:forModes:", enqueue_full),
+            ("dequeueNotificationsMatching:coalesceMask:", dequeue_notifications),
+            ("_appemulonPostQueued:", post_queued),
+            ("dealloc", queue_dealloc),
         ],
     },
 ];

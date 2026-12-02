@@ -10,6 +10,7 @@ pub enum Kind {
     Connection,
     Task,
     Block { queue: Id, handler: GuestPtr },
+    DataBlock { queue: Id, handler: GuestPtr },
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -201,6 +202,14 @@ pub fn start_task(m: &mut Machine, task: Id, req: Id) {
 }
 
 pub fn start_block(m: &mut Machine, req: Id, queue: Id, handler: GuestPtr) {
+    start_handler(m, req, queue, handler, false);
+}
+
+pub fn start_data_block(m: &mut Machine, req: Id, queue: Id, handler: GuestPtr) {
+    start_handler(m, req, queue, handler, true);
+}
+
+fn start_handler(m: &mut Machine, req: Id, queue: Id, handler: GuestPtr, data_first: bool) {
     let job = match build_request(m, req) {
         Ok(r) => Job::start(r),
         Err(f) => failed_job(f),
@@ -208,7 +217,7 @@ pub fn start_block(m: &mut Machine, req: Id, queue: Id, handler: GuestPtr) {
     let handler = crate::libc::blocks::copy_block(m, handler);
     let queue = objc::retain(m, queue);
     let tid = crate::thread::current_id(m);
-    m.fw.net.conns.push(Active { owner: NIL, job, tid, kind: Kind::Block { queue, handler }, scheduled: false });
+    m.fw.net.conns.push(Active { owner: NIL, job, tid, kind: if data_first { Kind::DataBlock { queue, handler } } else { Kind::Block { queue, handler } }, scheduled: false });
 }
 
 pub fn cancel(m: &mut Machine, owner: Id) {
@@ -227,7 +236,7 @@ pub fn pump(m: &mut Machine) {
     while i < m.fw.net.conns.len() {
         let (owner, tid, scheduled, has, done, is_block) = {
             let a = &m.fw.net.conns[i];
-            (a.owner, a.tid, a.scheduled, a.job.has_events(), a.job.complete(), matches!(a.kind, Kind::Block { .. }))
+            (a.owner, a.tid, a.scheduled, a.job.has_events(), a.job.complete(), matches!(a.kind, Kind::Block { .. } | Kind::DataBlock { .. }))
         };
         if is_block {
             if done {
@@ -254,7 +263,11 @@ fn thread_alive(m: &Machine, tid: u32) -> bool {
 }
 
 fn finish_block(m: &mut Machine, a: Active) {
-    let Kind::Block { queue, handler } = a.kind else { return };
+    let (queue, handler, data_first) = match a.kind {
+        Kind::Block { queue, handler } => (queue, handler, false),
+        Kind::DataBlock { queue, handler } => (queue, handler, true),
+        Kind::Connection | Kind::Task => return,
+    };
     let got = http::drain(&a.job);
     objc::push_pool(m);
     for r in &got.redirects {
@@ -274,7 +287,8 @@ fn finish_block(m: &mut Machine, a: Active) {
             (NIL, NIL, error_object(m, &f))
         }
     };
-    crate::foundation::ops::enqueue_block_call(m, queue, handler, &[resp, data, err], &[resp, data, err]);
+    let args = if data_first { [data, resp, err] } else { [resp, data, err] };
+    crate::foundation::ops::enqueue_block_call(m, queue, handler, &args, &[resp, data, err]);
     objc::pop_pool(m);
     crate::libc::blocks::release_block(m, handler);
     objc::release(m, queue);

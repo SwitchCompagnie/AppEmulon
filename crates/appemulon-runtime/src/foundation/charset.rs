@@ -17,6 +17,7 @@ pub enum CharSet {
     Inverted(Box<CharSet>),
     Union(Vec<CharSet>),
     Intersection(Vec<CharSet>),
+    NonBase,
 }
 
 impl CharSet {
@@ -36,6 +37,7 @@ impl CharSet {
             CharSet::Inverted(inner) => !inner.contains(c),
             CharSet::Union(v) => v.iter().any(|s| s.contains(c)),
             CharSet::Intersection(v) => v.iter().all(|s| s.contains(c)),
+            CharSet::NonBase => ch.is_some_and(unicode_normalization::char::is_combining_mark),
         }
     }
 }
@@ -75,6 +77,7 @@ predefined!(alphanumeric, CharSet::Alphanumeric);
 predefined!(punctuation, CharSet::Punctuation);
 predefined!(uppercase, CharSet::Uppercase);
 predefined!(lowercase, CharSet::Lowercase);
+predefined!(non_base, CharSet::NonBase);
 
 fn with_characters_in_string(m: &mut Machine) {
     let (cls, _sel, s): (Class, Sel, Id) = m.args();
@@ -207,6 +210,7 @@ const PREDEFINED: &[(&str, crate::HostFn)] = &[
     ("punctuationCharacterSet", punctuation),
     ("uppercaseLetterCharacterSet", uppercase),
     ("lowercaseLetterCharacterSet", lowercase),
+    ("nonBaseCharacterSet", non_base),
     ("characterSetWithCharactersInString:", with_characters_in_string),
     ("characterSetWithRange:", with_range),
 ];

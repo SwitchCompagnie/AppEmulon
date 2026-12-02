@@ -101,13 +101,67 @@ fn global_domain(m: &mut Machine) -> Id {
     m.fw.foundation.defaults_global
 }
 
-fn lookup(m: &mut Machine, key: Id) -> Id {
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SuiteDefaults {
+    name: String,
+    registered: Id,
+}
+
+fn suite_name(m: &Machine, this: Id) -> Option<String> {
+    m.objc.host::<SuiteDefaults>(this).map(|d| d.name.clone())
+}
+
+fn domain_for(m: &mut Machine, this: Id) -> Id {
+    match suite_name(m, this) {
+        Some(name) => named_domain(m, &name),
+        None => store(m),
+    }
+}
+
+fn registered_for(m: &mut Machine, this: Id) -> Id {
+    store(m);
+    m.objc.host::<SuiteDefaults>(this).map(|d| d.registered).unwrap_or(m.fw.foundation.defaults_registered)
+}
+
+fn init_defaults(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    store(m);
+    m.ret_u32(this);
+}
+
+fn init_with_suite_name(m: &mut Machine) {
+    let (this, _sel, suite): (Id, Sel, Id) = m.args();
+    store(m);
+    let name = if suite == NIL { String::new() } else { super::string::to_rust(m, suite) };
+    if !name.is_empty() && name != m.bundle.identifier() && name != "NSGlobalDomain" {
+        let registered = super::dictionary::new_mutable_dict(m, &[]);
+        m.objc.set_host(this, SuiteDefaults { name, registered });
+    }
+    m.ret_u32(this);
+}
+
+fn defaults_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(r) = m.objc.host::<SuiteDefaults>(this).map(|d| d.registered) {
+        objc::release(m, r);
+    }
+    objc::free_object(m, this);
+}
+
+fn lookup(m: &mut Machine, this: Id, key: Id) -> Id {
+    if let Some(name) = suite_name(m, this) {
+        let d = named_domain(m, &name);
+        let v = super::dictionary::get(m, d, key);
+        if v != NIL {
+            return v;
+        }
+    }
     let s = store(m);
     let v = super::dictionary::get(m, s, key);
     if v != NIL {
         return v;
     }
-    let reg = m.fw.foundation.defaults_registered;
+    let reg = registered_for(m, this);
     let v = super::dictionary::get(m, reg, key);
     if v != NIL {
         return v;
@@ -117,13 +171,13 @@ fn lookup(m: &mut Machine, key: Id) -> Id {
 }
 
 fn object_for_key(m: &mut Machine) {
-    let (_this, _sel, key): (Id, Sel, Id) = m.args();
-    let r = lookup(m, key);
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let r = lookup(m, this, key);
     m.ret_u32(r);
 }
 
-fn typed<T: 'static>(m: &mut Machine, key: Id, class: &str) -> Id {
-    let v = lookup(m, key);
+fn typed<T: 'static>(m: &mut Machine, this: Id, key: Id, class: &str) -> Id {
+    let v = lookup(m, this, key);
     let _ = std::marker::PhantomData::<T>;
     if v != NIL && objc::is_kind_of(m, v, class) {
         v
@@ -133,8 +187,8 @@ fn typed<T: 'static>(m: &mut Machine, key: Id, class: &str) -> Id {
 }
 
 fn string_for_key(m: &mut Machine) {
-    let (_this, _sel, key): (Id, Sel, Id) = m.args();
-    let v = lookup(m, key);
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let v = lookup(m, this, key);
     let r = if v == NIL {
         NIL
     } else if objc::is_kind_of(m, v, "NSString") {
@@ -148,37 +202,37 @@ fn string_for_key(m: &mut Machine) {
 }
 
 fn array_for_key(m: &mut Machine) {
-    let (_this, _sel, key): (Id, Sel, Id) = m.args();
-    let r = typed::<()>(m, key, "NSArray");
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let r = typed::<()>(m, this, key, "NSArray");
     m.ret_u32(r);
 }
 
 fn dictionary_for_key(m: &mut Machine) {
-    let (_this, _sel, key): (Id, Sel, Id) = m.args();
-    let r = typed::<()>(m, key, "NSDictionary");
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let r = typed::<()>(m, this, key, "NSDictionary");
     m.ret_u32(r);
 }
 
 fn data_for_key(m: &mut Machine) {
-    let (_this, _sel, key): (Id, Sel, Id) = m.args();
-    let r = typed::<()>(m, key, "NSData");
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let r = typed::<()>(m, this, key, "NSData");
     m.ret_u32(r);
 }
 
-fn number_value(m: &mut Machine, key: Id) -> NumberData {
-    let v = lookup(m, key);
+fn number_value(m: &mut Machine, this: Id, key: Id) -> NumberData {
+    let v = lookup(m, this, key);
     super::number::number_of(m, v).unwrap_or(NumberData::Int(0))
 }
 
 fn integer_for_key(m: &mut Machine) {
-    let (_this, _sel, key): (Id, Sel, Id) = m.args();
-    let n = number_value(m, key);
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let n = number_value(m, this, key);
     m.ret_i32(n.as_i64() as i32);
 }
 
 fn bool_for_key(m: &mut Machine) {
-    let (_this, _sel, key): (Id, Sel, Id) = m.args();
-    let v = lookup(m, key);
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let v = lookup(m, this, key);
     let r = if v != NIL && objc::is_kind_of(m, v, "NSString") {
         let s = super::string::to_rust(m, v).to_lowercase();
         s == "yes" || s == "true" || s.parse::<i64>().is_ok_and(|x| x != 0)
@@ -189,19 +243,19 @@ fn bool_for_key(m: &mut Machine) {
 }
 
 fn float_for_key(m: &mut Machine) {
-    let (_this, _sel, key): (Id, Sel, Id) = m.args();
-    let n = number_value(m, key);
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let n = number_value(m, this, key);
     m.ret_f32(n.as_f64() as f32);
 }
 
 fn double_for_key(m: &mut Machine) {
-    let (_this, _sel, key): (Id, Sel, Id) = m.args();
-    let n = number_value(m, key);
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let n = number_value(m, this, key);
     m.ret_f64(n.as_f64());
 }
 
-fn set(m: &mut Machine, key: Id, value: Id) {
-    let s = store(m);
+fn set(m: &mut Machine, this: Id, key: Id, value: Id) {
+    let s = domain_for(m, this);
     if value == NIL {
         objc::msg(m, s, "removeObjectForKey:", &[key]);
     } else {
@@ -212,61 +266,68 @@ fn set(m: &mut Machine, key: Id, value: Id) {
 }
 
 fn set_object_for_key(m: &mut Machine) {
-    let (_this, _sel, value, key): (Id, Sel, Id, Id) = m.args();
-    set(m, key, value);
+    let (this, _sel, value, key): (Id, Sel, Id, Id) = m.args();
+    set(m, this, key, value);
 }
 
-fn set_number(m: &mut Machine, key: Id, n: NumberData) {
+fn set_number(m: &mut Machine, this: Id, key: Id, n: NumberData) {
     let v = super::number::new_number_autoreleased(m, n);
-    set(m, key, v);
+    set(m, this, key, v);
 }
 
 fn set_integer(m: &mut Machine) {
-    let (_this, _sel, v, key): (Id, Sel, i32, Id) = m.args();
-    set_number(m, key, NumberData::Int(v as i64));
+    let (this, _sel, v, key): (Id, Sel, i32, Id) = m.args();
+    set_number(m, this, key, NumberData::Int(v as i64));
 }
 
 fn set_bool(m: &mut Machine) {
-    let (_this, _sel, v, key): (Id, Sel, bool, Id) = m.args();
-    set_number(m, key, NumberData::Bool(v));
+    let (this, _sel, v, key): (Id, Sel, bool, Id) = m.args();
+    set_number(m, this, key, NumberData::Bool(v));
 }
 
 fn set_float(m: &mut Machine) {
-    let (_this, _sel, v, key): (Id, Sel, f32, Id) = m.args();
-    set_number(m, key, NumberData::Float(v));
+    let (this, _sel, v, key): (Id, Sel, f32, Id) = m.args();
+    set_number(m, this, key, NumberData::Float(v));
 }
 
 fn set_double(m: &mut Machine) {
-    let (_this, _sel, v, key): (Id, Sel, f64, Id) = m.args();
-    set_number(m, key, NumberData::Double(v));
+    let (this, _sel, v, key): (Id, Sel, f64, Id) = m.args();
+    set_number(m, this, key, NumberData::Double(v));
 }
 
 fn remove_object_for_key(m: &mut Machine) {
-    let (_this, _sel, key): (Id, Sel, Id) = m.args();
-    set(m, key, NIL);
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    set(m, this, key, NIL);
 }
 
 fn register_defaults(m: &mut Machine) {
-    let (_this, _sel, dict): (Id, Sel, Id) = m.args();
+    let (this, _sel, dict): (Id, Sel, Id) = m.args();
     store(m);
-    let reg = m.fw.foundation.defaults_registered;
+    let reg = registered_for(m, this);
     for (k, v) in super::dictionary::entries(m, dict) {
         super::dictionary::set(m, reg, k, v);
     }
 }
 
 fn synchronize_m(m: &mut Machine) {
-    let r = synchronize(m);
+    let (this, _sel): (Id, Sel) = m.args();
+    let suite = suite_name(m, this).is_none_or(|name| synchronize_domain(m, &name));
+    let r = synchronize(m) && suite;
     m.ret_bool(r);
 }
 
 fn dictionary_representation(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
     let s = store(m);
-    let reg = m.fw.foundation.defaults_registered;
+    let reg = registered_for(m, this);
     let g = global_domain(m);
     let mut pairs = super::dictionary::entries(m, g);
     pairs.extend(super::dictionary::entries(m, reg));
     pairs.extend(super::dictionary::entries(m, s));
+    if let Some(name) = suite_name(m, this) {
+        let d = named_domain(m, &name);
+        pairs.extend(super::dictionary::entries(m, d));
+    }
     let d = super::dictionary::new_dict(m, &pairs);
     let r = objc::autorelease(m, d);
     m.ret_u32(r);
@@ -485,6 +546,9 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
     superclass: Some("NSObject"),
     class_methods: &[("standardUserDefaults", standard)],
     instance_methods: &[
+        ("init", init_defaults),
+        ("initWithSuiteName:", init_with_suite_name),
+        ("dealloc", defaults_dealloc),
         ("objectForKey:", object_for_key),
         ("valueForKey:", object_for_key),
         ("stringForKey:", string_for_key),

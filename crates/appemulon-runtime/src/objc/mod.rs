@@ -335,6 +335,51 @@ fn register_template(m: &mut Machine, t: &ClassTemplate, by_name: &HashMap<&str,
     cls
 }
 
+pub fn allocate_class_pair(m: &mut Machine, superclass: Class, name: &str) -> Class {
+    let cls = m.alloc_static(CLASS_T_SIZE);
+    let meta = m.alloc_static(CLASS_T_SIZE);
+    let (super_meta, root_meta) = if superclass == 0 {
+        (cls, meta)
+    } else {
+        let sm = m.objc.metaclass_of(superclass);
+        let rm = isa(m, sm);
+        (sm, rm)
+    };
+    let super_size = m.objc.classes.get(&superclass).map(|c| c.instance_size).unwrap_or(4);
+    let root_flag = if superclass == 0 { RO_ROOT } else { 0 };
+    let ro = write_class_struct(m, cls, meta, superclass, name, root_flag, super_size);
+    let meta_ro = write_class_struct(m, meta, root_meta, super_meta, name, RO_META | root_flag, CLASS_T_SIZE);
+    let info = |is_meta: bool, superclass: Class, metaclass: Class, instance_size: u32, ro: GuestPtr| ClassInfo {
+        name: name.to_string(),
+        is_meta,
+        superclass,
+        metaclass,
+        instance_size,
+        methods: HashMap::new(),
+        ivars: Vec::new(),
+        protocols: Vec::new(),
+        ro,
+        initialized: false,
+        host: false,
+    };
+    m.objc.classes.insert(cls, info(false, superclass, meta, super_size, ro));
+    m.objc.classes.insert(meta, info(true, super_meta, root_meta, CLASS_T_SIZE, meta_ro));
+    m.objc.class_of_meta.insert(meta, cls);
+    cls
+}
+
+pub fn register_class_pair(m: &mut Machine, cls: Class) -> bool {
+    let Some(name) = m.objc.classes.get(&cls).filter(|c| !c.is_meta).map(|c| c.name.clone()) else {
+        return false;
+    };
+    if m.objc.class_by_name.contains_key(&name) {
+        return false;
+    }
+    m.objc.class_by_name.insert(name, cls);
+    invalidate_caches(m);
+    true
+}
+
 pub fn unimplemented_class(m: &mut Machine, name: &str) -> Class {
     if let Some(c) = m.objc.class_named(name) {
         return c;
@@ -594,6 +639,22 @@ pub fn lookup_from_class(m: &mut Machine, recv: Id, cls: Class, sel: Sel) -> Gue
     forward_or_fail(m, recv, cls, sel)
 }
 
+pub fn lookup_or_resolve(m: &mut Machine, cls: Class, sel: Sel) -> Option<GuestPtr> {
+    if let Some(imp) = m.objc.lookup_imp(cls, sel) {
+        return Some(imp);
+    }
+    let meta = m.objc.classes.get(&cls).is_some_and(|c| c.is_meta);
+    let (class, metaclass) = if meta { (find_class_for_meta(m, cls)?, cls) } else { (cls, m.objc.metaclass_of(cls)) };
+    let resolver = register_sel(m, if meta { "resolveClassMethod:" } else { "resolveInstanceMethod:" });
+    if sel == resolver || m.objc.lookup_imp(metaclass, resolver).is_none() {
+        return None;
+    }
+    let saved = m.cpu.save();
+    msg_send(m, class, resolver, &[sel]);
+    m.cpu.restore(&saved);
+    m.objc.lookup_imp(cls, sel)
+}
+
 fn forward_or_fail(m: &mut Machine, recv: Id, cls: Class, sel: Sel) -> GuestPtr {
     let meta = m.objc.classes.get(&cls).is_some_and(|c| c.is_meta);
     let mut c = cls;
@@ -611,6 +672,9 @@ fn forward_or_fail(m: &mut Machine, recv: Id, cls: Class, sel: Sel) -> GuestPtr 
             ));
         }
         c = m.objc.superclass_of(c);
+    }
+    if let Some(imp) = lookup_or_resolve(m, cls, sel) {
+        return imp;
     }
     let stret = !(m.cpu.reg(0) == recv && m.cpu.reg(1) == sel) && m.cpu.reg(1) == recv && m.cpu.reg(2) == sel;
     let fwd_target = self::sel(m, "forwardingTargetForSelector:");

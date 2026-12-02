@@ -179,26 +179,29 @@ pub fn alloc_fd(m: &mut Machine, fd: Fd) -> i32 {
     n
 }
 
+fn open(m: &mut Machine) {
+    let (path, flags, _mode): (GuestPtr, i32, u32) = m.args();
+    let r = open_path(m, path, flags);
+    m.ret_i32(r);
+}
+
 fn open_dprotected_np(m: &mut Machine) {
-    let (_path, _flags, class, _dpflags): (GuestPtr, i32, i32, i32) = m.args();
-    if !(0..=7).contains(&class) {
+    let (path, flags, class, _dpflags, _mode): (GuestPtr, i32, i32, i32, u32) = m.args();
+    if !(-1..=7).contains(&class) {
         set_errno(m, 22);
         m.ret_i32(-1);
         return;
     }
-    open(m);
+    let r = open_path(m, path, flags);
+    m.ret_i32(r);
 }
 
-fn open(m: &mut Machine) {
-    let (path, flags, _mode): (GuestPtr, i32, u32) = m.args();
+fn open_path(m: &mut Machine, path: GuestPtr, flags: i32) -> i32 {
     let Some(path) = super::user_path(m, path) else {
-        m.ret_i32(-1);
-        return;
+        return -1;
     };
     if path == "/dev/urandom" || path == "/dev/random" {
-        let fd = alloc_fd(m, Fd::Random);
-        m.ret_i32(fd);
-        return;
+        return alloc_fd(m, Fd::Random);
     }
     let acc = flags & 3;
     let f = OpenFlags {
@@ -212,20 +215,15 @@ fn open(m: &mut Machine) {
     if m.fs.is_dir(&path) && !f.write {
         if let Some(hp) = m.fs.resolve(&path) {
             if let Ok(file) = File::open(&hp.host) {
-                let fd = alloc_fd(m, Fd::File(file));
-                m.ret_i32(fd);
-                return;
+                return alloc_fd(m, Fd::File(file));
             }
         }
     }
     match open_host(m, &path, &f) {
-        Ok(file) => {
-            let fd = alloc_fd(m, Fd::File(file));
-            m.ret_i32(fd);
-        }
+        Ok(file) => alloc_fd(m, Fd::File(file)),
         Err(e) => {
             set_errno(m, e);
-            m.ret_i32(-1);
+            -1
         }
     }
 }

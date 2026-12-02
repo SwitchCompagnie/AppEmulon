@@ -54,7 +54,7 @@ fn class_description(m: &mut Machine) {
 
 fn class_instances_respond(m: &mut Machine) {
     let (cls, _sel, s): (Class, Sel, Sel) = m.args();
-    let r = m.objc.lookup_imp(cls, s).is_some();
+    let r = objc::lookup_or_resolve(m, cls, s).is_some();
     m.ret_bool(r);
 }
 
@@ -160,7 +160,7 @@ fn is_member_of_class(m: &mut Machine) {
 fn responds_to_selector(m: &mut Machine) {
     let (this, _sel, s): (Id, Sel, Sel) = m.args();
     let c = isa(m, this);
-    let r = m.objc.lookup_imp(c, s).is_some();
+    let r = objc::lookup_or_resolve(m, c, s).is_some();
     m.ret_bool(r);
 }
 

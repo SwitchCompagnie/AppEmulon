@@ -311,6 +311,166 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_ACAccountStoreDidChangeNotification", acc_changed),
 ];
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct AccountData {
+    identifier: Id,
+    account_type: Id,
+    description: Id,
+    username: Id,
+    credential: Id,
+}
+
+fn account_data(m: &mut Machine, this: Id) -> &mut AccountData {
+    if m.objc.host::<AccountData>(this).is_none() {
+        m.objc.set_host(this, AccountData::default());
+    }
+    m.objc.host_mut::<AccountData>(this).expect("ACAccount")
+}
+
+fn account_init_with_type(m: &mut Machine) {
+    let (this, _sel, ty): (Id, Sel, Id) = m.args();
+    let uuid = objc::msg_class(m, "NSUUID", "UUID", &[]);
+    let s = objc::msg(m, uuid, "UUIDString", &[]);
+    let identifier = objc::msg(m, s, "copy", &[]);
+    let account_type = objc::retain(m, ty);
+    m.objc.set_host(this, AccountData { identifier, account_type, ..AccountData::default() });
+    m.ret_u32(this);
+}
+
+fn account_identifier(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = account_data(m, this).identifier;
+    m.ret_u32(r);
+}
+
+fn account_type(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = account_data(m, this).account_type;
+    m.ret_u32(r);
+}
+
+fn account_set_type(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = objc::retain(m, v);
+    let old = std::mem::replace(&mut account_data(m, this).account_type, v);
+    objc::release(m, old);
+}
+
+fn account_description(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = account_data(m, this).description;
+    m.ret_u32(r);
+}
+
+fn copied(m: &mut Machine, v: Id) -> Id {
+    if v == NIL {
+        NIL
+    } else {
+        objc::msg(m, v, "copy", &[])
+    }
+}
+
+fn account_set_description(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = copied(m, v);
+    let old = std::mem::replace(&mut account_data(m, this).description, v);
+    objc::release(m, old);
+}
+
+fn account_username(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = account_data(m, this).username;
+    m.ret_u32(r);
+}
+
+fn account_set_username(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = copied(m, v);
+    let old = std::mem::replace(&mut account_data(m, this).username, v);
+    objc::release(m, old);
+}
+
+fn account_credential(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = account_data(m, this).credential;
+    m.ret_u32(r);
+}
+
+fn account_set_credential(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = objc::retain(m, v);
+    let old = std::mem::replace(&mut account_data(m, this).credential, v);
+    objc::release(m, old);
+}
+
+fn account_full_name(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn account_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host::<AccountData>(this) {
+        let ids = [d.identifier, d.account_type, d.description, d.username, d.credential];
+        for o in ids {
+            objc::release(m, o);
+        }
+    }
+    objc::free_object(m, this);
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct CredentialData {
+    token: Id,
+    secret: Id,
+    refresh: Id,
+    expiry: Id,
+}
+
+fn credential_init_oauth(m: &mut Machine) {
+    let (this, _sel, token, secret): (Id, Sel, Id, Id) = m.args();
+    let token = copied(m, token);
+    let secret = copied(m, secret);
+    m.objc.set_host(this, CredentialData { token, secret, ..CredentialData::default() });
+    m.ret_u32(this);
+}
+
+fn credential_init_oauth2(m: &mut Machine) {
+    let (this, _sel, token, refresh, expiry): (Id, Sel, Id, Id, Id) = m.args();
+    let token = copied(m, token);
+    let refresh = copied(m, refresh);
+    let expiry = objc::retain(m, expiry);
+    m.objc.set_host(this, CredentialData { token, refresh, expiry, ..CredentialData::default() });
+    m.ret_u32(this);
+}
+
+fn credential_token(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<CredentialData>(this).map(|d| d.token).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn credential_set_token(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = copied(m, v);
+    if m.objc.host::<CredentialData>(this).is_none() {
+        m.objc.set_host(this, CredentialData::default());
+    }
+    let old = m.objc.host_mut::<CredentialData>(this).map(|d| std::mem::replace(&mut d.token, v)).unwrap_or(NIL);
+    objc::release(m, old);
+}
+
+fn credential_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host::<CredentialData>(this) {
+        let ids = [d.token, d.secret, d.refresh, d.expiry];
+        for o in ids {
+            objc::release(m, o);
+        }
+    }
+    objc::free_object(m, this);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
 
     ClassTemplate {
@@ -365,5 +525,36 @@ pub const CLASSES: &[ClassTemplate] = &[
         superclass: Some("NSObject"),
         class_methods: &[],
         instance_methods: &[("identifier", type_identifier), ("accountTypeDescription", type_description), ("accessGranted", no), ("dealloc", type_dealloc)],
+    },
+    ClassTemplate {
+        name: "ACAccount",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithAccountType:", account_init_with_type),
+            ("identifier", account_identifier),
+            ("accountType", account_type),
+            ("setAccountType:", account_set_type),
+            ("accountDescription", account_description),
+            ("setAccountDescription:", account_set_description),
+            ("username", account_username),
+            ("setUsername:", account_set_username),
+            ("userFullName", account_full_name),
+            ("credential", account_credential),
+            ("setCredential:", account_set_credential),
+            ("dealloc", account_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "ACAccountCredential",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithOAuthToken:tokenSecret:", credential_init_oauth),
+            ("initWithOAuth2Token:refreshToken:expiryDate:", credential_init_oauth2),
+            ("oauthToken", credential_token),
+            ("setOauthToken:", credential_set_token),
+            ("dealloc", credential_dealloc),
+        ],
     },
 ];

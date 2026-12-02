@@ -27,7 +27,11 @@ const PROP_STREAM_FORMAT: u32 = 8;
 const PROP_ELEMENT_COUNT: u32 = 11;
 const PROP_LATENCY: u32 = 12;
 const PROP_MAX_FRAMES: u32 = 14;
+const PROP_CHANNEL_LAYOUT: u32 = 19;
 const PROP_SET_RENDER_CALLBACK: u32 = 23;
+const LAYOUT_MONO: u32 = (100 << 16) | 1;
+const LAYOUT_STEREO: u32 = (101 << 16) | 2;
+const LAYOUT_STEREO_HEADPHONES: u32 = (102 << 16) | 2;
 const PROP_SHOULD_ALLOCATE: u32 = 51;
 const PROP_ENABLE_IO: u32 = 2003;
 const PROP_SET_INPUT_CALLBACK: u32 = 2005;
@@ -93,6 +97,8 @@ pub struct Unit {
     three_d: bool,
     input_callback: Option<(GuestPtr, GuestPtr)>,
     listeners: Vec<(u32, GuestPtr, GuestPtr)>,
+    #[serde(default)]
+    layouts: HashMap<(u32, u32), u32>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -208,6 +214,7 @@ fn new_unit(m: &mut Machine, sub: u32) -> GuestPtr {
             three_d: sub == SUB_3D_MIXER,
             input_callback: None,
             listeners: Vec::new(),
+            layouts: HashMap::new(),
         },
     );
     h
@@ -387,6 +394,25 @@ fn set_property(m: &mut Machine) {
             }
             0
         }
+        PROP_CHANNEL_LAYOUT => {
+            if size < 12 {
+                ERR_PARAM
+            } else {
+                let tag = m.mem().read_u32(data);
+                if !matches!(tag, LAYOUT_MONO | LAYOUT_STEREO | LAYOUT_STEREO_HEADPHONES) {
+                    m.crash(&format!("AudioUnitSetProperty(AudioChannelLayout) with layout tag {tag:#x} is not implemented yet"));
+                }
+                let channels = format_of(m, u, scope, element).channels;
+                if channels != 0 && channels != tag & 0xffff {
+                    ERR_INVALID_PROPERTY_VALUE
+                } else {
+                    if let Some(unit) = m.fw.audiounit.units.get_mut(&u) {
+                        unit.layouts.insert((scope, element), tag);
+                    }
+                    0
+                }
+            }
+        }
         PROP_SAMPLE_RATE => {
             let r = m.mem().read_f64(data);
             let mut f = format_of(m, u, scope, element);
@@ -465,6 +491,12 @@ fn get_property(m: &mut Machine) {
             write_value(m, data, size_ptr, &v.to_le_bytes())
         }
         PROP_LATENCY => write_value(m, data, size_ptr, &0f64.to_le_bytes()),
+        PROP_CHANNEL_LAYOUT => {
+            let stored = m.fw.audiounit.units.get(&u).and_then(|x| x.layouts.get(&(scope, element)).copied());
+            let tag = stored.unwrap_or(if format_of(m, u, scope, element).channels == 1 { LAYOUT_MONO } else { LAYOUT_STEREO });
+            let bytes: Vec<u8> = [tag, 0, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
+            write_value(m, data, size_ptr, &bytes)
+        }
         PROP_IS_RUNNING => {
             let v = m.fw.audiounit.units.get(&u).map(|x| x.running as u32).unwrap_or(0);
             write_value(m, data, size_ptr, &v.to_le_bytes())

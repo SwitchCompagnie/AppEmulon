@@ -73,6 +73,8 @@ const PREF_TAG: &[u8] = b"appemulon-keychain-item:";
 pub struct KeyData {
     pub bytes: Vec<u8>,
     pub key_type: String,
+    #[serde(default)]
+    pub private: bool,
 }
 
 fn persistent_ref_bytes(item: &Dictionary) -> Option<Vec<u8>> {
@@ -116,9 +118,10 @@ fn key_object(m: &mut Machine, item: &Dictionary) -> Id {
         Some(Value::Integer(i)) => i.as_signed().unwrap_or(0).to_string(),
         _ => String::new(),
     };
+    let private = matches!(item.get("kcls"), Some(Value::String(s)) if s == "1");
     let cls = objc::class_named(m, "SecKey");
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, KeyData { bytes, key_type });
+    m.objc.set_host(o, KeyData { bytes, key_type, private });
     o
 }
 
@@ -232,10 +235,6 @@ fn rsa_public_key(b: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((n, e))
 }
 
-fn rsa_modulus_len(b: &[u8]) -> Option<usize> {
-    rsa_public_key(b).map(|(n, _)| n.len())
-}
-
 fn limbs(be: &[u8]) -> Vec<u32> {
     let mut out = Vec::with_capacity(be.len() / 4 + 1);
     for chunk in be.rchunks(4) {
@@ -327,7 +326,7 @@ fn mod_pow(base: &[u8], exp: &[u8], modulus: &[u8]) -> Vec<u8> {
     to_be(&result, modulus.len())
 }
 
-fn digest_info(padding: u32) -> Option<&'static [u8]> {
+pub fn digest_info(padding: u32) -> Option<&'static [u8]> {
     Some(match padding {
         1 => &[],
         0x8001 => &[0x30, 0x20, 0x30, 0x0c, 0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x05, 0x05, 0x00, 0x04, 0x10],
@@ -373,11 +372,6 @@ fn key_raw_verify(m: &mut Machine) {
         }
     };
     m.ret_i32(if ok { ERR_SUCCESS } else { ERR_SSL_CRYPTO });
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct CertData {
-    der: Vec<u8>,
 }
 
 fn der_element(b: &[u8], i: &mut usize) -> Option<(u8, usize, usize)> {
@@ -448,34 +442,10 @@ fn name_attribute(der: &[u8], name: (usize, usize), oid: &[u8]) -> Option<String
 }
 
 fn cert_der(m: &mut Machine, cert: Id, func: &str) -> Vec<u8> {
-    match m.objc.host::<CertData>(cert) {
+    match m.objc.host::<crate::frameworks::sectrust::CertificateData>(cert) {
         Some(c) => c.der.clone(),
         None => m.crash(&format!("{func} on {cert:#x}, which is not a SecCertificate")),
     }
-}
-
-fn certificate_create_with_data(m: &mut Machine) {
-    let (_allocator, data): (u32, Id) = m.args();
-    if data == NIL {
-        m.ret_u32(NIL);
-        return;
-    }
-    let der = crate::foundation::data::bytes_of(m, data);
-    if certificate_fields(&der).is_none() {
-        m.ret_u32(NIL);
-        return;
-    }
-    let cls = objc::class_named(m, "SecCertificate");
-    let o = alloc_object(m, cls);
-    m.objc.set_host(o, CertData { der });
-    m.ret_u32(o);
-}
-
-fn certificate_copy_data(m: &mut Machine) {
-    let (cert,): (Id,) = m.args();
-    let der = cert_der(m, cert, "SecCertificateCopyData");
-    let r = crate::foundation::data::new_data(m, &der);
-    m.ret_u32(r);
 }
 
 fn certificate_copy_subject_summary(m: &mut Machine) {
@@ -505,8 +475,8 @@ fn key_block_size(m: &mut Machine) {
         let t = k.key_type.clone();
         m.crash(&format!("SecKeyGetBlockSize for key type '{t}' is not implemented yet"));
     }
-    let Some(n) = rsa_modulus_len(&k.bytes) else {
-        m.crash("SecKeyGetBlockSize: the key data is not a PKCS#1 RSA public key");
+    let Some(n) = super::sectrust::parse_rsa_key(&k.bytes).map(|r| r.size()) else {
+        m.crash("SecKeyGetBlockSize: the key data is not a PKCS#1 RSA key");
     };
     m.ret_u32(n as u32);
 }
@@ -751,6 +721,20 @@ sec_constants! {
     k_attr_invisible => "invi",
     k_attr_negative => "nega",
     k_value_ref => "v_Ref",
+    k_attr_key_class => "kcls",
+    k_attr_key_class_public => "0",
+    k_attr_key_class_private => "1",
+    k_attr_key_class_symmetric => "2",
+    k_attr_key_size => "bsiz",
+    k_attr_effective_key_size => "esiz",
+    k_attr_permanent => "perm",
+    k_attr_application_label => "klbl",
+    k_attr_can_encrypt => "encr",
+    k_attr_can_decrypt => "decr",
+    k_attr_can_sign => "sign",
+    k_attr_can_verify => "vrfy",
+    k_private_key_attrs => "private",
+    k_public_key_attrs => "public",
     k_value_persistent_ref => "v_PersistentRef",
     k_tag_extension => "public.filename-extension",
     k_tag_mime => "public.mime-type",
@@ -776,10 +760,195 @@ fn k_random_default(m: &mut Machine) -> GuestPtr {
     p
 }
 
+pub fn new_key(m: &mut Machine, bytes: Vec<u8>, private: bool) -> Id {
+    let cls = objc::class_named(m, "SecKey");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, KeyData { bytes, key_type: "42".to_string(), private });
+    o
+}
+
+fn rsa_key_of(m: &mut Machine, key: Id, what: &str) -> (super::sectrust::RsaKey, bool) {
+    let Some((bytes, key_type, private)) = m.objc.host::<KeyData>(key).map(|k| (k.bytes.clone(), k.key_type.clone(), k.private)) else {
+        m.crash(&format!("{what} on {key:#x}, which is not a SecKey"));
+    };
+    if key_type != "42" {
+        m.crash(&format!("{what} for key type '{key_type}' is not implemented yet"));
+    }
+    let Some(rsa) = super::sectrust::parse_rsa_key(&bytes) else {
+        m.crash(&format!("{what}: the key data is not a PKCS#1 RSA key"));
+    };
+    (rsa, private)
+}
+
+const PADDING_NONE: u32 = 0;
+const PADDING_PKCS1: u32 = 1;
+const PADDING_OAEP: u32 = 2;
+
+fn write_output(m: &mut Machine, out: GuestPtr, out_len: GuestPtr, bytes: &[u8]) -> i32 {
+    if out == 0 || out_len == 0 {
+        return ERR_PARAM;
+    }
+    let cap = m.mem().read_u32(out_len) as usize;
+    if cap < bytes.len() {
+        return ERR_PARAM;
+    }
+    m.mem_mut().write_bytes(out, bytes);
+    m.mem_mut().write_u32(out_len, bytes.len() as u32);
+    ERR_SUCCESS
+}
+
+fn key_encrypt(m: &mut Machine) {
+    let (key, padding, plain, plain_len, cipher, cipher_len): (Id, u32, GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    let (rsa, _) = rsa_key_of(m, key, "SecKeyEncrypt");
+    let k = rsa.size();
+    let input = m.mem().bytes(plain, plain_len).to_vec();
+    let em = match padding {
+        PADDING_NONE => (input.len() <= k).then(|| super::sectrust::left_pad_block(&input, k)),
+        PADDING_PKCS1 => super::sectrust::pkcs1_type2(k, &input),
+        PADDING_OAEP => super::sectrust::oaep_sha1_pad(k, &input),
+        other => m.crash(&format!("SecKeyEncrypt with padding {other:#x} is not implemented yet")),
+    };
+    let Some(out) = em.and_then(|em| super::sectrust::rsa_public_op(&rsa, &em)) else {
+        m.ret_i32(ERR_PARAM);
+        return;
+    };
+    let r = write_output(m, cipher, cipher_len, &out);
+    m.ret_i32(r);
+}
+
+fn key_decrypt(m: &mut Machine) {
+    let (key, padding, cipher, cipher_len, plain, plain_len): (Id, u32, GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    let (rsa, private) = rsa_key_of(m, key, "SecKeyDecrypt");
+    let input = m.mem().bytes(cipher, cipher_len).to_vec();
+    if !private || input.len() != rsa.size() {
+        m.ret_i32(ERR_PARAM);
+        return;
+    }
+    let Some(em) = super::sectrust::rsa_private_op(&rsa, &input) else {
+        m.ret_i32(ERR_PARAM);
+        return;
+    };
+    let out = match padding {
+        PADDING_NONE => Some(em.iter().copied().skip_while(|b| *b == 0).collect()),
+        PADDING_PKCS1 => super::sectrust::pkcs1_type2_unpad(&em),
+        PADDING_OAEP => super::sectrust::oaep_sha1_unpad(&em),
+        other => m.crash(&format!("SecKeyDecrypt with padding {other:#x} is not implemented yet")),
+    };
+    let Some(out) = out else {
+        m.ret_i32(ERR_SSL_CRYPTO);
+        return;
+    };
+    let r = write_output(m, plain, plain_len, &out);
+    m.ret_i32(r);
+}
+
+fn key_raw_sign(m: &mut Machine) {
+    let (key, padding, data, data_len, sig, sig_len): (Id, u32, GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    let (rsa, private) = rsa_key_of(m, key, "SecKeyRawSign");
+    if !private {
+        m.ret_i32(ERR_PARAM);
+        return;
+    }
+    let k = rsa.size();
+    let input = m.mem().bytes(data, data_len).to_vec();
+    let em = if padding == PADDING_NONE {
+        (input.len() <= k).then(|| super::sectrust::left_pad_block(&input, k))
+    } else {
+        let Some(prefix) = digest_info(padding) else {
+            m.crash(&format!("SecKeyRawSign with padding {padding:#x} is not implemented yet"));
+        };
+        super::sectrust::pkcs1_type1(k, &[prefix, input.as_slice()].concat())
+    };
+    let Some(out) = em.and_then(|em| super::sectrust::rsa_private_op(&rsa, &em)) else {
+        m.ret_i32(ERR_PARAM);
+        return;
+    };
+    let r = write_output(m, sig, sig_len, &out);
+    m.ret_i32(r);
+}
+
+fn number_attr(v: Option<&Value>) -> Option<u32> {
+    match v? {
+        Value::Integer(i) => i.as_unsigned().map(|x| x as u32),
+        Value::String(s) => s.parse().ok(),
+        Value::Real(r) => Some(*r as u32),
+        _ => None,
+    }
+}
+
+fn key_generate_pair(m: &mut Machine) {
+    let (params, public_out, private_out): (Id, GuestPtr, GuestPtr) = m.args();
+    let Some(p) = dict_arg(m, params) else {
+        m.ret_i32(ERR_PARAM);
+        return;
+    };
+    let key_type = match p.get("type") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Integer(i)) => i.as_signed().unwrap_or(0).to_string(),
+        _ => String::new(),
+    };
+    if key_type != "42" {
+        m.crash(&format!("SecKeyGeneratePair for key type '{key_type}' is not implemented yet"));
+    }
+    let Some(bits) = number_attr(p.get("bsiz")).filter(|b| (512..=4096).contains(b) && b % 8 == 0) else {
+        m.ret_i32(ERR_PARAM);
+        return;
+    };
+    let Some((public, private)) = super::sectrust::generate_rsa(bits) else {
+        m.crash("SecKeyGeneratePair: the host random number generator failed");
+    };
+    let label = Value::Data(<sha1::Sha1 as sha1::Digest>::digest(&public).to_vec());
+    let common: Dictionary = p.iter().filter(|(k, _)| !is_control(k) && k.as_str() != "public" && k.as_str() != "private" && k.as_str() != "perm").map(|(k, v)| (k.clone(), v.clone())).collect();
+    let top_permanent = flag(&p, "perm");
+    let mut saved = false;
+    for (side, der, class, out) in [("public", public, "0", public_out), ("private", private, "1", private_out)] {
+        let attrs = match p.get(side) {
+            Some(Value::Dictionary(d)) => d.clone(),
+            _ => Dictionary::new(),
+        };
+        let permanent = if attrs.contains_key("perm") { flag(&attrs, "perm") } else { top_permanent };
+        if permanent {
+            let mut item = common.clone();
+            for (k, v) in attrs.iter().filter(|(k, _)| !is_control(k) && k.as_str() != "perm") {
+                item.insert(k.clone(), v.clone());
+            }
+            item.insert("class".into(), Value::String("keys".into()));
+            item.insert("type".into(), Value::String("42".into()));
+            item.insert("kcls".into(), Value::String(class.into()));
+            item.insert("bsiz".into(), Value::Integer(bits.into()));
+            item.insert("esiz".into(), Value::Integer(bits.into()));
+            item.insert("klbl".into(), label.clone());
+            item.insert("perm".into(), Value::Boolean(true));
+            if !item.contains_key("agrp") {
+                if let Some(g) = m.bundle.keychain_access_group() {
+                    item.insert("agrp".into(), Value::String(g));
+                }
+            }
+            item.insert("v_Data".into(), Value::Data(der.clone()));
+            let pref = next_pref(m);
+            item.insert(PREF.into(), Value::String(pref));
+            items(m).push(item);
+            saved = true;
+        }
+        let k = new_key(m, der, class == "1");
+        if out != 0 {
+            m.mem_mut().write_u32(out, k);
+        } else {
+            objc::release(m, k);
+        }
+    }
+    if saved {
+        save(m);
+    }
+    m.ret_i32(ERR_SUCCESS);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
-    ("_SecCertificateCreateWithData", certificate_create_with_data),
-    ("_SecCertificateCopyData", certificate_copy_data),
     ("_SecCertificateCopySubjectSummary", certificate_copy_subject_summary),
+    ("_SecKeyGeneratePair", key_generate_pair),
+    ("_SecKeyEncrypt", key_encrypt),
+    ("_SecKeyDecrypt", key_decrypt),
+    ("_SecKeyRawSign", key_raw_sign),
     ("_SecKeyGetBlockSize", key_block_size),
     ("_SecKeyRawVerify", key_raw_verify),
     ("_SecRandomCopyBytes", random_copy_bytes),
@@ -836,6 +1005,20 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kSecAttrIsInvisible", k_attr_invisible),
     ("_kSecAttrIsNegative", k_attr_negative),
     ("_kSecValueRef", k_value_ref),
+    ("_kSecAttrKeyClass", k_attr_key_class),
+    ("_kSecAttrKeyClassPublic", k_attr_key_class_public),
+    ("_kSecAttrKeyClassPrivate", k_attr_key_class_private),
+    ("_kSecAttrKeyClassSymmetric", k_attr_key_class_symmetric),
+    ("_kSecAttrKeySizeInBits", k_attr_key_size),
+    ("_kSecAttrEffectiveKeySize", k_attr_effective_key_size),
+    ("_kSecAttrIsPermanent", k_attr_permanent),
+    ("_kSecAttrApplicationLabel", k_attr_application_label),
+    ("_kSecAttrCanEncrypt", k_attr_can_encrypt),
+    ("_kSecAttrCanDecrypt", k_attr_can_decrypt),
+    ("_kSecAttrCanSign", k_attr_can_sign),
+    ("_kSecAttrCanVerify", k_attr_can_verify),
+    ("_kSecPrivateKeyAttrs", k_private_key_attrs),
+    ("_kSecPublicKeyAttrs", k_public_key_attrs),
     ("_kSecValuePersistentRef", k_value_persistent_ref),
     ("_kUTTagClassFilenameExtension", k_tag_extension),
     ("_kUTTagClassMIMEType", k_tag_mime),
@@ -843,5 +1026,4 @@ pub const DATA: &[(&str, DataFn)] = &[
 
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "SecKey", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "SecCertificate", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
 ];

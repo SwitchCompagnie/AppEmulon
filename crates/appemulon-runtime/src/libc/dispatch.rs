@@ -918,6 +918,14 @@ fn source_cancel(m: &mut Machine) {
     }
 }
 
+fn source_testcancel(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let Some(cancelled) = m.fw.libc.dispatch.sources.get(&s).map(|x| x.cancelled) else {
+        m.crash(&format!("dispatch_source_testcancel called with {s:#x}, which is not a dispatch source"));
+    };
+    m.ret_i32(cancelled as i32);
+}
+
 fn dispatch_suspend(m: &mut Machine) {
     let (o,): (GuestPtr,) = m.args();
     if let Some(x) = m.fw.libc.dispatch.sources.get_mut(&o) {
@@ -1099,6 +1107,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_dispatch_source_set_timer", source_set_timer),
     ("_dispatch_source_set_event_handler", source_set_event_handler),
     ("_dispatch_source_cancel", source_cancel),
+    ("_dispatch_source_testcancel", source_testcancel),
     ("_dispatch_suspend", dispatch_suspend),
     ("_dispatch_resume", dispatch_resume),
     ("_dispatch_group_notify", group_notify),

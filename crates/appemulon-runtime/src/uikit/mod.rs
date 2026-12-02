@@ -298,6 +298,10 @@ notification_symbols! {
     ca_from_right => "fromRight",
     ca_from_top => "fromTop",
     ca_from_bottom => "fromBottom",
+    text_attribute_font => "UITextAttributeFont",
+    text_attribute_color => "UITextAttributeTextColor",
+    text_attribute_shadow_color => "UITextAttributeTextShadowColor",
+    text_attribute_shadow_offset => "UITextAttributeTextShadowOffset",
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
@@ -315,6 +319,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 ];
 
 pub const DATA: &[(&str, DataFn)] = &[
+    ("_UITextAttributeFont", text_attribute_font),
+    ("_UITextAttributeTextColor", text_attribute_color),
+    ("_UITextAttributeTextShadowColor", text_attribute_shadow_color),
+    ("_UITextAttributeTextShadowOffset", text_attribute_shadow_offset),
     ("_UIDeviceOrientationDidChangeNotification", orientation_did_change),
     ("_UIApplicationStatusBarOrientationUserInfoKey", status_bar_orientation_key),
     ("_kCATransactionDisableActions", ca_disable_actions),

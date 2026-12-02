@@ -239,14 +239,43 @@ fn get_resource_value(m: &mut Machine) {
             let name = norm.rsplit('/').next().unwrap_or("").to_string();
             new_autoreleased(m, &name)
         }
-        (None, "NSURLFileSizeKey") => {
-            let len = host.and_then(|h| std::fs::metadata(h).ok()).filter(|md| md.is_file()).map(|md| md.len());
+        (None, "NSURLFileSizeKey" | "NSURLTotalFileSizeKey" | "NSURLFileAllocatedSizeKey" | "NSURLTotalFileAllocatedSizeKey") => {
+            let len = host.as_ref().and_then(|h| std::fs::metadata(h).ok()).filter(|md| md.is_file()).map(|md| md.len());
             match len {
                 Some(l) => super::number::new_number_autoreleased(m, super::number::NumberData::UInt(l)),
                 None => NIL,
             }
         }
-        _ => NIL,
+        (None, "NSURLCreationDateKey" | "NSURLContentModificationDateKey" | "NSURLContentAccessDateKey" | "NSURLAttributeModificationDateKey") => {
+            let meta = host.as_ref().and_then(|h| std::fs::metadata(h).ok());
+            let time = meta.and_then(|md| match k.as_str() {
+                "NSURLCreationDateKey" => md.created().or_else(|_| md.modified()).ok(),
+                "NSURLContentAccessDateKey" => md.accessed().or_else(|_| md.modified()).ok(),
+                _ => md.modified().ok(),
+            });
+            match time.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
+                Some(d) => {
+                    let date = super::date::new_date(m, d.as_secs_f64() - super::date::REFERENCE_EPOCH);
+                    objc::autorelease(m, date)
+                }
+                None => NIL,
+            }
+        }
+        (None, "NSURLIsSymbolicLinkKey") => {
+            let link = host.as_ref().and_then(|h| std::fs::symlink_metadata(h).ok()).is_some_and(|md| md.file_type().is_symlink());
+            super::number::new_number_autoreleased(m, super::number::NumberData::Bool(link))
+        }
+        (None, "NSURLIsHiddenKey") => {
+            let hidden = norm.rsplit('/').next().is_some_and(|n| n.starts_with('.'));
+            super::number::new_number_autoreleased(m, super::number::NumberData::Bool(hidden))
+        }
+        (None, "NSURLIsReadableKey") => super::number::new_number_autoreleased(m, super::number::NumberData::Bool(true)),
+        (None, "NSURLIsWritableKey") => {
+            let writable = m.fs.resolve(&norm).is_some_and(|h| h.writable);
+            super::number::new_number_autoreleased(m, super::number::NumberData::Bool(writable))
+        }
+        (None, "NSURLFileResourceTypeKey") => super::string::get_or_constant(m, if is_dir { "NSURLFileResourceTypeDirectory" } else { "NSURLFileResourceTypeRegular" }),
+        (None, other) => m.crash(&format!("-[NSURL getResourceValue:forKey:error:] for the key {other} is not implemented yet")),
     };
     if out != 0 {
         m.mem_mut().write_u32(out, v);
@@ -337,6 +366,14 @@ fn last_path_component(m: &mut Machine) {
     part(m, |s| Some(super::string::last_component(&split(s).2)))
 }
 
+fn path_extension(m: &mut Machine) {
+    part(m, |s| {
+        let path = split(s).2;
+        let last = super::string::last_component(&path);
+        Some(super::string::unescape_percent(&super::string::path_extension(&last)).unwrap_or_else(|| super::string::path_extension(&last)))
+    })
+}
+
 fn is_file_url(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let s = url_string(m, this);
@@ -359,6 +396,50 @@ fn url_by_appending_path_extension(m: &mut Machine) {
     let base = if slash { &s[..s.len() - 1] } else { s.as_str() };
     let joined = if e.is_empty() { base.to_string() } else { format!("{base}.{}", percent_path(&e)) };
     let r = new_url(m, &if slash { format!("{joined}/") } else { joined });
+    m.ret_u32(r);
+}
+
+fn url_by_deleting_path_extension(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = url_string(m, this);
+    let (head, query) = match s.find(['?', '#']) {
+        Some(i) => (&s[..i], &s[i..]),
+        None => (s.as_str(), ""),
+    };
+    let slash = head.ends_with('/') && head.len() > 1;
+    let base = if slash { &head[..head.len() - 1] } else { head };
+    let start = base.rfind('/').map(|i| i + 1).unwrap_or(0);
+    let stripped = match base[start..].rfind('.') {
+        Some(dot) if dot > 0 => &base[..start + dot],
+        _ => base,
+    };
+    let r = new_url(m, &format!("{stripped}{}{query}", if slash { "/" } else { "" }));
+    m.ret_u32(r);
+}
+
+fn resource_values_for_keys(m: &mut Machine) {
+    let (this, _sel, keys, err): (Id, Sel, Id, GuestPtr) = m.args();
+    let out = m.heap.alloc(4);
+    let mut pairs = Vec::new();
+    let mut ok = true;
+    for key in super::array::items_of(m, keys) {
+        m.mem_mut().write_u32(out, NIL);
+        if msg(m, this, "getResourceValue:forKey:error:", &[out, key, err]) & 0xff == 0 {
+            ok = false;
+            break;
+        }
+        let v = m.mem().read_u32(out);
+        if v != NIL {
+            pairs.push((key, v));
+        }
+    }
+    m.heap.free(out);
+    if !ok {
+        m.ret_u32(NIL);
+        return;
+    }
+    let d = super::dictionary::new_dict(m, &pairs);
+    let r = autorelease(m, d);
     m.ret_u32(r);
 }
 
@@ -677,7 +758,7 @@ pub struct ConnectionData {
     pub cancelled: bool,
 }
 
-fn offline_error(m: &mut Machine, url: Id) -> Id {
+pub fn offline_error(m: &mut Machine, url: Id) -> Id {
     let e = super::error::new_error(m, "NSURLErrorDomain", -1009, "The Internet connection appears to be offline.");
     let _ = url;
     e
@@ -844,6 +925,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("query", query),
             ("fragment", fragment),
             ("lastPathComponent", last_path_component),
+            ("pathExtension", path_extension),
+            ("resourceValuesForKeys:error:", resource_values_for_keys),
+            ("URLByDeletingPathExtension", url_by_deleting_path_extension),
             ("isFileURL", is_file_url),
             ("URLByAppendingPathComponent:", url_by_appending_path_component),
             ("URLByAppendingPathExtension:", url_by_appending_path_extension),

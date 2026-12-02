@@ -882,6 +882,28 @@ fn objc_get_required_class(m: &mut Machine) {
     }
 }
 
+fn objc_allocate_class_pair(m: &mut Machine) {
+    let (superclass, name_ptr, _extra): (Class, GuestPtr, u32) = m.args();
+    if superclass != 0 && !m.objc.classes.contains_key(&superclass) {
+        m.crash(&format!("objc_allocateClassPair with invalid superclass {superclass:#x}"));
+    }
+    let name = m.mem().cstr(name_ptr);
+    let taken = m.objc.class_by_name.contains_key(&name) || m.objc.classes.values().any(|c| !c.is_meta && c.name == name);
+    if taken {
+        m.ret_u32(0);
+        return;
+    }
+    let r = super::allocate_class_pair(m, superclass, &name);
+    m.ret_u32(r);
+}
+
+fn objc_register_class_pair(m: &mut Machine) {
+    let (cls,): (Class,) = m.args();
+    if !super::register_class_pair(m, cls) {
+        m.crash(&format!("objc_registerClassPair with a class that was not allocated by objc_allocateClassPair ({cls:#x})"));
+    }
+}
+
 fn object_set_class(m: &mut Machine) {
     let (obj, cls): (Id, Class) = m.args();
     if obj == NIL {
@@ -1002,6 +1024,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_object_getClass", object_get_class),
     ("_object_setIvar", object_set_ivar),
     ("_class_addMethod", class_add_method),
+    ("_objc_allocateClassPair", objc_allocate_class_pair),
+    ("_objc_registerClassPair", objc_register_class_pair),
     ("_class_getInstanceMethod", class_get_instance_method),
     ("_class_getInstanceSize", class_get_instance_size),
     ("_class_getInstanceVariable", class_get_instance_variable),

@@ -275,6 +275,8 @@ const ABSENT_ON_IOS5: &[(&str, u32)] = &[
     ("PKAddPassesViewController", 6),
     ("GKGameCenterViewController", 6),
     ("SKStoreProductViewController", 6),
+    ("SKReceiptRefreshRequest", 7),
+    ("PHPhotoLibrary", 8),
     ("NSUUID", 6),
     ("EKReminder", 6),
     ("MKMapItem", 6),
