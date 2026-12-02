@@ -2,6 +2,7 @@ use crate::objc::{self, free_object, ClassTemplate, Id, Sel, NIL};
 use crate::thread;
 use crate::Machine;
 use std::collections::HashMap;
+use std::time::Duration;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct LockData {
@@ -54,7 +55,11 @@ fn acquire(m: &mut Machine, this: Id, cond: Option<i32>, deadline: Option<f64>) 
     let start = std::time::Instant::now();
     let limit = deadline.map(|d| (d - m.now_seconds()).max(0.0));
     let ready = |m: &Machine| free_for(m, this, me, recursive, cond) || limit.is_some_and(|l| start.elapsed().as_secs_f64() >= l);
-    if !thread::wait_until(m, "an NSLock", ready) {
+    let waited = match limit {
+        Some(l) => thread::wait_until_deadline(m, "an NSLock", ready, Duration::try_from_secs_f64(l).ok().and_then(|d| start.checked_add(d))),
+        None => thread::wait_until_held(m, "an NSLock", ready, |m: &Machine| m.objc.host::<LockData>(this).and_then(|d| d.owner)),
+    };
+    if !waited {
         return None;
     }
     if free_for(m, this, me, recursive, cond) {
@@ -189,7 +194,8 @@ fn sync_enter(m: &mut Machine) {
     }
     let me = thread::current_id(m);
     let ready = |m: &Machine| m.fw.foundation.sync.monitors.get(&obj).is_none_or(|(o, _)| *o == me);
-    if !thread::wait_until(m, "@synchronized", ready) {
+    let holder = move |m: &Machine| m.fw.foundation.sync.monitors.get(&obj).map(|(o, _)| *o);
+    if !thread::wait_until_held(m, "@synchronized", ready, holder) {
         return;
     }
     let e = m.fw.foundation.sync.monitors.entry(obj).or_insert((me, 0));

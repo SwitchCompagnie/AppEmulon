@@ -406,12 +406,21 @@ fn mach_msg(m: &mut Machine) {
     if thread::is_main(m) {
         m.crash(&format!("mach_msg on the main thread would block waiting for port {rcv_name:#x}"));
     }
+    if thread::in_nested_call(m) {
+        let deadline = m.fw.libc.mach.deadlines.get(&(tid, rcv_name)).copied().unwrap_or(f64::INFINITY);
+        let until = Duration::try_from_secs_f64(deadline - now).ok().and_then(|d| std::time::Instant::now().checked_add(d));
+        let ports: Vec<u32> = match m.fw.libc.mach.sets.get(&rcv_name) {
+            Some(members) => members.clone(),
+            None => vec![rcv_name],
+        };
+        let ready = move |m: &Machine| m.now_seconds() >= deadline || ports.iter().any(|p| m.fw.libc.mach.queues.get(p).is_some_and(|q| !q.is_empty()));
+        thread::wait_until_deadline(m, "mach_msg", ready, until);
+        mach_msg(m);
+        return;
+    }
     let pc = m.cpu.pc();
     m.cpu.set_pc_with_thumb(pc - 4);
-    if !thread::block_current_for(m, Duration::from_millis(5)) {
-        m.cpu.set_pc_with_thumb(pc);
-        m.crash("mach_msg cannot block from a nested guest call on a secondary thread");
-    }
+    thread::block_current_for(m, Duration::from_millis(5));
 }
 
 fn mig_get_reply_port(m: &mut Machine) {

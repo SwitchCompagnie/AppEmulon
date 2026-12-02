@@ -115,7 +115,7 @@ pub fn poll(m: &mut Machine) {
 }
 
 fn save_blocker(m: &Machine) -> Option<String> {
-    if !m.guest_levels.is_empty() || !thread::is_main(m) {
+    if !m.guest_levels.is_empty() || !thread::is_main(m) || !m.threads.nested.is_empty() {
         return Some("the game is inside a nested run loop or a callback".to_string());
     }
     let top = m.current_host_fn.and_then(|n| m.dyld.host_fns.get(n as usize)).map(|e| e.name.as_str());

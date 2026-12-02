@@ -296,12 +296,27 @@ fn get_specific(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn once_claim(m: &mut Machine, pred: GuestPtr) -> bool {
+    let v = m.mem().read_u32(pred);
+    if v == u32::MAX {
+        return false;
+    }
+    let me = thread::current_id(m);
+    if v != 0 && v - 1 != me {
+        let owner = v - 1;
+        let done = move |m: &Machine| m.mem().read_u32(pred) == u32::MAX;
+        thread::wait_until_held(m, "dispatch_once while another thread runs its initializer", done, move |_| Some(owner));
+        return false;
+    }
+    m.mem_mut().write_u32(pred, me + 1);
+    true
+}
+
 fn dispatch_once_f(m: &mut Machine) {
     let (pred, ctx, f): (GuestPtr, GuestPtr, GuestPtr) = m.args();
-    if m.mem().read_u32(pred) == u32::MAX {
+    if !once_claim(m, pred) {
         return;
     }
-    m.mem_mut().write_u32(pred, 1);
     m.call_guest(f, &[ctx]);
     m.mem_mut().write_u32(pred, u32::MAX);
 }
@@ -539,10 +554,9 @@ fn dispatch_debug(m: &mut Machine) {
 
 fn dispatch_once(m: &mut Machine) {
     let (pred, block): (GuestPtr, GuestPtr) = m.args();
-    if m.mem().read_u32(pred) == u32::MAX {
+    if !once_claim(m, pred) {
         return;
     }
-    m.mem_mut().write_u32(pred, 1);
     let invoke = m.mem().read_u32(block + 12);
     m.call_guest(invoke, &[block]);
     m.mem_mut().write_u32(pred, u32::MAX);
