@@ -21,6 +21,8 @@ pub mod avplayback;
 pub mod libxml;
 pub mod xpath;
 pub mod addressbook;
+pub mod assetslibrary;
+pub mod assetreader;
 pub mod cf;
 pub mod cf2;
 pub mod cf3;
@@ -40,6 +42,7 @@ pub mod mapkit;
 pub mod mapview;
 pub mod messageui;
 pub mod gamekit;
+pub mod gamekit_turn;
 pub mod mediaplayer;
 pub mod movie;
 pub mod nativevideo;
@@ -224,6 +227,7 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     cf5::DATA,
     libxml::DATA,
     addressbook::DATA,
+    assetslibrary::DATA,
     coretext::DATA,
     coremedia::DATA,
     avwriter::DATA,
@@ -247,6 +251,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.extend_from_slice(openal::CLASS_GROUPS);
     v.extend_from_slice(sqlite::CLASS_GROUPS);
     v.push(gamekit::CLASSES);
+    v.push(gamekit_turn::CLASSES);
     v.push(mediaplayer::CLASSES);
     v.push(movieplayer::CLASSES);
     v.push(social::CLASSES);
@@ -280,5 +285,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(cfattributed::CLASSES);
     v.push(cf4::CLASSES);
     v.push(addressbook::CLASSES);
+    v.push(assetslibrary::CLASSES);
+    v.push(assetreader::CLASSES);
     v
 }

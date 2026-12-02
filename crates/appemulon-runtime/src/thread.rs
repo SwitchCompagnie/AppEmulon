@@ -372,7 +372,7 @@ pub fn wait_until_deadline(m: &mut Machine, what: &str, ready: impl Fn(&Machine)
         }
     }
     let pc = m.cpu.pc();
-    m.cpu.set_pc_with_thumb(pc - 4);
+    m.rewind_host_call();
     if !block_current_for(m, Duration::from_millis(1)) {
         m.cpu.set_pc_with_thumb(pc);
         m.crash(&format!("cannot block on {what} from a nested guest call on a secondary thread"));

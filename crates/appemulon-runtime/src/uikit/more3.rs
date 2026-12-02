@@ -442,7 +442,6 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "NSPipe", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "NSLayoutConstraint", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "UIDatePicker", superclass: Some("UIControl"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "ALAssetsLibrary", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "CATextLayer", superclass: Some("CALayer"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "NSDataDetector", superclass: Some("NSRegularExpression"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "NSMetadataQuery", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
@@ -460,7 +459,6 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "NSURLComponents", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "UIActivityItemProvider", superclass: Some("NSOperation"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "UIActivity", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "ALAssetsFilter", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "CLBeacon", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "UIDocumentInteractionController", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "UIPageViewController", superclass: Some("UIViewController"), class_methods: &[], instance_methods: &[] },
@@ -474,7 +472,4 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "UIDocument", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "NSFileVersion", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "GKNotificationBanner", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "AVAssetReader", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "AVAssetReaderOutput", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "AVAssetReaderTrackOutput", superclass: Some("AVAssetReaderOutput"), class_methods: &[], instance_methods: &[] },
 ];

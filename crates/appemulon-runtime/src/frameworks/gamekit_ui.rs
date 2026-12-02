@@ -12,6 +12,8 @@ pub struct GkVcData {
     category: Id,
     time_scope: i32,
     view_state: i32,
+    #[serde(default)]
+    hide_existing: bool,
 }
 
 fn nav_super(m: &mut Machine, this: Id, sel: &str, args: &[u32]) -> u32 {
@@ -213,6 +215,33 @@ fn friend_done(m: &mut Machine) {
     done(m, this, "friendRequestComposeViewControllerDidFinish:");
 }
 
+fn turn_matchmaker_init(m: &mut Machine) {
+    let (this, _sel, _request): (Id, Sel, Id) = m.args();
+    let root = unavailable_root(m, this, "Game Center");
+    let r = nav_super(m, this, "initWithRootViewController:", &[root]);
+    objc::release(m, root);
+    if r != NIL {
+        ext::<GkVcData>(m, r);
+    }
+    m.ret_u32(r);
+}
+
+fn turn_show_existing(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = !ext::<GkVcData>(m, this).hide_existing;
+    m.ret_bool(r);
+}
+
+fn turn_set_show_existing(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    ext::<GkVcData>(m, this).hide_existing = !v;
+}
+
+fn turn_matchmaker_done(m: &mut Machine) {
+    let (this, _sel, _sender): (Id, Sel, Id) = m.args();
+    done(m, this, "turnBasedMatchmakerViewControllerWasCancelled:");
+}
+
 fn vc_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = ext_take::<GkVcData>(m, this) {
@@ -297,6 +326,20 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("timeScope", vc_time_scope),
             ("setTimeScope:", vc_set_time_scope),
             ("_appemulonDone:", leaderboard_done),
+            ("dealloc", vc_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "GKTurnBasedMatchmakerViewController",
+        superclass: Some("UINavigationController"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithMatchRequest:", turn_matchmaker_init),
+            ("turnBasedMatchmakerDelegate", vc_delegate),
+            ("setTurnBasedMatchmakerDelegate:", vc_set_delegate),
+            ("showExistingMatches", turn_show_existing),
+            ("setShowExistingMatches:", turn_set_show_existing),
+            ("_appemulonDone:", turn_matchmaker_done),
             ("dealloc", vc_dealloc),
         ],
     },

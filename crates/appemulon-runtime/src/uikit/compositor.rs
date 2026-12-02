@@ -554,7 +554,7 @@ fn draw_view(m: &mut Machine, v: Id, parent: &Affine, alpha: f32, clip: Option<[
     } else if let Some((tex, tw, th)) = pattern(m, s.background) {
         quad(m, &mx, b, tex, [a, a, a, a], [b.x / tw, b.y / th, (b.x + b.w) / tw, (b.y + b.h) / th], false);
     }
-    if let Some((tex, w, h, mode)) = m.fw.uikit.compositor.videos.get(&v).copied() {
+    if let Some((tex, w, h, mode)) = m.fw.uikit.compositor.videos.get(&v).or_else(|| m.fw.uikit.compositor.videos.get(&s.layer)).copied() {
         quad(m, &mx, content_rect(mode, b, w as f32, h as f32), tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], true);
     }
     if let Some(gl_layer) = m.fw.uikit.compositor.gl_layers.get(&s.layer).map(|l| l.tex) {
@@ -769,6 +769,10 @@ fn draw_layer(m: &mut Machine, layer: Id, parent: &Affine, alpha: f32, clip: Opt
             apply_clip(m, clip);
             quad(m, &mx, b, tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], false);
         }
+    }
+    if let Some((tex, w, h, mode)) = m.fw.uikit.compositor.videos.get(&layer).copied() {
+        apply_clip(m, clip);
+        quad(m, &mx, content_rect(mode, b, w as f32, h as f32), tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], true);
     }
     let contents = m.objc.host::<LayerData>(layer).map(|l| l.contents).unwrap_or(NIL);
     if contents != NIL {

@@ -288,7 +288,7 @@ fn secondary_run(m: &mut Machine, limit: f64, single: bool) -> Option<bool> {
         return None;
     }
     let pc = m.cpu.pc();
-    m.cpu.set_pc_with_thumb(pc - 4);
+    m.rewind_host_call();
     if !thread::block_current_for(m, Duration::ZERO) {
         m.cpu.set_pc_with_thumb(pc);
         m.crash("a background run loop cannot wait inside a nested guest call");

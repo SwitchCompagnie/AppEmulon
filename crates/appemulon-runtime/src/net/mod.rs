@@ -75,7 +75,7 @@ pub fn wait(m: &mut Machine, what: &str, timeout: Option<Duration>, ready: impl 
         return Wait::TimedOut;
     }
     let pc = m.cpu.pc();
-    m.cpu.set_pc_with_thumb(pc - 4);
+    m.rewind_host_call();
     if !thread::block_current_for(m, Duration::from_millis(2)) {
         m.cpu.set_pc_with_thumb(pc);
         m.crash(&format!("cannot block on {what} from a nested guest call on a secondary thread"));
@@ -105,7 +105,7 @@ pub fn retry_later(m: &mut Machine, what: &str) -> bool {
         return true;
     }
     let pc = m.cpu.pc();
-    m.cpu.set_pc_with_thumb(pc - 4);
+    m.rewind_host_call();
     if !thread::block_current_for(m, Duration::from_millis(2)) {
         m.cpu.set_pc_with_thumb(pc);
         m.crash(&format!("cannot block on {what} from a nested guest call on a secondary thread"));

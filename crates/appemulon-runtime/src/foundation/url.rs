@@ -1,5 +1,5 @@
 use super::string::{new_autoreleased, to_rust};
-use crate::objc::{self, alloc_object, autorelease, free_object, msg, ClassTemplate, Class, Id, Sel, NIL};
+use crate::objc::{self, alloc_object, autorelease, free_object, msg, msg_class, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
@@ -758,6 +758,8 @@ pub struct ConnectionData {
     pub cancelled: bool,
     #[serde(default)]
     pub current: Id,
+    #[serde(default)]
+    pub queue: Id,
 }
 
 pub fn offline_error(m: &mut Machine, url: Id) -> Id {
@@ -792,7 +794,8 @@ fn deliver_failure(m: &mut Machine) {
     let url = m.objc.host::<RequestData>(req).map(|d| d.url).unwrap_or(0);
     let err = offline_error(m, url);
     if objc::responds_to(m, delegate, "connection:didFailWithError:") {
-        msg(m, delegate, "connection:didFailWithError:", &[conn, err]);
+        let s = objc::sel(m, "connection:didFailWithError:");
+        super::thread::tail_send(m, delegate, s, &[conn, err]);
     }
 }
 
@@ -806,8 +809,36 @@ fn start_connection(m: &mut Machine, conn: Id) {
         crate::net::urlconn::start_connection(m, conn);
         return;
     }
-    let s = objc::sel(m, "_appemulonDeliverFailure:");
-    super::runloop::schedule_perform_current(m, conn, s, NIL, 0.0);
+    let tid = crate::thread::current_id(m);
+    deliver_later(m, conn, "_appemulonDeliverFailure:", tid);
+}
+
+pub fn deliver_later(m: &mut Machine, conn: Id, sel: &str, tid: u32) {
+    let s = objc::sel(m, sel);
+    let queue = m.objc.host::<ConnectionData>(conn).map(|d| d.queue).unwrap_or(NIL);
+    if queue == NIL {
+        super::runloop::schedule_perform_on(m, tid, conn, s, NIL, 0.0);
+        return;
+    }
+    let main = msg_class(m, "NSOperationQueue", "mainQueue", &[]);
+    if queue == main {
+        super::runloop::schedule_perform_on(m, 0, conn, s, NIL, 0.0);
+        return;
+    }
+    let op = msg_class(m, "NSInvocationOperation", "alloc", &[]);
+    let op = msg(m, op, "initWithTarget:selector:object:", &[conn, s, NIL]);
+    msg(m, queue, "addOperation:", &[op]);
+    objc::release(m, op);
+}
+
+fn connection_set_delegate_queue(m: &mut Machine) {
+    let (this, _sel, queue): (Id, Sel, Id) = m.args();
+    let queue = objc::retain(m, queue);
+    let old = match m.objc.host_mut::<ConnectionData>(this) {
+        Some(d) => std::mem::replace(&mut d.queue, queue),
+        None => queue,
+    };
+    objc::release(m, old);
 }
 
 fn connection_with_request(m: &mut Machine) {
@@ -815,7 +846,7 @@ fn connection_with_request(m: &mut Machine) {
     let o = alloc_object(m, cls);
     let req = objc::retain(m, req);
     let delegate = objc::retain(m, delegate);
-    m.objc.set_host(o, ConnectionData { request: req, delegate, cancelled: false, current: NIL });
+    m.objc.set_host(o, ConnectionData { request: req, delegate, cancelled: false, current: NIL, queue: NIL });
     start_connection(m, o);
     let r = autorelease(m, o);
     m.ret_u32(r);
@@ -825,7 +856,7 @@ fn init_connection(m: &mut Machine) {
     let (this, _sel, req, delegate): (Id, Sel, Id, Id) = m.args();
     let req = objc::retain(m, req);
     let delegate = objc::retain(m, delegate);
-    m.objc.set_host(this, ConnectionData { request: req, delegate, cancelled: false, current: NIL });
+    m.objc.set_host(this, ConnectionData { request: req, delegate, cancelled: false, current: NIL, queue: NIL });
     start_connection(m, this);
     m.ret_u32(this);
 }
@@ -834,7 +865,7 @@ fn init_connection_start(m: &mut Machine) {
     let (this, _sel, req, delegate, start): (Id, Sel, Id, Id, bool) = m.args();
     let req = objc::retain(m, req);
     let delegate = objc::retain(m, delegate);
-    m.objc.set_host(this, ConnectionData { request: req, delegate, cancelled: false, current: NIL });
+    m.objc.set_host(this, ConnectionData { request: req, delegate, cancelled: false, current: NIL, queue: NIL });
     if start {
         start_connection(m, this);
     }
@@ -911,10 +942,11 @@ pub fn set_current_request(m: &mut Machine, conn: Id, req: Id) {
 fn connection_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     super::urlprotocol::forget_connection(m, this);
-    if let Some((r, d, c)) = m.objc.host::<ConnectionData>(this).map(|d| (d.request, d.delegate, d.current)) {
+    if let Some((r, d, c, q)) = m.objc.host::<ConnectionData>(this).map(|d| (d.request, d.delegate, d.current, d.queue)) {
         objc::release(m, r);
         objc::release(m, d);
         objc::release(m, c);
+        objc::release(m, q);
     }
     free_object(m, this);
 }
@@ -1022,6 +1054,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("cancel", connection_cancel),
             ("scheduleInRunLoop:forMode:", schedule_in_run_loop),
             ("unscheduleFromRunLoop:forMode:", schedule_in_run_loop),
+            ("setDelegateQueue:", connection_set_delegate_queue),
             ("_appemulonDeliverFailure:", deliver_failure),
             ("_appemulonNetEvents:", crate::net::urlconn::deliver_connection),
             ("originalRequest", connection_original_request),

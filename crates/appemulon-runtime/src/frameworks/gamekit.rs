@@ -40,6 +40,10 @@ fn gk_error(m: &mut Machine, code: i32) -> Id {
     crate::foundation::error::new_error(m, "GKErrorDomain", code, msg)
 }
 
+pub fn not_authenticated_error(m: &mut Machine) -> Id {
+    gk_error(m, NOT_AUTHENTICATED)
+}
+
 fn local_player(m: &mut Machine) {
     let (cls, _sel): (Class, Sel) = m.args();
     if m.fw.gamekit.local_player == NIL {
@@ -779,4 +783,8 @@ pub struct State {
     authenticate_handler: GuestPtr,
     challenge_handler: Id,
     challenge_delegate: Id,
+    #[serde(default)]
+    pub turn_handler: Id,
+    #[serde(default)]
+    pub turn_delegate: Id,
 }

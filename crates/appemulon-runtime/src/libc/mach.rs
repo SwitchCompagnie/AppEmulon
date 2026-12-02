@@ -407,7 +407,7 @@ fn mach_msg(m: &mut Machine) {
         m.crash(&format!("mach_msg on the main thread would block waiting for port {rcv_name:#x}"));
     }
     let pc = m.cpu.pc();
-    m.cpu.set_pc_with_thumb(pc - 4);
+    m.rewind_host_call();
     if !thread::block_current_for(m, Duration::from_millis(5)) {
         m.cpu.set_pc_with_thumb(pc);
         m.crash("mach_msg cannot block from a nested guest call on a secondary thread");

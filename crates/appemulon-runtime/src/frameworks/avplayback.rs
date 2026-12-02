@@ -17,6 +17,56 @@ const BGRA: u32 = 0x4247_5241;
 pub struct Media {
     pub file: Arc<Vec<u8>>,
     pub tracks: Vec<Track>,
+    #[serde(default)]
+    pub decoded: Option<Arc<super::mixer::Sound>>,
+}
+
+const DECODED: [u8; 4] = *b"lpcm";
+const DECODED_CHUNK: usize = 1024;
+
+fn decoded_media(file: Vec<u8>, ext: &str) -> Result<Media, String> {
+    let sound = super::mixer::decode(file.clone(), ext)?;
+    let frames = sound.frames.len() / 2;
+    if frames == 0 {
+        return Err("Cannot Open".into());
+    }
+    let samples = (0..frames.div_ceil(DECODED_CHUNK))
+        .map(|i| movie::Sample { offset: 0, size: 0, dts: (i * DECODED_CHUNK) as i64, cts: (i * DECODED_CHUNK) as i64, sync: true })
+        .collect();
+    let track = Track {
+        handler: *b"soun",
+        format: DECODED,
+        timescale: sound.rate.max(1),
+        samples,
+        channels: if sound.mono { 1 } else { 2 },
+        rate: sound.rate,
+        movie_timescale: sound.rate.max(1),
+        sample_bits: 32,
+        ..Track::default()
+    };
+    Ok(Media { file: Arc::new(file), tracks: vec![track], decoded: Some(Arc::new(sound)) })
+}
+
+pub fn track_sound(media: &Media, index: usize) -> Result<Arc<super::mixer::Sound>, String> {
+    let t = &media.tracks[index];
+    match &media.decoded {
+        Some(s) if t.format == DECODED => Ok(s.clone()),
+        _ => movie::decode_audio(t, &media.file).map(Arc::new),
+    }
+}
+
+pub fn asset_media(m: &mut Machine, a: Id) -> Result<Arc<Media>, String> {
+    load_asset(m, a)
+}
+
+pub fn track_volume(m: &mut Machine, mix: Id, track: Id) -> f32 {
+    if mix == NIL {
+        return 1.0;
+    }
+    let id = m.objc.host::<TrackData>(track).map(|d| d.index as i32 + 1).unwrap_or(0);
+    let params = m.objc.host::<MixData>(mix).map(|d| d.params).unwrap_or(NIL);
+    let list = if params == NIL { Vec::new() } else { crate::foundation::array::items_of(m, params) };
+    list.iter().filter_map(|p| m.objc.host::<MixParamsData>(*p)).find(|d| d.track_id == id).map(|d| d.volume).unwrap_or(1.0)
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -101,9 +151,20 @@ struct TextureData {
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
+struct PlayerLayerData {
+    player: Id,
+    gravity: Id,
+    last_seq: u64,
+    last_item: Id,
+    ready: bool,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     players: Vec<Id>,
     pending_items: Vec<Id>,
+    #[serde(default)]
+    layers: Vec<Id>,
 }
 
 fn time_bytes(secs: f64, timescale: i32) -> [u8; 24] {
@@ -171,9 +232,15 @@ fn load_asset(m: &mut Machine, a: Id) -> Result<Arc<Media>, String> {
         return r;
     }
     let url = asset_data(m, a).url;
-    let r = host_file(m, url).and_then(|file| {
-        let tracks = movie::parse(&file).map_err(|_| "Cannot Open".to_string())?;
-        Ok(Arc::new(Media { file: Arc::new(file), tracks }))
+    let ext = if url == NIL {
+        String::new()
+    } else {
+        let e = msg(m, url, "pathExtension", &[]);
+        if e == NIL { String::new() } else { crate::foundation::string::to_rust(m, e).to_ascii_lowercase() }
+    };
+    let r = host_file(m, url).and_then(|file| match movie::parse(&file) {
+        Ok(tracks) if !tracks.is_empty() => Ok(Arc::new(Media { file: Arc::new(file), tracks, decoded: None })),
+        _ => decoded_media(file, &ext).map(Arc::new).map_err(|_| "Cannot Open".to_string()),
     });
     if let Ok(media) = &r {
         let cls = objc::class_named(m, "AVAssetTrack");
@@ -447,7 +514,8 @@ fn prepare_item(m: &mut Machine, i: Id) {
                         Err(e) => m.crash(&format!("AVPlayerItem: {e}")),
                     }
                 } else if &t.handler == b"soun" && sound.is_none() && !t.samples.is_empty() {
-                    match movie::decode_audio(t, &media.file) {
+                    let index = media.tracks.iter().position(|x| std::ptr::eq(x, t)).unwrap_or(0);
+                    match track_sound(&media, index) {
                         Ok(s) => sound = Some(s),
                         Err(e) => m.crash(&format!("AVPlayerItem: {e}")),
                     }
@@ -455,7 +523,7 @@ fn prepare_item(m: &mut Machine, i: Id) {
             }
             let duration = media_duration(&media);
             let audio_rate = sound.as_ref().map(|s| s.rate as f64).unwrap_or(0.0);
-            let voice = sound.map(|s| super::audio::mixer(m).add(Arc::new(s)));
+            let voice = sound.map(|s| super::audio::mixer(m).add(s));
             if let Some(id) = voice {
                 super::audio::mixer(m).with(id, |v| v.playing = false);
             }
@@ -1235,6 +1303,7 @@ fn output_dealloc(m: &mut Machine) {
 }
 
 pub fn tick(m: &mut Machine) {
+    tick_layers(m);
     let pending = std::mem::take(&mut m.fw.avplayback.pending_items);
     for it in pending {
         if item(m, it).status_pending {
@@ -1283,6 +1352,150 @@ pub fn tick(m: &mut Machine) {
             let n = get_or_constant(m, "AVPlayerItemDidPlayToEndTimeNotification");
             let note = crate::foundation::notification::new_notification(m, n, it, NIL);
             crate::foundation::notification::post(m, note);
+        }
+    }
+}
+
+fn player_layer(m: &mut Machine, l: Id) -> &mut PlayerLayerData {
+    if !m.fw.avplayback.layers.contains(&l) {
+        m.fw.avplayback.layers.push(l);
+    }
+    crate::uikit::ext::<PlayerLayerData>(m, l)
+}
+
+fn layer_with_player(m: &mut Machine) {
+    let (cls, _sel, p): (Class, Sel, Id) = m.args();
+    let l = msg(m, cls, "layer", &[]);
+    if l != NIL {
+        let p = objc::retain(m, p);
+        let old = std::mem::replace(&mut player_layer(m, l).player, p);
+        objc::release(m, old);
+    }
+    m.ret_u32(l);
+}
+
+fn layer_player(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = player_layer(m, this).player;
+    m.ret_u32(r);
+}
+
+fn layer_set_player(m: &mut Machine) {
+    let (this, _sel, p): (Id, Sel, Id) = m.args();
+    let p = objc::retain(m, p);
+    let d = player_layer(m, this);
+    let old = std::mem::replace(&mut d.player, p);
+    d.last_seq = 0;
+    d.last_item = NIL;
+    objc::release(m, old);
+    if p == NIL {
+        crate::uikit::compositor::forget_video(m, this);
+    }
+}
+
+fn layer_gravity(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let g = player_layer(m, this).gravity;
+    let r = if g == NIL { get_or_constant(m, "AVLayerVideoGravityResizeAspect") } else { g };
+    m.ret_u32(r);
+}
+
+fn layer_set_gravity(m: &mut Machine) {
+    let (this, _sel, g): (Id, Sel, Id) = m.args();
+    let g = if g == NIL { NIL } else { msg(m, g, "copy", &[]) };
+    let d = player_layer(m, this);
+    let old = std::mem::replace(&mut d.gravity, g);
+    d.last_seq = 0;
+    objc::release(m, old);
+}
+
+fn gravity_mode(m: &mut Machine, l: Id) -> i32 {
+    let g = player_layer(m, l).gravity;
+    if g == NIL {
+        return 1;
+    }
+    match crate::foundation::string::to_rust(m, g).as_str() {
+        "AVLayerVideoGravityResize" => 0,
+        "AVLayerVideoGravityResizeAspectFill" => 2,
+        _ => 1,
+    }
+}
+
+fn layer_ready(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = player_layer(m, this).ready;
+    m.ret_bool(r);
+}
+
+fn layer_video_rect(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let zero = crate::uikit::geometry::Rect::new(0.0, 0.0, 0.0, 0.0);
+    let b = crate::uikit::layer::geom(m, this).map(|g| g.bounds).unwrap_or(zero);
+    let p = player_layer(m, this).player;
+    let it = if p == NIL { NIL } else { player(m, p).item };
+    let size = if it == NIL { None } else { item(m, it).video.as_ref().map(|v| (v.width as f32, v.height as f32)) };
+    let mode = gravity_mode(m, this);
+    let r = match size {
+        Some((w, h)) if w > 0.0 && h > 0.0 => match mode {
+            0 => b,
+            _ => {
+                let s = if mode == 2 { (b.w / w).max(b.h / h) } else { (b.w / w).min(b.h / h) };
+                crate::uikit::geometry::Rect::new(b.x + (b.w - w * s) / 2.0, b.y + (b.h - h * s) / 2.0, w * s, h * s)
+            }
+        },
+        _ => zero,
+    };
+    m.ret_struct(dest, r);
+}
+
+fn layer_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.fw.avplayback.layers.retain(|l| *l != this);
+    if let Some(d) = crate::uikit::ext_take::<PlayerLayerData>(m, this) {
+        objc::release(m, d.player);
+        objc::release(m, d.gravity);
+    }
+    let s = objc::sel(m, "dealloc");
+    let cls = objc::class_named(m, "CALayer");
+    let imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
+    objc::call_imp(m, imp, &[this, s]);
+}
+
+fn tick_layers(m: &mut Machine) {
+    let layers = m.fw.avplayback.layers.clone();
+    for l in layers {
+        let p = player_layer(m, l).player;
+        if p == NIL {
+            continue;
+        }
+        let it = player(m, p).item;
+        if it == NIL {
+            continue;
+        }
+        prepare_item(m, it);
+        if item(m, it).video.is_none() {
+            continue;
+        }
+        let t = item_time(m, it);
+        advance_video(m, it, t);
+        let (seq, w, h) = {
+            let d = item(m, it);
+            (d.frame_seq, d.video.as_ref().map(|v| v.width).unwrap_or(0), d.video.as_ref().map(|v| v.height).unwrap_or(0))
+        };
+        let pl = player_layer(m, l);
+        if seq == 0 || (seq == pl.last_seq && pl.last_item == it) {
+            continue;
+        }
+        pl.last_seq = seq;
+        pl.last_item = it;
+        let first = !pl.ready;
+        pl.ready = true;
+        let mode = gravity_mode(m, l);
+        let frame = std::mem::take(&mut item(m, it).frame);
+        crate::uikit::compositor::set_video_frame(m, l, &frame, w, h, mode);
+        item(m, it).frame = frame;
+        if first {
+            notify(m, l, "readyForDisplay");
         }
     }
 }
@@ -1579,6 +1792,20 @@ pub const CLASSES: &[ClassTemplate] = &[
         superclass: Some("AVAudioMixInputParameters"),
         class_methods: &[("audioMixInputParameters", params_new), ("audioMixInputParametersWithTrack:", params_new_with_track)],
         instance_methods: &[("setTrackID:", params_set_track_id), ("setVolume:atTime:", params_set_volume)],
+    },
+    ClassTemplate {
+        name: "AVPlayerLayer",
+        superclass: Some("CALayer"),
+        class_methods: &[("playerLayerWithPlayer:", layer_with_player)],
+        instance_methods: &[
+            ("player", layer_player),
+            ("setPlayer:", layer_set_player),
+            ("videoGravity", layer_gravity),
+            ("setVideoGravity:", layer_set_gravity),
+            ("isReadyForDisplay", layer_ready),
+            ("videoRect", layer_video_rect),
+            ("dealloc", layer_dealloc),
+        ],
     },
     ClassTemplate { name: "CVOpenGLESTextureCache", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "CVOpenGLESTexture", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", texture_dealloc)] },

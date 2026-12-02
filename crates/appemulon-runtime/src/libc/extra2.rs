@@ -381,6 +381,11 @@ fn mutexattr_setpshared(m: &mut Machine) {
     m.ret_i32(if v == 1 || v == 2 { 0 } else { EINVAL });
 }
 
+fn mutexattr_setprotocol(m: &mut Machine) {
+    let (_a, v): (GuestPtr, i32) = m.args();
+    m.ret_i32(if (0..=2).contains(&v) { 0 } else { EINVAL });
+}
+
 fn new_sem(m: &mut Machine, value: i64) -> GuestPtr {
     let p = m.heap.alloc(4);
     m.fw.libc.extra2.sem_values.insert(p, value);
@@ -998,6 +1003,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_pthread_get_stacksize_np", stacksize_np),
     ("_pthread_key_delete", key_delete),
     ("_pthread_mutexattr_setpshared", mutexattr_setpshared),
+    ("_pthread_mutexattr_setprotocol", mutexattr_setprotocol),
     ("_sem_open", sem_open),
     ("_sem_init", sem_init),
     ("_sem_destroy", sem_destroy),
