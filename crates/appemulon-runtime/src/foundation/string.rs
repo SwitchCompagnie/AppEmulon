@@ -1551,6 +1551,14 @@ const STRING_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
         crate::uikit::strings::size_with_font_constrained,
     ),
     ("sizeWithFont:forWidth:lineBreakMode:", crate::uikit::strings::size_with_font_for_width),
+    (
+        "sizeWithFont:minFontSize:actualFontSize:forWidth:lineBreakMode:",
+        crate::uikit::strings::size_with_font_min_size,
+    ),
+    (
+        "drawAtPoint:forWidth:withFont:minFontSize:actualFontSize:lineBreakMode:baselineAdjustment:",
+        crate::uikit::strings::draw_at_point_for_width_min_size,
+    ),
     ("drawAtPoint:withFont:", crate::uikit::strings::draw_at_point_with_font),
     ("drawInRect:withFont:", crate::uikit::strings::draw_in_rect_with_font),
     ("drawInRect:withFont:lineBreakMode:", crate::uikit::strings::draw_in_rect_with_font_mode),
