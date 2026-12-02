@@ -455,7 +455,7 @@ impl App {
                 ui.close_menu();
             }
             let mut online = self.network.allowed(&e.bundle_id);
-            if ui.checkbox(&mut online, "Allow internet access").on_hover_text("Off by default: the game sees a device without internet. When on, the game can reach its servers through this PC (takes effect at the next launch).").changed() {
+            if theme::checkbox(ui, &mut online, "Allow internet access").on_hover_text("On by default: the game can reach its servers through this PC. Turn it off to make the game see a device without internet (takes effect at the next launch).").changed() {
                 action = Some(Action::Network(i, online));
             }
             if ui.button("Back up saves").on_hover_text("Save this game's Documents and Library folders to a .zip file").clicked() {

@@ -128,6 +128,28 @@ pub fn spinner(ui: &mut egui::Ui, size: f32) -> egui::Response {
     resp
 }
 
+pub fn checkbox(ui: &mut egui::Ui, checked: &mut bool, text: &str) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(14.0), FG);
+    let box_size = 18.0;
+    let size = egui::vec2(box_size + 10.0 + galley.size().x, box_size.max(galley.size().y) + 6.0);
+    let (rect, mut resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    if resp.clicked() {
+        *checked = !*checked;
+        resp.mark_changed();
+    }
+    let hot = resp.hovered();
+    let b = Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - box_size / 2.0), egui::vec2(box_size, box_size));
+    let painter = ui.painter();
+    if *checked {
+        painter.rect_filled(b, 5.0, FG);
+        check_mark(painter, b.center(), box_size * 0.62, 1.0, BUTTON_FG);
+    } else {
+        painter.rect(b, 5.0, Color32::TRANSPARENT, Stroke::new(1.5_f32, if hot { FG } else { OUTLINE }), egui::StrokeKind::Inside);
+    }
+    painter.galley(egui::pos2(b.right() + 10.0, rect.center().y - galley.size().y / 2.0), galley, FG);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 pub fn check_mark(painter: &egui::Painter, center: egui::Pos2, size: f32, progress: f32, color: Color32) {
     let p = |x: f32, y: f32| center + egui::vec2(x, y) * size;
     let a = p(-0.42, 0.02);
