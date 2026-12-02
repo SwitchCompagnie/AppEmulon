@@ -68,6 +68,8 @@ pub struct Streams {
     pub cout: GuestPtr,
     pub cerr: GuestPtr,
     locale_impl: GuestPtr,
+    #[serde(default)]
+    classic_locale: GuestPtr,
     locale_ids: u32,
     ctype_char: GuestPtr,
     ctype_wchar: GuestPtr,
@@ -971,6 +973,34 @@ fn locale_copy(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn locale_classic(m: &mut Machine) {
+    if m.fw.cxx.streams.classic_locale == 0 {
+        let imp = locale_impl(m);
+        let p = m.alloc_static(4);
+        m.mem_mut().write_u32(p, imp);
+        m.fw.cxx.streams.classic_locale = p;
+    }
+    let p = m.fw.cxx.streams.classic_locale;
+    m.ret_u32(p);
+}
+
+const SLOT_IMBUE: u32 = 2;
+const SB_LOCALE: u32 = 28;
+
+fn ios_imbue(m: &mut Machine) {
+    let (out, ios, loc): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let old = m.mem().read_u32(ios + 108);
+    let new = m.mem().read_u32(loc);
+    m.mem_mut().write_u32(out, old);
+    m.mem_mut().write_u32(ios + 108, new);
+    let buf = guest_buf(m, ios);
+    if buf != 0 {
+        vcall(m, buf, SLOT_IMBUE, &[loc]);
+        m.mem_mut().write_u32(buf + SB_LOCALE, new);
+    }
+    m.ret_u32(out);
+}
+
 fn locale_dtor(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     m.ret_u32(this);
@@ -1576,6 +1606,116 @@ fn ostream_insert(m: &mut Machine) {
 fn ios_widen(m: &mut Machine) {
     let (_ios, c): (GuestPtr, u8) = m.args();
     m.ret_u32(c as u32);
+}
+
+fn ios_rdbuf(m: &mut Machine) {
+    let (ios,): (GuestPtr,) = m.args();
+    let buf = guest_buf(m, ios);
+    m.ret_u32(buf);
+}
+
+fn ios_eof(m: &mut Machine) {
+    let (ios,): (GuestPtr,) = m.args();
+    let st = state(m, ios);
+    m.ret_bool(st & EOFBIT != 0);
+}
+
+fn ios_fail(m: &mut Machine) {
+    let (ios,): (GuestPtr,) = m.args();
+    let st = state(m, ios);
+    m.ret_bool(st & (FAILBIT | BADBIT) != 0);
+}
+
+fn ios_good(m: &mut Machine) {
+    let (ios,): (GuestPtr,) = m.args();
+    let st = state(m, ios);
+    m.ret_bool(st == 0);
+}
+
+fn ios_to_pointer(m: &mut Machine) {
+    let (ios,): (GuestPtr,) = m.args();
+    let st = state(m, ios);
+    m.ret_u32(if st & (FAILBIT | BADBIT) != 0 { 0 } else { ios });
+}
+
+fn ios_setstate(m: &mut Machine) {
+    let (ios, bits): (GuestPtr, u32) = m.args();
+    add_state(m, ios, bits);
+}
+
+fn ios_set_fill(m: &mut Machine) {
+    let (ios, c): (GuestPtr, u8) = m.args();
+    let old = if m.mem().read_u8(ios + IOS_FILL_INIT) != 0 { m.mem().read_u8(ios + IOS_FILL) } else { b' ' };
+    m.mem_mut().write_u8(ios + IOS_FILL, c);
+    m.mem_mut().write_u8(ios + IOS_FILL_INIT, 1);
+    m.ret_u32(old as u32);
+}
+
+fn is_gcount(m: &mut Machine) {
+    let (is,): (GuestPtr,) = m.args();
+    let n = m.mem().read_u32(is + 4);
+    m.ret_u32(n);
+}
+
+fn sb_putback(m: &mut Machine, buf: GuestPtr, c: u8) -> bool {
+    let b = m.mem().read_u32(buf + SB_EBACK);
+    let g = m.mem().read_u32(buf + SB_GPTR);
+    if b < g && m.mem().read_u8(g - 1) == c {
+        m.mem_mut().write_u32(buf + SB_GPTR, g - 1);
+        return true;
+    }
+    vcall(m, buf, SLOT_PBACKFAIL, &[c as u32]) as i32 != EOF
+}
+
+fn is_putback(m: &mut Machine) {
+    let (is, c): (GuestPtr, u8) = m.args();
+    let ios = ios_of(m, is);
+    set_gcount(m, is, 0);
+    let st = state(m, ios) & !EOFBIT;
+    set_state(m, ios, st);
+    if st & (BADBIT | FAILBIT) != 0 {
+        add_state(m, ios, FAILBIT);
+        m.ret_u32(is);
+        return;
+    }
+    let buf = guest_buf(m, ios);
+    if buf == 0 || !sb_putback(m, buf, c) {
+        add_state(m, ios, BADBIT);
+    }
+    m.ret_u32(is);
+}
+
+fn sb_sbumpc(m: &mut Machine) {
+    let (buf,): (GuestPtr,) = m.args();
+    let c = sb_bump(m, buf);
+    m.ret_i32(c);
+}
+
+fn sb_sputc(m: &mut Machine) {
+    let (buf, c): (GuestPtr, u8) = m.args();
+    let p = m.mem().read_u32(buf + SB_PPTR);
+    let e = m.mem().read_u32(buf + SB_EPPTR);
+    if p != 0 && p < e {
+        m.mem_mut().write_u8(p, c);
+        m.mem_mut().write_u32(buf + SB_PPTR, p + 1);
+        m.ret_i32(c as i32);
+        return;
+    }
+    let r = vcall(m, buf, SLOT_OVERFLOW, &[c as u32]);
+    m.ret_u32(r);
+}
+
+fn sb_pubsync(m: &mut Machine) {
+    let (buf,): (GuestPtr,) = m.args();
+    let r = vcall(m, buf, SLOT_SYNC, &[]);
+    m.ret_u32(r);
+}
+
+fn os_insert_ios_manip(m: &mut Machine) {
+    let (os, f): (GuestPtr, GuestPtr) = m.args();
+    let ios = ios_of(m, os);
+    m.call_guest(f, &[ios]);
+    m.ret_u32(os);
 }
 
 fn ios_clear(m: &mut Machine) {
@@ -2411,6 +2551,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSo5flushEv", os_flush),
     ("__ZNSo5writeEPKci", os_write),
     ("__ZNSo9_M_insertIbEERSoT_", os_insert_bool),
+    ("__ZNSolsEb", os_insert_bool),
     ("__ZNSo9_M_insertIlEERSoT_", os_insert_long),
     ("__ZNSo9_M_insertImEERSoT_", os_insert_ulong),
     ("__ZNSo9_M_insertIxEERSoT_", os_insert_longlong),
@@ -2421,6 +2562,21 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
         ostream_insert,
     ),
     ("__ZNKSt9basic_iosIcSt11char_traitsIcEE5widenEc", ios_widen),
+    ("__ZNKSt9basic_iosIcSt11char_traitsIcEE5rdbufEv", ios_rdbuf),
+    ("__ZNSt6locale7classicEv", locale_classic),
+    ("__ZNSt9basic_iosIcSt11char_traitsIcEE5imbueERKSt6locale", ios_imbue),
+    ("__ZNKSt9basic_iosIcSt11char_traitsIcEE3eofEv", ios_eof),
+    ("__ZNKSt9basic_iosIcSt11char_traitsIcEE4failEv", ios_fail),
+    ("__ZNKSt9basic_iosIcSt11char_traitsIcEE4goodEv", ios_good),
+    ("__ZNKSt9basic_iosIcSt11char_traitsIcEEcvPvEv", ios_to_pointer),
+    ("__ZNSt9basic_iosIcSt11char_traitsIcEE8setstateESt12_Ios_Iostate", ios_setstate),
+    ("__ZNSt9basic_iosIcSt11char_traitsIcEE4fillEc", ios_set_fill),
+    ("__ZNKSi6gcountEv", is_gcount),
+    ("__ZNSi7putbackEc", is_putback),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE6sbumpcEv", sb_sbumpc),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE5sputcEc", sb_sputc),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE7pubsyncEv", sb_pubsync),
+    ("__ZNSolsEPFRSt8ios_baseS0_E", os_insert_ios_manip),
     ("__ZNSt9basic_iosIcSt11char_traitsIcEE5clearESt12_Ios_Iostate", ios_clear),
     ("__ZNSi7getlineEPcic", is_getline),
     (
@@ -2487,6 +2643,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt19basic_istringstreamIcSt11char_traitsIcESaIcEED2Ev", fstream_dtor),
     ("__ZNKSt12__basic_fileIcE7is_openEv", basic_file_is_open),
     ("__ZNKSt15basic_stringbufIcSt11char_traitsIcESaIcEE3strEv", stringbuf_str),
+    ("__ZNSt15basic_stringbufIcSt11char_traitsIcESaIcEE3strERKSs", stringbuf_set_str),
     ("__ZNKSt18basic_stringstreamIcSt11char_traitsIcESaIcEE3strEv", sstream_str),
     ("__ZNKSt19basic_ostringstreamIcSt11char_traitsIcESaIcEE3strEv", osstream_str),
     ("__ZNSt18basic_stringstreamIcSt11char_traitsIcESaIcEE3strERKSs", sstream_set_str),
@@ -2495,6 +2652,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt19basic_ostringstreamIcSt11char_traitsIcESaIcEED1Ev", fstream_dtor),
     ("__ZNSt19basic_ostringstreamIcSt11char_traitsIcESaIcEED2Ev", fstream_dtor),
     ("__ZNSolsEd", os_insert_double),
+    ("__ZNSolsEe", os_insert_double),
     ("__ZNSolsEf", os_insert_float),
     ("__ZNSolsEj", os_insert_ulong),
     ("__ZNSolsEm", os_insert_ulong),
@@ -2753,6 +2911,29 @@ fn sync_ptrs(m: &mut Machine, this: GuestPtr, base: GuestPtr, i: u32, o: u32) {
 
 fn stringbuf_init(m: &mut Machine) {
     let (this, mode): (GuestPtr, u32) = m.args();
+    stringbuf_setup(m, this, mode);
+}
+
+fn stringbuf_set_str(m: &mut Machine) {
+    let (this, src): (GuestPtr, GuestPtr) = m.args();
+    let bytes = cxxstr::contents(m, src);
+    let mode = m.mem().read_u32(this + SB_MODE);
+    if let Some(ios) = m.fw.cxx.streams.buf_to_ios.get(&this).copied() {
+        match m.fw.cxx.streams.by_ios.get_mut(&ios).map(|x| &mut x.backing) {
+            Some(Backing::Text { data, read, write }) => {
+                *write = if mode & (MODE_APP | MODE_ATE) != 0 { bytes.len() } else { 0 };
+                *data = bytes;
+                *read = 0;
+            }
+            _ => m.crash("std::basic_stringbuf::str(const std::string&) on a stream buffer that is not a string buffer"),
+        }
+        return;
+    }
+    cxxstr::assign_bytes(m, this + SB_STRING, &bytes);
+    stringbuf_setup(m, this, mode);
+}
+
+fn stringbuf_setup(m: &mut Machine, this: GuestPtr, mode: u32) {
     m.mem_mut().write_u32(this + SB_MODE, mode);
     let s = this + SB_STRING;
     let len = if mode & (MODE_ATE | MODE_APP) != 0 { cxxstr::length(m, s) } else { 0 };
