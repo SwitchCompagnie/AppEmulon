@@ -4,6 +4,7 @@ use appemulon_cpu::GuestPtr;
 
 pub mod audio;
 pub mod audiofile;
+pub mod audiofilestream;
 pub mod extaudiofile;
 pub mod audioqueue;
 pub mod audioconverter;
@@ -80,6 +81,7 @@ pub struct State {
     pub media: mediaplayer::State,
     pub crypto: commoncrypto::State,
     pub audiofile: audiofile::State,
+    pub audiofilestream: audiofilestream::State,
     pub extaudiofile: extaudiofile::State,
     pub audioqueue: audioqueue::State,
     pub audioconverter: audioconverter::State,
@@ -157,6 +159,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     cfattributed::FUNCTIONS,
     audio::FUNCTIONS,
     audiofile::FUNCTIONS,
+    audiofilestream::FUNCTIONS,
     extaudiofile::FUNCTIONS,
     audioqueue::FUNCTIONS,
     audioconverter::FUNCTIONS,

@@ -186,7 +186,9 @@ fn decode_mp3(q: &mut Queue, packets: &[&[u8]]) -> Result<Vec<f32>, String> {
     if q.decoder.is_none() {
         let mut params = CodecParameters::new();
         if q.format.format == AAC {
-            let config = super::movie::cookie_config(&q.cookie).ok_or("AAC audio queue has no magic cookie (kAudioQueueProperty_MagicCookie)")?;
+            let config = super::movie::cookie_config(&q.cookie)
+                .or_else(|| super::audiofile::aac_config(q.format.flags, q.format.rate as u32, q.format.channels))
+                .ok_or("AAC audio queue has no magic cookie (kAudioQueueProperty_MagicCookie) and its format does not describe the codec configuration")?;
             params.for_codec(CODEC_TYPE_AAC).with_sample_rate(q.format.rate as u32).with_extra_data(config.into_boxed_slice());
         } else {
             params.for_codec(CODEC_TYPE_MP3).with_sample_rate(q.format.rate as u32);
