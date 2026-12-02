@@ -16,6 +16,9 @@ fn fire_animation_stops(m: &mut Machine) {
     }
     for (_, target, s, args, held) in due {
         objc::msg_send(m, target, s, &args);
+        if let Some(&anim_id) = args.first() {
+            objc::release(m, anim_id);
+        }
         objc::release(m, target);
         objc::release(m, held);
     }
@@ -73,6 +76,16 @@ pub fn pump_host(m: &mut Machine) {
     let now = m.now_seconds();
     let mut i = 0;
     let (dw, dh) = super::display_size(m);
+    while i < m.options.center_taps.len() {
+        let t = m.options.center_taps[i];
+        if now >= t {
+            m.options.center_taps.remove(i);
+            m.options.taps.push((dw / 2.0, dh / 2.0, t));
+        } else {
+            i += 1;
+        }
+    }
+    let mut i = 0;
     while i < m.options.taps.len() {
         let (x, y, t) = m.options.taps[i];
         if now >= t {

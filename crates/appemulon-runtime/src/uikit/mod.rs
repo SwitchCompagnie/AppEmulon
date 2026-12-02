@@ -129,6 +129,8 @@ pub fn screen_bounds() -> Rect {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Animation {
+    #[serde(default)]
+    pub id: Id,
     pub duration: f64,
     pub delegate: Id,
     pub did_stop: Sel,
@@ -219,9 +221,9 @@ pub fn schedule_animation_stop(m: &mut Machine, delegate: Id, s: Sel, anim_id: I
     let target = objc::retain(m, delegate);
     let args = match argc {
         0 => vec![],
-        1 => vec![anim_id],
-        2 => vec![anim_id, finished],
-        _ => vec![anim_id, finished, context],
+        1 => vec![objc::retain(m, anim_id)],
+        2 => vec![objc::retain(m, anim_id), finished],
+        _ => vec![objc::retain(m, anim_id), finished, context],
     };
     let held = objc::retain(m, finished);
     let at = m.now_seconds() + delay;

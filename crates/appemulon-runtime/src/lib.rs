@@ -111,6 +111,7 @@ pub struct Options {
     pub screenshot_after_frames: u64,
     pub frames_presented: u64,
     pub taps: Vec<(f32, f32, f64)>,
+    pub center_taps: Vec<f64>,
     pub tap_releases: Vec<(f32, f32, f64)>,
     pub pad_script: Vec<(f64, appemulon_host::PadInput)>,
     pub key_script: Vec<(f64, String, bool)>,

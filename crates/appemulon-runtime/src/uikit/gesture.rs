@@ -515,6 +515,10 @@ fn simultaneous(m: &mut Machine, a: Id, b: Id) -> bool {
     false
 }
 
+pub fn touch_recognizers(m: &Machine, t: Id) -> Vec<Id> {
+    m.fw.uikit.gestures.active.get(&t).map(|a| a.grs.clone()).unwrap_or_default()
+}
+
 pub fn deliver(m: &mut Machine, t: Id, phase: i32, set: Id, event: Id, now: f64) -> Delivery {
     let Some((view, loc)) = m.objc.host::<TouchData>(t).map(|d| (d.view, d.location)) else {
         return Delivery::Normal;
