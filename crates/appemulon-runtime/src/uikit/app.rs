@@ -65,6 +65,9 @@ pub fn pump_host(m: &mut Machine) {
             i += 1;
         }
     }
+    if let Some(phone) = &m.fw.uikit.phone {
+        crate::phone::sync(phone, host);
+    }
     let mut events = host.pump();
     pump_phone(m, &mut events);
     let now = m.now_seconds();

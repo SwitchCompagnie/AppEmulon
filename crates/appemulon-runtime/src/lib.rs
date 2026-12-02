@@ -126,6 +126,9 @@ pub struct GuestUnwind {
 impl Machine {
     pub fn enable_phone(&mut self, dir: &std::path::Path) -> Result<String, String> {
         let p = phone::start(dir)?;
+        if let Ok(mut sh) = p.shared.lock() {
+            sh.game = self.bundle.identifier().to_string();
+        }
         self.fw.uikit.phone = Some(p.shared);
         Ok(p.url)
     }

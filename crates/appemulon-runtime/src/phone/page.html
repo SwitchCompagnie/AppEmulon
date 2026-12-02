@@ -38,6 +38,21 @@ body.play #stage { display: block; }
 #rotate.to-port #device { animation: to-port 2s ease-in-out infinite; }
 @keyframes to-land { 0%, 25% { transform: rotate(0deg); } 65%, 100% { transform: rotate(-90deg); } }
 @keyframes to-port { 0%, 25% { transform: rotate(-90deg); } 65%, 100% { transform: rotate(0deg); } }
+#gp { position: absolute; inset: 0; pointer-events: none; }
+.ctl { position: absolute; display: flex; align-items: center; justify-content: center; border-radius: 50%; pointer-events: auto; color: var(--fg); font-weight: 800; letter-spacing: .02em; --c: rgba(238,238,248,.6); }
+.btn { border: 2px solid var(--c); background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 1px rgba(0,0,0,.35); }
+.btn.on { background: var(--c); color: #080810; }
+.stick { border: 2px solid rgba(238,238,248,.35); background: radial-gradient(circle, rgba(255,255,255,.08), rgba(255,255,255,.02) 70%); }
+.knob { position: absolute; left: 27%; top: 27%; width: 46%; height: 46%; border-radius: 50%; border: 2px solid rgba(238,238,248,.7); background: rgba(238,238,248,.22); pointer-events: none; }
+.stick.on .knob { background: rgba(169,127,245,.55); border-color: var(--purple); }
+#gp.float .ctl { opacity: .5; }
+#gp.float .ctl.on { opacity: .8; }
+#gp.editing .ctl { opacity: .2; }
+#tools { position: absolute; display: none; gap: 8px; }
+#tools.col { flex-direction: column; }
+#tools button { width: 38px; height: 38px; padding: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid var(--line); background: rgba(13,13,24,.72); color: var(--fg); }
+#tools button.off { color: var(--muted); }
+#tools svg { width: 22px; height: 22px; }
 </style>
 </head>
 <body>
@@ -51,7 +66,7 @@ body.play #stage { display: block; }
   </div>
 </section>
 <section id="stage">
-  <div id="area"><div id="pad"><div id="label">Touch here like the game screen.<br>Tilt and turn the phone to move.</div></div></div>
+  <div id="area"><div id="pad"><div id="label">Touch here like the game screen.<br>Tilt and turn the phone to move.</div></div><div id="gp"></div><div id="tools"><button id="toggle" aria-label="Show or hide the gamepad"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 11h4M8 9v4M15 12h.01M18 10h.01"/><path d="M17.3 6H6.7a4 4 0 0 0-3.96 3.43L2 15.5a2.5 2.5 0 0 0 4.3 1.8L8.5 15h7l2.2 2.3a2.5 2.5 0 0 0 4.3-1.8l-.74-6.07A4 4 0 0 0 17.3 6z"/></svg></button><button id="turn" aria-label="Rotate the iPhone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg></button></div></div>
   <div id="note"></div>
   <div id="rotate"><div id="device"></div><h2 id="rotate-title"></h2><p id="rotate-text"></p><button id="full">Full screen</button></div>
 </section>
@@ -70,6 +85,235 @@ let lastMotion = 0;
 let wake = null;
 let flash = "";
 let flashTimer = 0;
+const gp = byId("gp"), tools = byId("tools"), toggle = byId("toggle"), turn = byId("turn");
+const grabbed = new Map();
+const ZERO = "0.000 0.000";
+const GAP = 10, TOOL = 38, MAX_CELL = 72, FLOAT_CELL = 64, MIN_CELL = 44;
+const PRIORITY = ["a", "b", "x", "y", "up", "down", "left", "right", "lb", "rb", "lt", "rt", "l3", "r3", "back", "start"];
+const LEFT_KEYS = ["lstick", "up", "down", "left", "right", "lb", "lt", "l3", "back"];
+const RIGHT_KEYS = ["a", "b", "x", "y", "rb", "rt", "r3", "start"];
+const DIAMONDS = [
+  new Map([["a", [1, 0]], ["b", [2, 1]], ["x", [0, 1]], ["y", [1, 2]]]),
+  new Map([["down", [1, 0]], ["right", [2, 1]], ["left", [0, 1]], ["up", [1, 2]]]),
+];
+const COLORS = new Map([["a", "#60d696"], ["b", "#ff4d8d"], ["x", "#6aa8ff"], ["y", "#ffb048"]]);
+const ARROWS = new Map([["up", "▲"], ["down", "▼"], ["left", "◀"], ["right", "▶"]]);
+let controls = null;
+let ctls = [];
+let rotateIndex = -1;
+let padOn = true;
+
+function padKey(a) { return a.pad.length ? String(a.pad[0]).toLowerCase() : ""; }
+
+function sideOf(a) {
+  const k = padKey(a);
+  if (LEFT_KEYS.includes(k)) return 0;
+  if (RIGHT_KEYS.includes(k)) return 1;
+  return a.x < 0.5 ? 0 : 1;
+}
+
+function nameOf(a, n) {
+  const k = padKey(a);
+  if (ARROWS.has(k)) return ARROWS.get(k);
+  if (k) return String(a.pad[0]);
+  const key = a.keys.find((s) => String(s).length <= 5);
+  return key ? String(key) : String(n);
+}
+
+function prefKey() { return "appemulon.gamepad." + (controls ? controls.game : ""); }
+function loadPref() { try { return localStorage.getItem(prefKey()) !== "0"; } catch (_) { return true; } }
+function savePref() { try { localStorage.setItem(prefKey(), padOn ? "1" : "0"); } catch (_) {} }
+
+function setControls(data) {
+  if (!data || !Array.isArray(data.actions)) return;
+  releaseControls(false);
+  const before = controls ? controls.game : null;
+  controls = data;
+  if (data.game !== before) padOn = loadPref();
+  gp.textContent = "";
+  ctls = [];
+  let n = 0;
+  data.actions.forEach((a, i) => {
+    if (a.kind !== "touch" && a.kind !== "stick") return;
+    const stick = a.kind === "stick";
+    const el = document.createElement("div");
+    el.className = "ctl " + (stick ? "stick" : "btn");
+    el.dataset.k = String(ctls.length);
+    const c = { i, a, stick, el, knob: null, count: 0, finger: null, v: ZERO, side: sideOf(a), key: padKey(a), name: "" };
+    if (stick) {
+      c.knob = document.createElement("div");
+      c.knob.className = "knob";
+      el.appendChild(c.knob);
+    } else {
+      n += 1;
+      c.name = nameOf(a, n);
+      el.textContent = c.name;
+      if (COLORS.has(c.key)) el.style.setProperty("--c", COLORS.get(c.key));
+    }
+    gp.appendChild(el);
+    ctls.push(c);
+  });
+  rotateIndex = data.actions.findIndex((a) => a.kind === "rotate");
+  layout();
+}
+
+function rank(c) {
+  const p = PRIORITY.indexOf(c.key);
+  return p < 0 ? PRIORITY.length + c.a.y : p;
+}
+
+function normalize(cells) {
+  if (!cells.length) return { cells, cols: 0, rows: 0 };
+  const minCol = Math.min(...cells.map((p) => p.col)), maxCol = Math.max(...cells.map((p) => p.col + p.span));
+  const minRow = Math.min(...cells.map((p) => p.row)), maxRow = Math.max(...cells.map((p) => p.row + p.span));
+  return { cells: cells.map((p) => ({ c: p.c, span: p.span, col: p.col - minCol, row: p.row - minRow })), cols: maxCol - minCol, rows: maxRow - minRow };
+}
+
+function arrangements(buttons, side) {
+  const out = [];
+  const gamepad = [];
+  let row = 0;
+  let rest = buttons;
+  for (const d of DIAMONDS) {
+    const members = rest.filter((c) => d.has(c.key));
+    if (members.length < 2) continue;
+    let top = 0;
+    for (const c of members) {
+      const [col, r] = d.get(c.key);
+      gamepad.push({ c, col, row: row + r, span: 1 });
+      top = Math.max(top, r);
+    }
+    row += top + 1;
+    rest = rest.filter((c) => !members.includes(c));
+  }
+  rest.forEach((c, k) => gamepad.push({ c, col: (k % 2 === 0) === (side === 1) ? 2 : 0, row: row + Math.floor(k / 2), span: 1 }));
+  out.push(Object.assign(normalize(gamepad), { squeeze: 0.55 }));
+  for (let cols = 1; cols <= 3; cols++) {
+    out.push(Object.assign(normalize(buttons.map((c, k) => ({ c, col: side ? cols - 1 - (k % cols) : k % cols, row: Math.floor(k / cols), span: 1 }))), { squeeze: 1 }));
+  }
+  return out;
+}
+
+function arrange(items, side, r, cap) {
+  const sticks = items.filter((c) => c.stick);
+  const buttons = items.filter((c) => !c.stick).sort((p, q) => rank(p) - rank(q));
+  const n = sticks.length;
+  const wide = r.w > r.h * 1.15;
+  const share = buttons.length ? 0.55 : 1;
+  const d = n ? Math.max(0, Math.min(wide ? r.h : r.w, ((wide ? r.w : r.h) * share) / n, cap * 2.6)) : 0;
+  const used = n ? n * d + GAP : 0;
+  const room = wide ? { w: r.w - used, h: r.h } : { w: r.w, h: r.h - used };
+  let grid = null;
+  if (buttons.length) {
+    const all = arrangements(buttons, side).map((l) => {
+      const cell = Math.max(0, Math.min(room.w / ((l.cols - 1) * l.squeeze + 1), room.h / l.rows, cap));
+      const step = l.cols > 1 ? Math.min(cell, (room.w - cell) / (l.cols - 1)) : cell;
+      return Object.assign(l, { cell, step, width: (l.cols - 1) * step + cell });
+    });
+    const roomy = all.filter((l) => l.cell >= MIN_CELL + 8).sort((p, q) => p.rows - q.rows);
+    grid = all[0].cell >= MIN_CELL ? all[0] : roomy.length ? roomy[0] : all.reduce((p, q) => (q.cell > p.cell ? q : p));
+  }
+  const cell = Math.min(grid ? grid.cell : Infinity, n ? d / 2 : Infinity);
+  return { sticks, grid, d, wide, cell };
+}
+
+function toolCount() { return (ctls.length ? 1 : 0) + (rotateIndex >= 0 ? 1 : 0); }
+
+function plan(w, h, pw, ph) {
+  if (!connected || !padOn || !ctls.length || !controls) return null;
+  const sides = [ctls.filter((c) => c.side === 0), ctls.filter((c) => c.side === 1)];
+  const reserve = toolCount() * (TOOL + 8) + GAP;
+  const trial = (mode, anchor, regions, cap) => {
+    const layouts = sides.map((items, s) => (items.length ? arrange(items, s, regions[s], cap) : null));
+    const cell = Math.min(...layouts.map((l) => (l ? l.cell : Infinity)));
+    return { mode, anchor, regions, layouts, cell };
+  };
+  let p;
+  if (w - pw >= h - ph) {
+    const bw = (w - pw) / 2 - 2 * GAP;
+    p = trial("sides", "center", [{ x: GAP, y: GAP + reserve, w: bw, h: h - 2 * GAP - reserve }, { x: w - GAP - bw, y: GAP, w: bw, h: h - 2 * GAP }], MAX_CELL);
+  } else {
+    const bh = h - ph - 2 * GAP;
+    p = trial("bottom", "outer", [{ x: GAP, y: ph + GAP, w: w / 2 - 1.5 * GAP, h: bh }, { x: w / 2 + 0.5 * GAP, y: ph + GAP, w: w / 2 - 1.5 * GAP, h: bh }], MAX_CELL);
+  }
+  if (p.cell >= MIN_CELL) return p;
+  if (w >= h) {
+    const fw = w * 0.32;
+    return trial("float", "outer", [{ x: GAP, y: GAP + reserve, w: fw, h: h - 2 * GAP - reserve }, { x: w - GAP - fw, y: GAP, w: fw, h: h - 2 * GAP }], FLOAT_CELL);
+  }
+  return trial("float", "outer", [{ x: GAP, y: h * 0.42, w: w / 2 - 1.5 * GAP, h: h * 0.58 - GAP }, { x: w / 2 + 0.5 * GAP, y: h * 0.42, w: w / 2 - 1.5 * GAP, h: h * 0.58 - GAP }], FLOAT_CELL);
+}
+
+function put(c, cx, cy, size) {
+  const st = c.el.style;
+  st.width = st.height = size + "px";
+  st.left = cx - size / 2 + "px";
+  st.top = cy - size / 2 + "px";
+  if (!c.stick) st.fontSize = size * (c.name.length > 2 ? 0.24 : 0.36) + "px";
+}
+
+function placeControls(p) {
+  const boxes = [];
+  p.layouts.forEach((l, s) => {
+    if (!l) return;
+    const r = p.regions[s];
+    const n = l.sticks.length, d = l.d;
+    const cell = l.grid ? l.grid.cell : 0;
+    const bw = l.grid ? l.grid.width : 0, bh = l.grid ? l.grid.rows * cell : 0;
+    const across = (width, room) => (p.anchor === "center" ? room.x + (room.w - width) / 2 : s === 0 ? room.x : room.x + room.w - width);
+    const yb = r.y + r.h;
+    let x0, gb, box;
+    if (l.wide) {
+      const full = n * d + (n && l.grid ? GAP : 0) + bw;
+      const start = across(full, r);
+      const order = s === 0 ? 1 : -1;
+      const edge = s === 0 ? start : start + full;
+      l.sticks.forEach((c, k) => put(c, edge + order * (k * d + d / 2), yb - d / 2, d * 0.94));
+      x0 = s === 0 ? start + full - bw : start;
+      gb = yb;
+      box = { x: start, y: yb - Math.max(d, bh), w: full, h: Math.max(d, bh) };
+    } else {
+      const sx = across(d, r);
+      l.sticks.forEach((c, k) => put(c, sx + d / 2, yb - k * d - d / 2, d * 0.94));
+      x0 = across(bw, r);
+      gb = yb - n * d - (n && l.grid ? GAP : 0);
+      const left = Math.min(n ? sx : Infinity, l.grid ? x0 : Infinity);
+      const right = Math.max(n ? sx + d : -Infinity, l.grid ? x0 + bw : -Infinity);
+      box = { x: left, y: gb - bh, w: right - left, h: yb - gb + bh };
+    }
+    if (l.grid) {
+      for (const q of l.grid.cells) put(q.c, x0 + q.col * l.grid.step + cell / 2, gb - (q.row + 0.5) * cell, cell * 0.86);
+    }
+    boxes.push(box);
+  });
+  return boxes;
+}
+
+function overlaps(a, b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; }
+
+function placeTools(p, boxes, w, h, pad) {
+  const n = toolCount();
+  tools.style.display = connected && n ? "flex" : "none";
+  toggle.style.display = ctls.length ? "" : "none";
+  toggle.classList.toggle("off", !padOn);
+  turn.style.display = rotateIndex >= 0 ? "" : "none";
+  const long = n * TOOL + (n - 1) * 8;
+  const spot = (x, y, col) => {
+    tools.className = col ? "col" : "";
+    tools.style.left = x + "px";
+    tools.style.top = y + "px";
+  };
+  const free = (r) => !overlaps(r, pad) && !boxes.some((b) => overlaps(r, b)) && r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h;
+  const column = { x: GAP, y: GAP, w: TOOL, h: long };
+  const row = { x: GAP, y: GAP, w: long, h: TOOL };
+  if (p && (p.mode === "sides" || (p.mode === "float" && w >= h))) return spot(GAP, GAP, true);
+  if (p && p.mode === "bottom") {
+    const under = { x: (w - long) / 2, y: pad.y + pad.h + GAP, w: long, h: TOOL };
+    if (free(under)) return spot(under.x, under.y, false);
+  }
+  if (free(column)) return spot(GAP, GAP, true);
+  spot(GAP, GAP, !free(row) && w >= h);
+}
 
 function gameLandscape() { return display[0] > display[1]; }
 function phoneLandscape() { return window.innerWidth > window.innerHeight; }
@@ -106,10 +350,32 @@ function send(lines) {
   if (lines.length && ws && ws.readyState === 1) ws.send(lines.join("\n"));
 }
 
+function letGo(id, out) {
+  const c = grabbed.get(id);
+  if (!c) return;
+  grabbed.delete(id);
+  if (c.stick) {
+    c.finger = null;
+    c.knob.style.transform = "";
+    c.el.classList.remove("on");
+    if (c.v !== ZERO) { c.v = ZERO; out.push("av " + c.i + " 0 0"); }
+  } else {
+    c.count -= 1;
+    if (c.count <= 0) { c.count = 0; c.el.classList.remove("on"); out.push("ap " + c.i + " 0"); }
+  }
+}
+
+function releaseControls(notify) {
+  const out = [];
+  for (const id of [...grabbed.keys()]) letGo(id, out);
+  if (notify) send(out);
+}
+
 function releaseAll() {
   const out = [];
   for (const [id, f] of fingers) { out.push("te " + id + " " + f.p[0].toFixed(4) + " " + f.p[1].toFixed(4)); f.el.remove(); }
   fingers.clear();
+  for (const id of [...grabbed.keys()]) letGo(id, out);
   send(out);
 }
 
@@ -118,20 +384,28 @@ function layout() {
   const ratio = display[0] / display[1];
   let pw = w, ph = w / ratio;
   if (ph > h) { ph = h; pw = h * ratio; }
+  const p = plan(w, h, pw, ph);
+  const box = { x: (w - pw) / 2, y: p && p.mode === "bottom" ? 0 : (h - ph) / 2, w: pw, h: ph };
   pad.style.width = pw + "px";
   pad.style.height = ph + "px";
-  pad.style.left = (w - pw) / 2 + "px";
-  pad.style.top = (h - ph) / 2 + "px";
+  pad.style.left = box.x + "px";
+  pad.style.top = box.y + "px";
+  gp.style.display = p ? "block" : "none";
+  gp.classList.toggle("float", !!p && p.mode === "float");
+  gp.classList.toggle("editing", !!controls && controls.editing === true);
+  placeTools(p, p ? placeControls(p) : [], w, h, box);
   const wrong = wrongWay();
-  if (wrong && fingers.size) releaseAll();
+  if (wrong && (fingers.size || grabbed.size)) releaseAll();
   rotate.className = gameLandscape() ? "to-land" : "to-port";
   rotate.style.display = wrong ? "flex" : "none";
   rotateTitle.textContent = gameLandscape() ? "Turn your phone sideways" : "Turn your phone upright";
   rotateText.textContent = "The game is in " + (gameLandscape() ? "landscape" : "portrait") + ": hold the phone the same way to play.";
   full.style.display = canFullscreen() && !fullscreenElement() ? "" : "none";
-  const text = flash || (connected ? "" : "Waiting for a game to start on the computer…");
+  const editing = connected && !!controls && controls.editing === true;
+  const text = flash || (connected ? (editing ? "The controls are being changed on the computer" : "") : "Waiting for a game to start on the computer…");
   note.textContent = text;
   note.style.display = text && !wrong ? "block" : "none";
+  label.style.visibility = text ? "hidden" : "";
 }
 
 function showFlash(text) {
@@ -146,7 +420,12 @@ function connect() {
   ws = new WebSocket("wss://" + location.host + path + "/ws");
   ws.onopen = () => { connected = true; layout(); };
   ws.onmessage = (e) => {
-    const p = String(e.data).split(" ");
+    const s = String(e.data);
+    if (s.startsWith("c ")) {
+      try { setControls(JSON.parse(s.slice(2))); } catch (_) {}
+      return;
+    }
+    const p = s.split(" ");
     if (p[0] !== "d") return;
     const w = Number(p[1]), h = Number(p[2]), o = Number(p[3]);
     if (!(w > 0 && h > 0)) return;
@@ -161,6 +440,7 @@ function connect() {
     connected = false;
     for (const f of fingers.values()) f.el.remove();
     fingers.clear();
+    releaseControls(false);
     layout();
     setTimeout(connect, 1000);
   };
@@ -198,11 +478,46 @@ function place(f) {
 
 function line(kind, id, p) { return kind + " " + id + " " + p[0].toFixed(4) + " " + p[1].toFixed(4); }
 
+function ctlOf(t) {
+  const el = t.target instanceof Element ? t.target.closest(".ctl") : null;
+  return el ? ctls[Number(el.dataset.k)] || null : null;
+}
+
+function steer(c, t, out) {
+  const b = c.el.getBoundingClientRect();
+  const r = b.width / 2;
+  if (!(r > 0)) return;
+  let x = (t.clientX - b.left - r) / r, y = (b.top + r - t.clientY) / r;
+  const m = Math.hypot(x, y);
+  if (m > 1) { x /= m; y /= m; }
+  if (m < 0.1) { x = 0; y = 0; }
+  c.knob.style.transform = "translate(" + (x * r * 0.6).toFixed(1) + "px," + (-y * r * 0.6).toFixed(1) + "px)";
+  const v = x.toFixed(3) + " " + y.toFixed(3);
+  if (v !== c.v) { c.v = v; out.push("av " + c.i + " " + v); }
+}
+
+function grab(c, t, out) {
+  if (c.stick) {
+    if (c.finger !== null) return;
+    c.finger = t.identifier;
+    grabbed.set(t.identifier, c);
+    c.el.classList.add("on");
+    steer(c, t, out);
+    return;
+  }
+  grabbed.set(t.identifier, c);
+  c.count += 1;
+  if (c.count === 1) { c.el.classList.add("on"); out.push("ap " + c.i + " 1"); }
+}
+
 stage.addEventListener("touchstart", (e) => {
+  if (e.target instanceof Element && e.target.closest("button")) return;
   e.preventDefault();
   if (wrongWay()) return;
   const out = [];
   for (const t of e.changedTouches) {
+    const c = ctlOf(t);
+    if (c) { grab(c, t, out); continue; }
     const p = point(t);
     if (fingers.has(t.identifier) || p[0] < 0 || p[0] > 1 || p[1] < 0 || p[1] > 1) continue;
     const el = document.createElement("div");
@@ -212,8 +527,8 @@ stage.addEventListener("touchstart", (e) => {
     place(f);
     fingers.set(t.identifier, f);
     out.push(line("tb", t.identifier, p));
+    label.style.display = "none";
   }
-  if (out.length) label.style.display = "none";
   send(out);
 }, { passive: false });
 
@@ -221,6 +536,8 @@ stage.addEventListener("touchmove", (e) => {
   e.preventDefault();
   const out = [];
   for (const t of e.changedTouches) {
+    const c = grabbed.get(t.identifier);
+    if (c) { if (c.stick) steer(c, t, out); continue; }
     const f = fingers.get(t.identifier);
     if (!f) continue;
     f.p = clamp(point(t));
@@ -234,6 +551,7 @@ function lift(e) {
   e.preventDefault();
   const out = [];
   for (const t of e.changedTouches) {
+    if (grabbed.has(t.identifier)) { letGo(t.identifier, out); continue; }
     const f = fingers.get(t.identifier);
     if (!f) continue;
     if (e.type === "touchend") f.p = clamp(point(t));
@@ -259,6 +577,17 @@ document.addEventListener("visibilitychange", () => {
 });
 
 full.addEventListener("click", enterFullscreen);
+
+toggle.addEventListener("click", () => {
+  padOn = !padOn;
+  savePref();
+  if (!padOn) releaseControls(true);
+  layout();
+});
+
+turn.addEventListener("click", () => {
+  if (rotateIndex >= 0) send(["ap " + rotateIndex + " 1", "ap " + rotateIndex + " 0"]);
+});
 
 byId("go").addEventListener("click", async () => {
   let problem = "";
