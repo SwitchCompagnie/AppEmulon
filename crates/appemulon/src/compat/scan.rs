@@ -19,7 +19,7 @@ const SHOT_POINTS: [f64; 3] = [0.25, 0.6, 0.97];
 const NEUTRAL_TAPS: [f64; 2] = [0.58, 0.75];
 const DEFAULT_GAME_SECONDS: f64 = 75.0;
 const STATIC_JOBS: usize = 8;
-const RUN_JOBS: usize = 8;
+const RUN_JOBS: usize = 6;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(600);
 const START_ALLOWANCE: Duration = Duration::from_secs(120);
 
