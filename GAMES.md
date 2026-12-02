@@ -42,7 +42,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Cooking Mama | 2.0.0 | 8/10 | Playable | by hand |  |
 | Bejeweled Blitz | 1.11.0 | 7/10 | Playable, a bit slow | by hand |  |
 | Michael Jackson: The Experience HD | 1.0.3 | 5/10 | Reaches the dance gameplay; controls not tested | by hand | 5: `_AudioConverterConvertBuffer`, `_copyfile`, … |
-| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 152: `_CFHTTPMessageAppendBytes`, `_CFHTTPMessageCopyBody`, … |
+| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 148: `_CFStringTrimWhitespace`, `_CFURLCopyPassword`, … |
 | Tekken Bowl | 1.0.2 | 4/10 | Reaches gameplay | by hand | 10: `__ZNSs6insertEmmc`, `@selector(disconnect)`, … |
 | Alert Meteor 2 | 1.3 | 4/10 | Reaches gameplay (use the turn button on the left to hold it upright) | by hand |  |
 | The Simpsons Arcade | 1.1.43 | 4/10 | Reaches gameplay | by hand |  |
@@ -169,7 +169,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | SAS 3 | 1.3.5 | 2/10 | Stays on its first screen | auto | 18: `_NSDetailedErrorsKey`, `_UIApplicationLaunchOptionsLocationKey`, … |
 | Tony Hawk | 1.0.0 | 2/10 | Stays on its first screen | auto | 173: `_CFArrayAppendArray`, `_CFArrayContainsValue`, … |
 | Galaxy Life: Pocket Adventures | 35.1 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
-| FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 188: `_ABRecordCopyCompositeName`, `_CFHTTPMessageAppendBytes`, … |
+| FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 184: `_ABRecordCopyCompositeName`, `_NSDefaultMallocZone`, … |
 | Mafia Wars | 1.73 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 38: `_ABGroupCopyArrayOfAllMembers`, `_ABPersonCopyLocalizedPropertyName`, … |
 | CityVille Hometown | 1.035.14141 | 1/10 | Starts, then stops at its "connection lost" screen (online-only game) | by hand | 54: `_ABRecordCopyCompositeName`, `@selector(ErrorMessage)`, … |
 | The Sims FreePlay | 1.0.1 | 1/10 | Starts, then stops at its "unable to connect" screen (online-only game) | by hand | 50: `__ZNSolsEPKv`, `__ZStlsIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_St5_Setw`, … |

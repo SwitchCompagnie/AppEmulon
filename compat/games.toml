@@ -252,8 +252,8 @@ ipa = "Ninja-(com.ketchapp.ninja)-1.1.1-(iOS_6.0)-72bfdb2314eed35527ad8e45ac31c3
 frames = 600
 verified = true
 reference = true
-missing = ["_CFHTTPMessageAppendBytes", "_CFHTTPMessageCopyBody", "_CFHTTPMessageCreateEmpty", "_CFHTTPMessageCreateResponse", "_CFStringTrimWhitespace", "_CFURLCopyPassword", "_CFURLCopyUserName", "_NSFileHandleDataAvailableNotification", "_NSFileHandleNotificationDataItem", "_NSStreamDataWrittenToMemoryStreamKey", "_NSStreamFileCurrentOffsetKey", "_NSStrokeColorAttributeName", "_NSStrokeWidthAttributeName", "_NSURLErrorFailingURLErrorKey", "__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE", "__ZNKSt3__16locale4nameEv", "__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", "__ZNSt3__111regex_errorD1Ev", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", "__ZNSt3__115__get_classnameEPKcb", "__ZNSt3__115__thread_structC1Ev", "__ZNSt3__115__thread_structD1Ev", "__ZNSt3__119__thread_local_dataEv", "__ZNSt3__120__get_collation_nameEPKc", "__ZNSt3__120__throw_system_errorEiPKc", "__ZNSt3__16thread4joinEv", "__ZNSt3__16threadD1Ev", "__ZTINSt3__111regex_errorE", "_deflateParams"]
-missing_total = 152
+missing = ["_CFStringTrimWhitespace", "_CFURLCopyPassword", "_CFURLCopyUserName", "_NSFileHandleDataAvailableNotification", "_NSFileHandleNotificationDataItem", "_NSStreamDataWrittenToMemoryStreamKey", "_NSStreamFileCurrentOffsetKey", "_NSStrokeColorAttributeName", "_NSStrokeWidthAttributeName", "_NSURLErrorFailingURLErrorKey", "__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE", "__ZNKSt3__16locale4nameEv", "__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", "__ZNSt3__111regex_errorD1Ev", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", "__ZNSt3__115__get_classnameEPKcb", "__ZNSt3__115__thread_structC1Ev", "__ZNSt3__115__thread_structD1Ev", "__ZNSt3__119__thread_local_dataEv", "__ZNSt3__120__get_collation_nameEPKc", "__ZNSt3__120__throw_system_errorEiPKc", "__ZNSt3__16thread4joinEv", "__ZNSt3__16threadD1Ev", "__ZTINSt3__111regex_errorE", "_deflateParams", "_exception_raise", "_exception_raise_state", "_exception_raise_state_identity", "_getattrlist"]
+missing_total = 148
 
 [[game]]
 name = "Zombie Carnaval"
@@ -1043,8 +1043,8 @@ ipa = "FarmVille by Zynga [Zynga] (v2.01 Univ LP os30).rc333_616.ipa"
 frames = 600
 verified = true
 reference = true
-missing = ["_ABRecordCopyCompositeName", "_CFHTTPMessageAppendBytes", "_CFHTTPMessageCopyBody", "_CFHTTPMessageCreateEmpty", "_CFHTTPMessageCreateResponse", "_NSDefaultMallocZone", "_NSZoneMalloc", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(actionId)", "@selector(allowedItems)", "@selector(allowedKeyword)", "@selector(assetComponentName)", "@selector(assetComponentNames)", "@selector(awakeAfterUsingCoder:)", "@selector(baselineAdjustment)", "@selector(categoryId)", "@selector(containerDefinition)", "@selector(contentStretch)", "@selector(defaultFriendAction)", "@selector(defaultItems)", "@selector(defaultPlayerAction)", "@selector(defaultState)", "@selector(definitionId)", "@selector(dialogCompleteWithUrl:)", "@selector(durationsByState)", "@selector(expansionLevel)", "@selector(expansionStr)"]
-missing_total = 188
+missing = ["_ABRecordCopyCompositeName", "_NSDefaultMallocZone", "_NSZoneMalloc", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(actionId)", "@selector(allowedItems)", "@selector(allowedKeyword)", "@selector(assetComponentName)", "@selector(assetComponentNames)", "@selector(awakeAfterUsingCoder:)", "@selector(baselineAdjustment)", "@selector(categoryId)", "@selector(containerDefinition)", "@selector(contentStretch)", "@selector(defaultFriendAction)", "@selector(defaultItems)", "@selector(defaultPlayerAction)", "@selector(defaultState)", "@selector(definitionId)", "@selector(dialogCompleteWithUrl:)", "@selector(durationsByState)", "@selector(expansionLevel)", "@selector(expansionStr)", "@selector(friendActions)", "@selector(fvClassName)", "@selector(iconImage)", "@selector(imageButtonFailedToLoadImage:error:)"]
+missing_total = 184
 
 [[game]]
 name = "Mafia Wars"
