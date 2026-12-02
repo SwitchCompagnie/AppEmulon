@@ -34,6 +34,15 @@ pub enum Wait {
     Blocked,
 }
 
+fn nested_secondary(m: &Machine) -> bool {
+    m.threads.current.is_some() && !m.guest_levels.is_empty()
+}
+
+fn host_nap(m: &mut Machine, d: Duration) {
+    m.keep_host_alive();
+    std::thread::sleep(d.min(Duration::from_millis(1)));
+}
+
 pub fn wait(m: &mut Machine, what: &str, timeout: Option<Duration>, ready: impl Fn(&Machine) -> bool) -> Wait {
     let tid = thread::current_id(m);
     if ready(m) {
@@ -42,7 +51,8 @@ pub fn wait(m: &mut Machine, what: &str, timeout: Option<Duration>, ready: impl 
     }
     let deadline = timeout.map(|t| *m.fw.net.deadlines.entry(tid).or_insert_with(|| Instant::now() + t));
     let expired = |d: Option<Instant>| d.is_some_and(|d| Instant::now() >= d);
-    if thread::is_main(m) {
+    let main = thread::is_main(m);
+    if main || nested_secondary(m) {
         loop {
             if ready(m) {
                 m.fw.net.deadlines.remove(&tid);
@@ -53,7 +63,11 @@ pub fn wait(m: &mut Machine, what: &str, timeout: Option<Duration>, ready: impl 
                 return Wait::TimedOut;
             }
             let nap = deadline.map(|d| d.saturating_duration_since(Instant::now())).unwrap_or(Duration::from_millis(2)).min(Duration::from_millis(2));
-            crate::foundation::runloop::wait_host(m, nap);
+            if main {
+                crate::foundation::runloop::wait_host(m, nap);
+            } else {
+                host_nap(m, nap);
+            }
         }
     }
     if expired(deadline) {
@@ -84,6 +98,10 @@ pub fn restore_args(m: &mut Machine, a: &Args) {
 pub fn retry_later(m: &mut Machine, what: &str) -> bool {
     if thread::is_main(m) {
         crate::foundation::runloop::wait_host(m, Duration::from_millis(2));
+        return true;
+    }
+    if nested_secondary(m) {
+        host_nap(m, Duration::from_millis(1));
         return true;
     }
     let pc = m.cpu.pc();
