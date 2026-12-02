@@ -255,63 +255,63 @@ pub fn resolve_symbol(m: &mut Machine, name: &str) -> Result<GuestPtr, String> {
     Ok(addr)
 }
 
-const ABSENT_ON_IOS5: &[&str] = &[
-    "GKChallengeEventHandler",
-    "SLComposeViewController",
-    "SLRequest",
-    "UICollectionView",
-    "UICollectionViewCell",
-    "UICollectionViewController",
-    "UICollectionViewFlowLayout",
-    "UICollectionViewLayout",
-    "UICollectionViewLayoutAttributes",
-    "UICollectionReusableView",
-    "NSLayoutConstraint",
-    "UIRefreshControl",
-    "UIActivityViewController",
-    "UIActivity",
-    "PKPass",
-    "PKPassLibrary",
-    "PKAddPassesViewController",
-    "GKGameCenterViewController",
-    "SKStoreProductViewController",
-    "NSUUID",
-    "EKReminder",
-    "MKMapItem",
-    "UIStoryboardUnwindSegueSource",
-    "_ABAddressBookCreateWithOptions",
-    "_ABAddressBookGetAuthorizationStatus",
-    "_ABAddressBookRequestAccessWithCompletion",
-    "_ACFacebookAppIdKey",
-    "_ACFacebookPermissionsKey",
-    "_ACFacebookAudienceKey",
-    "_ACFacebookAudienceEveryone",
-    "_ACFacebookAudienceFriends",
-    "_ACFacebookAudienceOnlyMe",
-    "_ACAccountTypeIdentifierFacebook",
-    "_SLServiceTypeFacebook",
-    "_SLServiceTypeTwitter",
-    "_SLServiceTypeSinaWeibo",
-    "UIAlertController",
-    "UIInputViewController",
-    "UIAlertAction",
-    "WKWebView",
-    "WKWebViewConfiguration",
-    "UIUserNotificationSettings",
-    "UIPercentDrivenInteractiveTransition",
-    "_CTRadioAccessTechnologyDidChangeNotification",
-    "_CTRadioAccessTechnologyEdge",
-    "_CTRadioAccessTechnologyLTE",
-    "_UITransitionContextFromViewControllerKey",
-    "_UITransitionContextToViewControllerKey",
-    "CAMetalLayer",
-    "MTLDepthStencilDescriptor",
-    "MTLRenderPassDescriptor",
-    "MTLRenderPipelineDescriptor",
-    "MTLSamplerDescriptor",
-    "MTLTextureDescriptor",
-    "MTLVertexDescriptor",
-    "_MTLCreateSystemDefaultDevice",
+const ABSENT_ON_IOS5: &[(&str, u32)] = &[
+    ("GKChallengeEventHandler", 6),
+    ("SLComposeViewController", 6),
+    ("SLRequest", 6),
+    ("UICollectionView", 6),
+    ("UICollectionViewCell", 6),
+    ("UICollectionViewController", 6),
+    ("UICollectionViewFlowLayout", 6),
+    ("UICollectionViewLayout", 6),
+    ("UICollectionViewLayoutAttributes", 6),
+    ("UICollectionReusableView", 6),
+    ("NSLayoutConstraint", 6),
+    ("UIRefreshControl", 6),
+    ("UIActivityViewController", 6),
+    ("UIActivity", 6),
+    ("PKPass", 6),
+    ("PKPassLibrary", 6),
+    ("PKAddPassesViewController", 6),
+    ("GKGameCenterViewController", 6),
+    ("SKStoreProductViewController", 6),
+    ("NSUUID", 6),
+    ("EKReminder", 6),
+    ("MKMapItem", 6),
+    ("UIStoryboardUnwindSegueSource", 6),
+    ("_ABAddressBookCreateWithOptions", 6),
+    ("_ABAddressBookGetAuthorizationStatus", 6),
+    ("_ABAddressBookRequestAccessWithCompletion", 6),
+    ("_ACFacebookAppIdKey", 6),
+    ("_ACFacebookPermissionsKey", 6),
+    ("_ACFacebookAudienceKey", 6),
+    ("_ACFacebookAudienceEveryone", 6),
+    ("_ACFacebookAudienceFriends", 6),
+    ("_ACFacebookAudienceOnlyMe", 6),
+    ("_ACAccountTypeIdentifierFacebook", 6),
+    ("_SLServiceTypeFacebook", 6),
+    ("_SLServiceTypeTwitter", 6),
+    ("_SLServiceTypeSinaWeibo", 6),
+    ("UIAlertController", 8),
+    ("UIInputViewController", 8),
+    ("UIAlertAction", 8),
+    ("WKWebView", 8),
+    ("WKWebViewConfiguration", 8),
+    ("UIUserNotificationSettings", 8),
+    ("UIPercentDrivenInteractiveTransition", 7),
+    ("_CTRadioAccessTechnologyDidChangeNotification", 7),
+    ("_CTRadioAccessTechnologyEdge", 7),
+    ("_CTRadioAccessTechnologyLTE", 7),
+    ("_UITransitionContextFromViewControllerKey", 7),
+    ("_UITransitionContextToViewControllerKey", 7),
+    ("CAMetalLayer", 8),
+    ("MTLDepthStencilDescriptor", 8),
+    ("MTLRenderPassDescriptor", 8),
+    ("MTLRenderPipelineDescriptor", 8),
+    ("MTLSamplerDescriptor", 8),
+    ("MTLTextureDescriptor", 8),
+    ("MTLVertexDescriptor", 8),
+    ("_MTLCreateSystemDefaultDevice", 8),
 ];
 
 fn weak_class_fallback(m: &mut Machine, symbol: &str) -> Option<GuestPtr> {
@@ -325,9 +325,21 @@ fn weak_class_fallback(m: &mut Machine, symbol: &str) -> Option<GuestPtr> {
     Some(addr)
 }
 
-pub fn absent_on_ios5(symbol: &str) -> bool {
+fn minimum_os_major(m: &Machine) -> u32 {
+    m.bundle.string("MinimumOSVersion").and_then(|v| v.split('.').next()?.parse().ok()).unwrap_or(3)
+}
+
+pub fn absent_on_ios5(m: &Machine, symbol: &str) -> bool {
     let class = symbol.strip_prefix("_OBJC_CLASS_$_").or_else(|| symbol.strip_prefix("_OBJC_METACLASS_$_"));
-    ABSENT_ON_IOS5.contains(&symbol) || class.is_some_and(|c| ABSENT_ON_IOS5.contains(&c))
+    let name = class.unwrap_or(symbol);
+    let min = minimum_os_major(m);
+    ABSENT_ON_IOS5.iter().any(|(n, since)| (*n == symbol || *n == name) && (min < *since || only_declared(m, name)))
+}
+
+fn only_declared(m: &Machine, name: &str) -> bool {
+    let Some(cls) = m.objc.class_named(name) else { return false };
+    let empty = |c: crate::objc::Class| m.objc.classes.get(&c).is_some_and(|i| i.host && i.methods.is_empty());
+    empty(cls) && empty(m.objc.metaclass_of(cls))
 }
 
 fn apply_bind(m: &mut Machine, b: &BindAction) -> Result<(), String> {
@@ -338,7 +350,7 @@ fn apply_bind(m: &mut Machine, b: &BindAction) -> Result<(), String> {
         .get(b.segment_index as usize)
         .ok_or_else(|| format!("bind to bad segment {}", b.segment_index))?;
     let addr = (seg.vmaddr + b.segment_offset) as u32;
-    if b.weak_import && absent_on_ios5(&b.symbol) {
+    if b.weak_import && absent_on_ios5(m, &b.symbol) {
         m.mem_mut().write_u32(addr, 0);
         return Ok(());
     }
@@ -448,7 +460,7 @@ pub fn bind_all(m: &mut Machine) -> Result<(), String> {
                 let slot = (sect.addr + i * 4) as u32;
                 match resolve_symbol(m, &name) {
                     Ok(target) => m.mem_mut().write_u32(slot, target),
-                    Err(_) if weak && absent_on_ios5(&name) => m.mem_mut().write_u32(slot, 0),
+                    Err(_) if weak && absent_on_ios5(m, &name) => m.mem_mut().write_u32(slot, 0),
                     Err(e) => match if weak { weak_class_fallback(m, &name) } else { None } {
                         Some(t) => m.mem_mut().write_u32(slot, t),
                         None => errors.push(e),
@@ -478,7 +490,7 @@ pub fn bind_all(m: &mut Machine) -> Result<(), String> {
                     let v = m.mem().read_u32(slot).wrapping_add(target);
                     m.mem_mut().write_u32(slot, v);
                 }
-                Err(_) if weak && absent_on_ios5(&name) => {}
+                Err(_) if weak && absent_on_ios5(m, &name) => {}
                 Err(e) => errors.push(e),
             }
         }

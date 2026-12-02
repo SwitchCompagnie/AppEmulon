@@ -10,6 +10,7 @@ const TYPE_MIXER: u32 = u32::from_be_bytes(*b"aumx");
 const TYPE_CONVERTER: u32 = u32::from_be_bytes(*b"aufc");
 const SUB_CONVERTER: u32 = u32::from_be_bytes(*b"conv");
 const SUB_REMOTE_IO: u32 = u32::from_be_bytes(*b"rioc");
+const SUB_GENERIC: u32 = u32::from_be_bytes(*b"genr");
 const SUB_VOICE_IO: u32 = u32::from_be_bytes(*b"vpio");
 const SUB_MULTICHANNEL: u32 = u32::from_be_bytes(*b"mcmx");
 const SUB_3D_MIXER: u32 = u32::from_be_bytes(*b"3dem");
@@ -63,6 +64,7 @@ const BUFFERED_SECONDS: f64 = 0.12;
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Kind {
     Io,
+    Generic,
     Mixer,
     Converter,
 }
@@ -90,6 +92,7 @@ pub struct Unit {
     notifies: Vec<(GuestPtr, GuestPtr)>,
     three_d: bool,
     input_callback: Option<(GuestPtr, GuestPtr)>,
+    listeners: Vec<(u32, GuestPtr, GuestPtr)>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -133,6 +136,7 @@ fn fourcc(v: u32) -> String {
 fn kind_of(ty: u32, sub: u32) -> Option<Kind> {
     match (ty, sub) {
         (TYPE_OUTPUT, SUB_REMOTE_IO | SUB_VOICE_IO | 0) => Some(Kind::Io),
+        (TYPE_OUTPUT, SUB_GENERIC) => Some(Kind::Generic),
         (TYPE_MIXER, SUB_MULTICHANNEL | SUB_3D_MIXER) => Some(Kind::Mixer),
         (TYPE_CONVERTER, SUB_CONVERTER) => Some(Kind::Converter),
         _ => None,
@@ -174,6 +178,7 @@ fn new_unit(m: &mut Machine, sub: u32) -> GuestPtr {
     let kind = match sub {
         SUB_MULTICHANNEL | SUB_3D_MIXER => Kind::Mixer,
         SUB_CONVERTER => Kind::Converter,
+        SUB_GENERIC => Kind::Generic,
         _ => Kind::Io,
     };
     let h = m.heap.alloc(16);
@@ -202,6 +207,7 @@ fn new_unit(m: &mut Machine, sub: u32) -> GuestPtr {
             notifies: Vec::new(),
             three_d: sub == SUB_3D_MIXER,
             input_callback: None,
+            listeners: Vec::new(),
         },
     );
     h
@@ -246,7 +252,7 @@ fn component_description(m: &mut Machine) {
         return;
     };
     let ty = match sub {
-        SUB_MULTICHANNEL => TYPE_MIXER,
+        SUB_MULTICHANNEL | SUB_3D_MIXER => TYPE_MIXER,
         SUB_CONVERTER => TYPE_CONVERTER,
         _ => TYPE_OUTPUT,
     };
@@ -266,7 +272,7 @@ fn check_scope(m: &Machine, u: GuestPtr, scope: u32, element: u32) -> Result<(),
         (_, SCOPE_GLOBAL) => 1,
         (Kind::Io, _) => 2,
         (Kind::Mixer, SCOPE_INPUT) => unit.bus_count,
-        (Kind::Mixer, _) | (Kind::Converter, _) => 1,
+        (Kind::Mixer, _) | (Kind::Converter, _) | (Kind::Generic, _) => 1,
     };
     if element >= limit {
         return Err(ERR_INVALID_ELEMENT);
@@ -418,7 +424,7 @@ fn get_property(m: &mut Machine) {
             (_, SCOPE_GLOBAL) => 1u32,
             (Kind::Io, _) => 2,
             (Kind::Mixer, SCOPE_INPUT) => n,
-            (Kind::Mixer, _) | (Kind::Converter, _) => 1,
+            (Kind::Mixer, _) | (Kind::Converter, _) | (Kind::Generic, _) => 1,
         };
         let r = write_value(m, data, size_ptr, &v.to_le_bytes());
         m.ret_i32(r);
@@ -582,8 +588,38 @@ fn initialize(m: &mut Machine) {
     m.ret_i32(r);
 }
 
+fn notify_listeners(m: &mut Machine, u: GuestPtr, prop: u32) {
+    let procs: Vec<(GuestPtr, GuestPtr)> = m.fw.audiounit.units.get(&u).map(|x| x.listeners.iter().filter(|l| l.0 == prop).map(|l| (l.1, l.2)).collect()).unwrap_or_default();
+    for (proc_, refcon) in procs {
+        m.call_guest(proc_, &[refcon, u, prop, SCOPE_GLOBAL, 0]);
+    }
+}
+
+fn add_property_listener(m: &mut Machine) {
+    let (u, prop, proc_, refcon): (GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    match m.fw.audiounit.units.get_mut(&u) {
+        Some(x) if proc_ != 0 => {
+            x.listeners.push((prop, proc_, refcon));
+            m.ret_i32(0);
+        }
+        _ => m.ret_i32(ERR_PARAM),
+    }
+}
+
+fn remove_property_listener(m: &mut Machine) {
+    let (u, prop, proc_, refcon): (GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    match m.fw.audiounit.units.get_mut(&u) {
+        Some(x) => {
+            x.listeners.retain(|l| *l != (prop, proc_, refcon));
+            m.ret_i32(0);
+        }
+        None => m.ret_i32(ERR_PARAM),
+    }
+}
+
 fn stop_unit(m: &mut Machine, u: GuestPtr) {
     let Some(unit) = m.fw.audiounit.units.get_mut(&u) else { return };
+    let was_running = unit.running;
     unit.running = false;
     let (kind, voice) = (unit.kind, unit.voice);
     if kind == Kind::Io {
@@ -592,6 +628,9 @@ fn stop_unit(m: &mut Machine, u: GuestPtr) {
             s.chunks.clear();
             s.pos = 0.0;
         });
+    }
+    if was_running {
+        notify_listeners(m, u, PROP_IS_RUNNING);
     }
 }
 
@@ -623,10 +662,13 @@ fn start_unit(m: &mut Machine, u: GuestPtr) -> i32 {
     if !unit.initialized {
         return ERR_UNINITIALIZED;
     }
-    unit.running = true;
+    let was_running = std::mem::replace(&mut unit.running, true);
     let (kind, voice) = (unit.kind, unit.voice);
     if kind == Kind::Io {
         mixer(m).with_stream(voice, |s| s.playing = true);
+    }
+    if !was_running {
+        notify_listeners(m, u, PROP_IS_RUNNING);
     }
     0
 }
@@ -871,7 +913,7 @@ fn render_unit_inner(m: &mut Machine, u: GuestPtr, frames: u32, depth: u32) -> V
         return vec![0.0; frames as usize * 2];
     };
     let out = match kind {
-        Kind::Io => source(m, u, 0, frames, depth),
+        Kind::Io | Kind::Generic => source(m, u, 0, frames, depth),
         Kind::Converter => {
             let in_rate = format_of(m, u, SCOPE_INPUT, 0).rate.max(1.0);
             let out_rate = format_of(m, u, SCOPE_OUTPUT, 0).rate.max(1.0);
@@ -1243,6 +1285,30 @@ fn graph_set_input_callback(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn graph_node_count(m: &mut Machine) {
+    let (g, out): (GuestPtr, GuestPtr) = m.args();
+    let Some(n) = m.fw.audiounit.graphs.get(&g).map(|x| x.nodes.len() as u32) else {
+        m.ret_i32(ERR_PARAM);
+        return;
+    };
+    m.mem_mut().write_u32(out, n);
+    m.ret_i32(0);
+}
+
+fn graph_ind_node(m: &mut Machine) {
+    let (g, index, out): (GuestPtr, u32, GuestPtr) = m.args();
+    let Some(graph) = m.fw.audiounit.graphs.get(&g) else {
+        m.ret_i32(ERR_PARAM);
+        return;
+    };
+    let Some(id) = graph.nodes.get(index as usize).map(|n| n.0) else {
+        m.ret_i32(ERR_GRAPH_NODE);
+        return;
+    };
+    m.mem_mut().write_u32(out, id as u32);
+    m.ret_i32(0);
+}
+
 fn graph_units(m: &Machine, g: GuestPtr) -> Vec<GuestPtr> {
     m.fw.audiounit.graphs.get(&g).map(|x| x.nodes.iter().map(|n| n.2).filter(|u| *u != 0).collect()).unwrap_or_default()
 }
@@ -1375,6 +1441,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_AudioUnitRender", render),
     ("_AudioUnitAddRenderNotify", add_render_notify),
     ("_AudioUnitRemoveRenderNotify", remove_render_notify),
+    ("_AudioUnitAddPropertyListener", add_property_listener),
+    ("_AudioUnitRemovePropertyListenerWithUserData", remove_property_listener),
+    ("_AUGraphGetNodeCount", graph_node_count),
+    ("_AUGraphGetIndNode", graph_ind_node),
     ("_NewAUGraph", graph_new),
     ("_AUGraphAddNode", graph_add_node),
     ("_AUGraphOpen", graph_open),

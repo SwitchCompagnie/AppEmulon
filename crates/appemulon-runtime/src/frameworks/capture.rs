@@ -186,6 +186,23 @@ pub struct State {
     running: Vec<Id>,
     pending: HashMap<Id, (Id, Id, Id)>,
     deliver_fn: GuestPtr,
+    previews: Vec<Id>,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct PreviewData {
+    session: Id,
+    gravity: Id,
+    orientation: i32,
+    mirrored: Option<bool>,
+    last_seq: u64,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StillData {
+    settings: Id,
+    connection: Id,
+    capturing: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -234,11 +251,7 @@ struct PixelBufferData {
     width: u32,
     height: u32,
     bytes_per_row: u32,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct SampleBufferData {
-    image: Id,
+    release: Option<(GuestPtr, GuestPtr)>,
 }
 
 fn class(m: &Machine, name: &str) -> Class {
@@ -484,7 +497,12 @@ fn session_add_input(m: &mut Machine) {
 
 fn session_add_output(m: &mut Machine) {
     let (this, _sel, output): (Id, Sel, Id) = m.args();
-    if m.objc.host::<OutputData>(output).is_none() {
+    if objc::is_kind_of(m, output, "AVCaptureAudioDataOutput") {
+        m.crash("-[AVCaptureSession addOutput:] with an AVCaptureAudioDataOutput (microphone sample buffers) is not implemented yet");
+    }
+    if objc::is_kind_of(m, output, "AVCaptureStillImageOutput") {
+        still(m, output);
+    } else if m.objc.host::<OutputData>(output).is_none() {
         output_data(m, output);
     }
     let o = objc::retain(m, output);
@@ -782,16 +800,15 @@ fn seconds(t: [u32; 6]) -> f64 {
 
 fn pixel_buffer_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some(base) = m.objc.host::<PixelBufferData>(this).map(|d| d.base) {
-        m.heap.free(base);
-    }
-    objc::free_object(m, this);
-}
-
-fn sample_buffer_dealloc(m: &mut Machine) {
-    let (this, _sel): (Id, Sel) = m.args();
-    if let Some(i) = m.objc.host::<SampleBufferData>(this).map(|d| d.image) {
-        objc::release(m, i);
+    super::coremedia::drop_attachments(m, this);
+    match m.objc.host::<PixelBufferData>(this).map(|d| (d.base, d.release)) {
+        Some((base, None)) => {
+            m.heap.free(base);
+        }
+        Some((base, Some((cb, refcon)))) if cb != 0 => {
+            m.call_guest(cb, &[refcon, base]);
+        }
+        _ => {}
     }
     objc::free_object(m, this);
 }
@@ -849,12 +866,10 @@ fn render_frame(frame: &host::Frame, w: u32, h: u32, d_turns: u32, o_turns: u32,
 }
 
 fn new_sample_buffer(m: &mut Machine, bgra: &[u8], w: u32, h: u32) -> Id {
-    let pb = alloc_object(m, class(m, "CVPixelBuffer"));
-    let base = m.heap.alloc(bgra.len() as u32);
-    m.mem_mut().write_bytes(base, bgra);
-    m.objc.set_host(pb, PixelBufferData { base, width: w, height: h, bytes_per_row: w * 4 });
-    let sb = alloc_object(m, class(m, "CMSampleBuffer"));
-    m.objc.set_host(sb, SampleBufferData { image: pb });
+    let pb = new_pixel_buffer(m, bgra, w, h);
+    let pts = super::coremedia::host_time(m);
+    let sb = super::coremedia::new_image_sample(m, pb, pts);
+    objc::release(m, pb);
     sb
 }
 
@@ -933,14 +948,330 @@ pub fn tick(m: &mut Machine) {
             crate::libc::dispatch::async_function(m, queue, f, sb);
         }
     }
+    update_previews(m);
+}
+
+fn session_feed(m: &mut Machine, s: Id) -> Option<(Arc<host::Feed>, i32)> {
+    let index = session_devices(m, s).first().copied()?;
+    let position = devices(m).get(index).map(|d| device_data(m, *d).1).unwrap_or(POSITION_BACK);
+    m.fw.capture.feeds.get(&index).cloned().map(|f| (f, position))
+}
+
+fn update_previews(m: &mut Machine) {
+    for layer in m.fw.capture.previews.clone() {
+        let Some((s, orientation, mirrored, last_seq)) = crate::uikit::ext_get::<PreviewData>(m, layer).map(|d| (d.session, d.orientation, d.mirrored, d.last_seq)) else { continue };
+        if s == NIL || !session(m, s).running {
+            continue;
+        }
+        let Some((feed, position)) = session_feed(m, s) else { continue };
+        let preset = session(m, s).preset;
+        let p = to_rust(m, preset);
+        let Some((w, h)) = preset_size(&p) else { continue };
+        let scale = (640.0 / w.max(h) as f32).min(1.0);
+        let (w, h) = (((w as f32 * scale) as u32).max(1), ((h as f32 * scale) as u32).max(1));
+        let mirrored = mirrored.unwrap_or(position == POSITION_FRONT);
+        let d_turns = device_turns(m.fw.uikit.device_orientation);
+        let o_turns = video_turns(orientation);
+        let rendered = {
+            let Ok(slot) = feed.frame.lock() else { continue };
+            match slot.as_ref() {
+                Some(f) if f.seq != last_seq && f.width > 0 && f.height > 0 => Some((f.seq, render_frame(f, w, h, d_turns, o_turns, mirrored))),
+                _ => None,
+            }
+        };
+        let Some((seq, (bw, bh, bgra))) = rendered else { continue };
+        let rgba: Vec<u8> = bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+        let img = crate::frameworks::cg::new_image(m, crate::uikit::png::Decoded { width: bw, height: bh, rgba, has_alpha: false, gray: false });
+        crate::uikit::view::set_layer_contents(m, layer, img);
+        objc::release(m, img);
+        crate::uikit::ext::<PreviewData>(m, layer).last_seq = seq;
+    }
+}
+
+fn gravity_for(m: &mut Machine, g: Id) -> &'static str {
+    match if g == NIL { String::new() } else { to_rust(m, g) }.as_str() {
+        "AVLayerVideoGravityResizeAspectFill" => "resizeAspectFill",
+        "AVLayerVideoGravityResize" => "resize",
+        _ => "resizeAspect",
+    }
+}
+
+fn preview_setup(m: &mut Machine, layer: Id, s: Id) {
+    let s = if s != NIL { objc::retain(m, s) } else { NIL };
+    let gravity = get_or_constant(m, "AVLayerVideoGravityResizeAspect");
+    let d = crate::uikit::ext::<PreviewData>(m, layer);
+    let old = std::mem::replace(&mut d.session, s);
+    d.gravity = gravity;
+    d.orientation = 1;
+    objc::release(m, old);
+    let g = get_or_constant(m, "resizeAspect");
+    msg(m, layer, "setContentsGravity:", &[g]);
+    if !m.fw.capture.previews.contains(&layer) {
+        m.fw.capture.previews.push(layer);
+    }
+}
+
+fn preview_with_session(m: &mut Machine) {
+    let (cls, _sel, s): (Class, Sel, Id) = m.args();
+    let o = alloc_object(m, cls);
+    let o = msg(m, o, "init", &[]);
+    preview_setup(m, o, s);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn preview_init_with_session(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, Id) = m.args();
+    let o = msg(m, this, "init", &[]);
+    preview_setup(m, o, s);
+    m.ret_u32(o);
+}
+
+fn preview_session(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = crate::uikit::ext_get::<PreviewData>(m, this).map(|d| d.session).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn preview_set_session(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, Id) = m.args();
+    let gravity = crate::uikit::ext_get::<PreviewData>(m, this).map(|d| d.gravity);
+    preview_setup(m, this, s);
+    if let Some(g) = gravity {
+        crate::uikit::ext::<PreviewData>(m, this).gravity = g;
+    }
+}
+
+fn preview_gravity(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = crate::uikit::ext_get::<PreviewData>(m, this).map(|d| d.gravity).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn preview_set_gravity(m: &mut Machine) {
+    let (this, _sel, g): (Id, Sel, Id) = m.args();
+    let name = if g == NIL { "AVLayerVideoGravityResizeAspect".to_string() } else { to_rust(m, g) };
+    let v = get_or_constant(m, &name);
+    crate::uikit::ext::<PreviewData>(m, this).gravity = v;
+    let mode = gravity_for(m, v);
+    let c = get_or_constant(m, mode);
+    msg(m, this, "setContentsGravity:", &[c]);
+}
+
+fn preview_orientation(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = crate::uikit::ext_get::<PreviewData>(m, this).map(|d| d.orientation).unwrap_or(1);
+    m.ret_i32(r);
+}
+
+fn preview_set_orientation(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    if !(1..=4).contains(&v) {
+        m.crash(&format!("invalid AVCaptureVideoOrientation {v}"));
+    }
+    let d = crate::uikit::ext::<PreviewData>(m, this);
+    d.orientation = v;
+    d.last_seq = 0;
+}
+
+fn preview_mirrored(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let d = crate::uikit::ext_get::<PreviewData>(m, this).map(|d| (d.mirrored, d.session));
+    let r = match d {
+        Some((Some(v), _)) => v,
+        Some((None, s)) if s != NIL => session_feed(m, s).is_some_and(|(_, p)| p == POSITION_FRONT),
+        _ => false,
+    };
+    m.ret_bool(r);
+}
+
+fn preview_set_mirrored(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    let d = crate::uikit::ext::<PreviewData>(m, this);
+    d.mirrored = Some(v);
+    d.last_seq = 0;
+}
+
+fn preview_adjusts_mirroring(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = crate::uikit::ext_get::<PreviewData>(m, this).is_none_or(|d| d.mirrored.is_none());
+    m.ret_bool(r);
+}
+
+fn preview_set_adjusts_mirroring(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    if v {
+        crate::uikit::ext::<PreviewData>(m, this).mirrored = None;
+    } else if crate::uikit::ext_get::<PreviewData>(m, this).is_none_or(|d| d.mirrored.is_none()) {
+        crate::uikit::ext::<PreviewData>(m, this).mirrored = Some(false);
+    }
+}
+
+fn preview_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = crate::uikit::ext_take::<PreviewData>(m, this) {
+        objc::release(m, d.session);
+    }
+    m.fw.capture.previews.retain(|l| *l != this);
+    let s = objc::sel(m, "dealloc");
+    let cls = class(m, "CALayer");
+    let imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
+    objc::call_imp(m, imp, &[this, s]);
+}
+
+fn still(m: &mut Machine, this: Id) -> &mut StillData {
+    if m.objc.host::<StillData>(this).is_none() {
+        let conn = alloc_object(m, class(m, "AVCaptureConnection"));
+        m.objc.set_host(conn, ConnectionData { orientation: 1, mirrored: false, enabled: true, min_frame: [0; 6] });
+        m.objc.set_host(this, StillData { settings: NIL, connection: conn, capturing: false });
+    }
+    m.objc.host_mut::<StillData>(this).expect("still image output")
+}
+
+fn still_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    still(m, this);
+    m.ret_u32(this);
+}
+
+fn still_settings(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = still(m, this).settings;
+    m.ret_u32(r);
+}
+
+fn still_codec(m: &mut Machine, settings: Id) -> Option<String> {
+    if settings == NIL {
+        return Some("jpeg".into());
+    }
+    let c = crate::foundation::dictionary::get_str(m, settings, "AVVideoCodecKey");
+    if c != NIL {
+        return Some(to_rust(m, c));
+    }
+    match settings_format(m, settings) {
+        Some(BGRA) => None,
+        Some(f) => m.crash(&format!("still image pixel format '{}' is not implemented yet (only kCVPixelFormatType_32BGRA is)", String::from_utf8_lossy(&f.to_be_bytes()))),
+        None => Some("jpeg".into()),
+    }
+}
+
+fn still_set_settings(m: &mut Machine) {
+    let (this, _sel, settings): (Id, Sel, Id) = m.args();
+    if let Some(c) = still_codec(m, settings) {
+        if c != "jpeg" {
+            m.crash(&format!("AVCaptureStillImageOutput codec {c:?} is not implemented yet (only AVVideoCodecJPEG is)"));
+        }
+    }
+    let s = if settings == NIL { NIL } else { msg(m, settings, "copy", &[]) };
+    let old = std::mem::replace(&mut still(m, this).settings, s);
+    objc::release(m, old);
+}
+
+fn still_codecs(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let c = get_or_constant(m, "jpeg");
+    let r = crate::foundation::array::new_array_autoreleased(m, &[c]);
+    m.ret_u32(r);
+}
+
+fn still_connections(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let c = still(m, this).connection;
+    let r = crate::foundation::array::new_array_autoreleased(m, &[c]);
+    m.ret_u32(r);
+}
+
+fn still_connection_with_media(m: &mut Machine) {
+    let (this, _sel, media): (Id, Sel, Id) = m.args();
+    let r = if is_video(m, media) { still(m, this).connection } else { NIL };
+    m.ret_u32(r);
+}
+
+fn still_is_capturing(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = still(m, this).capturing;
+    m.ret_bool(r);
+}
+
+fn still_capture(m: &mut Machine) {
+    let (this, _sel, connection, block): (Id, Sel, Id, GuestPtr) = m.args();
+    let conn = still(m, this).connection;
+    if connection != conn {
+        objc::raise_exception(m, "NSInvalidArgumentException", "*** -[AVCaptureStillImageOutput captureStillImageAsynchronouslyFromConnection:completionHandler:] - the connection does not belong to this output");
+    }
+    let session = m.fw.capture.running.iter().copied().find(|s| m.objc.host::<SessionData>(*s).is_some_and(|d| d.outputs.contains(&this)));
+    let frame = session.and_then(|s| session_feed(m, s)).and_then(|(feed, _)| {
+        let slot = feed.frame.lock().ok()?;
+        let f = slot.as_ref().filter(|f| f.width > 0 && f.height > 0)?;
+        let (orientation, mirrored) = m.objc.host::<ConnectionData>(conn).map(|c| (c.orientation, c.mirrored)).unwrap_or((1, false));
+        let d_turns = device_turns(m.fw.uikit.device_orientation);
+        let o_turns = video_turns(orientation);
+        let (w, h) = if d_turns % 2 == 1 { (f.width.max(f.height), f.width.min(f.height)) } else { (f.width.min(f.height), f.width.max(f.height)) };
+        Some(render_frame(f, w, h, d_turns, o_turns, mirrored))
+    });
+    let Some((w, h, bgra)) = frame else {
+        let err = crate::foundation::error::new_error(m, "AVFoundationErrorDomain", -11803, "Cannot Record");
+        crate::foundation::runloop::call_block_later_raw(m, block, &[NIL, err], &[err]);
+        return;
+    };
+    let settings = still(m, this).settings;
+    let jpeg = still_codec(m, settings).is_some();
+    let sb = new_sample_buffer(m, &bgra, w, h);
+    if jpeg {
+        super::coremedia::mark_jpeg(m, sb);
+    }
+    crate::foundation::runloop::call_block_later_raw(m, block, &[sb, NIL], &[sb]);
+    objc::release(m, sb);
+}
+
+fn still_jpeg_representation(m: &mut Machine) {
+    let (_cls, _sel, sb): (Class, Sel, Id) = m.args();
+    if sb == NIL || !super::coremedia::is_jpeg(m, sb) {
+        objc::raise_exception(m, "NSInvalidArgumentException", "+[AVCaptureStillImageOutput jpegStillImageNSDataRepresentation:] - the sample buffer does not contain JPEG data");
+    }
+    let pb = super::coremedia::sample(m, sb).image;
+    let (base, w, h, bpr) = pixel_buffer(m, pb);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        let row = m.mem().bytes(base + y * bpr, w * 4);
+        for p in row.chunks_exact(4) {
+            rgba.extend_from_slice(&[p[2], p[1], p[0], 255]);
+        }
+    }
+    let mut out = Vec::new();
+    let enc = jpeg_encoder::Encoder::new(&mut out, 90);
+    if let Err(e) = enc.encode(&rgba, w as u16, h as u16, jpeg_encoder::ColorType::Rgba) {
+        m.crash(&format!("jpegStillImageNSDataRepresentation: {e}"));
+    }
+    let r = crate::foundation::data::new_data_autoreleased(m, &out);
+    m.ret_u32(r);
+}
+
+fn still_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((settings, conn)) = m.objc.host::<StillData>(this).map(|d| (d.settings, d.connection)) {
+        objc::release(m, settings);
+        objc::release(m, conn);
+    }
+    objc::free_object(m, this);
 }
 
 pub fn new_pixel_buffer(m: &mut Machine, bgra: &[u8], w: u32, h: u32) -> Id {
     let pb = alloc_object(m, class(m, "CVPixelBuffer"));
     let base = m.heap.alloc((bgra.len() as u32).max(4));
     m.mem_mut().write_bytes(base, bgra);
-    m.objc.set_host(pb, PixelBufferData { base, width: w, height: h, bytes_per_row: w * 4 });
+    m.objc.set_host(pb, PixelBufferData { base, width: w, height: h, bytes_per_row: w * 4, release: None });
     pb
+}
+
+pub fn wrap_pixel_buffer(m: &mut Machine, base: GuestPtr, w: u32, h: u32, bytes_per_row: u32, release: (GuestPtr, GuestPtr)) -> Id {
+    let pb = alloc_object(m, class(m, "CVPixelBuffer"));
+    m.objc.set_host(pb, PixelBufferData { base, width: w, height: h, bytes_per_row, release: Some(release) });
+    pb
+}
+
+pub fn is_pixel_buffer(m: &Machine, pb: Id) -> bool {
+    m.objc.host::<PixelBufferData>(pb).is_some()
 }
 
 pub fn pixel_buffer(m: &Machine, pb: Id) -> (GuestPtr, u32, u32, u32) {
@@ -950,14 +1281,6 @@ pub fn pixel_buffer(m: &Machine, pb: Id) -> (GuestPtr, u32, u32, u32) {
     }
 }
 
-fn sample_get_image_buffer(m: &mut Machine) {
-    let (sb,): (Id,) = m.args();
-    let r = match m.objc.host::<SampleBufferData>(sb) {
-        Some(d) => d.image,
-        None => m.crash(&format!("CMSampleBufferGetImageBuffer called on {sb:#x}, which is not a sample buffer")),
-    };
-    m.ret_u32(r);
-}
 
 fn pb_base_address(m: &mut Machine) {
     let (pb,): (Id,) = m.args();
@@ -1008,7 +1331,6 @@ fn pb_lock(m: &mut Machine) {
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
-    ("_CMSampleBufferGetImageBuffer", sample_get_image_buffer),
     ("_CVPixelBufferGetBaseAddress", pb_base_address),
     ("_CVPixelBufferGetWidth", pb_width),
     ("_CVPixelBufferGetHeight", pb_height),
@@ -1127,6 +1449,43 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
     ClassTemplate {
+        name: "AVCaptureStillImageOutput",
+        superclass: Some("AVCaptureOutput"),
+        class_methods: &[("jpegStillImageNSDataRepresentation:", still_jpeg_representation)],
+        instance_methods: &[
+            ("init", still_init),
+            ("outputSettings", still_settings),
+            ("setOutputSettings:", still_set_settings),
+            ("availableImageDataCodecTypes", still_codecs),
+            ("connections", still_connections),
+            ("connectionWithMediaType:", still_connection_with_media),
+            ("isCapturingStillImage", still_is_capturing),
+            ("captureStillImageAsynchronouslyFromConnection:completionHandler:", still_capture),
+            ("dealloc", still_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "AVCaptureVideoPreviewLayer",
+        superclass: Some("CALayer"),
+        class_methods: &[("layerWithSession:", preview_with_session)],
+        instance_methods: &[
+            ("initWithSession:", preview_init_with_session),
+            ("session", preview_session),
+            ("setSession:", preview_set_session),
+            ("videoGravity", preview_gravity),
+            ("setVideoGravity:", preview_set_gravity),
+            ("isOrientationSupported", yes),
+            ("orientation", preview_orientation),
+            ("setOrientation:", preview_set_orientation),
+            ("isMirroringSupported", yes),
+            ("isMirrored", preview_mirrored),
+            ("setMirrored:", preview_set_mirrored),
+            ("automaticallyAdjustsMirroring", preview_adjusts_mirroring),
+            ("setAutomaticallyAdjustsMirroring:", preview_set_adjusts_mirroring),
+            ("dealloc", preview_dealloc),
+        ],
+    },
+    ClassTemplate {
         name: "AVCaptureConnection",
         superclass: Some("NSObject"),
         class_methods: &[],
@@ -1151,12 +1510,6 @@ pub const CLASSES: &[ClassTemplate] = &[
         superclass: Some("NSObject"),
         class_methods: &[],
         instance_methods: &[("dealloc", pixel_buffer_dealloc)],
-    },
-    ClassTemplate {
-        name: "CMSampleBuffer",
-        superclass: Some("NSObject"),
-        class_methods: &[],
-        instance_methods: &[("dealloc", sample_buffer_dealloc)],
     },
 ];
 

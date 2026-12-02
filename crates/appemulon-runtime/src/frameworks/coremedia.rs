@@ -1,0 +1,1041 @@
+use super::audiofile::Asbd;
+use super::DataFn;
+use crate::foundation::string::{get_or_constant, new_string};
+use crate::objc::{self, alloc_object, ClassTemplate, Id, Sel, NIL};
+use crate::{HostFn, Machine};
+use appemulon_cpu::GuestPtr;
+use std::collections::HashMap;
+
+const MEDIA_VIDEO: u32 = u32::from_be_bytes(*b"vide");
+const MEDIA_AUDIO: u32 = u32::from_be_bytes(*b"soun");
+const BGRA: u32 = 0x4247_5241;
+const ERR_REQUIRED_PARAMETER: i32 = -12731;
+const ERR_ALREADY_HAS_DATA: i32 = -12732;
+const ERR_INDEX_OUT_OF_RANGE: i32 = -12734;
+const ERR_NO_TIMING: i32 = -12736;
+const ERR_INVALID_MEDIA_TYPE: i32 = -12741;
+const ERR_FORMAT_INVALID: i32 = -12710;
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct State {
+    attachments: HashMap<Id, Vec<(Id, Id, u32)>>,
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct Timing {
+    pub duration: CmTime,
+    pub pts: CmTime,
+    pub dts: CmTime,
+}
+
+impl Timing {
+    fn read(m: &Machine, p: GuestPtr) -> Timing {
+        Timing { duration: CmTime::read(m, p), pts: CmTime::read(m, p + 24), dts: CmTime::read(m, p + 48) }
+    }
+
+    fn write(&self, m: &mut Machine, p: GuestPtr) {
+        self.duration.write(m, p);
+        self.pts.write(m, p + 24);
+        self.dts.write(m, p + 48);
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct SampleBufferData {
+    pub image: Id,
+    pub format: Id,
+    pub timing: Vec<Timing>,
+    pub samples: u32,
+    pub audio: Vec<Vec<u8>>,
+    pub ready: bool,
+    pub valid: bool,
+    pub jpeg: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct FormatData {
+    pub media: u32,
+    pub subtype: u32,
+    pub width: i32,
+    pub height: i32,
+    pub asbd: GuestPtr,
+    pub layout: GuestPtr,
+    pub layout_size: u32,
+}
+
+pub const VALID: u32 = 1;
+pub const POSITIVE_INFINITY: u32 = 4;
+pub const NEGATIVE_INFINITY: u32 = 8;
+pub const INDEFINITE: u32 = 16;
+const MAX_TIMESCALE: i64 = 0x7fff_ffff;
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CmTime {
+    pub value: i64,
+    pub timescale: i32,
+    pub flags: u32,
+    pub epoch: i64,
+}
+
+impl CmTime {
+    pub const INVALID: CmTime = CmTime { value: 0, timescale: 0, flags: 0, epoch: 0 };
+
+    pub fn new(value: i64, timescale: i32) -> CmTime {
+        CmTime { value, timescale, flags: VALID, epoch: 0 }
+    }
+
+    pub fn from_words(w: &[u32]) -> CmTime {
+        CmTime {
+            value: (w[0] as u64 | ((w[1] as u64) << 32)) as i64,
+            timescale: w[2] as i32,
+            flags: w[3],
+            epoch: (w[4] as u64 | ((w[5] as u64) << 32)) as i64,
+        }
+    }
+
+    pub fn read(m: &Machine, p: GuestPtr) -> CmTime {
+        let w: Vec<u32> = (0..6).map(|i| m.mem().read_u32(p + i * 4)).collect();
+        CmTime::from_words(&w)
+    }
+
+    pub fn bytes(&self) -> [u8; 24] {
+        let mut b = [0u8; 24];
+        b[0..8].copy_from_slice(&self.value.to_le_bytes());
+        b[8..12].copy_from_slice(&self.timescale.to_le_bytes());
+        b[12..16].copy_from_slice(&self.flags.to_le_bytes());
+        b[16..24].copy_from_slice(&self.epoch.to_le_bytes());
+        b
+    }
+
+    pub fn write(&self, m: &mut Machine, p: GuestPtr) {
+        let b = self.bytes();
+        m.mem_mut().write_bytes(p, &b);
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.flags & VALID != 0
+    }
+
+    pub fn is_numeric(&self) -> bool {
+        self.flags & (VALID | POSITIVE_INFINITY | NEGATIVE_INFINITY | INDEFINITE) == VALID && self.timescale > 0
+    }
+
+    pub fn seconds(&self) -> f64 {
+        if !self.is_valid() || self.flags & INDEFINITE != 0 {
+            f64::NAN
+        } else if self.flags & POSITIVE_INFINITY != 0 {
+            f64::INFINITY
+        } else if self.flags & NEGATIVE_INFINITY != 0 {
+            f64::NEG_INFINITY
+        } else if self.timescale <= 0 {
+            f64::NAN
+        } else {
+            self.value as f64 / self.timescale as f64
+        }
+    }
+
+    fn rank(&self) -> u8 {
+        if !self.is_valid() {
+            4
+        } else if self.flags & INDEFINITE != 0 {
+            3
+        } else if self.flags & NEGATIVE_INFINITY != 0 {
+            0
+        } else if self.flags & POSITIVE_INFINITY != 0 {
+            2
+        } else {
+            1
+        }
+    }
+
+    pub fn compare(&self, other: &CmTime) -> std::cmp::Ordering {
+        let (a, b) = (self.rank(), other.rank());
+        if a != b || a != 1 {
+            return a.cmp(&b);
+        }
+        (self.value as i128 * other.timescale as i128).cmp(&(other.value as i128 * self.timescale as i128))
+    }
+
+    pub fn convert_scale(&self, timescale: i32, method: u32) -> CmTime {
+        if !self.is_numeric() || timescale <= 0 {
+            return *self;
+        }
+        let num = self.value as i128 * timescale as i128;
+        let den = self.timescale as i128;
+        let floor = num.div_euclid(den);
+        let rem = num.rem_euclid(den);
+        let toward_zero = floor + (rem != 0 && num < 0) as i128;
+        let away_from_zero = floor + (rem != 0 && num >= 0) as i128;
+        let v = match method {
+            2 => toward_zero,
+            3 => away_from_zero,
+            4 if timescale < self.timescale => toward_zero,
+            4 => away_from_zero,
+            5 => floor,
+            6 => floor + (rem != 0) as i128,
+            _ => {
+                if rem * 2 > den || (rem * 2 == den && num >= 0) {
+                    floor + 1
+                } else {
+                    floor
+                }
+            }
+        };
+        CmTime { value: v as i64, timescale, flags: VALID, epoch: self.epoch }
+    }
+}
+
+fn gcd(mut a: i64, mut b: i64) -> i64 {
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    a.abs()
+}
+
+fn common_timescale(a: i32, b: i32) -> i32 {
+    let (a, b) = (a as i64, b as i64);
+    let l = a / gcd(a, b) * b;
+    if l <= MAX_TIMESCALE {
+        l as i32
+    } else {
+        a.max(b) as i32
+    }
+}
+
+pub fn add(a: CmTime, b: CmTime, negate_b: bool) -> CmTime {
+    if !a.is_valid() || !b.is_valid() {
+        return CmTime::INVALID;
+    }
+    let b = if negate_b {
+        let flags = match b.flags & (POSITIVE_INFINITY | NEGATIVE_INFINITY) {
+            POSITIVE_INFINITY => (b.flags & !POSITIVE_INFINITY) | NEGATIVE_INFINITY,
+            NEGATIVE_INFINITY => (b.flags & !NEGATIVE_INFINITY) | POSITIVE_INFINITY,
+            _ => b.flags,
+        };
+        CmTime { value: -b.value, flags, ..b }
+    } else {
+        b
+    };
+    let indefinite = CmTime { value: 0, timescale: 0, flags: VALID | INDEFINITE, epoch: 0 };
+    if a.flags & INDEFINITE != 0 || b.flags & INDEFINITE != 0 {
+        return indefinite;
+    }
+    let inf = |t: &CmTime| t.flags & (POSITIVE_INFINITY | NEGATIVE_INFINITY);
+    match (inf(&a), inf(&b)) {
+        (0, 0) => {}
+        (x, y) if x != 0 && y != 0 && x != y => return indefinite,
+        (x, _) if x != 0 => return a,
+        _ => return b,
+    }
+    if a.timescale <= 0 || b.timescale <= 0 {
+        return CmTime::INVALID;
+    }
+    let ts = common_timescale(a.timescale, b.timescale);
+    let x = a.convert_scale(ts, 0);
+    let y = b.convert_scale(ts, 0);
+    CmTime { value: x.value + y.value, timescale: ts, flags: VALID, epoch: a.epoch }
+}
+
+pub fn describe(t: &CmTime) -> String {
+    if !t.is_valid() {
+        "{INVALID}".to_string()
+    } else if t.flags & INDEFINITE != 0 {
+        "{INDEFINITE}".to_string()
+    } else if t.flags & POSITIVE_INFINITY != 0 {
+        "{+INFINITY}".to_string()
+    } else if t.flags & NEGATIVE_INFINITY != 0 {
+        "{-INFINITY}".to_string()
+    } else {
+        format!("{{{}/{} = {:.3}}}", t.value, t.timescale, t.seconds())
+    }
+}
+
+fn words(m: &Machine, first: usize, n: usize) -> Vec<u32> {
+    (0..n).map(|i| crate::arg::<u32>(m, (first + i) as u32)).collect()
+}
+
+fn time_add(m: &mut Machine) {
+    let dest = crate::arg::<u32>(m, 0);
+    let w = words(m, 1, 12);
+    let r = add(CmTime::from_words(&w[0..6]), CmTime::from_words(&w[6..12]), false);
+    r.write(m, dest);
+}
+
+fn time_subtract(m: &mut Machine) {
+    let dest = crate::arg::<u32>(m, 0);
+    let w = words(m, 1, 12);
+    let r = add(CmTime::from_words(&w[0..6]), CmTime::from_words(&w[6..12]), true);
+    r.write(m, dest);
+}
+
+fn time_convert_scale(m: &mut Machine) {
+    let dest = crate::arg::<u32>(m, 0);
+    let w = words(m, 1, 8);
+    let r = CmTime::from_words(&w[0..6]).convert_scale(w[6] as i32, w[7]);
+    r.write(m, dest);
+}
+
+fn range_contains_time(m: &mut Machine) {
+    let w = words(m, 0, 18);
+    let start = CmTime::from_words(&w[0..6]);
+    let duration = CmTime::from_words(&w[6..12]);
+    let t = CmTime::from_words(&w[12..18]);
+    let end = add(start, duration, false);
+    let r = start.is_valid() && duration.is_valid() && t.is_valid() && start.compare(&t).is_le() && t.compare(&end).is_lt();
+    m.ret_bool(r);
+}
+
+fn range_get_end(m: &mut Machine) {
+    let dest = crate::arg::<u32>(m, 0);
+    let w = words(m, 1, 12);
+    let r = add(CmTime::from_words(&w[0..6]), CmTime::from_words(&w[6..12]), false);
+    r.write(m, dest);
+}
+
+fn time_copy_description(m: &mut Machine) {
+    let w = words(m, 1, 6);
+    let s = describe(&CmTime::from_words(&w));
+    let r = new_string(m, &s);
+    m.ret_u32(r);
+}
+
+fn time_block(m: &mut Machine, t: CmTime) -> GuestPtr {
+    let p = m.alloc_static(24);
+    t.write(m, p);
+    p
+}
+
+fn k_time_invalid(m: &mut Machine) -> GuestPtr {
+    time_block(m, CmTime::INVALID)
+}
+
+fn k_time_indefinite(m: &mut Machine) -> GuestPtr {
+    time_block(m, CmTime { value: 0, timescale: 0, flags: VALID | INDEFINITE, epoch: 0 })
+}
+
+fn k_time_positive_infinity(m: &mut Machine) -> GuestPtr {
+    time_block(m, CmTime { value: 0, timescale: 0, flags: VALID | POSITIVE_INFINITY, epoch: 0 })
+}
+
+fn k_time_negative_infinity(m: &mut Machine) -> GuestPtr {
+    time_block(m, CmTime { value: 0, timescale: 0, flags: VALID | NEGATIVE_INFINITY, epoch: 0 })
+}
+
+fn k_timing_info_invalid(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(72);
+    m.mem_mut().fill(p, 0, 72);
+    p
+}
+
+pub fn string_cell(m: &mut Machine, v: &str) -> GuestPtr {
+    let o = get_or_constant(m, v);
+    let c = m.alloc_static(4);
+    m.mem_mut().write_u32(c, o);
+    c
+}
+
+macro_rules! strings {
+    ($($f:ident => $v:expr),* $(,)?) => {
+        $(fn $f(m: &mut Machine) -> GuestPtr { string_cell(m, $v) })*
+    };
+}
+
+strings! {
+    s_cv_width => "Width",
+    s_cv_height => "Height",
+    s_cv_iosurface => "IOSurfaceProperties",
+    s_cv_bitmap_compat => "CGBitmapContextCompatibility",
+    s_cv_image_compat => "CGImageCompatibility",
+    s_cv_bytes_per_row_alignment => "BytesPerRowAlignment",
+    s_cv_opengles_compat => "OpenGLESCompatibility",
+}
+
+pub fn host_time(m: &Machine) -> CmTime {
+    CmTime::new((m.now_seconds() * 1e9) as i64, 1_000_000_000)
+}
+
+fn format_class(m: &Machine) -> objc::Class {
+    objc::class_named(m, "CMFormatDescription")
+}
+
+fn new_video_format(m: &mut Machine, width: i32, height: i32) -> Id {
+    let f = alloc_object(m, format_class(m));
+    m.objc.set_host(f, FormatData { media: MEDIA_VIDEO, subtype: BGRA, width, height, asbd: 0, layout: 0, layout_size: 0 });
+    f
+}
+
+pub fn format_data(m: &Machine, f: Id) -> Option<&FormatData> {
+    m.objc.host::<FormatData>(f)
+}
+
+pub fn audio_format(m: &Machine, f: Id) -> Option<Asbd> {
+    let d = format_data(m, f)?;
+    (d.media == MEDIA_AUDIO && d.asbd != 0).then(|| Asbd::read(m, d.asbd))
+}
+
+pub fn video_size(m: &Machine, f: Id) -> Option<(i32, i32)> {
+    let d = format_data(m, f)?;
+    (d.media == MEDIA_VIDEO).then_some((d.width, d.height))
+}
+
+fn new_sample(m: &mut Machine, image: Id, format: Id, timing: Vec<Timing>, samples: u32, ready: bool) -> Id {
+    let image = if image != NIL { objc::retain(m, image) } else { NIL };
+    let format = if format != NIL { objc::retain(m, format) } else { NIL };
+    let sb = alloc_object(m, objc::class_named(m, "CMSampleBuffer"));
+    m.objc.set_host(sb, SampleBufferData { image, format, timing, samples, audio: Vec::new(), ready, valid: true, jpeg: false });
+    sb
+}
+
+pub fn new_image_sample(m: &mut Machine, pb: Id, pts: CmTime) -> Id {
+    let (_, w, h, _) = super::capture::pixel_buffer(m, pb);
+    let format = new_video_format(m, w as i32, h as i32);
+    let timing = vec![Timing { duration: CmTime::INVALID, pts, dts: CmTime::INVALID }];
+    let sb = new_sample(m, pb, format, timing, 1, true);
+    objc::release(m, format);
+    sb
+}
+
+pub fn mark_jpeg(m: &mut Machine, sb: Id) {
+    sample_mut(m, sb).jpeg = true;
+}
+
+pub fn is_jpeg(m: &Machine, sb: Id) -> bool {
+    m.objc.host::<SampleBufferData>(sb).is_some_and(|d| d.jpeg)
+}
+
+pub fn sample(m: &Machine, sb: Id) -> &SampleBufferData {
+    match m.objc.host::<SampleBufferData>(sb) {
+        Some(d) => d,
+        None => m.crash(&format!("CMSampleBuffer function called on {sb:#x}, which is not a sample buffer")),
+    }
+}
+
+fn sample_mut(m: &mut Machine, sb: Id) -> &mut SampleBufferData {
+    if m.objc.host::<SampleBufferData>(sb).is_none() {
+        m.crash(&format!("CMSampleBuffer function called on {sb:#x}, which is not a sample buffer"));
+    }
+    m.objc.host_mut::<SampleBufferData>(sb).expect("sample buffer")
+}
+
+pub fn presentation_time(m: &Machine, sb: Id) -> CmTime {
+    sample(m, sb).timing.first().map(|t| t.pts).unwrap_or(CmTime::INVALID)
+}
+
+pub fn sample_duration(m: &Machine, sb: Id) -> CmTime {
+    let d = sample(m, sb);
+    match d.timing.as_slice() {
+        [] => CmTime::INVALID,
+        [t] if t.duration.is_numeric() => CmTime { value: t.duration.value * d.samples as i64, ..t.duration },
+        [t] => t.duration,
+        all => all.iter().skip(1).fold(all[0].duration, |acc, t| add(acc, t.duration, false)),
+    }
+}
+
+fn sample_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((image, format)) = m.objc.host::<SampleBufferData>(this).map(|d| (d.image, d.format)) {
+        objc::release(m, image);
+        objc::release(m, format);
+    }
+    drop_attachments(m, this);
+    objc::free_object(m, this);
+}
+
+fn format_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((asbd, layout)) = format_data(m, this).map(|d| (d.asbd, d.layout)) {
+        if asbd != 0 {
+            m.heap.free(asbd);
+        }
+        if layout != 0 {
+            m.heap.free(layout);
+        }
+    }
+    objc::free_object(m, this);
+}
+
+fn get_image_buffer(m: &mut Machine) {
+    let (sb,): (Id,) = m.args();
+    let r = sample(m, sb).image;
+    m.ret_u32(r);
+}
+
+fn get_presentation_time(m: &mut Machine) {
+    let (dest, (sb,)): (GuestPtr, (Id,)) = m.args_stret();
+    let t = presentation_time(m, sb);
+    t.write(m, dest);
+}
+
+fn get_decode_time(m: &mut Machine) {
+    let (dest, (sb,)): (GuestPtr, (Id,)) = m.args_stret();
+    let t = sample(m, sb).timing.first().map(|t| t.dts).unwrap_or(CmTime::INVALID);
+    t.write(m, dest);
+}
+
+fn get_duration(m: &mut Machine) {
+    let (dest, (sb,)): (GuestPtr, (Id,)) = m.args_stret();
+    let t = sample_duration(m, sb);
+    t.write(m, dest);
+}
+
+fn get_num_samples(m: &mut Machine) {
+    let (sb,): (Id,) = m.args();
+    let r = sample(m, sb).samples;
+    m.ret_u32(r);
+}
+
+fn get_timing_info(m: &mut Machine) {
+    let (sb, index, out): (Id, u32, GuestPtr) = m.args();
+    let d = sample(m, sb);
+    let r = match d.timing.as_slice() {
+        [] => Err(ERR_NO_TIMING),
+        [t] if index < d.samples.max(1) => {
+            let mut x = *t;
+            if index > 0 && t.duration.is_numeric() {
+                let step = CmTime { value: t.duration.value * index as i64, ..t.duration };
+                x.pts = add(t.pts, step, false);
+                if t.dts.is_valid() {
+                    x.dts = add(t.dts, step, false);
+                }
+            }
+            Ok(x)
+        }
+        all if (index as usize) < all.len() && all.len() > 1 => Ok(all[index as usize]),
+        _ => Err(ERR_INDEX_OUT_OF_RANGE),
+    };
+    match r {
+        Ok(t) => {
+            if out != 0 {
+                t.write(m, out);
+            }
+            m.ret_i32(0);
+        }
+        Err(e) => m.ret_i32(e),
+    }
+}
+
+fn get_timing_info_array(m: &mut Machine) {
+    let (sb, count, out, needed): (Id, u32, GuestPtr, GuestPtr) = m.args();
+    let timing = sample(m, sb).timing.clone();
+    if timing.is_empty() {
+        m.ret_i32(ERR_NO_TIMING);
+        return;
+    }
+    if needed != 0 {
+        m.mem_mut().write_u32(needed, timing.len() as u32);
+    }
+    if out != 0 {
+        if (count as usize) < timing.len() {
+            m.ret_i32(-12737);
+            return;
+        }
+        for (i, t) in timing.iter().enumerate() {
+            t.write(m, out + i as u32 * 72);
+        }
+    }
+    m.ret_i32(0);
+}
+
+fn get_format_description(m: &mut Machine) {
+    let (sb,): (Id,) = m.args();
+    let r = sample(m, sb).format;
+    m.ret_u32(r);
+}
+
+fn is_valid(m: &mut Machine) {
+    let (sb,): (Id,) = m.args();
+    let r = sample(m, sb).valid;
+    m.ret_bool(r);
+}
+
+fn invalidate(m: &mut Machine) {
+    let (sb,): (Id,) = m.args();
+    let d = sample_mut(m, sb);
+    let was = std::mem::replace(&mut d.valid, false);
+    m.ret_i32(if was { 0 } else { -12744 });
+}
+
+fn data_is_ready(m: &mut Machine) {
+    let (sb,): (Id,) = m.args();
+    let r = sample(m, sb).ready;
+    m.ret_bool(r);
+}
+
+fn set_data_ready(m: &mut Machine) {
+    let (sb,): (Id,) = m.args();
+    sample_mut(m, sb).ready = true;
+    m.ret_i32(0);
+}
+
+fn read_timings(m: &Machine, count: u32, array: GuestPtr) -> Vec<Timing> {
+    if array == 0 {
+        return Vec::new();
+    }
+    (0..count).map(|i| Timing::read(m, array + i * 72)).collect()
+}
+
+fn sample_create(m: &mut Machine) {
+    let (_alloc, data, ready, callback, _refcon, format, samples, ntiming, timing, _nsizes, _sizes, out): (u32, Id, bool, GuestPtr, GuestPtr, Id, u32, u32, GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    if data != NIL {
+        m.crash("CMSampleBufferCreate with a CMBlockBuffer is not implemented yet");
+    }
+    if callback != 0 && !ready {
+        m.crash("CMSampleBufferCreate with a make-data-ready callback is not implemented yet");
+    }
+    if out == 0 || (format == NIL && samples > 0) {
+        m.ret_i32(ERR_REQUIRED_PARAMETER);
+        return;
+    }
+    let timing = read_timings(m, ntiming, timing);
+    let sb = new_sample(m, NIL, format, timing, samples, ready);
+    m.mem_mut().write_u32(out, sb);
+    m.ret_i32(0);
+}
+
+fn sample_create_for_image(m: &mut Machine) {
+    let (_alloc, image, ready, callback, _refcon, format, timing, out): (u32, Id, bool, GuestPtr, GuestPtr, Id, GuestPtr, GuestPtr) = m.args();
+    if callback != 0 && !ready {
+        m.crash("CMSampleBufferCreateForImageBuffer with a make-data-ready callback is not implemented yet");
+    }
+    if image == NIL || format == NIL || timing == 0 || out == 0 {
+        m.ret_i32(ERR_REQUIRED_PARAMETER);
+        return;
+    }
+    let (_, w, h, _) = super::capture::pixel_buffer(m, image);
+    if video_size(m, format) != Some((w as i32, h as i32)) {
+        m.ret_i32(ERR_INVALID_MEDIA_TYPE);
+        return;
+    }
+    let t = Timing::read(m, timing);
+    let sb = new_sample(m, image, format, vec![t], 1, ready);
+    m.mem_mut().write_u32(out, sb);
+    m.ret_i32(0);
+}
+
+fn copy_sample(m: &mut Machine, sb: Id, timing: Option<Vec<Timing>>) -> Id {
+    let (image, format, old_timing, samples, audio, ready, jpeg) = {
+        let d = sample(m, sb);
+        (d.image, d.format, d.timing.clone(), d.samples, d.audio.clone(), d.ready, d.jpeg)
+    };
+    let c = new_sample(m, image, format, timing.unwrap_or(old_timing), samples, ready);
+    let d = sample_mut(m, c);
+    d.audio = audio;
+    d.jpeg = jpeg;
+    c
+}
+
+fn sample_create_copy(m: &mut Machine) {
+    let (_alloc, sb, out): (u32, Id, GuestPtr) = m.args();
+    if sb == NIL || out == 0 {
+        m.ret_i32(ERR_REQUIRED_PARAMETER);
+        return;
+    }
+    let c = copy_sample(m, sb, None);
+    m.mem_mut().write_u32(out, c);
+    m.ret_i32(0);
+}
+
+fn sample_create_copy_new_timing(m: &mut Machine) {
+    let (_alloc, sb, ntiming, timing, out): (u32, Id, u32, GuestPtr, GuestPtr) = m.args();
+    if sb == NIL || out == 0 {
+        m.ret_i32(ERR_REQUIRED_PARAMETER);
+        return;
+    }
+    let t = read_timings(m, ntiming, timing);
+    let c = copy_sample(m, sb, Some(t));
+    m.mem_mut().write_u32(out, c);
+    m.ret_i32(0);
+}
+
+fn set_data_from_abl(m: &mut Machine) {
+    let (sb, _alloc, _block_alloc, _flags, abl): (Id, u32, u32, u32, GuestPtr) = m.args();
+    if abl == 0 {
+        m.ret_i32(ERR_REQUIRED_PARAMETER);
+        return;
+    }
+    let format = sample(m, sb).format;
+    let Some(f) = audio_format(m, format) else {
+        m.ret_i32(ERR_INVALID_MEDIA_TYPE);
+        return;
+    };
+    if !sample(m, sb).audio.is_empty() {
+        m.ret_i32(ERR_ALREADY_HAS_DATA);
+        return;
+    }
+    let n = m.mem().read_u32(abl);
+    let mut buffers = Vec::with_capacity(n as usize);
+    for i in 0..n {
+        let b = abl + 4 + i * 12;
+        let size = m.mem().read_u32(b + 4);
+        let data = m.mem().read_u32(b + 8);
+        buffers.push(if data == 0 { vec![0; size as usize] } else { m.mem().bytes(data, size).to_vec() });
+    }
+    let frames = buffers.first().map(|b| b.len() as u32).unwrap_or(0) / f.bytes_per_frame.max(1);
+    let d = sample_mut(m, sb);
+    if d.samples != frames && f.frames_per_packet == 1 {
+        m.ret_i32(-12742);
+        return;
+    }
+    d.audio = buffers;
+    m.ret_i32(0);
+}
+
+fn audio_format_create(m: &mut Machine) {
+    let (_alloc, asbd, layout_size, layout, cookie_size, _cookie, _ext, out): (u32, GuestPtr, u32, GuestPtr, u32, GuestPtr, Id, GuestPtr) = m.args();
+    if asbd == 0 || out == 0 {
+        m.ret_i32(ERR_FORMAT_INVALID);
+        return;
+    }
+    if cookie_size != 0 {
+        m.crash("CMAudioFormatDescriptionCreate with a magic cookie is not implemented yet");
+    }
+    let f = Asbd::read(m, asbd);
+    let a = m.heap.alloc(40);
+    f.write(m, a);
+    let (lp, ls) = if layout != 0 && layout_size > 0 {
+        let p = m.heap.alloc(layout_size);
+        let bytes = m.mem().bytes(layout, layout_size).to_vec();
+        m.mem_mut().write_bytes(p, &bytes);
+        (p, layout_size)
+    } else {
+        (0, 0)
+    };
+    let d = alloc_object(m, format_class(m));
+    m.objc.set_host(d, FormatData { media: MEDIA_AUDIO, subtype: f.format, width: 0, height: 0, asbd: a, layout: lp, layout_size: ls });
+    m.mem_mut().write_u32(out, d);
+    m.ret_i32(0);
+}
+
+fn audio_format_get_asbd(m: &mut Machine) {
+    let (d,): (Id,) = m.args();
+    let r = format_data(m, d).filter(|x| x.media == MEDIA_AUDIO).map(|x| x.asbd).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn audio_format_get_layout(m: &mut Machine) {
+    let (d, size_out): (Id, GuestPtr) = m.args();
+    let (p, s) = format_data(m, d).filter(|x| x.media == MEDIA_AUDIO).map(|x| (x.layout, x.layout_size)).unwrap_or((0, 0));
+    if size_out != 0 {
+        m.mem_mut().write_u32(size_out, s);
+    }
+    m.ret_u32(p);
+}
+
+fn format_media_type(m: &mut Machine) {
+    let (d,): (Id,) = m.args();
+    let r = format_data(m, d).map(|x| x.media).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn format_media_subtype(m: &mut Machine) {
+    let (d,): (Id,) = m.args();
+    let r = format_data(m, d).map(|x| x.subtype).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn video_format_create_for_image(m: &mut Machine) {
+    let (_alloc, image, out): (u32, Id, GuestPtr) = m.args();
+    if image == NIL || out == 0 {
+        m.ret_i32(ERR_FORMAT_INVALID);
+        return;
+    }
+    let (_, w, h, _) = super::capture::pixel_buffer(m, image);
+    let f = new_video_format(m, w as i32, h as i32);
+    m.mem_mut().write_u32(out, f);
+    m.ret_i32(0);
+}
+
+fn video_format_dimensions(m: &mut Machine) {
+    let (dest, (d,)): (GuestPtr, (Id,)) = m.args_stret();
+    let (w, h) = video_size(m, d).unwrap_or((0, 0));
+    m.mem_mut().write_u32(dest, w as u32);
+    m.mem_mut().write_u32(dest + 4, h as u32);
+}
+
+fn video_format_clean_aperture(m: &mut Machine) {
+    let (dest, (d, _top_left)): (GuestPtr, (Id, bool)) = m.args_stret();
+    let (w, h) = video_size(m, d).unwrap_or((0, 0));
+    m.ret_struct(dest, crate::uikit::geometry::Rect { x: 0.0, y: 0.0, w: w as f32, h: h as f32 });
+}
+
+pub fn drop_attachments(m: &mut Machine, target: Id) {
+    if let Some(list) = m.fw.coremedia.attachments.remove(&target) {
+        for (k, v, _) in list {
+            objc::release(m, k);
+            objc::release(m, v);
+        }
+    }
+}
+
+fn keys_equal(m: &mut Machine, a: Id, b: Id) -> bool {
+    a == b || objc::msg(m, a, "isEqual:", &[b]) & 0xff != 0
+}
+
+fn find_attachment(m: &mut Machine, target: Id, key: Id) -> Option<usize> {
+    let keys: Vec<Id> = m.fw.coremedia.attachments.get(&target)?.iter().map(|e| e.0).collect();
+    keys.into_iter().position(|k| keys_equal(m, k, key))
+}
+
+fn set_attachment(m: &mut Machine) {
+    let (target, key, value, mode): (Id, Id, Id, u32) = m.args();
+    if target == NIL || key == NIL {
+        return;
+    }
+    let key = objc::msg(m, key, "copy", &[]);
+    let value = objc::retain(m, value);
+    let old = match find_attachment(m, target, key) {
+        Some(i) => {
+            let e = &mut m.fw.coremedia.attachments.get_mut(&target).expect("attachments")[i];
+            Some(std::mem::replace(e, (key, value, mode)))
+        }
+        None => {
+            m.fw.coremedia.attachments.entry(target).or_default().push((key, value, mode));
+            None
+        }
+    };
+    if let Some((k, v, _)) = old {
+        objc::release(m, k);
+        objc::release(m, v);
+    }
+}
+
+fn get_attachment(m: &mut Machine) {
+    let (target, key, mode_out): (Id, Id, GuestPtr) = m.args();
+    let found = if target == NIL || key == NIL { None } else { find_attachment(m, target, key) };
+    let r = match found.and_then(|i| m.fw.coremedia.attachments.get(&target).map(|l| (l[i].1, l[i].2))) {
+        Some((v, mode)) => {
+            if mode_out != 0 {
+                m.mem_mut().write_u32(mode_out, mode);
+            }
+            v
+        }
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn remove_attachment(m: &mut Machine) {
+    let (target, key): (Id, Id) = m.args();
+    if target == NIL || key == NIL {
+        return;
+    }
+    if let Some(i) = find_attachment(m, target, key) {
+        let (k, v, _) = m.fw.coremedia.attachments.get_mut(&target).expect("attachments").remove(i);
+        objc::release(m, k);
+        objc::release(m, v);
+    }
+}
+
+fn remove_all_attachments(m: &mut Machine) {
+    let (target,): (Id,) = m.args();
+    drop_attachments(m, target);
+}
+
+fn copy_dictionary_of_attachments(m: &mut Machine) {
+    let (_alloc, target, mode): (u32, Id, u32) = m.args();
+    let pairs: Vec<(Id, Id)> = m.fw.coremedia.attachments.get(&target).map(|l| l.iter().filter(|e| e.2 == mode).map(|e| (e.0, e.1)).collect()).unwrap_or_default();
+    let r = if pairs.is_empty() { NIL } else { crate::foundation::dictionary::new_dict(m, &pairs) };
+    m.ret_u32(r);
+}
+
+fn pixel_buffer_create_with_bytes(m: &mut Machine) {
+    let (_alloc, w, h, fmt, base, bpr, release, refcon, _attrs, out): (u32, u32, u32, u32, GuestPtr, u32, GuestPtr, GuestPtr, Id, GuestPtr) = m.args();
+    if fmt != BGRA {
+        m.crash(&format!("CVPixelBufferCreateWithBytes with pixel format '{}' is not implemented yet (only kCVPixelFormatType_32BGRA is)", String::from_utf8_lossy(&fmt.to_be_bytes())));
+    }
+    if base == 0 || out == 0 || w == 0 || h == 0 || bpr < w * 4 {
+        m.ret_i32(-6661);
+        return;
+    }
+    let pb = super::capture::wrap_pixel_buffer(m, base, w, h, bpr, (release, refcon));
+    m.mem_mut().write_u32(out, pb);
+    m.ret_i32(0);
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct PoolData {
+    pub width: u32,
+    pub height: u32,
+}
+
+pub fn new_pool(m: &mut Machine, width: u32, height: u32) -> Id {
+    let p = alloc_object(m, objc::class_named(m, "CVPixelBufferPool"));
+    m.objc.set_host(p, PoolData { width, height });
+    p
+}
+
+fn pool_create(m: &mut Machine) {
+    let (_alloc, _pool_attrs, attrs, out): (u32, Id, Id, GuestPtr) = m.args();
+    if attrs == NIL || out == 0 {
+        m.ret_i32(-6661);
+        return;
+    }
+    let num = |m: &mut Machine, k: &str| {
+        let v = crate::foundation::dictionary::get_str(m, attrs, k);
+        if v == NIL {
+            None
+        } else {
+            crate::foundation::number::number_of(m, v).map(|n| n.as_i64())
+        }
+    };
+    let (Some(w), Some(h)) = (num(m, "Width"), num(m, "Height")) else {
+        m.ret_i32(-6661);
+        return;
+    };
+    if let Some(f) = num(m, "PixelFormatType") {
+        if f as u32 != BGRA {
+            m.crash(&format!("CVPixelBufferPoolCreate with pixel format '{}' is not implemented yet (only kCVPixelFormatType_32BGRA is)", String::from_utf8_lossy(&(f as u32).to_be_bytes())));
+        }
+    }
+    let p = new_pool(m, w as u32, h as u32);
+    m.mem_mut().write_u32(out, p);
+    m.ret_i32(0);
+}
+
+fn pool_create_pixel_buffer(m: &mut Machine) {
+    let (_alloc, pool, out): (u32, Id, GuestPtr) = m.args();
+    let Some((w, h)) = m.objc.host::<PoolData>(pool).map(|p| (p.width, p.height)) else {
+        m.ret_i32(-6661);
+        return;
+    };
+    if out == 0 {
+        m.ret_i32(-6661);
+        return;
+    }
+    let data = vec![0u8; (w * h * 4) as usize];
+    let pb = super::capture::new_pixel_buffer(m, &data, w, h);
+    m.mem_mut().write_u32(out, pb);
+    m.ret_i32(0);
+}
+
+fn pool_release(m: &mut Machine) {
+    let (p,): (Id,) = m.args();
+    if p != NIL {
+        objc::release(m, p);
+    }
+}
+
+fn pool_retain(m: &mut Machine) {
+    let (p,): (Id,) = m.args();
+    if p != NIL {
+        objc::retain(m, p);
+    }
+    m.ret_u32(p);
+}
+
+fn pool_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    objc::free_object(m, this);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate { name: "CVPixelBufferPool", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", pool_dealloc)] },
+    ClassTemplate { name: "CMSampleBuffer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", sample_dealloc)] },
+    ClassTemplate { name: "CMFormatDescription", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", format_dealloc)] },
+];
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_CMSampleBufferGetImageBuffer", get_image_buffer),
+    ("_CMSampleBufferGetPresentationTimeStamp", get_presentation_time),
+    ("_CMSampleBufferGetOutputPresentationTimeStamp", get_presentation_time),
+    ("_CMSampleBufferGetDecodeTimeStamp", get_decode_time),
+    ("_CMSampleBufferGetOutputDecodeTimeStamp", get_decode_time),
+    ("_CMSampleBufferGetDuration", get_duration),
+    ("_CMSampleBufferGetOutputDuration", get_duration),
+    ("_CMSampleBufferGetNumSamples", get_num_samples),
+    ("_CMSampleBufferGetSampleTimingInfo", get_timing_info),
+    ("_CMSampleBufferGetSampleTimingInfoArray", get_timing_info_array),
+    ("_CMSampleBufferGetFormatDescription", get_format_description),
+    ("_CMSampleBufferIsValid", is_valid),
+    ("_CMSampleBufferInvalidate", invalidate),
+    ("_CMSampleBufferDataIsReady", data_is_ready),
+    ("_CMSampleBufferSetDataReady", set_data_ready),
+    ("_CMSampleBufferCreate", sample_create),
+    ("_CMSampleBufferCreateForImageBuffer", sample_create_for_image),
+    ("_CMSampleBufferCreateCopy", sample_create_copy),
+    ("_CMSampleBufferCreateCopyWithNewTiming", sample_create_copy_new_timing),
+    ("_CMSampleBufferSetDataBufferFromAudioBufferList", set_data_from_abl),
+    ("_CMAudioFormatDescriptionCreate", audio_format_create),
+    ("_CMAudioFormatDescriptionGetStreamBasicDescription", audio_format_get_asbd),
+    ("_CMAudioFormatDescriptionGetChannelLayout", audio_format_get_layout),
+    ("_CMFormatDescriptionGetMediaType", format_media_type),
+    ("_CMFormatDescriptionGetMediaSubType", format_media_subtype),
+    ("_CMVideoFormatDescriptionCreateForImageBuffer", video_format_create_for_image),
+    ("_CMVideoFormatDescriptionGetDimensions", video_format_dimensions),
+    ("_CMVideoFormatDescriptionGetCleanAperture", video_format_clean_aperture),
+    ("_CMSetAttachment", set_attachment),
+    ("_CMGetAttachment", get_attachment),
+    ("_CMRemoveAttachment", remove_attachment),
+    ("_CMRemoveAllAttachments", remove_all_attachments),
+    ("_CMCopyDictionaryOfAttachments", copy_dictionary_of_attachments),
+    ("_CVBufferSetAttachment", set_attachment),
+    ("_CVBufferGetAttachment", get_attachment),
+    ("_CVBufferRemoveAttachment", remove_attachment),
+    ("_CVBufferRemoveAllAttachments", remove_all_attachments),
+    ("_CVPixelBufferCreateWithBytes", pixel_buffer_create_with_bytes),
+    ("_CVPixelBufferPoolCreate", pool_create),
+    ("_CVPixelBufferPoolCreatePixelBuffer", pool_create_pixel_buffer),
+    ("_CVPixelBufferPoolRelease", pool_release),
+    ("_CVPixelBufferPoolRetain", pool_retain),
+    ("_CMTimeAdd", time_add),
+    ("_CMTimeSubtract", time_subtract),
+    ("_CMTimeConvertScale", time_convert_scale),
+    ("_CMTimeRangeContainsTime", range_contains_time),
+    ("_CMTimeRangeGetEnd", range_get_end),
+    ("_CMTimeCopyDescription", time_copy_description),
+];
+
+pub const DATA: &[(&str, DataFn)] = &[
+    ("_kCMTimeInvalid", k_time_invalid),
+    ("_kCMTimeIndefinite", k_time_indefinite),
+    ("_kCMTimePositiveInfinity", k_time_positive_infinity),
+    ("_kCMTimeNegativeInfinity", k_time_negative_infinity),
+    ("_kCMTimingInfoInvalid", k_timing_info_invalid),
+    ("_kCVPixelBufferWidthKey", s_cv_width),
+    ("_kCVPixelBufferHeightKey", s_cv_height),
+    ("_kCVPixelBufferIOSurfacePropertiesKey", s_cv_iosurface),
+    ("_kCVPixelBufferCGBitmapContextCompatibilityKey", s_cv_bitmap_compat),
+    ("_kCVPixelBufferCGImageCompatibilityKey", s_cv_image_compat),
+    ("_kCVPixelBufferBytesPerRowAlignmentKey", s_cv_bytes_per_row_alignment),
+    ("_kCVPixelBufferOpenGLESCompatibilityKey", s_cv_opengles_compat),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_uses_common_timescale() {
+        let r = add(CmTime::new(1, 600), CmTime::new(1, 44100), false);
+        assert_eq!(r.timescale, 88200);
+        assert_eq!(r.value, 147 + 2);
+    }
+
+    #[test]
+    fn subtract_and_infinities() {
+        let r = add(CmTime::new(3, 2), CmTime::new(1, 2), true);
+        assert_eq!((r.value, r.timescale), (2, 2));
+        let inf = CmTime { value: 0, timescale: 0, flags: VALID | POSITIVE_INFINITY, epoch: 0 };
+        assert_eq!(add(inf, inf, true).flags, VALID | INDEFINITE);
+        assert_eq!(add(inf, CmTime::new(1, 1), false).flags, VALID | POSITIVE_INFINITY);
+    }
+
+    #[test]
+    fn convert_scale_rounds_half_away() {
+        assert_eq!(CmTime::new(1, 2).convert_scale(1, 0).value, 1);
+        assert_eq!(CmTime::new(-1, 2).convert_scale(1, 0).value, -1);
+        assert_eq!(CmTime::new(1, 3).convert_scale(1, 5).value, 0);
+        assert_eq!(CmTime::new(-1, 3).convert_scale(1, 2).value, 0);
+        assert_eq!(CmTime::new(-1, 3).convert_scale(1, 3).value, -1);
+        assert_eq!(CmTime::new(1, 3).convert_scale(1, 6).value, 1);
+    }
+
+    #[test]
+    fn compare_orders_specials() {
+        let neg = CmTime { value: 0, timescale: 0, flags: VALID | NEGATIVE_INFINITY, epoch: 0 };
+        assert!(neg.compare(&CmTime::new(-100, 1)).is_lt());
+        assert!(CmTime::new(1, 3).compare(&CmTime::new(1, 2)).is_lt());
+    }
+}

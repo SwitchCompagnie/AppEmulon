@@ -1086,6 +1086,12 @@ pub fn forget_pattern(m: &mut Machine, color: Id) {
     }
 }
 
+pub fn contents_replaced(m: &mut Machine, layer: Id) {
+    if let Some(c) = m.fw.uikit.compositor.views.get_mut(&layer) {
+        c.source = u32::MAX;
+    }
+}
+
 pub fn forget_view(m: &mut Machine, v: Id) {
     forget_video(m, v);
     if let Some(c) = m.fw.uikit.compositor.views.remove(&v) {

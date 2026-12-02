@@ -1,0 +1,1712 @@
+use super::audiofile::{Asbd, LPCM};
+use super::coremedia::{self, add, string_cell, CmTime};
+use super::mp4mux::{self, Kind, Muxer};
+use super::DataFn;
+use crate::foundation::dictionary::get_str;
+use crate::foundation::number::number_of;
+use crate::foundation::string::{get_or_constant, to_rust};
+use crate::objc::{self, alloc_object, autorelease, msg, ClassTemplate, Class, Id, Sel, NIL};
+use crate::uikit::geometry::Affine;
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+use std::collections::HashMap;
+
+const STATUS_UNKNOWN: i32 = 0;
+const STATUS_WRITING: i32 = 1;
+const STATUS_COMPLETED: i32 = 2;
+const STATUS_FAILED: i32 = 3;
+const STATUS_CANCELLED: i32 = 4;
+const EXPORT_EXPORTING: i32 = 2;
+const EXPORT_COMPLETED: i32 = 3;
+const EXPORT_FAILED: i32 = 4;
+const EXPORT_CANCELLED: i32 = 5;
+const VIDEO_TIMESCALE: u32 = 90000;
+const MEDIA_VIDEO: &str = "vide";
+const MEDIA_AUDIO: &str = "soun";
+const AAC: u32 = u32::from_be_bytes(*b"aac ");
+const BGRA: u32 = 0x4247_5241;
+const ERR_UNKNOWN: i32 = -11800;
+const ERR_FILE_EXISTS: i32 = -11823;
+const ERR_EXPORT_FAILED: i32 = -11820;
+const ERR_ENCODER_NOT_FOUND: i32 = -11834;
+
+struct Live {
+    muxer: Muxer,
+    encoders: HashMap<Id, openh264::encoder::Encoder>,
+}
+
+crate::unsaveable!(Live, "a movie file is being written");
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct State {
+    live: HashMap<Id, Live>,
+    pump_fn: GuestPtr,
+}
+
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+enum Codec {
+    H264 { width: u32, height: u32, bitrate: u32, keyframes: u32 },
+    Jpeg { width: u32, height: u32, quality: u8 },
+    Pcm { channels: u32, rate: u32, bits: u32, big_endian: bool },
+    Aac { channels: u32, rate: u32 },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct WriterData {
+    url: Id,
+    file_type: Id,
+    quicktime: bool,
+    host: String,
+    status: i32,
+    error: Id,
+    inputs: Vec<Id>,
+    session: Option<CmTime>,
+    end: Option<CmTime>,
+    fast_start: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct InputData {
+    media: Id,
+    settings: Id,
+    codec: Codec,
+    writer: Id,
+    track: usize,
+    last_pts: Option<i64>,
+    finished: bool,
+    realtime: bool,
+    transform: [f32; 6],
+    ready: Option<(GuestPtr, GuestPtr)>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct AdaptorData {
+    input: Id,
+    attributes: Id,
+    pool: Id,
+}
+
+fn number(m: &mut Machine, d: Id, key: &str) -> Option<f64> {
+    if d == NIL {
+        return None;
+    }
+    let v = get_str(m, d, key);
+    number_of(m, v).map(|n| n.as_f64())
+}
+
+fn string(m: &mut Machine, d: Id, key: &str) -> Option<String> {
+    if d == NIL {
+        return None;
+    }
+    let v = get_str(m, d, key);
+    (v != NIL).then(|| to_rust(m, v))
+}
+
+fn invalid_argument(m: &mut Machine, reason: &str) -> ! {
+    objc::raise_exception(m, "NSInvalidArgumentException", reason)
+}
+
+fn parse_codec(m: &mut Machine, media: &str, settings: Id) -> Codec {
+    if settings == NIL {
+        m.crash(&format!("AVAssetWriterInput for media type {media} with nil output settings (passthrough of compressed samples) is not implemented yet"));
+    }
+    match media {
+        MEDIA_VIDEO => {
+            let codec = string(m, settings, "AVVideoCodecKey").unwrap_or_default();
+            let (Some(w), Some(h)) = (number(m, settings, "AVVideoWidthKey"), number(m, settings, "AVVideoHeightKey")) else {
+                invalid_argument(m, "*** -[AVAssetWriterInput initWithMediaType:outputSettings:] Output settings dictionary must contain AVVideoWidthKey and AVVideoHeightKey");
+            };
+            let (w, h) = (w as u32, h as u32);
+            if w == 0 || h == 0 {
+                invalid_argument(m, "*** -[AVAssetWriterInput initWithMediaType:outputSettings:] Video width and height must be positive");
+            }
+            let props = get_str(m, settings, "AVVideoCompressionPropertiesKey");
+            match codec.as_str() {
+                "avc1" => {
+                    if w % 2 != 0 || h % 2 != 0 {
+                        m.crash(&format!("H.264 encoding of odd dimensions {w}x{h} is not implemented yet"));
+                    }
+                    let bitrate = number(m, props, "AverageBitRate").map(|b| b as u32).unwrap_or(w * h * 4).max(64_000);
+                    let keyframes = number(m, props, "MaxKeyFrameInterval").map(|k| k as u32).unwrap_or(30);
+                    Codec::H264 { width: w, height: h, bitrate, keyframes }
+                }
+                "jpeg" => {
+                    let q = number(m, props, "Quality").unwrap_or(0.75);
+                    Codec::Jpeg { width: w, height: h, quality: (q.clamp(0.0, 1.0) * 100.0).round().max(1.0) as u8 }
+                }
+                other => invalid_argument(m, &format!("*** -[AVAssetWriterInput initWithMediaType:outputSettings:] Cannot encode video with codec type '{other}'")),
+            }
+        }
+        MEDIA_AUDIO => {
+            let format = number(m, settings, "AVFormatIDKey").map(|f| f as u32).unwrap_or(0);
+            let rate = number(m, settings, "AVSampleRateKey").unwrap_or(44100.0) as u32;
+            let channels = number(m, settings, "AVNumberOfChannelsKey").unwrap_or(1.0) as u32;
+            match format {
+                LPCM => {
+                    let bits = number(m, settings, "AVLinearPCMBitDepthKey").unwrap_or(16.0) as u32;
+                    let float = number(m, settings, "AVLinearPCMIsFloatKey").unwrap_or(0.0) != 0.0;
+                    let big_endian = number(m, settings, "AVLinearPCMIsBigEndianKey").unwrap_or(0.0) != 0.0;
+                    if float || !(bits == 8 || bits == 16) {
+                        m.crash(&format!("writing {bits}-bit{} linear PCM audio is not implemented yet (8- and 16-bit integer PCM are)", if float { " float" } else { "" }));
+                    }
+                    Codec::Pcm { channels, rate, bits, big_endian }
+                }
+                AAC => Codec::Aac { channels, rate },
+                f => invalid_argument(m, &format!("*** -[AVAssetWriterInput initWithMediaType:outputSettings:] Cannot encode audio with format '{}'", String::from_utf8_lossy(&f.to_be_bytes()))),
+            }
+        }
+        other => invalid_argument(m, &format!("*** -[AVAssetWriterInput initWithMediaType:outputSettings:] Media type {other} is not supported")),
+    }
+}
+
+fn writer(m: &mut Machine, w: Id) -> &mut WriterData {
+    if m.objc.host::<WriterData>(w).is_none() {
+        m.crash(&format!("AVAssetWriter method on {w:#x}, which was not created with -initWithURL:fileType:error:"));
+    }
+    m.objc.host_mut::<WriterData>(w).expect("writer")
+}
+
+fn input(m: &mut Machine, i: Id) -> &mut InputData {
+    if m.objc.host::<InputData>(i).is_none() {
+        m.crash(&format!("AVAssetWriterInput method on {i:#x}, which was not created with -initWithMediaType:outputSettings:"));
+    }
+    m.objc.host_mut::<InputData>(i).expect("writer input")
+}
+
+fn av_error(m: &mut Machine, code: i32, desc: &str) -> Id {
+    let e = crate::foundation::error::new_error(m, "AVFoundationErrorDomain", code, desc);
+    objc::retain(m, e)
+}
+
+fn writer_init(m: &mut Machine, this: Id, url: Id, file_type: Id, error: GuestPtr) -> Id {
+    let ty = if file_type == NIL { String::new() } else { to_rust(m, file_type) };
+    let quicktime = match ty.as_str() {
+        "public.mpeg-4" | "com.apple.m4v-video" => false,
+        "com.apple.quicktime-movie" => true,
+        _ => m.crash(&format!("AVAssetWriter output file type {ty:?} is not implemented yet")),
+    };
+    let is_file = url != NIL && msg(m, url, "isFileURL", &[]) & 0xff != 0;
+    let path = if is_file {
+        let p = msg(m, url, "path", &[]);
+        if p == NIL { String::new() } else { to_rust(m, p) }
+    } else {
+        String::new()
+    };
+    let host = m.fs.resolve(&path).filter(|h| h.writable).map(|h| h.host.to_string_lossy().into_owned());
+    let Some(host) = host else {
+        if error != 0 {
+            let e = av_error(m, ERR_UNKNOWN, "The operation could not be completed");
+            let e = autorelease(m, e);
+            m.mem_mut().write_u32(error, e);
+        }
+        objc::release(m, this);
+        return NIL;
+    };
+    let url = objc::retain(m, url);
+    let file_type = objc::retain(m, file_type);
+    m.objc.set_host(this, WriterData { url, file_type, quicktime, host, status: STATUS_UNKNOWN, error: NIL, inputs: Vec::new(), session: None, end: None, fast_start: false });
+    if error != 0 {
+        m.mem_mut().write_u32(error, NIL);
+    }
+    this
+}
+
+fn writer_with_url(m: &mut Machine) {
+    let (cls, _sel, url, ty, error): (Class, Sel, Id, Id, GuestPtr) = m.args();
+    let o = alloc_object(m, cls);
+    let o = writer_init(m, o, url, ty, error);
+    let r = if o == NIL { NIL } else { autorelease(m, o) };
+    m.ret_u32(r);
+}
+
+fn writer_init_with_url(m: &mut Machine) {
+    let (this, _sel, url, ty, error): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let r = writer_init(m, this, url, ty, error);
+    m.ret_u32(r);
+}
+
+fn writer_url(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = writer(m, this).url;
+    m.ret_u32(r);
+}
+
+fn writer_file_type(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = writer(m, this).file_type;
+    m.ret_u32(r);
+}
+
+fn writer_status(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = writer(m, this).status;
+    m.ret_i32(r);
+}
+
+fn writer_error(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = writer(m, this).error;
+    m.ret_u32(r);
+}
+
+fn writer_inputs(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let items = writer(m, this).inputs.clone();
+    let r = crate::foundation::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
+fn writer_media_types(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    writer(m, this);
+    let v = get_or_constant(m, MEDIA_VIDEO);
+    let a = get_or_constant(m, MEDIA_AUDIO);
+    let r = crate::foundation::array::new_array_autoreleased(m, &[v, a]);
+    m.ret_u32(r);
+}
+
+fn writer_optimize(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = writer(m, this).fast_start;
+    m.ret_bool(r);
+}
+
+fn writer_set_optimize(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    writer(m, this).fast_start = v;
+}
+
+fn codec_allowed(c: &Codec, quicktime: bool) -> bool {
+    match c {
+        Codec::Aac { .. } => false,
+        Codec::Jpeg { .. } | Codec::Pcm { .. } => quicktime,
+        Codec::H264 { .. } => true,
+    }
+}
+
+fn can_add(m: &mut Machine, w: Id, i: Id) -> bool {
+    let (status, quicktime, has) = {
+        let d = writer(m, w);
+        (d.status, d.quicktime, d.inputs.contains(&i))
+    };
+    let (codec, owner) = {
+        let d = input(m, i);
+        (d.codec, d.writer)
+    };
+    status == STATUS_UNKNOWN && !has && owner == NIL && codec_allowed(&codec, quicktime)
+}
+
+fn writer_can_add_input(m: &mut Machine) {
+    let (this, _sel, i): (Id, Sel, Id) = m.args();
+    let r = i != NIL && can_add(m, this, i);
+    m.ret_bool(r);
+}
+
+fn writer_add_input(m: &mut Machine) {
+    let (this, _sel, i): (Id, Sel, Id) = m.args();
+    if i == NIL || !can_add(m, this, i) {
+        let why = match input(m, i).codec {
+            Codec::Aac { .. } => "AAC audio encoding is not available",
+            _ => "the input cannot be added to this writer",
+        };
+        invalid_argument(m, &format!("*** -[AVAssetWriter addInput:] Cannot add input: {why}"));
+    }
+    let i = objc::retain(m, i);
+    writer(m, this).inputs.push(i);
+    input(m, i).writer = this;
+}
+
+fn writer_can_apply(m: &mut Machine) {
+    let (this, _sel, settings, media): (Id, Sel, Id, Id) = m.args();
+    let quicktime = writer(m, this).quicktime;
+    let media = if media == NIL { String::new() } else { to_rust(m, media) };
+    let ok = match media.as_str() {
+        MEDIA_VIDEO => {
+            let codec = string(m, settings, "AVVideoCodecKey").unwrap_or_default();
+            let sized = number(m, settings, "AVVideoWidthKey").is_some_and(|w| w > 0.0 && w as u32 % 2 == 0) && number(m, settings, "AVVideoHeightKey").is_some_and(|h| h > 0.0 && h as u32 % 2 == 0);
+            sized && (codec == "avc1" || (codec == "jpeg" && quicktime))
+        }
+        MEDIA_AUDIO => {
+            let format = number(m, settings, "AVFormatIDKey").map(|f| f as u32).unwrap_or(0);
+            let bits = number(m, settings, "AVLinearPCMBitDepthKey").unwrap_or(16.0) as u32;
+            let float = number(m, settings, "AVLinearPCMIsFloatKey").unwrap_or(0.0) != 0.0;
+            quicktime && format == LPCM && !float && (bits == 8 || bits == 16)
+        }
+        _ => false,
+    };
+    m.ret_bool(ok);
+}
+
+fn fail(m: &mut Machine, w: Id, code: i32, desc: &str) {
+    let e = av_error(m, code, desc);
+    let d = writer(m, w);
+    d.status = STATUS_FAILED;
+    let old = std::mem::replace(&mut d.error, e);
+    objc::release(m, old);
+    m.fw.avwriter.live.remove(&w);
+}
+
+fn track_kind(codec: &Codec) -> (Kind, u32) {
+    match *codec {
+        Codec::H264 { width, height, .. } => (Kind::H264 { width, height, avcc: Vec::new() }, VIDEO_TIMESCALE),
+        Codec::Jpeg { width, height, .. } => (Kind::Jpeg { width, height }, VIDEO_TIMESCALE),
+        Codec::Pcm { channels, rate, bits, big_endian } => (Kind::Pcm { channels, rate, bits, big_endian }, rate),
+        Codec::Aac { channels, rate } => (Kind::Aac { channels, rate, esds: Vec::new() }, rate),
+    }
+}
+
+fn new_encoder(codec: &Codec) -> Result<Option<openh264::encoder::Encoder>, String> {
+    use openh264::encoder::{BitRate, EncoderConfig, FrameRate, IntraFramePeriod};
+    let Codec::H264 { bitrate, keyframes, .. } = *codec else { return Ok(None) };
+    let config = EncoderConfig::new()
+        .bitrate(BitRate::from_bps(bitrate))
+        .max_frame_rate(FrameRate::from_hz(30.0))
+        .skip_frames(false)
+        .intra_frame_period(IntraFramePeriod::from_num_frames(keyframes.max(1)));
+    openh264::encoder::Encoder::with_api_config(openh264::OpenH264API::from_source(), config).map(Some).map_err(|e| format!("H.264 encoder: {e}"))
+}
+
+fn writer_start(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let (status, host, quicktime, inputs) = {
+        let d = writer(m, this);
+        (d.status, d.host.clone(), d.quicktime, d.inputs.clone())
+    };
+    if status != STATUS_UNKNOWN {
+        objc::raise_exception(m, "NSInternalInconsistencyException", "*** -[AVAssetWriter startWriting] Cannot call method when status is not AVAssetWriterStatusUnknown");
+    }
+    let path = std::path::PathBuf::from(&host);
+    if path.exists() {
+        fail(m, this, ERR_FILE_EXISTS, "Cannot Save");
+        m.ret_bool(false);
+        return;
+    }
+    let mut muxer = match Muxer::create(&path, quicktime) {
+        Ok(x) => x,
+        Err(_) => {
+            fail(m, this, ERR_UNKNOWN, "The operation could not be completed");
+            m.ret_bool(false);
+            return;
+        }
+    };
+    let mut encoders = HashMap::new();
+    for i in inputs {
+        let (codec, t) = {
+            let d = input(m, i);
+            (d.codec, d.transform)
+        };
+        let (kind, timescale) = track_kind(&codec);
+        let track = muxer.add_track(kind, timescale);
+        muxer.set_matrix(track, [t[0] as f64, t[1] as f64, t[2] as f64, t[3] as f64, t[4] as f64, t[5] as f64]);
+        input(m, i).track = track;
+        match new_encoder(&codec) {
+            Ok(Some(e)) => {
+                encoders.insert(i, e);
+            }
+            Ok(None) => {}
+            Err(e) => {
+                let _ = std::fs::remove_file(&path);
+                fail(m, this, ERR_ENCODER_NOT_FOUND, &e);
+                m.ret_bool(false);
+                return;
+            }
+        }
+    }
+    m.fw.avwriter.live.insert(this, Live { muxer, encoders });
+    writer(m, this).status = STATUS_WRITING;
+    m.ret_bool(true);
+}
+
+fn time_arg(m: &Machine, first: u32) -> CmTime {
+    let w: Vec<u32> = (0..6).map(|i| crate::arg::<u32>(m, first + i)).collect();
+    CmTime::from_words(&w)
+}
+
+fn writer_start_session(m: &mut Machine) {
+    let this: Id = crate::arg(m, 0);
+    let t = time_arg(m, 2);
+    let d = writer(m, this);
+    if d.status != STATUS_WRITING {
+        objc::raise_exception(m, "NSInternalInconsistencyException", "*** -[AVAssetWriter startSessionAtSourceTime:] Cannot call method when status is not AVAssetWriterStatusWriting");
+    }
+    if d.session.is_some() {
+        objc::raise_exception(m, "NSInternalInconsistencyException", "*** -[AVAssetWriter startSessionAtSourceTime:] Cannot call method more than once per session");
+    }
+    d.session = Some(t);
+}
+
+fn writer_end_session(m: &mut Machine) {
+    let this: Id = crate::arg(m, 0);
+    let t = time_arg(m, 2);
+    writer(m, this).end = Some(t);
+}
+
+fn relative_ticks(session: CmTime, t: CmTime, timescale: u32) -> Option<i64> {
+    let rel = add(t, session, true);
+    if !rel.is_numeric() {
+        return None;
+    }
+    Some(rel.convert_scale(timescale as i32, 0).value)
+}
+
+fn finish(m: &mut Machine, w: Id) -> bool {
+    let (status, session, end, fast_start, inputs) = {
+        let d = writer(m, w);
+        (d.status, d.session, d.end, d.fast_start, d.inputs.clone())
+    };
+    if status != STATUS_WRITING {
+        return status == STATUS_COMPLETED;
+    }
+    let Some(mut live) = m.fw.avwriter.live.remove(&w) else { return false };
+    for i in inputs {
+        let (track, last, codec) = {
+            let d = input(m, i);
+            d.finished = true;
+            (d.track, d.last_pts, d.codec)
+        };
+        if let (Some(last), Some(s), Some(e), Codec::H264 { .. } | Codec::Jpeg { .. }) = (last, session, end, codec) {
+            if let Some(end) = relative_ticks(s, e, VIDEO_TIMESCALE) {
+                if end > last {
+                    live.muxer.set_last_duration(track, (end - last) as u32);
+                }
+            }
+        }
+    }
+    let r = live.muxer.finish(fast_start);
+    match r {
+        Ok(()) => {
+            writer(m, w).status = STATUS_COMPLETED;
+            true
+        }
+        Err(_) => {
+            fail(m, w, ERR_UNKNOWN, "The operation could not be completed");
+            false
+        }
+    }
+}
+
+fn writer_finish(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = finish(m, this);
+    m.ret_bool(r);
+}
+
+fn writer_finish_with_handler(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    finish(m, this);
+    crate::foundation::runloop::call_block_later_raw(m, block, &[], &[]);
+}
+
+fn writer_cancel(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let (status, host) = {
+        let d = writer(m, this);
+        (d.status, d.host.clone())
+    };
+    if status == STATUS_WRITING {
+        m.fw.avwriter.live.remove(&this);
+        let _ = std::fs::remove_file(&host);
+        writer(m, this).status = STATUS_CANCELLED;
+    }
+}
+
+fn writer_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.fw.avwriter.live.remove(&this);
+    if let Some((url, ty, error, inputs)) = m.objc.host::<WriterData>(this).map(|d| (d.url, d.file_type, d.error, d.inputs.clone())) {
+        for i in &inputs {
+            if let Some(d) = m.objc.host_mut::<InputData>(*i) {
+                d.writer = NIL;
+            }
+        }
+        crate::foundation::util::release_all(m, &inputs);
+        objc::release(m, url);
+        objc::release(m, ty);
+        objc::release(m, error);
+    }
+    objc::free_object(m, this);
+}
+
+fn input_init(m: &mut Machine, this: Id, media: Id, settings: Id) -> Id {
+    let media_name = if media == NIL { String::new() } else { to_rust(m, media) };
+    let codec = parse_codec(m, &media_name, settings);
+    let media = get_or_constant(m, &media_name);
+    let settings = msg(m, settings, "copy", &[]);
+    m.objc.set_host(this, InputData { media, settings, codec, writer: NIL, track: 0, last_pts: None, finished: false, realtime: false, transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], ready: None });
+    this
+}
+
+fn input_with_media(m: &mut Machine) {
+    let (cls, _sel, media, settings): (Class, Sel, Id, Id) = m.args();
+    let o = alloc_object(m, cls);
+    let o = input_init(m, o, media, settings);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn input_init_with_media(m: &mut Machine) {
+    let (this, _sel, media, settings): (Id, Sel, Id, Id) = m.args();
+    let r = input_init(m, this, media, settings);
+    m.ret_u32(r);
+}
+
+fn input_media_type(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = input(m, this).media;
+    m.ret_u32(r);
+}
+
+fn input_settings(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = input(m, this).settings;
+    m.ret_u32(r);
+}
+
+fn input_realtime(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = input(m, this).realtime;
+    m.ret_bool(r);
+}
+
+fn input_set_realtime(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    input(m, this).realtime = v;
+}
+
+fn input_transform(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let t = input(m, this).transform;
+    m.ret_struct(dest, Affine { a: t[0], b: t[1], c: t[2], d: t[3], tx: t[4], ty: t[5] });
+}
+
+fn input_set_transform(m: &mut Machine) {
+    let (this, _sel, t): (Id, Sel, Affine) = m.args();
+    let w = input(m, this).writer;
+    if w != NIL && writer(m, w).status != STATUS_UNKNOWN {
+        objc::raise_exception(m, "NSInternalInconsistencyException", "*** -[AVAssetWriterInput setTransform:] Cannot call method after writing has started");
+    }
+    input(m, this).transform = [t.a, t.b, t.c, t.d, t.tx, t.ty];
+}
+
+fn is_ready(m: &mut Machine, i: Id) -> bool {
+    let (w, finished) = {
+        let d = input(m, i);
+        (d.writer, d.finished)
+    };
+    !finished && w != NIL && writer(m, w).status == STATUS_WRITING
+}
+
+fn input_ready(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = is_ready(m, this);
+    m.ret_bool(r);
+}
+
+fn input_mark_finished(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let ready = {
+        let d = input(m, this);
+        d.finished = true;
+        d.ready.take()
+    };
+    if let Some((q, b)) = ready {
+        crate::libc::blocks::release_block(m, b);
+        crate::libc::dispatch::release_obj(m, q);
+    }
+}
+
+fn pump_ready(m: &mut Machine) {
+    let (i,): (Id,) = m.args();
+    let Some((q, b)) = m.objc.host::<InputData>(i).and_then(|d| d.ready) else {
+        objc::release(m, i);
+        return;
+    };
+    if !is_ready(m, i) {
+        let w = input(m, i).writer;
+        if w == NIL || writer(m, w).status != STATUS_UNKNOWN {
+            objc::release(m, i);
+            return;
+        }
+    } else {
+        let invoke = m.mem().read_u32(b + 12);
+        m.call_guest(invoke, &[b]);
+    }
+    if m.objc.host::<InputData>(i).and_then(|d| d.ready).is_some() {
+        let f = m.fw.avwriter.pump_fn;
+        crate::libc::dispatch::async_function(m, q, f, i);
+    } else {
+        objc::release(m, i);
+    }
+}
+
+fn input_request_when_ready(m: &mut Machine) {
+    let (this, _sel, q, block): (Id, Sel, GuestPtr, GuestPtr) = m.args();
+    if q == 0 || block == 0 {
+        invalid_argument(m, "*** -[AVAssetWriterInput requestMediaDataWhenReadyOnQueue:usingBlock:] invalid parameter not satisfying: queue != NULL && block != NULL");
+    }
+    if input(m, this).ready.is_some() {
+        objc::raise_exception(m, "NSInternalInconsistencyException", "*** -[AVAssetWriterInput requestMediaDataWhenReadyOnQueue:usingBlock:] Cannot call method more than once");
+    }
+    crate::libc::dispatch::retain_obj(m, q);
+    let b = crate::libc::blocks::copy_block(m, block);
+    input(m, this).ready = Some((q, b));
+    if m.fw.avwriter.pump_fn == 0 {
+        m.fw.avwriter.pump_fn = crate::dyld::host_fn_trampoline(m, "<AVAssetWriterInput media request>", pump_ready);
+    }
+    let f = m.fw.avwriter.pump_fn;
+    objc::retain(m, this);
+    crate::libc::dispatch::async_function(m, q, f, this);
+}
+
+fn check_append(m: &mut Machine, i: Id) -> Option<(Id, CmTime)> {
+    let w = input(m, i).writer;
+    if w == NIL {
+        objc::raise_exception(m, "NSInternalInconsistencyException", "*** -[AVAssetWriterInput appendSampleBuffer:] Input is not attached to an AVAssetWriter");
+    }
+    if input(m, i).finished {
+        objc::raise_exception(m, "NSInternalInconsistencyException", "*** -[AVAssetWriterInput appendSampleBuffer:] Cannot append sample buffer: Input is marked as finished");
+    }
+    let (status, session) = {
+        let d = writer(m, w);
+        (d.status, d.session)
+    };
+    if status != STATUS_WRITING {
+        if status == STATUS_UNKNOWN {
+            objc::raise_exception(m, "NSInternalInconsistencyException", "*** -[AVAssetWriterInput appendSampleBuffer:] Cannot append sample buffer: Must start a session (using -[AVAssetWriter startSessionAtSourceTime:) first");
+        }
+        return None;
+    }
+    let Some(session) = session else {
+        objc::raise_exception(m, "NSInternalInconsistencyException", "*** -[AVAssetWriterInput appendSampleBuffer:] Cannot append sample buffer: Must start a session (using -[AVAssetWriter startSessionAtSourceTime:) first");
+    };
+    Some((w, session))
+}
+
+fn frame_bgra(m: &Machine, pb: Id, w: u32, h: u32) -> Vec<u8> {
+    let (base, pw, ph, bpr) = super::capture::pixel_buffer(m, pb);
+    let src = m.mem().bytes(base, bpr * ph);
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        let sy = (y as u64 * ph as u64 / h as u64) as u32;
+        for x in 0..w {
+            let sx = (x as u64 * pw as u64 / w as u64) as u32;
+            let s = (sy * bpr + sx * 4) as usize;
+            let d = ((y * w + x) * 4) as usize;
+            out[d..d + 4].copy_from_slice(&src[s..s + 4]);
+        }
+    }
+    out
+}
+
+struct H264Frame {
+    sample: Vec<u8>,
+    sync: bool,
+    avcc: Option<Vec<u8>>,
+}
+
+fn encode_h264(enc: &mut openh264::encoder::Encoder, bgra: &[u8], width: u32, height: u32) -> Result<Option<H264Frame>, String> {
+    let yuv = openh264::formats::YUVBuffer::from_rgb_source(openh264::formats::BgraSliceU8::new(bgra, (width as usize, height as usize)));
+    let annexb = match enc.encode(&yuv) {
+        Ok(stream) => stream.to_vec(),
+        Err(e) => return Err(format!("H.264 encoder: {e}")),
+    };
+    let nals = mp4mux::split_annexb(&annexb);
+    if nals.is_empty() {
+        return Ok(None);
+    }
+    let avcc = mp4mux::avcc_from_annexb(&nals);
+    let mut sample = Vec::with_capacity(annexb.len());
+    let mut sync = false;
+    for n in nals {
+        let ty = n[0] & 0x1f;
+        if ty == 7 || ty == 8 {
+            continue;
+        }
+        sync |= ty == 5;
+        sample.extend_from_slice(&(n.len() as u32).to_be_bytes());
+        sample.extend_from_slice(n);
+    }
+    Ok(Some(H264Frame { sample, sync, avcc }))
+}
+
+fn encode_frame(m: &mut Machine, w: Id, i: Id, codec: Codec, pb: Id) -> Result<Option<(Vec<u8>, bool)>, String> {
+    match codec {
+        Codec::H264 { width, height, .. } => {
+            let bgra = frame_bgra(m, pb, width, height);
+            let track = input(m, i).track;
+            let Some(live) = m.fw.avwriter.live.get_mut(&w) else { return Ok(None) };
+            let Some(enc) = live.encoders.get_mut(&i) else { return Ok(None) };
+            let Some(frame) = encode_h264(enc, &bgra, width, height)? else { return Ok(None) };
+            if let (Some(Kind::H264 { avcc, .. }), Some(c)) = (live.muxer.kind(track), frame.avcc) {
+                if avcc.is_empty() {
+                    live.muxer.set_kind(track, Kind::H264 { width, height, avcc: c });
+                }
+            }
+            if live.muxer.kind(track).is_some_and(|k| matches!(k, Kind::H264 { avcc, .. } if avcc.is_empty())) {
+                return Err("H.264 encoder produced no parameter sets".into());
+            }
+            Ok((!frame.sample.is_empty()).then_some((frame.sample, frame.sync)))
+        }
+        Codec::Jpeg { width, height, quality } => {
+            let bgra = frame_bgra(m, pb, width, height);
+            let rgb: Vec<u8> = bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+            let mut out = Vec::new();
+            jpeg_encoder::Encoder::new(&mut out, quality).encode(&rgb, width as u16, height as u16, jpeg_encoder::ColorType::Rgb).map_err(|e| format!("JPEG encoder: {e}"))?;
+            Ok(Some((out, true)))
+        }
+        _ => Err("video frames appended to an audio input".into()),
+    }
+}
+
+fn append_video(m: &mut Machine, i: Id, pb: Id, pts: CmTime) -> bool {
+    let Some((w, session)) = check_append(m, i) else { return false };
+    if !super::capture::is_pixel_buffer(m, pb) {
+        invalid_argument(m, "*** -[AVAssetWriterInput appendSampleBuffer:] the sample buffer has no image buffer");
+    }
+    let Some(rel) = relative_ticks(session, pts, VIDEO_TIMESCALE) else {
+        invalid_argument(m, "*** -[AVAssetWriterInput appendSampleBuffer:] Cannot append sample buffer: invalid presentation time");
+    };
+    if rel < 0 {
+        return true;
+    }
+    let (codec, track, last) = {
+        let d = input(m, i);
+        (d.codec, d.track, d.last_pts)
+    };
+    if last.is_some_and(|l| rel <= l) {
+        invalid_argument(m, "*** -[AVAssetWriterInput appendSampleBuffer:] Cannot append sample buffer: presentation time is not later than the previous one");
+    }
+    let encoded = match encode_frame(m, w, i, codec, pb) {
+        Ok(x) => x,
+        Err(e) => {
+            fail(m, w, ERR_UNKNOWN, &e);
+            return false;
+        }
+    };
+    let Some((data, sync)) = encoded else { return true };
+    let Some(live) = m.fw.avwriter.live.get_mut(&w) else { return false };
+    if let Some(l) = last {
+        live.muxer.set_last_duration(track, (rel - l) as u32);
+    }
+    let duration = live.muxer.last_duration(track).unwrap_or(VIDEO_TIMESCALE / 30);
+    if live.muxer.write_sample(track, &data, duration, 0, sync).is_err() {
+        fail(m, w, ERR_UNKNOWN, "The operation could not be completed");
+        return false;
+    }
+    input(m, i).last_pts = Some(rel);
+    true
+}
+
+fn interleave(f: &Asbd, buffers: &[Vec<u8>]) -> Vec<u8> {
+    if buffers.len() <= 1 {
+        return buffers.first().cloned().unwrap_or_default();
+    }
+    let width = (f.bits / 8).max(1) as usize;
+    let frames = buffers[0].len() / width;
+    let mut out = Vec::with_capacity(frames * width * buffers.len());
+    for k in 0..frames {
+        for b in buffers {
+            out.extend_from_slice(b.get(k * width..(k + 1) * width).unwrap_or(&[0; 4][..width]));
+        }
+    }
+    out
+}
+
+fn append_audio(m: &mut Machine, i: Id, sb: Id) -> bool {
+    let Some((w, session)) = check_append(m, i) else { return false };
+    let (codec, track) = {
+        let d = input(m, i);
+        (d.codec, d.track)
+    };
+    let Codec::Pcm { channels, rate, bits, big_endian } = codec else {
+        invalid_argument(m, "*** -[AVAssetWriterInput appendSampleBuffer:] audio appended to a video input");
+    };
+    let format = coremedia::sample(m, sb).format;
+    let Some(f) = coremedia::audio_format(m, format) else {
+        invalid_argument(m, "*** -[AVAssetWriterInput appendSampleBuffer:] the sample buffer has no audio format");
+    };
+    let src_big = f.flags & 2 != 0;
+    if f.format != LPCM || f.flags & 1 != 0 || f.bits != bits || f.channels != channels || f.rate.round() as u32 != rate {
+        m.crash(&format!("AVAssetWriterInput audio conversion from {} Hz {}-bit {}-channel '{}' to {rate} Hz {bits}-bit {channels}-channel PCM is not implemented yet", f.rate, f.bits, f.channels, String::from_utf8_lossy(&f.format.to_be_bytes())));
+    }
+    let pts = coremedia::presentation_time(m, sb);
+    if relative_ticks(session, pts, rate).is_some_and(|r| r < 0) {
+        return true;
+    }
+    let buffers = coremedia::sample(m, sb).audio.clone();
+    let mut data = interleave(&f, &buffers);
+    if bits == 16 && src_big != big_endian {
+        for p in data.chunks_exact_mut(2) {
+            p.swap(0, 1);
+        }
+    }
+    let frame = channels * bits / 8;
+    let Some(live) = m.fw.avwriter.live.get_mut(&w) else { return false };
+    if live.muxer.write_frames(track, &data, frame).is_err() {
+        fail(m, w, ERR_UNKNOWN, "The operation could not be completed");
+        return false;
+    }
+    true
+}
+
+fn input_append_sample(m: &mut Machine) {
+    let (this, _sel, sb): (Id, Sel, Id) = m.args();
+    if sb == NIL {
+        invalid_argument(m, "*** -[AVAssetWriterInput appendSampleBuffer:] invalid parameter not satisfying: sampleBuffer != NULL");
+    }
+    let image = coremedia::sample(m, sb).image;
+    let r = if image != NIL {
+        let pts = coremedia::presentation_time(m, sb);
+        append_video(m, this, image, pts)
+    } else {
+        append_audio(m, this, sb)
+    };
+    m.ret_bool(r);
+}
+
+fn input_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((settings, ready)) = m.objc.host::<InputData>(this).map(|d| (d.settings, d.ready)) {
+        objc::release(m, settings);
+        if let Some((q, b)) = ready {
+            crate::libc::blocks::release_block(m, b);
+            crate::libc::dispatch::release_obj(m, q);
+        }
+    }
+    objc::free_object(m, this);
+}
+
+fn adaptor_init(m: &mut Machine, this: Id, i: Id, attrs: Id) -> Id {
+    if i == NIL || m.objc.host::<InputData>(i).is_none() {
+        invalid_argument(m, "*** -[AVAssetWriterInputPixelBufferAdaptor initWithAssetWriterInput:sourcePixelBufferAttributes:] invalid parameter not satisfying: input != nil");
+    }
+    if let Some(f) = number(m, attrs, "PixelFormatType") {
+        if f as u32 != BGRA {
+            m.crash(&format!("AVAssetWriterInputPixelBufferAdaptor source pixel format '{}' is not implemented yet (only kCVPixelFormatType_32BGRA is)", String::from_utf8_lossy(&(f as u32).to_be_bytes())));
+        }
+    }
+    let i = objc::retain(m, i);
+    let attrs = if attrs == NIL { NIL } else { msg(m, attrs, "copy", &[]) };
+    m.objc.set_host(this, AdaptorData { input: i, attributes: attrs, pool: NIL });
+    this
+}
+
+fn adaptor_with_input(m: &mut Machine) {
+    let (cls, _sel, i, attrs): (Class, Sel, Id, Id) = m.args();
+    let o = alloc_object(m, cls);
+    let o = adaptor_init(m, o, i, attrs);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn adaptor_init_with_input(m: &mut Machine) {
+    let (this, _sel, i, attrs): (Id, Sel, Id, Id) = m.args();
+    let r = adaptor_init(m, this, i, attrs);
+    m.ret_u32(r);
+}
+
+fn adaptor(m: &Machine, a: Id) -> (Id, Id, Id) {
+    match m.objc.host::<AdaptorData>(a) {
+        Some(d) => (d.input, d.attributes, d.pool),
+        None => m.crash("AVAssetWriterInputPixelBufferAdaptor method on an object that is not an adaptor"),
+    }
+}
+
+fn adaptor_input(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = adaptor(m, this).0;
+    m.ret_u32(r);
+}
+
+fn adaptor_attributes(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = adaptor(m, this).1;
+    m.ret_u32(r);
+}
+
+fn adaptor_pool(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let (i, attrs, pool) = adaptor(m, this);
+    if pool != NIL {
+        m.ret_u32(pool);
+        return;
+    }
+    let w = input(m, i).writer;
+    if w == NIL || writer(m, w).status != STATUS_WRITING {
+        m.ret_u32(NIL);
+        return;
+    }
+    let (cw, ch) = match input(m, i).codec {
+        Codec::H264 { width, height, .. } | Codec::Jpeg { width, height, .. } => (width, height),
+        _ => (0, 0),
+    };
+    let pw = number(m, attrs, "Width").map(|v| v as u32).unwrap_or(cw);
+    let ph = number(m, attrs, "Height").map(|v| v as u32).unwrap_or(ch);
+    let p = coremedia::new_pool(m, pw.max(1), ph.max(1));
+    if let Some(d) = m.objc.host_mut::<AdaptorData>(this) {
+        d.pool = p;
+    }
+    m.ret_u32(p);
+}
+
+fn adaptor_append(m: &mut Machine) {
+    let this: Id = crate::arg(m, 0);
+    let pb: Id = crate::arg(m, 2);
+    let pts = time_arg(m, 3);
+    if pb == NIL {
+        invalid_argument(m, "*** -[AVAssetWriterInputPixelBufferAdaptor appendPixelBuffer:withPresentationTime:] invalid parameter not satisfying: pixelBuffer != NULL");
+    }
+    let i = adaptor(m, this).0;
+    let r = append_video(m, i, pb, pts);
+    m.ret_bool(r);
+}
+
+fn adaptor_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host::<AdaptorData>(this).map(|d| [d.input, d.attributes, d.pool]) {
+        crate::foundation::util::release_all(m, &d);
+    }
+    objc::free_object(m, this);
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct Segment {
+    source: Id,
+    start: CmTime,
+    duration: CmTime,
+    at: CmTime,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CompositionData {
+    tracks: Vec<Id>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CompositionTrackData {
+    media: Id,
+    id: i32,
+    segments: Vec<Segment>,
+}
+
+fn composition(m: &mut Machine, c: Id) -> &mut CompositionData {
+    if m.objc.host::<CompositionData>(c).is_none() {
+        m.objc.set_host(c, CompositionData { tracks: Vec::new() });
+    }
+    m.objc.host_mut::<CompositionData>(c).expect("composition")
+}
+
+fn comp_track(m: &mut Machine, t: Id) -> &mut CompositionTrackData {
+    if m.objc.host::<CompositionTrackData>(t).is_none() {
+        m.crash("AVMutableCompositionTrack method on an object that is not a composition track");
+    }
+    m.objc.host_mut::<CompositionTrackData>(t).expect("composition track")
+}
+
+fn composition_new(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let o = alloc_object(m, cls);
+    composition(m, o);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn composition_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    composition(m, this);
+    m.ret_u32(this);
+}
+
+fn composition_add_track(m: &mut Machine) {
+    let (this, _sel, media, preferred): (Id, Sel, Id, i32) = m.args();
+    let name = if media == NIL { String::new() } else { to_rust(m, media) };
+    if name != MEDIA_VIDEO && name != MEDIA_AUDIO {
+        m.crash(&format!("AVMutableComposition track of media type {name:?} is not implemented yet"));
+    }
+    let existing: Vec<i32> = composition(m, this).tracks.clone().iter().filter_map(|t| m.objc.host::<CompositionTrackData>(*t).map(|d| d.id)).collect();
+    let id = if preferred > 0 && !existing.contains(&preferred) { preferred } else { existing.iter().copied().max().unwrap_or(0) + 1 };
+    let media = get_or_constant(m, &name);
+    let t = alloc_object(m, objc::class_named(m, "AVMutableCompositionTrack"));
+    m.objc.set_host(t, CompositionTrackData { media, id, segments: Vec::new() });
+    composition(m, this).tracks.push(t);
+    m.ret_u32(t);
+}
+
+fn composition_tracks(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let items = composition(m, this).tracks.clone();
+    let r = crate::foundation::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
+fn composition_tracks_with_type(m: &mut Machine) {
+    let (this, _sel, media): (Id, Sel, Id) = m.args();
+    let want = if media == NIL { String::new() } else { to_rust(m, media) };
+    let mut items = Vec::new();
+    for t in composition(m, this).tracks.clone() {
+        let mt = comp_track(m, t).media;
+        if to_rust(m, mt) == want {
+            items.push(t);
+        }
+    }
+    let r = crate::foundation::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
+fn track_end(m: &mut Machine, t: Id) -> CmTime {
+    comp_track(m, t).segments.iter().fold(CmTime::new(0, 600), |acc, s| {
+        let end = add(s.at, s.duration, false);
+        if end.compare(&acc).is_gt() {
+            end
+        } else {
+            acc
+        }
+    })
+}
+
+fn composition_duration(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let mut d = CmTime::new(0, 600);
+    for t in composition(m, this).tracks.clone() {
+        let e = track_end(m, t);
+        if e.compare(&d).is_gt() {
+            d = e;
+        }
+    }
+    d.write(m, dest);
+}
+
+fn composition_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(t) = m.objc.host::<CompositionData>(this).map(|d| d.tracks.clone()) {
+        crate::foundation::util::release_all(m, &t);
+    }
+    objc::free_object(m, this);
+}
+
+fn comp_insert(m: &mut Machine) {
+    let this: Id = crate::arg(m, 0);
+    let start = time_arg(m, 2);
+    let duration = time_arg(m, 8);
+    let source: Id = crate::arg(m, 14);
+    let at = time_arg(m, 15);
+    let error: GuestPtr = crate::arg(m, 21);
+    let ok = source != NIL && super::avplayback::track_source(m, source).is_some() && start.is_numeric() && duration.is_numeric() && at.is_numeric();
+    if !ok {
+        if error != 0 {
+            let e = av_error(m, ERR_UNKNOWN, "The operation could not be completed");
+            let e = autorelease(m, e);
+            m.mem_mut().write_u32(error, e);
+        }
+        m.ret_bool(false);
+        return;
+    }
+    let source = objc::retain(m, source);
+    let segments = &mut comp_track(m, this).segments;
+    for s in segments.iter_mut() {
+        if s.at.compare(&at).is_ge() {
+            s.at = add(s.at, duration, false);
+        }
+    }
+    segments.push(Segment { source, start, duration, at });
+    if error != 0 {
+        m.mem_mut().write_u32(error, NIL);
+    }
+    m.ret_bool(true);
+}
+
+fn comp_track_media(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = comp_track(m, this).media;
+    m.ret_u32(r);
+}
+
+fn comp_track_id(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = comp_track(m, this).id;
+    m.ret_i32(r);
+}
+
+fn comp_track_range(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let end = track_end(m, this);
+    CmTime::new(0, 600).write(m, dest);
+    end.write(m, dest + 24);
+}
+
+fn comp_track_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(s) = m.objc.host::<CompositionTrackData>(this).map(|d| d.segments.iter().map(|s| s.source).collect::<Vec<Id>>()) {
+        crate::foundation::util::release_all(m, &s);
+    }
+    objc::free_object(m, this);
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ExportData {
+    asset: Id,
+    preset: Id,
+    url: Id,
+    file_type: Id,
+    status: i32,
+    error: Id,
+    fast_start: bool,
+    progress: f32,
+}
+
+fn export(m: &mut Machine, e: Id) -> &mut ExportData {
+    if m.objc.host::<ExportData>(e).is_none() {
+        m.crash("AVAssetExportSession method on an object that was not created with -initWithAsset:presetName:");
+    }
+    m.objc.host_mut::<ExportData>(e).expect("export session")
+}
+
+fn export_init(m: &mut Machine, this: Id, asset: Id, preset: Id) -> Id {
+    let asset = objc::retain(m, asset);
+    let preset = objc::retain(m, preset);
+    m.objc.set_host(this, ExportData { asset, preset, url: NIL, file_type: NIL, status: 0, error: NIL, fast_start: false, progress: 0.0 });
+    this
+}
+
+fn export_with_asset(m: &mut Machine) {
+    let (cls, _sel, asset, preset): (Class, Sel, Id, Id) = m.args();
+    let o = alloc_object(m, cls);
+    let o = export_init(m, o, asset, preset);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn export_init_with_asset(m: &mut Machine) {
+    let (this, _sel, asset, preset): (Id, Sel, Id, Id) = m.args();
+    let r = export_init(m, this, asset, preset);
+    m.ret_u32(r);
+}
+
+const PASSTHROUGH_PRESETS: &[&str] = &["AVAssetExportPresetPassthrough", "AVAssetExportPresetAppleM4A"];
+
+fn export_presets(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    let items: Vec<Id> = PASSTHROUGH_PRESETS.iter().map(|p| get_or_constant(m, p)).collect();
+    let r = crate::foundation::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
+fn export_presets_for_asset(m: &mut Machine) {
+    let (_cls, _sel, _asset): (Class, Sel, Id) = m.args();
+    let items: Vec<Id> = PASSTHROUGH_PRESETS.iter().map(|p| get_or_constant(m, p)).collect();
+    let r = crate::foundation::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
+macro_rules! export_getter {
+    ($f:ident, $field:ident) => {
+        fn $f(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = export(m, this).$field;
+            m.ret_u32(r);
+        }
+    };
+}
+
+export_getter!(export_url, url);
+export_getter!(export_file_type, file_type);
+export_getter!(export_error, error);
+export_getter!(export_asset, asset);
+export_getter!(export_preset, preset);
+
+fn export_set_url(m: &mut Machine) {
+    let (this, _sel, url): (Id, Sel, Id) = m.args();
+    let u = if url == NIL { NIL } else { msg(m, url, "copy", &[]) };
+    let old = std::mem::replace(&mut export(m, this).url, u);
+    objc::release(m, old);
+}
+
+fn export_set_file_type(m: &mut Machine) {
+    let (this, _sel, t): (Id, Sel, Id) = m.args();
+    let t = if t == NIL { NIL } else { msg(m, t, "copy", &[]) };
+    let old = std::mem::replace(&mut export(m, this).file_type, t);
+    objc::release(m, old);
+}
+
+fn export_status(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = export(m, this).status;
+    m.ret_i32(r);
+}
+
+fn export_progress(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = export(m, this).progress;
+    m.ret_f32(r);
+}
+
+fn export_optimize(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = export(m, this).fast_start;
+    m.ret_bool(r);
+}
+
+fn export_set_optimize(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    export(m, this).fast_start = v;
+}
+
+fn export_supported_types(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let preset = export(m, this).preset;
+    let p = if preset == NIL { String::new() } else { to_rust(m, preset) };
+    let names: &[&str] = if p == "AVAssetExportPresetAppleM4A" { &["com.apple.m4a-audio"] } else { &["com.apple.quicktime-movie", "public.mpeg-4", "com.apple.m4v-video"] };
+    let items: Vec<Id> = names.iter().map(|n| get_or_constant(m, n)).collect();
+    let r = crate::foundation::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
+struct SourceTrack {
+    segments: Vec<(std::sync::Arc<super::avplayback::Media>, usize, CmTime, CmTime, CmTime)>,
+    video: bool,
+}
+
+fn source_tracks(m: &mut Machine, asset: Id) -> Vec<SourceTrack> {
+    let mut out = Vec::new();
+    if let Some(tracks) = m.objc.host::<CompositionData>(asset).map(|d| d.tracks.clone()) {
+        for t in tracks {
+            let (media, segments) = {
+                let d = comp_track(m, t);
+                (d.media, d.segments.clone())
+            };
+            let video = to_rust(m, media) == MEDIA_VIDEO;
+            let mut list = Vec::new();
+            let mut segments = segments;
+            segments.sort_by(|a, b| a.at.compare(&b.at));
+            for s in segments {
+                if let Some((media, index)) = super::avplayback::track_source(m, s.source) {
+                    list.push((media, index, s.start, s.duration, s.at));
+                }
+            }
+            out.push(SourceTrack { segments: list, video });
+        }
+        return out;
+    }
+    let list = msg(m, asset, "tracks", &[]);
+    let n = if list == NIL { 0 } else { msg(m, list, "count", &[]) };
+    for k in 0..n {
+        let t = msg(m, list, "objectAtIndex:", &[k]);
+        if let Some((media, index)) = super::avplayback::track_source(m, t) {
+            let tr = &media.tracks[index];
+            let video = &tr.handler == b"vide";
+            let zero = CmTime::new(0, tr.timescale.max(1) as i32);
+            let all = CmTime { value: 0, timescale: 0, flags: coremedia::VALID | coremedia::POSITIVE_INFINITY, epoch: 0 };
+            out.push(SourceTrack { segments: vec![(media.clone(), index, zero, all, zero)], video });
+        }
+    }
+    out
+}
+
+fn passthrough_kind(t: &super::movie::Track) -> Result<Kind, String> {
+    match &t.format {
+        b"avc1" => Ok(Kind::H264 { width: t.width, height: t.height, avcc: t.config.clone() }),
+        b"jpeg" => Ok(Kind::Jpeg { width: t.width, height: t.height }),
+        b"mp4a" => Ok(Kind::Aac { channels: t.channels, rate: t.rate, esds: t.esds.clone() }),
+        b"sowt" | b"twos" | b"raw " => Ok(Kind::Pcm { channels: t.channels, rate: t.rate, bits: t.sample_bits, big_endian: &t.format == b"twos" }),
+        f => Err(format!("passthrough export of '{}' media is not implemented yet", String::from_utf8_lossy(f))),
+    }
+}
+
+fn run_export(m: &mut Machine, e: Id) -> Result<(), (i32, String)> {
+    let (asset, preset, url, file_type, fast_start) = {
+        let d = export(m, e);
+        (d.asset, d.preset, d.url, d.file_type, d.fast_start)
+    };
+    let preset = if preset == NIL { String::new() } else { to_rust(m, preset) };
+    if !PASSTHROUGH_PRESETS.contains(&preset.as_str()) {
+        m.crash(&format!("AVAssetExportSession preset {preset} (re-encoding) is not implemented yet"));
+    }
+    let ty = if file_type == NIL { String::new() } else { to_rust(m, file_type) };
+    let quicktime = match ty.as_str() {
+        "com.apple.quicktime-movie" => true,
+        "public.mpeg-4" | "com.apple.m4v-video" | "com.apple.m4a-audio" => false,
+        _ => {
+            objc::raise_exception(m, "NSInvalidArgumentException", "*** -[AVAssetExportSession exportAsynchronouslyWithCompletionHandler:] Output file type is invalid");
+        }
+    };
+    if url == NIL {
+        objc::raise_exception(m, "NSInvalidArgumentException", "*** -[AVAssetExportSession exportAsynchronouslyWithCompletionHandler:] Output URL not set");
+    }
+    let p = msg(m, url, "path", &[]);
+    let path = if p == NIL { String::new() } else { to_rust(m, p) };
+    let Some(host) = m.fs.resolve(&path).filter(|h| h.writable).map(|h| h.host) else {
+        return Err((ERR_EXPORT_FAILED, "Operation Stopped".into()));
+    };
+    if host.exists() {
+        return Err((ERR_FILE_EXISTS, "Cannot Save".into()));
+    }
+    let tracks = source_tracks(m, asset);
+    let audio_only = preset == "AVAssetExportPresetAppleM4A";
+    let mut mux = Muxer::create(&host, quicktime).map_err(|_| (ERR_EXPORT_FAILED, "Operation Stopped".to_string()))?;
+    for st in tracks {
+        if (audio_only && st.video) || st.segments.is_empty() {
+            continue;
+        }
+        let first = &st.segments[0];
+        let src = &first.0.tracks[first.1];
+        let kind = match passthrough_kind(src) {
+            Ok(k) => k,
+            Err(e) => m.crash(&e),
+        };
+        if audio_only && !matches!(kind, Kind::Aac { .. }) {
+            m.crash("AVAssetExportPresetAppleM4A from non-AAC audio (re-encoding) is not implemented yet");
+        }
+        let timescale = src.timescale.max(1);
+        let track = mux.add_track(kind.clone(), timescale);
+        let mut cursor: i64 = 0;
+        for (media, index, start, duration, at) in &st.segments {
+            let t = &media.tracks[*index];
+            if passthrough_kind(t).ok().as_ref() != Some(&kind) || t.timescale.max(1) != timescale {
+                m.crash("exporting a composition whose segments use different formats is not implemented yet");
+            }
+            let ts = timescale as i32;
+            let s0 = start.convert_scale(ts, 0).value;
+            let s1 = if duration.is_numeric() { s0 + duration.convert_scale(ts, 0).value } else { i64::MAX };
+            let dest = at.convert_scale(ts, 0).value;
+            if dest > cursor && mux.sample_count(track) > 0 {
+                let last = mux.last_duration(track).unwrap_or(0) as i64;
+                mux.set_last_duration(track, (last + dest - cursor) as u32);
+                cursor = dest;
+            }
+            let picked: Vec<&super::movie::Sample> = t.samples.iter().filter(|s| s.dts >= s0 && s.dts < s1).collect();
+            let mut previous = (timescale / 30).max(1) as i64;
+            for (k, s) in picked.iter().enumerate() {
+                let dur = match picked.get(k + 1) {
+                    Some(n) => n.dts - s.dts,
+                    None if s1 != i64::MAX => s1 - s.dts,
+                    None => previous,
+                }
+                .max(1);
+                previous = dur;
+                let dur = dur as u32;
+                let bytes = media.file.get(s.offset as usize..s.offset as usize + s.size as usize).ok_or((ERR_EXPORT_FAILED, "Operation Stopped".to_string()))?;
+                mux.write_sample(track, bytes, dur, (s.cts - s.dts) as i32, s.sync).map_err(|_| (ERR_EXPORT_FAILED, "Operation Stopped".to_string()))?;
+                cursor += dur as i64;
+            }
+        }
+    }
+    mux.finish(fast_start).map_err(|_| (ERR_EXPORT_FAILED, "Operation Stopped".to_string()))
+}
+
+fn export_run(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    export(m, this).status = EXPORT_EXPORTING;
+    let r = run_export(m, this);
+    match r {
+        Ok(()) => {
+            let d = export(m, this);
+            d.status = EXPORT_COMPLETED;
+            d.progress = 1.0;
+        }
+        Err((code, desc)) => {
+            let err = av_error(m, code, &desc);
+            let d = export(m, this);
+            d.status = EXPORT_FAILED;
+            let old = std::mem::replace(&mut d.error, err);
+            objc::release(m, old);
+        }
+    }
+    crate::foundation::runloop::call_block_later_raw(m, block, &[], &[]);
+}
+
+fn export_cancel(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let d = export(m, this);
+    if d.status < EXPORT_COMPLETED {
+        d.status = EXPORT_CANCELLED;
+    }
+}
+
+fn export_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host::<ExportData>(this).map(|d| [d.asset, d.preset, d.url, d.file_type, d.error]) {
+        crate::foundation::util::release_all(m, &d);
+    }
+    objc::free_object(m, this);
+}
+
+macro_rules! strings {
+    ($($f:ident => $v:expr),* $(,)?) => {
+        $(fn $f(m: &mut Machine) -> GuestPtr { string_cell(m, $v) })*
+    };
+}
+
+strings! {
+    s_preset_passthrough => "AVAssetExportPresetPassthrough",
+    s_preset_m4a => "AVAssetExportPresetAppleM4A",
+    s_preset_low => "AVAssetExportPresetLowQuality",
+    s_preset_medium => "AVAssetExportPresetMediumQuality",
+    s_preset_highest => "AVAssetExportPresetHighestQuality",
+    s_preset_640 => "AVAssetExportPreset640x480",
+    s_preset_960 => "AVAssetExportPreset960x540",
+    s_preset_1280 => "AVAssetExportPreset1280x720",
+    s_file_mp4 => "public.mpeg-4",
+    s_file_m4v => "com.apple.m4v-video",
+    s_file_m4a => "com.apple.m4a-audio",
+    s_file_mov => "com.apple.quicktime-movie",
+    s_file_wave => "com.microsoft.waveform-audio",
+    s_file_caf => "com.apple.coreaudio-format",
+    s_video_codec_key => "AVVideoCodecKey",
+    s_video_codec_h264 => "avc1",
+    s_video_codec_jpeg => "jpeg",
+    s_video_width => "AVVideoWidthKey",
+    s_video_height => "AVVideoHeightKey",
+    s_video_compression => "AVVideoCompressionPropertiesKey",
+    s_video_bitrate => "AverageBitRate",
+    s_video_max_keyframe => "MaxKeyFrameInterval",
+    s_video_profile_key => "ProfileLevel",
+    s_video_quality => "Quality",
+    s_video_scaling_mode => "AVVideoScalingModeKey",
+    s_h264_baseline30 => "H264_Baseline_3_0",
+    s_h264_baseline31 => "H264_Baseline_3_1",
+    s_h264_baseline41 => "H264_Baseline_4_1",
+    s_h264_main30 => "H264_Main_3_0",
+    s_h264_main31 => "H264_Main_3_1",
+    s_h264_main32 => "H264_Main_3_2",
+    s_h264_main41 => "H264_Main_4_1",
+    s_channel_layout => "AVChannelLayoutKey",
+    s_session_started => "AVCaptureSessionDidStartRunningNotification",
+    s_session_stopped => "AVCaptureSessionDidStopRunningNotification",
+    s_session_interrupted => "AVCaptureSessionWasInterruptedNotification",
+    s_session_interruption_ended => "AVCaptureSessionInterruptionEndedNotification",
+    s_session_runtime_error => "AVCaptureSessionRuntimeErrorNotification",
+    s_session_error_key => "AVCaptureSessionErrorKey",
+    s_capture_photo => "AVCaptureSessionPresetPhoto",
+    s_capture_high => "AVCaptureSessionPresetHigh",
+    s_capture_352 => "AVCaptureSessionPreset352x288",
+    s_capture_iframe960 => "AVCaptureSessionPresetiFrame960x540",
+    s_capture_iframe1280 => "AVCaptureSessionPresetiFrame1280x720",
+    s_gravity_fill => "AVLayerVideoGravityResizeAspectFill",
+    s_gravity_resize => "AVLayerVideoGravityResize",
+    s_item_failed_to_end => "AVPlayerItemFailedToPlayToEndTimeNotification",
+    s_precise_duration => "AVURLAssetPreferPreciseDurationAndTimingKey",
+    s_port_airplay => "AirPlay",
+    s_port_a2dp => "BluetoothA2DPOutput",
+    s_port_hdmi => "HDMIOutput",
+    s_port_line_out => "LineOut",
+}
+
+pub const DATA: &[(&str, DataFn)] = &[
+    ("_AVAssetExportPresetPassthrough", s_preset_passthrough),
+    ("_AVAssetExportPresetAppleM4A", s_preset_m4a),
+    ("_AVAssetExportPresetLowQuality", s_preset_low),
+    ("_AVAssetExportPresetMediumQuality", s_preset_medium),
+    ("_AVAssetExportPresetHighestQuality", s_preset_highest),
+    ("_AVAssetExportPreset640x480", s_preset_640),
+    ("_AVAssetExportPreset960x540", s_preset_960),
+    ("_AVAssetExportPreset1280x720", s_preset_1280),
+    ("_AVFileTypeMPEG4", s_file_mp4),
+    ("_AVFileTypeAppleM4V", s_file_m4v),
+    ("_AVFileTypeAppleM4A", s_file_m4a),
+    ("_AVFileTypeQuickTimeMovie", s_file_mov),
+    ("_AVFileTypeWAVE", s_file_wave),
+    ("_AVFileTypeCoreAudioFormat", s_file_caf),
+    ("_AVVideoCodecKey", s_video_codec_key),
+    ("_AVVideoCodecH264", s_video_codec_h264),
+    ("_AVVideoCodecJPEG", s_video_codec_jpeg),
+    ("_AVVideoWidthKey", s_video_width),
+    ("_AVVideoHeightKey", s_video_height),
+    ("_AVVideoCompressionPropertiesKey", s_video_compression),
+    ("_AVVideoAverageBitRateKey", s_video_bitrate),
+    ("_AVVideoMaxKeyFrameIntervalKey", s_video_max_keyframe),
+    ("_AVVideoProfileLevelKey", s_video_profile_key),
+    ("_AVVideoQualityKey", s_video_quality),
+    ("_AVVideoScalingModeKey", s_video_scaling_mode),
+    ("_AVVideoProfileLevelH264Baseline30", s_h264_baseline30),
+    ("_AVVideoProfileLevelH264Baseline31", s_h264_baseline31),
+    ("_AVVideoProfileLevelH264Baseline41", s_h264_baseline41),
+    ("_AVVideoProfileLevelH264Main30", s_h264_main30),
+    ("_AVVideoProfileLevelH264Main31", s_h264_main31),
+    ("_AVVideoProfileLevelH264Main32", s_h264_main32),
+    ("_AVVideoProfileLevelH264Main41", s_h264_main41),
+    ("_AVChannelLayoutKey", s_channel_layout),
+    ("_AVCaptureSessionDidStartRunningNotification", s_session_started),
+    ("_AVCaptureSessionDidStopRunningNotification", s_session_stopped),
+    ("_AVCaptureSessionWasInterruptedNotification", s_session_interrupted),
+    ("_AVCaptureSessionInterruptionEndedNotification", s_session_interruption_ended),
+    ("_AVCaptureSessionRuntimeErrorNotification", s_session_runtime_error),
+    ("_AVCaptureSessionErrorKey", s_session_error_key),
+    ("_AVCaptureSessionPresetPhoto", s_capture_photo),
+    ("_AVCaptureSessionPresetHigh", s_capture_high),
+    ("_AVCaptureSessionPreset352x288", s_capture_352),
+    ("_AVCaptureSessionPresetiFrame960x540", s_capture_iframe960),
+    ("_AVCaptureSessionPresetiFrame1280x720", s_capture_iframe1280),
+    ("_AVLayerVideoGravityResizeAspectFill", s_gravity_fill),
+    ("_AVLayerVideoGravityResize", s_gravity_resize),
+    ("_AVPlayerItemFailedToPlayToEndTimeNotification", s_item_failed_to_end),
+    ("_AVURLAssetPreferPreciseDurationAndTimingKey", s_precise_duration),
+    ("_AVAudioSessionPortAirPlay", s_port_airplay),
+    ("_AVAudioSessionPortBluetoothA2DP", s_port_a2dp),
+    ("_AVAudioSessionPortHDMI", s_port_hdmi),
+    ("_AVAudioSessionPortLineOut", s_port_line_out),
+];
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "AVAssetWriter",
+        superclass: Some("NSObject"),
+        class_methods: &[("assetWriterWithURL:fileType:error:", writer_with_url)],
+        instance_methods: &[
+            ("initWithURL:fileType:error:", writer_init_with_url),
+            ("outputURL", writer_url),
+            ("outputFileType", writer_file_type),
+            ("status", writer_status),
+            ("error", writer_error),
+            ("inputs", writer_inputs),
+            ("availableMediaTypes", writer_media_types),
+            ("shouldOptimizeForNetworkUse", writer_optimize),
+            ("setShouldOptimizeForNetworkUse:", writer_set_optimize),
+            ("canAddInput:", writer_can_add_input),
+            ("addInput:", writer_add_input),
+            ("canApplyOutputSettings:forMediaType:", writer_can_apply),
+            ("startWriting", writer_start),
+            ("startSessionAtSourceTime:", writer_start_session),
+            ("endSessionAtSourceTime:", writer_end_session),
+            ("finishWriting", writer_finish),
+            ("finishWritingWithCompletionHandler:", writer_finish_with_handler),
+            ("cancelWriting", writer_cancel),
+            ("dealloc", writer_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "AVAssetWriterInput",
+        superclass: Some("NSObject"),
+        class_methods: &[("assetWriterInputWithMediaType:outputSettings:", input_with_media)],
+        instance_methods: &[
+            ("initWithMediaType:outputSettings:", input_init_with_media),
+            ("mediaType", input_media_type),
+            ("outputSettings", input_settings),
+            ("expectsMediaDataInRealTime", input_realtime),
+            ("setExpectsMediaDataInRealTime:", input_set_realtime),
+            ("transform", input_transform),
+            ("setTransform:", input_set_transform),
+            ("isReadyForMoreMediaData", input_ready),
+            ("appendSampleBuffer:", input_append_sample),
+            ("markAsFinished", input_mark_finished),
+            ("requestMediaDataWhenReadyOnQueue:usingBlock:", input_request_when_ready),
+            ("dealloc", input_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "AVAssetWriterInputPixelBufferAdaptor",
+        superclass: Some("NSObject"),
+        class_methods: &[("assetWriterInputPixelBufferAdaptorWithAssetWriterInput:sourcePixelBufferAttributes:", adaptor_with_input)],
+        instance_methods: &[
+            ("initWithAssetWriterInput:sourcePixelBufferAttributes:", adaptor_init_with_input),
+            ("assetWriterInput", adaptor_input),
+            ("sourcePixelBufferAttributes", adaptor_attributes),
+            ("pixelBufferPool", adaptor_pool),
+            ("appendPixelBuffer:withPresentationTime:", adaptor_append),
+            ("dealloc", adaptor_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "AVAssetExportSession",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("exportSessionWithAsset:presetName:", export_with_asset),
+            ("allExportPresets", export_presets),
+            ("exportPresetsCompatibleWithAsset:", export_presets_for_asset),
+        ],
+        instance_methods: &[
+            ("initWithAsset:presetName:", export_init_with_asset),
+            ("asset", export_asset),
+            ("presetName", export_preset),
+            ("outputURL", export_url),
+            ("setOutputURL:", export_set_url),
+            ("outputFileType", export_file_type),
+            ("setOutputFileType:", export_set_file_type),
+            ("supportedFileTypes", export_supported_types),
+            ("shouldOptimizeForNetworkUse", export_optimize),
+            ("setShouldOptimizeForNetworkUse:", export_set_optimize),
+            ("status", export_status),
+            ("error", export_error),
+            ("progress", export_progress),
+            ("exportAsynchronouslyWithCompletionHandler:", export_run),
+            ("cancelExport", export_cancel),
+            ("dealloc", export_dealloc),
+        ],
+    },
+    ClassTemplate { name: "AVComposition", superclass: Some("AVAsset"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate {
+        name: "AVMutableComposition",
+        superclass: Some("AVComposition"),
+        class_methods: &[("composition", composition_new)],
+        instance_methods: &[
+            ("init", composition_init),
+            ("addMutableTrackWithMediaType:preferredTrackID:", composition_add_track),
+            ("tracks", composition_tracks),
+            ("tracksWithMediaType:", composition_tracks_with_type),
+            ("duration", composition_duration),
+            ("dealloc", composition_dealloc),
+        ],
+    },
+    ClassTemplate { name: "AVCompositionTrack", superclass: Some("AVAssetTrack"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate {
+        name: "AVMutableCompositionTrack",
+        superclass: Some("AVCompositionTrack"),
+        class_methods: &[],
+        instance_methods: &[
+            ("insertTimeRange:ofTrack:atTime:error:", comp_insert),
+            ("mediaType", comp_track_media),
+            ("trackID", comp_track_id),
+            ("timeRange", comp_track_range),
+            ("dealloc", comp_track_dealloc),
+        ],
+    },
+    ClassTemplate { name: "AVCaptureAudioDataOutput", superclass: Some("AVCaptureOutput"), class_methods: &[], instance_methods: &[] },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encoded_h264_movie_decodes() {
+        let codec = Codec::H264 { width: 64, height: 48, bitrate: 200_000, keyframes: 30 };
+        let mut enc = new_encoder(&codec).unwrap().unwrap();
+        let path = std::env::temp_dir().join(format!("appemulon-writer-{}.mov", std::process::id()));
+        let mut mux = Muxer::create(&path, true).unwrap();
+        let (kind, ts) = track_kind(&codec);
+        let t = mux.add_track(kind, ts);
+        for k in 0..4u8 {
+            let bgra: Vec<u8> = (0..64 * 48).flat_map(|i| [(i % 64) as u8 * 4, k * 40, 200, 255]).collect();
+            let f = encode_h264(&mut enc, &bgra, 64, 48).unwrap().unwrap();
+            if let Some(c) = f.avcc {
+                mux.set_kind(t, Kind::H264 { width: 64, height: 48, avcc: c });
+            }
+            assert_eq!(f.sync, k == 0);
+            mux.write_sample(t, &f.sample, 3000, 0, f.sync).unwrap();
+        }
+        mux.finish(false).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let tracks = crate::frameworks::movie::parse(&bytes).unwrap();
+        let v = &tracks[0];
+        assert_eq!((&v.format, v.width, v.height, v.samples.len()), (b"avc1", 64, 48, 4));
+        let mut dec = openh264::decoder::Decoder::new().unwrap();
+        let c = &v.config;
+        let sps_len = u16::from_be_bytes([c[6], c[7]]) as usize;
+        let pps_len = u16::from_be_bytes([c[9 + sps_len], c[10 + sps_len]]) as usize;
+        let mut stream = vec![0, 0, 0, 1];
+        stream.extend_from_slice(&c[8..8 + sps_len]);
+        stream.extend_from_slice(&[0, 0, 0, 1]);
+        stream.extend_from_slice(&c[11 + sps_len..11 + sps_len + pps_len]);
+        let s = v.samples[0];
+        let mut o = s.offset as usize;
+        let end = o + s.size as usize;
+        while o < end {
+            let n = u32::from_be_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]) as usize;
+            stream.extend_from_slice(&[0, 0, 0, 1]);
+            stream.extend_from_slice(&bytes[o + 4..o + 4 + n]);
+            o += 4 + n;
+        }
+        let frame = dec.decode(&stream).unwrap();
+        assert!(frame.is_some());
+    }
+}
