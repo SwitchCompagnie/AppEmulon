@@ -404,18 +404,22 @@ pub fn deliver_connection(m: &mut Machine) {
             }
             Event::Finished => {
                 finish(m, conn);
+                objc::release(m, conn);
                 if objc::responds_to(m, delegate, "connectionDidFinishLoading:") {
-                    msg(m, delegate, "connectionDidFinishLoading:", &[conn]);
+                    let s = objc::sel(m, "connectionDidFinishLoading:");
+                    crate::foundation::thread::tail_send(m, delegate, s, &[conn]);
                 }
-                break;
+                return;
             }
             Event::Failed(f) => {
                 finish(m, conn);
+                objc::release(m, conn);
                 if objc::responds_to(m, delegate, "connection:didFailWithError:") {
                     let e = error_object(m, &f);
-                    msg(m, delegate, "connection:didFailWithError:", &[conn, e]);
+                    let s = objc::sel(m, "connection:didFailWithError:");
+                    crate::foundation::thread::tail_send(m, delegate, s, &[conn, e]);
                 }
-                break;
+                return;
             }
         }
     }

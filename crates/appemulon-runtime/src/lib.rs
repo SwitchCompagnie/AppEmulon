@@ -82,6 +82,7 @@ pub struct Machine {
     preempt_counter: u32,
     last_preempt: Instant,
     pub(crate) guest_levels: Vec<u32>,
+    entry_args: Vec<[u32; 4]>,
     pub threads: thread::Threads,
     pub options: Options,
     pub stats: Stats,
@@ -192,6 +193,7 @@ impl Machine {
             preempt_counter: 0,
             last_preempt: Instant::now(),
             guest_levels: Vec::new(),
+            entry_args: Vec::new(),
             threads: thread::Threads::default(),
             options: Options::default(),
             stats: Stats::default(),
@@ -415,7 +417,9 @@ impl Machine {
         let prev = self.current_host_fn.replace(n);
         let my_level = self.guest_levels.len();
         let t0 = if self.options.stats { Some(Instant::now()) } else { None };
+        self.entry_args.push([self.cpu.reg(0), self.cpu.reg(1), self.cpu.reg(2), self.cpu.reg(3)]);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
+        self.entry_args.pop();
         if let Some(t0) = t0 {
             let dt = t0.elapsed().as_secs_f64();
             self.stats.svc += 1;
@@ -548,6 +552,16 @@ impl Machine {
 ", self.dyld.describe_addr(addr)));
         }
         libc::write_stderr(s.as_bytes());
+    }
+
+    pub fn rewind_host_call(&mut self) {
+        let pc = self.cpu.pc();
+        self.cpu.set_pc_with_thumb(pc - 4);
+        if let Some(args) = self.entry_args.last().copied() {
+            for (i, w) in args.iter().enumerate() {
+                self.cpu.set_reg(i, *w);
+            }
+        }
     }
 
     pub fn dispatch_svc_pub(&mut self, n: u32) {

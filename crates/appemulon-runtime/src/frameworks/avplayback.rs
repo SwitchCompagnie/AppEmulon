@@ -17,6 +17,56 @@ const BGRA: u32 = 0x4247_5241;
 pub struct Media {
     pub file: Arc<Vec<u8>>,
     pub tracks: Vec<Track>,
+    #[serde(default)]
+    pub decoded: Option<Arc<super::mixer::Sound>>,
+}
+
+const DECODED: [u8; 4] = *b"lpcm";
+const DECODED_CHUNK: usize = 1024;
+
+fn decoded_media(file: Vec<u8>, ext: &str) -> Result<Media, String> {
+    let sound = super::mixer::decode(file.clone(), ext)?;
+    let frames = sound.frames.len() / 2;
+    if frames == 0 {
+        return Err("Cannot Open".into());
+    }
+    let samples = (0..frames.div_ceil(DECODED_CHUNK))
+        .map(|i| movie::Sample { offset: 0, size: 0, dts: (i * DECODED_CHUNK) as i64, cts: (i * DECODED_CHUNK) as i64, sync: true })
+        .collect();
+    let track = Track {
+        handler: *b"soun",
+        format: DECODED,
+        timescale: sound.rate.max(1),
+        samples,
+        channels: if sound.mono { 1 } else { 2 },
+        rate: sound.rate,
+        movie_timescale: sound.rate.max(1),
+        sample_bits: 32,
+        ..Track::default()
+    };
+    Ok(Media { file: Arc::new(file), tracks: vec![track], decoded: Some(Arc::new(sound)) })
+}
+
+pub fn track_sound(media: &Media, index: usize) -> Result<Arc<super::mixer::Sound>, String> {
+    let t = &media.tracks[index];
+    match &media.decoded {
+        Some(s) if t.format == DECODED => Ok(s.clone()),
+        _ => movie::decode_audio(t, &media.file).map(Arc::new),
+    }
+}
+
+pub fn asset_media(m: &mut Machine, a: Id) -> Result<Arc<Media>, String> {
+    load_asset(m, a)
+}
+
+pub fn track_volume(m: &mut Machine, mix: Id, track: Id) -> f32 {
+    if mix == NIL {
+        return 1.0;
+    }
+    let id = m.objc.host::<TrackData>(track).map(|d| d.index as i32 + 1).unwrap_or(0);
+    let params = m.objc.host::<MixData>(mix).map(|d| d.params).unwrap_or(NIL);
+    let list = if params == NIL { Vec::new() } else { crate::foundation::array::items_of(m, params) };
+    list.iter().filter_map(|p| m.objc.host::<MixParamsData>(*p)).find(|d| d.track_id == id).map(|d| d.volume).unwrap_or(1.0)
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -182,9 +232,15 @@ fn load_asset(m: &mut Machine, a: Id) -> Result<Arc<Media>, String> {
         return r;
     }
     let url = asset_data(m, a).url;
-    let r = host_file(m, url).and_then(|file| {
-        let tracks = movie::parse(&file).map_err(|_| "Cannot Open".to_string())?;
-        Ok(Arc::new(Media { file: Arc::new(file), tracks }))
+    let ext = if url == NIL {
+        String::new()
+    } else {
+        let e = msg(m, url, "pathExtension", &[]);
+        if e == NIL { String::new() } else { crate::foundation::string::to_rust(m, e).to_ascii_lowercase() }
+    };
+    let r = host_file(m, url).and_then(|file| match movie::parse(&file) {
+        Ok(tracks) if !tracks.is_empty() => Ok(Arc::new(Media { file: Arc::new(file), tracks, decoded: None })),
+        _ => decoded_media(file, &ext).map(Arc::new).map_err(|_| "Cannot Open".to_string()),
     });
     if let Ok(media) = &r {
         let cls = objc::class_named(m, "AVAssetTrack");
@@ -458,7 +514,8 @@ fn prepare_item(m: &mut Machine, i: Id) {
                         Err(e) => m.crash(&format!("AVPlayerItem: {e}")),
                     }
                 } else if &t.handler == b"soun" && sound.is_none() && !t.samples.is_empty() {
-                    match movie::decode_audio(t, &media.file) {
+                    let index = media.tracks.iter().position(|x| std::ptr::eq(x, t)).unwrap_or(0);
+                    match track_sound(&media, index) {
                         Ok(s) => sound = Some(s),
                         Err(e) => m.crash(&format!("AVPlayerItem: {e}")),
                     }
@@ -466,7 +523,7 @@ fn prepare_item(m: &mut Machine, i: Id) {
             }
             let duration = media_duration(&media);
             let audio_rate = sound.as_ref().map(|s| s.rate as f64).unwrap_or(0.0);
-            let voice = sound.map(|s| super::audio::mixer(m).add(Arc::new(s)));
+            let voice = sound.map(|s| super::audio::mixer(m).add(s));
             if let Some(id) = voice {
                 super::audio::mixer(m).with(id, |v| v.playing = false);
             }

@@ -491,6 +491,20 @@ fn sqlite3_column_name(m: &mut Machine) {
         return;
     };
     let p = unsafe { ffi::sqlite3_column_name(raw, i) };
+    column_string(m, h, p);
+}
+
+fn sqlite3_column_decltype(m: &mut Machine) {
+    let (h, i): (GuestPtr, i32) = m.args();
+    let Some(raw) = stmt_raw(m, h) else {
+        m.ret_u32(0);
+        return;
+    };
+    let p = unsafe { ffi::sqlite3_column_decltype(raw, i) };
+    column_string(m, h, p);
+}
+
+fn column_string(m: &mut Machine, h: GuestPtr, p: *const std::os::raw::c_char) {
     if p.is_null() {
         m.ret_u32(0);
         return;
@@ -698,6 +712,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_sqlite3_column_type", sqlite3_column_type),
     ("_sqlite3_column_int64", sqlite3_column_int64),
     ("_sqlite3_column_name", sqlite3_column_name),
+    ("_sqlite3_column_decltype", sqlite3_column_decltype),
     ("_sqlite3_libversion", sqlite3_libversion),
     ("_sqlite3_open_v2", sqlite3_open_v2),
     ("_sqlite3_open", sqlite3_open),

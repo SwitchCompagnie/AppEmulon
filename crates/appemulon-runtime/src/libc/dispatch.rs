@@ -509,8 +509,7 @@ fn dispatch_sync(m: &mut Machine) {
             m.fw.libc.dispatch.sync_waits.remove(&tid);
             return;
         }
-        let pc = m.cpu.pc();
-        m.cpu.set_pc_with_thumb(pc - 4);
+        m.rewind_host_call();
         thread::block_current_for(m, std::time::Duration::from_millis(1));
         return;
     }

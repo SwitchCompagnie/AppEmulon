@@ -794,7 +794,8 @@ fn deliver_failure(m: &mut Machine) {
     let url = m.objc.host::<RequestData>(req).map(|d| d.url).unwrap_or(0);
     let err = offline_error(m, url);
     if objc::responds_to(m, delegate, "connection:didFailWithError:") {
-        msg(m, delegate, "connection:didFailWithError:", &[conn, err]);
+        let s = objc::sel(m, "connection:didFailWithError:");
+        super::thread::tail_send(m, delegate, s, &[conn, err]);
     }
 }
 

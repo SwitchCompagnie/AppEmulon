@@ -19,6 +19,8 @@ const ERR_FORMAT_INVALID: i32 = -12710;
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     attachments: HashMap<Id, Vec<(Id, Id, u32)>>,
+    #[serde(default)]
+    blocks: HashMap<Id, Id>,
 }
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -439,6 +441,9 @@ fn sample_dealloc(m: &mut Machine) {
         objc::release(m, image);
         objc::release(m, format);
     }
+    if let Some(b) = m.fw.coremedia.blocks.remove(&this) {
+        objc::release(m, b);
+    }
     drop_attachments(m, this);
     objc::free_object(m, this);
 }
@@ -454,6 +459,181 @@ fn format_dealloc(m: &mut Machine) {
         }
     }
     objc::free_object(m, this);
+}
+
+pub fn new_audio_sample(m: &mut Machine, asbd: Asbd, buffers: Vec<Vec<u8>>, frames: u32, pts: CmTime) -> Id {
+    let a = m.heap.alloc(40);
+    asbd.write(m, a);
+    let format = alloc_object(m, format_class(m));
+    m.objc.set_host(format, FormatData { media: MEDIA_AUDIO, subtype: asbd.format, width: 0, height: 0, asbd: a, layout: 0, layout_size: 0 });
+    let rate = (asbd.rate.round() as i32).max(1);
+    let timing = vec![Timing { duration: CmTime::new(1, rate), pts, dts: pts }];
+    let sb = new_sample(m, NIL, format, timing, frames, true);
+    objc::release(m, format);
+    sample_mut(m, sb).audio = buffers;
+    sb
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct BlockData {
+    pub data: GuestPtr,
+    pub len: u32,
+}
+
+fn block_class(m: &Machine) -> objc::Class {
+    objc::class_named(m, "CMBlockBuffer")
+}
+
+fn new_block(m: &mut Machine, bytes: &[u8]) -> Id {
+    let data = m.heap.alloc((bytes.len() as u32).max(4));
+    m.mem_mut().write_bytes(data, bytes);
+    let b = alloc_object(m, block_class(m));
+    m.objc.set_host(b, BlockData { data, len: bytes.len() as u32 });
+    b
+}
+
+fn block(m: &Machine, b: Id) -> (GuestPtr, u32) {
+    match m.objc.host::<BlockData>(b) {
+        Some(d) => (d.data, d.len),
+        None => m.crash(&format!("CMBlockBuffer function called on {b:#x}, which is not a block buffer")),
+    }
+}
+
+fn sample_block(m: &mut Machine, sb: Id) -> Id {
+    if let Some(b) = m.fw.coremedia.blocks.get(&sb).copied() {
+        return b;
+    }
+    if sample(m, sb).audio.is_empty() {
+        return NIL;
+    }
+    let bytes: Vec<u8> = sample(m, sb).audio.concat();
+    let b = new_block(m, &bytes);
+    m.fw.coremedia.blocks.insert(sb, b);
+    b
+}
+
+fn block_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(p) = m.objc.host::<BlockData>(this).map(|d| d.data) {
+        m.heap.free(p);
+    }
+    objc::free_object(m, this);
+}
+
+fn get_total_sample_size(m: &mut Machine) {
+    let (sb,): (Id,) = m.args();
+    let r: usize = sample(m, sb).audio.iter().map(|b| b.len()).sum();
+    m.ret_u32(r as u32);
+}
+
+fn get_sample_size(m: &mut Machine) {
+    let (sb, index): (Id, u32) = m.args();
+    let d = sample(m, sb);
+    let total: usize = d.audio.iter().map(|b| b.len()).sum();
+    let r = if d.audio.is_empty() || index >= d.samples { 0 } else { total as u32 / d.samples.max(1) };
+    m.ret_u32(r);
+}
+
+fn get_data_buffer(m: &mut Machine) {
+    let (sb,): (Id,) = m.args();
+    let r = sample_block(m, sb);
+    m.ret_u32(r);
+}
+
+fn get_audio_buffer_list(m: &mut Machine) {
+    let (sb, size_needed, list, list_size, _alloc, _mem_alloc, _flags, block_out): (Id, GuestPtr, GuestPtr, u32, u32, u32, u32, GuestPtr) = m.args();
+    let format = sample(m, sb).format;
+    let Some(f) = audio_format(m, format) else {
+        m.ret_i32(ERR_INVALID_MEDIA_TYPE);
+        return;
+    };
+    let sizes: Vec<u32> = sample(m, sb).audio.iter().map(|b| b.len() as u32).collect();
+    let needed = 4 + 12 * sizes.len().max(1) as u32;
+    if size_needed != 0 {
+        m.mem_mut().write_u32(size_needed, needed);
+    }
+    if list == 0 && block_out == 0 {
+        m.ret_i32(0);
+        return;
+    }
+    if sizes.is_empty() {
+        m.ret_i32(-12731);
+        return;
+    }
+    if list != 0 && list_size < needed {
+        m.ret_i32(-12737);
+        return;
+    }
+    let b = sample_block(m, sb);
+    let (base, _) = block(m, b);
+    if list != 0 {
+        let channels = if sizes.len() > 1 { 1 } else { f.channels };
+        m.mem_mut().write_u32(list, sizes.len() as u32);
+        let mut offset = 0;
+        for (i, size) in sizes.iter().enumerate() {
+            let e = list + 4 + i as u32 * 12;
+            m.mem_mut().write_u32(e, channels);
+            m.mem_mut().write_u32(e + 4, *size);
+            m.mem_mut().write_u32(e + 8, base + offset);
+            offset += size;
+        }
+    }
+    if block_out != 0 {
+        let b = objc::retain(m, b);
+        m.mem_mut().write_u32(block_out, b);
+    }
+    m.ret_i32(0);
+}
+
+fn block_get_data_length(m: &mut Machine) {
+    let (b,): (Id,) = m.args();
+    let r = if b == NIL { 0 } else { block(m, b).1 };
+    m.ret_u32(r);
+}
+
+fn block_is_empty(m: &mut Machine) {
+    let (b,): (Id,) = m.args();
+    let r = b == NIL || block(m, b).1 == 0;
+    m.ret_bool(r);
+}
+
+fn block_copy_data_bytes(m: &mut Machine) {
+    let (b, offset, length, dest): (Id, u32, u32, GuestPtr) = m.args();
+    if b == NIL || dest == 0 {
+        m.ret_i32(-12702);
+        return;
+    }
+    let (data, len) = block(m, b);
+    if offset.checked_add(length).is_none_or(|end| end > len) {
+        m.ret_i32(-12706);
+        return;
+    }
+    let bytes = m.mem().bytes(data + offset, length).to_vec();
+    m.mem_mut().write_bytes(dest, &bytes);
+    m.ret_i32(0);
+}
+
+fn block_get_data_pointer(m: &mut Machine) {
+    let (b, offset, length_at_offset, total_length, pointer): (Id, u32, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if b == NIL {
+        m.ret_i32(-12702);
+        return;
+    }
+    let (data, len) = block(m, b);
+    if offset > len {
+        m.ret_i32(-12706);
+        return;
+    }
+    if length_at_offset != 0 {
+        m.mem_mut().write_u32(length_at_offset, len - offset);
+    }
+    if total_length != 0 {
+        m.mem_mut().write_u32(total_length, len);
+    }
+    if pointer != 0 {
+        m.mem_mut().write_u32(pointer, data + offset);
+    }
+    m.ret_i32(0);
 }
 
 fn get_image_buffer(m: &mut Machine) {
@@ -933,11 +1113,20 @@ fn pool_dealloc(m: &mut Machine) {
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "CVPixelBufferPool", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", pool_dealloc)] },
     ClassTemplate { name: "CMSampleBuffer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", sample_dealloc)] },
+    ClassTemplate { name: "CMBlockBuffer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", block_dealloc)] },
     ClassTemplate { name: "CMFormatDescription", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", format_dealloc)] },
 ];
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CMSampleBufferGetImageBuffer", get_image_buffer),
+    ("_CMSampleBufferGetTotalSampleSize", get_total_sample_size),
+    ("_CMSampleBufferGetSampleSize", get_sample_size),
+    ("_CMSampleBufferGetDataBuffer", get_data_buffer),
+    ("_CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer", get_audio_buffer_list),
+    ("_CMBlockBufferGetDataLength", block_get_data_length),
+    ("_CMBlockBufferIsEmpty", block_is_empty),
+    ("_CMBlockBufferCopyDataBytes", block_copy_data_bytes),
+    ("_CMBlockBufferGetDataPointer", block_get_data_pointer),
     ("_CMSampleBufferGetPresentationTimeStamp", get_presentation_time),
     ("_CMSampleBufferGetOutputPresentationTimeStamp", get_presentation_time),
     ("_CMSampleBufferGetDecodeTimeStamp", get_decode_time),

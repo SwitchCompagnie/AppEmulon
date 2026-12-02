@@ -21,6 +21,7 @@ pub mod libxml;
 pub mod xpath;
 pub mod addressbook;
 pub mod assetslibrary;
+pub mod assetreader;
 pub mod cf;
 pub mod cf2;
 pub mod cf3;
@@ -282,5 +283,6 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(cf4::CLASSES);
     v.push(addressbook::CLASSES);
     v.push(assetslibrary::CLASSES);
+    v.push(assetreader::CLASSES);
     v
 }
