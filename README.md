@@ -229,7 +229,7 @@ On Linux (Ubuntu 24.04 or similar), install the build dependencies first:
 
 ```
 sudo apt install cmake ninja-build libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
-  libxrandr-dev libxi-dev libegl1-mesa-dev libgles2-mesa-dev libgtk-3-dev libdbus-1-dev
+  libxrandr-dev libxi-dev libegl1-mesa-dev libgles2-mesa-dev libgtk-3-dev libdbus-1-dev libudev-dev
 ```
 
 The game window uses OpenGL ES 3.0 through EGL (Mesa provides it on X11 and Wayland).

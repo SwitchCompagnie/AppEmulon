@@ -24,9 +24,9 @@ jobs:
           - name: linux-x64
             os: ubuntu-24.04
           - name: macos-arm64
-            os: macos-14
+            os: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -36,7 +36,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build libasound2-dev libxkbcommon-dev libwayland-dev \
             libx11-dev libxcursor-dev libxrandr-dev libxi-dev libegl1-mesa-dev libgles2-mesa-dev \
-            libgtk-3-dev libdbus-1-dev
+            libgtk-3-dev libdbus-1-dev libudev-dev
 
       - name: MSVC environment
         if: runner.os == 'Windows'
@@ -54,7 +54,7 @@ jobs:
 
       - name: ANGLE cache
         if: runner.os == 'macOS'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/vcpkg/archives
           key: vcpkg-angle-${{ matrix.name }}-v1
@@ -92,7 +92,7 @@ jobs:
           fi
           echo "PACKAGE_DIR=$dir" >> "$GITHUB_ENV"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ env.PACKAGE_DIR }}
           path: |
