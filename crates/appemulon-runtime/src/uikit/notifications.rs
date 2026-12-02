@@ -14,6 +14,8 @@ pub struct LocalNotificationData {
     pub badge: i32,
     pub repeat: u32,
     pub has_action: bool,
+    #[serde(default)]
+    pub repeat_calendar: Id,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -57,6 +59,7 @@ object_property!(alert_body, set_alert_body, alert_body, true);
 object_property!(alert_action, set_alert_action, alert_action, true);
 object_property!(sound_name, set_sound_name, sound_name, true);
 object_property!(user_info, set_user_info, user_info, true);
+object_property!(repeat_calendar, set_repeat_calendar, repeat_calendar, true);
 
 fn badge(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
@@ -96,6 +99,7 @@ fn copy_with_zone(m: &mut Machine) {
     let cls = objc::isa(m, this);
     let o = objc::alloc_object(m, cls);
     let src = data(m, this);
+    let calendar = src.repeat_calendar;
     let (fd, tz, body, action, sound, info, badge, repeat, has) = (
         src.fire_date,
         src.time_zone,
@@ -107,7 +111,7 @@ fn copy_with_zone(m: &mut Machine) {
         src.repeat,
         src.has_action,
     );
-    for obj in [fd, tz, body, action, sound, info] {
+    for obj in [fd, tz, body, action, sound, info, calendar] {
         objc::retain(m, obj);
     }
     m.objc.set_host(
@@ -122,6 +126,7 @@ fn copy_with_zone(m: &mut Machine) {
             badge,
             repeat,
             has_action: has,
+            repeat_calendar: calendar,
         },
     );
     m.ret_u32(o);
@@ -130,7 +135,7 @@ fn copy_with_zone(m: &mut Machine) {
 fn dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.objc.host::<LocalNotificationData>(this) {
-        let all = [d.fire_date, d.time_zone, d.alert_body, d.alert_action, d.sound_name, d.user_info];
+        let all = [d.fire_date, d.time_zone, d.alert_body, d.alert_action, d.sound_name, d.user_info, d.repeat_calendar];
         for o in all {
             objc::release(m, o);
         }
@@ -311,6 +316,8 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("setApplicationIconBadgeNumber:", set_badge),
         ("repeatInterval", repeat_interval),
         ("setRepeatInterval:", set_repeat_interval),
+        ("repeatCalendar", repeat_calendar),
+        ("setRepeatCalendar:", set_repeat_calendar),
         ("hasAction", has_action),
         ("setHasAction:", set_has_action),
         ("copyWithZone:", copy_with_zone),
