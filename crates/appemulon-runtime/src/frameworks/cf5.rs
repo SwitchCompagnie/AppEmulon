@@ -1074,6 +1074,13 @@ fn run_loop_remove_timer(m: &mut Machine) {
     }
 }
 
+fn run_loop_contains_timer(m: &mut Machine) {
+    let (rl, t, _mode): (Id, Id, Id) = m.args();
+    let thread = m.objc.host::<crate::foundation::runloop::RunLoopData>(rl).map(|d| d.thread);
+    let r = m.objc.host::<TimerData>(t).is_some_and(|d| d.valid && d.scheduled && thread.is_none_or(|x| x == d.thread));
+    m.ret_bool(r);
+}
+
 fn string_create_with_bytes_no_copy(m: &mut Machine) {
     let (_alloc, p, n, enc, external, dealloc): (GuestPtr, GuestPtr, u32, u32, u8, GuestPtr) = m.args();
     let bytes = if n > 0 { m.mem().bytes(p, n).to_vec() } else { Vec::new() };
@@ -1116,6 +1123,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFEqual", cf_equal),
     ("_CFHash", cf_hash),
     ("_CFRunLoopRemoveTimer", run_loop_remove_timer),
+    ("_CFRunLoopContainsTimer", run_loop_contains_timer),
     ("_CFStringCreateWithBytesNoCopy", string_create_with_bytes_no_copy),
     ("_CFStringCreateMutableWithExternalCharactersNoCopy", string_create_mutable_external),
     ("_CFStringSetExternalCharactersNoCopy", string_set_external_chars),

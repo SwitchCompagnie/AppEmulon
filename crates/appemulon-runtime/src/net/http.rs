@@ -27,6 +27,8 @@ pub struct Request {
     pub body: Vec<u8>,
     pub timeout: f64,
     pub user_agent: String,
+    pub follow_redirects: bool,
+    pub verify: bool,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -179,9 +181,9 @@ pub fn content_length(list: &[(String, String)]) -> i64 {
     header(list, "Content-Length").and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(-1)
 }
 
-fn agent(timeout: f64) -> ureq::Agent {
+fn agent(timeout: f64, verify: bool) -> ureq::Agent {
     let t = if timeout.is_finite() && timeout > 0.0 { Duration::from_secs_f64(timeout.min(3600.0)) } else { Duration::from_secs(60) };
-    let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
+    let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).disable_verification(!verify).build();
     let cfg = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
@@ -307,7 +309,7 @@ impl Job {
     }
 
     fn exchange(&self, req: Request) {
-        let agent = agent(req.timeout);
+        let agent = agent(req.timeout, req.verify);
         let mut url = req.url.clone();
         let mut method = req.method.to_ascii_uppercase();
         let mut body = req.body.clone();
@@ -379,7 +381,7 @@ impl Job {
                     }
                 }
             }
-            let redirect = matches!(status, 301 | 302 | 303 | 307 | 308) && location.is_some();
+            let redirect = req.follow_redirects && matches!(status, 301 | 302 | 303 | 307 | 308) && location.is_some();
             if redirect {
                 let target = location.as_deref().and_then(|l| url::Url::parse(&url).ok().and_then(|base| base.join(l).ok())).map(|u| u.to_string());
                 let Some(target) = target else {
@@ -484,5 +486,5 @@ pub fn fetch(m: &mut crate::Machine, req: Request) -> Option<Fetched> {
 }
 
 pub fn simple_get(m: &crate::Machine, url: &str) -> Request {
-    Request { url: url.to_string(), method: "GET".into(), headers: Vec::new(), body: Vec::new(), timeout: 60.0, user_agent: user_agent(m) }
+    Request { url: url.to_string(), method: "GET".into(), headers: Vec::new(), body: Vec::new(), timeout: 60.0, user_agent: user_agent(m), follow_redirects: true, verify: true }
 }

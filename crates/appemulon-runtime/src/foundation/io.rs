@@ -1062,7 +1062,12 @@ pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate {
 }];
 
 pub const CLASSES: &[ClassTemplate] = &[
-    ClassTemplate { name: "NSStream", superclass: Some("NSObject"), class_methods: &[], instance_methods: STREAM_METHODS },
+    ClassTemplate {
+        name: "NSStream",
+        superclass: Some("NSObject"),
+        class_methods: &[("getStreamsToHostWithName:port:inputStream:outputStream:", crate::frameworks::cf3::ns_get_streams_to_host)],
+        instance_methods: STREAM_METHODS,
+    },
     ClassTemplate {
         name: "NSInputStream",
         superclass: Some("NSStream"),

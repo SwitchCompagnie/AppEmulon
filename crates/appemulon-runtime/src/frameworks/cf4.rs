@@ -74,6 +74,10 @@ struct HostData {
     resolved: bool,
 }
 
+pub fn host_name(m: &Machine, h: Id) -> Option<String> {
+    m.objc.host::<HostData>(h).map(|d| d.name.clone())
+}
+
 fn host_create_with_name(m: &mut Machine) {
     let (_alloc, name): (GuestPtr, Id) = m.args();
     let n = to_rust(m, name);

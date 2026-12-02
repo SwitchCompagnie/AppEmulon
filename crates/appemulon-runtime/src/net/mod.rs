@@ -1,5 +1,6 @@
 pub mod dns;
 pub mod http;
+pub mod link;
 pub mod reach;
 pub mod resolve;
 pub mod sock;
