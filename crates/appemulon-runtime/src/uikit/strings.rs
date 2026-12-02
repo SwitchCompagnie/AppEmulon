@@ -78,6 +78,48 @@ pub fn size_with_font_for_width(m: &mut Machine) {
     m.ret_struct(dest, r);
 }
 
+fn shrunk_size(text: &str, size: f32, bold: bool, min: f32, w: f32) -> f32 {
+    let floor = if min > 0.0 { min.min(size) } else { size };
+    let mut actual = size;
+    while actual > floor && width_of(text, actual, bold) > w {
+        actual = (actual - 1.0).max(floor);
+    }
+    actual
+}
+
+fn first_line(s: &str) -> String {
+    s.lines().next().unwrap_or("").to_string()
+}
+
+pub fn size_with_font_min_size(m: &mut Machine) {
+    let (dest, (this, _sel, font, min, actual_out, w, _mode)): (GuestPtr, (Id, Sel, Id, f32, GuestPtr, f32, i32)) = m.args_stret();
+    let first = first_line(&to_rust(m, this));
+    let (size, bold) = font_metrics(m, font);
+    let actual = shrunk_size(&first, size, bold, min, w);
+    if actual_out != 0 {
+        m.mem_mut().write_u32(actual_out, actual.to_bits());
+    }
+    let r = Size { w: width_of(&first, actual, bold).min(w).ceil(), h: line_height(actual, bold).ceil() };
+    m.ret_struct(dest, r);
+}
+
+pub fn draw_at_point_for_width_min_size(m: &mut Machine) {
+    let (dest, (this, _sel, p, w, font, min, actual_out, _mode, _baseline)): (GuestPtr, (Id, Sel, Point, f32, Id, f32, GuestPtr, i32, i32)) = m.args_stret();
+    let first = first_line(&to_rust(m, this));
+    let (size, bold) = font_metrics(m, font);
+    let actual = shrunk_size(&first, size, bold, min, w);
+    if actual_out != 0 {
+        m.mem_mut().write_u32(actual_out, actual.to_bits());
+    }
+    let line = fit_line(&first, actual, bold, w, false);
+    let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
+    if ctx != NIL {
+        crate::frameworks::cg::draw_text_line(m, ctx, &line, actual, bold, p);
+    }
+    let r = Size { w: width_of(&line, actual, bold).min(w).ceil(), h: line_height(actual, bold).ceil() };
+    m.ret_struct(dest, r);
+}
+
 fn draw_lines(m: &mut Machine, text: &str, font: Id, rect: Rect, align: i32) -> Size {
     let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
     let (size, bold) = font_metrics(m, font);

@@ -224,6 +224,60 @@ fn ldexpf(m: &mut Machine) {
     m.ret_f32(scalbnf(x, e));
 }
 
+fn powi_f64(a: f64, b: i32) -> f64 {
+    let recip = b < 0;
+    let mut a = a;
+    let mut b = b;
+    let mut r = 1.0;
+    loop {
+        if b & 1 != 0 {
+            r *= a;
+        }
+        b /= 2;
+        if b == 0 {
+            break;
+        }
+        a *= a;
+    }
+    if recip {
+        1.0 / r
+    } else {
+        r
+    }
+}
+
+fn powi_f32(a: f32, b: i32) -> f32 {
+    let recip = b < 0;
+    let mut a = a;
+    let mut b = b;
+    let mut r = 1.0;
+    loop {
+        if b & 1 != 0 {
+            r *= a;
+        }
+        b /= 2;
+        if b == 0 {
+            break;
+        }
+        a *= a;
+    }
+    if recip {
+        1.0 / r
+    } else {
+        r
+    }
+}
+
+fn powidf2(m: &mut Machine) {
+    let (a, b): (f64, i32) = m.args();
+    m.ret_f64(powi_f64(a, b));
+}
+
+fn powisf2(m: &mut Machine) {
+    let (a, b): (f32, i32) = m.args();
+    m.ret_f32(powi_f32(a, b));
+}
+
 const UDIVSI3: [u32; 2] = [0xE730F110, 0xE12FFF1E];
 const DIVSI3: [u32; 2] = [0xE710F110, 0xE12FFF1E];
 const UMODSI3: [u32; 3] = [0xE732F110, 0xE0600192, 0xE12FFF1E];
@@ -427,6 +481,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_fabsf", fabsf),
     ("_atan2f", atan2f),
     ("_powf", powf),
+    ("___powidf2", powidf2),
+    ("___powisf2", powisf2),
     ("_fmodf", fmodf),
     ("_remainderf", remainderf),
     ("_remainder", remainder),
