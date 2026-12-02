@@ -275,13 +275,25 @@ syntax as `--tap`), `verified = true` when a person checked the score, and `miss
 AppEmulon does not implement. [GAMES.md](GAMES.md) is generated from it. Both are kept up to date by one command:
 
 ```
-appemulon compat scan                 # every .ipa in Downloads (or --ipa-dir D:\ipas)
-appemulon compat scan --changed       # only IPAs, or all of them if the emulator changed, since the last scan
+appemulon compat scan                 # static analysis of every .ipa in Downloads + the reference games run (pre-push)
+appemulon compat scan --run           # also runs new IPAs and those whose missing features changed since their last run
+appemulon compat scan --run-all       # runs every game (the old full scan, about 50 min)
+appemulon compat scan --static-only   # static analysis only, nothing is started
 appemulon compat scan --only "temple run"
 ```
 
-The scan reads each `.ipa` (name, bundle id, version, executable), skips identical copies, then starts each game
-(`--jobs 3` at a time, `--timeout 60` seconds each) in a temporary folder that is deleted right after. It records
+The scan reads each `.ipa` (name, bundle id, version, executable), skips identical copies, then analyses every
+executable straight from the archive, in parallel (`--static-jobs`, all cores by default): FairPlay encryption,
+architectures, the imports and methods AppEmulon does not implement (what `appemulon check` lists), the engine
+(Unity Mono/IL2CPP, cocos2d, Marmalade, Gameloft, Unreal...), ad/analytics SDKs, online-only signals (login screens,
+socket and game-server libraries) and the subsystems the game uses (GLES1/GLES2, OpenAL, Audio Queue/Unit, video,
+StoreKit, networking...). A game that cannot load (encrypted, 64-bit only, missing classes) scores 0 without being
+started. A game never run gets a predicted ceiling: 3 when nothing is missing, 2 when some features are not
+implemented, 1 when core UIKit/Foundation/CoreFoundation/GL functions are missing. A game that already ran keeps its
+runtime result (the source of truth for 1-3 and for regressions); the scan flags it when its missing-feature list
+shrank (worth re-running) or grew (regression risk). The 10 games marked `reference = true` in `games.toml` are
+run on every scan, so the default scan takes a few minutes; the scan prints how long `--run` would take. Games are
+started (`--jobs 3` at a time, `--timeout 60` seconds each) in a temporary folder that is deleted right after. It records
 what the app imports or calls that AppEmulon lacks, crashes, frames and fps, alert boxes, and three screenshots
 (at 25%, 60% and 97% of the run), and turns them into a score: 0 encrypted, 64-bit only, missing classes or a
 crash before the first frame · 1 stops after drawing, or ends on an online/update alert · 2 blank, frozen or
@@ -291,7 +303,8 @@ score is kept as long as the game still draws, does not crash and does not stay 
 something); otherwise the scan prints a **regression** (with the screenshot) and exits with 1, and `--accept` writes
 the lower automatic score instead. New IPAs are added, missing ones stay listed (`--prune` removes them). The
 report (`scan.md`, `scan.json`, `shots/`, `logs/`) goes to `--out` (a temporary folder by default) and the per-IPA
-results are cached in `%LOCALAPPDATA%\AppEmulon\compat-cache.json` for `--changed`; `--dry-run` writes nothing
+results (runtime observations and static analyses) are cached in `%LOCALAPPDATA%\AppEmulon\compat-cache.json`;
+`--only` runs the picked games whatever the mode; `--dry-run` writes nothing
 but the report. `appemulon compat games-md` regenerates only GAMES.md (`--check` fails if it is out of date).
 
 **Compatibility runs.** For screenshot-by-screenshot comparisons between two builds:

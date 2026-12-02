@@ -1,3 +1,4 @@
+use super::analyze::{self, Analysis, Drift, Mode, Why};
 use super::catalog::{self, Game};
 use super::compare::load_png;
 use super::games_md;
@@ -16,6 +17,7 @@ use std::time::{Duration, Instant};
 
 const SHOT_POINTS: [f64; 3] = [0.25, 0.6, 0.97];
 const DEFAULT_GAME_SECONDS: f64 = 75.0;
+const STATIC_JOBS: usize = 8;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(600);
 const START_ALLOWANCE: Duration = Duration::from_secs(120);
 
@@ -39,8 +41,14 @@ pub struct ScanArgs {
     pub timeout: u64,
     #[arg(long)]
     pub only: Vec<String>,
+    #[arg(long, conflicts_with_all = ["run_all", "static_only"])]
+    pub run: bool,
+    #[arg(long, conflicts_with = "static_only")]
+    pub run_all: bool,
     #[arg(long)]
-    pub changed: bool,
+    pub static_only: bool,
+    #[arg(long)]
+    pub static_jobs: Option<usize>,
     #[arg(long)]
     pub accept: bool,
     #[arg(long)]
@@ -56,6 +64,16 @@ struct CacheEntry {
     obs: Option<Observation>,
     duration_s: f64,
     written: Option<(u8, String)>,
+    #[serde(default)]
+    statics: Option<StaticEntry>,
+    #[serde(default)]
+    run_missing: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StaticEntry {
+    emulator: String,
+    analysis: Analysis,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -71,6 +89,10 @@ struct Entry {
     bundle_id: String,
     version: String,
     ran: bool,
+    basis: &'static str,
+    why: Option<Why>,
+    drift: Option<Drift>,
+    analysis: Option<Analysis>,
     previous: Option<(u8, String, bool)>,
     auto_score: u8,
     auto_status: String,
@@ -81,7 +103,7 @@ struct Entry {
     duration_s: f64,
     log: Option<String>,
     check_log: Option<String>,
-    obs: Observation,
+    obs: Option<Observation>,
 }
 
 #[derive(Debug, Serialize)]
@@ -90,6 +112,7 @@ struct ScanReport {
     started_unix: u64,
     timeout_s: u64,
     jobs: usize,
+    static_s: f64,
     ipa_dir: String,
     entries: Vec<Entry>,
     unreadable: Vec<String>,
@@ -109,6 +132,7 @@ struct Job {
     slug: String,
     timeout: f64,
     taps: Vec<String>,
+    missing: Option<Vec<String>>,
 }
 
 struct Settings {
@@ -364,17 +388,24 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
 fn process(s: &Settings, job: &Job) -> Observation {
     let work = s.work.join(&job.slug);
     remove_dir(&work);
-    let result = std::fs::create_dir_all(&work).map_err(|e| format!("cannot create {}: {e}", work.display())).and_then(|_| match run_check(s, job, &work)? {
+    let result = std::fs::create_dir_all(&work).map_err(|e| format!("cannot create {}: {e}", work.display())).and_then(|_| match job.missing.clone() {
+        Some(missing) => run_game(s, job, &work, missing),
+        None => checked(s, job, &work),
+    });
+    remove_dir(&work);
+    result.unwrap_or_else(|e| Observation::not_run(LoadError::Failed(e)))
+}
+
+fn checked(s: &Settings, job: &Job, work: &Path) -> Result<Observation, String> {
+    match run_check(s, job, work)? {
         (Some(e), mut missing) => {
             if let LoadError::Missing(v) = &e {
                 missing.extend(v.iter().cloned());
             }
             Ok(Observation { missing: observe::order_missing(missing), ..Observation::not_run(e) })
         }
-        (None, missing) => run_game(s, job, &work, missing),
-    });
-    remove_dir(&work);
-    result.unwrap_or_else(|e| Observation::not_run(LoadError::Failed(e)))
+        (None, missing) => run_game(s, job, work, missing),
+    }
 }
 
 fn static_observation(info: &IpaInfo) -> Option<Observation> {
@@ -512,34 +543,101 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
         }
     }
 
-    let mut observations: Vec<Option<(Observation, bool, f64)>> = vec![None; targets.len()];
+    let mode = if a.static_only {
+        Mode::StaticOnly
+    } else if a.run_all {
+        Mode::All
+    } else if a.run {
+        Mode::Changed
+    } else {
+        Mode::Reference
+    };
+    let chosen: Vec<bool> = targets.iter().map(|t| selected(&a.only, &infos[t.info], &t.name)).collect();
+    let static_started = Instant::now();
+    let mut analyses: Vec<Option<Analysis>> = vec![None; targets.len()];
+    let mut to_analyse = Vec::new();
+    for (ti, t) in targets.iter().enumerate() {
+        let info = &infos[t.info];
+        if !chosen[ti] || static_observation(info).is_some() || info.error.is_some() {
+            continue;
+        }
+        let cached = cache.ipas.get(&info.file).filter(|c| c.info.size == info.size && c.info.mtime == info.mtime).and_then(|c| c.statics.as_ref()).filter(|s| s.emulator == emulator);
+        match cached {
+            Some(s) => analyses[ti] = Some(s.analysis.clone()),
+            None => to_analyse.push((ti, ipa_dir.join(&info.file), work.join(format!("static-{ti}")))),
+        }
+    }
+    let analysed_now = to_analyse.len();
+    let static_jobs = a.static_jobs.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get().min(STATIC_JOBS)).unwrap_or(4)).max(1);
+    if analysed_now > 0 {
+        println!("static analysis of {analysed_now} IPAs with {static_jobs} jobs");
+    }
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let analysed = parallel(to_analyse, static_jobs, |(ti, path, scratch): (usize, PathBuf, PathBuf)| {
+        let r = analyze::analyze(&path, &scratch);
+        remove_dir(&scratch);
+        (ti, r)
+    });
+    std::panic::set_hook(hook);
+    for (ti, r) in analysed {
+        analyses[ti] = Some(r);
+    }
+    let static_s = static_started.elapsed().as_secs_f64();
+    println!("static analysis: {} IPAs in {static_s:.1} s ({analysed_now} analysed, the rest from the cache)", analyses.iter().filter(|x| x.is_some()).count());
+
+    let mut certain: Vec<Option<Observation>> = vec![None; targets.len()];
+    let mut usable: Vec<Option<(Observation, f64)>> = vec![None; targets.len()];
+    let mut baselines: Vec<Option<Vec<String>>> = vec![None; targets.len()];
+    let mut drifts: Vec<Option<Drift>> = vec![None; targets.len()];
+    let mut whys: Vec<Option<Why>> = vec![None; targets.len()];
     let mut jobs = Vec::new();
     let mut estimate = 0.0;
-    let known_durations: Vec<f64> = cache.ipas.values().filter(|c| c.obs.as_ref().is_some_and(|o| o.load_error.is_none())).map(|c| c.duration_s).collect();
+    let mut changed_estimate = (0usize, 0.0);
+    let known_durations: Vec<f64> = cache.ipas.values().filter(|c| c.obs.as_ref().is_some_and(|o| o.load_error.is_none())).map(|c| c.duration_s).filter(|d| *d > 0.0).collect();
     let typical = if known_durations.is_empty() { DEFAULT_GAME_SECONDS } else { known_durations.iter().sum::<f64>() / known_durations.len() as f64 };
     for (ti, t) in targets.iter().enumerate() {
         let info = &infos[t.info];
-        if !selected(&a.only, info, &t.name) {
+        if !chosen[ti] {
             continue;
         }
         if let Some(o) = static_observation(info) {
-            observations[ti] = Some((o, true, 0.0));
+            certain[ti] = Some(o);
             continue;
         }
-        let cached = cache.ipas.get(&info.file).filter(|c| c.emulator == emulator && c.info.size == info.size && c.info.mtime == info.mtime).and_then(|c| c.obs.clone().map(|o| (o, c.duration_s)));
-        if a.changed {
-            if let Some((o, d)) = cached {
-                observations[ti] = Some((o, false, d));
-                continue;
-            }
+        if let Some(e) = analyses[ti].as_ref().and_then(|x| x.load_error.clone()) {
+            let missing = analyses[ti].as_ref().map(|x| x.missing.clone()).unwrap_or_default();
+            certain[ti] = Some(Observation { missing, ..Observation::not_run(e) });
+            continue;
         }
+        let prior = cache.ipas.get(&info.file).filter(|c| c.info.size == info.size && c.info.mtime == info.mtime);
+        usable[ti] = prior.and_then(|c| c.obs.clone().filter(|o| o.load_error.is_none()).map(|o| (o, c.duration_s)));
+        let now = analyses[ti].as_ref().map(|x| x.missing.clone());
+        if usable[ti].is_some() {
+            baselines[ti] = prior.and_then(|c| c.run_missing.clone()).or_else(|| now.clone());
+        }
+        drifts[ti] = baselines[ti].as_ref().zip(now.as_ref()).map(|(b, n)| Drift::between(b, n)).filter(|d| !d.is_empty());
         let entry = t.entry.map(|e| &games[e]);
+        let reference = entry.is_some_and(|g| g.reference);
+        let ran_before = usable[ti].is_some();
+        let duration = prior.map(|c| c.duration_s).filter(|d| *d > 0.0).unwrap_or(typical);
+        if analyze::why_run(Mode::Changed, false, reference, ran_before, drifts[ti].as_ref()).is_some() {
+            changed_estimate.0 += 1;
+            changed_estimate.1 += duration;
+        }
+        whys[ti] = analyze::why_run(mode, !a.only.is_empty(), reference, ran_before, drifts[ti].as_ref());
+        if whys[ti].is_none() {
+            continue;
+        }
         let timeout = entry.and_then(|g| g.timeout).map(|s| s as f64).unwrap_or(a.timeout as f64).max(10.0);
-        estimate += cache.ipas.get(&info.file).map(|c| c.duration_s).filter(|d| *d > 0.0).unwrap_or(typical);
-        jobs.push(Job { target: ti, ipa: ipa_dir.join(&info.file), slug: t.slug.clone(), timeout, taps: entry.map(|g| g.taps.clone()).unwrap_or_default() });
+        estimate += duration;
+        jobs.push(Job { target: ti, ipa: ipa_dir.join(&info.file), slug: t.slug.clone(), timeout, taps: entry.map(|g| g.taps.clone()).unwrap_or_default(), missing: now });
     }
     let jobs_n = a.jobs.max(1);
     let total = jobs.len();
+    if mode != Mode::Changed && mode != Mode::All {
+        println!("--run would start {} games, about {:.0} min with {jobs_n} jobs", changed_estimate.0, changed_estimate.1 / jobs_n as f64 / 60.0);
+    }
     if total > 0 {
         println!("running {total} games with {jobs_n} jobs, about {:.0} min (reports in {})", estimate / jobs_n as f64 / 60.0, out.display());
     }
@@ -561,8 +659,9 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
             (job.target, o, d)
         }
     });
+    let mut fresh_runs: Vec<Option<(Observation, f64)>> = vec![None; targets.len()];
     for (ti, o, d) in ran {
-        observations[ti] = Some((o, true, d));
+        fresh_runs[ti] = Some((o, d));
     }
     let _ = std::fs::remove_dir(&work);
 
@@ -572,8 +671,22 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
     let mut new_games = 0usize;
     let mut updated: Vec<Option<Game>> = vec![None; games.len()];
     for (ti, t) in targets.iter().enumerate() {
-        let Some((obs, fresh, duration)) = observations[ti].clone() else { continue };
+        if !chosen[ti] {
+            continue;
+        }
         let info = &infos[t.info];
+        let analysis = analyses[ti].clone();
+        let (basis, obs, fresh, duration) = if let Some(o) = certain[ti].clone() {
+            ("static", Some(o), true, 0.0)
+        } else if let Some((o, d)) = fresh_runs[ti].clone() {
+            ("run", Some(o), true, d)
+        } else if let Some((o, d)) = usable[ti].clone() {
+            ("cached run", Some(o), false, d)
+        } else if analysis.is_some() {
+            ("static", None, false, 0.0)
+        } else {
+            continue;
+        };
         let (base, existing) = match t.entry {
             Some(e) => (games[e].clone(), true),
             None => {
@@ -586,7 +699,17 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
         let written = cache.ipas.get(&info.file).and_then(|c| c.written.clone());
         let edited = existing && !base.verified && written.as_ref().is_some_and(|(s, st)| *s != base.score || *st != base.status);
         let previous = existing.then(|| (base.score, base.status.clone(), base.verified || edited));
-        let (mut g, regression) = score::decide(base, existing, edited, &obs, a.accept);
+        let missing = analysis.as_ref().map(|x| x.missing.clone()).unwrap_or_default();
+        let (mut g, regression, auto) = match &obs {
+            Some(o) => {
+                let (g, r) = score::decide(base, existing, edited, o, a.accept);
+                (g, r, score::auto_score(o))
+            }
+            None => {
+                let p = analyze::predict(&missing);
+                (score::decide_predicted(base, existing, edited, p.clone(), &missing), None, p)
+            }
+        };
         g.ipa = info.file.clone();
         if g.bundle_id.is_empty() {
             g.bundle_id = info.bundle_id.clone();
@@ -597,7 +720,7 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
         if regression.as_ref().is_some_and(|r| !r.accepted) {
             regressions += 1;
         }
-        let (auto_score, auto_status) = score::auto_score(&obs);
+        let ran_now = fresh_runs[ti].is_some();
         let entry = Entry {
             name: g.name.clone(),
             file: info.file.clone(),
@@ -605,27 +728,34 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
             bundle_id: g.bundle_id.clone(),
             version: g.version.clone(),
             ran: fresh,
+            basis,
+            why: whys[ti],
+            drift: if ran_now { None } else { drifts[ti].clone() },
+            analysis: analysis.clone(),
             previous,
-            auto_score,
-            auto_status,
+            auto_score: auto.0,
+            auto_status: auto.1,
             score: g.score,
             status: g.status.clone(),
             verified: g.verified,
             regression,
             duration_s: duration,
-            log: fresh.then(|| format!("logs/{}.log", t.slug)).filter(|p| out.join(p).exists()),
-            check_log: fresh.then(|| format!("logs/{}.check.log", t.slug)).filter(|p| out.join(p).exists()),
+            log: ran_now.then(|| format!("logs/{}.log", t.slug)).filter(|p| out.join(p).exists()),
+            check_log: ran_now.then(|| format!("logs/{}.check.log", t.slug)).filter(|p| out.join(p).exists()),
             obs: obs.clone(),
         };
         let prior = cache.ipas.get(&info.file).cloned();
+        let keep_prior = obs.is_none() || basis == "cached run";
         cache.ipas.insert(
             info.file.clone(),
             CacheEntry {
                 info: info.clone(),
-                emulator: if fresh { emulator.clone() } else { prior.as_ref().map(|c| c.emulator.clone()).unwrap_or_default() },
-                obs: Some(obs),
-                duration_s: duration,
+                emulator: if ran_now { emulator.clone() } else { prior.as_ref().map(|c| c.emulator.clone()).unwrap_or_default() },
+                obs: if keep_prior { prior.as_ref().and_then(|c| c.obs.clone()) } else { obs },
+                duration_s: if keep_prior { prior.as_ref().map(|c| c.duration_s).unwrap_or(0.0) } else { duration },
                 written: (!g.verified).then(|| (g.score, g.status.clone())),
+                statics: analysis.map(|analysis| StaticEntry { emulator: emulator.clone(), analysis }),
+                run_missing: if ran_now { Some(missing) } else { baselines[ti].clone() },
             },
         );
         entries.push(entry);
@@ -641,7 +771,7 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
         if let Some(c) = cache.ipas.get_mut(&info.file) {
             c.info = info.clone();
         } else if info.error.is_none() {
-            cache.ipas.insert(info.file.clone(), CacheEntry { info: info.clone(), emulator: String::new(), obs: None, duration_s: 0.0, written: None });
+            cache.ipas.insert(info.file.clone(), CacheEntry { info: info.clone(), emulator: String::new(), obs: None, duration_s: 0.0, written: None, statics: None, run_missing: None });
         }
     }
     let matched_entries: HashSet<usize> = targets.iter().filter_map(|t| t.entry).collect();
@@ -662,6 +792,7 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
         started_unix,
         timeout_s: a.timeout,
         jobs: jobs_n,
+        static_s,
         ipa_dir: ipa_dir.display().to_string(),
         entries,
         unreadable,
@@ -687,19 +818,29 @@ fn print_summary(r: &ScanReport, new_games: usize, pruned: &[String], took: Dura
     }
     println!();
     println!(
-        "{} games checked ({} started, {} not startable, {} from the cache), {} new, {} pruned, {:.0} min",
+        "{} games checked ({} started, {} not startable, {} from earlier runs, {} predicted), {} new, {} pruned, {:.1} min (static analysis {:.0} s)",
         r.entries.len(),
-        r.entries.iter().filter(|e| e.ran && e.duration_s > 0.0).count(),
-        r.entries.iter().filter(|e| e.ran && e.duration_s == 0.0).count(),
-        r.entries.iter().filter(|e| !e.ran).count(),
+        r.entries.iter().filter(|e| e.basis == "run").count(),
+        r.entries.iter().filter(|e| e.basis == "static" && e.obs.is_some()).count(),
+        r.entries.iter().filter(|e| e.basis == "cached run").count(),
+        r.entries.iter().filter(|e| e.obs.is_none()).count(),
         new_games,
         pruned.len(),
-        took.as_secs_f64() / 60.0
+        took.as_secs_f64() / 60.0,
+        r.static_s
     );
     let counts: Vec<String> = per_score.iter().enumerate().rev().filter(|(_, n)| **n > 0).map(|(s, n)| format!("{s}/10: {n}")).collect();
     println!("scores: {}", counts.join(", "));
     for u in &r.unreadable {
         println!("unreadable IPA: {u}");
+    }
+    let fewer: Vec<&str> = r.entries.iter().filter(|e| e.drift.as_ref().is_some_and(|d| d.added.is_empty())).map(|e| e.name.as_str()).collect();
+    if !fewer.is_empty() {
+        println!("fewer missing features since their last run, worth re-running with --run ({}): {}", fewer.len(), fewer.join(", "));
+    }
+    let more: Vec<String> = r.entries.iter().filter_map(|e| e.drift.as_ref().filter(|d| !d.added.is_empty()).map(|d| format!("{} (+{})", e.name, d.added.join(", ")))).collect();
+    if !more.is_empty() {
+        println!("REGRESSION RISK, newly missing features since their last run ({}): {}", more.len(), more.join("; "));
     }
     let regs: Vec<&Entry> = r.entries.iter().filter(|e| e.regression.is_some()).collect();
     if regs.is_empty() {
@@ -708,7 +849,7 @@ fn print_summary(r: &ScanReport, new_games: usize, pruned: &[String], took: Dura
         println!("REGRESSIONS ({}):", regs.len());
         for e in regs {
             if let Some(x) = &e.regression {
-                let shot = e.obs.last_shot().map(|s| format!(" [{}]", out.join(s).display())).unwrap_or_default();
+                let shot = e.obs.as_ref().and_then(|o| o.last_shot()).map(|s| format!(" [{}]", out.join(s).display())).unwrap_or_default();
                 let fate = if x.accepted { " (accepted)" } else { "" };
                 println!("  - {}: was {}/10 \"{}\", now {}{fate}{shot}", e.name, x.previous_score, x.previous_status, x.observed);
             }
@@ -724,31 +865,58 @@ fn md_cell(s: &str) -> String {
     s.replace('|', "\\|").replace('\n', " ")
 }
 
+fn md_list(v: &[String]) -> String {
+    if v.is_empty() {
+        return "\u{2013}".into();
+    }
+    v.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", ")
+}
+
 fn write_report(out: &Path, r: &ScanReport) -> Result<(), String> {
     let json = serde_json::to_string_pretty(r).map_err(|e| e.to_string())?;
     std::fs::write(out.join("scan.json"), json + "\n").map_err(|e| format!("cannot write {}: {e}", out.join("scan.json").display()))?;
+    let dot = " \u{b7} ";
     let mut md = String::new();
     md.push_str("# AppEmulon compatibility scan\n\n");
-    md.push_str(&format!("{} games · timeout {} s · {} jobs · IPAs from `{}`\n\n", r.entries.len(), r.timeout_s, r.jobs, r.ipa_dir));
+    md.push_str(&format!("{} games{dot}static analysis {:.0} s{dot}timeout {} s{dot}{} jobs{dot}IPAs from `{}`\n\n", r.entries.len(), r.static_s, r.timeout_s, r.jobs, r.ipa_dir));
     let regs: Vec<&Entry> = r.entries.iter().filter(|e| e.regression.is_some()).collect();
     if !regs.is_empty() {
         md.push_str("## Regressions\n\n");
         for e in regs {
             if let Some(x) = &e.regression {
-                let shot = e.obs.last_shot().map(|s| format!(" ([last screenshot]({s}))")).unwrap_or_default();
+                let shot = e.obs.as_ref().and_then(|o| o.last_shot()).map(|s| format!(" ([last screenshot]({s}))")).unwrap_or_default();
                 md.push_str(&format!("- **{}**: was {}/10 \"{}\", now {}{}{}\n", e.name, x.previous_score, x.previous_status, x.observed, if x.accepted { " (accepted)" } else { "" }, shot));
             }
         }
         md.push('\n');
     }
-    md.push_str("## Games\n\n| Game | IPA | Score | Status | Automatic | Frames | FPS max | Screens | Not implemented |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    let drifting: Vec<&Entry> = r.entries.iter().filter(|e| e.drift.is_some()).collect();
+    if !drifting.is_empty() {
+        md.push_str("## Missing features changed since the last run\n\n");
+        for e in drifting {
+            if let Some(d) = &e.drift {
+                let risk = if d.added.is_empty() { "re-run candidate" } else { "**regression risk**" };
+                md.push_str(&format!("- **{}** ({risk}): now implemented {}{dot}newly missing {}\n", md_cell(&e.name), md_list(&d.gone), md_list(&d.added)));
+            }
+        }
+        md.push('\n');
+    }
+    md.push_str("## Games\n\n| Game | IPA | Score | Status | Automatic | Basis | Engine | Frames | FPS max | Screens | Not implemented |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for e in &r.entries {
-        let shots: Vec<String> = e.obs.shots.iter().enumerate().map(|(k, s)| match &s.file {
-            Some(f) => format!("[{}]({f})", k + 1),
-            None => "–".into(),
-        }).collect();
+        let shots: Vec<String> = e
+            .obs
+            .iter()
+            .flat_map(|o| o.shots.iter())
+            .enumerate()
+            .map(|(k, s)| match &s.file {
+                Some(f) => format!("[{}]({f})", k + 1),
+                None => "\u{2013}".into(),
+            })
+            .collect();
+        let engine = e.analysis.as_ref().map(|x| x.engines.join(", ")).unwrap_or_default();
+        let missing = e.obs.as_ref().map(|o| o.missing.len()).or_else(|| e.analysis.as_ref().map(|x| x.missing.len())).unwrap_or(0);
         md.push_str(&format!(
-            "| {} | {} | {}/10{} | {} | {}/10 {} | {} | {:.0} | {} | {} |\n",
+            "| {} | {} | {}/10{} | {} | {}/10 {} | {} | {} | {} | {:.0} | {} | {} |\n",
             md_cell(&e.name),
             md_cell(&e.file),
             e.score,
@@ -756,17 +924,19 @@ fn write_report(out: &Path, r: &ScanReport) -> Result<(), String> {
             md_cell(&e.status),
             e.auto_score,
             md_cell(&e.auto_status),
-            e.obs.frames,
-            e.obs.fps_max,
+            e.basis,
+            md_cell(&engine),
+            e.obs.as_ref().map(|o| o.frames).unwrap_or(0),
+            e.obs.as_ref().map(|o| o.fps_max).unwrap_or(0.0),
             shots.join(" "),
-            e.obs.missing.len()
+            missing
         ));
     }
     let dups: Vec<&Entry> = r.entries.iter().filter(|e| !e.duplicates.is_empty()).collect();
     if !dups.is_empty() {
         md.push_str("\n## Duplicate IPAs\n\n");
         for e in dups {
-            md.push_str(&format!("- `{}` kept; same app: {}\n", e.file, e.duplicates.iter().map(|d| format!("`{d}`")).collect::<Vec<_>>().join(", ")));
+            md.push_str(&format!("- `{}` kept; same app: {}\n", e.file, md_list(&e.duplicates)));
         }
     }
     if !r.unreadable.is_empty() {
@@ -778,24 +948,47 @@ fn write_report(out: &Path, r: &ScanReport) -> Result<(), String> {
     md.push_str("\n## Details\n");
     for e in &r.entries {
         md.push_str(&format!("\n### {}\n\n", md_cell(&e.name)));
-        md.push_str(&format!("`{}` · {} {} · {}\n\n", e.file, e.bundle_id, e.version, if e.ran { format!("ran in {:.0} s", e.duration_s) } else { "from the cache".into() }));
+        let basis = match (e.basis, e.why) {
+            ("run", Some(w)) => format!("ran in {:.0} s ({})", e.duration_s, w.describe()),
+            ("cached run", _) => "result of an earlier run".into(),
+            ("static", _) if e.obs.is_none() => "predicted by static analysis, never run".into(),
+            _ => "decided by static analysis".into(),
+        };
+        md.push_str(&format!("`{}`{dot}{} {}{dot}{basis}\n\n", e.file, e.bundle_id, e.version));
+        if let Some(x) = &e.analysis {
+            for (label, v) in [("Engine", &x.engines), ("SDKs", &x.sdks), ("Online signals", &x.online), ("Uses", &x.subsystems)] {
+                if !v.is_empty() {
+                    md.push_str(&format!("{label}: {}  \n", md_cell(&v.join(", "))));
+                }
+            }
+            md.push('\n');
+        }
         if let Some(l) = &e.log {
             md.push_str(&format!("Log: [{l}]({l})"));
             if let Some(c) = &e.check_log {
-                md.push_str(&format!(" · [{c}]({c})"));
+                md.push_str(&format!("{dot}[{c}]({c})"));
             }
             md.push_str("\n\n");
         }
-        match &e.obs.end {
-            End::Crashed { reason, at_s } => md.push_str(&format!("Crashed after {at_s:.1} s: {}\n\n", md_cell(reason))),
-            End::Exited { at_s, .. } => md.push_str(&format!("Quit by itself after {at_s:.1} s\n\n")),
-            End::Survived => {}
-        }
-        for a in &e.obs.open_alerts {
-            md.push_str(&format!("Alert on screen at the end: **{}** {}\n\n", md_cell(&a.title), md_cell(&a.message)));
-        }
-        if !e.obs.missing.is_empty() {
-            md.push_str(&format!("Not implemented ({}): {}\n", e.obs.missing.len(), e.obs.missing.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", ")));
+        let missing = match &e.obs {
+            Some(obs) => {
+                match &obs.end {
+                    End::Crashed { reason, at_s } => md.push_str(&format!("Crashed after {at_s:.1} s: {}\n\n", md_cell(reason))),
+                    End::Exited { at_s, .. } => md.push_str(&format!("Quit by itself after {at_s:.1} s\n\n")),
+                    End::Survived => {}
+                }
+                for a in &obs.open_alerts {
+                    md.push_str(&format!("Alert on screen at the end: **{}** {}\n\n", md_cell(&a.title), md_cell(&a.message)));
+                }
+                &obs.missing
+            }
+            None => match &e.analysis {
+                Some(x) => &x.missing,
+                None => continue,
+            },
+        };
+        if !missing.is_empty() {
+            md.push_str(&format!("Not implemented ({}): {}\n", missing.len(), md_list(missing)));
         }
     }
     std::fs::write(out.join("scan.md"), md).map_err(|e| format!("cannot write {}: {e}", out.join("scan.md").display()))

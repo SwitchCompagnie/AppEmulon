@@ -122,7 +122,7 @@ pub fn app_prefix<'a>(names: impl Iterator<Item = &'a str>) -> Option<String> {
     found.into_iter().next()
 }
 
-fn read_entry<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Result<Vec<u8>, String> {
+pub fn read_entry<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Result<Vec<u8>, String> {
     let mut f = zip.by_name(name).map_err(|e| format!("{name}: {e}"))?;
     let mut out = Vec::with_capacity(f.size() as usize);
     f.read_to_end(&mut out).map_err(|e| format!("{name}: {e}"))?;
