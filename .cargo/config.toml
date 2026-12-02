@@ -1,0 +1,6 @@
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
+
+[alias]
+fast = "build --profile fast -p appemulon --bin appemulon"
+fast-test = "test --profile test -p appemulon-runtime --lib"

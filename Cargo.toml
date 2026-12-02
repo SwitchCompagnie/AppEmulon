@@ -42,3 +42,8 @@ opt-level = 3
 [profile.test]
 opt-level = 0
 debug = 0
+
+[profile.fast]
+inherits = "release"
+incremental = true
+codegen-units = 256

@@ -276,6 +276,12 @@ and build or read guest memory, strings, data and dictionaries (`b.bytes`, `b.st
 `cargo test -p appemulon-runtime --lib <name>` (a few seconds after an edit). The tests in `frameworks/cf3.rs` are an
 example. Use `appemulon compat scan --only <game>` only at the end, to check the game itself.
 
+**Fast builds while working.** `cargo fast` builds `target\fast\appemulon.exe` with the `fast` profile (release
+optimisations, incremental, many codegen units): after an edit it rebuilds in about 25 s instead of about 2 min for
+`--release`, and the emulator runs at nearly the same speed, so use it for `run` and `compat scan --only`. On Windows
+`.cargo/config.toml` links with `rust-lld`, which is faster than `link.exe`. Keep `cargo build --release` for the final
+check and for releases.
+
 **Compatibility scan: run it before every push.** [`compat/games.toml`](compat/games.toml) lists every tested game
 with its score out of 10, its status, its `.ipa` file name, the frame to capture (`frames`), optional `taps` (same
 syntax as `--tap`), `verified = true` when a person checked the score, and `missing`: what the game uses that
