@@ -41,6 +41,10 @@ pub mod mediaplayer;
 pub mod movie;
 pub mod nativevideo;
 pub mod capture;
+pub mod coreimage;
+pub mod avwriter;
+pub mod coremedia;
+pub mod facedetect;
 pub mod movieplayer;
 pub mod misc;
 pub mod mic;
@@ -83,6 +87,7 @@ pub struct State {
     pub avsession: avsession::State,
     pub avplayback: avplayback::State,
     pub capture: capture::State,
+    pub coremedia: coremedia::State,
     pub libxml: libxml::State,
     pub xpath: xpath::State,
     pub zlib: zlib::State,
@@ -162,6 +167,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     cf3::FUNCTIONS,
     commoncrypto::FUNCTIONS,
     capture::FUNCTIONS,
+    coremedia::FUNCTIONS,
     avplayback::FUNCTIONS,
 ];
 
@@ -210,6 +216,9 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     libxml::DATA,
     addressbook::DATA,
     coretext::DATA,
+    coremedia::DATA,
+    avwriter::DATA,
+    coreimage::DATA,
 ];
 
 pub fn category_lists() -> Vec<&'static [objc::CategoryTemplate]> {
@@ -251,6 +260,9 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(movieplayer::VC_CLASSES);
     v.push(avsession::CLASSES);
     v.push(capture::CLASSES);
+    v.push(coreimage::CLASSES);
+    v.push(avwriter::CLASSES);
+    v.push(coremedia::CLASSES);
     v.push(security::CLASSES);
     v.push(coretext::CLASSES);
     v.push(ctlayout::CLASSES);

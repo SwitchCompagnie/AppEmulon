@@ -474,8 +474,6 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "UIDocument", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "NSFileVersion", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "GKNotificationBanner", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "AVCaptureStillImageOutput", superclass: Some("AVCaptureOutput"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "AVCaptureVideoPreviewLayer", superclass: Some("CALayer"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "AVAssetReader", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "AVAssetReaderOutput", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "AVAssetReaderTrackOutput", superclass: Some("AVAssetReaderOutput"), class_methods: &[], instance_methods: &[] },

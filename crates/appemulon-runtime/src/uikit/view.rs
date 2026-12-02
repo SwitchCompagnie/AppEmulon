@@ -1109,6 +1109,9 @@ fn layer_dealloc(m: &mut Machine) {
 pub fn set_layer_contents(m: &mut Machine, layer: Id, c: Id) {
     let c = objc::retain(m, c);
     let old = std::mem::replace(&mut layer_data(m, layer).contents, c);
+    if old != c {
+        crate::uikit::compositor::contents_replaced(m, layer);
+    }
     objc::release(m, old);
 }
 
