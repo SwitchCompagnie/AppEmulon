@@ -596,6 +596,26 @@ fn printf_fn(m: &mut Machine) {
     m.ret_i32(out.len() as i32);
 }
 
+fn wprintf(m: &mut Machine) {
+    let (fmt, mut va): (GuestPtr, VaList) = m.args();
+    let mut f = String::new();
+    let mut q = fmt;
+    loop {
+        let u = m.mem().read_u32(q);
+        if u == 0 {
+            break;
+        }
+        f.push(char::from_u32(u).unwrap_or('\u{fffd}'));
+        q += 4;
+    }
+    let out = printf::format(m, f.as_bytes(), &mut va, false);
+    ensure_std_files(m);
+    let sf = m.fw.libc.stdout_file;
+    stream_write(file(m, sf), &out);
+    let n = String::from_utf8_lossy(&out).chars().count();
+    m.ret_i32(n as i32);
+}
+
 fn vprintf(m: &mut Machine) {
     let (fmt, ap): (GuestPtr, GuestPtr) = m.args();
     let fmt = m.mem().cstr_bytes(fmt).to_vec();
@@ -805,6 +825,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_fprintf", fprintf),
     ("_vfprintf", vfprintf),
     ("_printf", printf_fn),
+    ("_wprintf", wprintf),
     ("_vprintf", vprintf),
     ("_sprintf", sprintf),
     ("___sprintf_chk", sprintf_chk),
@@ -827,4 +848,18 @@ fn vsscanf(m: &mut Machine) {
     let mut va = VaList::from_pointer(ap);
     let r = printf::scan(m, &input, &fmt, &mut va);
     m.ret_i32(r);
+}
+
+
+#[cfg(test)]
+mod wprintf_tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn wprintf_formats_a_wide_format() {
+        let mut b = Bench::new();
+        let fmt: Vec<u8> = "\u{e9}=%d\n".chars().chain(std::iter::once('\0')).flat_map(|c| (c as u32).to_le_bytes()).collect();
+        let f = b.bytes(&fmt);
+        assert_eq!(b.call_u32("_wprintf", &[f, 42]), 5);
+    }
 }

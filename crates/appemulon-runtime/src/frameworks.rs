@@ -64,6 +64,7 @@ pub mod social;
 pub mod sqlite;
 pub mod zlib;
 pub mod watchconnectivity;
+pub mod multipeer;
 
 pub type DataFn = fn(&mut Machine) -> GuestPtr;
 
@@ -179,6 +180,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     zlib::FUNCTIONS,
     openal::FUNCTIONS,
     sqlite::FUNCTIONS,
+    sqlite::vfs::FUNCTIONS,
     misc::FUNCTIONS,
     cf2::FUNCTIONS,
     localnet::FUNCTIONS,
@@ -296,5 +298,6 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(assetslibrary::CLASSES);
     v.push(assetreader::CLASSES);
     v.push(watchconnectivity::CLASSES);
+    v.push(multipeer::CLASSES);
     v
 }

@@ -54,6 +54,8 @@ pub struct GrData {
     min_touches: u32,
     max_touches: u32,
     scale: f32,
+    #[serde(default)]
+    rotation: f32,
 }
 
 impl GrData {
@@ -87,6 +89,7 @@ impl GrData {
             min_touches: 1,
             max_touches: u32::MAX,
             scale: 1.0,
+            rotation: 0.0,
         }
     }
 }
@@ -711,6 +714,17 @@ fn pinch_velocity(m: &mut Machine) {
     m.ret_f32(0.0);
 }
 
+fn rotation(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = gr(m, this).rotation;
+    m.ret_f32(r);
+}
+
+fn set_rotation(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    gr(m, this).rotation = v;
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "UIGestureRecognizer",
@@ -805,5 +819,11 @@ pub const CLASSES: &[ClassTemplate] = &[
         superclass: Some("UIGestureRecognizer"),
         class_methods: &[],
         instance_methods: &[("scale", pinch_scale), ("setScale:", pinch_set_scale), ("velocity", pinch_velocity)],
+    },
+    ClassTemplate {
+        name: "UIRotationGestureRecognizer",
+        superclass: Some("UIGestureRecognizer"),
+        class_methods: &[],
+        instance_methods: &[("rotation", rotation), ("setRotation:", set_rotation), ("velocity", pinch_velocity)],
     },
 ];

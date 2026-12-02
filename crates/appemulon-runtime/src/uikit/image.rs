@@ -60,10 +60,12 @@ fn decode_jpeg(bytes: &[u8]) -> Result<super::png::Decoded, String> {
 pub struct ImageCaps {
     left: f32,
     top: f32,
+    #[serde(default)]
+    insets: Option<(f32, f32, f32, f32, bool)>,
 }
 
-pub fn caps_of(m: &Machine, img: Id) -> Option<(f32, f32)> {
-    super::ext_get::<ImageCaps>(m, img).map(|c| (c.left, c.top)).filter(|c| c.0 > 0.0 || c.1 > 0.0)
+pub fn caps_of(m: &Machine, img: Id) -> Option<ImageCaps> {
+    super::ext_get::<ImageCaps>(m, img).copied().filter(|c| c.left > 0.0 || c.top > 0.0 || c.insets.is_some_and(|(t, l, b, r, _)| t > 0.0 || l > 0.0 || b > 0.0 || r > 0.0))
 }
 
 fn stretch_axis(d: usize, dn: usize, sn: usize, cap: usize) -> usize {
@@ -84,20 +86,49 @@ fn stretch_axis(d: usize, dn: usize, sn: usize, cap: usize) -> usize {
     }
 }
 
+fn inset_axis(d: usize, dn: usize, sn: usize, near: usize, far: usize, tile: bool) -> usize {
+    if sn == 0 {
+        return 0;
+    }
+    let near = near.min(sn);
+    let far = far.min(sn - near);
+    let mid = sn - near - far;
+    if d < near {
+        return d;
+    }
+    if dn > d && dn - d <= far {
+        return sn - (dn - d);
+    }
+    if mid == 0 {
+        return near.min(sn - 1);
+    }
+    let dmid = dn.saturating_sub(near + far).max(1);
+    let k = d - near;
+    let off = if tile { k % mid } else { (k * mid / dmid).min(mid - 1) };
+    near + off
+}
+
 pub fn stretched(m: &Machine, img: Id, dw: u32, dh: u32) -> Option<super::png::Decoded> {
-    let (left, top) = caps_of(m, img)?;
+    let caps = caps_of(m, img)?;
     let (cgi, scale) = cg_and_scale(m, img)?;
     let i = cg::image_of(m, cgi)?;
     let (sw, sh) = (i.width as usize, i.height as usize);
     if sw == 0 || sh == 0 || dw == 0 || dh == 0 || i.rgba.len() < sw * sh * 4 {
         return None;
     }
-    let (cl, ct) = ((left * scale).round() as usize, (top * scale).round() as usize);
+    let px = |v: f32| (v * scale).round().max(0.0) as usize;
+    let (cl, ct) = (px(caps.left), px(caps.top));
     let mut rgba = Vec::with_capacity(dw as usize * dh as usize * 4);
     for y in 0..dh as usize {
-        let sy = stretch_axis(y, dh as usize, sh, ct);
+        let sy = match caps.insets {
+            Some((t, _, b, _, tile)) => inset_axis(y, dh as usize, sh, px(t), px(b), tile),
+            None => stretch_axis(y, dh as usize, sh, ct),
+        };
         for x in 0..dw as usize {
-            let sx = stretch_axis(x, dw as usize, sw, cl);
+            let sx = match caps.insets {
+                Some((_, l, _, r, tile)) => inset_axis(x, dw as usize, sw, px(l), px(r), tile),
+                None => stretch_axis(x, dw as usize, sw, cl),
+            };
             let o = (sy * sw + sx) * 4;
             rgba.extend_from_slice(&i.rgba[o..o + 4]);
         }
@@ -147,9 +178,49 @@ fn stretchable(m: &mut Machine) {
     let cgi = objc::retain(m, cgi);
     let cls = objc::isa(m, this);
     let o = make_uiimage(m, cls, cgi, scale);
-    *super::ext::<ImageCaps>(m, o) = ImageCaps { left: left.max(0) as f32, top: top.max(0) as f32 };
+    *super::ext::<ImageCaps>(m, o) = ImageCaps { left: left.max(0) as f32, top: top.max(0) as f32, insets: None };
     let r = autorelease(m, o);
     m.ret_u32(r);
+}
+
+fn resizable_with(m: &mut Machine, this: Id, t: f32, l: f32, b: f32, r: f32, tile: bool) {
+    let Some((cgi, scale)) = cg_and_scale(m, this) else {
+        m.ret_u32(NIL);
+        return;
+    };
+    let cgi = objc::retain(m, cgi);
+    let cls = objc::isa(m, this);
+    let o = make_uiimage(m, cls, cgi, scale);
+    *super::ext::<ImageCaps>(m, o) = ImageCaps { left: 0.0, top: 0.0, insets: Some((t.max(0.0), l.max(0.0), b.max(0.0), r.max(0.0), tile)) };
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn resizable(m: &mut Machine) {
+    let (this, _sel, t, l, b, r): (Id, Sel, f32, f32, f32, f32) = m.args();
+    resizable_with(m, this, t, l, b, r, true);
+}
+
+fn resizable_mode(m: &mut Machine) {
+    let (this, _sel, t, l, b, r, mode): (Id, Sel, f32, f32, f32, f32, i32) = m.args();
+    resizable_with(m, this, t, l, b, r, mode == 0);
+}
+
+fn cap_insets(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let (t, l, b, r) = super::ext_get::<ImageCaps>(m, this).and_then(|c| c.insets).map(|(t, l, b, r, _)| (t, l, b, r)).unwrap_or((0.0, 0.0, 0.0, 0.0));
+    for (k, v) in [t, l, b, r].into_iter().enumerate() {
+        m.mem_mut().write_f32(dest + k as u32 * 4, v);
+    }
+}
+
+fn resizing_mode(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = match super::ext_get::<ImageCaps>(m, this).and_then(|c| c.insets) {
+        Some((_, _, _, _, false)) => 1,
+        _ => 0,
+    };
+    m.ret_i32(r);
 }
 
 fn left_cap_width(m: &mut Machine) {
@@ -520,6 +591,10 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("scale", scale),
         ("drawInRect:", draw_in_rect),
         ("stretchableImageWithLeftCapWidth:topCapHeight:", stretchable),
+        ("resizableImageWithCapInsets:", resizable),
+        ("resizableImageWithCapInsets:resizingMode:", resizable_mode),
+        ("capInsets", cap_insets),
+        ("resizingMode", resizing_mode),
         ("drawAsPatternInRect:", draw_as_pattern),
         ("leftCapWidth", left_cap_width),
         ("topCapHeight", top_cap_height),
@@ -564,4 +639,16 @@ fn color_create_with_pattern(m: &mut Machine) {
     let o = alloc_object(m, color_cls);
     m.objc.set_host(o, super::extras::PatternColor { image: img });
     m.ret_u32(o);
+}
+
+
+#[cfg(test)]
+mod inset_tests {
+    #[test]
+    fn cap_insets_keep_the_edges_and_tile_or_stretch_the_middle() {
+        let tiled: Vec<usize> = (0..10).map(|d| super::inset_axis(d, 10, 5, 1, 1, true)).collect();
+        assert_eq!(tiled, vec![0, 1, 2, 3, 1, 2, 3, 1, 2, 4]);
+        let stretched: Vec<usize> = (0..10).map(|d| super::inset_axis(d, 10, 5, 1, 1, false)).collect();
+        assert_eq!(stretched, vec![0, 1, 1, 1, 2, 2, 2, 3, 3, 4]);
+    }
 }
