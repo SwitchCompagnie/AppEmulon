@@ -472,7 +472,6 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "UICollectionViewController", superclass: Some("UIViewController"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "UIFontDescriptor", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "UITableViewHeaderFooterView", superclass: Some("UIView"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "UIDocument", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "NSFileVersion", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "GKNotificationBanner", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
 ];

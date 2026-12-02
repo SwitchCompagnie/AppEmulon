@@ -25,6 +25,7 @@ pub mod png;
 pub mod quartz;
 pub mod more2;
 pub mod more3;
+pub mod document;
 pub mod activity;
 pub mod searchbar;
 pub mod strings;
@@ -387,6 +388,7 @@ fn window_level_status_bar(m: &mut Machine) -> GuestPtr {
 pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     view::CLASSES,
     more3::CLASSES,
+    document::CLASSES,
     activity::CLASSES,
     quartz::CLASSES,
     searchbar::CLASSES,

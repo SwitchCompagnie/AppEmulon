@@ -198,8 +198,10 @@ fn realize_class(
         },
     );
     m.objc.class_of_meta.insert(meta, cls);
-    if m.objc.class_by_name.insert(name.clone(), cls).is_some() {
-        m.crash(&format!("duplicate class definition {name}"));
+    if let Some(prev) = m.objc.class_by_name.insert(name.clone(), cls) {
+        if !m.objc.classes.get(&prev).is_some_and(|c| c.host) {
+            m.crash(&format!("duplicate class definition {name}"));
+        }
     }
 }
 
