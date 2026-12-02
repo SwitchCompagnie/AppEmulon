@@ -156,7 +156,13 @@ fn mutex_lock(m: &mut Machine) {
                 m.ret_i32(0);
             }
             MUTEX_ERRORCHECK => m.ret_i32(EDEADLK),
-            _ => m.crash(&format!("pthread_mutex_lock: deadlock, mutex {mx:#x} is already held by this thread")),
+            _ => {
+                if !thread::wait_until(m, "a pthread mutex it already holds, until another thread unlocks it", |m| mutex_free(m, mx)) {
+                    return;
+                }
+                mutex_take(m, mx, 1);
+                m.ret_i32(0);
+            }
         }
         return;
     }
