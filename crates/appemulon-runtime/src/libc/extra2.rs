@@ -534,6 +534,18 @@ pub fn signal_handler(m: &Machine, sig: i32) -> Option<(u32, bool)> {
     m.fw.libc.extra2.handlers.get(&sig).map(|h| (h[0], h[2] & 0x40 != 0))
 }
 
+pub fn signal_action(m: &Machine, sig: i32) -> [u32; 3] {
+    m.fw.libc.extra2.handlers.get(&sig).copied().unwrap_or([0; 3])
+}
+
+pub fn set_action(m: &mut Machine, sig: i32, action: [u32; 3]) -> [u32; 3] {
+    m.fw.libc.extra2.handlers.insert(sig, action).unwrap_or([0; 3])
+}
+
+pub fn reset_handler(m: &mut Machine, sig: i32) {
+    m.fw.libc.extra2.handlers.remove(&sig);
+}
+
 fn memset_pattern16(m: &mut Machine) {
     let (dst, pat, len): (GuestPtr, GuestPtr, u32) = m.args();
     let p = m.mem().bytes(pat, 16).to_vec();

@@ -305,6 +305,7 @@ impl Machine {
 
     fn run_until_return(&mut self) {
         loop {
+            libc::signals::deliver_pending(self);
             let t0 = if self.options.stats { Some(Instant::now()) } else { None };
             let sliced = self.options.stats || (self.threads.current.is_none() && !self.threads.list.is_empty());
             let exit = if sliced { self.cpu.run_for(MAIN_SLICE_US) } else { self.cpu.run() };

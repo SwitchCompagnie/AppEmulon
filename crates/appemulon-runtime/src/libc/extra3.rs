@@ -573,11 +573,12 @@ fn change_sig_mask(m: &mut Machine, how: i32, set: GuestPtr, old: GuestPtr) -> b
     }
     if set != 0 {
         let s = m.mem().read_u32(set);
-        m.fw.libc.extra3.sig_mask = match how {
+        let next = match how {
             1 => cur | s,
             2 => cur & !s,
             _ => s,
         };
+        set_sig_mask(m, next);
     }
     true
 }
@@ -916,14 +917,26 @@ const MC_SS: u32 = 12;
 const MC_FS: u32 = 80;
 const FAULT_STREAK_LIMIT: u32 = 64;
 
+const SA_RESETHAND: u32 = 0x4;
+const SA_NODEFER: u32 = 0x10;
+const UNBLOCKABLE: u32 = (1 << 8) | (1 << 16);
+
+pub fn sig_mask(m: &Machine) -> u32 {
+    m.fw.libc.extra3.sig_mask
+}
+
+pub fn set_sig_mask(m: &mut Machine, mask: u32) {
+    m.fw.libc.extra3.sig_mask = mask & !UNBLOCKABLE;
+}
+
 pub fn deliver_fault(m: &mut Machine) -> bool {
     let Some((write, addr)) = m.cpu.take_fault() else { return false };
-    let found = [SIGSEGV, SIGBUS]
-        .iter()
-        .find_map(|s| super::extra2::signal_handler(m, *s).filter(|(h, siginfo)| *h > 1 && *siginfo).map(|(h, _)| (*s, h)));
-    let Some((sig, handler)) = found else { return false };
-    let st = m.cpu.save();
-    let pc = st.regs[15];
+    let found = [SIGSEGV, SIGBUS].iter().find_map(|s| {
+        let [h, mask, flags] = super::extra2::signal_action(m, *s);
+        (h > 1 && flags & 0x40 != 0).then_some((*s, h, mask, flags))
+    });
+    let Some((sig, handler, mask, flags)) = found else { return false };
+    let pc = m.cpu.pc();
     let streak = &mut m.fw.libc.extra2.fault_streak;
     if streak.0 == pc {
         streak.1 += 1;
@@ -933,20 +946,30 @@ pub fn deliver_fault(m: &mut Machine) -> bool {
     } else {
         *streak = (pc, 1);
     }
+    push_signal_frame(m, sig, handler, mask, flags, if sig == SIGSEGV { 1 } else { 2 }, Some((write, addr as u32)));
+    true
+}
+
+pub fn push_signal_frame(m: &mut Machine, sig: i32, handler: GuestPtr, act_mask: u32, flags: u32, code: u32, fault: Option<(bool, u32)>) {
+    let st = m.cpu.save();
     let total = SIGINFO_SIZE + UCONTEXT_SIZE + MCONTEXT_SIZE;
     let frame = (st.regs[13].wrapping_sub(512 + total)) & !15;
     let info = frame;
     let uctx = info + SIGINFO_SIZE;
     let mctx = uctx + UCONTEXT_SIZE;
+    let old_mask = sig_mask(m);
     let mem = m.mem_mut();
     mem.fill(frame, 0, total);
     mem.write_u32(info, sig as u32);
-    mem.write_u32(info + 8, if sig == SIGSEGV { 1 } else { 2 });
-    mem.write_u32(info + 24, addr as u32);
+    mem.write_u32(info + 8, code);
+    mem.write_u32(uctx + 4, old_mask);
     mem.write_u32(uctx + 24, MCONTEXT_SIZE);
     mem.write_u32(uctx + 28, mctx);
-    mem.write_u32(mctx + 4, if write { 0x800 } else { 0 });
-    mem.write_u32(mctx + 8, addr as u32);
+    if let Some((write, addr)) = fault {
+        mem.write_u32(info + 24, addr);
+        mem.write_u32(mctx + 4, if write { 0x800 } else { 0 });
+        mem.write_u32(mctx + 8, addr);
+    }
     for (i, r) in st.regs.iter().enumerate() {
         mem.write_u32(mctx + MC_SS + i as u32 * 4, *r);
     }
@@ -959,7 +982,14 @@ pub fn deliver_fault(m: &mut Machine) -> bool {
         m.fw.libc.extra2.sigreturn = crate::dyld::host_fn_trampoline(m, "_sigreturn", sigreturn);
     }
     let tid = crate::thread::current_id(m);
+    let sp = st.regs[13];
+    m.fw.libc.extra2.signal_frames.retain(|&(t, f)| t != tid || f > sp);
     m.fw.libc.extra2.signal_frames.push((tid, mctx));
+    let deferred = if flags & SA_NODEFER != 0 { 0 } else { super::signals::bit(sig) };
+    set_sig_mask(m, old_mask | act_mask | deferred);
+    if flags & SA_RESETHAND != 0 {
+        super::extra2::reset_handler(m, sig);
+    }
     let ret = m.fw.libc.extra2.sigreturn;
     m.cpu.set_reg(0, sig as u32);
     m.cpu.set_reg(1, info);
@@ -967,7 +997,6 @@ pub fn deliver_fault(m: &mut Machine) -> bool {
     m.cpu.set_reg(13, frame);
     m.cpu.set_reg(14, ret);
     m.cpu.set_pc_with_thumb(handler);
-    true
 }
 
 fn sigreturn(m: &mut Machine) {
@@ -977,6 +1006,7 @@ fn sigreturn(m: &mut Machine) {
     };
     let (_, mctx) = m.fw.libc.extra2.signal_frames.remove(i);
     let mem = m.mem();
+    let mask = mem.read_u32(mctx - UCONTEXT_SIZE + 4);
     let mut s = m.cpu.save();
     for i in 0..16 {
         s.regs[i] = mem.read_u32(mctx + MC_SS + i as u32 * 4);
@@ -991,4 +1021,5 @@ fn sigreturn(m: &mut Machine) {
         s.regs[15] &= !1;
     }
     m.cpu.restore(&s);
+    set_sig_mask(m, mask);
 }

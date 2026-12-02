@@ -97,6 +97,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     libc::FUNCTIONS,
     libc::extra4::FUNCTIONS,
     libc::fenv::FUNCTIONS,
+    libc::signals::FUNCTIONS,
     libc::string::FUNCTIONS,
     libc::stdlib::FUNCTIONS,
     libc::regex::FUNCTIONS,

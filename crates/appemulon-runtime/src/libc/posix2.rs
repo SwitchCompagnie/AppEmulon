@@ -619,22 +619,6 @@ fn recvmsg(m: &mut Machine) {
     m.ret_i32(off as i32);
 }
 
-fn setitimer(m: &mut Machine) {
-    let (which, new, old): (i32, GuestPtr, GuestPtr) = m.args();
-    if !(0..=2).contains(&which) {
-        set_errno(m, EINVAL);
-        m.ret_i32(-1);
-        return;
-    }
-    if new != 0 && (m.mem().read_u32(new + 8) != 0 || m.mem().read_u32(new + 12) != 0) {
-        m.crash("setitimer with a running timer is not implemented yet (interval timer signals are not emulated)");
-    }
-    if old != 0 {
-        m.mem_mut().fill(old, 0, 16);
-    }
-    m.ret_i32(0);
-}
-
 fn sys_icache_invalidate(m: &mut Machine) {
     let (addr, len): (GuestPtr, u32) = m.args();
     if let Err(e) = m.cpu.invalidate_code(addr, len) {
@@ -1061,7 +1045,6 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_pthread_kill", pthread_kill),
     ("_sendmsg", sendmsg),
     ("_recvmsg", recvmsg),
-    ("_setitimer", setitimer),
     ("_sys_icache_invalidate", sys_icache_invalidate),
     ("_sysconf", sysconf),
     ("_unsetenv", unsetenv),

@@ -10,10 +10,11 @@ const ESRCH: i32 = 3;
 const ENOMEM: i32 = 12;
 const EINVAL: i32 = 22;
 const PHYSMEM: u64 = 512 * 1024 * 1024;
+const SA_RESTART: u32 = 0x2;
+const SA_SIGINFO: u32 = 0x40;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
-    pub handlers: HashMap<i32, u32>,
     pub mappings: HashMap<GuestPtr, Mapping>,
     pub raw_allocs: HashMap<GuestPtr, GuestPtr>,
     pub exe_name: GuestPtr,
@@ -315,19 +316,22 @@ fn signal(m: &mut Machine) {
         m.ret_u32(u32::MAX);
         return;
     }
-    let old = m.fw.libc.system.handlers.insert(sig, handler).unwrap_or(0);
-    m.ret_u32(old);
+    let old = super::extra2::set_action(m, sig, [handler, 0, SA_RESTART]);
+    m.ret_u32(old[0]);
 }
 
 pub fn deliver_signal(m: &mut Machine, sig: i32) {
-    let handler = m.fw.libc.system.handlers.get(&sig).copied().unwrap_or(0);
+    let [handler, _, flags] = super::extra2::signal_action(m, sig);
     match handler {
         1 => {}
         0 => {
-            if matches!(sig, 16 | 18 | 20 | 23 | 28 | 29) {
+            if super::signals::default_ignored(sig) {
                 return;
             }
             super::exit_process(m, 128 + sig);
+        }
+        h if flags & SA_SIGINFO != 0 => {
+            m.call_guest(h, &[sig as u32, 0, 0]);
         }
         h => {
             m.call_guest(h, &[sig as u32]);

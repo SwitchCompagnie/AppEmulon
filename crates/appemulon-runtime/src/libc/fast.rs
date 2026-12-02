@@ -197,6 +197,10 @@ pub fn finish(cpu: &mut Cpu, atomic: &[(GuestPtr, GuestPtr)], trap: GuestPtr, ru
     }
 }
 
+pub fn in_atomic(m: &Machine, pc: GuestPtr) -> bool {
+    m.fw.libc.fast.atomic.iter().any(|&(s, e)| pc >= s && pc < e)
+}
+
 pub fn finish_preempted(m: &mut Machine, exit: RunExit) -> RunExit {
     match exit {
         RunExit::Timeout if !m.fw.libc.fast.atomic.is_empty() => {

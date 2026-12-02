@@ -234,6 +234,7 @@ fn run_slice(m: &mut Machine, idx: usize) {
         if left.is_zero() {
             break;
         }
+        crate::libc::signals::deliver_pending(m);
         let exit = m.cpu.run_for(left.as_micros().max(1) as u64);
         match crate::libc::fast::finish_preempted(m, exit) {
             RunExit::Svc(0) => m.crash("thread returned through the host return trampoline"),

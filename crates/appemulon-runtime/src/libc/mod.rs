@@ -24,6 +24,7 @@ pub mod posix2;
 pub mod asl;
 pub mod mach;
 pub mod fast;
+pub mod signals;
 
 use crate::frameworks::DataFn;
 use crate::{HostFn, Machine};
@@ -54,6 +55,7 @@ pub struct State {
     pub sync: sync::State,
     pub extra2: extra2::State,
     pub extra3: extra3::State,
+    pub signals: signals::State,
     pub posix2: posix2::State,
     pub asl: asl::State,
     pub mach: mach::State,
@@ -268,8 +270,10 @@ fn sjlj_resume(m: &mut Machine) {
     crate::objc::unwind_exception(m, block);
 }
 
-fn setjmp_fn(m: &mut Machine) {
-    let (buf,): (GuestPtr,) = m.args();
+const JMP_MASK: u32 = 104;
+const JMP_SAVED: u32 = 108;
+
+fn save_jmp(m: &mut Machine, buf: GuestPtr, save_mask: bool) {
     for i in 4..12 {
         let v = m.cpu.reg(i);
         m.mem_mut().write_u32(buf + (i as u32 - 4) * 4, v);
@@ -282,11 +286,32 @@ fn setjmp_fn(m: &mut Machine) {
         let d = m.cpu.d_reg(8 + i as usize);
         m.mem_mut().write_u64(buf + 40 + i * 8, d);
     }
+    let mask = extra3::sig_mask(m);
+    m.mem_mut().write_u32(buf + JMP_MASK, mask);
+    m.mem_mut().write_u32(buf + JMP_SAVED, save_mask as u32);
     m.ret_i32(0);
 }
 
-fn longjmp_fn(m: &mut Machine) {
-    let (buf, val): (GuestPtr, i32) = m.args();
+fn setjmp_fn(m: &mut Machine) {
+    let (buf,): (GuestPtr,) = m.args();
+    save_jmp(m, buf, true);
+}
+
+fn underscore_setjmp(m: &mut Machine) {
+    let (buf,): (GuestPtr,) = m.args();
+    save_jmp(m, buf, false);
+}
+
+fn sigsetjmp(m: &mut Machine) {
+    let (buf, save): (GuestPtr, i32) = m.args();
+    save_jmp(m, buf, save != 0);
+}
+
+fn jump(m: &mut Machine, buf: GuestPtr, val: i32, restore_mask: bool) {
+    if restore_mask && m.mem().read_u32(buf + JMP_SAVED) == 1 {
+        let mask = m.mem().read_u32(buf + JMP_MASK);
+        extra3::set_sig_mask(m, mask);
+    }
     let mut st = m.cpu.save();
     for i in 4..12 {
         st.regs[i] = m.mem().read_u32(buf + (i as u32 - 4) * 4);
@@ -299,9 +324,21 @@ fn longjmp_fn(m: &mut Machine) {
     st.regs[0] = if val == 0 { 1 } else { val as u32 };
     m.cpu.restore(&st);
     let sp = st.regs[13];
+    let tid = crate::thread::current_id(m);
+    m.fw.libc.extra2.signal_frames.retain(|&(t, f)| t != tid || f > sp);
     if m.guest_levels.last().is_some_and(|outer| sp >= *outer) {
         std::panic::resume_unwind(Box::new(crate::GuestUnwind { sp }));
     }
+}
+
+fn longjmp_fn(m: &mut Machine) {
+    let (buf, val): (GuestPtr, i32) = m.args();
+    jump(m, buf, val, true);
+}
+
+fn underscore_longjmp(m: &mut Machine) {
+    let (buf, val): (GuestPtr, i32) = m.args();
+    jump(m, buf, val, false);
 }
 
 fn dyld_register_func_for_remove_image(m: &mut Machine) {
@@ -500,11 +537,11 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__Unwind_SjLj_Resume", sjlj_resume),
     ("__Unwind_SjLj_Resume_or_Rethrow", sjlj_resume),
     ("_setjmp", setjmp_fn),
-    ("__setjmp", setjmp_fn),
+    ("__setjmp", underscore_setjmp),
     ("_longjmp", longjmp_fn),
-    ("_sigsetjmp", setjmp_fn),
+    ("_sigsetjmp", sigsetjmp),
     ("_siglongjmp", longjmp_fn),
-    ("__longjmp", longjmp_fn),
+    ("__longjmp", underscore_longjmp),
     ("__dyld_register_func_for_add_image", dyld_register_func_for_add_image),
     ("__dyld_register_func_for_remove_image", dyld_register_func_for_remove_image),
     ("_localeconv", localeconv),
