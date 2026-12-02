@@ -143,6 +143,10 @@ pub fn exit_process(m: &mut Machine, code: i32) -> ! {
 
 fn exit_fn(m: &mut Machine) {
     let (code,): (i32,) = m.args();
+    if code != 0 {
+        let caller = m.dyld.describe_addr(m.cpu.lr());
+        write_stderr(format!("appemulon: the app called exit({code}) from {caller}\n").as_bytes());
+    }
     exit_process(m, code);
 }
 

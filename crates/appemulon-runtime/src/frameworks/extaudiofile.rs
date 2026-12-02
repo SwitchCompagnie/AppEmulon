@@ -25,6 +25,43 @@ pub struct ExtFile {
     rate: f64,
     pos: usize,
     converter: GuestPtr,
+    #[serde(default)]
+    resampled: Option<Vec<f32>>,
+}
+
+impl ExtFile {
+    fn client_frames(&self) -> &[f32] {
+        self.resampled.as_deref().unwrap_or(&self.frames)
+    }
+
+    fn client_ratio(&self) -> f64 {
+        match (&self.resampled, self.client) {
+            (Some(_), Some(c)) if self.rate > 0.0 => c.rate / self.rate,
+            _ => 1.0,
+        }
+    }
+}
+
+fn resample(frames: &[f32], from: f64, to: f64) -> Vec<f32> {
+    let n = frames.len() / 2;
+    if n == 0 || from <= 0.0 || to <= 0.0 {
+        return Vec::new();
+    }
+    let out_len = ((n as f64) * to / from).round() as usize;
+    let step = from / to;
+    let mut out = Vec::with_capacity(out_len * 2);
+    for k in 0..out_len {
+        let pos = k as f64 * step;
+        let i = (pos as usize).min(n - 1);
+        let t = (pos - i as f64) as f32;
+        let j = (i + 1).min(n - 1);
+        for c in 0..2 {
+            let a = frames[i * 2 + c];
+            let b = frames[j * 2 + c];
+            out.push(a + (b - a) * t);
+        }
+    }
+    out
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -71,7 +108,7 @@ fn open_url(m: &mut Machine) {
         m.crash(&format!("ExtAudioFileOpenURL: files with {channels} channels are not implemented yet"));
     }
     let h = m.heap.alloc(16);
-    m.fw.extaudiofile.files.insert(h, ExtFile { file_format, client: None, frames, rate, pos: 0, converter: 0 });
+    m.fw.extaudiofile.files.insert(h, ExtFile { file_format, client: None, frames, rate, pos: 0, converter: 0, resampled: None });
     m.mem_mut().write_u32(out, h);
     m.ret_i32(0);
 }
@@ -147,12 +184,17 @@ fn set_property(m: &mut Machine) {
     if !(1..=2).contains(&c.channels) || ![8, 16, 32].contains(&c.bits) {
         m.crash(&format!("ExtAudioFileSetProperty: client format with {} channels of {} bits is not implemented yet", c.channels, c.bits));
     }
-    let rate = m.fw.extaudiofile.files.get(&f).map(|x| x.rate).unwrap_or(0.0);
-    if (c.rate - rate).abs() > 0.5 {
-        m.crash(&format!("ExtAudioFileSetProperty: converting the sample rate from {rate} Hz to {} Hz is not implemented yet", c.rate));
+    if c.rate.is_nan() || c.rate <= 0.0 {
+        m.ret_i32(ERR_BAD_PROPERTY);
+        return;
     }
     if let Some(x) = m.fw.extaudiofile.files.get_mut(&f) {
+        let ratio = x.client_ratio();
+        let played = (x.pos as f64 / ratio).round() as usize;
+        x.resampled = ((c.rate - x.rate).abs() > 0.5).then(|| resample(&x.frames, x.rate, c.rate));
         x.client = Some(c);
+        let ratio = x.client_ratio();
+        x.pos = ((played as f64 * ratio).round() as usize).min(x.client_frames().len() / 2);
     }
     m.ret_i32(0);
 }
@@ -175,13 +217,14 @@ fn encode(v: f32, c: &Asbd) -> Vec<u8> {
 fn read(m: &mut Machine) {
     let (f, frames_p, abl): (GuestPtr, GuestPtr, GuestPtr) = m.args();
     let want = m.mem().read_u32(frames_p) as usize;
-    let Some((client, pos, raw_total, conv)) = m.fw.extaudiofile.files.get(&f).map(|x| (x.client.unwrap_or(x.file_format), x.pos, x.frames.len() / 2, x.converter)) else {
+    let Some((client, pos, raw_total, conv, ratio)) = m.fw.extaudiofile.files.get(&f).map(|x| (x.client.unwrap_or(x.file_format), x.pos, x.client_frames().len() / 2, x.converter, x.client_ratio())) else {
         m.ret_i32(ERR_PARAM);
         return;
     };
     let (lead, trail) = if conv != 0 { super::audioconverter::prime_of(m, conv) } else { (0, 0) };
-    let lead = (lead as usize).min(raw_total);
-    let total = raw_total.saturating_sub(lead).saturating_sub(trail as usize);
+    let lead = ((lead as f64 * ratio).round() as usize).min(raw_total);
+    let trail = (trail as f64 * ratio).round() as usize;
+    let total = raw_total.saturating_sub(lead).saturating_sub(trail);
     if client.format != LPCM {
         m.crash("ExtAudioFileRead on a compressed file without an LPCM client format is not implemented yet");
     }
@@ -196,7 +239,7 @@ fn read(m: &mut Machine) {
         let per_frame = if non_interleaved { width } else { width * client.channels as usize };
         fit = fit.min(cap / per_frame.max(1));
     }
-    let samples: Vec<f32> = m.fw.extaudiofile.files.get(&f).map(|x| x.frames[(lead + pos) * 2..(lead + pos + fit) * 2].to_vec()).unwrap_or_default();
+    let samples: Vec<f32> = m.fw.extaudiofile.files.get(&f).map(|x| x.client_frames()[(lead + pos) * 2..(lead + pos + fit) * 2].to_vec()).unwrap_or_default();
     for i in 0..nbuf {
         let b = abl + 4 + 12 * i;
         let data = m.mem().read_u32(b + 8);
@@ -222,7 +265,7 @@ fn read(m: &mut Machine) {
 
 fn seek(m: &mut Machine) {
     let (f, frame): (GuestPtr, i64) = m.args();
-    let Some(total) = m.fw.extaudiofile.files.get(&f).map(|x| x.frames.len() / 2) else {
+    let Some(total) = m.fw.extaudiofile.files.get(&f).map(|x| x.client_frames().len() / 2) else {
         m.ret_i32(ERR_PARAM);
         return;
     };

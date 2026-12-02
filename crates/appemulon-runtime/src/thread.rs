@@ -45,6 +45,8 @@ pub struct Threads {
     pub main_nsthread: Id,
     pub main_state: Option<appemulon_cpu::CpuState>,
     pub main_suspended: u32,
+    #[serde(skip)]
+    pub nested: Vec<u32>,
 }
 
 fn thread_exit(m: &mut Machine) {
