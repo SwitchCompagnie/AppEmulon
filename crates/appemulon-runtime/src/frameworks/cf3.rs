@@ -2433,7 +2433,7 @@ fn k_stream_error_http(m: &mut Machine) -> GuestPtr {
     cell(m, "kCFStreamErrorDomainHTTP", 4)
 }
 
-fn bool_obj(m: &mut Machine, v: bool) -> Id {
+pub fn bool_obj(m: &mut Machine, v: bool) -> Id {
     let key = if v { "kCFBooleanTrueObj" } else { "kCFBooleanFalseObj" };
     if let Some(p) = m.fw.cf3.cells.get(key) {
         return m.mem().read_u32(*p);
