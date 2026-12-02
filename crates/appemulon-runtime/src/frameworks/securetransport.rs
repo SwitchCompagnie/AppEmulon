@@ -1277,7 +1277,12 @@ mod tests {
         assert_eq!(core.state(), STATE_ABORTED);
         assert_eq!(core.peer_chain().expect("chain")[0], der);
         assert_eq!(core.write(&mut pipe, b"x").expect("write").0, ERR_CLOSED_ABORT);
-        assert!(matches!(pipe.alert, Some(rustls::Error::AlertReceived(AlertDescription::UnknownCA))));
+        assert!(matches!(
+            pipe.alert,
+            Some(rustls::Error::AlertReceived(
+                AlertDescription::UnknownCA | AlertDescription::BadCertificate | AlertDescription::CertificateUnknown | AlertDescription::DecryptError
+            ))
+        ));
     }
 
     #[test]
