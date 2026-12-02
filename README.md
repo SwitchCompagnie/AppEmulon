@@ -243,8 +243,8 @@ can get them from [vcpkg](https://vcpkg.io) with `vcpkg install "angle[metal]:ar
 which library is missing. The macOS archives are not signed: run `xattr -dr com.apple.quarantine` on the unpacked
 folder before the first start.
 
-Each push to `main` and each `v*` tag builds Windows, Linux and macOS archives with GitHub Actions
-(`.github/workflows/build.yml`).
+Each `v*` release tag builds Windows, Linux and macOS archives with GitHub Actions
+(`.github/workflows/build.yml`); the same build can also be started by hand from the Actions tab.
 
 To make the Windows installer, install [NSIS](https://nsis.sourceforge.io) and run
 `makensis /DVERSION=1.0.1 installer\appemulon.nsi` after building. The installer lands in `dist\`.
