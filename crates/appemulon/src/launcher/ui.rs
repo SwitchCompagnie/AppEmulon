@@ -606,15 +606,8 @@ impl App {
                 });
                 ui.add_space(18.0);
                 ui.horizontal_wrapped(|ui| {
-                    if theme::copy_button(ui, "Copy report", copied.filter(|c| c.0 == 0).map(|c| c.1), true).clicked() {
-                        let mut text = format!("{}\n{}\n", view.name, view.report.summary);
-                        for m in &view.report.missing {
-                            text.push_str(&format!("- {m}\n"));
-                        }
-                        copy = Some((0, text));
-                    }
-                    if theme::copy_button(ui, "Copy full log", copied.filter(|c| c.0 == 1).map(|c| c.1), false).clicked() {
-                        copy = Some((1, view.log.clone()));
+                    if theme::copy_button(ui, "Copy full report", copied.filter(|c| c.0 == 0).map(|c| c.1), true).clicked() {
+                        copy = Some((0, format!("{}\n{}", view.name, view.log)));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.add(theme::secondary("Close").min_size(Vec2::new(96.0, 36.0))).clicked() {
