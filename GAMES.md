@@ -42,7 +42,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Cooking Mama | 2.0.0 | 8/10 | Playable | by hand |  |
 | Bejeweled Blitz | 1.11.0 | 7/10 | Playable, a bit slow | by hand |  |
 | Michael Jackson: The Experience HD | 1.0.3 | 5/10 | Reaches the dance gameplay; controls not tested | by hand | 5: `_AudioConverterConvertBuffer`, `_copyfile`, … |
-| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 148: `_CFStringTrimWhitespace`, `_CFURLCopyPassword`, … |
+| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 142: `_CFStringTrimWhitespace`, `_CFURLCopyPassword`, … |
 | Tekken Bowl | 1.0.2 | 4/10 | Reaches gameplay | by hand | 10: `__ZNSs6insertEmmc`, `@selector(disconnect)`, … |
 | Alert Meteor 2 | 1.3 | 4/10 | Reaches gameplay (use the turn button on the left to hold it upright) | by hand |  |
 | The Simpsons Arcade | 1.1.43 | 4/10 | Reaches gameplay | by hand |  |
@@ -52,7 +52,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Minecraft – Pocket Edition Lite | 0.1.2 | 3/10 | Reaches the main menu | by hand |  |
 | Beyond: Touch | 1.04 | 3/10 | Reaches the main menu | by hand | 40: `_CCKeyDerivationPBKDF`, `_CFStringTransform`, … |
 | Tentacles: Enter the Dolphin | 1.1 | 3/10 | Reaches the main menu | by hand | 28: `@selector(adCreative)`, `@selector(adSpace)`, … |
-| Geometry Dash Lite | 1.0 | 3/10 | Reaches the main menu | by hand | 42: `_CC_MD4`, `_SSLClose`, … |
+| Geometry Dash Lite | 1.0 | 3/10 | Reaches the main menu | by hand | 24: `_CC_MD4`, `_xmlSaveFile`, … |
 | Alpine Racer | 1.0.0 | 3/10 | Reaches the character selection (use the turn button on the left to hold it upright) | by hand |  |
 | Sky Gamblers: Air Supremacy | 1.0.1 | 3/10 | Reaches the main menu | by hand | 19: `_getpwuid`, `_glBeginQueryEXT`, … |
 | SpongeBob Kart | 1.0 | 3/10 | Reaches the main menu | by hand | 3: `@selector(fileSystemAttributesAtPath:)`, `@selector(italicSystemFontOfSize:)`, … |
@@ -82,7 +82,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | LEGO 4+ | 1.0 | 3/10 | Main menu | by hand | 2: `@selector(serverTrust)`, `@selector(useCredential:forAuthenticationChallenge:)` |
 | Lost Oddies | 1.0.3 | 3/10 | Main menu | by hand | 55: `__ZNSs4_Rep11_S_max_sizeE`, `@selector(adType)`, … |
 | The Dark Knight Rises | 1.0.0 | 3/10 | Main menu (first loading takes about a minute and a half) | by hand | 43: `__ZNKSi6sentrycvbEv`, `__ZNSdD0Ev`, … |
-| Battlefield: Bad Company 2 (iPad) | 1.0.2 | 3/10 | Main menu | by hand | 8: `_fwide`, `_h_errno`, … |
+| Battlefield: Bad Company 2 (iPad) | 1.0.2 | 3/10 | Main menu | by hand | 7: `_fwide`, `_h_errno`, … |
 | RollerCoaster Tycoon Classic | 1.1.4 | 3/10 | Main menu and expansion shop; slow (about 5 fps) | by hand | 222: `_CFDictionaryApplyFunction`, `_CFDictionaryCreateMutableCopy`, … |
 | Voltron: Defender of the Universe | 1.0 | 3/10 | Main menu | by hand |  |
 | Bongo Touch | 1.12 | 3/10 | Reaches its title or menus | auto | 15: `@selector(batchNodeInitialization)`, `@selector(controlBot)`, … |
@@ -153,7 +153,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Transformers: Defiance 1 | 1.0 | 2/10 | Stays on its first screen | auto | 3: `_htmlCreateMemoryParserCtxt`, `_htmlFreeParserCtxt`, … |
 | Galaxy Squad | 1.0 | 2/10 | Stays on its first screen | auto | 10: `@selector(alertLaunchImage)`, `@selector(magneticHeading)`, … |
 | Bomb Squad | 1.1 | 2/10 | Black screen | auto | 20: `@selector(cancelAuthenticationChallenge:)`, `@selector(completedChallengeScreenClosed)`, … |
-| MicroDJ | 1.2 | 2/10 | Not run yet: loads, 57 features not implemented (_ABAddressBookAddRecord, _ABAddressBookSave, _ExtAudioFileTell and 54 more) | auto | 57: `_ABAddressBookAddRecord`, `_ABAddressBookSave`, … |
+| MicroDJ | 1.2 | 2/10 | Not run yet: loads, 56 features not implemented (_ABAddressBookAddRecord, _ABAddressBookSave, _ExtAudioFileTell and 53 more) | auto | 56: `_ABAddressBookAddRecord`, `_ABAddressBookSave`, … |
 | Call of Mini™ Zombies 2 | 1.0 | 2/10 | Black screen | auto | 13: `_UITrackingRunLoopMode`, `__ZNSoC2Ev`, … |
 | ZombiU | 1.1.1 | 2/10 | Stays on its first screen | auto | 50: `_AVMakeRectWithAspectRatioInsideRect`, `_CATransform3DGetAffineTransform`, … |
 | Ice Age | 1.13.911 | 2/10 | Freezes after its first screens | auto | 475: `_ABAddressBookCreateWithOptions`, `_ABAddressBookGetPersonWithRecordID`, … |
@@ -177,16 +177,16 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Assassin's Creed Memories | 1.0 | 1/10 | Starts, then stops at its "unable to connect to server" alert (online-only game) | by hand | 84: `_ABAddressBookCopyLocalizedLabel`, `_ABAddressBookCreateWithOptions`, … |
 | RollerCoaster Tycoon 4 Mobile | 1.1.1 | 1/10 | Starts, then stops at its "connection error" screen (online-only game) | by hand | 134: `_CFArrayContainsValue`, `_CFArrayGetFirstIndexOfValue`, … |
 | Vector for iPhone | 1.0.3 | 1/10 | Stops: constant MPMoviePlayerNowPlayingMovieDidChangeNotification not implemented | auto | 85: `MPMoviePlayerNowPlayingMovieDidChangeNotification`, `_ABAddressBookAddRecord`, … |
-| Story Game | 1.4 | 1/10 | Not run yet: loads, may stop: 10 core functions not implemented (_CFRunLoopPerformBlock, _CFStringTransform, _CGImageCreateCopy and 7 more) | auto | 131: `_CFRunLoopPerformBlock`, `_CFStringTransform`, … |
-| StormBorn | 4.39.109 | 1/10 | Not run yet: loads, may stop: 17 core functions not implemented (_CFBundleGetDataPointerForName, _CFRunLoopPerformBlock, _CFStringTransform and 14 more) | auto | 505: `_AVPlayerItemPlaybackStalledNotification`, `_CFBundleGetDataPointerForName`, … |
+| Story Game | 1.4 | 1/10 | Not run yet: loads, may stop: 4 core functions not implemented (_NSShadowAttributeName, _NSURLLocalizedNameKey, _NSURLLocalizedTypeDescriptionKey and 1 more) | auto | 122: `_CLLocationCoordinate2DMake`, `_NSShadowAttributeName`, … |
+| StormBorn | 4.39.109 | 1/10 | Not run yet: loads, may stop: 9 core functions not implemented (_CFBundleGetDataPointerForName, _NSShadowAttributeName, _UIAccessibilityTraitImage and 6 more) | auto | 485: `_AVPlayerItemPlaybackStalledNotification`, `_CFBundleGetDataPointerForName`, … |
 | Ava's Quest | 1.2 | 1/10 | Stops: -[NSMutableDictionary foregroundCheck:] not implemented | auto | 143: `-[NSMutableDictionary foregroundCheck:]`, `__ZNSs4_Rep11_S_max_sizeE`, … |
-| Playhouse | 1.2.0 | 1/10 | Not run yet: loads, may stop: 15 core functions not implemented (_CFPreferencesSetMultiple, _CFStreamCreateBoundPair, _CGColorSpaceCreateWithName and 12 more) | auto | 346: `_AVPlayerItemPlaybackStalledNotification`, `_CFPreferencesSetMultiple`, … |
+| Playhouse | 1.2.0 | 1/10 | Not run yet: loads, may stop: 13 core functions not implemented (_CFPreferencesSetMultiple, _CFStreamCreateBoundPair, _CGColorSpaceCreateWithName and 10 more) | auto | 332: `_AVPlayerItemPlaybackStalledNotification`, `_CFPreferencesSetMultiple`, … |
 | Spooky Pop | 0.2.10 | 1/10 | Needs its online service | auto | 114: `_ACFacebookAppIdKey`, `_ACFacebookAudienceEveryone`, … |
 | TheBotSquad | 1.1.0 | 1/10 | Stops: -[AVPlayerLayer setPlayer:] not implemented | auto | 38: `-[AVPlayerLayer setPlayer:]`, `__ZNSs4_Rep11_S_max_sizeE`, … |
-| Darkness Reborn | 1.3.7 | 1/10 | Not run yet: loads, may stop: 23 core functions not implemented (_CFPropertyListCreateDeepCopy, _CGImageSourceCopyPropertiesAtIndex, _CGImageSourceCreateThumbnailAtIndex and 20 more) | auto | 416: `_ABAddressBookCreateWithOptions`, `_ABAddressBookGetAuthorizationStatus`, … |
+| Darkness Reborn | 1.3.7 | 1/10 | Not run yet: loads, may stop: 21 core functions not implemented (_CFPropertyListCreateDeepCopy, _CGImageSourceCopyPropertiesAtIndex, _CGImageSourceCreateThumbnailAtIndex and 18 more) | auto | 401: `_ABAddressBookCreateWithOptions`, `_ABAddressBookGetAuthorizationStatus`, … |
 | Guitar Hero | 1.0.0 | 1/10 | Stops: Core Data model /var/mobile/Applications/A1B2C3D4-0000-4000-8000-A9910E5C0DE5/GHAspen.app/… | auto | 332: `_ExtAudioFileWrapAudioFileID`, `_MPMediaItemPropertyLastPlayedDate`, … |
 | Epic Run | 1.0.0 | 1/10 | Stops: sqlite3_vfs_register() not implemented | auto | 431: `_CFArrayContainsValue`, `_CFArrayGetFirstIndexOfValue`, … |
-| Streaker Run | 1.7.3 | 1/10 | Not run yet: loads, may stop: 6 core functions not implemented (_CFSetCreateMutable, _CFURLCopyPassword, _CFURLCopyUserName and 3 more) | auto | 114: `_CFSetCreateMutable`, `_CFURLCopyPassword`, … |
+| Streaker Run | 1.7.3 | 1/10 | Not run yet: loads, may stop: 3 core functions not implemented (_CFSetCreateMutable, _CFURLCopyPassword, _CFURLCopyUserName) | auto | 111: `_CFSetCreateMutable`, `_CFURLCopyPassword`, … |
 | 太鼓の達人 | 1.1.0 | 1/10 | Stops: exit code 1 | auto | 1: `@selector(useCredential:forAuthenticationChallenge:)` |
 | Wipeout 2 | 1.0.2 | 1/10 | Stops: -[NSURLConnection currentRequest] not implemented | auto | 115: `-[NSURLConnection currentRequest]`, `_CFArrayContainsValue`, … |
 | Asphalt 9: Legends | 0.2.9 | 0/10 | Crashes at start: terminate called after throwing an instance of 'std::bad_cast' | auto | 630: `_ABAddressBookRequestAccessWithCompletion`, `_AVMakeRectWithAspectRatioInsideRect`, … |

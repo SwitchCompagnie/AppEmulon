@@ -252,8 +252,8 @@ ipa = "Ninja-(com.ketchapp.ninja)-1.1.1-(iOS_6.0)-72bfdb2314eed35527ad8e45ac31c3
 frames = 600
 verified = true
 reference = true
-missing = ["_CFStringTrimWhitespace", "_CFURLCopyPassword", "_CFURLCopyUserName", "_NSFileHandleDataAvailableNotification", "_NSFileHandleNotificationDataItem", "_NSStreamDataWrittenToMemoryStreamKey", "_NSStreamFileCurrentOffsetKey", "_NSStrokeColorAttributeName", "_NSStrokeWidthAttributeName", "_NSURLErrorFailingURLErrorKey", "__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE", "__ZNKSt3__16locale4nameEv", "__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", "__ZNSt3__111regex_errorD1Ev", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", "__ZNSt3__115__get_classnameEPKcb", "__ZNSt3__115__thread_structC1Ev", "__ZNSt3__115__thread_structD1Ev", "__ZNSt3__119__thread_local_dataEv", "__ZNSt3__120__get_collation_nameEPKc", "__ZNSt3__120__throw_system_errorEiPKc", "__ZNSt3__16thread4joinEv", "__ZNSt3__16threadD1Ev", "__ZTINSt3__111regex_errorE", "_deflateParams", "_exception_raise", "_exception_raise_state", "_exception_raise_state_identity", "_getattrlist"]
-missing_total = 148
+missing = ["_CFStringTrimWhitespace", "_CFURLCopyPassword", "_CFURLCopyUserName", "_NSFileHandleDataAvailableNotification", "_NSFileHandleNotificationDataItem", "_NSStrokeColorAttributeName", "_NSStrokeWidthAttributeName", "__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE", "__ZNKSt3__16locale4nameEv", "__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", "__ZNSt3__111regex_errorD1Ev", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", "__ZNSt3__115__get_classnameEPKcb", "__ZNSt3__115__thread_structC1Ev", "__ZNSt3__115__thread_structD1Ev", "__ZNSt3__119__thread_local_dataEv", "__ZNSt3__120__get_collation_nameEPKc", "__ZNSt3__120__throw_system_errorEiPKc", "__ZNSt3__16thread4joinEv", "__ZNSt3__16threadD1Ev", "__ZTINSt3__111regex_errorE", "_deflateParams", "_getattrlist", "_inflateSync", "_kCFStreamNetworkServiceType", "_kCFStreamNetworkServiceTypeVoIP", "_kCFStreamSSLAllowsExpiredRoots", "_kCFStreamSSLIsServer", "@selector(adContentSize)"]
+missing_total = 142
 
 [[game]]
 name = "Zombie Carnaval"
@@ -455,8 +455,7 @@ ipa = "Geometry Lite-(com.robtop.geometryjumplite)-1.0-(iOS_4.3)-1fc07ece299bff5
 frames = 600
 verified = true
 reference = true
-missing = ["_CC_MD4", "_SSLClose", "_SSLCopyPeerTrust", "_SSLCreateContext", "_SSLGetBufferedReadSize", "_SSLGetNegotiatedCipher", "_SSLGetNegotiatedProtocolVersion", "_SSLGetSessionState", "_SSLHandshake", "_SSLRead", "_SSLSetConnection", "_SSLSetIOFuncs", "_SSLSetPeerDomainName", "_SSLSetProtocolVersionMax", "_SSLSetProtocolVersionMin", "_SSLSetSessionOption", "_SSLWrite", "_execl", "_getpwuid", "_xmlSaveFile", "@selector(baselineAdjustment)", "@selector(descriptionInStringsFileFormat)", "@selector(familyNames)", "@selector(fontNamesForFamilyName:)", "@selector(onAchievementsDescLoaded:)", "@selector(onAchievementsLoaded:)", "@selector(onAchievementsViewDismissed)", "@selector(onFriendListReceived:)", "@selector(onLeaderboardScoresRecieved:)", "@selector(onLeaderboardViewDismissed)"]
-missing_total = 42
+missing = ["_CC_MD4", "_xmlSaveFile", "@selector(baselineAdjustment)", "@selector(descriptionInStringsFileFormat)", "@selector(familyNames)", "@selector(fontNamesForFamilyName:)", "@selector(onAchievementsDescLoaded:)", "@selector(onAchievementsLoaded:)", "@selector(onAchievementsViewDismissed)", "@selector(onFriendListReceived:)", "@selector(onLeaderboardScoresRecieved:)", "@selector(onLeaderboardViewDismissed)", "@selector(onPlayerInfoReceived:)", "@selector(onResetAchievements:)", "@selector(onScoresReceived:Success:ScoreType:)", "@selector(onScoresSubmitted:Score:)", "@selector(productFetchComplete)", "@selector(productFetchFailed)", "@selector(productPurchased:)", "@selector(products)", "@selector(replaceObjectsInRange:withObjectsFromArray:)", "@selector(transactionCanceled)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
 
 [[game]]
 name = "Theme Park"
@@ -1268,7 +1267,7 @@ frames = 600
 taps = ["512,384,12"]
 verified = true
 reference = true
-missing = ["_fwide", "_h_errno", "_if_indextoname", "_pthread_condattr_setpshared", "@selector(onSocket:wantsRunLoopForNewSocket:)", "@selector(performSelector:target:argument:order:modes:)", "@selector(performSelector:withObject:afterDelay:inModes:)", "@selector(proxyForJson)"]
+missing = ["_fwide", "_h_errno", "_pthread_condattr_setpshared", "@selector(onSocket:wantsRunLoopForNewSocket:)", "@selector(performSelector:target:argument:order:modes:)", "@selector(performSelector:withObject:afterDelay:inModes:)", "@selector(proxyForJson)"]
 
 [[game]]
 name = "RollerCoaster Tycoon 4 Mobile"
@@ -1360,11 +1359,11 @@ name = "Story Game"
 bundle_id = "com.qp.blackbarprom"
 version = "1.4"
 score = 1
-status = "Not run yet: loads, may stop: 10 core functions not implemented (_CFRunLoopPerformBlock, _CFStringTransform, _CGImageCreateCopy and 7 more)"
+status = "Not run yet: loads, may stop: 4 core functions not implemented (_NSShadowAttributeName, _NSURLLocalizedNameKey, _NSURLLocalizedTypeDescriptionKey and 1 more)"
 ipa = "A Prom High School Sim Story - A Life Romance Dating Game!.ipa"
 frames = 600
-missing = ["_CFRunLoopPerformBlock", "_CFStringTransform", "_CGImageCreateCopy", "_CLLocationCoordinate2DMake", "_NSShadowAttributeName", "_NSStreamDataWrittenToMemoryStreamKey", "_NSStreamFileCurrentOffsetKey", "_NSURLErrorFailingURLErrorKey", "_NSURLLocalizedNameKey", "_NSURLLocalizedTypeDescriptionKey", "_UIApplicationLaunchOptionsLocationKey", "__NSDictionaryOfVariableBindings", "_exception_raise", "_exception_raise_state", "_exception_raise_state_identity", "_sqlite3_create_function", "_sqlite3_user_data", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(JSONDataRepresentation)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adBanner:adError:errorDescription:)", "@selector(adInterstitial:adError:errorDescription:)", "@selector(adNative:adError:errorDescription:)", "@selector(addConstraint:)", "@selector(addConstraints:)", "@selector(animateAlongsideTransition:completion:)", "@selector(animateWithDuration:delay:usingSpringWithDamping:initialSpringVelocity:options:animations:completion:)", "@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)"]
-missing_total = 131
+missing = ["_CLLocationCoordinate2DMake", "_NSShadowAttributeName", "_NSURLLocalizedNameKey", "_NSURLLocalizedTypeDescriptionKey", "_UIApplicationLaunchOptionsLocationKey", "__NSDictionaryOfVariableBindings", "_sqlite3_create_function", "_sqlite3_user_data", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(JSONDataRepresentation)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adBanner:adError:errorDescription:)", "@selector(adInterstitial:adError:errorDescription:)", "@selector(adNative:adError:errorDescription:)", "@selector(addConstraint:)", "@selector(addConstraints:)", "@selector(animateAlongsideTransition:completion:)", "@selector(animateWithDuration:delay:usingSpringWithDamping:initialSpringVelocity:options:animations:completion:)", "@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)", "@selector(application:pw_didFinishLaunchingWithOptions:)", "@selector(application:pw_didReceiveRemoteNotification:)", "@selector(application:pw_didReceiveRemoteNotification:fetchCompletionHandler:)", "@selector(application:pw_didRegisterForRemoteNotificationsWithDeviceToken:)", "@selector(assetTrack)", "@selector(beginningOfDocument)", "@selector(boundingRectWithSize:options:context:)", "@selector(cancelAuthenticationChallenge:)", "@selector(cancelInteractiveTransition)"]
+missing_total = 122
 
 [[game]]
 name = "Assassin's Creed 2 Experience"
@@ -1543,11 +1542,11 @@ name = "StormBorn"
 bundle_id = "com.juiceboxgames.guildmaster"
 version = "4.39.109"
 score = 1
-status = "Not run yet: loads, may stop: 17 core functions not implemented (_CFBundleGetDataPointerForName, _CFRunLoopPerformBlock, _CFStringTransform and 14 more)"
+status = "Not run yet: loads, may stop: 9 core functions not implemented (_CFBundleGetDataPointerForName, _NSShadowAttributeName, _UIAccessibilityTraitImage and 6 more)"
 ipa = "com.juiceboxgames.guildmaster-iOS6.0-(Clutch-2.0 RC8).ipa"
 frames = 600
-missing = ["_AVPlayerItemPlaybackStalledNotification", "_CFBundleGetDataPointerForName", "_CFRunLoopPerformBlock", "_CFStringTransform", "_CGImageCreateCopy", "_CMAudioFormatDescriptionGetRichestDecodableFormat", "_CMFormatDescriptionGetExtension", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_MPMovieMediaTypesAvailableNotification", "_MPMoviePlayerReadyForDisplayDidChangeNotification", "_MTAudioProcessingTapCreate", "_MTAudioProcessingTapGetSourceAudio", "_MTAudioProcessingTapGetStorage", "_NSShadowAttributeName", "_NSStreamDataWrittenToMemoryStreamKey", "_NSStreamFileCurrentOffsetKey", "_NSURLErrorFailingURLErrorKey", "_SKStoreProductParameterAffiliateToken", "_SecPolicyCreateSSL", "_SecTrustSetPolicies", "_UIAccessibilityTraitAllowsDirectInteraction", "_UIAccessibilityTraitImage", "_UICollectionElementKindSectionFooter", "__NSDictionaryOfVariableBindings", "__ZNSt3__16__sortIRNS_6__lessIiiEEPiEEvT0_S5_T_", "__ZNSt3__16__sortIRNS_6__lessIjjEEPjEEvT0_S5_T_", "__ZSt18uncaught_exceptionv"]
-missing_total = 505
+missing = ["_AVPlayerItemPlaybackStalledNotification", "_CFBundleGetDataPointerForName", "_CMAudioFormatDescriptionGetRichestDecodableFormat", "_CMFormatDescriptionGetExtension", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_MPMovieMediaTypesAvailableNotification", "_MPMoviePlayerReadyForDisplayDidChangeNotification", "_MTAudioProcessingTapCreate", "_MTAudioProcessingTapGetSourceAudio", "_MTAudioProcessingTapGetStorage", "_NSShadowAttributeName", "_SKStoreProductParameterAffiliateToken", "_SecPolicyCreateSSL", "_SecTrustSetPolicies", "_UIAccessibilityTraitImage", "_UICollectionElementKindSectionFooter", "__NSDictionaryOfVariableBindings", "__ZSt18uncaught_exceptionv", "__ZTINSt3__18ios_baseE", "_glBlitFramebuffer", "_glRenderbufferStorageMultisample", "_kCMFormatDescriptionExtension_Depth", "_kCVPixelBufferMetalCompatibilityKey", "_objc_copyClassNamesForImage", "_objc_initializeClassPair", "_objc_readClassPair", "_xmlCleanupParser"]
+missing_total = 485
 
 [[game]]
 name = "Galaxy Squad"
@@ -1575,11 +1574,11 @@ name = "Playhouse"
 bundle_id = "com.pokemon.pokemonplayhouse"
 version = "1.2.0"
 score = 1
-status = "Not run yet: loads, may stop: 15 core functions not implemented (_CFPreferencesSetMultiple, _CFStreamCreateBoundPair, _CGColorSpaceCreateWithName and 12 more)"
+status = "Not run yet: loads, may stop: 13 core functions not implemented (_CFPreferencesSetMultiple, _CFStreamCreateBoundPair, _CGColorSpaceCreateWithName and 10 more)"
 ipa = "com.pokemon.pokemonplayhouse-iOS8.0-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["_AVPlayerItemPlaybackStalledNotification", "_CFPreferencesSetMultiple", "_CFStreamCreateBoundPair", "_CGColorSpaceCreateWithName", "_CMAudioFormatDescriptionGetRichestDecodableFormat", "_CMFormatDescriptionGetExtension", "_CMTimeMultiply", "_CMVideoFormatDescriptionGetPresentationDimensions", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_MPMovieMediaTypesAvailableNotification", "_MTAudioProcessingTapCreate", "_MTAudioProcessingTapGetSourceAudio", "_MTAudioProcessingTapGetStorage", "_UIAccessibilityTraitAllowsDirectInteraction", "_WKWebsiteDataTypeCookies", "_WKWebsiteDataTypeDiskCache", "_WKWebsiteDataTypeLocalStorage", "_WKWebsiteDataTypeMemoryCache", "_WKWebsiteDataTypeSessionStorage", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE5seekgExNS_8ios_base7seekdirE", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE5tellgEv", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPNS_15basic_streambufIcS2_EE", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEs", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEt", "__ZNSt3__16__sortIRNS_6__lessIiiEEPiEEvT0_S5_T_", "__ZNSt3__16__sortIRNS_6__lessIjjEEPjEEvT0_S5_T_", "__ZNSt3__17num_putIcNS_19ostreambuf_iteratorIcNS_11char_traitsIcEEEEE2idE"]
-missing_total = 346
+missing = ["_AVPlayerItemPlaybackStalledNotification", "_CFPreferencesSetMultiple", "_CFStreamCreateBoundPair", "_CGColorSpaceCreateWithName", "_CMAudioFormatDescriptionGetRichestDecodableFormat", "_CMFormatDescriptionGetExtension", "_CMTimeMultiply", "_CMVideoFormatDescriptionGetPresentationDimensions", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_MPMovieMediaTypesAvailableNotification", "_MTAudioProcessingTapCreate", "_MTAudioProcessingTapGetSourceAudio", "_MTAudioProcessingTapGetStorage", "_WKWebsiteDataTypeCookies", "_WKWebsiteDataTypeDiskCache", "_WKWebsiteDataTypeLocalStorage", "_WKWebsiteDataTypeMemoryCache", "_WKWebsiteDataTypeSessionStorage", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE5seekgExNS_8ios_base7seekdirE", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE5tellgEv", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPNS_15basic_streambufIcS2_EE", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEs", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEt", "__ZNSt3__17num_putIcNS_19ostreambuf_iteratorIcNS_11char_traitsIcEEEEE2idE", "__ZNSt3__1plIcNS_11char_traitsIcEENS_9allocatorIcEEEENS_12basic_stringIT_T0_T1_EEPKS6_RKS9_", "__ZSt18uncaught_exceptionv", "__ZTINSt3__18ios_baseE"]
+missing_total = 332
 
 [[game]]
 name = "Bomb Squad"
@@ -1596,11 +1595,11 @@ name = "MicroDJ"
 bundle_id = "com.psychobearstudios.microdjfree"
 version = "1.2"
 score = 2
-status = "Not run yet: loads, 57 features not implemented (_ABAddressBookAddRecord, _ABAddressBookSave, _ExtAudioFileTell and 54 more)"
+status = "Not run yet: loads, 56 features not implemented (_ABAddressBookAddRecord, _ABAddressBookSave, _ExtAudioFileTell and 53 more)"
 ipa = "com.psychobearstudios.microdjfree-iOS4.3-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["_ABAddressBookAddRecord", "_ABAddressBookSave", "_ExtAudioFileTell", "_MPMediaItemPropertyAlbumArtist", "_MPMediaItemPropertyComposer", "_MPMediaItemPropertyGenre", "_kABHomeLabel", "_kABOtherLabel", "_kABPersonAddressCityKey", "_kABPersonAddressCountryCodeKey", "_kABPersonAddressCountryKey", "_kABPersonAddressProperty", "_kABPersonAddressStateKey", "_kABPersonAddressStreetKey", "_kABPersonAddressZIPKey", "_kABPersonBirthdayProperty", "_kABPersonDepartmentProperty", "_kABPersonHomePageLabel", "_kABPersonInstantMessageProperty", "_kABPersonInstantMessageServiceKey", "_kABPersonInstantMessageUsernameKey", "_kABPersonJobTitleProperty", "_kABPersonNicknameProperty", "_kABPersonNoteProperty", "_kABPersonOrganizationProperty", "_kABPersonPrefixProperty", "_kABPersonSuffixProperty", "_kABPersonURLProperty", "_kABWorkLabel", "@selector(JSONDataRepresentation)"]
-missing_total = 57
+missing = ["_ABAddressBookAddRecord", "_ABAddressBookSave", "_ExtAudioFileTell", "_MPMediaItemPropertyAlbumArtist", "_MPMediaItemPropertyComposer", "_kABHomeLabel", "_kABOtherLabel", "_kABPersonAddressCityKey", "_kABPersonAddressCountryCodeKey", "_kABPersonAddressCountryKey", "_kABPersonAddressProperty", "_kABPersonAddressStateKey", "_kABPersonAddressStreetKey", "_kABPersonAddressZIPKey", "_kABPersonBirthdayProperty", "_kABPersonDepartmentProperty", "_kABPersonHomePageLabel", "_kABPersonInstantMessageProperty", "_kABPersonInstantMessageServiceKey", "_kABPersonInstantMessageUsernameKey", "_kABPersonJobTitleProperty", "_kABPersonNicknameProperty", "_kABPersonNoteProperty", "_kABPersonOrganizationProperty", "_kABPersonPrefixProperty", "_kABPersonSuffixProperty", "_kABPersonURLProperty", "_kABWorkLabel", "@selector(JSONDataRepresentation)", "@selector(adUnitID)"]
+missing_total = 56
 
 [[game]]
 name = "FINAL FANTASY AGITO"
@@ -1723,11 +1722,11 @@ name = "Darkness Reborn"
 bundle_id = "com.gamevil.darknessreborn2.ios.apple.global.normal"
 version = "1.3.7"
 score = 1
-status = "Not run yet: loads, may stop: 23 core functions not implemented (_CFPropertyListCreateDeepCopy, _CGImageSourceCopyPropertiesAtIndex, _CGImageSourceCreateThumbnailAtIndex and 20 more)"
+status = "Not run yet: loads, may stop: 21 core functions not implemented (_CFPropertyListCreateDeepCopy, _CGImageSourceCopyPropertiesAtIndex, _CGImageSourceCreateThumbnailAtIndex and 18 more)"
 ipa = "Darkness-Reborn-v1.3.7.ipa"
 frames = 600
-missing = ["_ABAddressBookCreateWithOptions", "_ABAddressBookGetAuthorizationStatus", "_ABAddressBookRequestAccessWithCompletion", "_ABPersonCopyImageDataWithFormat", "_AVCaptureSessionPreset1920x1080", "_CFPropertyListCreateDeepCopy", "_CGImageSourceCopyPropertiesAtIndex", "_CGImageSourceCreateThumbnailAtIndex", "_CGImageSourceCreateWithURL", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_MPMovieMediaTypesAvailableNotification", "_MPMoviePlayerThumbnailImageKey", "_MPMoviePlayerThumbnailImageRequestDidFinishNotification", "_NSAllocateMemoryPages", "_NSDeallocateMemoryPages", "_NSStringFromUIEdgeInsets", "_PHImageManagerMaximumSize", "_PHImageResultRequestIDKey", "_SKStoreProductParameterAffiliateToken", "_SKStoreProductParameterCampaignToken", "_UIAccessibilityTraitAllowsDirectInteraction", "_UIAccessibilityTraitNotEnabled", "_UIAccessibilityTraitSelected", "_UIEdgeInsetsFromString", "_UILayoutFittingCompressedSize", "__NSDictionaryOfVariableBindings", "__ZNKSt3__121__basic_string_commonILb1EE20__throw_out_of_rangeEv"]
-missing_total = 416
+missing = ["_ABAddressBookCreateWithOptions", "_ABAddressBookGetAuthorizationStatus", "_ABAddressBookRequestAccessWithCompletion", "_ABPersonCopyImageDataWithFormat", "_AVCaptureSessionPreset1920x1080", "_CFPropertyListCreateDeepCopy", "_CGImageSourceCopyPropertiesAtIndex", "_CGImageSourceCreateThumbnailAtIndex", "_CGImageSourceCreateWithURL", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_MPMovieMediaTypesAvailableNotification", "_MPMoviePlayerThumbnailImageKey", "_MPMoviePlayerThumbnailImageRequestDidFinishNotification", "_NSAllocateMemoryPages", "_NSDeallocateMemoryPages", "_NSStringFromUIEdgeInsets", "_PHImageManagerMaximumSize", "_PHImageResultRequestIDKey", "_SKStoreProductParameterAffiliateToken", "_SKStoreProductParameterCampaignToken", "_UIAccessibilityTraitNotEnabled", "_UIAccessibilityTraitSelected", "_UIEdgeInsetsFromString", "_UILayoutFittingCompressedSize", "__NSDictionaryOfVariableBindings", "__ZNSt3__111__call_onceERVmPvPFvS2_E", "_glBlitFramebuffer"]
+missing_total = 401
 
 [[game]]
 name = "DRAGON QUEST II"
@@ -2134,11 +2133,11 @@ name = "Streaker Run"
 bundle_id = "com.fluik.Streaker"
 version = "1.7.3"
 score = 1
-status = "Not run yet: loads, may stop: 6 core functions not implemented (_CFSetCreateMutable, _CFURLCopyPassword, _CFURLCopyUserName and 3 more)"
+status = "Not run yet: loads, may stop: 3 core functions not implemented (_CFSetCreateMutable, _CFURLCopyPassword, _CFURLCopyUserName)"
 ipa = "Streaker!-(com.fluik.Streaker)-1.7.3-(iOS_5.0)-ddf71690e8eba8f16fd06f031d5ff081.ipa"
 frames = 600
-missing = ["_CFSetCreateMutable", "_CFURLCopyPassword", "_CFURLCopyUserName", "_NSStreamDataWrittenToMemoryStreamKey", "_NSStreamFileCurrentOffsetKey", "_NSURLErrorFailingURLErrorKey", "_kSecClassCertificate", "_kSecClassIdentity", "_kSecMatchCaseInsensitive", "_kSecMatchEmailAddressIfPresent", "_kSecMatchIssuers", "_kSecMatchItemList", "_kSecMatchSubjectContains", "_kSecMatchTrustedOnly", "_kSecMatchValidOnDate", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(activityViewControllerContentUnavailable:)", "@selector(alertLaunchImage)", "@selector(attributesWithString:)", "@selector(cancelAuthenticationChallenge:)", "@selector(colorWithHue:saturation:brightness:alpha:)", "@selector(contentIdentifier)", "@selector(contentVersion)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(currentPlaybackRate)", "@selector(decodeDataObject)", "@selector(descriptionInStringsFileFormat)"]
-missing_total = 114
+missing = ["_CFSetCreateMutable", "_CFURLCopyPassword", "_CFURLCopyUserName", "_kSecClassCertificate", "_kSecClassIdentity", "_kSecMatchCaseInsensitive", "_kSecMatchEmailAddressIfPresent", "_kSecMatchIssuers", "_kSecMatchItemList", "_kSecMatchSubjectContains", "_kSecMatchTrustedOnly", "_kSecMatchValidOnDate", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(activityViewControllerContentUnavailable:)", "@selector(alertLaunchImage)", "@selector(attributesWithString:)", "@selector(cancelAuthenticationChallenge:)", "@selector(colorWithHue:saturation:brightness:alpha:)", "@selector(contentIdentifier)", "@selector(contentVersion)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(currentPlaybackRate)", "@selector(decodeDataObject)", "@selector(descriptionInStringsFileFormat)", "@selector(dismissWrappedViewController)", "@selector(displayForApid:fromViewController:withOrientation:onCompletion:)", "@selector(displayFromViewController:)"]
+missing_total = 111
 
 [[game]]
 name = "Street Racing"
