@@ -135,15 +135,16 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Jurassic Park Builder | 1.0 | 2/10 | Reaches the title screen | by hand | 29: `_ABAddressBookGetPersonWithRecordID`, `_ABPersonCopyImageDataWithFormat`, … |
 | The Walking Dead | 1.0.59 | 2/10 | Reaches the title screen | by hand | 4: `_fopen$DARWIN_EXTSN`, `_getpwuid`, … |
 | Invaders HD (iPad) | 1.0.1 | 2/10 | Starts; the game screen shows behind an OpenFeint welcome panel that draws incompletely | by hand | 27: `@selector(completedChallengeScreenClosed)`, `@selector(customLoader:)`, … |
-| Call of Duty: Black Ops Zombies | 1.3.1 | 2/10 | Title screen | by hand |  |
+| Call of Duty: Black Ops Zombies | 1.3.1 | 2/10 | Title screen | by hand | 66: `_ABAddressBookAddRecord`, `_ABAddressBookGetPersonWithRecordID`, … |
 | The Idolm@ster Mobile i | 1.4.1 | 2/10 | Title screen | by hand | 17: `@selector(availableImageDataCVPixelFormatTypes)`, `@selector(continueWithoutCredentialForAuthenticationChallenge:)`, … |
 | Bravoman: Binja Bash! | 1.01 | 2/10 | Plays its intro comic | by hand | 81: `_NSMetadataItemFSContentChangeDateKey`, `_NSMetadataItemFSNameKey`, … |
 | Final Fantasy VI | 1.0.1 | 2/10 | Title screen | by hand | 17: `_NSStrokeColorAttributeName`, `@selector(boundingRectWithSize:options:attributes:context:)`, … |
-| Jump Fever | 1.6.1 | 2/10 | Age entry screen | by hand | 435: `-[NSDictionary enumerateKeysAndObjectsWithOptions:usingBlock:]`, `_AVAudioSessionPortBuiltInMic`, … |
+| Jump Fever | 1.6.1 | 2/10 | Age entry screen | by hand | 433: `_AVAudioSessionPortBuiltInMic`, `_AVAudioSessionPortHeadsetMic`, … |
 | Time Crisis 2nd Strike HD (iPad) | 1.4.0 | 2/10 | Upgrade notice, then plays its intro movie | by hand | 11: `_DNSServiceBrowse`, `_DNSServiceProcessResult`, … |
 | 007 Pack | 1.0 | 2/10 | Stays on its first screen | auto |  |
 | 1 vs 100 | 1.1.1 | 2/10 | Black screen | auto |  |
 | Assassin's Creed 2 Experience | 1.0 | 2/10 | Stays on its first screen | auto | 4: `@selector(continueWithoutCredentialForAuthenticationChallenge:)`, `@selector(dateWithNaturalLanguageString:)`, … |
+| Call of Duty: Black Ops Zombies 1.0.0 | 1.0.0 | 2/10 | Black screen | auto | 60: `_ABAddressBookAddRecord`, `_ABAddressBookGetPersonWithRecordID`, … |
 | Circus Atari | 1.4.0 | 2/10 | Stays on its first screen | auto | 59: `__ZNKSt9basic_iosIcSt11char_traitsIcEE4fillEv`, `@selector(ErrorMessage)`, … |
 | Victory Day | 1.2.7 | 2/10 | Stays on its first screen | auto |  |
 | Theme Park 1.7.2 | 1.7.2 | 2/10 | Stays on its first screen | auto | 85: `_ABAddressBookAddRecord`, `_ABAddressBookSave`, … |
@@ -187,7 +188,6 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | BMW Motorsport Magazine | 1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Bloons TD Battles | 1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Bubble Birds HD 2.0 | 1.0 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Call of Duty: Black Ops Zombies 1.0.0 | 1.0.0 | 0/10 | Does not load: guest window access of 4 bytes at offset 0x1e21000 past 0x541000 | auto |  |
 | Call of Duty | 1.4.1 | 0/10 | Crashes at start: -[UICollectionView initWithFrame:collectionViewLayout:] not implemented | auto | 332: `-[UICollectionView initWithFrame:collectionViewLayout:]`, `_ACFacebookAppIdKey`, … |
 | Real Racing GTI | 1.0 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Kingdoms | 1.0.4 | 0/10 | Crashes at start: kqueue() not implemented | auto | 230: `_ABAddressBookCreateWithOptions`, `_ABAddressBookRequestAccessWithCompletion`, … |

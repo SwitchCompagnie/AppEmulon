@@ -756,6 +756,8 @@ pub struct ConnectionData {
     pub request: Id,
     pub delegate: Id,
     pub cancelled: bool,
+    #[serde(default)]
+    pub current: Id,
 }
 
 pub fn offline_error(m: &mut Machine, url: Id) -> Id {
@@ -813,7 +815,7 @@ fn connection_with_request(m: &mut Machine) {
     let o = alloc_object(m, cls);
     let req = objc::retain(m, req);
     let delegate = objc::retain(m, delegate);
-    m.objc.set_host(o, ConnectionData { request: req, delegate, cancelled: false });
+    m.objc.set_host(o, ConnectionData { request: req, delegate, cancelled: false, current: NIL });
     start_connection(m, o);
     let r = autorelease(m, o);
     m.ret_u32(r);
@@ -823,7 +825,7 @@ fn init_connection(m: &mut Machine) {
     let (this, _sel, req, delegate): (Id, Sel, Id, Id) = m.args();
     let req = objc::retain(m, req);
     let delegate = objc::retain(m, delegate);
-    m.objc.set_host(this, ConnectionData { request: req, delegate, cancelled: false });
+    m.objc.set_host(this, ConnectionData { request: req, delegate, cancelled: false, current: NIL });
     start_connection(m, this);
     m.ret_u32(this);
 }
@@ -832,7 +834,7 @@ fn init_connection_start(m: &mut Machine) {
     let (this, _sel, req, delegate, start): (Id, Sel, Id, Id, bool) = m.args();
     let req = objc::retain(m, req);
     let delegate = objc::retain(m, delegate);
-    m.objc.set_host(this, ConnectionData { request: req, delegate, cancelled: false });
+    m.objc.set_host(this, ConnectionData { request: req, delegate, cancelled: false, current: NIL });
     if start {
         start_connection(m, this);
     }
@@ -885,12 +887,34 @@ fn can_handle_request(m: &mut Machine) {
     m.ret_bool(s.starts_with("http:") || s.starts_with("https:") || s.starts_with("file:"));
 }
 
+fn connection_original_request(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ConnectionData>(this).map(|d| d.request).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn connection_current_request(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ConnectionData>(this).map(|d| if d.current != NIL { d.current } else { d.request }).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+pub fn set_current_request(m: &mut Machine, conn: Id, req: Id) {
+    let req = objc::retain(m, req);
+    let old = match m.objc.host_mut::<ConnectionData>(conn) {
+        Some(d) => std::mem::replace(&mut d.current, req),
+        None => req,
+    };
+    objc::release(m, old);
+}
+
 fn connection_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     super::urlprotocol::forget_connection(m, this);
-    if let Some((r, d)) = m.objc.host::<ConnectionData>(this).map(|d| (d.request, d.delegate)) {
+    if let Some((r, d, c)) = m.objc.host::<ConnectionData>(this).map(|d| (d.request, d.delegate, d.current)) {
         objc::release(m, r);
         objc::release(m, d);
+        objc::release(m, c);
     }
     free_object(m, this);
 }
@@ -1000,6 +1024,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("unscheduleFromRunLoop:forMode:", schedule_in_run_loop),
             ("_appemulonDeliverFailure:", deliver_failure),
             ("_appemulonNetEvents:", crate::net::urlconn::deliver_connection),
+            ("originalRequest", connection_original_request),
+            ("currentRequest", connection_current_request),
             ("dealloc", connection_dealloc),
         ],
     },

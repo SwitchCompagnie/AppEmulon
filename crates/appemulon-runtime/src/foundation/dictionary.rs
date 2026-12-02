@@ -436,6 +436,19 @@ fn count_by_enumerating(m: &mut Machine) {
 fn enumerate_keys_and_objects(m: &mut Machine) {
     let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
     let pairs = entries(m, this);
+    enumerate_pairs(m, block, pairs);
+}
+
+fn enumerate_keys_and_objects_with_options(m: &mut Machine) {
+    let (this, _sel, options, block): (Id, Sel, u32, GuestPtr) = m.args();
+    let mut pairs = entries(m, this);
+    if options & 2 != 0 {
+        pairs.reverse();
+    }
+    enumerate_pairs(m, block, pairs);
+}
+
+fn enumerate_pairs(m: &mut Machine, block: GuestPtr, pairs: Vec<(Id, Id)>) {
     let stop = m.heap.alloc(4);
     m.mem_mut().write_u32(stop, 0);
     let invoke = m.mem().read_u32(block + 12);
@@ -629,6 +642,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("objectEnumerator", object_enumerator),
             ("countByEnumeratingWithState:objects:count:", count_by_enumerating),
             ("enumerateKeysAndObjectsUsingBlock:", enumerate_keys_and_objects),
+            ("enumerateKeysAndObjectsWithOptions:usingBlock:", enumerate_keys_and_objects_with_options),
             ("description", description),
             ("isEqualToDictionary:", is_equal_to_dictionary),
             ("isEqual:", is_equal_to_dictionary),

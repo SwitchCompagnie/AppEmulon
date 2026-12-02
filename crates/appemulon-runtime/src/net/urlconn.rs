@@ -377,6 +377,11 @@ pub fn deliver_connection(m: &mut Machine) {
                         }
                         break;
                     }
+                    crate::foundation::url::set_current_request(m, conn, r);
+                } else {
+                    let u = nsurl(m, &to);
+                    let req = objc::msg_class(m, "NSURLRequest", "requestWithURL:", &[u]);
+                    crate::foundation::url::set_current_request(m, conn, req);
                 }
             }
             Event::Response(head) => {

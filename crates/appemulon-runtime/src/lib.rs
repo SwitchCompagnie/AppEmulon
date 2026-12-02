@@ -165,7 +165,16 @@ impl Machine {
             )));
         }
         let mut cpu = Cpu::new()?;
-        let heap = Allocator::new(HEAP_BASE, HEAP_END, cpu.mem_mut());
+        let heap_base = image
+            .segments
+            .iter()
+            .filter(|s| s.vmsize > 0)
+            .map(|s| s.vmaddr + s.vmsize)
+            .filter(|end| *end > HEAP_BASE as u64 && *end < HEAP_END as u64)
+            .max()
+            .map(|end| (end as u32).div_ceil(0x10_0000) * 0x10_0000)
+            .unwrap_or(HEAP_BASE);
+        let heap = Allocator::new(heap_base, HEAP_END, cpu.mem_mut());
         let fs = fs::Fs::new(&bundle);
         let mut m = Machine {
             cpu,

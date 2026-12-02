@@ -1084,6 +1084,8 @@ status = "Title screen"
 ipa = "CODBOZ_v1.3.1_os42.ipa"
 frames = 600
 verified = true
+missing = ["_ABAddressBookAddRecord", "_ABAddressBookGetPersonWithRecordID", "_ABAddressBookRemoveRecord", "_ABAddressBookSave", "_ABMultiValueCreateMutableCopy", "_ABMultiValueRemoveValueAndLabelAtIndex", "_ABMultiValueReplaceValueAtIndex", "_ABPersonGetTypeOfProperty", "_ABRecordGetRecordType", "_ABRecordRemoveValue", "_CFDictionaryCreateMutableCopy", "_CFNetServiceGetDomain", "_CFNetServiceGetPortNumber", "_CFNetServiceGetTXTData", "_CFNetServiceGetTargetHost", "_CFNetServiceGetType", "_CFNetServiceSetTXTData", "_MPMoviePlayerNowPlayingMovieDidChangeNotification", "_UIImagePickerControllerMediaType", "_UIImagePickerControllerMediaURL", "_UIPasteboardTypeListString", "_UISaveVideoAtPathToSavedPhotosAlbum", "_UIVideoAtPathIsCompatibleWithSavedPhotosAlbum", "_getdomainname", "_kABHomeLabel", "_kABPersonAddressCityKey", "_kABPersonAddressCountryKey", "_kABPersonAddressProperty", "_kABPersonAddressStreetKey", "_kABPersonAddressZIPKey"]
+missing_total = 66
 
 [[game]]
 name = "Monsters Run"
@@ -1174,8 +1176,8 @@ status = "Age entry screen"
 ipa = "Jump Fever-(com.sega.sjumpblitz)-1701170955-(iOS_7.0)-6df3ddaa1242537b228a80dee6e614a0.ipa"
 frames = 600
 verified = true
-missing = ["-[NSDictionary enumerateKeysAndObjectsWithOptions:usingBlock:]", "_AVAudioSessionPortBuiltInMic", "_AVAudioSessionPortHeadsetMic", "_AVMakeRectWithAspectRatioInsideRect", "_AVPlayerItemNewErrorLogEntryNotification", "_AVPlayerItemPlaybackStalledNotification", "_CFAllocatorGetDefault", "_CFAutorelease", "_CFPropertyListCreateDeepCopy", "_CFRunLoopIsWaiting", "_CFRunLoopPerformBlock", "_CFStringTransform", "_CGAffineTransformEqualToTransform", "_CGContextDrawShading", "_CGFunctionCreate", "_CGFunctionRelease", "_CGImageCreateCopy", "_CGPathCreateWithRoundedRect", "_CGShadingCreateRadial", "_CGShadingRelease", "_CMAudioClockCreate", "_CMBlockBufferAppendMemoryBlock", "_CMBlockBufferCreateEmpty", "_CMBlockBufferGetDataLength", "_CMBlockBufferGetDataPointer", "_CMClockGetHostTimeClock", "_CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer", "_CMSampleBufferGetAudioStreamPacketDescriptionsPtr", "_CMSampleBufferGetDataBuffer", "_CMSampleBufferGetSampleAttachmentsArray"]
-missing_total = 435
+missing = ["_AVAudioSessionPortBuiltInMic", "_AVAudioSessionPortHeadsetMic", "_AVMakeRectWithAspectRatioInsideRect", "_AVPlayerItemNewErrorLogEntryNotification", "_AVPlayerItemPlaybackStalledNotification", "_CFAllocatorGetDefault", "_CFAutorelease", "_CFPropertyListCreateDeepCopy", "_CFRunLoopIsWaiting", "_CFRunLoopPerformBlock", "_CFStringTransform", "_CGAffineTransformEqualToTransform", "_CGContextDrawShading", "_CGFunctionCreate", "_CGFunctionRelease", "_CGImageCreateCopy", "_CGPathCreateWithRoundedRect", "_CGShadingCreateRadial", "_CGShadingRelease", "_CMAudioClockCreate", "_CMBlockBufferAppendMemoryBlock", "_CMBlockBufferCreateEmpty", "_CMBlockBufferGetDataLength", "_CMBlockBufferGetDataPointer", "_CMClockGetHostTimeClock", "_CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer", "_CMSampleBufferGetAudioStreamPacketDescriptionsPtr", "_CMSampleBufferGetDataBuffer", "_CMSampleBufferGetSampleAttachmentsArray", "_CMTimeMultiply"]
+missing_total = 433
 
 [[game]]
 name = "Time Crisis 2nd Strike HD (iPad)"
@@ -1405,10 +1407,12 @@ frames = 600
 name = "Call of Duty: Black Ops Zombies 1.0.0"
 bundle_id = "com.activision.callofduty.blackopszombies"
 version = "1.0.0"
-score = 0
-status = "Does not load: guest window access of 4 bytes at offset 0x1e21000 past 0x541000"
+score = 2
+status = "Black screen"
 ipa = "CODBOZ-(com.activision.callofduty.blackopszombies)-1.0.0-(iOS_3.0)-0591a1d7fe6c56ed688e0cd5164ddfd4.ipa"
 frames = 600
+missing = ["_ABAddressBookAddRecord", "_ABAddressBookGetPersonWithRecordID", "_ABAddressBookRemoveRecord", "_ABAddressBookSave", "_ABMultiValueCreateMutableCopy", "_ABMultiValueRemoveValueAndLabelAtIndex", "_ABMultiValueReplaceValueAtIndex", "_ABPersonGetTypeOfProperty", "_ABRecordGetRecordType", "_ABRecordRemoveValue", "_CFDictionaryCreateMutableCopy", "_CFNetServiceGetDomain", "_CFNetServiceGetPortNumber", "_CFNetServiceGetTXTData", "_CFNetServiceGetTargetHost", "_CFNetServiceGetType", "_CFNetServiceSetTXTData", "_MPMoviePlayerNowPlayingMovieDidChangeNotification", "_UIImagePickerControllerMediaType", "_UIImagePickerControllerMediaURL", "_UIPasteboardTypeListString", "_UISaveVideoAtPathToSavedPhotosAlbum", "_UIVideoAtPathIsCompatibleWithSavedPhotosAlbum", "_getdomainname", "_kABHomeLabel", "_kABPersonAddressCityKey", "_kABPersonAddressCountryKey", "_kABPersonAddressProperty", "_kABPersonAddressStreetKey", "_kABPersonAddressZIPKey"]
+missing_total = 60
 
 [[game]]
 name = "Call of Duty"
