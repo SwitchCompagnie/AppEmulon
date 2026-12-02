@@ -375,6 +375,127 @@ fn key_raw_verify(m: &mut Machine) {
     m.ret_i32(if ok { ERR_SUCCESS } else { ERR_SSL_CRYPTO });
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CertData {
+    der: Vec<u8>,
+}
+
+fn der_element(b: &[u8], i: &mut usize) -> Option<(u8, usize, usize)> {
+    let tag = *b.get(*i)?;
+    *i += 1;
+    let len = der_length(b, i)?;
+    let start = *i;
+    if start.checked_add(len)? > b.len() {
+        return None;
+    }
+    *i = start + len;
+    Some((tag, start, len))
+}
+
+fn certificate_fields(der: &[u8]) -> Option<Vec<(u8, usize, usize)>> {
+    let mut i = 0;
+    let (tag, start, len) = der_element(der, &mut i)?;
+    if tag != 0x30 || start + len != der.len() {
+        return None;
+    }
+    let mut j = start;
+    let (tbs_tag, tbs_start, tbs_len) = der_element(der, &mut j)?;
+    if tbs_tag != 0x30 {
+        return None;
+    }
+    let (alg_tag, _, _) = der_element(der, &mut j)?;
+    let (sig_tag, _, _) = der_element(der, &mut j)?;
+    if alg_tag != 0x30 || sig_tag != 0x03 || j != start + len {
+        return None;
+    }
+    let mut k = tbs_start;
+    let mut fields = Vec::new();
+    while k < tbs_start + tbs_len {
+        fields.push(der_element(der, &mut k)?);
+    }
+    if fields.first().map(|f| f.0) == Some(0xa0) {
+        fields.remove(0);
+    }
+    if fields.len() < 6 {
+        return None;
+    }
+    Some(fields)
+}
+
+fn name_attribute(der: &[u8], name: (usize, usize), oid: &[u8]) -> Option<String> {
+    let mut i = name.0;
+    while i < name.0 + name.1 {
+        let (_, set_start, set_len) = der_element(der, &mut i)?;
+        let mut j = set_start;
+        while j < set_start + set_len {
+            let (_, seq_start, _) = der_element(der, &mut j)?;
+            let mut k = seq_start;
+            let (oid_tag, oid_start, oid_len) = der_element(der, &mut k)?;
+            let (value_tag, value_start, value_len) = der_element(der, &mut k)?;
+            if oid_tag == 0x06 && &der[oid_start..oid_start + oid_len] == oid {
+                let bytes = &der[value_start..value_start + value_len];
+                return Some(match value_tag {
+                    0x1e => {
+                        let units: Vec<u16> = bytes.chunks(2).map(|c| u16::from_be_bytes([c[0], *c.get(1).unwrap_or(&0)])).collect();
+                        String::from_utf16_lossy(&units)
+                    }
+                    _ => String::from_utf8_lossy(bytes).into_owned(),
+                });
+            }
+        }
+    }
+    None
+}
+
+fn cert_der(m: &mut Machine, cert: Id, func: &str) -> Vec<u8> {
+    match m.objc.host::<CertData>(cert) {
+        Some(c) => c.der.clone(),
+        None => m.crash(&format!("{func} on {cert:#x}, which is not a SecCertificate")),
+    }
+}
+
+fn certificate_create_with_data(m: &mut Machine) {
+    let (_allocator, data): (u32, Id) = m.args();
+    if data == NIL {
+        m.ret_u32(NIL);
+        return;
+    }
+    let der = crate::foundation::data::bytes_of(m, data);
+    if certificate_fields(&der).is_none() {
+        m.ret_u32(NIL);
+        return;
+    }
+    let cls = objc::class_named(m, "SecCertificate");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, CertData { der });
+    m.ret_u32(o);
+}
+
+fn certificate_copy_data(m: &mut Machine) {
+    let (cert,): (Id,) = m.args();
+    let der = cert_der(m, cert, "SecCertificateCopyData");
+    let r = crate::foundation::data::new_data(m, &der);
+    m.ret_u32(r);
+}
+
+fn certificate_copy_subject_summary(m: &mut Machine) {
+    let (cert,): (Id,) = m.args();
+    let der = cert_der(m, cert, "SecCertificateCopySubjectSummary");
+    let Some(fields) = certificate_fields(&der) else {
+        m.ret_u32(NIL);
+        return;
+    };
+    let subject = (fields[4].1, fields[4].2);
+    let summary = [&[0x55u8, 0x04, 0x03][..], &[0x55, 0x04, 0x0b], &[0x55, 0x04, 0x0a]]
+        .iter()
+        .find_map(|oid| name_attribute(&der, subject, oid));
+    let r = match summary {
+        Some(s) => new_string(m, &s),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
 fn key_block_size(m: &mut Machine) {
     let (key,): (Id,) = m.args();
     let Some(k) = m.objc.host::<KeyData>(key) else {
@@ -656,6 +777,9 @@ fn k_random_default(m: &mut Machine) -> GuestPtr {
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_SecCertificateCreateWithData", certificate_create_with_data),
+    ("_SecCertificateCopyData", certificate_copy_data),
+    ("_SecCertificateCopySubjectSummary", certificate_copy_subject_summary),
     ("_SecKeyGetBlockSize", key_block_size),
     ("_SecKeyRawVerify", key_raw_verify),
     ("_SecRandomCopyBytes", random_copy_bytes),
@@ -717,4 +841,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kUTTagClassMIMEType", k_tag_mime),
 ];
 
-pub const CLASSES: &[ClassTemplate] = &[ClassTemplate { name: "SecKey", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] }];
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate { name: "SecKey", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "SecCertificate", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+];

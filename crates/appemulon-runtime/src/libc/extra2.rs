@@ -645,6 +645,14 @@ fn dlsym(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn ptrace(m: &mut Machine) {
+    let (request, _pid, _addr, _data): (i32, i32, GuestPtr, i32) = m.args();
+    if request != 31 {
+        m.crash(&format!("ptrace request {request} is not implemented yet"));
+    }
+    m.ret_i32(0);
+}
+
 fn objc_terminate(m: &mut Machine) {
     m.crash("objc_terminate: the app terminated because of an uncaught exception");
 }
@@ -1009,6 +1017,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_shm_open", shm_open),
     ("_shm_unlink", shm_unlink),
     ("_dlsym", dlsym),
+    ("_ptrace", ptrace),
     ("_objc_terminate", objc_terminate),
     ("_getaddrinfo", getaddrinfo),
     ("_freeaddrinfo", freeaddrinfo),

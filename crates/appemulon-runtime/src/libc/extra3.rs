@@ -607,6 +607,7 @@ fn task_info(m: &mut Machine) {
     let (secs, usecs) = (cpu.floor() as u32, ((cpu - cpu.floor()) * 1e6) as u32);
     let words: Vec<u32> = match flavor {
         4 => vec![0, virt as u32, resident as u32, secs, usecs, 0, 0, 1],
+        18 => vec![0, virt as u32, (virt >> 32) as u32, resident as u32, (resident >> 32) as u32, secs, usecs, 0, 0, 1],
         20 => vec![virt as u32, (virt >> 32) as u32, resident as u32, (resident >> 32) as u32, resident as u32, (resident >> 32) as u32, secs, usecs, 0, 0, 1, 0],
         17 => {
             let p = super::system::all_image_infos(m);

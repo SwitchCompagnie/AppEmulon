@@ -4,6 +4,7 @@ use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, 
 use std::collections::HashMap;
 
 const Z_OK: i32 = 0;
+const Z_ERRNO: i32 = -1;
 const Z_STREAM_END: i32 = 1;
 const Z_STREAM_ERROR: i32 = -2;
 const Z_DATA_ERROR: i32 = -3;
@@ -74,6 +75,16 @@ pub struct State {
 struct GzFile {
     data: Vec<u8>,
     pos: usize,
+    output: Option<GzOutput>,
+    error: i32,
+    message: GuestPtr,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct GzOutput {
+    host: std::path::PathBuf,
+    level: u32,
+    append: bool,
 }
 
 fn adler32(mut a: u32, data: &[u8]) -> u32 {
@@ -582,19 +593,93 @@ fn gz_decode(raw: Vec<u8>) -> Option<Vec<u8>> {
 fn gzopen(m: &mut Machine) {
     let (path, mode): (GuestPtr, GuestPtr) = m.args();
     let mode = m.mem().cstr(mode);
-    if mode.contains('w') || mode.contains('a') || mode.contains('+') {
-        m.crash(&format!("gzopen with mode \"{mode}\" (writing) is not implemented yet"));
-    }
     let p = m.mem().cstr(path);
-    let data = m.fs.resolve(&p).and_then(|h| std::fs::read(h.host).ok()).and_then(gz_decode);
+    if mode.contains('+') {
+        crate::libc::set_errno(m, 22);
+        m.ret_u32(0);
+        return;
+    }
+    let writing = mode.contains('w') || mode.contains('a');
+    let output = if writing {
+        let Some(h) = m.fs.resolve(&p) else {
+            crate::libc::set_errno(m, 2);
+            m.ret_u32(0);
+            return;
+        };
+        if !h.writable {
+            crate::libc::set_errno(m, 13);
+            m.ret_u32(0);
+            return;
+        }
+        let append = mode.contains('a');
+        let created = if append { std::fs::OpenOptions::new().append(true).create(true).open(&h.host) } else { std::fs::File::create(&h.host) };
+        if created.is_err() {
+            crate::libc::set_errno(m, 2);
+            m.ret_u32(0);
+            return;
+        }
+        let level = mode.chars().find_map(|c| c.to_digit(10)).unwrap_or(6);
+        Some(GzOutput { host: h.host, level, append })
+    } else {
+        None
+    };
+    let data = if writing { Some(Vec::new()) } else { m.fs.resolve(&p).and_then(|h| std::fs::read(h.host).ok()).and_then(gz_decode) };
     let Some(data) = data else {
         m.ret_u32(0);
         return;
     };
     let f = m.heap.alloc(16);
     m.mem_mut().fill(f, 0, 16);
-    m.fw.zlib.gz_files.insert(f, GzFile { data, pos: 0 });
+    m.fw.zlib.gz_files.insert(f, GzFile { data, pos: 0, output, error: Z_OK, message: 0 });
     m.ret_u32(f);
+}
+
+fn gzwrite(m: &mut Machine) {
+    let (f, buf, len): (GuestPtr, GuestPtr, u32) = m.args();
+    let bytes = m.mem().bytes(buf, len).to_vec();
+    let Some(g) = m.fw.zlib.gz_files.get_mut(&f) else {
+        m.ret_i32(0);
+        return;
+    };
+    if g.output.is_none() {
+        g.error = Z_STREAM_ERROR;
+        m.ret_i32(0);
+        return;
+    }
+    g.data.extend_from_slice(&bytes);
+    m.ret_i32(len as i32);
+}
+
+fn gzerror(m: &mut Machine) {
+    let (f, errnum): (GuestPtr, GuestPtr) = m.args();
+    let Some(err) = m.fw.zlib.gz_files.get(&f).map(|g| g.error) else {
+        if errnum != 0 {
+            m.mem_mut().write_u32(errnum, Z_STREAM_ERROR as u32);
+        }
+        m.ret_u32(0);
+        return;
+    };
+    if errnum != 0 {
+        m.mem_mut().write_u32(errnum, err as u32);
+    }
+    let text = match err {
+        Z_OK => "",
+        Z_STREAM_ERROR => "stream error",
+        _ => "file error",
+    };
+    let cached = m.fw.zlib.gz_files.get(&f).map(|g| g.message).unwrap_or(0);
+    let p = if cached != 0 {
+        cached
+    } else {
+        let p = m.heap.alloc(32);
+        if let Some(g) = m.fw.zlib.gz_files.get_mut(&f) {
+            g.message = p;
+        }
+        p
+    };
+    m.mem_mut().write_bytes(p, text.as_bytes());
+    m.mem_mut().write_u8(p + text.len() as u32, 0);
+    m.ret_u32(p);
 }
 
 fn gzread(m: &mut Machine) {
@@ -612,12 +697,27 @@ fn gzread(m: &mut Machine) {
 
 fn gzclose(m: &mut Machine) {
     let (f,): (GuestPtr,) = m.args();
-    if m.fw.zlib.gz_files.remove(&f).is_none() {
+    let Some(g) = m.fw.zlib.gz_files.remove(&f) else {
         m.ret_i32(Z_STREAM_ERROR);
         return;
+    };
+    if g.message != 0 {
+        m.heap.free(g.message);
     }
     m.heap.free(f);
-    m.ret_i32(Z_OK);
+    let mut r = Z_OK;
+    if let Some(out) = g.output {
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), Compression::new(out.level.min(9)));
+        let packed = std::io::Write::write_all(&mut enc, &g.data).ok().and_then(|_| enc.finish().ok());
+        let written = packed.and_then(|bytes| {
+            let file = if out.append { std::fs::OpenOptions::new().append(true).create(true).open(&out.host) } else { std::fs::File::create(&out.host) };
+            file.ok().and_then(|mut fh| std::io::Write::write_all(&mut fh, &bytes).ok())
+        });
+        if written.is_none() {
+            r = Z_ERRNO;
+        }
+    }
+    m.ret_i32(r);
 }
 
 fn zlib_version(m: &mut Machine) {
@@ -648,6 +748,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_gzopen", gzopen),
     ("_gzread", gzread),
     ("_gzclose", gzclose),
+    ("_gzwrite", gzwrite),
+    ("_gzerror", gzerror),
 ];
 
 crate::unsaveable!(Inflate, "a zlib inflate stream is open");

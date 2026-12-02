@@ -179,6 +179,16 @@ pub fn alloc_fd(m: &mut Machine, fd: Fd) -> i32 {
     n
 }
 
+fn open_dprotected_np(m: &mut Machine) {
+    let (_path, _flags, class, _dpflags): (GuestPtr, i32, i32, i32) = m.args();
+    if !(0..=7).contains(&class) {
+        set_errno(m, 22);
+        m.ret_i32(-1);
+        return;
+    }
+    open(m);
+}
+
 fn open(m: &mut Machine) {
     let (path, flags, _mode): (GuestPtr, i32, u32) = m.args();
     let Some(path) = super::user_path(m, path) else {
@@ -1002,6 +1012,7 @@ fn getservbyname(m: &mut Machine) {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_open", open),
+    ("_open_dprotected_np", open_dprotected_np),
     ("_close", close),
     ("_pipe", pipe),
     ("_socketpair", socketpair),
