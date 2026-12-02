@@ -284,6 +284,7 @@ fn hsb_d1(m: &mut Machine) {
     if native(m, this) {
         return native_d1(m);
     }
+    filebuf_release(m, this);
     m.ret_u32(this);
 }
 
@@ -291,6 +292,9 @@ fn hsb_d0(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     if native(m, this) {
         return native_d0(m);
+    }
+    if standalone_filebuf(m, this).is_some() {
+        return filebuf_dtor_deleting(m);
     }
     m.crash("deleting a std::basic_stringbuf/basic_filebuf that is embedded in a stream object");
 }
@@ -2083,6 +2087,65 @@ fn filebuf_close(m: &mut Machine) {
     m.ret_u32(if had { buf } else { 0 });
 }
 
+fn standalone_filebuf(m: &Machine, buf: GuestPtr) -> Option<GuestPtr> {
+    let ios = m.fw.cxx.streams.buf_to_ios.get(&buf).copied()?;
+    let st = m.fw.cxx.streams.by_ios.get(&ios)?;
+    (st.object == buf).then_some(ios)
+}
+
+fn filebuf_ctor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    init_streambuf(m, this, FILEBUF_SIZE);
+    let ios = m.heap.alloc(IOS_SIZE);
+    m.mem_mut().fill(ios, 0, IOS_SIZE);
+    ios_fields(m, ios, this);
+    register(m, this, ios, this, Backing::File { file: None });
+    m.ret_u32(this);
+}
+
+fn filebuf_release(m: &mut Machine, this: GuestPtr) {
+    if let Some(ios) = standalone_filebuf(m, this) {
+        unregister_ios(m, ios);
+        m.heap.free(ios);
+    }
+}
+
+fn filebuf_dtor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    filebuf_release(m, this);
+    m.ret_u32(this);
+}
+
+fn filebuf_dtor_deleting(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    filebuf_release(m, this);
+    if !m.heap.free(this) {
+        m.crash(&format!("deleting std::basic_filebuf {this:#x} that was not allocated with operator new"));
+    }
+}
+
+fn istream_ctor_complete(m: &mut Machine) {
+    let (this, sb): (GuestPtr, GuestPtr) = m.args();
+    let vt = vtable(m, "istream.complete", 8, 0);
+    let ios_vt = vtable(m, "istream.complete.ios", 0, -8);
+    m.mem_mut().write_u32(this, vt);
+    m.mem_mut().write_u32(this + 4, 0);
+    m.mem_mut().fill(this + 8, 0, IOS_SIZE);
+    m.mem_mut().write_u32(this + 8, ios_vt);
+    ios_fields(m, this + 8, sb);
+    m.ret_u32(this);
+}
+
+fn ios_fill(m: &mut Machine) {
+    let (ios,): (GuestPtr,) = m.args();
+    if m.mem().read_u8(ios + IOS_FILL_INIT) == 0 {
+        m.mem_mut().write_u8(ios + IOS_FILL, b' ');
+        m.mem_mut().write_u8(ios + IOS_FILL_INIT, 1);
+    }
+    let r = m.mem().read_u8(ios + IOS_FILL);
+    m.ret_u32(r as i8 as i32 as u32);
+}
+
 fn is_get_char(m: &mut Machine) {
     let (is, out): (GuestPtr, GuestPtr) = m.args();
     let ios = ios_of(m, is);
@@ -2674,6 +2737,13 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt8ios_baseD2Ev", ios_base_dtor),
     ("__ZNSt13basic_filebufIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode", filebuf_open),
     ("__ZNSt13basic_filebufIcSt11char_traitsIcEE5closeEv", filebuf_close),
+    ("__ZNSt13basic_filebufIcSt11char_traitsIcEEC1Ev", filebuf_ctor),
+    ("__ZNSt13basic_filebufIcSt11char_traitsIcEEC2Ev", filebuf_ctor),
+    ("__ZNSt13basic_filebufIcSt11char_traitsIcEED1Ev", filebuf_dtor),
+    ("__ZNSt13basic_filebufIcSt11char_traitsIcEED2Ev", filebuf_dtor),
+    ("__ZNSt13basic_filebufIcSt11char_traitsIcEED0Ev", filebuf_dtor_deleting),
+    ("__ZNSiC1EPSt15basic_streambufIcSt11char_traitsIcEE", istream_ctor_complete),
+    ("__ZNKSt9basic_iosIcSt11char_traitsIcEE4fillEv", ios_fill),
     ("__ZNSi3getERc", is_get_char),
     ("__ZNSi5seekgExSt12_Ios_Seekdir", is_seekg_dir),
     ("__ZNSi5seekgESt4fposI11__mbstate_tE", is_seekg_pos),
@@ -3248,4 +3318,40 @@ fn osstream_ztv(m: &mut Machine) -> GuestPtr {
 
 fn sstream_ztv(m: &mut Machine) -> GuestPtr {
     vtable_group(m, "stringstream.ztv")
+}
+
+
+#[cfg(test)]
+mod filebuf_tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn standalone_filebuf_writes_and_reads_through_an_istream() {
+        let mut b = Bench::new();
+        let buf = b.alloc(super::FILEBUF_SIZE);
+        assert_eq!(b.call_u32("__ZNSt13basic_filebufIcSt11char_traitsIcEEC1Ev", &[buf]), buf);
+        let home = b.m.fs.guest_home().trim_end_matches('/').to_string();
+        let path = b.cstr(&format!("{home}/Documents/filebuf.txt"));
+        assert_eq!(b.call_u32("__ZNKSt13basic_filebufIcSt11char_traitsIcEE7is_openEv", &[buf]) & 0xff, 0);
+        assert_eq!(b.call_u32("__ZNSt13basic_filebufIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode", &[buf, path, 48]), buf);
+        assert_eq!(b.call_u32("__ZNKSt13basic_filebufIcSt11char_traitsIcEE7is_openEv", &[buf]) & 0xff, 1);
+        let text = b.cstr("42 world");
+        let vt = b.read_u32(buf);
+        let xsputn = b.read_u32(vt + 12 * 4);
+        assert_eq!(b.m.call_guest(xsputn, &[buf, text, 8]).0, 8);
+        assert_eq!(b.call_u32("__ZNSt13basic_filebufIcSt11char_traitsIcEE5closeEv", &[buf]), buf);
+        assert_eq!(b.call_u32("__ZNSt13basic_filebufIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode", &[buf, path, 8]), buf);
+        let is = b.alloc(8 + super::IOS_SIZE);
+        assert_eq!(b.call_u32("__ZNSiC1EPSt15basic_streambufIcSt11char_traitsIcEE", &[is, buf]), is);
+        let out = b.alloc(4);
+        b.call_u32("__ZNSirsERi", &[is, out]);
+        assert_eq!(b.read_u32(out), 42);
+        assert_eq!(b.read_u32(is + 8 + super::IOS_STATE), 0);
+        assert_eq!(b.call_u32("__ZNKSt9basic_iosIcSt11char_traitsIcEE4fillEv", &[is + 8]), b' ' as u32);
+        let underflow = b.read_u32(vt + 9 * 4);
+        assert_eq!(b.m.call_guest(underflow, &[buf]).0, b' ' as u32);
+        b.call_u32("__ZNSiD1Ev", &[is]);
+        assert_eq!(b.call_u32("__ZNSt13basic_filebufIcSt11char_traitsIcEED1Ev", &[buf]), buf);
+        assert!(!b.m.fw.cxx.streams.buf_to_ios.contains_key(&buf));
+    }
 }
