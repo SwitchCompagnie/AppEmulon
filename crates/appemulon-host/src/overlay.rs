@@ -263,9 +263,80 @@ impl Overlay {
     }
 }
 
+const DOT_RADIUS: f32 = 7.0;
+const DOT_RING: f32 = 1.5;
+const DOT_EDGE: [u8; 3] = [18, 16, 28];
+const DOT_FILL: [u8; 3] = [236, 232, 250];
+
+fn dot_spans(radius: f32) -> Vec<(i32, i32)> {
+    let r = radius.ceil() as i32;
+    (-r..=r)
+        .filter_map(|dy| {
+            let y = dy as f32;
+            let half = (radius * radius - y * y).max(0.0).sqrt();
+            (half >= 0.5).then(|| (dy, half.round() as i32))
+        })
+        .collect()
+}
+
+pub fn dots(g: &gl::Gles2, points: &[(f32, f32)], left: i32, area: (i32, i32)) {
+    if points.is_empty() {
+        return;
+    }
+    let (aw, ah) = area;
+    let layers = [(dot_spans(DOT_RADIUS), DOT_EDGE), (dot_spans(DOT_RADIUS - DOT_RING), DOT_FILL)];
+    unsafe {
+        let mut draw = 0i32;
+        g.GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut draw);
+        let scissor_on = g.IsEnabled(gl::SCISSOR_TEST) != 0;
+        let mut scissor = [0i32; 4];
+        g.GetIntegerv(gl::SCISSOR_BOX, scissor.as_mut_ptr());
+        let mut clear = [0f32; 4];
+        g.GetFloatv(gl::COLOR_CLEAR_VALUE, clear.as_mut_ptr());
+        let mut mask = [0u8; 4];
+        g.GetBooleanv(gl::COLOR_WRITEMASK, mask.as_mut_ptr());
+        g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, 0);
+        g.ColorMask(1, 1, 1, 1);
+        g.Enable(gl::SCISSOR_TEST);
+        for (nx, ny) in points {
+            let cx = left + (nx.clamp(0.0, 1.0) * aw as f32).round() as i32;
+            let cy = ah - (ny.clamp(0.0, 1.0) * ah as f32).round() as i32;
+            for (spans, c) in &layers {
+                g.ClearColor(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 1.0);
+                for (dy, half) in spans {
+                    let x0 = (cx - half).max(left);
+                    let x1 = (cx + half).min(left + aw);
+                    let y = cy + dy;
+                    if x1 > x0 && (0..ah).contains(&y) {
+                        g.Scissor(x0, y, x1 - x0, 1);
+                        g.Clear(gl::COLOR_BUFFER_BIT);
+                    }
+                }
+            }
+        }
+        g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, draw as u32);
+        if !scissor_on {
+            g.Disable(gl::SCISSOR_TEST);
+        }
+        g.Scissor(scissor[0], scissor[1], scissor[2], scissor[3]);
+        g.ClearColor(clear[0], clear[1], clear[2], clear[3]);
+        g.ColorMask(mask[0], mask[1], mask[2], mask[3]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dot_is_round_and_symmetric() {
+        let spans = dot_spans(DOT_RADIUS);
+        let widest = spans.iter().map(|s| s.1).max().unwrap_or(0);
+        assert_eq!(widest, DOT_RADIUS.round() as i32);
+        assert!(spans.iter().all(|(dy, h)| spans.contains(&(-dy, *h))));
+        let top = spans.iter().find(|s| s.0 == spans[0].0).map(|s| s.1).unwrap_or(0);
+        assert!(top < widest);
+    }
 
     #[test]
     fn every_glyph_fits_five_columns() {

@@ -108,10 +108,17 @@ fn pump_phone(m: &mut Machine, events: &mut Vec<appemulon_host::HostEvent>) {
         return;
     };
     sh.display = (dw.round() as u32, dh.round() as u32);
-    for (phase, x, y) in sh.touches.drain(..) {
-        events.push(appemulon_host::HostEvent::Touch { phase, x, y });
-    }    m.fw.uikit.phone_gravity = sh.gravity.map(|g| (g[0], g[1], g[2]));
+    sh.orientation = m.fw.uikit.device_orientation;
+    for (id, phase, x, y) in sh.touches.drain(..) {
+        events.push(appemulon_host::HostEvent::Finger { id, phase, x, y });
+    }
+    m.fw.uikit.phone_gravity = sh.gravity.map(|g| (g[0], g[1], g[2]));
     m.fw.uikit.phone_rotation = (sh.rotation[0], sh.rotation[1], sh.rotation[2]);
+    let points = sh.held_points();
+    drop(sh);
+    if let Some(host) = m.fw.uikit.host.as_mut() {
+        host.set_touch_points(points);
+    }
 }
 
 fn orientation_file(m: &Machine) -> std::path::PathBuf {
