@@ -11,6 +11,7 @@ mod runner;
 mod saves;
 mod theme;
 mod ui;
+mod update;
 
 fn main() -> eframe::Result {
     ui::run()

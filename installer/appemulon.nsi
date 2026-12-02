@@ -45,9 +45,45 @@ VIAddVersionKey "LegalCopyright" "The AppEmulon contributors"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "French"
 
+LangString CLOSE_APP ${LANG_ENGLISH} "AppEmulon is still running. Close it, then click Retry."
+LangString CLOSE_APP ${LANG_FRENCH} "AppEmulon est toujours ouvert. Fermez-le puis cliquez sur Recommencer."
+
+Function WaitForFile
+  Exch $0
+  Push $1
+  Push $2
+  StrCpy $1 0
+  try:
+    IfFileExists "$0" 0 free
+    ClearErrors
+    FileOpen $2 "$0" a
+    IfErrors busy
+    FileClose $2
+    Goto free
+  busy:
+    IntOp $1 $1 + 1
+    IntCmp $1 40 ask
+    Sleep 250
+    Goto try
+  ask:
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(CLOSE_APP)" IDRETRY again
+    Abort
+  again:
+    StrCpy $1 0
+    Goto try
+  free:
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
 Section "${APP}" SecMain
   SectionIn RO
   SetOutPath "$INSTDIR"
+  Push "$INSTDIR\appemulon-launcher.exe"
+  Call WaitForFile
+  Push "$INSTDIR\appemulon.exe"
+  Call WaitForFile
   File "${ROOT}\target\release\appemulon.exe"
   File "${ROOT}\target\release\appemulon-launcher.exe"
   File "/oname=README.md" "${ROOT}\README.md"
@@ -86,6 +122,20 @@ LangString DESC_MAIN ${LANG_ENGLISH} "The AppEmulon launcher and emulator."
 LangString DESC_MAIN ${LANG_FRENCH} "Le launcher et l'emulateur AppEmulon."
 LangString DESC_DESKTOP ${LANG_ENGLISH} "Put an AppEmulon shortcut on the desktop."
 LangString DESC_DESKTOP ${LANG_FRENCH} "Ajoute un raccourci AppEmulon sur le bureau."
+
+Function .onInit
+  IfSilent 0 done
+  ReadRegStr $0 HKCU "Software\${APP}" "InstallDir"
+  StrCmp $0 "" done
+  IfFileExists "$DESKTOP\${APP}.lnk" done
+  SectionSetFlags ${SecDesktop} 0
+  done:
+FunctionEnd
+
+Function .onInstSuccess
+  IfSilent 0 +2
+  Exec '"$INSTDIR\appemulon-launcher.exe"'
+FunctionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} $(DESC_MAIN)
