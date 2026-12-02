@@ -64,6 +64,7 @@ pub mod opt_moment {
     }
 }
 
+#[inline(never)]
 fn anchor() {}
 
 fn anchor_addr() -> i64 {
