@@ -163,6 +163,14 @@ fn current_calendar(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn copy_calendar(m: &mut Machine) {
+    let (this, _sel, _zone): (Id, Sel, u32) = m.args();
+    let cls = crate::objc::isa(m, this);
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, CalendarData);
+    m.ret_u32(o);
+}
+
 fn init_calendar(m: &mut Machine) {
     let (this, _sel, _ident): (Id, Sel, Id) = m.args();
     m.objc.set_host(this, CalendarData);
@@ -667,6 +675,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
         instance_methods: &[
             ("initWithCalendarIdentifier:", init_calendar),
+            ("copyWithZone:", copy_calendar),
             ("components:fromDate:", components_from_date),
             ("components:fromDate:toDate:options:", components_between),
             ("dateByAddingComponents:toDate:options:", date_by_adding),
