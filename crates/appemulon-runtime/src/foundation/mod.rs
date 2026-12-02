@@ -73,6 +73,8 @@ pub struct State {
     pub io: io::State,
     pub uncaught_handler: GuestPtr,
     pub interned: HashMap<String, Id>,
+    #[serde(default)]
+    pub small_numbers: HashMap<(bool, i64), Id>,
     pub deferred_free: Vec<GuestPtr>,
     pub pool_objects: std::collections::HashMap<u32, Vec<Id>>,
     pub observers: Vec<kvo::Observer>,

@@ -1055,6 +1055,15 @@ ipa = "RCT-(com.atari.mobile.rctride)-1.1.1-(iOS_5.0)-5d1f847d2908188ac15bbd4697
 frames = 600
 
 [[game]]
+name = "RollerCoaster Tycoon Classic"
+bundle_id = "com.atari.mobile.rctclassic"
+version = "1.1.4"
+score = 3
+status = "Main menu and expansion shop; slow (about 5 fps)"
+ipa = "RollerCoaster Tycoon Classic v1.1.4.ipa"
+frames = 300
+
+[[game]]
 name = "Voltron: Defender of the Universe"
 bundle_id = "com.sonypicturestelevision.internal.voltron"
 version = "1.0"

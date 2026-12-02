@@ -136,8 +136,36 @@ pub fn number_of(m: &mut Machine, id: Id) -> Option<NumberData> {
     None
 }
 
+fn small_key(n: NumberData) -> Option<(bool, i64)> {
+    match n {
+        NumberData::Int(v) if (-1..=12).contains(&v) => Some((false, v)),
+        NumberData::UInt(v) if v <= 12 => Some((true, v as i64)),
+        _ => None,
+    }
+}
+
+fn cached_small(m: &mut Machine, cls: Class, n: NumberData) -> Option<Id> {
+    let key = small_key(n)?;
+    let base = objc::class_named(m, "NSNumber");
+    if cls != base {
+        return None;
+    }
+    if let Some(o) = m.fw.foundation.small_numbers.get(&key).copied() {
+        objc::raw_retain(m, o);
+        return Some(o);
+    }
+    let o = alloc_object(m, base);
+    m.objc.set_host(o, n);
+    objc::raw_retain(m, o);
+    m.fw.foundation.small_numbers.insert(key, o);
+    Some(o)
+}
+
 pub fn new_number(m: &mut Machine, n: NumberData) -> Id {
     let cls = objc::class_named(m, "NSNumber");
+    if let Some(o) = cached_small(m, cls, n) {
+        return o;
+    }
     let o = alloc_object(m, cls);
     m.objc.set_host(o, n);
     o
@@ -150,6 +178,9 @@ pub fn new_number_autoreleased(m: &mut Machine, n: NumberData) -> Id {
 
 fn make(m: &mut Machine, recv: Id, n: NumberData) -> Id {
     let cls = if m.objc.is_class(recv) { recv } else { isa(m, recv) };
+    if let Some(o) = cached_small(m, cls, n) {
+        return autorelease(m, o);
+    }
     let o = alloc_object(m, cls);
     m.objc.set_host(o, n);
     autorelease(m, o)
@@ -171,6 +202,12 @@ macro_rules! initer {
         fn $name(m: &mut Machine) {
             let (this, _sel, v): (Id, Sel, $t) = m.args();
             let f: fn($t) -> NumberData = $wrap;
+            let cls = isa(m, this);
+            if let Some(o) = cached_small(m, cls, f(v)) {
+                objc::release(m, this);
+                m.ret_u32(o);
+                return;
+            }
             m.objc.set_host(this, f(v));
             m.ret_u32(this);
         }

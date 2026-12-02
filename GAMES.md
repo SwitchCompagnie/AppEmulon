@@ -79,6 +79,7 @@ The table below is generated from [`compat/games.toml`](compat/games.toml) with 
 | Lost Oddies | 1.0.3 | 3/10 | Main menu |
 | The Dark Knight Rises | 1.0.0 | 3/10 | Main menu (first loading takes about a minute and a half) |
 | Battlefield: Bad Company 2 (iPad) | 1.0.2 | 3/10 | Main menu |
+| RollerCoaster Tycoon Classic | 1.1.4 | 3/10 | Main menu and expansion shop; slow (about 5 fps) |
 | Voltron: Defender of the Universe | 1.0 | 3/10 | Main menu |
 | Asphalt 7: Heat | 1.0.0 | 2/10 | Reaches the title screen (first start takes about a minute) |
 | Iron Man 2 HD (iPad) | 1.0.0 | 2/10 | Reaches the title screen (use the turn button on the left to hold it upright) |
