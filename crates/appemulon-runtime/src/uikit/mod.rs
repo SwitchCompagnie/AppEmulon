@@ -1,4 +1,5 @@
 pub mod alert_dialog;
+pub mod alertcontroller;
 pub mod animation;
 pub mod more;
 pub mod app;
@@ -163,6 +164,7 @@ pub struct State {
     pub spinner_data: HashMap<Id, misc::SpinnerData>,
     pub webview_data: HashMap<Id, misc::WebViewData>,
     pub alert_data: HashMap<Id, misc::AlertData>,
+    pub input_mode: Id,
     pub animation_stack: Vec<Animation>,
     pub status_bar_hidden: bool,
     pub status_bar_orientation: i32,
@@ -406,6 +408,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     more::CLASSES,
     storyboard::CLASSES,
     glkit::CLASSES,
+    alertcontroller::CLASSES,
 ];
 
 fn ui_rect_fill(m: &mut Machine) {

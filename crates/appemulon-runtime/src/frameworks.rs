@@ -61,6 +61,7 @@ pub mod openal;
 pub mod social;
 pub mod sqlite;
 pub mod zlib;
+pub mod watchconnectivity;
 
 pub type DataFn = fn(&mut Machine) -> GuestPtr;
 
@@ -104,6 +105,7 @@ pub struct State {
     pub devices: devices::State,
     pub localnet: localnet::State,
     pub eventkit: eventkit::State,
+    pub watch: watchconnectivity::State,
     pub net: crate::net::State,
 }
 
@@ -287,5 +289,6 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(addressbook::CLASSES);
     v.push(assetslibrary::CLASSES);
     v.push(assetreader::CLASSES);
+    v.push(watchconnectivity::CLASSES);
     v
 }

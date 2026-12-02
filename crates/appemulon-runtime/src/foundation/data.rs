@@ -225,8 +225,11 @@ fn init_with_length(m: &mut Machine) {
 }
 
 fn init_with_capacity(m: &mut Machine) {
-    let (this, _sel, _cap): (Id, Sel, u32) = m.args();
+    let (this, _sel, cap): (Id, Sel, u32) = m.args();
     store(m, this, &[]);
+    if cap > 0 {
+        ensure_cap(m, this, cap);
+    }
     m.ret_u32(this);
 }
 

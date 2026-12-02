@@ -511,7 +511,11 @@ fn init_with_url(m: &mut Machine) {
 
 fn preload_content(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if movie(m, this).url == NIL || !prepare(m, this) {
+    if movie(m, this).url == NIL {
+        return;
+    }
+    post(m, this, "MPMoviePlayerNowPlayingMovieDidChangeNotification", NIL);
+    if !prepare(m, this) {
         return;
     }
     let autoplay = crate::uikit::linked_sdk_version(m) >= (3, 2) && movie(m, this).autoplay && movie(m, this).state == 0 && movie(m, this).position == 0.0;

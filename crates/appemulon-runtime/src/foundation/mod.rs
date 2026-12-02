@@ -51,6 +51,7 @@ pub mod netobj;
 pub mod ops;
 pub mod timezone;
 pub mod url;
+pub mod urlcomponents;
 pub mod util;
 pub mod value;
 pub mod xmlparser;
@@ -112,6 +113,7 @@ pub struct State {
     #[serde(default)]
     pub notification_queues: HashMap<u32, Id>,
     pub locale: Id,
+    pub current_activity: Id,
     pub predefined_charsets: HashMap<u32, Id>,
     #[serde(skip)]
     pub strings_tables: HashMap<(String, String), Option<std::rc::Rc<::plist::Dictionary>>>,
@@ -605,6 +607,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     locale::CLASSES,
     cache::CLASSES,
     url::CLASSES,
+    urlcomponents::CLASSES,
     lock::CLASSES,
     timezone::CLASSES,
     formatter::CLASSES,

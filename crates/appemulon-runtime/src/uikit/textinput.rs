@@ -1149,9 +1149,43 @@ const VIEW: &[(&str, crate::HostFn)] = &[
     ("dealloc", text_view_dealloc),
 ];
 
+fn current_input_mode_object(m: &mut Machine, cls: objc::Class) -> Id {
+    if m.fw.uikit.input_mode == NIL {
+        let o = objc::alloc_object(m, cls);
+        m.fw.uikit.input_mode = o;
+    }
+    m.fw.uikit.input_mode
+}
+
+fn current_input_mode(m: &mut Machine) {
+    let (cls, _sel): (objc::Class, Sel) = m.args();
+    let r = current_input_mode_object(m, cls);
+    m.ret_u32(r);
+}
+
+fn active_input_modes(m: &mut Machine) {
+    let (cls, _sel): (objc::Class, Sel) = m.args();
+    let mode = current_input_mode_object(m, cls);
+    let r = crate::foundation::array::new_array_autoreleased(m, &[mode]);
+    m.ret_u32(r);
+}
+
+fn input_mode_primary_language(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let tag = crate::foundation::locale::LOCALE_ID.replace('_', "-");
+    let r = new_autoreleased(m, &tag);
+    m.ret_u32(r);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "UITextField", superclass: Some("UIControl"), class_methods: &[], instance_methods: FIELD },
     ClassTemplate { name: "UITextView", superclass: Some("UIScrollView"), class_methods: &[], instance_methods: VIEW },
+    ClassTemplate {
+        name: "UITextInputMode",
+        superclass: Some("NSObject"),
+        class_methods: &[("currentInputMode", current_input_mode), ("activeInputModes", active_input_modes)],
+        instance_methods: &[("primaryLanguage", input_mode_primary_language)],
+    },
 ];
 
 pub const CATEGORIES: &[objc::CategoryTemplate] = &[

@@ -557,6 +557,10 @@ impl Machine {
     pub fn rewind_host_call(&mut self) {
         let pc = self.cpu.pc();
         self.cpu.set_pc_with_thumb(pc - 4);
+        self.restore_entry_args();
+    }
+
+    pub(crate) fn restore_entry_args(&mut self) {
         if let Some(args) = self.entry_args.last().copied() {
             for (i, w) in args.iter().enumerate() {
                 self.cpu.set_reg(i, *w);
@@ -685,6 +689,9 @@ impl Machine {
             self.call_guest(init, &[argc, argv, envp, apple]);
         }
         let entry = self.dyld.image.entry_pc as u32;
+        for (i, v) in [argc, argv, envp, apple].iter().enumerate() {
+            self.cpu.set_reg(i, *v);
+        }
         self.cpu.set_reg(14, self.dyld.return_trampoline);
         self.cpu.set_pc_with_thumb(entry);
         self.run_until_return();

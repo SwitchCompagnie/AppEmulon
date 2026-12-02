@@ -442,12 +442,173 @@ fn loc_distance(m: &mut Machine) {
     let (this, _sel, other): (Id, Sel, Id) = m.args();
     let a = location(m, this);
     let b = location(m, other);
-    let (p1, p2) = (a.lat.to_radians(), b.lat.to_radians());
-    let dp = (b.lat - a.lat).to_radians();
-    let dl = (b.lon - a.lon).to_radians();
-    let h = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
-    let r = 2.0 * 6_371_000.0 * h.sqrt().atan2((1.0 - h).sqrt());
+    let r = great_circle_distance(a.lat, a.lon, b.lat, b.lon);
     m.ret_f64(r);
+}
+
+fn great_circle_distance(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
+    let dp = (lat2 - lat1).to_radians();
+    let dl = (lon2 - lon1).to_radians();
+    let h = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
+    2.0 * 6_371_000.0 * h.sqrt().atan2((1.0 - h).sqrt())
+}
+
+const CL_ERROR_REGION_MONITORING_DENIED: i32 = 4;
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct RegionData {
+    lat: f64,
+    lon: f64,
+    radius: f64,
+    identifier: Id,
+    notify_entry: bool,
+    notify_exit: bool,
+}
+
+fn region(m: &mut Machine, this: Id) -> &mut RegionData {
+    if m.objc.host::<RegionData>(this).is_none() {
+        m.objc.set_host(this, RegionData { notify_entry: true, notify_exit: true, ..Default::default() });
+    }
+    m.objc.host_mut::<RegionData>(this).expect("region")
+}
+
+fn region_init(m: &mut Machine) {
+    let (this, _sel, lat, lon, radius, identifier): (Id, Sel, f64, f64, f64, Id) = m.args();
+    let identifier = if identifier == NIL { NIL } else { msg(m, identifier, "copy", &[]) };
+    m.objc.set_host(this, RegionData { lat, lon, radius, identifier, notify_entry: true, notify_exit: true });
+    m.ret_u32(this);
+}
+
+fn region_center(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let (lat, lon) = {
+        let r = region(m, this);
+        (r.lat, r.lon)
+    };
+    m.mem_mut().write_f64(dest, lat);
+    m.mem_mut().write_f64(dest + 8, lon);
+}
+
+fn region_radius(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = region(m, this).radius;
+    m.ret_f64(r);
+}
+
+fn region_identifier(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = region(m, this).identifier;
+    m.ret_u32(r);
+}
+
+fn region_contains(m: &mut Machine) {
+    let (this, _sel, lat, lon): (Id, Sel, f64, f64) = m.args();
+    let (clat, clon, radius) = {
+        let r = region(m, this);
+        (r.lat, r.lon, r.radius)
+    };
+    let inside = great_circle_distance(clat, clon, lat, lon) <= radius;
+    m.ret_bool(inside);
+}
+
+fn region_notify_entry(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = region(m, this).notify_entry;
+    m.ret_bool(r);
+}
+
+fn region_set_notify_entry(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    region(m, this).notify_entry = v;
+}
+
+fn region_notify_exit(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = region(m, this).notify_exit;
+    m.ret_bool(r);
+}
+
+fn region_set_notify_exit(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    region(m, this).notify_exit = v;
+}
+
+fn region_is_equal(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let r = if this == other {
+        true
+    } else if other == NIL || m.objc.host::<RegionData>(other).is_none() {
+        false
+    } else {
+        let a = region(m, this).identifier;
+        let b = region(m, other).identifier;
+        a != NIL && b != NIL && msg(m, a, "isEqualToString:", &[b]) & 0xff != 0
+    };
+    m.ret_bool(r);
+}
+
+fn region_hash(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let id = region(m, this).identifier;
+    let r = if id == NIL { this } else { msg(m, id, "hash", &[]) };
+    m.ret_u32(r);
+}
+
+fn region_description(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let (lat, lon, radius, id) = {
+        let r = region(m, this);
+        (r.lat, r.lon, r.radius, r.identifier)
+    };
+    let name = if id == NIL { String::from("(null)") } else { crate::foundation::string::to_rust(m, id) };
+    let cls = { let c = objc::class_of_receiver(m, this); m.objc.class_name(c).to_string() };
+    let s = format!("{cls} \"{name}\" <{lat:+.8},{lon:+.8}> radius {radius:.2}m");
+    let r = new_autoreleased(m, &s);
+    m.ret_u32(r);
+}
+
+fn region_copy(m: &mut Machine) {
+    let (this, _sel, _zone): (Id, Sel, GuestPtr) = m.args();
+    let r = objc::retain(m, this);
+    m.ret_u32(r);
+}
+
+fn region_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let id = region(m, this).identifier;
+    objc::release(m, id);
+    free_object(m, this);
+}
+
+fn lm_start_monitoring_region(m: &mut Machine) {
+    let (this, _sel, r): (Id, Sel, Id) = m.args();
+    let delegate = manager(m, this).delegate;
+    if delegate != NIL && objc::responds_to(m, delegate, "locationManager:monitoringDidFailForRegion:withError:") {
+        let e = crate::foundation::error::new_error(m, "kCLErrorDomain", CL_ERROR_REGION_MONITORING_DENIED, "The operation couldn’t be completed. (kCLErrorDomain error 4.)");
+        crate::foundation::runloop::send_later(m, delegate, "locationManager:monitoringDidFailForRegion:withError:", &[this, r, e], &[r, e]);
+    }
+}
+
+fn lm_stop_monitoring_region(m: &mut Machine) {
+    let (_this, _sel, _r): (Id, Sel, Id) = m.args();
+}
+
+fn lm_monitored_regions(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let s = crate::foundation::set::new_set(m, &[]);
+    let r = autorelease(m, s);
+    m.ret_u32(r);
+}
+
+fn lm_max_region_distance(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_f64(-1.0);
+}
+
+fn lm_monitoring_available_for_class(m: &mut Machine) {
+    let (_cls, _sel, _c): (Class, Sel, Class) = m.args();
+    m.ret_bool(false);
 }
 
 fn loc_description(m: &mut Machine) {
@@ -872,6 +1033,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("significantLocationChangeMonitoringAvailable", lm_no),
             ("regionMonitoringAvailable", lm_no),
             ("regionMonitoringEnabled", lm_no),
+            ("isMonitoringAvailableForClass:", lm_monitoring_available_for_class),
         ],
         instance_methods: &[
             ("init", lm_init),
@@ -901,10 +1063,42 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("activityType", lm_activity),
             ("setAllowsBackgroundLocationUpdates:", lm_set_background),
             ("allowsBackgroundLocationUpdates", lm_background),
+            ("startMonitoringForRegion:", lm_start_monitoring_region),
+            ("startMonitoringForRegion:desiredAccuracy:", lm_start_monitoring_region),
+            ("stopMonitoringForRegion:", lm_stop_monitoring_region),
+            ("monitoredRegions", lm_monitored_regions),
+            ("maximumRegionMonitoringDistance", lm_max_region_distance),
             ("requestWhenInUseAuthorization", lm_request_authorization),
             ("requestAlwaysAuthorization", lm_request_authorization),
             ("dealloc", lm_dealloc),
         ],
+    },
+    ClassTemplate {
+        name: "CLRegion",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initCircularRegionWithCenter:radius:identifier:", region_init),
+            ("center", region_center),
+            ("radius", region_radius),
+            ("identifier", region_identifier),
+            ("containsCoordinate:", region_contains),
+            ("notifyOnEntry", region_notify_entry),
+            ("setNotifyOnEntry:", region_set_notify_entry),
+            ("notifyOnExit", region_notify_exit),
+            ("setNotifyOnExit:", region_set_notify_exit),
+            ("isEqual:", region_is_equal),
+            ("hash", region_hash),
+            ("description", region_description),
+            ("copyWithZone:", region_copy),
+            ("dealloc", region_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "CLCircularRegion",
+        superclass: Some("CLRegion"),
+        class_methods: &[],
+        instance_methods: &[("initWithCenter:radius:identifier:", region_init)],
     },
     ClassTemplate {
         name: "CLLocation",

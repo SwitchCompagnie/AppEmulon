@@ -174,6 +174,7 @@ fn pthread_join(m: &mut Machine) {
         m.cpu.set_pc_with_thumb(pc);
         m.crash("pthread_join from a nested guest call on a secondary thread");
     }
+    thread::restore_svc_args(m);
 }
 
 pub const FIRST_KEY: u32 = 256;

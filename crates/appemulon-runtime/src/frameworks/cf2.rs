@@ -247,6 +247,12 @@ fn string_find(m: &mut Machine) {
     }
 }
 
+fn string_find_and_replace(m: &mut Machine) {
+    let (s, find, replacement, loc, len, opts): (Id, Id, Id, u32, u32, u32) = m.args();
+    let r = msg(m, s, "replaceOccurrencesOfString:withString:options:range:", &[find, replacement, opts, loc, len]);
+    m.ret_u32(r);
+}
+
 fn string_create_array_by_separating(m: &mut Machine) {
     let (_alloc, s, sep): (GuestPtr, Id, Id) = m.args();
     let a = msg(m, s, "componentsSeparatedByString:", &[sep]);
@@ -437,6 +443,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFStringGetCharacterAtIndex", string_get_character_at_index),
     ("_CFStringGetIntValue", string_get_int_value),
     ("_CFStringFind", string_find),
+    ("_CFStringFindAndReplace", string_find_and_replace),
     ("_CNCopySupportedInterfaces", cn_copy_supported_interfaces),
     ("_CNCopyCurrentNetworkInfo", cn_copy_current_network_info),
     ("_CFStringCreateArrayBySeparatingStrings", string_create_array_by_separating),
