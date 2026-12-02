@@ -65,6 +65,8 @@ use std::collections::HashMap;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
+    #[serde(default)]
+    pub next_object_id: u32,
     pub unarchiver_classes: HashMap<String, objc::Class>,
     pub shared_url_session: Id,
     pub default_formatter_behavior: u32,

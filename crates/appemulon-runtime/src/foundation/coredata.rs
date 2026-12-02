@@ -223,6 +223,16 @@ pub struct Managed {
     entity: Id,
     context: Id,
     values: HashMap<String, Id>,
+    #[serde(default)]
+    id: Id,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ObjectId {
+    object: Id,
+    entity: Id,
+    number: u32,
+    permanent: bool,
 }
 
 fn model_entity(m: &mut Machine, model: Id, name: &str) -> Option<Id> {
@@ -333,7 +343,7 @@ fn mo_init(m: &mut Machine) {
         values.insert(name, v);
     }
     let entity = objc::retain(m, entity);
-    m.objc.set_host(this, Managed { entity, context: ctx, values });
+    m.objc.set_host(this, Managed { entity, context: ctx, values, id: NIL });
     if ctx != NIL {
         objc::retain(m, this);
         if let Some(c) = m.objc.host_mut::<Context>(ctx) {
@@ -446,10 +456,120 @@ fn mo_dealloc(m: &mut Machine) {
     if let Some(d) = m.objc.host_mut::<Managed>(this) {
         let entity = d.entity;
         let values: Vec<Id> = d.values.drain().map(|(_, v)| v).collect();
+        let id = std::mem::replace(&mut d.id, NIL);
         crate::foundation::util::release_all(m, &values);
         objc::release(m, entity);
+        if let Some(i) = m.objc.host_mut::<ObjectId>(id) {
+            i.object = NIL;
+        }
+        objc::release(m, id);
     }
     free_object(m, this);
+}
+
+fn mo_object_id(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let Some((existing, entity)) = m.objc.host::<Managed>(this).map(|d| (d.id, d.entity)) else {
+        m.crash("-[NSManagedObject objectID] on an object without an entity");
+    };
+    if existing != NIL {
+        m.ret_u32(existing);
+        return;
+    }
+    let cls = objc::class_named(m, "NSManagedObjectID");
+    let id = alloc_object(m, cls);
+    let entity = objc::retain(m, entity);
+    m.fw.foundation.next_object_id += 1;
+    let number = m.fw.foundation.next_object_id;
+    m.objc.set_host(id, ObjectId { object: this, entity, number, permanent: false });
+    if let Some(d) = m.objc.host_mut::<Managed>(this) {
+        d.id = id;
+    }
+    m.ret_u32(id);
+}
+
+fn stored(m: &Machine, o: Id) -> bool {
+    let ctx = m.objc.host::<Managed>(o).map(|d| d.context).unwrap_or(NIL);
+    let coord = m.objc.host::<Context>(ctx).map(|c| c.coordinator).unwrap_or(NIL);
+    m.objc.host::<Store>(coord).is_some_and(|s| s.objects.contains(&o))
+}
+
+fn oid(m: &mut Machine, id: Id) -> (Id, Id, u32, bool) {
+    match m.objc.host::<ObjectId>(id) {
+        Some(d) => (d.object, d.entity, d.number, d.permanent),
+        None => m.crash("NSManagedObjectID that was not created by Core Data"),
+    }
+}
+
+fn oid_entity(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = oid(m, this).1;
+    m.ret_u32(r);
+}
+
+fn oid_is_temporary(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let (object, _, _, permanent) = oid(m, this);
+    let r = !permanent && !(object != NIL && stored(m, object));
+    m.ret_bool(r);
+}
+
+fn oid_uri(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let (object, entity, number, permanent) = oid(m, this);
+    let name = entity_name(m, entity);
+    let s = if permanent || (object != NIL && stored(m, object)) { format!("x-coredata://appemulon-store/{name}/p{number}") } else { format!("x-coredata:///{name}/t{number}") };
+    let s = new_autoreleased(m, &s);
+    let r = msg_class(m, "NSURL", "URLWithString:", &[s]);
+    m.ret_u32(r);
+}
+
+fn oid_description(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let url = msg(m, this, "URIRepresentation", &[]);
+    let s = msg(m, url, "absoluteString", &[]);
+    let text = format!("{} <{}>", if url == NIL { String::new() } else { to_rust(m, s) }, "NSManagedObjectID");
+    let r = new_autoreleased(m, &text);
+    m.ret_u32(r);
+}
+
+fn oid_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(e) = m.objc.host::<ObjectId>(this).map(|d| d.entity) {
+        objc::release(m, e);
+    }
+    free_object(m, this);
+}
+
+fn ctx_object_with_id(m: &mut Machine) {
+    let (_this, _sel, id): (Id, Sel, Id) = m.args();
+    let (object, _, _, _) = oid(m, id);
+    if object == NIL {
+        m.crash("-[NSManagedObjectContext objectWithID:] for an object that no longer exists");
+    }
+    m.ret_u32(object);
+}
+
+fn ctx_existing_object_with_id(m: &mut Machine) {
+    let (_this, _sel, id, err): (Id, Sel, Id, GuestPtr) = m.args();
+    let (object, _, _, _) = oid(m, id);
+    if object == NIL && err != 0 {
+        let e = super::error::new_error(m, "NSCocoaErrorDomain", 133000, "The object for this ID no longer exists.");
+        m.mem_mut().write_u32(err, e);
+    }
+    m.ret_u32(object);
+}
+
+fn ctx_obtain_permanent_ids(m: &mut Machine) {
+    let (_this, _sel, objects, _err): (Id, Sel, Id, GuestPtr) = m.args();
+    let items = if objects == NIL { Vec::new() } else { super::array::items_of(m, objects) };
+    for o in items {
+        let id = msg(m, o, "objectID", &[]);
+        if let Some(d) = m.objc.host_mut::<ObjectId>(id) {
+            d.permanent = true;
+        }
+    }
+    m.ret_bool(true);
 }
 
 fn c_entity_for_name(m: &mut Machine) {
@@ -581,7 +701,7 @@ fn load_store(m: &mut Machine, coord: Id, path: &str) {
             }
             let o = alloc_object(m, cls);
             let ent = objc::retain(m, entity);
-            m.objc.set_host(o, Managed { entity: ent, context: NIL, values });
+            m.objc.set_host(o, Managed { entity: ent, context: NIL, values, id: NIL });
             if let Some(s) = m.objc.host_mut::<Store>(coord) {
                 s.objects.push(o);
             }
@@ -1124,6 +1244,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("hasChanges", ctx_has_changes),
             ("save:", ctx_save),
             ("executeFetchRequest:error:", ctx_fetch),
+            ("objectWithID:", ctx_object_with_id),
+            ("existingObjectWithID:error:", ctx_existing_object_with_id),
+            ("obtainPermanentIDsForObjects:error:", ctx_obtain_permanent_ids),
             ("countForFetchRequest:error:", ctx_count),
             ("dealloc", ctx_dealloc),
         ],
@@ -1154,6 +1277,19 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
     ClassTemplate {
+        name: "NSManagedObjectID",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("entity", oid_entity),
+            ("isTemporaryID", oid_is_temporary),
+            ("URIRepresentation", oid_uri),
+            ("description", oid_description),
+            ("copyWithZone:", copy_retain),
+            ("dealloc", oid_dealloc),
+        ],
+    },
+    ClassTemplate {
         name: "NSManagedObject",
         superclass: Some("NSObject"),
         class_methods: &[],
@@ -1161,6 +1297,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initWithEntity:insertIntoManagedObjectContext:", mo_init),
             ("entity", mo_entity),
             ("managedObjectContext", mo_context),
+            ("objectID", mo_object_id),
             ("valueForKey:", mo_value_for_key),
             ("setValue:forKey:", mo_set_value_for_key),
             ("primitiveValueForKey:", mo_primitive_value),
@@ -1174,3 +1311,43 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+
+#[cfg(test)]
+mod object_id_tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn object_ids_become_permanent_on_save_and_find_their_object() {
+        let mut b = Bench::new();
+        let entity = b.class_msg("NSEntityDescription", "alloc", &[]);
+        let entity = b.msg(entity, "init", &[]);
+        let name = b.string("Car");
+        b.msg(entity, "setName:", &[name]);
+        let model = b.class_msg("NSManagedObjectModel", "alloc", &[]);
+        let model = b.msg(model, "init", &[]);
+        let ents = b.class_msg("NSArray", "arrayWithObject:", &[entity]);
+        b.msg(model, "setEntities:", &[ents]);
+        let psc = b.class_msg("NSPersistentStoreCoordinator", "alloc", &[]);
+        let psc = b.msg(psc, "initWithManagedObjectModel:", &[model]);
+        let kind = b.string("InMemory");
+        let store = b.msg(psc, "addPersistentStoreWithType:configuration:URL:options:error:", &[kind, 0, 0, 0, 0]);
+        assert_ne!(store, 0);
+        let ctx = b.class_msg("NSManagedObjectContext", "alloc", &[]);
+        let ctx = b.msg(ctx, "init", &[]);
+        b.msg(ctx, "setPersistentStoreCoordinator:", &[psc]);
+        let car = b.class_msg("NSEntityDescription", "insertNewObjectForEntityForName:inManagedObjectContext:", &[name, ctx]);
+        let id = b.msg(car, "objectID", &[]);
+        assert_eq!(b.msg(car, "objectID", &[]), id);
+        assert_eq!(b.msg(id, "isTemporaryID", &[]) & 0xff, 1);
+        assert_eq!(b.msg(ctx, "objectWithID:", &[id]), car);
+        assert_eq!(b.msg(ctx, "save:", &[0]) & 0xff, 1);
+        assert_eq!(b.msg(id, "isTemporaryID", &[]) & 0xff, 0);
+        let url = b.msg(id, "URIRepresentation", &[]);
+        let s = b.msg(url, "absoluteString", &[]);
+        let s = b.to_string(s).unwrap();
+        assert!(s.starts_with("x-coredata://") && s.contains("/Car/p"), "{s}");
+        let err = b.alloc(4);
+        assert_eq!(b.msg(ctx, "existingObjectWithID:error:", &[id, err]), car);
+    }
+}
