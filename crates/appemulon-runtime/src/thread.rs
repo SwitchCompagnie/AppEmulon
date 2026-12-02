@@ -499,11 +499,9 @@ fn wait_for(m: &mut Machine, what: &str, ready: impl Fn(&Machine) -> bool, holde
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bundle::Bundle;
     use crate::dyld::host_fn_trampoline;
-    use appemulon_macho::{CpuKind, MachOImage};
+    use crate::testbench::Bench;
     use std::cell::{Cell, RefCell};
-    use std::path::PathBuf;
 
     thread_local! {
         static FLAG: Cell<u32> = const { Cell::new(0) };
@@ -511,49 +509,6 @@ mod tests {
         static INNER: Cell<u32> = const { Cell::new(0) };
         static HOLDER: Cell<Option<u32>> = const { Cell::new(None) };
         static SEEN: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
-    }
-
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    struct Sandbox {
-        dir: PathBuf,
-        _serial: std::sync::MutexGuard<'static, ()>,
-    }
-
-    impl Drop for Sandbox {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
-        }
-    }
-
-    fn machine(tag: &str) -> (Sandbox, Machine) {
-        let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("appemulon-thread-{tag}-{}", std::process::id()));
-        let bundle = Bundle { root: dir.join("T.app"), executable: dir.join("T.app").join("T"), info: plist::Dictionary::new(), sandbox: dir.join("sandbox") };
-        let image = MachOImage {
-            cpu: CpuKind::ArmV7,
-            cputype: 12,
-            cpusubtype: 9,
-            filetype: 2,
-            segments: Vec::new(),
-            dylibs: Vec::new(),
-            encryption: None,
-            entry_pc: 0,
-            is_64: false,
-            slice_offset: 0,
-            slice_data: Vec::new(),
-            symbols: Vec::new(),
-            dyld_info: None,
-            binds: Vec::new(),
-            lazy_binds: Vec::new(),
-            weak_binds: Vec::new(),
-            rebases: Vec::new(),
-            sections: Vec::new(),
-            indirect_syms: Vec::new(),
-            ext_relocs: Vec::new(),
-        };
-        let m = Machine::new(bundle, image).unwrap_or_else(|e| panic!("test machine: {e}"));
-        (Sandbox { dir, _serial: serial }, m)
     }
 
     fn cells(m: &mut Machine) {
@@ -611,7 +566,7 @@ mod tests {
 
     #[test]
     fn nested_wait_runs_other_threads_and_restores_the_waiter() {
-        let (_dir, mut m) = machine("nested");
+        let mut m = Bench::new();
         cells(&mut m);
         HOLDER.set(None);
         INNER.set(host_fn_trampoline(&mut m, "<test wait>", wait_flag));
@@ -632,7 +587,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "held by the main thread")]
     fn nested_wait_on_the_frozen_main_thread_reports_a_deadlock() {
-        let (_dir, mut m) = machine("holder");
+        let mut m = Bench::new();
         cells(&mut m);
         HOLDER.set(Some(0));
         INNER.set(host_fn_trampoline(&mut m, "<test wait>", wait_flag));
@@ -646,7 +601,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "no other thread can run")]
     fn nested_wait_without_any_other_thread_reports_a_deadlock() {
-        let (_dir, mut m) = machine("alone");
+        let mut m = Bench::new();
         cells(&mut m);
         HOLDER.set(None);
         INNER.set(host_fn_trampoline(&mut m, "<test wait>", wait_flag));
@@ -657,7 +612,7 @@ mod tests {
 
     #[test]
     fn a_retried_host_call_sees_its_original_arguments() {
-        let (_dir, mut m) = machine("retry");
+        let mut m = Bench::new();
         SEEN.with(|s| s.borrow_mut().clear());
         let entry = host_fn_trampoline(&mut m, "<test retry>", retry_once);
         let a = spawn(&mut m, entry, &[0x1111], 0);

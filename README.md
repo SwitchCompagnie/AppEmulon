@@ -269,6 +269,13 @@ To test save states, `--state-save 1@30 --state-load 1@50 --shot 29:before.png -
 30 s after launch, loads it at 50 s and captures the game screen at those wall-clock times (`--state-dir DIR`
 stores the states elsewhere).
 
+**Implementing a system API: test it first, without a game.** `crates/appemulon-runtime/src/testbench.rs` builds a
+real emulator machine with no app loaded. Write a `#[test]` next to your code with `Bench::new()`, call functions by
+their exported name (`b.call_u32("_CFHTTPMessageCreateEmpty", &[0, 1])`), send messages (`b.msg`, `b.class_msg`)
+and build or read guest memory, strings, data and dictionaries (`b.bytes`, `b.string`, `b.data_bytes`...), then run
+`cargo test -p appemulon-runtime --lib <name>` (a few seconds after an edit). The tests in `frameworks/cf3.rs` are an
+example. Use `appemulon compat scan --only <game>` only at the end, to check the game itself.
+
 **Compatibility scan: run it before every push.** [`compat/games.toml`](compat/games.toml) lists every tested game
 with its score out of 10, its status, its `.ipa` file name, the frame to capture (`frames`), optional `taps` (same
 syntax as `--tap`), `verified = true` when a person checked the score, and `missing`: what the game uses that
