@@ -197,6 +197,33 @@ fn inter_dealloc(m: &mut Machine) {
     objc::free_object(m, this);
 }
 
+fn shared_client(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    if m.fw.misc.ad_client == NIL {
+        let o = objc::alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        m.fw.misc.ad_client = o;
+    }
+    let r = m.fw.misc.ad_client;
+    m.ret_u32(r);
+}
+
+fn client_determine_attribution(m: &mut Machine) {
+    let (_this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    crate::foundation::runloop::call_block_later_raw(m, handler, &[0], &[]);
+}
+
+fn client_lookup_conversion(m: &mut Machine) {
+    let (_this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    crate::foundation::runloop::call_block_later(m, handler, &[NIL, NIL]);
+}
+
+fn client_request_attribution(m: &mut Machine) {
+    let (_this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    let e = crate::foundation::error::new_error(m, "ADClientErrorDomain", 0, "The operation couldn’t be completed. Attribution server unavailable");
+    crate::foundation::runloop::call_block_later(m, handler, &[NIL, e]);
+}
+
 fn str_cell(m: &mut Machine, s: &str) -> GuestPtr {
     let o = get_or_constant(m, s);
     let c = m.alloc_static(4);
@@ -224,12 +251,17 @@ fn d_domain(m: &mut Machine) -> GuestPtr {
     str_cell(m, "ADErrorDomain")
 }
 
+fn d_client_domain(m: &mut Machine) -> GuestPtr {
+    str_cell(m, "ADClientErrorDomain")
+}
+
 pub const DATA: &[(&str, DataFn)] = &[
     ("_ADBannerContentSizeIdentifierPortrait", d_portrait),
     ("_ADBannerContentSizeIdentifierLandscape", d_landscape),
     ("_ADBannerContentSizeIdentifier320x50", d_320),
     ("_ADBannerContentSizeIdentifier480x32", d_480),
     ("_ADErrorDomain", d_domain),
+    ("_ADClientErrorDomain", d_client_domain),
 ];
 
 pub const CLASSES: &[ClassTemplate] = &[
@@ -268,6 +300,16 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("presentFromViewController:", inter_present_vc),
             ("presentInView:", inter_present_in_view),
             ("dealloc", inter_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "ADClient",
+        superclass: Some("NSObject"),
+        class_methods: &[("sharedClient", shared_client)],
+        instance_methods: &[
+            ("determineAppInstallationAttributionWithCompletionHandler:", client_determine_attribution),
+            ("lookupAdConversionDetails:", client_lookup_conversion),
+            ("requestAttributionDetailsWithBlock:", client_request_attribution),
         ],
     },
 ];

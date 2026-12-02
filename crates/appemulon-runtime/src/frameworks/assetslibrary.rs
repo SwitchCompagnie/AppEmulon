@@ -1,0 +1,183 @@
+use crate::foundation::runloop::call_block_later;
+use crate::frameworks::DataFn;
+use crate::objc::{ClassTemplate, Class, Id, Sel, NIL};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+
+const AUTHORIZATION_NOT_DETERMINED: i32 = 0;
+const AUTHORIZATION_DENIED: i32 = 2;
+const ACCESS_USER_DENIED: i32 = -3311;
+
+fn status(m: &Machine) -> i32 {
+    if m.fw.misc.photo_access_answered {
+        AUTHORIZATION_DENIED
+    } else {
+        AUTHORIZATION_NOT_DETERMINED
+    }
+}
+
+fn denied_error(m: &mut Machine) -> Id {
+    m.fw.misc.photo_access_answered = true;
+    crate::foundation::error::new_error(m, "ALAssetsLibraryErrorDomain", ACCESS_USER_DENIED, "User denied access")
+}
+
+fn authorization_status(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    let r = status(m);
+    m.ret_i32(r);
+}
+
+fn filter(m: &mut Machine, cls: Class, kind: usize) -> Id {
+    if m.fw.misc.asset_filters[kind] == NIL {
+        let o = crate::objc::alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        m.fw.misc.asset_filters[kind] = o;
+    }
+    m.fw.misc.asset_filters[kind]
+}
+
+fn all_photos(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let r = filter(m, cls, 0);
+    m.ret_u32(r);
+}
+
+fn all_videos(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let r = filter(m, cls, 1);
+    m.ret_u32(r);
+}
+
+fn all_assets(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let r = filter(m, cls, 2);
+    m.ret_u32(r);
+}
+
+fn enumerate_groups(m: &mut Machine) {
+    let (_this, _sel, _types, _block, failure): (Id, Sel, u32, GuestPtr, GuestPtr) = m.args();
+    let e = denied_error(m);
+    call_block_later(m, failure, &[e]);
+}
+
+fn lookup_by_url(m: &mut Machine) {
+    let (_this, _sel, _url, _result, failure): (Id, Sel, Id, GuestPtr, GuestPtr) = m.args();
+    let e = denied_error(m);
+    call_block_later(m, failure, &[e]);
+}
+
+fn add_album(m: &mut Machine) {
+    let (_this, _sel, _name, _result, failure): (Id, Sel, Id, GuestPtr, GuestPtr) = m.args();
+    let e = denied_error(m);
+    call_block_later(m, failure, &[e]);
+}
+
+fn write_image_orientation(m: &mut Machine) {
+    let (_this, _sel, _image, _orientation, completion): (Id, Sel, Id, i32, GuestPtr) = m.args();
+    let e = denied_error(m);
+    call_block_later(m, completion, &[NIL, e]);
+}
+
+fn write_with_metadata(m: &mut Machine) {
+    let (_this, _sel, _data, _metadata, completion): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let e = denied_error(m);
+    call_block_later(m, completion, &[NIL, e]);
+}
+
+fn write_video(m: &mut Machine) {
+    let (_this, _sel, _path, completion): (Id, Sel, Id, GuestPtr) = m.args();
+    let e = denied_error(m);
+    call_block_later(m, completion, &[NIL, e]);
+}
+
+fn video_compatible(m: &mut Machine) {
+    let (_this, _sel, path): (Id, Sel, Id) = m.args();
+    let p = if path == NIL { String::new() } else { crate::foundation::string::to_rust(m, path) };
+    let bytes = m.fs.resolve(&p).and_then(|h| std::fs::read(h.host).ok()).unwrap_or_default();
+    let ok = super::movie::parse(&bytes).is_ok_and(|t| t.iter().any(|t| &t.handler == b"vide" && !t.samples.is_empty()));
+    m.ret_bool(ok);
+}
+
+macro_rules! strings {
+    ($($f:ident => $v:expr),* $(,)?) => {
+        $(fn $f(m: &mut Machine) -> GuestPtr { super::coremedia::string_cell(m, $v) })*
+    };
+}
+
+strings! {
+    s_property_type => "ALAssetPropertyType",
+    s_property_location => "ALAssetPropertyLocation",
+    s_property_duration => "ALAssetPropertyDuration",
+    s_property_orientation => "ALAssetPropertyOrientation",
+    s_property_date => "ALAssetPropertyDate",
+    s_property_representations => "ALAssetPropertyRepresentations",
+    s_property_urls => "ALAssetPropertyURLs",
+    s_property_asset_url => "ALAssetPropertyAssetURL",
+    s_type_photo => "ALAssetTypePhoto",
+    s_type_video => "ALAssetTypeVideo",
+    s_type_unknown => "ALAssetTypeUnknown",
+    s_group_name => "ALAssetsGroupPropertyName",
+    s_group_type => "ALAssetsGroupPropertyType",
+    s_group_persistent_id => "ALAssetsGroupPropertyPersistentID",
+    s_group_url => "ALAssetsGroupPropertyURL",
+    s_changed => "ALAssetsLibraryChangedNotification",
+    s_updated_assets => "ALAssetLibraryUpdatedAssetsKey",
+    s_inserted_groups => "ALAssetLibraryInsertedAssetGroupsKey",
+    s_updated_groups => "ALAssetLibraryUpdatedAssetGroupsKey",
+    s_deleted_groups => "ALAssetLibraryDeletedAssetGroupsKey",
+    s_error_domain => "ALAssetsLibraryErrorDomain",
+    s_invalid_property => "ALErrorInvalidProperty",
+}
+
+pub const DATA: &[(&str, DataFn)] = &[
+    ("_ALAssetPropertyType", s_property_type),
+    ("_ALAssetPropertyLocation", s_property_location),
+    ("_ALAssetPropertyDuration", s_property_duration),
+    ("_ALAssetPropertyOrientation", s_property_orientation),
+    ("_ALAssetPropertyDate", s_property_date),
+    ("_ALAssetPropertyRepresentations", s_property_representations),
+    ("_ALAssetPropertyURLs", s_property_urls),
+    ("_ALAssetPropertyAssetURL", s_property_asset_url),
+    ("_ALAssetTypePhoto", s_type_photo),
+    ("_ALAssetTypeVideo", s_type_video),
+    ("_ALAssetTypeUnknown", s_type_unknown),
+    ("_ALAssetsGroupPropertyName", s_group_name),
+    ("_ALAssetsGroupPropertyType", s_group_type),
+    ("_ALAssetsGroupPropertyPersistentID", s_group_persistent_id),
+    ("_ALAssetsGroupPropertyURL", s_group_url),
+    ("_ALAssetsLibraryChangedNotification", s_changed),
+    ("_ALAssetLibraryUpdatedAssetsKey", s_updated_assets),
+    ("_ALAssetLibraryInsertedAssetGroupsKey", s_inserted_groups),
+    ("_ALAssetLibraryUpdatedAssetGroupsKey", s_updated_groups),
+    ("_ALAssetLibraryDeletedAssetGroupsKey", s_deleted_groups),
+    ("_ALAssetsLibraryErrorDomain", s_error_domain),
+    ("_ALErrorInvalidProperty", s_invalid_property),
+];
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "ALAssetsLibrary",
+        superclass: Some("NSObject"),
+        class_methods: &[("authorizationStatus", authorization_status)],
+        instance_methods: &[
+            ("enumerateGroupsWithTypes:usingBlock:failureBlock:", enumerate_groups),
+            ("assetForURL:resultBlock:failureBlock:", lookup_by_url),
+            ("groupForURL:resultBlock:failureBlock:", lookup_by_url),
+            ("addAssetsGroupAlbumWithName:resultBlock:failureBlock:", add_album),
+            ("writeImageToSavedPhotosAlbum:orientation:completionBlock:", write_image_orientation),
+            ("writeImageToSavedPhotosAlbum:metadata:completionBlock:", write_with_metadata),
+            ("writeImageDataToSavedPhotosAlbum:metadata:completionBlock:", write_with_metadata),
+            ("writeVideoAtPathToSavedPhotosAlbum:completionBlock:", write_video),
+            ("videoAtPathIsCompatibleWithSavedPhotosAlbum:", video_compatible),
+        ],
+    },
+    ClassTemplate {
+        name: "ALAssetsFilter",
+        superclass: Some("NSObject"),
+        class_methods: &[("allPhotos", all_photos), ("allVideos", all_videos), ("allAssets", all_assets)],
+        instance_methods: &[],
+    },
+    ClassTemplate { name: "ALAssetsGroup", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "ALAsset", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "ALAssetRepresentation", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+];

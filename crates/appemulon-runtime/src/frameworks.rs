@@ -20,6 +20,7 @@ pub mod avplayback;
 pub mod libxml;
 pub mod xpath;
 pub mod addressbook;
+pub mod assetslibrary;
 pub mod cf;
 pub mod cf2;
 pub mod cf3;
@@ -221,6 +222,7 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     cf5::DATA,
     libxml::DATA,
     addressbook::DATA,
+    assetslibrary::DATA,
     coretext::DATA,
     coremedia::DATA,
     avwriter::DATA,
@@ -277,5 +279,6 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(cfattributed::CLASSES);
     v.push(cf4::CLASSES);
     v.push(addressbook::CLASSES);
+    v.push(assetslibrary::CLASSES);
     v
 }
