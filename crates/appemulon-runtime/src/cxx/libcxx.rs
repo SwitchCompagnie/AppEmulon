@@ -113,6 +113,84 @@ fn out_of_range(m: &mut Machine) -> ! {
     throw_std(m, "St12out_of_range", "basic_string")
 }
 
+fn to_string_i32(m: &mut Machine) {
+    let (dest, v): (GuestPtr, i32) = m.args();
+    construct(m, dest, v.to_string().as_bytes());
+}
+
+fn to_string_u32(m: &mut Machine) {
+    let (dest, v): (GuestPtr, u32) = m.args();
+    construct(m, dest, v.to_string().as_bytes());
+}
+
+fn to_string_i64(m: &mut Machine) {
+    let (dest, v): (GuestPtr, i64) = m.args();
+    construct(m, dest, v.to_string().as_bytes());
+}
+
+fn to_string_u64(m: &mut Machine) {
+    let (dest, v): (GuestPtr, u64) = m.args();
+    construct(m, dest, v.to_string().as_bytes());
+}
+
+fn to_string_f32(m: &mut Machine) {
+    let (dest, v): (GuestPtr, f32) = m.args();
+    construct(m, dest, format!("{:.6}", v as f64).as_bytes());
+}
+
+fn to_string_f64(m: &mut Machine) {
+    let (dest, v): (GuestPtr, f64) = m.args();
+    construct(m, dest, format!("{v:.6}").as_bytes());
+}
+
+fn parse_unsigned(m: &mut Machine, s: GuestPtr, idx: GuestPtr, base: i32, max: u64, func: &str) -> u64 {
+    let text = String::from_utf8_lossy(&contents(m, s)).into_owned();
+    let trimmed = text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    let lead = text.len() - trimmed.len();
+    let (neg, body) = match trimmed.as_bytes().first() {
+        Some(b'-') => (true, &trimmed[1..]),
+        Some(b'+') => (false, &trimmed[1..]),
+        _ => (false, trimmed),
+    };
+    let sign_len = trimmed.len() - body.len();
+    let lower = body.to_ascii_lowercase();
+    let (radix, prefix) = match base {
+        0 if lower.starts_with("0x") && lower[2..].chars().next().is_some_and(|c| c.is_ascii_hexdigit()) => (16, 2),
+        0 if lower.starts_with('0') => (8, 0),
+        0 => (10, 0),
+        16 if lower.starts_with("0x") && lower[2..].chars().next().is_some_and(|c| c.is_ascii_hexdigit()) => (16, 2),
+        b if (2..=36).contains(&b) => (b as u32, 0),
+        _ => throw_std(m, "St16invalid_argument", func),
+    };
+    let digits: String = body[prefix..].chars().take_while(|c| c.is_digit(radix)).collect();
+    if digits.is_empty() {
+        throw_std(m, "St16invalid_argument", func);
+    }
+    let Some(v) = u64::from_str_radix(&digits, radix).ok().filter(|v| *v <= max) else {
+        throw_std(m, "St12out_of_range", func);
+    };
+    if idx != 0 {
+        m.mem_mut().write_u32(idx, (lead + sign_len + prefix + digits.len()) as u32);
+    }
+    if neg {
+        v.wrapping_neg() & max
+    } else {
+        v
+    }
+}
+
+fn stoul(m: &mut Machine) {
+    let (s, idx, base): (GuestPtr, GuestPtr, i32) = m.args();
+    let v = parse_unsigned(m, s, idx, base, u32::MAX as u64, "stoul");
+    m.ret_u32(v as u32);
+}
+
+fn stoull(m: &mut Machine) {
+    let (s, idx, base): (GuestPtr, GuestPtr, i32) = m.args();
+    let v = parse_unsigned(m, s, idx, base, u64::MAX, "stoull");
+    m.ret_u64(v);
+}
+
 fn replace_raw(m: &mut Machine, s: GuestPtr, w: u32, pos: u32, n1: u32, src: &[u8]) {
     let i = info(m, s, w);
     let n1 = n1.min(i.size - pos);
@@ -936,6 +1014,17 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assignEPKcm", c_assign_ptr_len),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assignERKS5_mm", c_assign_sub),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6appendERKS5_mm", c_append_sub),
+    ("__ZNSt3__19to_stringEi", to_string_i32),
+    ("__ZNSt3__19to_stringEl", to_string_i32),
+    ("__ZNSt3__19to_stringEj", to_string_u32),
+    ("__ZNSt3__19to_stringEm", to_string_u32),
+    ("__ZNSt3__19to_stringEx", to_string_i64),
+    ("__ZNSt3__19to_stringEy", to_string_u64),
+    ("__ZNSt3__19to_stringEf", to_string_f32),
+    ("__ZNSt3__19to_stringEd", to_string_f64),
+    ("__ZNSt3__19to_stringEe", to_string_f64),
+    ("__ZNSt3__15stoulERKNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEPmi", stoul),
+    ("__ZNSt3__16stoullERKNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEPmi", stoull),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assignEmc", c_assign_fill),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertENS_11__wrap_iterIPKcEEc", c_insert_iter),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmPKc", c_insert_cstr),

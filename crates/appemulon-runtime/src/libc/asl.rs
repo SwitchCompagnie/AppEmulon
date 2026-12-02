@@ -90,7 +90,16 @@ fn asl_close(m: &mut Machine) {
 }
 
 fn asl_log(m: &mut Machine) {
-    let (client, _msg, level, fmt, mut va): (GuestPtr, GuestPtr, u32, GuestPtr, crate::abi::VaList) = m.args();
+    let (client, _msg, level, fmt, va): (GuestPtr, GuestPtr, u32, GuestPtr, crate::abi::VaList) = m.args();
+    log_with(m, client, level, fmt, va);
+}
+
+fn asl_log_message(m: &mut Machine) {
+    let (level, fmt, va): (u32, GuestPtr, crate::abi::VaList) = m.args();
+    log_with(m, 0, level, fmt, va);
+}
+
+fn log_with(m: &mut Machine, client: GuestPtr, level: u32, fmt: GuestPtr, mut va: crate::abi::VaList) {
     let f = m.mem().cstr_bytes(fmt).to_vec();
     let text = String::from_utf8_lossy(&super::printf::format(m, &f, &mut va, true)).into_owned();
     let (sender, facility, opts) = m.fw.libc.asl.clients.get(&client).cloned().unwrap_or_else(|| (m.bundle.executable_name().to_string(), "user".to_string(), 0));
@@ -437,6 +446,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_asl_open", asl_open),
     ("_asl_close", asl_close),
     ("_asl_log", asl_log),
+    ("_asl_log_message", asl_log_message),
     ("_asl_set_filter", asl_set_filter),
     ("_asl_add_output_file", asl_add_output_file),
     ("_asl_add_log_file", asl_add_log_file),

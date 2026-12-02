@@ -1501,6 +1501,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__18ios_base4initEPv", ios_base_init),
     ("__ZNSt3__18ios_base5clearEj", ios_base_clear),
     ("__ZNSt3__19basic_iosIcNS_11char_traitsIcEEED2Ev", basic_ios_dtor),
+    ("__ZNSt3__18ios_baseD2Ev", basic_ios_dtor),
     ("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE4syncEv", sb_zero),
     ("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE5imbueERKNS_6localeE", sb_imbue),
     ("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE5uflowEv", sb_uflow),
