@@ -136,8 +136,8 @@ fn choice_tile(ui: &mut egui::Ui, size: Vec2, icon: ChoiceIcon, title: &str, tex
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let hot = resp.hovered();
     let p = ui.painter();
-    p.rect(rect, 18.0, if hot { theme::SURFACE_HOVER } else { BG }, egui::Stroke::new(1.5_f32, if hot { PURPLE } else { LINE }), egui::StrokeKind::Inside);
-    draw_choice_icon(p, egui::pos2(rect.center().x, rect.top() + 52.0), icon, if hot { PINK } else { PURPLE });
+    p.rect(rect, 18.0, if hot { theme::SURFACE_HOVER } else { BG }, egui::Stroke::new(1.5_f32, if hot { FG.gamma_multiply(0.45) } else { LINE }), egui::StrokeKind::Inside);
+    draw_choice_icon(p, egui::pos2(rect.center().x, rect.top() + 52.0), icon, FG);
     p.text(egui::pos2(rect.center().x, rect.top() + 104.0), egui::Align2::CENTER_CENTER, title.to_uppercase(), egui::FontId::new(13.0, theme::label()), FG);
     let galley = p.layout(text.to_string(), egui::FontId::proportional(13.0), MUTED, rect.width() - 32.0);
     let pos = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 122.0);
@@ -455,7 +455,7 @@ impl App {
                 if let Some(r) = &self.running {
                     let name = self.entries.get(r.index).map(|e| e.name.clone()).unwrap_or_default();
                     theme::spinner(ui, 18.0);
-                    ui.label(theme::caps(&format!("Running {name}  ·  {}s", r.started.elapsed().as_secs()), 11.0).color(GREEN));
+                    ui.label(theme::caps(&format!("Running {name}  ·  {}s", r.started.elapsed().as_secs()), 11.0).color(FG));
                     stop = ui.add(theme::secondary("Stop")).clicked();
                     if r.uses_phone {
                         let connected = r.phone().connected > 0;
@@ -468,7 +468,7 @@ impl App {
                     theme::spinner(ui, 18.0);
                     ui.label(theme::caps(&format!("Adding {} app{}…", self.importing, if self.importing == 1 { "" } else { "s" }), 11.0).color(MUTED));
                 } else if let Some(n) = &self.notice {
-                    ui.label(RichText::new(n).color(AMBER));
+                    ui.label(RichText::new(n).color(FG));
                 } else {
                     ui.label(theme::caps("Drop .ipa files anywhere to add them", 10.5).color(MUTED));
                 }
@@ -489,7 +489,7 @@ impl App {
     fn empty_state(&mut self, ui: &mut egui::Ui) {
         let area = ui.max_rect().shrink(28.0);
         let hovered = ui.rect_contains_pointer(area);
-        let stroke = egui::Stroke::new(1.5_f32, if hovered { PURPLE } else { LINE });
+        let stroke = egui::Stroke::new(1.5_f32, if hovered { FG.gamma_multiply(0.45) } else { LINE });
         ui.painter().rect(area, 24.0, SURFACE.gamma_multiply(0.6), stroke, egui::StrokeKind::Inside);
         ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
             ui.vertical_centered(|ui| {
@@ -771,7 +771,7 @@ impl App {
             let screen = ctx.screen_rect();
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop")));
             painter.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(3, 3, 8, 225));
-            painter.rect_stroke(screen.shrink(18.0), 24.0, egui::Stroke::new(2.0_f32, PURPLE), egui::StrokeKind::Inside);
+            painter.rect_stroke(screen.shrink(18.0), 24.0, egui::Stroke::new(2.0_f32, FG.gamma_multiply(0.6)), egui::StrokeKind::Inside);
             painter.text(screen.center(), egui::Align2::CENTER_CENTER, "DROP TO ADD", egui::FontId::new(30.0, theme::title()), Color32::WHITE);
         }
     }

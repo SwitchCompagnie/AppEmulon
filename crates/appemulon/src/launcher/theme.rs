@@ -68,9 +68,9 @@ pub fn install(ctx: &egui::Context) {
     v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
     v.widgets.hovered.weak_bg_fill = SURFACE_HOVER;
     v.widgets.hovered.bg_fill = SURFACE_HOVER;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, PURPLE.gamma_multiply(0.7));
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, FG.gamma_multiply(0.45));
     v.widgets.active.weak_bg_fill = SURFACE_HOVER;
-    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, PINK);
+    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, FG.gamma_multiply(0.8));
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(10.0, 8.0);
@@ -120,10 +120,10 @@ pub fn spinner(ui: &mut egui::Ui, size: f32) -> egui::Response {
     for k in 0..steps {
         let a0 = start + sweep * k as f32 / steps as f32;
         let a1 = start + sweep * (k + 1) as f32 / steps as f32;
-        let color = mix(PURPLE, PINK, k as f32 / steps as f32);
+        let color = mix(MUTED, FG, k as f32 / steps as f32);
         painter.line_segment([point(a0), point(a1)], Stroke::new(width, color));
     }
-    painter.circle_filled(point(start + sweep), width * 0.5, PINK);
+    painter.circle_filled(point(start + sweep), width * 0.5, FG);
     ui.ctx().request_repaint();
     resp
 }
@@ -164,21 +164,21 @@ pub fn copy_button(ui: &mut egui::Ui, text: &str, copied_at: Option<f64>, primar
     let r = Rect::from_center_size(rect.center(), rect.size() * pop);
     let fade = if e > COPIED_FOR - 0.3 { ((COPIED_FOR - e) / 0.3) as f32 } else { 1.0 };
     let painter = ui.painter();
-    painter.rect(r, 255.0, GREEN.gamma_multiply(0.18 * fade), Stroke::new(1.5_f32, GREEN.gamma_multiply(fade)), egui::StrokeKind::Inside);
+    painter.rect(r, 255.0, FG.gamma_multiply(0.08 * fade), Stroke::new(1.5_f32, FG.gamma_multiply(fade)), egui::StrokeKind::Inside);
     let icon_center = egui::pos2(r.left() + 30.0, r.center().y);
-    painter.circle_filled(icon_center, 10.0, GREEN.gamma_multiply(fade));
+    painter.circle_filled(icon_center, 10.0, FG.gamma_multiply(fade));
     check_mark(painter, icon_center, 9.0, (e as f32 / 0.28).min(1.0), BUTTON_FG);
-    painter.text(egui::pos2(r.left() + 48.0, r.center().y), egui::Align2::LEFT_CENTER, "COPIED!", FontId::new(12.5, label()), GREEN.gamma_multiply(fade));
+    painter.text(egui::pos2(r.left() + 48.0, r.center().y), egui::Align2::LEFT_CENTER, "COPIED!", FontId::new(12.5, label()), FG.gamma_multiply(fade));
     ui.ctx().request_repaint();
     resp
 }
 
 pub fn busy_chip(ui: &mut egui::Ui, text: &str) {
-    egui::Frame::new().fill(PURPLE.gamma_multiply(0.12)).stroke(Stroke::new(1.0_f32, PURPLE.gamma_multiply(0.5))).corner_radius(255).inner_margin(egui::Margin { left: 6, right: 10, top: 3, bottom: 3 }).show(ui, |ui| {
+    egui::Frame::new().fill(FG.gamma_multiply(0.05)).stroke(Stroke::new(1.0_f32, OUTLINE)).corner_radius(255).inner_margin(egui::Margin { left: 6, right: 10, top: 3, bottom: 3 }).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             spinner(ui, 14.0);
-            ui.label(caps(text, 10.5).color(PURPLE));
+            ui.label(caps(text, 10.5).color(FG));
         });
     });
 }
@@ -204,7 +204,12 @@ pub fn qr_code(ui: &mut egui::Ui, text: &str, size: f32) -> bool {
 }
 
 pub fn chip(ui: &mut egui::Ui, text: &str, color: Color32) {
-    egui::Frame::new().fill(color.gamma_multiply(0.14)).stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.55))).corner_radius(255).inner_margin(egui::Margin::symmetric(10, 3)).show(ui, |ui| {
-        ui.label(caps(text, 10.5).color(color));
+    egui::Frame::new().fill(FG.gamma_multiply(0.05)).stroke(Stroke::new(1.0_f32, OUTLINE)).corner_radius(255).inner_margin(egui::Margin { left: 8, right: 10, top: 3, bottom: 3 }).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+            ui.painter().circle_filled(dot.center(), 3.0, color);
+            ui.label(caps(text, 10.5).color(FG));
+        });
     });
 }

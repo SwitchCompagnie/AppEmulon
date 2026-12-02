@@ -217,21 +217,25 @@ fn fill_uv(texture: Vec2, target: Vec2) -> Rect {
 
 fn pill(ui: &mut egui::Ui, text: &str, selected: bool) -> egui::Response {
     let label = theme::caps(text, 10.5).color(if selected { BUTTON_FG } else { FG });
-    let b = egui::Button::new(label).fill(if selected { PURPLE } else { Color32::TRANSPARENT }).stroke(if selected { Stroke::NONE } else { Stroke::new(1.0_f32, OUTLINE) }).corner_radius(255).min_size(Vec2::new(0.0, 28.0));
+    let b = egui::Button::new(label).fill(if selected { FG } else { Color32::TRANSPARENT }).stroke(if selected { Stroke::NONE } else { Stroke::new(1.0_f32, OUTLINE) }).corner_radius(255).min_size(Vec2::new(0.0, 28.0));
     ui.add(b)
 }
 
 fn badge(ui: &mut egui::Ui, cover: Rect, m: Option<compat::Match<'static>>) {
-    let (text, fill, color, stroke) = match m.and_then(|m| m.game.score.map(|s| (m, s))) {
-        Some((_, s)) => (format!("{s}/10"), score_color(s), BUTTON_FG, Stroke::NONE),
-        None if m.is_some() => ("TESTED".to_string(), Color32::from_rgba_unmultiplied(3, 3, 8, 210), FG, Stroke::new(1.0_f32, OUTLINE)),
-        None => ("NOT TESTED YET".to_string(), Color32::from_rgba_unmultiplied(3, 3, 8, 210), MUTED, Stroke::new(1.0_f32, OUTLINE)),
+    let (text, fill, color, stroke, dot) = match m.and_then(|m| m.game.score.map(|s| (m, s))) {
+        Some((_, s)) => (format!("{s}/10"), FG, BUTTON_FG, Stroke::NONE, Some(score_color(s))),
+        None if m.is_some() => ("TESTED".to_string(), Color32::from_rgba_unmultiplied(3, 3, 8, 210), FG, Stroke::new(1.0_f32, OUTLINE), None),
+        None => ("NOT TESTED YET".to_string(), Color32::from_rgba_unmultiplied(3, 3, 8, 210), MUTED, Stroke::new(1.0_f32, OUTLINE), None),
     };
     let size = if m.is_some_and(|m| m.game.score.is_some()) { 13.0 } else { 10.0 };
     let galley = ui.painter().layout_no_wrap(text, egui::FontId::new(size, theme::label()), color);
-    let r = Rect::from_min_size(egui::pos2(cover.right() - galley.size().x - 32.0, cover.top() + 10.0), galley.size() + Vec2::new(22.0, 10.0));
+    let extra = if dot.is_some() { 12.0 } else { 0.0 };
+    let r = Rect::from_min_size(egui::pos2(cover.right() - galley.size().x - extra - 32.0, cover.top() + 10.0), galley.size() + Vec2::new(22.0 + extra, 10.0));
     ui.painter().rect(r, 255.0, fill, stroke, egui::StrokeKind::Inside);
-    ui.painter().galley(r.center() - galley.size() / 2.0, galley, color);
+    if let Some(c) = dot {
+        ui.painter().circle_filled(egui::pos2(r.left() + 13.0, r.center().y), 3.5, c);
+    }
+    ui.painter().galley(egui::pos2(r.center().x - galley.size().x / 2.0 + extra / 2.0, r.center().y - galley.size().y / 2.0), galley, color);
     let tip = match m {
         Some(m) if m.exact => format!("Compatibility from the AppEmulon test list: {} (version {})", if m.game.status.is_empty() { "tested" } else { &m.game.status }, m.game.version),
         Some(m) => format!("Compatibility from the AppEmulon test list for version {} (yours is a different version): {}", m.game.version, if m.game.status.is_empty() { "tested" } else { &m.game.status }),
@@ -373,16 +377,16 @@ impl App {
                 egui::Image::new((a.texture.id(), icon.size())).corner_radius(20).paint_at(ui, icon);
             }
             None => {
-                painter.rect_filled(cover, top, PURPLE.gamma_multiply(0.28));
+                painter.rect_filled(cover, top, OUTLINE.gamma_multiply(0.5));
                 vertical_gradient(&painter, fade, Color32::TRANSPARENT, SURFACE);
                 painter.text(cover.center(), egui::Align2::CENTER_CENTER, e.name.chars().next().unwrap_or('?').to_uppercase().to_string(), egui::FontId::new(46.0, theme::title()), Color32::WHITE);
             }
         }
         badge(ui, cover, m);
         let border = if playing {
-            Stroke::new(1.5_f32, GREEN)
+            Stroke::new(1.5_f32, FG)
         } else if hovered {
-            Stroke::new(1.0_f32, PURPLE.gamma_multiply(0.8))
+            Stroke::new(1.0_f32, FG.gamma_multiply(0.45))
         } else {
             Stroke::new(1.0_f32, LINE)
         };
@@ -402,7 +406,7 @@ impl App {
         }
         info.add(egui::Label::new(theme::caps(&meta.join("  ·  "), 10.0).color(MUTED)).truncate());
         let compat_line = match m {
-            Some(m) if m.exact => RichText::new(if m.game.status.is_empty() { "Tested with this version".to_string() } else { m.game.status.clone() }).color(score_color(m.game.score.unwrap_or(5))),
+            Some(m) if m.exact => RichText::new(if m.game.status.is_empty() { "Tested with this version".to_string() } else { m.game.status.clone() }).color(FG),
             Some(m) => RichText::new(format!("{}  ·  tested with version {}", if m.game.status.is_empty() { "Tested" } else { &m.game.status }, m.game.version)).color(MUTED),
             None => RichText::new("No compatibility report yet").color(MUTED),
         };
