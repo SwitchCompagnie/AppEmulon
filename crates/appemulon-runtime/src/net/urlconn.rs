@@ -34,7 +34,7 @@ pub fn request_url(m: &mut Machine, req: Id) -> String {
     }
 }
 
-fn read_body_stream(m: &mut Machine, stream: Id) -> Vec<u8> {
+pub fn read_body_stream(m: &mut Machine, stream: Id) -> Vec<u8> {
     let mut out = Vec::new();
     msg(m, stream, "open", &[]);
     let buf = m.heap.alloc(16384);
@@ -80,7 +80,7 @@ pub fn build_request(m: &mut Machine, req: Id) -> Result<http::Request, Failure>
     if !body.is_empty() && method.eq_ignore_ascii_case("POST") && !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("Content-Type")) {
         headers.push(("Content-Type".into(), "application/x-www-form-urlencoded".into()));
     }
-    Ok(http::Request { url, method: if method.is_empty() { "GET".into() } else { method }, headers, body, timeout, user_agent: http::user_agent(m) })
+    Ok(http::Request { url, method: if method.is_empty() { "GET".into() } else { method }, headers, body, timeout, user_agent: http::user_agent(m), follow_redirects: true, verify: true })
 }
 
 fn cookie_header(m: &mut Machine, req: Id) -> Option<String> {
@@ -417,7 +417,7 @@ pub fn send_sync(m: &mut Machine, saved: super::Args, req: Id, response: GuestPt
             }
         }
     };
-    let placeholder = http::Request { url: String::new(), method: String::new(), headers: Vec::new(), body: Vec::new(), timeout: 60.0, user_agent: String::new() };
+    let placeholder = http::Request { url: String::new(), method: String::new(), headers: Vec::new(), body: Vec::new(), timeout: 60.0, user_agent: String::new(), follow_redirects: true, verify: true };
     let Some(got) = http::fetch(m, request.unwrap_or(placeholder)) else {
         super::restore_args(m, &saved);
         return;

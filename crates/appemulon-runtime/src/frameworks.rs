@@ -22,6 +22,7 @@ pub mod addressbook;
 pub mod cf;
 pub mod cf2;
 pub mod cf3;
+pub mod cfstream;
 pub mod cg;
 pub mod coretext;
 pub mod ctlayout;

@@ -280,7 +280,7 @@ impl Slot {
     }
 }
 
-fn start_connect(h: &HostSock, to: SocketAddr) -> Result<bool, i32> {
+pub fn start_connect(h: &HostSock, to: SocketAddr) -> Result<bool, i32> {
     let mut slot = h.slot.lock().map_err(|_| EBADF)?;
     match std::mem::replace(&mut slot.conn, Conn::Connecting) {
         Conn::Raw(s) => {
@@ -398,13 +398,19 @@ pub fn bind(m: &mut Machine, fd: i32, addr: GuestPtr, len: u32) {
         fail(m, EINVAL);
         return;
     };
+    match bind_host(&h, a) {
+        Ok(()) => m.ret_i32(0),
+        Err(e) => fail(m, e),
+    }
+}
+
+pub fn bind_host(h: &HostSock, a: SocketAddr) -> Result<(), i32> {
     let Ok(mut slot) = h.slot.lock() else {
-        fail(m, EBADF);
-        return;
+        return Err(EBADF);
     };
     let r = match slot.sock_ref() {
         Some(s) => {
-            if matches!(a, SocketAddr::V4(_) | SocketAddr::V6(_)) && a.port() != 0 {
+            if a.port() != 0 {
                 let _ = s.set_reuse_address(true);
             }
             s.bind(&SockAddr::from(a)).and_then(|_| s.local_addr())
@@ -414,13 +420,9 @@ pub fn bind(m: &mut Machine, fd: i32, addr: GuestPtr, len: u32) {
     match r {
         Ok(local) => {
             slot.local = std_addr(&local);
-            drop(slot);
-            m.ret_i32(0);
+            Ok(())
         }
-        Err(e) => {
-            drop(slot);
-            fail(m, errno_of(&e));
-        }
+        Err(e) => Err(errno_of(&e)),
     }
 }
 
@@ -429,9 +431,15 @@ pub fn listen(m: &mut Machine, fd: i32, backlog: i32) {
         fail(m, ENOTSOCK);
         return;
     };
+    match listen_host(&h, backlog) {
+        Ok(()) => m.ret_i32(0),
+        Err(e) => fail(m, e),
+    }
+}
+
+pub fn listen_host(h: &HostSock, backlog: i32) -> Result<(), i32> {
     let Ok(mut slot) = h.slot.lock() else {
-        fail(m, EBADF);
-        return;
+        return Err(EBADF);
     };
     let r = match std::mem::replace(&mut slot.conn, Conn::Closed) {
         Conn::Raw(s) => {
@@ -458,10 +466,7 @@ pub fn listen(m: &mut Machine, fd: i32, backlog: i32) {
         }
     };
     drop(slot);
-    match r {
-        Ok(()) => m.ret_i32(0),
-        Err(e) => fail(m, e),
-    }
+    r
 }
 
 pub fn accept(m: &mut Machine, fd: i32, addr: GuestPtr, len_ptr: GuestPtr) {
@@ -480,13 +485,7 @@ pub fn accept(m: &mut Machine, fd: i32, addr: GuestPtr, len_ptr: GuestPtr) {
         });
         match got {
             Ok(Ok(Some((stream, peer)))) => {
-                let _ = stream.set_nonblocking(true);
-                let local = stream.local_addr().ok();
-                let domain = h.domain;
-                let slot = Slot { conn: Conn::Tcp(stream), error: 0, accepted: VecDeque::new(), peer: Some(peer), local, read_shut: false };
-                let hs = HostSock { slot: Arc::new(Mutex::new(slot)), domain, stream: true, waiting_connect: false, rcv_timeout: None, snd_timeout: None };
-                let st = crate::libc::posix::SocketState { domain, kind: SOCK_STREAM, options: Vec::new(), nonblocking: false, port: 0, queue: VecDeque::new(), host: Some(hs) };
-                let nfd = crate::libc::posix::alloc_fd(m, Fd::Socket(st));
+                let nfd = adopt_stream(m, h.domain, stream, peer);
                 write_addr(m, addr, len_ptr, &peer);
                 m.ret_i32(nfd);
                 return;
@@ -511,6 +510,57 @@ pub fn accept(m: &mut Machine, fd: i32, addr: GuestPtr, len_ptr: GuestPtr) {
             Wait::Ready | Wait::TimedOut => {}
         }
     }
+}
+
+pub fn adopt_stream(m: &mut Machine, domain: i32, stream: TcpStream, peer: SocketAddr) -> i32 {
+    let _ = stream.set_nonblocking(true);
+    let local = stream.local_addr().ok();
+    let slot = Slot { conn: Conn::Tcp(stream), error: 0, accepted: VecDeque::new(), peer: Some(peer), local, read_shut: false };
+    let hs = HostSock { slot: Arc::new(Mutex::new(slot)), domain, stream: true, waiting_connect: false, rcv_timeout: None, snd_timeout: None };
+    let st = crate::libc::posix::SocketState { domain, kind: SOCK_STREAM, options: Vec::new(), nonblocking: false, port: 0, queue: VecDeque::new(), host: Some(hs) };
+    crate::libc::posix::alloc_fd(m, Fd::Socket(st))
+}
+
+pub fn take_accepted(h: &HostSock) -> Option<(TcpStream, SocketAddr)> {
+    let mut s = h.slot.lock().ok()?;
+    s.readable();
+    s.accepted.pop_front()
+}
+
+pub fn try_send(h: &HostSock, data: &[u8], to: Option<SocketAddr>) -> Result<usize, i32> {
+    let mut s = h.slot.lock().map_err(|_| EBADF)?;
+    if s.error != 0 && !matches!(s.conn, Conn::Tcp(_) | Conn::Udp(_)) {
+        return Err(std::mem::take(&mut s.error));
+    }
+    send_now(&s, data, to).map_err(|e| errno_of(&e))
+}
+
+pub fn try_recv(h: &HostSock, cap: usize) -> Result<Received, i32> {
+    let mut s = h.slot.lock().map_err(|_| EBADF)?;
+    recv_now(&mut s, cap, false)
+}
+
+pub fn addresses(h: &HostSock) -> (Option<SocketAddr>, Option<SocketAddr>) {
+    match h.slot.lock() {
+        Ok(s) => {
+            let local = s.sock_ref().and_then(|r| r.local_addr().ok()).and_then(|a| std_addr(&a)).or(s.local);
+            let peer = if matches!(s.conn, Conn::Tcp(_) | Conn::Udp(_)) { s.peer } else { None };
+            (local, peer)
+        }
+        Err(_) => (None, None),
+    }
+}
+
+pub fn finish_connect(h: &HostSock) -> Option<i32> {
+    let mut s = h.slot.lock().ok()?;
+    if s.connecting() {
+        return None;
+    }
+    Some(std::mem::take(&mut s.error))
+}
+
+pub fn is_stream_listener(h: &HostSock) -> bool {
+    h.slot.lock().is_ok_and(|s| matches!(s.conn, Conn::Listener(_)))
 }
 
 fn send_now(slot: &Slot, data: &[u8], to: Option<SocketAddr>) -> io::Result<usize> {
