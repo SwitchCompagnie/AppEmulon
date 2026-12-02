@@ -975,9 +975,46 @@ fn deleting_last_path_component(m: &mut Machine) {
     path_op(m, deleting_last_component)
 }
 
+pub fn expand_tilde(m: &Machine, s: &str) -> String {
+    let Some(rest) = s.strip_prefix('~') else {
+        return s.to_string();
+    };
+    let (user, tail) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    if user.is_empty() || user == "mobile" {
+        format!("{}{tail}", m.fs.guest_home().trim_end_matches('/'))
+    } else {
+        s.to_string()
+    }
+}
+
+fn abbreviate_tilde(m: &Machine, s: &str) -> String {
+    let home = m.fs.guest_home().trim_end_matches('/').to_string();
+    match s.strip_prefix(&home) {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
+        _ => s.to_string(),
+    }
+}
+
+fn expanding_tilde(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = to_rust(m, this);
+    let r = expand_tilde(m, &s);
+    let r = immutable_result(m, &r);
+    m.ret_u32(r);
+}
+
+fn abbreviating_tilde(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = to_rust(m, this);
+    let r = abbreviate_tilde(m, &s);
+    let r = immutable_result(m, &r);
+    m.ret_u32(r);
+}
+
 fn standardizing_path(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let s = to_rust(m, this);
+    let s = expand_tilde(m, &s);
     let r = if s.starts_with('/') {
         m.fs.normalize(&s)
     } else {
@@ -1515,6 +1552,8 @@ const STRING_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
     ("stringByDeletingLastPathComponent", deleting_last_path_component),
     ("stringByDeletingPathExtension", deleting_path_extension),
     ("stringByStandardizingPath", standardizing_path),
+    ("stringByExpandingTildeInPath", expanding_tilde),
+    ("stringByAbbreviatingWithTildeInPath", abbreviating_tilde),
     ("lastPathComponent", last_path_component),
     ("pathExtension", path_extension_m),
     ("pathComponents", path_components),
@@ -1619,3 +1658,26 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+
+#[cfg(test)]
+mod tilde_tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn tilde_paths_use_the_sandbox_home() {
+        let mut b = Bench::new();
+        let home = b.m.fs.guest_home().trim_end_matches('/').to_string();
+        for (input, expected) in [("~/Documents/a.db", format!("{home}/Documents/a.db")), ("~", home.clone()), ("~mobile/x", format!("{home}/x")), ("~other/x", "~other/x".to_string()), ("/tmp/~", "/tmp/~".to_string())] {
+            let s = b.string(input);
+            let r = b.msg(s, "stringByExpandingTildeInPath", &[]);
+            assert_eq!(b.to_string(r).unwrap(), expected);
+        }
+        let s = b.string(&format!("{home}/Library/Caches"));
+        let r = b.msg(s, "stringByAbbreviatingWithTildeInPath", &[]);
+        assert_eq!(b.to_string(r).unwrap(), "~/Library/Caches");
+        let s = b.string("~/Documents/../tmp");
+        let r = b.msg(s, "stringByStandardizingPath", &[]);
+        assert_eq!(b.to_string(r).unwrap(), format!("{home}/tmp"));
+    }
+}
