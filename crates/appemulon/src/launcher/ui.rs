@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 mod cards;
+mod updates;
 
 type ImportResult = Result<Entry, (PathBuf, String)>;
 
@@ -46,6 +47,7 @@ pub struct App {
     tilt_angle: u32,
     render_scale: u32,
     network: crate::network::NetworkAccess,
+    updater: crate::update::Updater,
 }
 
 const DEFAULT_TILT: u32 = 30;
@@ -237,10 +239,13 @@ impl App {
         let signature = runner::emulator_signature();
         let browse = cards::Browse::new(&cc.egui_ctx, &data);
         let network = crate::network::NetworkAccess::load(&data);
-        let mut app = App { data, entries, browse, importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None, launch_choice: None, phone_view: false, tilt_angle: DEFAULT_TILT, render_scale: 1, network };
+        let updater = crate::update::Updater::new(&data);
+        let mut app = App { data, entries, browse, importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None, launch_choice: None, phone_view: false, tilt_angle: DEFAULT_TILT, render_scale: 1, network, updater };
         app.tilt_angle = load_tilt(&app.data);
         app.render_scale = load_render_scale(&app.data);
         app.start_checks(&cc.egui_ctx);
+        let ctx = cc.egui_ctx.clone();
+        app.updater.check(false, move || ctx.request_repaint());
         let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
         if args.first().is_some_and(|a| a.as_os_str() == "--play") {
             args.remove(0);
@@ -469,7 +474,7 @@ impl App {
                     ui.label(theme::caps(&format!("Adding {} app{}…", self.importing, if self.importing == 1 { "" } else { "s" }), 11.0).color(MUTED));
                 } else if let Some(n) = &self.notice {
                     ui.label(RichText::new(n).color(FG));
-                } else {
+                } else if self.updater.quiet() || ctx.screen_rect().width() > 900.0 {
                     ui.label(theme::caps("Drop .ipa files anywhere to add them", 10.5).color(MUTED));
                 }
                 if stop {
@@ -479,8 +484,13 @@ impl App {
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.hyperlink_to(theme::caps("Switch Compagnie", 10.5).color(FG), "https://switchcompagnie.eu");
-                    ui.label(theme::caps("Made by", 10.5).color(MUTED));
+                    let offer = self.updater.offer();
+                    if offer.is_none() || ctx.screen_rect().width() > 1180.0 {
+                        ui.hyperlink_to(theme::caps("Switch Compagnie", 10.5).color(FG), "https://switchcompagnie.eu");
+                        ui.label(theme::caps("Made by", 10.5).color(MUTED));
+                        ui.label(theme::caps("·", 10.5).color(MUTED));
+                    }
+                    self.update_corner(ui, offer);
                 });
             });
         });
@@ -753,7 +763,7 @@ impl App {
             return;
         }
         *frames += 1;
-        if self.importing == 0 && self.running.is_none() && self.pending_play.is_none() && (30..1000).contains(frames) {
+        if self.importing == 0 && self.running.is_none() && self.pending_play.is_none() && !self.updater.busy() && (30..1000).contains(frames) {
             *frames = 1000;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
         }
@@ -788,6 +798,16 @@ impl eframe::App for App {
         }
         if self.running.is_some() || self.importing > 0 || !self.checking.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        if let Some(l) = self.updater.poll() {
+            match std::process::Command::new(&l.program).args(&l.args).spawn() {
+                Ok(_) if l.quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Ok(_) => {}
+                Err(e) => self.updater.fail(format!("could not start {}: {e}", l.program.display())),
+            }
+        }
+        if self.updater.note.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
         self.header(ctx);
         self.footer(ctx);

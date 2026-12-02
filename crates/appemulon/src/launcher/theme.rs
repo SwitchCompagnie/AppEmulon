@@ -95,6 +95,10 @@ pub fn primary(text: &str) -> egui::Button<'static> {
     egui::Button::new(caps(text, 13.0).color(BUTTON_FG)).fill(Color32::WHITE).stroke(Stroke::NONE).corner_radius(255)
 }
 
+pub fn primary_small(text: &str) -> egui::Button<'static> {
+    egui::Button::new(caps(text, 11.0).color(BUTTON_FG)).fill(Color32::WHITE).stroke(Stroke::NONE).corner_radius(255).min_size(egui::vec2(0.0, 26.0))
+}
+
 pub fn secondary(text: &str) -> egui::Button<'static> {
     egui::Button::new(caps(text, 11.0).color(FG)).fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, OUTLINE)).corner_radius(255).min_size(egui::vec2(0.0, 32.0))
 }
