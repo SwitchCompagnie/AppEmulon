@@ -179,6 +179,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     zlib::FUNCTIONS,
     openal::FUNCTIONS,
     sqlite::FUNCTIONS,
+    sqlite::vfs::FUNCTIONS,
     misc::FUNCTIONS,
     cf2::FUNCTIONS,
     localnet::FUNCTIONS,

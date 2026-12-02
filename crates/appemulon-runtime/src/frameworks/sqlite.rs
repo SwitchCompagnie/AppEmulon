@@ -6,9 +6,12 @@ use libsqlite3_sys as ffi;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 
+pub mod vfs;
+
 pub struct Db {
     pub raw: *mut ffi::sqlite3,
     pub errmsg: GuestPtr,
+    pub guest_vfs: bool,
 }
 
 pub struct Stmt {
@@ -27,6 +30,9 @@ impl serde::Serialize for Db {
         if path.is_empty() {
             return crate::savestate::refuse::<S>("an in-memory SQLite database is open");
         }
+        if self.guest_vfs {
+            return crate::savestate::refuse::<S>("an SQLite database opened through an app VFS is open");
+        }
         (path, self.errmsg).serialize(s)
     }
 }
@@ -40,7 +46,7 @@ impl<'de> serde::Deserialize<'de> for Db {
         if rc != ffi::SQLITE_OK {
             return Err(<D::Error as serde::de::Error>::custom(format!("cannot reopen the SQLite database {path} (error {rc})")));
         }
-        Ok(Db { raw, errmsg })
+        Ok(Db { raw, errmsg, guest_vfs: false })
     }
 }
 
@@ -74,10 +80,12 @@ impl Drop for State {
                 unsafe { ffi::sqlite3_close(db.raw) };
             }
         }
+        vfs::unregister_all(&mut self.host_vfs);
     }
 }
 
 pub fn after_load(m: &mut Machine) -> Result<(), String> {
+    vfs::after_load(m);
     let handles: Vec<GuestPtr> = m.fw.sqlite.stmts.keys().copied().collect();
     for h in handles {
         let Some(st) = m.fw.sqlite.stmts.get_mut(&h) else { continue };
@@ -104,6 +112,20 @@ pub struct State {
     pub dbs: HashMap<GuestPtr, Db>,
     pub stmts: HashMap<GuestPtr, Stmt>,
     pub sql_text: HashMap<GuestPtr, GuestPtr>,
+    #[serde(default)]
+    pub vfs: Vec<GuestPtr>,
+    #[serde(default)]
+    pub default_vfs: Option<GuestPtr>,
+    #[serde(skip)]
+    pub host_vfs: HashMap<GuestPtr, vfs::HostVfs>,
+    #[serde(skip)]
+    pub busy: HashMap<u32, (usize, usize)>,
+    #[serde(skip)]
+    pub next_busy: u32,
+    #[serde(skip)]
+    pub busy_trampoline: GuestPtr,
+    #[serde(skip)]
+    pub opening: GuestPtr,
 }
 
 fn host_path(m: &Machine, path: &str) -> Option<String> {
@@ -137,24 +159,37 @@ fn set_db_errmsg(m: &mut Machine, h: GuestPtr) {
     }
 }
 
-fn sqlite3_open_v2(m: &mut Machine) {
-    let (filename, out, flags, _vfs): (GuestPtr, GuestPtr, i32, GuestPtr) = m.args();
+fn open_with(m: &mut Machine, filename: GuestPtr, out: GuestPtr, flags: i32, vfs_name: GuestPtr) {
     let path = m.mem().cstr(filename);
-    let Some(host) = host_path(m, &path) else {
+    let guest = if vfs_name != 0 { vfs::lookup(m, &m.mem().cstr(vfs_name)) } else { m.fw.sqlite.default_vfs };
+    let host_vfs = guest.and_then(|g| vfs::host_name(m, g));
+    let target = if host_vfs.is_some() { Some(path) } else { host_path(m, &path) };
+    let Some(target) = target else {
         m.mem_mut().write_u32(out, 0);
         m.ret_i32(ffi::SQLITE_CANTOPEN);
         return;
     };
-    let c = CString::new(host).unwrap_or_default();
+    let c = CString::new(target).unwrap_or_default();
     let mut raw: *mut ffi::sqlite3 = std::ptr::null_mut();
-    let rc = unsafe { ffi::sqlite3_open_v2(c.as_ptr(), &mut raw, flags, std::ptr::null()) };
     let h = m.alloc_static(16);
-    m.fw.sqlite.dbs.insert(h, Db { raw, errmsg: 0 });
+    m.fw.sqlite.opening = h;
+    let rc = {
+        let _active = vfs::enter(m);
+        let name = host_vfs.as_ref().map(|n| n.as_ptr()).unwrap_or(std::ptr::null());
+        unsafe { ffi::sqlite3_open_v2(c.as_ptr(), &mut raw, flags, name) }
+    };
+    m.fw.sqlite.opening = 0;
+    m.fw.sqlite.dbs.insert(h, Db { raw, errmsg: 0, guest_vfs: host_vfs.is_some() });
     m.mem_mut().write_u32(out, h);
     if rc != 0 {
         set_db_errmsg(m, h);
     }
     m.ret_i32(rc);
+}
+
+fn sqlite3_open_v2(m: &mut Machine) {
+    let (filename, out, flags, vfs_name): (GuestPtr, GuestPtr, i32, GuestPtr) = m.args();
+    open_with(m, filename, out, flags, vfs_name);
 }
 
 fn sqlite3_thread_cleanup(_m: &mut Machine) {}
@@ -166,22 +201,7 @@ fn sqlite3_threadsafe(m: &mut Machine) {
 
 fn sqlite3_open(m: &mut Machine) {
     let (filename, out): (GuestPtr, GuestPtr) = m.args();
-    let path = m.mem().cstr(filename);
-    let Some(host) = host_path(m, &path) else {
-        m.mem_mut().write_u32(out, 0);
-        m.ret_i32(ffi::SQLITE_CANTOPEN);
-        return;
-    };
-    let c = CString::new(host).unwrap_or_default();
-    let mut raw: *mut ffi::sqlite3 = std::ptr::null_mut();
-    let rc = unsafe { ffi::sqlite3_open(c.as_ptr(), &mut raw) };
-    let h = m.alloc_static(16);
-    m.fw.sqlite.dbs.insert(h, Db { raw, errmsg: 0 });
-    m.mem_mut().write_u32(out, h);
-    if rc != 0 {
-        set_db_errmsg(m, h);
-    }
-    m.ret_i32(rc);
+    open_with(m, filename, out, ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE, 0);
 }
 
 fn sqlite3_last_insert_rowid(m: &mut Machine) {
@@ -257,7 +277,10 @@ fn sqlite3_close(m: &mut Machine) {
         m.ret_i32(ffi::SQLITE_MISUSE);
         return;
     };
-    let rc = unsafe { ffi::sqlite3_close(db.raw) };
+    let rc = {
+        let _active = vfs::enter(m);
+        unsafe { ffi::sqlite3_close(db.raw) }
+    };
     if db.errmsg != 0 {
         m.heap.free(db.errmsg);
     }
@@ -305,6 +328,7 @@ fn prepare_with(m: &mut Machine, legacy: bool) {
     bytes.push(0);
     let mut stmt: *mut ffi::sqlite3_stmt = std::ptr::null_mut();
     let mut t: *const std::os::raw::c_char = std::ptr::null();
+    let _active = vfs::enter(m);
     let rc = unsafe {
         if legacy {
             legacy_prepare(raw, bytes.as_ptr().cast(), bytes.len() as i32, &mut stmt, &mut t)
@@ -344,7 +368,10 @@ fn sqlite3_step(m: &mut Machine) {
         m.ret_i32(ffi::SQLITE_MISUSE);
         return;
     }
-    let rc = unsafe { ffi::sqlite3_step(raw) };
+    let rc = {
+        let _active = vfs::enter(m);
+        unsafe { ffi::sqlite3_step(raw) }
+    };
     if let Some(s) = m.fw.sqlite.stmts.get_mut(&h) {
         s.needs_reset = rc != ffi::SQLITE_ROW;
     }
@@ -361,7 +388,10 @@ fn sqlite3_reset(m: &mut Machine) {
     if let Some(s) = m.fw.sqlite.stmts.get_mut(&h) {
         s.needs_reset = false;
     }
-    let rc = unsafe { ffi::sqlite3_reset(raw) };
+    let rc = {
+        let _active = vfs::enter(m);
+        unsafe { ffi::sqlite3_reset(raw) }
+    };
     m.ret_i32(rc);
 }
 
@@ -376,7 +406,10 @@ fn sqlite3_finalize(m: &mut Machine) {
         m.ret_i32(ffi::SQLITE_MISUSE);
         return;
     };
-    let rc = unsafe { ffi::sqlite3_finalize(st.raw) };
+    let rc = {
+        let _active = vfs::enter(m);
+        unsafe { ffi::sqlite3_finalize(st.raw) }
+    };
     for p in st.column_names {
         m.heap.free(p);
     }
@@ -661,6 +694,7 @@ fn sqlite3_exec(m: &mut Machine) {
     };
     let s = CString::new(m.mem().cstr_bytes(sql).to_vec()).unwrap_or_default();
     let mut err: *mut std::os::raw::c_char = std::ptr::null_mut();
+    let _active = vfs::enter(m);
     let rc = if callback == 0 {
         unsafe { ffi::sqlite3_exec(raw, s.as_ptr(), None, std::ptr::null_mut(), &mut err) }
     } else {
