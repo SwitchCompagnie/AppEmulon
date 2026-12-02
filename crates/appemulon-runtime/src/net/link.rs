@@ -434,17 +434,16 @@ fn handshake(link: &Link, s: &mut TcpStream, cfg: &TlsCfg, host: Option<String>)
 fn client_config(cfg: &TlsCfg) -> Result<ClientConfig, rustls::Error> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions()?;
-    let verifier: Arc<dyn ServerCertVerifier> = if cfg.verify {
-        let platform: Arc<dyn ServerCertVerifier> = Arc::new(rustls_platform_verifier::Verifier::new(provider.clone())?);
-        if cfg.check_name {
-            platform
-        } else {
-            Arc::new(AnyName(platform))
-        }
-    } else {
-        Arc::new(AnyCert(provider))
-    };
+    let verifier = server_verifier(cfg, provider)?;
     Ok(builder.dangerous().with_custom_certificate_verifier(verifier).with_no_client_auth())
+}
+
+pub fn server_verifier(cfg: &TlsCfg, provider: Arc<CryptoProvider>) -> Result<Arc<dyn ServerCertVerifier>, rustls::Error> {
+    if !cfg.verify {
+        return Ok(Arc::new(AnyCert(provider)));
+    }
+    let platform: Arc<dyn ServerCertVerifier> = Arc::new(rustls_platform_verifier::Verifier::new(provider)?);
+    Ok(if cfg.check_name { platform } else { Arc::new(AnyName(platform)) })
 }
 
 #[derive(Debug)]

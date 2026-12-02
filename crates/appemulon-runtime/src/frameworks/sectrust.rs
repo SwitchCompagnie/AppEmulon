@@ -581,6 +581,8 @@ struct TrustData {
     policies: Vec<Id>,
     result: Option<u32>,
     chain: Vec<Id>,
+    #[serde(default)]
+    ssl_host: Option<String>,
 }
 
 fn new_certificate(m: &mut Machine, der: Vec<u8>) -> Id {
@@ -658,6 +660,25 @@ fn trust_create(m: &mut Machine) {
     m.ret_i32(ERR_SUCCESS);
 }
 
+fn name_matches(leaf: &[u8], host: &str) -> bool {
+    let der = rustls::pki_types::CertificateDer::from(leaf);
+    let Ok(parsed) = rustls::server::ParsedCertificate::try_from(&der) else {
+        return false;
+    };
+    let Ok(name) = rustls::pki_types::ServerName::try_from(host) else {
+        return false;
+    };
+    rustls::client::verify_server_name(&parsed, &name).is_ok()
+}
+
+pub fn new_peer_trust(m: &mut Machine, chain: &[Vec<u8>], host: Option<String>) -> Id {
+    let certs: Vec<Id> = chain.iter().map(|d| new_certificate(m, d.clone())).collect();
+    let cls = objc::class_named(m, "SecTrust");
+    let t = alloc_object(m, cls);
+    m.objc.set_host(t, TrustData { certs, ssl_host: host, ..TrustData::default() });
+    t
+}
+
 fn trust<'a>(m: &'a mut Machine, t: Id, what: &str) -> &'a mut TrustData {
     if m.objc.host::<TrustData>(t).is_none() {
         m.crash(&format!("{what} called with {t:#x}, which is not a SecTrust"));
@@ -708,6 +729,11 @@ fn ensure_evaluated(m: &mut Machine, t: Id, what: &str) -> u32 {
         Ok(e) => e,
         Err(what_failed) => m.crash(&format!("SecTrustEvaluate: certificates using the {what_failed} are not implemented yet")),
     };
+    let host = trust(m, t, what).ssl_host.clone();
+    let result = match (e.result, host, certs.first()) {
+        (RESULT_UNSPECIFIED, Some(h), Some(leaf)) if !name_matches(leaf, &h) => RESULT_RECOVERABLE,
+        (r, _, _) => r,
+    };
     let mut chain: Vec<Id> = e.chain.iter().map(|i| cert_ids[*i]).collect();
     let last_der = chain.last().and_then(|c| certificate_der(m, *c)).unwrap_or_default();
     if let Some(last) = parse_certificate(&last_der) {
@@ -724,11 +750,11 @@ fn ensure_evaluated(m: &mut Machine, t: Id, what: &str) -> u32 {
     }
     let d = trust(m, t, what);
     let old = std::mem::replace(&mut d.chain, chain);
-    d.result = Some(e.result);
+    d.result = Some(result);
     for c in old {
         objc::release(m, c);
     }
-    e.result
+    result
 }
 
 fn trust_evaluate(m: &mut Machine) {
