@@ -167,6 +167,12 @@ pub fn new_mutable_dict(m: &mut Machine, pairs: &[(Id, Id)]) -> Id {
 }
 
 fn result_of_class(m: &mut Machine, recv: Id, pairs: &[(Id, Id)]) -> Id {
+    if let Some(i) = pairs.iter().position(|(_, v)| *v == NIL) {
+        objc::raise_exception(m, "NSInvalidArgumentException", &format!("*** -[__NSPlaceholderDictionary initWithObjects:forKeys:count:]: attempt to insert nil object from objects[{i}]"));
+    }
+    if let Some(i) = pairs.iter().position(|(k, _)| *k == NIL) {
+        objc::raise_exception(m, "NSInvalidArgumentException", &format!("*** -[__NSPlaceholderDictionary initWithObjects:forKeys:count:]: attempt to insert nil key from keys[{i}]"));
+    }
     let cls = if m.objc.is_class(recv) { recv } else { isa(m, recv) };
     let o = new_dict_of_class(m, cls, pairs);
     autorelease(m, o)

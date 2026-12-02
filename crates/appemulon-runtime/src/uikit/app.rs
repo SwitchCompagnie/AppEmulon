@@ -222,6 +222,23 @@ fn plist_orientations(m: &Machine) -> Vec<i32> {
         .unwrap_or_default()
 }
 
+fn app_supported_orientations_for_window(m: &mut Machine) {
+    let (this, _sel, window): (Id, Sel, Id) = m.args();
+    let delegate = m.fw.uikit.delegate;
+    if delegate != NIL && objc::responds_to(m, delegate, "application:supportedInterfaceOrientationsForWindow:") {
+        let r = msg(m, delegate, "application:supportedInterfaceOrientationsForWindow:", &[this, window]);
+        m.ret_u32(r);
+        return;
+    }
+    let listed = plist_orientations(m);
+    let r = if listed.is_empty() {
+        if super::device() == super::Device::IPad { 0x1e } else { 0x1a }
+    } else {
+        listed.iter().fold(0u32, |acc, o| acc | (1 << o))
+    };
+    m.ret_u32(r);
+}
+
 fn settle_root_orientation(m: &mut Machine) {
     let roots: Vec<(Id, Id)> = m.fw.uikit.root_controllers.iter().map(|(w, vc)| (*w, *vc)).collect();
     let Some((win, vc)) = roots.into_iter().find(|(_, vc)| *vc != NIL) else {
@@ -513,9 +530,54 @@ fn app_application_state(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn own_url_schemes(m: &Machine) -> Vec<String> {
+    m.bundle
+        .info
+        .get("CFBundleURLTypes")
+        .and_then(|v| v.as_array())
+        .map(|types| {
+            types
+                .iter()
+                .filter_map(|t| t.as_dictionary()?.get("CFBundleURLSchemes")?.as_array())
+                .flat_map(|a| a.iter().filter_map(|x| x.as_string().map(str::to_ascii_lowercase)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn handled_by_this_app(m: &mut Machine, url: Id) -> bool {
+    if url == NIL {
+        return false;
+    }
+    let scheme = msg(m, url, "scheme", &[]);
+    if scheme == NIL {
+        return false;
+    }
+    let scheme = string::to_rust(m, scheme).to_ascii_lowercase();
+    own_url_schemes(m).contains(&scheme)
+}
+
+fn app_can_open_url(m: &mut Machine) {
+    let (_this, _sel, url): (Id, Sel, Id) = m.args();
+    let r = handled_by_this_app(m, url);
+    m.ret_bool(r);
+}
+
 fn app_open_url(m: &mut Machine) {
-    let (_this, _sel, _url): (Id, Sel, Id) = m.args();
-    m.ret_bool(false);
+    let (this, _sel, url): (Id, Sel, Id) = m.args();
+    if !handled_by_this_app(m, url) {
+        m.ret_bool(false);
+        return;
+    }
+    let delegate = m.fw.uikit.delegate;
+    if responds_to(m, delegate, "application:openURL:sourceApplication:annotation:") {
+        let id = m.bundle.identifier().to_string();
+        let source = string::new_autoreleased(m, &id);
+        crate::foundation::runloop::send_later(m, delegate, "application:openURL:sourceApplication:annotation:", &[this, url, source, NIL], &[url, source]);
+    } else if responds_to(m, delegate, "application:handleOpenURL:") {
+        crate::foundation::runloop::send_later(m, delegate, "application:handleOpenURL:", &[this, url], &[url]);
+    }
+    m.ret_bool(true);
 }
 
 fn app_register_remote(m: &mut Machine) {
@@ -596,7 +658,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("isIdleTimerDisabled", app_idle_timer_disabled),
         ("applicationState", app_application_state),
         ("openURL:", app_open_url),
-        ("canOpenURL:", app_open_url),
+        ("canOpenURL:", app_can_open_url),
         ("registerForRemoteNotificationTypes:", app_register_remote),
         ("setApplicationIconBadgeNumber:", app_set_badge),
         ("applicationIconBadgeNumber", app_badge),
@@ -611,5 +673,6 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("isIgnoringInteractionEvents", app_is_ignoring),
         ("setNetworkActivityIndicatorVisible:", app_set_network_indicator),
         ("sendAction:to:from:forEvent:", app_send_action),
+        ("supportedInterfaceOrientationsForWindow:", app_supported_orientations_for_window),
     ],
 }];

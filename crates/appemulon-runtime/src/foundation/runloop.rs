@@ -293,6 +293,7 @@ fn secondary_run(m: &mut Machine, limit: f64, single: bool) -> Option<bool> {
         m.cpu.set_pc_with_thumb(pc);
         m.crash("a background run loop cannot wait inside a nested guest call");
     }
+    thread::restore_svc_args(m);
     None
 }
 

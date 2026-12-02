@@ -47,6 +47,7 @@ pub enum Pred {
     And(Vec<Pred>),
     Or(Vec<Pred>),
     Cmp { left: Expr, op: Op, right: Expr, quant: Quant, case_insensitive: bool, diacritic_insensitive: bool },
+    Block(u32),
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -471,6 +472,10 @@ pub fn evaluate(m: &mut Machine, p: &Pred, obj: Id) -> bool {
         Pred::Not(i) => !evaluate(m, i, obj),
         Pred::And(v) => v.iter().all(|x| evaluate(m, x, obj)),
         Pred::Or(v) => v.iter().any(|x| evaluate(m, x, obj)),
+        Pred::Block(b) => {
+            let invoke = m.mem().read_u32(*b + 12);
+            m.call_guest(invoke, &[*b, obj, NIL]).0 & 0xff != 0
+        }
         Pred::Cmp { left, op, right, quant, case_insensitive, diacritic_insensitive } => {
             let l = eval_expr(m, left, obj);
             let r = eval_expr(m, right, obj);
@@ -532,6 +537,7 @@ fn pred_str(m: &mut Machine, p: &Pred) -> String {
         Pred::Not(i) => format!("NOT {}", pred_str(m, i)),
         Pred::And(v) => v.iter().map(|x| pred_str(m, x)).collect::<Vec<_>>().join(" AND "),
         Pred::Or(v) => v.iter().map(|x| pred_str(m, x)).collect::<Vec<_>>().join(" OR "),
+        Pred::Block(b) => format!("BLOCKPREDICATE({b:#x})"),
         Pred::Cmp { left, op, right, quant, case_insensitive, diacritic_insensitive } => {
             let q = match quant {
                 Quant::Any => "ANY ",
@@ -630,6 +636,13 @@ fn predicate_with_value(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn predicate_with_block(m: &mut Machine) {
+    let (cls, _sel, block): (Class, Sel, u32) = m.args();
+    let b = crate::libc::blocks::copy_block(m, block);
+    let r = make(m, cls, Pred::Block(b), Vec::new());
+    m.ret_u32(r);
+}
+
 fn pred_of(m: &mut Machine, p: Id) -> Pred {
     match m.objc.host::<PredicateData>(p) {
         Some(d) => d.pred.clone(),
@@ -656,6 +669,9 @@ fn dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(r) = m.objc.host::<PredicateData>(this).map(|d| d.retained.clone()) {
         super::util::release_all(m, &r);
+    }
+    if let Some(Pred::Block(b)) = m.objc.host::<PredicateData>(this).map(|d| d.pred.clone()) {
+        crate::libc::blocks::release_block(m, b);
     }
     free_object(m, this);
 }
@@ -709,6 +725,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("predicateWithFormat:", predicate_with_format),
             ("predicateWithFormat:argumentArray:", predicate_with_format_array),
             ("predicateWithValue:", predicate_with_value),
+            ("predicateWithBlock:", predicate_with_block),
         ],
         instance_methods: &[
             ("evaluateWithObject:", evaluate_with_object),

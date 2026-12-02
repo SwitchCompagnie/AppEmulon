@@ -512,6 +512,7 @@ fn dispatch_sync(m: &mut Machine) {
         let pc = m.cpu.pc();
         m.cpu.set_pc_with_thumb(pc - 4);
         thread::block_current_for(m, std::time::Duration::from_millis(1));
+        thread::restore_svc_args(m);
         return;
     }
     let tid = thread::current_id(m);

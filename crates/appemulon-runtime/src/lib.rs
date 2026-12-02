@@ -78,6 +78,7 @@ pub struct Machine {
     data_bump: GuestPtr,
     host_frames: Vec<String>,
     current_host_fn: Option<u32>,
+    pub(crate) svc_args: [u32; 4],
     backtrace_shown: bool,
     preempt_counter: u32,
     last_preempt: Instant,
@@ -188,6 +189,7 @@ impl Machine {
             data_bump: DATA_BASE,
             host_frames: Vec::new(),
             current_host_fn: None,
+            svc_args: [0; 4],
             backtrace_shown: false,
             preempt_counter: 0,
             last_preempt: Instant::now(),
@@ -413,6 +415,8 @@ impl Machine {
             libc::write_stderr(line.as_bytes());
         }
         let prev = self.current_host_fn.replace(n);
+        let entry_args = [self.cpu.reg(0), self.cpu.reg(1), self.cpu.reg(2), self.cpu.reg(3)];
+        let prev_args = std::mem::replace(&mut self.svc_args, entry_args);
         let my_level = self.guest_levels.len();
         let t0 = if self.options.stats { Some(Instant::now()) } else { None };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
@@ -425,6 +429,7 @@ impl Machine {
             self.report_stats();
         }
         self.current_host_fn = prev;
+        self.svc_args = prev_args;
         if result.is_ok() {
             self.keep_host_alive();
         }
@@ -671,6 +676,9 @@ impl Machine {
             self.call_guest(init, &[argc, argv, envp, apple]);
         }
         let entry = self.dyld.image.entry_pc as u32;
+        for (i, v) in [argc, argv, envp, apple].iter().enumerate() {
+            self.cpu.set_reg(i, *v);
+        }
         self.cpu.set_reg(14, self.dyld.return_trampoline);
         self.cpu.set_pc_with_thumb(entry);
         self.run_until_return();

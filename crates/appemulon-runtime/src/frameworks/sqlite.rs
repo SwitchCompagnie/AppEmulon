@@ -159,6 +159,11 @@ fn sqlite3_open_v2(m: &mut Machine) {
 
 fn sqlite3_thread_cleanup(_m: &mut Machine) {}
 
+fn sqlite3_threadsafe(m: &mut Machine) {
+    let r = unsafe { ffi::sqlite3_threadsafe() };
+    m.ret_i32(r);
+}
+
 fn sqlite3_open(m: &mut Machine) {
     let (filename, out): (GuestPtr, GuestPtr) = m.args();
     let path = m.mem().cstr(filename);
@@ -692,6 +697,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_sqlite3_bind_parameter_count", sqlite3_bind_parameter_count),
     ("_sqlite3_changes", sqlite3_changes),
     ("_sqlite3_thread_cleanup", sqlite3_thread_cleanup),
+    ("_sqlite3_threadsafe", sqlite3_threadsafe),
     ("_sqlite3_errcode", sqlite3_errcode),
     ("_sqlite3_column_count", sqlite3_column_count),
     ("_sqlite3_data_count", sqlite3_data_count),

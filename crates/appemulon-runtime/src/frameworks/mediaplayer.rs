@@ -45,6 +45,13 @@ fn player(m: &mut Machine, this: Id) -> &mut MusicPlayerData {
     m.objc.host_mut::<MusicPlayerData>(this).expect("music player")
 }
 
+pub fn system_volume(m: &Machine) -> f32 {
+    [m.fw.media.ipod_player, m.fw.media.app_player]
+        .iter()
+        .find_map(|p| m.objc.host::<MusicPlayerData>(*p).map(|d| d.volume))
+        .unwrap_or(1.0)
+}
+
 fn singleton(m: &mut Machine, cls: Class, slot: fn(&mut Machine) -> &mut Id) -> Id {
     if *slot(m) == NIL {
         let o = alloc_object(m, cls);
@@ -531,6 +538,7 @@ string_data!(will_enter_full, "MPMoviePlayerWillEnterFullscreenNotification");
 string_data!(did_enter_full, "MPMoviePlayerDidEnterFullscreenNotification");
 string_data!(will_exit_full, "MPMoviePlayerWillExitFullscreenNotification");
 string_data!(did_exit_full, "MPMoviePlayerDidExitFullscreenNotification");
+string_data!(now_playing_movie_changed, "MPMoviePlayerNowPlayingMovieDidChangeNotification");
 string_data!(library_changed, "MPMediaLibraryDidChangeNotification");
 string_data!(prop_title, "title");
 string_data!(prop_artist, "artist");
@@ -567,6 +575,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_MPMoviePlayerDidEnterFullscreenNotification", did_enter_full),
     ("_MPMoviePlayerWillExitFullscreenNotification", will_exit_full),
     ("_MPMoviePlayerDidExitFullscreenNotification", did_exit_full),
+    ("_MPMoviePlayerNowPlayingMovieDidChangeNotification", now_playing_movie_changed),
     ("_MPMediaLibraryDidChangeNotification", library_changed),
     ("_MPMediaItemPropertyTitle", prop_title),
     ("_MPMediaItemPropertyArtist", prop_artist),

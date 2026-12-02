@@ -102,6 +102,11 @@ fn present(m: &mut Machine, this: Id, vc: Id, animated: bool, completion: GuestP
     let vc = objc::retain(m, vc);
     links(m, this).presented = vc;
     links(m, vc).presenting = this;
+    if objc::is_kind_of(m, vc, "UIAlertController") {
+        super::alertcontroller::show(m, vc);
+        crate::foundation::runloop::call_block_later(m, completion, &[]);
+        return;
+    }
     let mine = loaded_view(m, this);
     let win = if mine != NIL { window_of(m, mine) } else { NIL };
     let win = if win == NIL { m.fw.uikit.key_window } else { win };
@@ -117,6 +122,10 @@ fn present(m: &mut Machine, this: Id, vc: Id, animated: bool, completion: GuestP
     crate::foundation::runloop::call_block_later(m, completion, &[]);
 }
 
+pub fn dismiss_presented(m: &mut Machine, this: Id, animated: bool, completion: GuestPtr) {
+    dismiss(m, this, animated, completion);
+}
+
 fn dismiss(m: &mut Machine, this: Id, animated: bool, completion: GuestPtr) {
     let target = if links(m, this).presented != NIL { this } else { links(m, this).presenting };
     if target == NIL {
@@ -128,6 +137,14 @@ fn dismiss(m: &mut Machine, this: Id, animated: bool, completion: GuestPtr) {
     }
     if links(m, p).presented != NIL {
         dismiss(m, p, false, 0);
+    }
+    if objc::is_kind_of(m, p, "UIAlertController") {
+        super::alert_dialog::remove(m, p);
+        links(m, p).presenting = NIL;
+        links(m, target).presented = NIL;
+        objc::release(m, p);
+        crate::foundation::runloop::call_block_later(m, completion, &[]);
+        return;
     }
     disappear(m, p, true, animated);
     appear(m, target, true, animated);

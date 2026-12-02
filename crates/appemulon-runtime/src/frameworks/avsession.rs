@@ -106,6 +106,114 @@ fn other_audio_playing(m: &mut Machine) {
     m.ret_bool(false);
 }
 
+fn output_volume(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let r = super::mediaplayer::system_volume(m);
+    m.ret_f32(r);
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PortDescription {
+    port_type: Id,
+    name: Id,
+    uid: Id,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RouteDescription {
+    inputs: Id,
+    outputs: Id,
+}
+
+const DEFAULT_TO_SPEAKER: u32 = 0x8;
+
+fn new_port(m: &mut Machine, port_type: &str, name: &str, uid: &str) -> Id {
+    let cls = objc::class_named(m, "AVAudioSessionPortDescription");
+    let o = alloc_object(m, cls);
+    let port_type = get_or_constant(m, port_type);
+    let name = crate::foundation::string::new_string(m, name);
+    let uid = crate::foundation::string::new_string(m, uid);
+    m.objc.set_host(o, PortDescription { port_type, name, uid });
+    autorelease(m, o)
+}
+
+fn current_route(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let category = m.fw.avsession.category.clone();
+    let records = category == "AVAudioSessionCategoryRecord" || category == "AVAudioSessionCategoryPlayAndRecord";
+    let ipad = crate::uikit::device() == crate::uikit::Device::IPad;
+    let mut inputs = Vec::new();
+    if records {
+        let name = if ipad { "iPad Microphone" } else { "iPhone Microphone" };
+        inputs.push(new_port(m, "MicrophoneBuiltIn", name, "Built-In Microphone"));
+    }
+    let mut outputs = Vec::new();
+    if category != "AVAudioSessionCategoryRecord" {
+        let receiver = category == "AVAudioSessionCategoryPlayAndRecord" && m.fw.avsession.category_options & DEFAULT_TO_SPEAKER == 0 && !ipad;
+        outputs.push(if receiver { new_port(m, "Receiver", "Receiver", "Built-In Receiver") } else { new_port(m, "Speaker", "Speaker", "Speaker") });
+    }
+    let inputs = crate::foundation::array::new_array(m, &inputs);
+    let outputs = crate::foundation::array::new_array(m, &outputs);
+    let cls = objc::class_named(m, "AVAudioSessionRouteDescription");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, RouteDescription { inputs, outputs });
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn route_inputs(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<RouteDescription>(this).map(|d| d.inputs).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn route_outputs(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<RouteDescription>(this).map(|d| d.outputs).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn route_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((i, o)) = m.objc.host::<RouteDescription>(this).map(|d| (d.inputs, d.outputs)) {
+        objc::release(m, i);
+        objc::release(m, o);
+    }
+    objc::free_object(m, this);
+}
+
+fn port_type(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<PortDescription>(this).map(|d| d.port_type).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn port_name(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<PortDescription>(this).map(|d| d.name).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn port_uid(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<PortDescription>(this).map(|d| d.uid).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn port_no_list(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn port_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((n, u)) = m.objc.host::<PortDescription>(this).map(|d| (d.name, d.uid)) {
+        objc::release(m, n);
+        objc::release(m, u);
+    }
+    objc::free_object(m, this);
+}
+
 fn set_active(m: &mut Machine) {
     let (_this, _sel, active, _err): (Id, Sel, bool, GuestPtr) = m.args();
     m.fw.audio.active = active;
@@ -279,6 +387,11 @@ constants! {
     cat_multi_route => "AVAudioSessionCategoryMultiRoute",
     media_reset => "AVAudioSessionMediaServicesWereResetNotification",
     port_receiver => "Receiver",
+    port_builtin_mic => "MicrophoneBuiltIn",
+    pitch_low_quality => "LowQualityZeroLatency",
+    pitch_time_domain => "TimeDomain",
+    pitch_spectral => "Spectral",
+    pitch_varispeed => "Varispeed",
     route_previous => "AVAudioSessionRouteChangePreviousRouteKey",
     mode_default => "AVAudioSessionModeDefault",
     mode_voice_chat => "AVAudioSessionModeVoiceChat",
@@ -300,6 +413,11 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_AVAudioSessionCategoryMultiRoute", cat_multi_route),
     ("_AVAudioSessionMediaServicesWereResetNotification", media_reset),
     ("_AVAudioSessionPortBuiltInReceiver", port_receiver),
+    ("_AVAudioSessionPortBuiltInMic", port_builtin_mic),
+    ("_AVAudioTimePitchAlgorithmLowQualityZeroLatency", pitch_low_quality),
+    ("_AVAudioTimePitchAlgorithmTimeDomain", pitch_time_domain),
+    ("_AVAudioTimePitchAlgorithmSpectral", pitch_spectral),
+    ("_AVAudioTimePitchAlgorithmVarispeed", pitch_varispeed),
     ("_AVAudioSessionRouteChangePreviousRouteKey", route_previous),
     ("_AVAudioSessionModeDefault", mode_default),
     ("_AVAudioSessionModeVoiceChat", mode_voice_chat),
@@ -472,6 +590,25 @@ fn credential_dealloc(m: &mut Machine) {
 }
 
 pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "AVAudioSessionRouteDescription",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[("inputs", route_inputs), ("outputs", route_outputs), ("dealloc", route_dealloc)],
+    },
+    ClassTemplate {
+        name: "AVAudioSessionPortDescription",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("portType", port_type),
+            ("portName", port_name),
+            ("UID", port_uid),
+            ("channels", port_no_list),
+            ("dataSources", port_no_list),
+            ("dealloc", port_dealloc),
+        ],
+    },
 
     ClassTemplate {
         name: "AVAudioSession",
@@ -486,6 +623,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("mode", mode),
             ("setActive:error:", set_active),
             ("isOtherAudioPlaying", other_audio_playing),
+            ("outputVolume", output_volume),
+            ("currentRoute", current_route),
             ("secondaryAudioShouldBeSilencedHint", other_audio_playing),
             ("setActive:withFlags:error:", set_active_flags),
             ("setDelegate:", set_delegate),

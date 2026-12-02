@@ -61,6 +61,10 @@ fn log_dismissed(id: Id) {
 }
 
 pub fn show(m: &mut Machine, alert: Id, title: &str, message: &str, buttons: &[String]) {
+    show_styled(m, alert, title, message, buttons, None, None);
+}
+
+pub fn show_styled(m: &mut Machine, alert: Id, title: &str, message: &str, buttons: &[String], emphasized: Option<usize>, destructive: Option<usize>) {
     log_shown("alert", alert, title, message, buttons);
     m.fw.uikit.overlay.queue.push(Pending {
         alert,
@@ -68,8 +72,8 @@ pub fn show(m: &mut Machine, alert: Id, title: &str, message: &str, buttons: &[S
         message: message.to_string(),
         buttons: buttons.to_vec(),
         sheet: false,
-        cancel: None,
-        destructive: None,
+        cancel: emphasized,
+        destructive,
     });
     m.fw.uikit.overlay.dirty = true;
 }
@@ -123,7 +127,9 @@ pub fn touch(m: &mut Machine, phase: appemulon_host::TouchPhase, nx: f32, ny: f3
                     log_dismissed(cur.alert);
                     m.fw.uikit.overlay.dirty = true;
                     m.fw.uikit.overlay.buttons.clear();
-                    if cur.sheet {
+                    if crate::objc::is_kind_of(m, cur.alert, "UIAlertController") {
+                        super::alertcontroller::clicked(m, cur.alert, h as i32);
+                    } else if cur.sheet {
                         super::picker::sheet_clicked(m, cur.alert, h as i32);
                     } else {
                         super::misc::dismiss_alert(m, cur.alert, h as i32);
@@ -304,6 +310,7 @@ fn compose(m: &mut Machine, w: usize, h: usize) -> Vec<u8> {
     let top = by + body_h;
     c.fill(bx, top - 1.0, box_w, 1.0 * s, [200, 200, 200, 255]);
     let labels = cur.buttons.clone();
+    let (emphasized, destructive) = (cur.cancel, cur.destructive);
     for (i, label) in labels.iter().enumerate() {
         let (rx, ry, rw) = if side {
             (bx + i as f32 * box_w / 2.0, top, box_w / 2.0)
@@ -317,7 +324,12 @@ fn compose(m: &mut Machine, w: usize, h: usize) -> Vec<u8> {
                 c.fill(rx, ry, rw, 1.0 * s, [200, 200, 200, 255]);
             }
         }
-        c.text(label, 17.0 * s, i == 0 && labels.len() > 1, rx + rw / 2.0, ry + 11.0 * s, [0, 122, 255]);
+        let bold = match emphasized {
+            Some(e) => i == e,
+            None => i == 0 && labels.len() > 1,
+        };
+        let color = if Some(i) == destructive { [255, 59, 48] } else { [0, 122, 255] };
+        c.text(label, 17.0 * s, bold, rx + rw / 2.0, ry + 11.0 * s, color);
         rects.push((rx / s, ry / s, rw / s, btn_h / s));
     }
     m.fw.uikit.overlay.buttons = rects;

@@ -187,6 +187,13 @@ pub fn block_current_for(m: &mut Machine, d: Duration) -> bool {
     }
 }
 
+pub fn restore_svc_args(m: &mut Machine) {
+    let args = m.svc_args;
+    for (i, v) in args.iter().enumerate() {
+        m.cpu.set_reg(i, *v);
+    }
+}
+
 pub fn yield_now(m: &mut Machine) {
     if !block_current_for(m, Duration::ZERO) {
         m.yield_main();
@@ -377,5 +384,6 @@ pub fn wait_until_deadline(m: &mut Machine, what: &str, ready: impl Fn(&Machine)
         m.cpu.set_pc_with_thumb(pc);
         m.crash(&format!("cannot block on {what} from a nested guest call on a secondary thread"));
     }
+    restore_svc_args(m);
     false
 }

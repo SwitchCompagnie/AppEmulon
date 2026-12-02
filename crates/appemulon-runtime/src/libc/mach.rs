@@ -412,6 +412,7 @@ fn mach_msg(m: &mut Machine) {
         m.cpu.set_pc_with_thumb(pc);
         m.crash("mach_msg cannot block from a nested guest call on a secondary thread");
     }
+    thread::restore_svc_args(m);
 }
 
 fn mig_get_reply_port(m: &mut Machine) {

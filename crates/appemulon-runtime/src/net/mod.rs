@@ -80,6 +80,7 @@ pub fn wait(m: &mut Machine, what: &str, timeout: Option<Duration>, ready: impl 
         m.cpu.set_pc_with_thumb(pc);
         m.crash(&format!("cannot block on {what} from a nested guest call on a secondary thread"));
     }
+    thread::restore_svc_args(m);
     Wait::Blocked
 }
 
@@ -110,6 +111,7 @@ pub fn retry_later(m: &mut Machine, what: &str) -> bool {
         m.cpu.set_pc_with_thumb(pc);
         m.crash(&format!("cannot block on {what} from a nested guest call on a secondary thread"));
     }
+    thread::restore_svc_args(m);
     false
 }
 
