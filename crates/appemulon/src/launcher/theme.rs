@@ -31,10 +31,10 @@ pub fn caps(text: &str, size: f32) -> RichText {
 
 pub fn install(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    fonts.font_data.insert("inter".into(), Arc::new(FontData::from_static(include_bytes!("../../assets/Inter.ttf"))));
-    fonts.font_data.insert("orbitron".into(), Arc::new(FontData::from_static(include_bytes!("../../assets/Orbitron.ttf"))));
-    fonts.font_data.insert("space-mono".into(), Arc::new(FontData::from_static(include_bytes!("../../assets/SpaceMono-Regular.ttf"))));
-    fonts.font_data.insert("space-mono-bold".into(), Arc::new(FontData::from_static(include_bytes!("../../assets/SpaceMono-Bold.ttf"))));
+    fonts.font_data.insert("inter".into(), Arc::new(FontData::from_static(appemulon_host::fonts::INTER)));
+    fonts.font_data.insert("orbitron".into(), Arc::new(FontData::from_static(appemulon_host::fonts::ORBITRON)));
+    fonts.font_data.insert("space-mono".into(), Arc::new(FontData::from_static(appemulon_host::fonts::SPACE_MONO)));
+    fonts.font_data.insert("space-mono-bold".into(), Arc::new(FontData::from_static(appemulon_host::fonts::SPACE_MONO_BOLD)));
     if let Some(f) = fonts.families.get_mut(&FontFamily::Proportional) {
         f.insert(0, "inter".into());
     }

@@ -291,6 +291,7 @@ dependencies = [
 name = "appemulon-host"
 version = "1.0.1"
 dependencies = [
+ "ab_glyph",
  "gilrs",
  "gl_generator",
  "glutin",
