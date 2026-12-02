@@ -29,6 +29,8 @@ pub struct Game {
     #[serde(default)]
     pub verified: bool,
     #[serde(default)]
+    pub reference: bool,
+    #[serde(default)]
     pub missing: Vec<String>,
     #[serde(default)]
     pub missing_total: usize,
@@ -47,6 +49,7 @@ impl Game {
             taps: Vec::new(),
             timeout: None,
             verified: false,
+            reference: false,
             missing: Vec::new(),
             missing_total: 0,
         }
@@ -151,6 +154,9 @@ pub fn to_toml(games: &[Game]) -> String {
         if g.verified {
             out.push_str("verified = true\n");
         }
+        if g.reference {
+            out.push_str("reference = true\n");
+        }
         if !g.missing.is_empty() {
             out.push_str(&format!("missing = {}\n", list(&g.missing)));
         }
@@ -241,11 +247,11 @@ mod tests {
 
     #[test]
     fn writes_back_what_it_reads_with_manual_fields() {
-        let text = "[[game]]\nname = \"Minecraft – \\\"Pocket\\\" Edition\"\nbundle_id = \"com.mojang\"\nversion = \"0.1.2\"\nscore = 8\nstatus = \"Playable\"\nipa = \"mc.ipa\"\nframes = 900\ntaps = [\"512,384,12\", \"10,20,3.5\"]\ntimeout = 240\nverified = true\n\n[[game]]\nname = \"New\"\nbundle_id = \"com.new\"\nversion = \"1\"\nscore = 3\nstatus = \"Reaches its title or menus\"\nipa = \"new.ipa\"\nframes = 600\nmissing = [\"_SecTrustEvaluate\", \"@selector(addConstraint:)\"]\nmissing_total = 41\n";
+        let text = "[[game]]\nname = \"Minecraft – \\\"Pocket\\\" Edition\"\nbundle_id = \"com.mojang\"\nversion = \"0.1.2\"\nscore = 8\nstatus = \"Playable\"\nipa = \"mc.ipa\"\nframes = 900\ntaps = [\"512,384,12\", \"10,20,3.5\"]\ntimeout = 240\nverified = true\nreference = true\n\n[[game]]\nname = \"New\"\nbundle_id = \"com.new\"\nversion = \"1\"\nscore = 3\nstatus = \"Reaches its title or menus\"\nipa = \"new.ipa\"\nframes = 600\nmissing = [\"_SecTrustEvaluate\", \"@selector(addConstraint:)\"]\nmissing_total = 41\n";
         let games = parse(text).unwrap();
         assert_eq!(games[0].taps.len(), 2);
         assert_eq!(games[0].timeout, Some(240));
-        assert!(games[0].verified);
+        assert!(games[0].verified && games[0].reference && !games[1].reference);
         assert_eq!(games[1].missing_count(), 41);
         assert_eq!(to_toml(&games), text);
         assert_eq!(parse(&to_toml(&games)).unwrap(), games);

@@ -1,3 +1,4 @@
+pub mod analyze;
 pub mod catalog;
 pub mod compare;
 pub mod games_md;

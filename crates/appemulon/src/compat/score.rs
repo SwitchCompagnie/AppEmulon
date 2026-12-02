@@ -122,7 +122,7 @@ pub fn decide(mut g: Game, existing: bool, edited: bool, o: &Observation, accept
     if edited {
         g.verified = true;
     }
-    if let Some(observed) = shortfall(g.score, o) {
+    if let Some(observed) = shortfall(g.score, o).filter(|_| g.verified || auto < g.score) {
         let r = Regression { previous_score: g.score, previous_status: g.status.clone(), observed, accepted: accept };
         if accept {
             g.score = auto;
@@ -142,9 +142,38 @@ pub fn decide(mut g: Game, existing: bool, edited: bool, o: &Observation, accept
     (g, None)
 }
 
+pub fn decide_predicted(mut g: Game, existing: bool, edited: bool, predicted: (u8, String), missing: &[String]) -> Game {
+    g.set_missing(missing);
+    if existing && (edited || g.verified) {
+        g.verified = true;
+        if g.score == 10 && g.missing_count() > 0 {
+            g.score = 9;
+        }
+        return g;
+    }
+    g.score = predicted.0;
+    g.status = predicted.1;
+    g.verified = false;
+    g
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn predictions_never_override_a_person() {
+        let mut verified = Game::new("A", 10, "Perfect");
+        verified.verified = true;
+        let g = decide_predicted(verified, true, false, (2, "predicted".into()), &["_x".into()]);
+        assert_eq!((g.score, g.status.as_str(), g.verified, g.missing.len()), (9, "Perfect", true, 1));
+        let g = decide_predicted(Game::new("B", 6, "Edited"), true, true, (3, "predicted".into()), &[]);
+        assert_eq!((g.score, g.verified), (6, true));
+        let g = decide_predicted(Game::new("C", 2, "old"), true, false, (3, "predicted".into()), &[]);
+        assert_eq!((g.score, g.status.as_str(), g.verified), (3, "predicted", false));
+        let g = decide_predicted(Game::new("D", 0, ""), false, false, (1, "p".into()), &[]);
+        assert_eq!(g.score, 1);
+    }
     use crate::compat::observe::Shot;
 
     fn shot(look: Option<Look>) -> Shot {
@@ -242,6 +271,9 @@ mod tests {
         assert_eq!((g.score, g.status.as_str(), r), (2, "Stays on its first screen", None));
         let (g, r) = decide(auto.clone(), true, false, &crash, false);
         assert_eq!((g.score, r.is_some()), (3, true));
+        let blank = running(vec![shot(Some(Look::Black)); 3], false);
+        let (g, r) = decide(Game::new("B", 2, "Black screen"), true, false, &blank, false);
+        assert_eq!((g.score, r), (2, None));
         let (g, r) = decide(Game::new("B", 7, "Edited by hand"), true, true, &menu(), false);
         assert_eq!((g.score, g.verified, r), (7, true, None));
 
