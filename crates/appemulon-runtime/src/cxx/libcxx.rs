@@ -741,6 +741,31 @@ fn vector_throw_range(m: &mut Machine) {
     throw_std(m, "St12out_of_range", "vector")
 }
 
+fn string_throw_out_of_range(m: &mut Machine) {
+    out_of_range(m)
+}
+
+fn sort_words<T: Ord + Copy>(m: &mut Machine, conv: impl Fn(u32) -> T, back: impl Fn(T) -> u32) {
+    let (first, last): (GuestPtr, GuestPtr) = m.args();
+    if last <= first {
+        return;
+    }
+    let n = (last - first) / 4;
+    let mut v: Vec<T> = (0..n).map(|i| conv(m.mem().read_u32(first + i * 4))).collect();
+    v.sort_unstable();
+    for (i, x) in v.into_iter().enumerate() {
+        m.mem_mut().write_u32(first + i as u32 * 4, back(x));
+    }
+}
+
+fn sort_ints(m: &mut Machine) {
+    sort_words(m, |w| w as i32, |x| x as u32);
+}
+
+fn sort_uints(m: &mut Machine) {
+    sort_words(m, |w| w, |x| x);
+}
+
 fn string_throw_length(m: &mut Machine) {
     length_error(m)
 }
@@ -1072,6 +1097,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSt3__120__vector_base_commonILb1EE20__throw_length_errorEv", vector_throw_length),
     ("__ZNKSt3__120__vector_base_commonILb1EE20__throw_out_of_rangeEv", vector_throw_range),
     ("__ZNKSt3__121__basic_string_commonILb1EE20__throw_length_errorEv", string_throw_length),
+    ("__ZNKSt3__121__basic_string_commonILb1EE20__throw_out_of_rangeEv", string_throw_out_of_range),
+    ("__ZNSt3__16__sortIRNS_6__lessIiiEEPiEEvT0_S5_T_", sort_ints),
+    ("__ZNSt3__16__sortIRNS_6__lessIjjEEPjEEvT0_S5_T_", sort_uints),
     ("__ZNSt13runtime_errorC1ERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE", runtime_error_from_string),
     ("__ZNSt13runtime_errorC2ERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE", runtime_error_from_string),
     ("__ZNSt3__112__next_primeEm", next_prime),
@@ -1116,4 +1144,22 @@ fn steady_clock_now(m: &mut Machine) {
     let (dest,): (GuestPtr,) = m.args();
     let nanos = (m.now_seconds() * 1e9) as i64;
     m.mem_mut().write_u64(dest, nanos as u64);
+}
+
+#[cfg(test)]
+mod sort_tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn libcxx_sort_ints_and_uints() {
+        let mut b = Bench::new();
+        let vals: [i32; 5] = [3, -7, 0, 12, -1];
+        let p = b.bytes(&vals.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+        b.call_u32("__ZNSt3__16__sortIRNS_6__lessIiiEEPiEEvT0_S5_T_", &[p, p + 20, 0]);
+        let got: Vec<i32> = (0..5).map(|i| b.read_u32(p + i * 4) as i32).collect();
+        assert_eq!(got, vec![-7, -1, 0, 3, 12]);
+        b.call_u32("__ZNSt3__16__sortIRNS_6__lessIjjEEPjEEvT0_S5_T_", &[p, p + 20, 0]);
+        let got: Vec<u32> = (0..5).map(|i| b.read_u32(p + i * 4)).collect();
+        assert_eq!(got, vec![0, 3, 12, (-7i32) as u32, (-1i32) as u32]);
+    }
 }

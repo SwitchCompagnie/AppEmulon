@@ -918,6 +918,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCLLocationAccuracyKilometer", acc_1k),
     ("_kCLLocationAccuracyThreeKilometers", acc_3k),
     ("_kCLDistanceFilterNone", distance_none),
+    ("_kCLHeadingFilterNone", distance_none),
     ("_kCLErrorDomain", error_domain),
 ];
 

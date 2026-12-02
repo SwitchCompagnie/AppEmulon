@@ -268,16 +268,190 @@ fn class_copy_ivar_list(m: &mut Machine) {
 
 fn property_list(m: &Machine, cls: Class) -> Vec<GuestPtr> {
     let Some(c) = m.objc.classes.get(&cls) else { return Vec::new() };
-    if c.ro == 0 || c.host {
+    let mut out = Vec::new();
+    if c.ro != 0 && !c.host {
+        let list = m.mem().read_u32(c.ro + 36);
+        if list != 0 {
+            let entsize = m.mem().read_u32(list) & 0xffff;
+            let count = m.mem().read_u32(list + 4);
+            out.extend((0..count).map(|i| list + 8 + i * entsize.max(8)));
+        }
+    }
+    if let Some(added) = m.objc.added_properties.get(&cls) {
+        out.extend(added.iter().copied());
+    }
+    out
+}
+
+fn find_property(m: &Machine, cls: Class, want: &[u8]) -> GuestPtr {
+    let mut c = cls;
+    while c != 0 {
+        for p in property_list(m, c) {
+            let n = m.mem().read_u32(p);
+            if m.mem().cstr_bytes(n) == want {
+                return p;
+            }
+        }
+        c = m.objc.classes.get(&c).map(|i| i.superclass).unwrap_or(0);
+    }
+    0
+}
+
+fn guest_cstr(m: &mut Machine, bytes: &[u8]) -> GuestPtr {
+    let p = m.heap.alloc(bytes.len() as u32 + 1);
+    m.mem_mut().write_cstr(p, bytes);
+    p
+}
+
+fn attribute_string(m: &Machine, attrs: GuestPtr, count: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    for i in 0..count {
+        let (n, v) = (m.mem().read_u32(attrs + i * 8), m.mem().read_u32(attrs + i * 8 + 4));
+        if n == 0 {
+            continue;
+        }
+        let name = m.mem().cstr_bytes(n).to_vec();
+        if name.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(b',');
+        }
+        if name.len() > 1 {
+            out.push(b'"');
+            out.extend_from_slice(&name);
+            out.push(b'"');
+        } else {
+            out.extend_from_slice(&name);
+        }
+        if v != 0 {
+            out.extend_from_slice(m.mem().cstr_bytes(v));
+        }
+    }
+    out
+}
+
+fn parse_attributes(s: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < s.len() {
+        while i < s.len() && s[i] == b',' {
+            i += 1;
+        }
+        if i >= s.len() {
+            break;
+        }
+        let name = if s[i] == b'"' {
+            let start = i + 1;
+            let end = s[start..].iter().position(|c| *c == b'"').map(|e| start + e).unwrap_or(s.len());
+            i = (end + 1).min(s.len());
+            s[start..end].to_vec()
+        } else {
+            i += 1;
+            s[i - 1..i].to_vec()
+        };
+        let start = i;
+        while i < s.len() && s[i] != b',' {
+            i += 1;
+        }
+        out.push((name, s[start..i].to_vec()));
+    }
+    out
+}
+
+fn add_property(m: &mut Machine, cls: Class, name: GuestPtr, attrs: GuestPtr, count: u32) -> bool {
+    if cls == 0 || name == 0 || !m.objc.classes.contains_key(&cls) {
+        return false;
+    }
+    let n = m.mem().cstr_bytes(name).to_vec();
+    let existing = find_property(m, cls, &n);
+    if existing != 0 {
+        return false;
+    }
+    let a = attribute_string(m, attrs, count);
+    let np = guest_cstr(m, &n);
+    let ap = guest_cstr(m, &a);
+    let prop = m.heap.alloc(8);
+    m.mem_mut().write_u32(prop, np);
+    m.mem_mut().write_u32(prop + 4, ap);
+    m.objc.added_properties.entry(cls).or_default().push(prop);
+    true
+}
+
+fn class_add_property(m: &mut Machine) {
+    let (cls, name, attrs, count): (Class, GuestPtr, GuestPtr, u32) = m.args();
+    let r = add_property(m, cls, name, attrs, count);
+    m.ret_bool(r);
+}
+
+fn class_replace_property(m: &mut Machine) {
+    let (cls, name, attrs, count): (Class, GuestPtr, GuestPtr, u32) = m.args();
+    if cls == 0 || name == 0 || !m.objc.classes.contains_key(&cls) {
+        return;
+    }
+    let n = m.mem().cstr_bytes(name).to_vec();
+    let prop = find_property(m, cls, &n);
+    if prop == 0 {
+        add_property(m, cls, name, attrs, count);
+        return;
+    }
+    let a = attribute_string(m, attrs, count);
+    let ap = guest_cstr(m, &a);
+    m.mem_mut().write_u32(prop + 4, ap);
+}
+
+fn property_attributes(m: &Machine, prop: GuestPtr) -> Vec<(Vec<u8>, Vec<u8>)> {
+    if prop == 0 {
         return Vec::new();
     }
-    let list = m.mem().read_u32(c.ro + 36);
-    if list == 0 {
+    let a = m.mem().read_u32(prop + 4);
+    if a == 0 {
         return Vec::new();
     }
-    let entsize = m.mem().read_u32(list) & 0xffff;
-    let count = m.mem().read_u32(list + 4);
-    (0..count).map(|i| list + 8 + i * entsize.max(8)).collect()
+    parse_attributes(m.mem().cstr_bytes(a))
+}
+
+fn property_copy_attribute_list(m: &mut Machine) {
+    let (prop, out_count): (GuestPtr, GuestPtr) = m.args();
+    let list = property_attributes(m, prop);
+    if out_count != 0 {
+        m.mem_mut().write_u32(out_count, list.len() as u32);
+    }
+    if list.is_empty() {
+        m.ret_u32(0);
+        return;
+    }
+    let head = (list.len() as u32 + 1) * 8;
+    let strings: u32 = list.iter().map(|(n, v)| n.len() as u32 + v.len() as u32 + 2).sum();
+    let p = m.heap.alloc(head + strings);
+    let mut s = p + head;
+    for (i, (n, v)) in list.iter().enumerate() {
+        let e = p + i as u32 * 8;
+        m.mem_mut().write_cstr(s, n);
+        m.mem_mut().write_u32(e, s);
+        s += n.len() as u32 + 1;
+        m.mem_mut().write_cstr(s, v);
+        m.mem_mut().write_u32(e + 4, s);
+        s += v.len() as u32 + 1;
+    }
+    m.mem_mut().write_u32(p + list.len() as u32 * 8, 0);
+    m.mem_mut().write_u32(p + list.len() as u32 * 8 + 4, 0);
+    m.ret_u32(p);
+}
+
+fn property_copy_attribute_value(m: &mut Machine) {
+    let (prop, name): (GuestPtr, GuestPtr) = m.args();
+    if name == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let want = m.mem().cstr_bytes(name).to_vec();
+    let found = property_attributes(m, prop).into_iter().find(|(n, _)| *n == want).map(|(_, v)| v);
+    let r = match found {
+        Some(v) => guest_cstr(m, &v),
+        None => 0,
+    };
+    m.ret_u32(r);
 }
 
 fn class_copy_property_list(m: &mut Machine) {
@@ -289,19 +463,13 @@ fn class_copy_property_list(m: &mut Machine) {
 
 fn class_get_property(m: &mut Machine) {
     let (cls, name): (Class, GuestPtr) = m.args();
-    let want = m.mem().cstr(name);
-    let mut c = cls;
-    while c != 0 {
-        for p in property_list(m, c) {
-            let n = m.mem().read_u32(p);
-            if m.mem().cstr(n) == want {
-                m.ret_u32(p);
-                return;
-            }
-        }
-        c = m.objc.classes.get(&c).map(|i| i.superclass).unwrap_or(0);
-    }
-    m.ret_u32(0);
+    let r = if name == 0 {
+        0
+    } else {
+        let want = m.mem().cstr_bytes(name).to_vec();
+        find_property(m, cls, &want)
+    };
+    m.ret_u32(r);
 }
 
 fn property_get_name(m: &mut Machine) {
@@ -1046,6 +1214,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_class_getClassMethod", class_get_class_method),
     ("_property_getName", property_get_name),
     ("_property_getAttributes", property_get_attributes),
+    ("_class_addProperty", class_add_property),
+    ("_class_replaceProperty", class_replace_property),
+    ("_property_copyAttributeList", property_copy_attribute_list),
+    ("_property_copyAttributeValue", property_copy_attribute_value),
     ("_method_getName", method_get_name),
     ("_method_getDescription", method_get_description),
     ("_method_getTypeEncoding", method_get_type_encoding),
@@ -1079,3 +1251,48 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_protocol_copyProtocolList", protocol_copy_protocol_list),
     ("___objc_personality_v0", objc_personality_v0),
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn class_add_property_and_attribute_lists() {
+        let mut b = Bench::new();
+        let base = b.cstr("NSObject");
+        let base = b.call_u32("_objc_getClass", &[base]);
+        let cname = b.cstr("BenchPropertyHolder");
+        let cls = b.call_u32("_objc_allocateClassPair", &[base, cname, 0]);
+        b.call_u32("_objc_registerClassPair", &[cls]);
+        let strs: Vec<u32> = ["T", "@\"NSString\"", "C", "", "N", "", "V", "_title"].iter().map(|s| b.cstr(s)).collect();
+        let attrs = b.alloc(32);
+        for (i, s) in strs.iter().enumerate() {
+            b.write(attrs + i as u32 * 4, &s.to_le_bytes());
+        }
+        let name = b.cstr("title");
+        assert_eq!(b.call_u32("_class_addProperty", &[cls, name, attrs, 4]) & 0xff, 1);
+        assert_eq!(b.call_u32("_class_addProperty", &[cls, name, attrs, 4]) & 0xff, 0);
+        let prop = b.call_u32("_class_getProperty", &[cls, name]);
+        assert_ne!(prop, 0);
+        let a = b.call_u32("_property_getAttributes", &[prop]);
+        assert_eq!(b.read_cstr(a), "T@\"NSString\",C,N,V_title");
+        let count = b.alloc(4);
+        let list = b.call_u32("_class_copyPropertyList", &[cls, count]);
+        assert_eq!(b.read_u32(count), 1);
+        assert_eq!(b.read_u32(list), prop);
+        let al = b.call_u32("_property_copyAttributeList", &[prop, count]);
+        assert_eq!(b.read_u32(count), 4);
+        let pairs: Vec<(String, String)> = (0..4).map(|i| (b.read_cstr(b.read_u32(al + i * 8)), b.read_cstr(b.read_u32(al + i * 8 + 4)))).collect();
+        let want: Vec<(String, String)> = [("T", "@\"NSString\""), ("C", ""), ("N", ""), ("V", "_title")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        assert_eq!(pairs, want);
+        assert_eq!(b.read_u32(al + 32), 0);
+        let v = b.cstr("V");
+        let val = b.call_u32("_property_copyAttributeValue", &[prop, v]);
+        assert_eq!(b.read_cstr(val), "_title");
+        let r = b.cstr("R");
+        assert_eq!(b.call_u32("_property_copyAttributeValue", &[prop, r]), 0);
+        b.call_u32("_class_replaceProperty", &[cls, name, attrs, 1]);
+        let a = b.call_u32("_property_getAttributes", &[prop]);
+        assert_eq!(b.read_cstr(a), "T@\"NSString\"");
+    }
+}

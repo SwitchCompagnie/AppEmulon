@@ -279,7 +279,7 @@ fn s_unschedule(m: &mut Machine) {
 fn s_property(m: &mut Machine) {
     let (this, _sel, key): (Id, Sel, Id) = m.args();
     let k = to_rust(m, key);
-    if k == "NSStreamDataWrittenToMemoryStreamKey" {
+    if k == "kCFStreamPropertyDataWritten" {
         let bytes = match stream(m, this).map(|s| &s.source) {
             Some(Source::Memory(v)) => Some(v.clone()),
             _ => None,
@@ -291,7 +291,7 @@ fn s_property(m: &mut Machine) {
         m.ret_u32(r);
         return;
     }
-    if k == "NSStreamFileCurrentOffsetKey" {
+    if k == "kCFStreamPropertyFileCurrentOffset" {
         let off = match stream(m, this).map(|s| &mut s.source) {
             Some(Source::File { file: Some(f), .. }) => f.stream_position().ok(),
             Some(Source::Bytes { pos, .. }) => Some(*pos as u64),
@@ -317,7 +317,7 @@ fn s_property(m: &mut Machine) {
 fn s_set_property(m: &mut Machine) {
     let (this, _sel, value, key): (Id, Sel, Id, Id) = m.args();
     let k = to_rust(m, key);
-    if k == "NSStreamFileCurrentOffsetKey" {
+    if k == "kCFStreamPropertyFileCurrentOffset" {
         let n = super::number::number_of(m, value).map(|n| n.as_i64()).unwrap_or(0).max(0) as u64;
         let ok = match stream(m, this).map(|s| &mut s.source) {
             Some(Source::File { file: Some(f), .. }) => f.seek(SeekFrom::Start(n)).is_ok(),

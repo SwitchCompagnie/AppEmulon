@@ -511,6 +511,22 @@ fn if_nametoindex(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn if_indextoname(m: &mut Machine) {
+    let (index, buf): (u32, GuestPtr) = m.args();
+    let name = match index {
+        1 => "lo0",
+        2 => "en0",
+        3 => "pdp_ip0",
+        _ => {
+            super::set_errno(m, 6);
+            m.ret_u32(0);
+            return;
+        }
+    };
+    m.mem_mut().write_cstr(buf, name.as_bytes());
+    m.ret_u32(buf);
+}
+
 fn frames(m: &Machine, max: usize) -> Vec<u32> {
     let mut out = vec![m.cpu.lr()];
     let mut fp = m.cpu.reg(7);
@@ -710,6 +726,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_msync", msync),
     ("_utimes", utimes),
     ("_if_nametoindex", if_nametoindex),
+    ("_if_indextoname", if_indextoname),
     ("_backtrace", backtrace),
     ("_backtrace_symbols", backtrace_symbols),
     ("_backtrace_symbols_fd", backtrace_symbols_fd),
@@ -721,3 +738,21 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_swprintf", swprintf),
     ("___cxa_pure_virtual", cxa_pure_virtual),
 ];
+
+#[cfg(test)]
+mod if_tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn interface_index_round_trip() {
+        let mut b = Bench::new();
+        let buf = b.alloc(16);
+        for name in ["lo0", "en0", "pdp_ip0"] {
+            let n = b.cstr(name);
+            let i = b.call_u32("_if_nametoindex", &[n]);
+            assert_eq!(b.call_u32("_if_indextoname", &[i, buf]), buf);
+            assert_eq!(b.read_cstr(buf), name);
+        }
+        assert_eq!(b.call_u32("_if_indextoname", &[99, buf]), 0);
+    }
+}

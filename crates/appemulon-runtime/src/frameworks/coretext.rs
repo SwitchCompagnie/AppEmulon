@@ -460,6 +460,17 @@ fn font_create_copy_with_attributes(m: &mut Machine) {
     m.ret_u32(o);
 }
 
+fn font_copy_table(m: &mut Machine) {
+    let (font, tag, _options): (Id, u32, u32) = m.args();
+    let (bytes, _, _) = ct_font(m, font);
+    let table = ttf_parser::RawFace::parse(&bytes, 0).ok().and_then(|f| f.table(ttf_parser::Tag(tag)).map(|t| t.to_vec()));
+    let r = match table {
+        Some(t) => crate::foundation::data::new_data(m, &t),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
 fn font_copy_graphics_font(m: &mut Machine) {
     let (font, attrs): (Id, GuestPtr) = m.args();
     if attrs != 0 {
@@ -1230,6 +1241,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CTFontCopyFontDescriptor", font_copy_font_descriptor),
     ("_CTFontCopyAttribute", font_copy_attribute),
     ("_CTFontCopyGraphicsFont", font_copy_graphics_font),
+    ("_CTFontCopyTable", font_copy_table),
     ("_CTFontCopyFamilyName", font_copy_family_name),
     ("_CTFontCopyPostScriptName", font_copy_postscript_name),
     ("_CTFontCopyFullName", font_copy_full_name),
@@ -1348,3 +1360,23 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "CTFont", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("fontName", ct_font_name), ("pointSize", ct_font_point_size), ("dealloc", ct_font_dealloc)] },
     ClassTemplate { name: "CTFontDescriptor", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", descriptor_dealloc)] },
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn font_copy_table_returns_sfnt_tables() {
+        let mut b = Bench::new();
+        let name = b.string("Helvetica");
+        let font = b.call_u32("_CTFontCreateWithName", &[name, 12.0f32.to_bits(), 0]);
+        assert_ne!(font, 0);
+        let head = u32::from_be_bytes(*b"head");
+        let t = b.call_u32("_CTFontCopyTable", &[font, head, 0]);
+        let bytes = b.data_bytes(t).expect("head table");
+        assert_eq!(bytes.len(), 54);
+        assert_eq!(&bytes[12..16], &[0x5f, 0x0f, 0x3c, 0xf5]);
+        let none = u32::from_be_bytes(*b"zzzz");
+        assert_eq!(b.call_u32("_CTFontCopyTable", &[font, none, 0]), 0);
+    }
+}

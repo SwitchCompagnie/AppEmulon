@@ -815,6 +815,26 @@ fn cm_time_zero(m: &mut Machine) -> GuestPtr {
     p
 }
 
+fn f64_cell(m: &mut Machine, v: f64) -> GuestPtr {
+    let p = zero_block(m, 8);
+    m.mem_mut().write_bytes(p, &v.to_le_bytes());
+    p
+}
+
+fn absolute_time_since_1970(m: &mut Machine) -> GuestPtr {
+    f64_cell(m, 978_307_200.0)
+}
+
+fn absolute_time_since_1904(m: &mut Machine) -> GuestPtr {
+    f64_cell(m, 3_061_152_000.0)
+}
+
+fn trait_direct_interaction(m: &mut Machine) -> GuestPtr {
+    let p = zero_block(m, 8);
+    m.mem_mut().write_bytes(p, &(1u64 << 13).to_le_bytes());
+    p
+}
+
 fn string_cell(m: &mut Machine, v: &str) -> GuestPtr {
     let o = get_or_constant(m, v);
     let c = m.alloc_static(4);
@@ -855,6 +875,7 @@ strings! {
     s_paragraph_attr => "NSParagraphStyle",
     s_locale_identifier => "locale:identifier",
     s_url_failing_string => "NSErrorFailingURLStringKey",
+    s_url_failing_url => "NSErrorFailingURLKey",
     s_url_error_key => "NSURL",
     s_url_is_directory => "NSURLIsDirectoryKey",
     s_url_excluded_backup => "NSURLIsExcludedFromBackupKey",
@@ -915,6 +936,7 @@ strings! {
     s_prefs_current_app => "kCFPreferencesCurrentApplication",
     s_http_autoredirect => "kCFStreamPropertyHTTPShouldAutoredirect",
     s_ut_tag_spec => "UTTypeTagSpecification",
+    s_ut_image => "public.image",
     s_fill_removed => "removed",
     s_gravity_resize => "resize",
     s_filter_linear => "linear",
@@ -1032,6 +1054,50 @@ fn cm_time_get_seconds(m: &mut Machine) {
     m.ret_f64(r);
 }
 
+fn array_matches(m: &mut Machine, a: Id, loc: u32, len: u32, v: u32) -> Vec<u32> {
+    let items = match super::cf3::raw_items(m, a) {
+        Some(raw) => raw,
+        None => crate::foundation::array::items_of(m, a),
+    };
+    let end = loc.saturating_add(len);
+    if end as usize > items.len() {
+        objc::raise_exception(m, "NSRangeException", &format!("CFArray range {loc}+{len} is beyond the {} values", items.len()));
+    }
+    let raw = super::cf3::raw_items(m, a).is_some();
+    let mut out = Vec::new();
+    for i in loc..end {
+        let x = items[i as usize];
+        if if raw { x == v } else { crate::foundation::array::same(m, a, x, v) } {
+            out.push(i);
+        }
+    }
+    out
+}
+
+fn array_first_index_of(m: &mut Machine) {
+    let (a, loc, len, v): (Id, u32, u32, u32) = m.args();
+    let r = array_matches(m, a, loc, len, v).first().map(|i| *i as i32).unwrap_or(-1);
+    m.ret_i32(r);
+}
+
+fn array_last_index_of(m: &mut Machine) {
+    let (a, loc, len, v): (Id, u32, u32, u32) = m.args();
+    let r = array_matches(m, a, loc, len, v).last().map(|i| *i as i32).unwrap_or(-1);
+    m.ret_i32(r);
+}
+
+fn array_contains_value(m: &mut Machine) {
+    let (a, loc, len, v): (Id, u32, u32, u32) = m.args();
+    let r = !array_matches(m, a, loc, len, v).is_empty();
+    m.ret_bool(r);
+}
+
+fn array_count_of_value(m: &mut Machine) {
+    let (a, loc, len, v): (Id, u32, u32, u32) = m.args();
+    let r = array_matches(m, a, loc, len, v).len() as u32;
+    m.ret_u32(r);
+}
+
 fn array_get_values(m: &mut Machine) {
     let (a, loc, len, out): (Id, u32, u32, GuestPtr) = m.args();
     for i in 0..len {
@@ -1139,6 +1205,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CMTimeMake", cm_time_make),
     ("_CMTimeGetSeconds", cm_time_get_seconds),
     ("_CFArrayGetValues", array_get_values),
+    ("_CFArrayGetFirstIndexOfValue", array_first_index_of),
+    ("_CFArrayGetLastIndexOfValue", array_last_index_of),
+    ("_CFArrayContainsValue", array_contains_value),
+    ("_CFArrayGetCountOfValue", array_count_of_value),
     ("_CFArrayReplaceValues", array_replace_values),
     ("_CFDataGetMutableBytePtr", data_get_mutable_byte_ptr),
     ("_CFDataSetLength", data_set_length),
@@ -1228,6 +1298,10 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSParagraphStyleAttributeName", s_paragraph_attr),
     ("_NSLocaleIdentifier", s_locale_identifier),
     ("_NSURLErrorFailingURLStringErrorKey", s_url_failing_string),
+    ("_NSURLErrorFailingURLErrorKey", s_url_failing_url),
+    ("_kCFAbsoluteTimeIntervalSince1970", absolute_time_since_1970),
+    ("_kCFAbsoluteTimeIntervalSince1904", absolute_time_since_1904),
+    ("_UIAccessibilityTraitAllowsDirectInteraction", trait_direct_interaction),
     ("_NSURLErrorKey", s_url_error_key),
     ("_NSURLIsDirectoryKey", s_url_is_directory),
     ("_NSURLIsExcludedFromBackupKey", s_url_excluded_backup),
@@ -1359,6 +1433,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCFPreferencesCurrentApplication", s_prefs_current_app),
     ("_kCFStreamPropertyHTTPShouldAutoredirect", s_http_autoredirect),
     ("_kUTTypeTagSpecificationKey", s_ut_tag_spec),
+    ("_kUTTypeImage", s_ut_image),
 ];
 
 pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
@@ -1367,3 +1442,87 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
     class_methods: &[],
     instance_methods: &[("fire:", callout_fire), ("dealloc", callout_dealloc)],
 }];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    fn data_word(b: &mut Bench, sym: &str) -> u32 {
+        let p = crate::dyld::resolve_symbol(&mut b.m, sym).unwrap_or_else(|e| panic!("{sym}: {e}"));
+        b.read_u32(p)
+    }
+
+    fn data_string(b: &mut Bench, sym: &str) -> String {
+        let id = data_word(b, sym);
+        b.to_string(id).unwrap_or_default()
+    }
+
+    #[test]
+    fn constants_streams_and_run_loop_blocks() {
+        let mut b = Bench::new();
+        assert_eq!(data_string(&mut b, "_NSURLErrorFailingURLErrorKey"), "NSErrorFailingURLKey");
+        assert_eq!(data_string(&mut b, "_NSStreamDataWrittenToMemoryStreamKey"), "kCFStreamPropertyDataWritten");
+        assert_eq!(data_string(&mut b, "_NSStreamFileCurrentOffsetKey"), "kCFStreamPropertyFileCurrentOffset");
+        let t = crate::dyld::resolve_symbol(&mut b.m, "_kCFAbsoluteTimeIntervalSince1970").expect("1970");
+        let raw = b.read(t, 8);
+        assert_eq!(f64::from_le_bytes(raw.try_into().expect("8 bytes")), 978_307_200.0);
+        assert_eq!(data_word(&mut b, "__ZNSs4_Rep11_S_max_sizeE"), 0x3fff_fffc);
+        assert_eq!(data_word(&mut b, "_UIAccessibilityTraitAllowsDirectInteraction"), 1 << 13);
+        assert_eq!(data_string(&mut b, "_kUTTypeImage"), "public.image");
+        assert_eq!(data_string(&mut b, "_MPMediaItemPropertyGenre"), "genre");
+        let h = crate::dyld::resolve_symbol(&mut b.m, "_kCLHeadingFilterNone").expect("heading");
+        let raw = b.read(h, 8);
+        assert_eq!(f64::from_le_bytes(raw.try_into().expect("8 bytes")), -1.0);
+
+        let out = b.class_msg("NSOutputStream", "outputStreamToMemory", &[]);
+        b.msg(out, "open", &[]);
+        let bytes = b.bytes(b"stream");
+        assert_eq!(b.msg(out, "write:maxLength:", &[bytes, 6]), 6);
+        let key = data_word(&mut b, "_NSStreamDataWrittenToMemoryStreamKey");
+        let d = b.msg(out, "propertyForKey:", &[key]);
+        assert_eq!(b.data_bytes(d).as_deref(), Some(&b"stream"[..]));
+        let src = b.data(b"0123456789");
+        let input = b.class_msg("NSInputStream", "inputStreamWithData:", &[src]);
+        b.msg(input, "open", &[]);
+        let buf = b.alloc(4);
+        assert_eq!(b.msg(input, "read:maxLength:", &[buf, 4]), 4);
+        let off_key = data_word(&mut b, "_NSStreamFileCurrentOffsetKey");
+        let off = b.msg(input, "propertyForKey:", &[off_key]);
+        assert_eq!(b.msg(off, "unsignedIntValue", &[]), 4);
+        let seven = b.class_msg("NSNumber", "numberWithInt:", &[7]);
+        assert_eq!(b.msg(input, "setProperty:forKey:", &[seven, off_key]) & 0xff, 1);
+        assert_eq!(b.msg(input, "read:maxLength:", &[buf, 4]), 3);
+        assert_eq!(b.read(buf, 3), b"789".to_vec());
+
+        let srandom = crate::dyld::resolve_symbol(&mut b.m, "_srandom").expect("srandom");
+        let block = b.alloc(20);
+        let words = [0u32, 1 << 28, 0, srandom, 0];
+        b.write(block, &words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>());
+        let rl = b.call_u32("_CFRunLoopGetMain", &[]);
+        b.call_u32("_CFRunLoopPerformBlock", &[rl, 0, block]);
+        crate::foundation::runloop::run_due(&mut b.m);
+        let after_block = b.call_u32("_random", &[]);
+        b.call_u32("_srandom", &[block]);
+        assert_eq!(b.call_u32("_random", &[]), after_block);
+
+        let (x, y) = (b.string("x"), b.string("y"));
+        let arr = b.class_msg("NSMutableArray", "array", &[]);
+        for v in [x, y, x] {
+            b.msg(arr, "addObject:", &[v]);
+        }
+        let x2 = b.string("x");
+        let z = b.string("z");
+        assert_eq!(b.call_u32("_CFArrayGetFirstIndexOfValue", &[arr, 0, 3, x2]), 0);
+        assert_eq!(b.call_u32("_CFArrayGetFirstIndexOfValue", &[arr, 1, 2, x2]), 2);
+        assert_eq!(b.call_u32("_CFArrayGetLastIndexOfValue", &[arr, 0, 3, x2]), 2);
+        assert_eq!(b.call_u32("_CFArrayGetCountOfValue", &[arr, 0, 3, x2]), 2);
+        assert_eq!(b.call_u32("_CFArrayGetFirstIndexOfValue", &[arr, 0, 3, z]) as i32, -1);
+        assert_eq!(b.call_u32("_CFArrayContainsValue", &[arr, 0, 3, y]) & 0xff, 1);
+        assert_eq!(b.call_u32("_CFArrayContainsValue", &[arr, 0, 1, y]) & 0xff, 0);
+        let raw = b.call_u32("_CFArrayCreateMutable", &[0, 0, 0]);
+        for v in [5, 6] {
+            b.call_u32("_CFArrayAppendValue", &[raw, v]);
+        }
+        assert_eq!(b.call_u32("_CFArrayGetFirstIndexOfValue", &[raw, 0, 2, 6]), 1);
+    }
+}

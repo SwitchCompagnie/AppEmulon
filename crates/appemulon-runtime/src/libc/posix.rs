@@ -1037,6 +1037,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_fcntl", fcntl),
     ("_ioctl", ioctl),
     ("_select", select),
+    ("_select$DARWIN_EXTSN", select),
     ("_gethostbyname", gethostbyname),
     ("_herror", herror),
     ("_hstrerror", hstrerror),

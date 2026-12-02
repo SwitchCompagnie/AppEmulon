@@ -27,6 +27,7 @@ pub struct State {
     sets: HashMap<u32, Vec<u32>>,
     deadlines: HashMap<(u32, u32), f64>,
     reply_ports: HashMap<u32, u32>,
+    raising: HashMap<u32, u32>,
 }
 
 fn allocate_port(m: &mut Machine) -> u32 {
@@ -423,17 +424,186 @@ fn mach_msg(m: &mut Machine) {
     thread::block_current_for(m, Duration::from_millis(5));
 }
 
-fn mig_get_reply_port(m: &mut Machine) {
+fn reply_port(m: &mut Machine) -> u32 {
     let tid = thread::current_id(m);
-    let p = match m.fw.libc.mach.reply_ports.get(&tid) {
+    match m.fw.libc.mach.reply_ports.get(&tid) {
         Some(p) => *p,
         None => {
             let p = allocate_port(m);
             m.fw.libc.mach.reply_ports.insert(tid, p);
             p
         }
-    };
+    }
+}
+
+fn mig_get_reply_port(m: &mut Machine) {
+    let p = reply_port(m);
     m.ret_u32(p);
+}
+
+const MIG_ARRAY_TOO_LARGE: i32 = -307;
+const MIG_REPLY_MISMATCH: i32 = -301;
+const MIG_TYPE_ERROR: i32 = -300;
+const MACH_MSGH_BITS_COMPLEX: u32 = 0x8000_0000;
+const COPY_SEND: u32 = 19;
+const MAKE_SEND_ONCE: u32 = 21;
+const STATE_MAX: u32 = 1296;
+const NDR: [u8; 8] = [0, 0, 0, 0, 1, 0, 0, 0];
+
+enum Raise {
+    Reply(Vec<u8>),
+    Failed(i32),
+    Blocked,
+}
+
+fn mig_rpc(m: &mut Machine, dest: u32, id: u32, complex: bool, body: &[u8]) -> Raise {
+    let tid = thread::current_id(m);
+    let port = reply_port(m);
+    if !m.fw.libc.mach.raising.contains_key(&tid) {
+        let mut msg = Vec::with_capacity(24 + body.len());
+        let bits = COPY_SEND | (MAKE_SEND_ONCE << 8) | if complex { MACH_MSGH_BITS_COMPLEX } else { 0 };
+        for w in [bits, 24 + body.len() as u32, dest, port, 0, id] {
+            msg.extend_from_slice(&w.to_le_bytes());
+        }
+        msg.extend_from_slice(body);
+        match m.fw.libc.mach.queues.get_mut(&dest) {
+            Some(q) => q.push_back(msg),
+            None => return Raise::Failed(MACH_SEND_INVALID_DEST),
+        }
+        m.fw.libc.mach.raising.insert(tid, id);
+    }
+    if let Some(reply) = m.fw.libc.mach.queues.get_mut(&port).and_then(|q| q.pop_front()) {
+        m.fw.libc.mach.raising.remove(&tid);
+        let rid = reply.get(20..24).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(0);
+        if rid != id + 100 {
+            return Raise::Failed(MIG_REPLY_MISMATCH);
+        }
+        if reply.len() < 36 {
+            return Raise::Failed(MIG_TYPE_ERROR);
+        }
+        return Raise::Reply(reply);
+    }
+    if thread::is_main(m) && !thread::in_nested_call(m) {
+        m.fw.libc.mach.raising.remove(&tid);
+        m.crash(&format!("exception message {id} on the main thread would block waiting for the handler on port {dest:#x}"));
+    }
+    if thread::in_nested_call(m) {
+        let ready = move |m: &Machine| m.fw.libc.mach.queues.get(&port).is_some_and(|q| !q.is_empty());
+        thread::wait_until_deadline(m, "exception_raise", ready, None);
+        return mig_rpc(m, dest, id, complex, body);
+    }
+    let pc = m.cpu.pc();
+    m.cpu.set_pc_with_thumb(pc - 4);
+    thread::block_current_for(m, Duration::from_millis(5));
+    Raise::Blocked
+}
+
+fn word(v: &[u8], at: usize) -> u32 {
+    v.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(0)
+}
+
+fn port_descriptors(body: &mut Vec<u8>, ports: &[u32]) {
+    body.extend_from_slice(&(ports.len() as u32).to_le_bytes());
+    for p in ports {
+        body.extend_from_slice(&p.to_le_bytes());
+        body.extend_from_slice(&0u32.to_le_bytes());
+        body.extend_from_slice(&(COPY_SEND << 16).to_le_bytes());
+    }
+}
+
+fn words_from(m: &Machine, p: GuestPtr, n: u32) -> Vec<u8> {
+    if n == 0 {
+        Vec::new()
+    } else {
+        m.mem().bytes(p, n * 4).to_vec()
+    }
+}
+
+fn exception_body(m: &Machine, body: &mut Vec<u8>, exception: u32, code: GuestPtr, count: u32) {
+    body.extend_from_slice(&NDR);
+    body.extend_from_slice(&exception.to_le_bytes());
+    body.extend_from_slice(&count.to_le_bytes());
+    body.extend_from_slice(&words_from(m, code, count));
+}
+
+fn exception_raise(m: &mut Machine) {
+    let (port, thread, task, exception, code, count): (u32, u32, u32, u32, GuestPtr, u32) = m.args();
+    if count > 2 {
+        m.ret_i32(MIG_ARRAY_TOO_LARGE);
+        return;
+    }
+    let mut body = Vec::new();
+    port_descriptors(&mut body, &[thread, task]);
+    exception_body(m, &mut body, exception, code, count);
+    match mig_rpc(m, port, 2401, true, &body) {
+        Raise::Reply(r) => m.ret_i32(word(&r, 32) as i32),
+        Raise::Failed(e) => m.ret_i32(e),
+        Raise::Blocked => {}
+    }
+}
+
+fn finish_state_reply(m: &mut Machine, r: &[u8], flavor: GuestPtr, new_state: GuestPtr, new_count: GuestPtr) {
+    let ret = word(r, 32) as i32;
+    if ret != KERN_SUCCESS {
+        m.ret_i32(ret);
+        return;
+    }
+    if r.len() < 44 {
+        m.ret_i32(MIG_TYPE_ERROR);
+        return;
+    }
+    let n = word(r, 40);
+    let cap = m.mem().read_u32(new_count);
+    if n > cap || r.len() < 44 + n as usize * 4 {
+        m.ret_i32(MIG_TYPE_ERROR);
+        return;
+    }
+    m.mem_mut().write_u32(flavor, word(r, 36));
+    if n > 0 {
+        let bytes = r[44..44 + n as usize * 4].to_vec();
+        m.mem_mut().write_bytes(new_state, &bytes);
+    }
+    m.mem_mut().write_u32(new_count, n);
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn state_body(m: &Machine, body: &mut Vec<u8>, flavor: GuestPtr, old_state: GuestPtr, old_count: u32) {
+    body.extend_from_slice(&m.mem().read_u32(flavor).to_le_bytes());
+    body.extend_from_slice(&old_count.to_le_bytes());
+    body.extend_from_slice(&words_from(m, old_state, old_count));
+}
+
+fn exception_raise_state(m: &mut Machine) {
+    let (port, exception, code, count, flavor, old_state, old_count, new_state, new_count): (u32, u32, GuestPtr, u32, GuestPtr, GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    if count > 2 || old_count > STATE_MAX {
+        m.ret_i32(MIG_ARRAY_TOO_LARGE);
+        return;
+    }
+    let mut body = Vec::new();
+    exception_body(m, &mut body, exception, code, count);
+    state_body(m, &mut body, flavor, old_state, old_count);
+    match mig_rpc(m, port, 2402, false, &body) {
+        Raise::Reply(r) => finish_state_reply(m, &r, flavor, new_state, new_count),
+        Raise::Failed(e) => m.ret_i32(e),
+        Raise::Blocked => {}
+    }
+}
+
+fn exception_raise_state_identity(m: &mut Machine) {
+    let (port, thread, task, exception, code, count, flavor, old_state, old_count, new_state, new_count): (u32, u32, u32, u32, GuestPtr, u32, GuestPtr, GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    if count > 2 || old_count > STATE_MAX {
+        m.ret_i32(MIG_ARRAY_TOO_LARGE);
+        return;
+    }
+    let mut body = Vec::new();
+    port_descriptors(&mut body, &[thread, task]);
+    exception_body(m, &mut body, exception, code, count);
+    state_body(m, &mut body, flavor, old_state, old_count);
+    match mig_rpc(m, port, 2403, true, &body) {
+        Raise::Reply(r) => finish_state_reply(m, &r, flavor, new_state, new_count),
+        Raise::Failed(e) => m.ret_i32(e),
+        Raise::Blocked => {}
+    }
 }
 
 fn mig_dealloc_reply_port(m: &mut Machine) {
@@ -610,6 +780,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_task_swap_exception_ports", task_swap_exception_ports),
     ("_mach_msg", mach_msg),
     ("_mig_get_reply_port", mig_get_reply_port),
+    ("_exception_raise", exception_raise),
+    ("_exception_raise_state", exception_raise_state),
+    ("_exception_raise_state_identity", exception_raise_state_identity),
     ("_mig_dealloc_reply_port", mig_dealloc_reply_port),
     ("_mig_put_reply_port", mig_put_reply_port),
     ("_task_threads", task_threads),
@@ -619,3 +792,67 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_thread_set_state", thread_set_state),
     ("_vm_read_overwrite", vm_read_overwrite),
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    fn port(b: &mut Bench) -> u32 {
+        let out = b.alloc(4);
+        assert_eq!(b.call_u32("_mach_port_allocate", &[0, 1, out]), 0);
+        b.read_u32(out)
+    }
+
+    fn send(b: &mut Bench, words: &[u32]) {
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let msg = b.bytes(&bytes);
+        assert_eq!(b.call_u32("_mach_msg", &[msg, 1, bytes.len() as u32, 0, 0, 0, 0]), 0);
+    }
+
+    fn receive(b: &mut Bench, from: u32) -> Vec<u32> {
+        let buf = b.alloc(512);
+        assert_eq!(b.call_u32("_mach_msg", &[buf, 0x102, 0, 512, from, 0, 0]), 0);
+        let size = b.read_u32(buf + 4);
+        (0..size / 4).map(|i| b.read_u32(buf + i * 4)).collect()
+    }
+
+    #[test]
+    fn exception_raise_sends_mig_requests_and_reads_replies() {
+        let mut b = Bench::new();
+        let handler = port(&mut b);
+        let reply = b.call_u32("_mig_get_reply_port", &[]);
+        send(&mut b, &[0x12, 36, reply, 0, 0, 2501, 0, 0x100, 5]);
+        let code = b.bytes(&[1, 0, 0, 0, 0x20, 0, 0, 0]);
+        assert_eq!(b.call_u32("_exception_raise", &[handler, 0x103, 0x104, 1, code, 2]), 5);
+        let req = receive(&mut b, handler);
+        assert_eq!(req[0] & 0x8000_0000, 0x8000_0000);
+        assert_eq!((req[2], req[3], req[5]), (handler, reply, 2401));
+        assert_eq!(req[6], 2);
+        assert_eq!((req[7], req[10]), (0x103, 0x104));
+        assert_eq!(&req[15..19], &[1, 2, 1, 0x20]);
+        assert_eq!(req.len(), 19);
+
+        send(&mut b, &[0x12, 56, reply, 0, 0, 2502, 0, 0x100, 0, 9, 3, 7, 8, 9]);
+        let flavor = b.bytes(&1u32.to_le_bytes());
+        let old = b.bytes(&[0xaa; 8]);
+        let new_state = b.alloc(16);
+        let new_count = b.bytes(&4u32.to_le_bytes());
+        assert_eq!(b.call_u32("_exception_raise_state", &[handler, 1, code, 1, flavor, old, 2, new_state, new_count]), 0);
+        assert_eq!(b.read_u32(flavor), 9);
+        assert_eq!(b.read_u32(new_count), 3);
+        assert_eq!((b.read_u32(new_state), b.read_u32(new_state + 8)), (7, 9));
+        let req = receive(&mut b, handler);
+        assert_eq!(req[0] & 0x8000_0000, 0);
+        assert_eq!(req[5], 2402);
+        assert_eq!(&req[8..14], &[1, 1, 1, 1, 2, 0xaaaa_aaaa]);
+
+        send(&mut b, &[0x12, 36, reply, 0, 0, 2503, 0, 0x100, 0x10]);
+        b.write(new_count, &4u32.to_le_bytes());
+        assert_eq!(b.call_u32("_exception_raise_state_identity", &[handler, 0x103, 0x104, 1, code, 2, flavor, old, 2, new_state, new_count]), 0x10);
+        let req = receive(&mut b, handler);
+        assert_eq!((req[5], req[7], req[10]), (2403, 0x103, 0x104));
+        send(&mut b, &[0x12, 36, reply, 0, 0, 9999, 0, 0x100, 0]);
+        assert_eq!(b.call_u32("_exception_raise", &[handler, 0x103, 0x104, 1, code, 2]) as i32, -301);
+        assert_eq!(b.call_u32("_exception_raise", &[0xdead, 0x103, 0x104, 1, code, 2]) as i32, 0x1000_0003);
+    }
+}

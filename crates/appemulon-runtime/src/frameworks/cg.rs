@@ -2443,6 +2443,16 @@ fn image_create_in_rect(m: &mut Machine) {
     m.ret_u32(o);
 }
 
+fn image_create_copy(m: &mut Machine) {
+    let (img,): (Id,) = m.args();
+    let Some(d) = image_of(m, img).map(|d| crate::uikit::png::Decoded { width: d.width, height: d.height, rgba: d.rgba.clone(), has_alpha: d.has_alpha, gray: d.gray }) else {
+        m.ret_u32(NIL);
+        return;
+    };
+    let o = new_image(m, d);
+    m.ret_u32(o);
+}
+
 fn image_create_with_mask(m: &mut Machine) {
     let (img, mask): (Id, Id) = m.args();
     let Some((w, h, mut rgba, gray)) = image_of(m, img).map(|d| (d.width, d.height, d.rgba.clone(), d.gray)) else {
@@ -3768,6 +3778,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGDataProviderCopyData", provider_copy_data),
     ("_CGImageCreate", image_create),
     ("_CGImageCreateWithImageInRect", image_create_in_rect),
+    ("_CGImageCreateCopy", image_create_copy),
     ("_CGImageCreateWithMask", image_create_with_mask),
     ("_CGBitmapContextCreateImage", bitmap_context_create_image),
     ("_CGBitmapContextGetData", bitmap_context_get_data),
@@ -3961,5 +3972,24 @@ fn path_add_lines(m: &mut Machine) {
         } else {
             path_line_to_point(d, pt);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn image_create_copy_duplicates_pixels() {
+        let mut b = Bench::new();
+        let rgba: Vec<u8> = (0..2 * 3 * 4).map(|i| i as u8).collect();
+        let img = super::new_image(&mut b.m, crate::uikit::png::Decoded { width: 2, height: 3, rgba: rgba.clone(), has_alpha: true, gray: false });
+        let copy = b.call_u32("_CGImageCreateCopy", &[img]);
+        assert_ne!(copy, 0);
+        assert_ne!(copy, img);
+        assert_eq!(b.call_u32("_CGImageGetWidth", &[copy]), 2);
+        assert_eq!(b.call_u32("_CGImageGetHeight", &[copy]), 3);
+        assert_eq!(super::image_of(&b.m, copy).map(|d| d.rgba.clone()), Some(rgba));
+        assert_eq!(b.call_u32("_CGImageCreateCopy", &[0]), 0);
     }
 }
