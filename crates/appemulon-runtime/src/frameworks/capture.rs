@@ -497,6 +497,9 @@ fn session_add_input(m: &mut Machine) {
 
 fn session_add_output(m: &mut Machine) {
     let (this, _sel, output): (Id, Sel, Id) = m.args();
+    if objc::is_kind_of(m, output, "AVCaptureAudioDataOutput") {
+        m.crash("-[AVCaptureSession addOutput:] with an AVCaptureAudioDataOutput (microphone sample buffers) is not implemented yet");
+    }
     if objc::is_kind_of(m, output, "AVCaptureStillImageOutput") {
         still(m, output);
     } else if m.objc.host::<OutputData>(output).is_none() {

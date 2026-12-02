@@ -14,9 +14,9 @@ const KEY_FAILED: i32 = 3;
 const BGRA: u32 = 0x4247_5241;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Media {
-    file: Arc<Vec<u8>>,
-    tracks: Vec<Track>,
+pub struct Media {
+    pub file: Arc<Vec<u8>>,
+    pub tracks: Vec<Track>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -189,6 +189,13 @@ fn load_asset(m: &mut Machine, a: Id) -> Result<Arc<Media>, String> {
     }
     asset_data(m, a).media = Some(r.clone());
     r
+}
+
+pub fn track_source(m: &mut Machine, t: Id) -> Option<(Arc<Media>, usize)> {
+    let asset = m.objc.host::<TrackData>(t).map(|d| d.asset)?;
+    let media = load_asset(m, asset).ok()?;
+    let index = m.objc.host::<TrackData>(t).map(|d| d.index)?;
+    Some((media, index))
 }
 
 fn track_duration(t: &Track) -> f64 {

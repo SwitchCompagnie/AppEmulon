@@ -45,6 +45,7 @@ pub mod coreimage;
 pub mod avwriter;
 pub mod coremedia;
 pub mod facedetect;
+pub mod mp4mux;
 pub mod movieplayer;
 pub mod misc;
 pub mod mic;
@@ -88,6 +89,7 @@ pub struct State {
     pub avplayback: avplayback::State,
     pub capture: capture::State,
     pub coremedia: coremedia::State,
+    pub avwriter: avwriter::State,
     pub libxml: libxml::State,
     pub xpath: xpath::State,
     pub zlib: zlib::State,
