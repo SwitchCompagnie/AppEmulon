@@ -12,6 +12,8 @@ mod libc;
 mod net;
 pub mod objc;
 mod savestate;
+#[cfg(test)]
+mod testbench;
 mod thread;
 mod uikit;
 
