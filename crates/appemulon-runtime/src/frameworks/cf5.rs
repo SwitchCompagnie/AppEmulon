@@ -25,6 +25,7 @@ const T_UUID: u32 = 31;
 const T_ERROR: u32 = 34;
 const T_DATE: u32 = 42;
 const T_TIMER: u32 = 47;
+const T_HTTP_MESSAGE: u32 = 266;
 
 fn type_id_of(m: &mut Machine, o: Id) -> u32 {
     if o == NIL {
@@ -48,6 +49,7 @@ fn type_id_of(m: &mut Machine, o: Id) -> u32 {
         ("__NSCFUUID", T_UUID),
         ("NSError", T_ERROR),
         ("NSTimer", T_TIMER),
+        ("__CFHTTPMessage", T_HTTP_MESSAGE),
     ];
     for (cls, id) in table {
         if objc::is_kind_of(m, o, cls) {
@@ -77,6 +79,7 @@ type_id_fn!(boolean_type_id, T_BOOLEAN);
 type_id_fn!(data_type_id, T_DATA);
 type_id_fn!(number_type_id, T_NUMBER);
 type_id_fn!(string_type_id, T_STRING);
+type_id_fn!(http_message_type_id, T_HTTP_MESSAGE);
 
 fn boolean_get_value(m: &mut Machine) {
     let (b,): (Id,) = m.args();
@@ -1151,6 +1154,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFDataGetTypeID", data_type_id),
     ("_CFNumberGetTypeID", number_type_id),
     ("_CFStringGetTypeID", string_type_id),
+    ("_CFHTTPMessageGetTypeID", http_message_type_id),
     ("_CFBooleanGetValue", boolean_get_value),
     ("_CFDictionaryCreate", dictionary_create),
     ("_CFDictionaryGetCount", dictionary_get_count),
