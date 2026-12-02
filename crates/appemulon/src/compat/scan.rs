@@ -349,7 +349,7 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
     Ok(Observation {
         load_error: None,
         missing: observe::order_missing(all),
-        frames: run.frames,
+        frames: run.frames.max(images.len() as u64),
         fps_max: run.fps.iter().copied().fold(0.0, f64::max),
         fps_last: run.fps.last().copied().unwrap_or(0.0),
         run_s: if matches!(end, End::Survived) { run.last_t.max(job.timeout) } else { at_s },

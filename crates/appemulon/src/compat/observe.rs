@@ -198,6 +198,7 @@ pub fn short_reason(msg: &str) -> String {
     if msg.contains("unrecognized selector sent to") {
         let text = after(msg, "reason: '").unwrap_or(msg);
         let method = text.split(": unrecognized").next().unwrap_or(text);
+        let method = method_start(method).map(|i| &method[i..]).unwrap_or(method);
         return format!("{} not implemented", cut(method, 80));
     }
     if let Some(rest) = after(msg, "Terminating app due to uncaught exception ") {
@@ -215,6 +216,13 @@ pub fn short_reason(msg: &str) -> String {
     cut(&msg[..end], 90)
 }
 
+fn method_start(text: &str) -> Option<usize> {
+    match (text.rfind("-["), text.rfind("+[")) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 pub fn runtime_missing(line: &str) -> Option<String> {
     if let Some(rest) = after(line, "called unimplemented function ") {
         return Some(rest.split(" from ").next().unwrap_or(rest).trim().to_string());
@@ -224,10 +232,9 @@ pub fn runtime_missing(line: &str) -> Option<String> {
     }
     if line.contains("unrecognized selector sent to") {
         let text = after(line, "reason: '").unwrap_or(line);
-        let text = text.rsplit("guest crash: ").next().unwrap_or(text);
         let method = text.split(": unrecognized").next().unwrap_or(text).trim();
-        if method.starts_with("-[") || method.starts_with("+[") {
-            return Some(method.to_string());
+        if let Some(i) = method_start(method) {
+            return Some(method[i..].to_string());
         }
     }
     None
@@ -402,6 +409,9 @@ mod tests {
             short_reason("guest crash: Terminating app due to uncaught exception 'NSInvalidArgumentException', reason: '-[UIView fooBar:]: unrecognized selector sent to instance 0x1234'"),
             "-[UIView fooBar:] not implemented"
         );
+        let abort = "guest crash: abort() called (last Objective-C exception raised: NSInvalidArgumentException: -[AVPlayerLayer setPlayer:]: unrecognized selector sent to instance 0x1524e090)";
+        assert_eq!(short_reason(abort), "-[AVPlayerLayer setPlayer:] not implemented");
+        assert_eq!(runtime_missing(abort), Some("-[AVPlayerLayer setPlayer:]".to_string()));
         assert_eq!(short_reason("guest memory fault: access of 4 bytes at 0x00000010"), "memory fault (access of 4 bytes)");
         assert_eq!(short_reason("guest crash: READ_UNMAPPED at pc 0x5bb674"), "READ_UNMAPPED");
         assert!(short_reason(&"word ".repeat(60)).chars().count() <= 91);

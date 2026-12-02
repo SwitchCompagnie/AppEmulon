@@ -226,6 +226,9 @@ fn is_callback(sel: &str) -> bool {
 pub fn unimplemented_selectors(m: &Machine) -> Vec<String> {
     let mut implemented: HashSet<Sel> = m.objc.classes.values().flat_map(|c| c.methods.keys().copied()).collect();
     for p in m.objc.protocols.values().copied() {
+        if !m.mem().is_valid(p, 28) {
+            continue;
+        }
         for off in [12u32, 16, 20, 24] {
             let list = m.mem().read_u32(p + off);
             if list == 0 || !m.mem().is_valid(list, 8) {
