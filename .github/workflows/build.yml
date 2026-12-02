@@ -69,35 +69,65 @@ jobs:
           "$RUNNER_TEMP/vcpkg/vcpkg" install "angle[metal]:arm64-osx-dynamic"
           echo "ANGLE_LIB=$RUNNER_TEMP/vcpkg/installed/arm64-osx-dynamic/lib" >> "$GITHUB_ENV"
 
-      - name: Package
+      - name: Version
         shell: bash
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          if [ "$GITHUB_REF_TYPE" != "tag" ]; then version="$(git rev-parse --short HEAD)"; fi
-          dir="AppEmulon-$version-${{ matrix.name }}"
-          mkdir -p "dist/$dir/licenses"
-          exe=""
-          if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
-          cp "target/release/appemulon$exe" "target/release/appemulon-launcher$exe" "dist/$dir/"
-          cp README.md LICENSE "dist/$dir/"
-          cp third_party/unicorn-engine-sys/COPYING "dist/$dir/licenses/Unicorn-COPYING.txt"
-          cp crates/appemulon/assets/OFL-*.txt "dist/$dir/licenses/"
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            cp -a "$ANGLE_LIB"/*.dylib "dist/$dir/"
-            otool -L "dist/$dir"/*.dylib
-          fi
-          cd dist
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            7z a "$dir.zip" "$dir" > /dev/null
-          else
-            tar -czf "$dir.tar.gz" "$dir"
-          fi
-          echo "PACKAGE_DIR=$dir" >> "$GITHUB_ENV"
+          base="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then version="${GITHUB_REF_NAME#v}"; else version="$base"; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          "/c/Program Files (x86)/NSIS/makensis.exe" -DVERSION="$VERSION" installer/appemulon.nsi
+          ls -l dist
+
+      - name: Linux AppImage
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          bash packaging/appimage.sh "$VERSION" "dist/AppEmulon-$VERSION-x86_64.AppImage" "$RUNNER_TEMP/appimagetool"
+          ls -l dist
+
+      - name: macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          bash packaging/macos-dmg.sh "$VERSION" "dist/AppEmulon-$VERSION-macos-arm64.dmg" "$ANGLE_LIB"
+          ls -l dist
 
       - uses: actions/upload-artifact@v6
         with:
-          name: ${{ env.PACKAGE_DIR }}
+          name: AppEmulon-${{ matrix.name }}
           path: |
-            dist/*.zip
-            dist/*.tar.gz
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.dmg
           if-no-files-found: error
+
+  release:
+    name: draft release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l dist
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --draft --title "AppEmulon ${GITHUB_REF_NAME#v}" --notes "Release notes to write."
+          fi

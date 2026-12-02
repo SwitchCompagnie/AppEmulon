@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=AppEmulon
+Comment=Play classic 32-bit iPhone and iPad games on your PC
+Exec=appemulon-launcher
+Icon=appemulon
+Categories=Game;Emulator;
+Terminal=false

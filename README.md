@@ -94,9 +94,14 @@ Everything an app expects from the phone is rewritten from scratch. Nothing is c
 
 ## 🚀 Getting started
 
-1. Download the latest Windows build from the [Releases page](https://github.com/SwitchCompagnie/AppEmulon/releases)
-   and unzip it anywhere (or [build it yourself](#building-it-yourself)).
-2. Open **AppEmulon** (`appemulon-launcher.exe`).
+1. Download the latest version from the [Releases page](https://github.com/SwitchCompagnie/AppEmulon/releases)
+   (or [build it yourself](#building-it-yourself)):
+   - **Windows:** `AppEmulon-Setup-<version>.exe`, then run it.
+   - **Linux:** `AppEmulon-<version>-x86_64.AppImage`, then make it executable (`chmod +x`) and run it.
+   - **macOS (Apple Silicon):** `AppEmulon-<version>-macos-arm64.dmg`, then drag **AppEmulon** into Applications.
+     The app is not signed: the first time, right-click it and choose **Open**, or run
+     `xattr -dr com.apple.quarantine /Applications/AppEmulon.app`.
+2. Open **AppEmulon**.
 3. Drag an `.ipa` file onto the window, or click **+ Add apps**.
 4. Click **▶ Launch**.
 
@@ -237,14 +242,14 @@ The game window uses OpenGL ES 3.0 through EGL (Mesa provides it on X11 and Wayl
 On macOS there is no native OpenGL ES, so the game window renders through
 [ANGLE](https://chromium.googlesource.com/angle/angle) (OpenGL ES 3.0 on top of Metal). This keeps exactly the same
 graphics code on every system instead of maintaining a second desktop-OpenGL path. `libEGL.dylib` and
-`libGLESv2.dylib` from ANGLE must sit next to `appemulon`; the release archives include them, and a source build
+`libGLESv2.dylib` from ANGLE must sit next to `appemulon`; the macOS release includes them, and a source build
 can get them from [vcpkg](https://vcpkg.io) with `vcpkg install "angle[metal]:arm64-osx-dynamic"` (copy the
 `.dylib` files from `installed/arm64-osx-dynamic/lib`; vcpkg names them `liblibEGL_angle.dylib` and `liblibGLESv2_angle.dylib`, which also work). Without them, `appemulon run` stops with a message saying
-which library is missing. The macOS archives are not signed: run `xattr -dr com.apple.quarantine` on the unpacked
-folder before the first start.
+which library is missing. The macOS release is not signed (see Getting started).
 
-Each `v*` release tag builds Windows, Linux and macOS archives with GitHub Actions
-(`.github/workflows/build.yml`); the same build can also be started by hand from the Actions tab.
+Each `v*` release tag builds the Windows installer, the Linux AppImage and the macOS disk image with GitHub Actions
+(`.github/workflows/build.yml`, scripts in `packaging/`) and attaches them to a draft release; the same build can also
+be started by hand from the Actions tab.
 
 To make the Windows installer, install [NSIS](https://nsis.sourceforge.io) and run
 `makensis /DVERSION=1.0.1 installer\appemulon.nsi` after building. The installer lands in `dist\`.
