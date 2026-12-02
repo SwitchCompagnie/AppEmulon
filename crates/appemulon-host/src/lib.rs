@@ -3,10 +3,19 @@ pub mod gl {
     include!(concat!(env!("OUT_DIR"), "/gles_bindings.rs"));
 }
 
+mod canvas;
 pub mod controls;
 mod overlay;
 mod pad;
 mod panel;
+mod text;
+
+pub mod fonts {
+    pub const INTER: &[u8] = include_bytes!("../../appemulon/assets/Inter.ttf");
+    pub const ORBITRON: &[u8] = include_bytes!("../../appemulon/assets/Orbitron.ttf");
+    pub const SPACE_MONO: &[u8] = include_bytes!("../../appemulon/assets/SpaceMono-Regular.ttf");
+    pub const SPACE_MONO_BOLD: &[u8] = include_bytes!("../../appemulon/assets/SpaceMono-Bold.ttf");
+}
 
 pub use controls::{parse_key_script, parse_pad_script, PadAxis, PadButton, PadInput};
 
@@ -69,8 +78,11 @@ const ICON: u32 = 40;
 const ICON_TOP: u32 = 14;
 const ICON_GAP: u32 = 12;
 const ICON_COUNT: u32 = 2;
-const SIDEBAR_BG: [u8; 3] = [16, 16, 26];
-const ICON_ACTIVE_BG: [u8; 3] = [86, 52, 128];
+const SIDEBAR_BG: [u8; 3] = canvas::SURFACE;
+const ICON_IDLE: [u8; 3] = [196, 196, 212];
+const ICON_LIT: [u8; 3] = canvas::WHITE;
+const HALO: f32 = 0.13;
+const SAMPLES: u32 = 6;
 
 fn icon_top(i: u32) -> u32 {
     ICON_TOP + i * (ICON + ICON_GAP)
@@ -84,22 +96,27 @@ fn sidebar_icon(x: f64, y: f64) -> Option<u32> {
     (0..ICON_COUNT).find(|i| y >= icon_top(*i) as f64 && y < (icon_top(*i) + ICON) as f64)
 }
 
-fn paint_icon(size: u32, bg: [u8; 3], covered: impl Fn(f32, f32) -> bool) -> Vec<u8> {
+fn paint_icon(size: u32, lit: bool, covered: impl Fn(f32, f32) -> bool) -> Vec<u8> {
     let mut out = vec![0u8; (size * size * 4) as usize];
+    let c = size as f32 / 2.0;
+    let ink = if lit { ICON_LIT } else { ICON_IDLE };
     for py in 0..size {
         for px in 0..size {
             let mut n = 0u32;
-            for sy in 0..4 {
-                for sx in 0..4 {
-                    if covered(px as f32 + (sx as f32 + 0.5) / 4.0, py as f32 + (sy as f32 + 0.5) / 4.0) {
+            for sy in 0..SAMPLES {
+                for sx in 0..SAMPLES {
+                    if covered(px as f32 + (sx as f32 + 0.5) / SAMPLES as f32, py as f32 + (sy as f32 + 0.5) / SAMPLES as f32) {
                         n += 1;
                     }
                 }
             }
-            let a = n * 255 / 16;
+            let a = n as f32 / (SAMPLES * SAMPLES) as f32;
+            let d = ((px as f32 + 0.5 - c).powi(2) + (py as f32 + 0.5 - c).powi(2)).sqrt();
+            let halo = if lit { HALO * (c - 0.5 - d).clamp(0.0, 1.0) } else { 0.0 };
             let o = ((py * size + px) * 4) as usize;
             for k in 0..3 {
-                out[o + k] = ((255 * a + bg[k] as u32 * (255 - a)) / 255) as u8;
+                let bg = SIDEBAR_BG[k] as f32 + (255.0 - SIDEBAR_BG[k] as f32) * halo;
+                out[o + k] = (bg + (ink[k] as f32 - bg) * a).round() as u8;
             }
             out[o + 3] = 255;
         }
@@ -107,25 +124,34 @@ fn paint_icon(size: u32, bg: [u8; 3], covered: impl Fn(f32, f32) -> bool) -> Vec
     out
 }
 
-fn controls_icon(size: u32, bg: [u8; 3]) -> Vec<u8> {
+fn gear_icon(size: u32, lit: bool) -> Vec<u8> {
     let s = size as f32;
-    let rounded = |x: f32, y: f32, c: (f32, f32), half: (f32, f32), r: f32| {
-        let dx = ((x - c.0).abs() - (half.0 - r)).max(0.0);
-        let dy = ((y - c.1).abs() - (half.1 - r)).max(0.0);
-        dx * dx + dy * dy <= r * r
+    let c = s / 2.0;
+    let t = s * 0.08;
+    let body = s * 0.245;
+    let tip = s * 0.36;
+    let tooth = s * 0.07;
+    let hole = s * 0.095;
+    let teeth = 8;
+    let gear = move |x: f32, y: f32| {
+        let (dx, dy) = (x - c, y - c);
+        let mut d = (dx * dx + dy * dy).sqrt() - body;
+        let mid = (body - t + tip) / 2.0;
+        let len = (tip - body + t) / 2.0;
+        for k in 0..teeth {
+            let a = std::f32::consts::TAU * k as f32 / teeth as f32;
+            let (along, across) = (dx * a.cos() + dy * a.sin(), -dx * a.sin() + dy * a.cos());
+            d = d.min(canvas::round_box(along, across, mid - len, -tooth, 2.0 * len, 2.0 * tooth, t * 0.6));
+        }
+        d
     };
-    let disc = |x: f32, y: f32, c: (f32, f32), r: f32| (x - c.0).powi(2) + (y - c.1).powi(2) <= r * r;
-    paint_icon(size, bg, |x, y| {
-        let (u, v) = (x / s, y / s);
-        let body = rounded(u, v, (0.5, 0.46), (0.38, 0.17), 0.13) || disc(u, v, (0.25, 0.6), 0.14) || disc(u, v, (0.75, 0.6), 0.14);
-        let (dx, dy) = ((u - 0.28).abs(), (v - 0.47).abs());
-        let cross = (dx <= 0.03 && dy <= 0.09) || (dy <= 0.03 && dx <= 0.09);
-        let buttons = disc(u, v, (0.69, 0.41), 0.045) || disc(u, v, (0.78, 0.51), 0.045);
-        body && !cross && !buttons
+    paint_icon(size, lit, |x, y| {
+        let r = ((x - c).powi(2) + (y - c).powi(2)).sqrt();
+        gear(x, y).abs() <= t / 2.0 || (r - hole).abs() <= t / 2.0
     })
 }
 
-fn rotate_icon(size: u32) -> Vec<u8> {
+fn rotate_icon(size: u32, lit: bool) -> Vec<u8> {
     let s = size as f32;
     let c = s / 2.0;
     let r = s * 0.34;
@@ -154,7 +180,15 @@ fn rotate_icon(size: u32) -> Vec<u8> {
         let in_phone = dx.abs() <= pw && dy.abs() <= ph && !(dx.abs() <= pw - pt && dy.abs() <= ph - pt);
         on_arc || in_tri((x, y)) || in_phone
     };
-    paint_icon(size, SIDEBAR_BG, covered)
+    paint_icon(size, lit, covered)
+}
+
+fn sidebar_icons(size: u32) -> [Vec<u8>; 4] {
+    [rotate_icon(size, false), rotate_icon(size, true), gear_icon(size, false), gear_icon(size, true)]
+}
+
+fn lit_icons(hover: Option<u32>, panel: bool) -> [usize; 2] {
+    [if hover == Some(0) { 1 } else { 0 }, if panel || hover == Some(1) { 3 } else { 2 }]
 }
 
 #[derive(Default)]
@@ -209,9 +243,9 @@ void main() {
 }
 ";
 
-unsafe fn compile_filter(g: &gl::Gles2) -> Option<Filter> {
+unsafe fn link_program(g: &gl::Gles2, vs: &str, fs: &str) -> Option<u32> {
     let program = g.CreateProgram();
-    for (kind, src) in [(gl::VERTEX_SHADER, FILTER_VS), (gl::FRAGMENT_SHADER, FILTER_FS)] {
+    for (kind, src) in [(gl::VERTEX_SHADER, vs), (gl::FRAGMENT_SHADER, fs)] {
         let sh = g.CreateShader(kind);
         let ptr = src.as_ptr() as *const gl::types::GLchar;
         let len = src.len() as i32;
@@ -227,6 +261,11 @@ unsafe fn compile_filter(g: &gl::Gles2) -> Option<Filter> {
         g.DeleteProgram(program);
         return None;
     }
+    Some(program)
+}
+
+unsafe fn compile_filter(g: &gl::Gles2) -> Option<Filter> {
+    let program = link_program(g, FILTER_VS, FILTER_FS)?;
     let mut vao = 0;
     g.GenVertexArrays(1, &mut vao);
     let ratio = g.GetUniformLocation(program, c"u_ratio".as_ptr());
@@ -259,6 +298,8 @@ struct App {
     shift: bool,
     typing: bool,
     held_keys: std::collections::HashMap<winit::keyboard::PhysicalKey, String>,
+    ui_scale: f32,
+    sidebar_hover: Option<u32>,
 }
 
 const SCREEN_MARGIN_W: u32 = 40;
@@ -325,9 +366,19 @@ impl App {
 
     fn panel_hit(&self) -> controls::Hit {
         match self.controls.panel_view() {
-            Some(v) => panel::hit(&v, self.area(), self.cursor.x - SIDEBAR as f64, self.cursor.y),
+            Some(v) => panel::hit(&v, self.area(), self.ui_scale, self.cursor.x - SIDEBAR as f64, self.cursor.y),
             None => controls::Hit::Outside,
         }
+    }
+
+    fn track_sidebar(&mut self) -> bool {
+        let hover = if self.cursor.x < SIDEBAR as f64 { sidebar_icon(self.cursor.x, self.cursor.y) } else { None };
+        let changed = hover != self.sidebar_hover;
+        self.sidebar_hover = hover;
+        if changed {
+            self.redraw = true;
+        }
+        changed
     }
 
     fn update_hover(&mut self) -> bool {
@@ -344,7 +395,8 @@ impl App {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = *position;
-                if !self.update_hover() {
+                let side = self.track_sidebar();
+                if !self.update_hover() && !side {
                     return true;
                 }
             }
@@ -374,7 +426,8 @@ impl App {
                     MouseScrollDelta::PixelDelta(p) => p.y / 24.0,
                 };
                 let lines = if y == 0.0 { 0 } else { -(y.signum() * y.abs().ceil()) as i32 };
-                let visible = panel::geometry(self.area()).visible;
+                let rows = self.controls.panel_view().map(|v| v.rows.len()).unwrap_or(0);
+                let visible = panel::geometry(self.area(), self.ui_scale, rows).visible;
                 self.controls.panel_scroll(lines, visible);
                 self.update_hover();
             }
@@ -494,7 +547,10 @@ impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.gfx.is_none() && self.error.is_none() {
             match self.create(el) {
-                Ok(g) => self.gfx = Some(g),
+                Ok(g) => {
+                    self.ui_scale = g.window.scale_factor() as f32;
+                    self.gfx = Some(g);
+                }
                 Err(e) => self.error = Some(e),
             }
         }
@@ -510,7 +566,11 @@ impl ApplicationHandler for App {
         }
         match event {
             WindowEvent::CloseRequested => self.events.push(HostEvent::Quit),
-            WindowEvent::RedrawRequested | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => self.redraw = true,
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.ui_scale = scale_factor as f32;
+                self.redraw = true;
+            }
+            WindowEvent::RedrawRequested | WindowEvent::Resized(_) | WindowEvent::Occluded(false) => self.redraw = true,
             WindowEvent::Focused(f) => {
                 self.focused = f;
                 if !f {
@@ -520,6 +580,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = position;
+                self.track_sidebar();
                 if self.pressed {
                     self.touch(TouchPhase::Moved);
                     self.redraw = true;
@@ -548,10 +609,15 @@ impl ApplicationHandler for App {
                 _ => {}
             },
             WindowEvent::ModifiersChanged(m) => self.shift = m.state().shift_key(),
-            WindowEvent::CursorLeft { .. } if self.pressed => {
-                self.pressed = false;
-                self.touch(TouchPhase::Ended);
-                self.redraw = true;
+            WindowEvent::CursorLeft { .. } => {
+                if self.sidebar_hover.take().is_some() {
+                    self.redraw = true;
+                }
+                if self.pressed {
+                    self.pressed = false;
+                    self.touch(TouchPhase::Ended);
+                    self.redraw = true;
+                }
             }
             _ => {}
         }
@@ -600,6 +666,8 @@ impl Host {
             shift: false,
             typing: false,
             held_keys: std::collections::HashMap::new(),
+            ui_scale: 1.0,
+            sidebar_hover: None,
         };
         for _ in 0..200 {
             if app.gfx.is_some() || app.error.is_some() {
@@ -858,12 +926,11 @@ impl Host {
 
 
     fn make_icons(&self) -> Vec<(u32, u32)> {
-        [rotate_icon(ICON), controls_icon(ICON, SIDEBAR_BG), controls_icon(ICON, ICON_ACTIVE_BG)].iter().map(|px| self.make_icon(px)).collect()
+        sidebar_icons(ICON).iter().map(|px| self.make_icon(px)).collect()
     }
 
     fn icon_fbos(&self, icons: &[(u32, u32)]) -> Vec<u32> {
-        let controls = if self.app.controls.is_panel() { 2 } else { 1 };
-        [0, controls].iter().filter_map(|i| icons.get(*i).map(|(_, f)| *f)).collect()
+        lit_icons(self.app.sidebar_hover, self.app.controls.is_panel()).iter().filter_map(|i| icons.get(*i).map(|(_, f)| *f)).collect()
     }
 
     fn make_icon(&self, px: &[u8]) -> (u32, u32) {
@@ -914,7 +981,7 @@ impl Host {
                 self.notice = None;
             }
         }
-        self.overlay.draw(&self.gl, &items, SIDEBAR as i32, (aw as i32, ah as i32));
+        self.overlay.draw(&self.gl, &items, SIDEBAR as i32, (aw as i32, ah as i32), self.app.ui_scale);
         let mut points = self.touch_points.clone();
         if self.app.pressed && !self.app.controls.is_mapping() {
             points.push(self.app.normalized_cursor());
@@ -1117,4 +1184,58 @@ pub fn system_notification(app_name: &str, title: &str, body: &str, icon: Option
         }
         let _ = n.show();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lum(px: &[u8], size: u32, x: u32, y: u32) -> u32 {
+        let o = ((y * size + x) * 4) as usize;
+        px[o] as u32 + px[o + 1] as u32 + px[o + 2] as u32
+    }
+
+    fn bg() -> u32 {
+        SIDEBAR_BG.iter().map(|v| *v as u32).sum()
+    }
+
+    #[test]
+    fn gear_is_a_symmetric_outlined_cog() {
+        let px = gear_icon(ICON, false);
+        let c = ICON / 2;
+        assert_eq!(lum(&px, ICON, c, c), bg());
+        for y in 0..ICON {
+            for x in 0..ICON {
+                let a = lum(&px, ICON, x, y);
+                assert!(a.abs_diff(lum(&px, ICON, ICON - 1 - x, y)) <= 24, "{x},{y}");
+                assert!(a.abs_diff(lum(&px, ICON, x, ICON - 1 - y)) <= 24, "{x},{y}");
+            }
+        }
+        let ink = (0..ICON * ICON).filter(|i| lum(&px, ICON, i % ICON, i / ICON) > 400).count();
+        assert!(ink > 120 && ink < 700, "{ink}");
+        assert!((0..ICON * ICON).map(|i| lum(&px, ICON, i % ICON, i / ICON)).any(|l| l > bg() + 60 && l < 400));
+    }
+
+    #[test]
+    fn lit_icons_get_a_soft_white_halo() {
+        for (idle, lit) in [(rotate_icon(ICON, false), rotate_icon(ICON, true)), (gear_icon(ICON, false), gear_icon(ICON, true))] {
+            assert_eq!(lum(&idle, ICON, 1, 1), bg());
+            assert_eq!(lum(&lit, ICON, 1, 1), bg());
+            let halo = lum(&lit, ICON, ICON / 2, 2);
+            assert!(halo > bg() + 30 && halo < bg() + 140, "{halo}");
+            let o = (((2 * ICON) + ICON / 2) * 4) as usize;
+            assert!(lit[o + 2] >= lit[o] && lit[o + 2] - lit[o] < 16);
+        }
+    }
+
+    #[test]
+    fn hover_and_panel_select_lit_icons() {
+        assert_eq!(lit_icons(None, false), [0, 2]);
+        assert_eq!(lit_icons(Some(0), false), [1, 2]);
+        assert_eq!(lit_icons(Some(1), false), [0, 3]);
+        assert_eq!(lit_icons(None, true), [0, 3]);
+        assert_eq!(sidebar_icon(28.0, (ICON_TOP + 2) as f64), Some(0));
+        assert_eq!(sidebar_icon(28.0, (icon_top(1) + 2) as f64), Some(1));
+        assert_eq!(sidebar_icon(2.0, (ICON_TOP + 2) as f64), None);
+    }
 }

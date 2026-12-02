@@ -1,311 +1,305 @@
+use crate::canvas::{faded, solid, Image, BG, FG, LINE, MUTED, OUTLINE, SURFACE};
 use crate::controls::OverlayItem;
 use crate::gl;
+use crate::text::{body, caps, ellipsize, measure};
 
-const GLYPHS: &[(char, [u8; 7])] = &[
-    ('A', [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001]),
-    ('B', [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110]),
-    ('C', [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110]),
-    ('D', [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110]),
-    ('E', [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111]),
-    ('F', [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000]),
-    ('G', [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01111]),
-    ('H', [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001]),
-    ('I', [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110]),
-    ('J', [0b00111, 0b00010, 0b00010, 0b00010, 0b00010, 0b10010, 0b01100]),
-    ('K', [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001]),
-    ('L', [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111]),
-    ('M', [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001]),
-    ('N', [0b10001, 0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001]),
-    ('O', [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110]),
-    ('P', [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000]),
-    ('Q', [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101]),
-    ('R', [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001]),
-    ('S', [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110]),
-    ('T', [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100]),
-    ('U', [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110]),
-    ('V', [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100]),
-    ('W', [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b10101, 0b01010]),
-    ('X', [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001]),
-    ('Y', [0b10001, 0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100]),
-    ('Z', [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111]),
-    ('0', [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110]),
-    ('1', [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110]),
-    ('2', [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111]),
-    ('3', [0b11111, 0b00010, 0b00100, 0b00010, 0b00001, 0b10001, 0b01110]),
-    ('4', [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010]),
-    ('5', [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110]),
-    ('6', [0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110]),
-    ('7', [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000]),
-    ('8', [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110]),
-    ('9', [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100]),
-    ('.', [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100]),
-    (',', [0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b00100, 0b01000]),
-    (':', [0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b01100, 0b00000]),
-    ('-', [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000]),
-    ('+', [0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000]),
-    ('!', [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100]),
-    ('?', [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b00000, 0b00100]),
-    ('\'', [0b01100, 0b00100, 0b01000, 0b00000, 0b00000, 0b00000, 0b00000]),
-    ('(', [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010]),
-    (')', [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000]),
-    ('/', [0b00000, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b00000]),
-    ('_', [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b11111]),
-    ('=', [0b00000, 0b00000, 0b11111, 0b00000, 0b11111, 0b00000, 0b00000]),
-    ('&', [0b01100, 0b10010, 0b10100, 0b01000, 0b10101, 0b10010, 0b01101]),
-    ('"', [0b01010, 0b01010, 0b01010, 0b00000, 0b00000, 0b00000, 0b00000]),
-    ('#', [0b01010, 0b01010, 0b11111, 0b01010, 0b11111, 0b01010, 0b01010]),
-    ('*', [0b00000, 0b00100, 0b10101, 0b01110, 0b10101, 0b00100, 0b00000]),
-    ('<', [0b00010, 0b00100, 0b01000, 0b10000, 0b01000, 0b00100, 0b00010]),
-    ('>', [0b01000, 0b00100, 0b00010, 0b00001, 0b00010, 0b00100, 0b01000]),
-    ('[', [0b01110, 0b01000, 0b01000, 0b01000, 0b01000, 0b01000, 0b01110]),
-    (']', [0b01110, 0b00010, 0b00010, 0b00010, 0b00010, 0b00010, 0b01110]),
-    (';', [0b00000, 0b01100, 0b01100, 0b00000, 0b01100, 0b00100, 0b01000]),
-    ('%', [0b11000, 0b11001, 0b00010, 0b00100, 0b01000, 0b10011, 0b00011]),
-    ('^', [0b00100, 0b01010, 0b10001, 0b00000, 0b00000, 0b00000, 0b00000]),
-    ('|', [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100]),
-    ('@', [0b01110, 0b10001, 0b10111, 0b10101, 0b10111, 0b10000, 0b01110]),
-    ('$', [0b00100, 0b01111, 0b10100, 0b01110, 0b00101, 0b11110, 0b00100]),
-    ('~', [0b00000, 0b00000, 0b01000, 0b10101, 0b00010, 0b00000, 0b00000]),
-    ('\\', [0b00000, 0b10000, 0b01000, 0b00100, 0b00010, 0b00001, 0b00000]),
-];
+const EDGE: f32 = 12.0;
 
-const PIXEL: usize = 2;
-const PAD: usize = 6;
-pub(crate) const PANEL: [u8; 3] = [24, 22, 36];
-pub(crate) const ACCENT: [u8; 3] = [154, 95, 214];
-pub(crate) const INK: [u8; 3] = [245, 240, 255];
-
-pub(crate) struct Image {
-    pub(crate) w: usize,
-    pub(crate) h: usize,
-    pub(crate) rgb: Vec<u8>,
-}
-
-impl Image {
-    pub(crate) fn new(w: usize, h: usize, fill: [u8; 3]) -> Image {
-        Image { w, h, rgb: fill.repeat(w * h) }
-    }
-
-    pub(crate) fn rect(&mut self, x: usize, y: usize, w: usize, h: usize, c: [u8; 3]) {
-        for yy in y..(y + h).min(self.h) {
-            for xx in x..(x + w).min(self.w) {
-                let o = (yy * self.w + xx) * 3;
-                self.rgb[o..o + 3].copy_from_slice(&c);
-            }
-        }
-    }
-
-    pub(crate) fn frame(&mut self, c: [u8; 3]) {
-        let (w, h) = (self.w, self.h);
-        self.rect(0, 0, w, 1, c);
-        self.rect(0, h - 1, w, 1, c);
-        self.rect(0, 0, 1, h, c);
-        self.rect(w - 1, 0, 1, h, c);
-    }
-
-    pub(crate) fn text(&mut self, x: usize, y: usize, text: &str, scale: usize, c: [u8; 3]) {
-        for (i, ch) in text.chars().enumerate() {
-            for (r, bits) in glyph(ch).iter().enumerate() {
-                for col in 0..5 {
-                    if bits & (0b10000 >> col) != 0 {
-                        self.rect(x + (i * 6 + col) * scale, y + r * scale, scale, scale, c);
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn base_letter(c: char) -> char {
-    match c {
-        'à' | 'á' | 'â' | 'ä' | 'À' | 'Á' | 'Â' | 'Ä' => 'A',
-        'é' | 'è' | 'ê' | 'ë' | 'É' | 'È' | 'Ê' | 'Ë' => 'E',
-        'î' | 'ï' | 'Î' | 'Ï' => 'I',
-        'ô' | 'ö' | 'Ô' | 'Ö' => 'O',
-        'ù' | 'ú' | 'û' | 'ü' | 'Ù' | 'Ú' | 'Û' | 'Ü' => 'U',
-        'ç' | 'Ç' => 'C',
-        _ => c.to_ascii_uppercase(),
-    }
-}
-
-fn glyph(c: char) -> [u8; 7] {
-    let c = base_letter(c);
-    GLYPHS.iter().find(|(g, _)| *g == c).map(|(_, rows)| *rows).unwrap_or([0; 7])
-}
-
-fn fit(text: &str, max_w: usize) -> String {
-    let max_chars = (max_w.saturating_sub(2 * PAD) / (6 * PIXEL)).max(4);
-    let lines: Vec<String> = text
-        .lines()
-        .map(|l| {
-            if l.chars().count() <= max_chars {
-                return l.to_string();
-            }
-            let mut s: String = l.chars().take(max_chars - 3).collect();
-            s.push_str("...");
-            s
-        })
-        .collect();
-    lines.join("\n")
-}
-
-fn text_image(text: &str, bg: [u8; 3], border: [u8; 3]) -> Image {
-    let lines: Vec<&str> = text.lines().collect();
-    let n = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0).max(1);
-    let w = n * 6 * PIXEL - PIXEL + 2 * PAD;
-    let h = lines.len().max(1) * 10 * PIXEL - 3 * PIXEL + 2 * PAD;
-    let mut img = Image::new(w, h, bg);
-    img.frame(border);
-    for (li, line) in lines.iter().enumerate() {
-        let x0 = PAD + (w - 2 * PAD - (line.chars().count() * 6 * PIXEL).saturating_sub(PIXEL)) / 2;
-        img.text(x0, PAD + li * 10 * PIXEL, line, PIXEL, INK);
+fn toast(text: &str, area_w: usize, u: f32) -> Image {
+    let style = body(13.5 * u);
+    let hpad = (18.0 * u).round();
+    let vpad = (10.0 * u).round();
+    let line_h = (21.0 * u).round();
+    let max = (area_w as f32 - 2.0 * EDGE * u - 2.0 * hpad).max(8.0);
+    let lines: Vec<String> = text.lines().map(|l| ellipsize(style, l, max)).collect();
+    let lines = if lines.is_empty() { vec![String::new()] } else { lines };
+    let widest = lines.iter().map(|l| measure(style, l)).fold(0.0f32, f32::max);
+    let w = (widest + 2.0 * hpad).ceil();
+    let h = lines.len() as f32 * line_h + 2.0 * vpad;
+    let mut img = Image::new(w as usize, h as usize);
+    let r = (h / 2.0).min(14.0 * u);
+    img.fill_round(0.0, 0.0, w, h, r, faded(SURFACE, 0.95));
+    img.stroke_round(0.0, 0.0, w, h, r, u.round().max(1.0), solid(LINE));
+    for (i, line) in lines.iter().enumerate() {
+        let lw = measure(style, line);
+        let mid = vpad + line_h * (i as f32 + 0.5);
+        img.text(((w - lw) / 2.0).round(), mid, style, line, solid(if i == 0 { FG } else { MUTED }));
     }
     img
 }
 
-fn cursor_image(pressed: bool) -> Image {
-    let mut img = Image::new(14, 14, if pressed { INK } else { ACCENT });
-    img.frame([0, 0, 0]);
-    img.rect(1, 1, 12, 1, INK);
-    img.rect(1, 12, 12, 1, INK);
-    img.rect(1, 1, 1, 12, INK);
-    img.rect(12, 1, 1, 12, INK);
+fn marker(text: &str, u: f32) -> Image {
+    let style = caps(10.0 * u);
+    let h = (22.0 * u).round();
+    let tw = measure(style, text);
+    let w = (tw + 2.0 * (9.0 * u).round()).ceil().max(h);
+    let mut img = Image::new(w as usize, h as usize);
+    img.fill_round(0.0, 0.0, w, h, h / 2.0, faded(SURFACE, 0.92));
+    img.stroke_round(0.0, 0.0, w, h, h / 2.0, u.round().max(1.0), solid(OUTLINE));
+    img.text(((w - tw) / 2.0).round(), h / 2.0, style, text, solid(FG));
     img
 }
 
-enum Anchor {
-    Top,
-    Bottom,
-    Center(f32, f32),
-    TopLeft(usize, usize),
+fn cursor(pressed: bool, u: f32) -> Image {
+    let size = (22.0 * u).ceil();
+    let c = size / 2.0;
+    let r = 7.0 * u;
+    let mut img = Image::new(size as usize, size as usize);
+    img.ring(c, c, r + 1.25 * u, 1.5 * u, faded(BG, 0.6));
+    img.circle(c, c, r, faded(FG, if pressed { 1.0 } else { 0.22 }));
+    img.ring(c, c, r - 0.75 * u, 1.5 * u, solid(FG));
+    img
+}
+
+fn item_image(item: &OverlayItem, area: (usize, usize), u: f32) -> (Image, Option<(usize, usize)>) {
+    match item {
+        OverlayItem::Banner(t) | OverlayItem::Hint(t) => (toast(t, area.0, u), None),
+        OverlayItem::Marker(t, _, _) => (marker(t, u), None),
+        OverlayItem::Cursor(_, _, p) => (cursor(*p, u), None),
+        OverlayItem::Panel(v) => {
+            let (img, x, y) = crate::panel::render(v, area, u);
+            (img, Some((x, y)))
+        }
+    }
+}
+
+fn item_key(item: &OverlayItem) -> String {
+    match item {
+        OverlayItem::Banner(t) => format!("b{t}"),
+        OverlayItem::Hint(t) => format!("h{t}"),
+        OverlayItem::Marker(t, _, _) => format!("m{t}"),
+        OverlayItem::Cursor(_, _, p) => format!("c{p}"),
+        OverlayItem::Panel(v) => format!("p{v:?}"),
+    }
+}
+
+const QUAD_FS: &str = "#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D u_tex;
+uniform vec2 u_origin;
+uniform vec2 u_src;
+out vec4 o_color;
+void main() {
+    o_color = texelFetch(u_tex, ivec2(floor(gl_FragCoord.xy - u_origin + u_src)), 0);
+}
+";
+
+struct Quad {
+    program: u32,
+    vao: u32,
+    origin: i32,
+    src: i32,
+}
+
+unsafe fn compile_quad(g: &gl::Gles2) -> Option<Quad> {
+    let program = crate::link_program(g, crate::FILTER_VS, QUAD_FS)?;
+    let mut vao = 0;
+    g.GenVertexArrays(1, &mut vao);
+    let origin = g.GetUniformLocation(program, c"u_origin".as_ptr());
+    let src = g.GetUniformLocation(program, c"u_src".as_ptr());
+    let tex = g.GetUniformLocation(program, c"u_tex".as_ptr());
+    let mut prev = 0i32;
+    g.GetIntegerv(gl::CURRENT_PROGRAM, &mut prev);
+    g.UseProgram(program);
+    g.Uniform1i(tex, 0);
+    g.UseProgram(prev as u32);
+    Some(Quad { program, vao, origin, src })
+}
+
+struct Slot {
+    y: usize,
+    w: usize,
+    h: usize,
+    origin: Option<(usize, usize)>,
 }
 
 pub struct Overlay {
     tex: u32,
     fbo: u32,
     key: Vec<String>,
-    slots: Vec<(usize, usize, usize, Anchor)>,
+    slots: Vec<Slot>,
+    quad: Option<Quad>,
+    quad_tried: bool,
 }
 
 impl Overlay {
     pub fn new() -> Overlay {
-        Overlay { tex: 0, fbo: 0, key: Vec::new(), slots: Vec::new() }
+        Overlay { tex: 0, fbo: 0, key: Vec::new(), slots: Vec::new(), quad: None, quad_tried: false }
     }
 
-    fn build(&mut self, g: &gl::Gles2, items: &[OverlayItem], area: (usize, usize)) {
-        let area_w = area.0;
-        let key: Vec<String> = items
-            .iter()
-            .map(|i| match i {
-                OverlayItem::Banner(t) => format!("b{t}"),
-                OverlayItem::Hint(t) => format!("h{t}"),
-                OverlayItem::Marker(t, _, _) => format!("m{t}"),
-                OverlayItem::Cursor(_, _, p) => format!("c{p}"),
-                OverlayItem::Panel(v) => format!("p{}x{}{v:?}", area.0, area.1),
-            })
-            .collect();
-        let mut images = Vec::new();
-        let mut anchors = Vec::new();
-        for item in items {
-            let (img, anchor) = match item {
-                OverlayItem::Banner(t) => (text_image(&fit(t, area_w), PANEL, ACCENT), Anchor::Top),
-                OverlayItem::Hint(t) => (text_image(&fit(t, area_w), PANEL, ACCENT), Anchor::Bottom),
-                OverlayItem::Marker(t, x, y) => (text_image(t, ACCENT, INK), Anchor::Center(*x, *y)),
-                OverlayItem::Cursor(x, y, p) => (cursor_image(*p), Anchor::Center(*x, *y)),
-                OverlayItem::Panel(v) => {
-                    let (img, x, y) = crate::panel::render(v, area);
-                    (img, Anchor::TopLeft(x, y))
-                }
-            };
-            images.push(img);
-            anchors.push(anchor);
-        }
-        if key != self.key {
-            let w = images.iter().map(|i| i.w).max().unwrap_or(1).max(1);
-            let h = images.iter().map(|i| i.h).sum::<usize>().max(1);
-            let mut atlas = vec![0u8; w * h * 4];
-            let mut y0 = 0;
-            for img in &images {
-                for y in 0..img.h {
-                    let dst_row = h - 1 - (y0 + y);
-                    for x in 0..img.w {
-                        let s = (y * img.w + x) * 3;
-                        let d = (dst_row * w + x) * 4;
-                        atlas[d..d + 3].copy_from_slice(&img.rgb[s..s + 3]);
-                        atlas[d + 3] = 255;
-                    }
-                }
-                y0 += img.h;
-            }
-            unsafe {
-                let (mut bound, mut draw, mut align) = (0i32, 0i32, 4i32);
-                g.GetIntegerv(gl::TEXTURE_BINDING_2D, &mut bound);
-                g.GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut draw);
-                g.GetIntegerv(gl::UNPACK_ALIGNMENT, &mut align);
-                if self.tex == 0 {
-                    g.GenTextures(1, &mut self.tex);
-                    g.GenFramebuffers(1, &mut self.fbo);
-                }
-                g.BindTexture(gl::TEXTURE_2D, self.tex);
-                g.PixelStorei(gl::UNPACK_ALIGNMENT, 4);
-                g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, atlas.as_ptr().cast());
-                g.PixelStorei(gl::UNPACK_ALIGNMENT, align);
-                g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, self.fbo);
-                g.FramebufferTexture2D(gl::DRAW_FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, self.tex, 0);
-                g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, draw as u32);
-                g.BindTexture(gl::TEXTURE_2D, bound as u32);
-            }
-            self.key = key;
-        }
-        let total: usize = images.iter().map(|i| i.h).sum();
-        let mut y0 = 0;
-        self.slots.clear();
-        for (img, anchor) in images.iter().zip(anchors) {
-            self.slots.push((total - y0 - img.h, img.w, img.h, anchor));
-            y0 += img.h;
-        }
-    }
-
-    pub fn draw(&mut self, g: &gl::Gles2, items: &[OverlayItem], left: i32, area: (i32, i32)) {
-        if items.is_empty() {
+    fn build(&mut self, g: &gl::Gles2, items: &[OverlayItem], area: (usize, usize), u: f32) {
+        let mut key: Vec<String> = items.iter().map(item_key).collect();
+        key.push(format!("{}x{}@{u}", area.0, area.1));
+        if key == self.key {
             return;
         }
-        let (aw, ah) = area;
-        self.build(g, items, (aw.max(1) as usize, ah.max(1) as usize));
+        let images: Vec<(Image, Option<(usize, usize)>)> = items.iter().map(|i| item_image(i, area, u)).collect();
+        let w = images.iter().map(|i| i.0.w).max().unwrap_or(1).max(1);
+        let h = images.iter().map(|i| i.0.h).sum::<usize>().max(1);
+        let mut atlas = vec![0u8; w * h * 4];
+        let mut y0 = 0;
+        self.slots.clear();
+        for (img, origin) in &images {
+            let rows = img.flipped();
+            let base = h - y0 - img.h;
+            for y in 0..img.h {
+                let d = ((base + y) * w) * 4;
+                atlas[d..d + img.w * 4].copy_from_slice(&rows[y * img.w * 4..(y + 1) * img.w * 4]);
+            }
+            self.slots.push(Slot { y: base, w: img.w, h: img.h, origin: *origin });
+            y0 += img.h;
+        }
         unsafe {
-            let (mut read, mut draw) = (0i32, 0i32);
-            g.GetIntegerv(gl::READ_FRAMEBUFFER_BINDING, &mut read);
+            let (mut bound, mut draw, mut align, mut row_length, mut unpack) = (0i32, 0i32, 4i32, 0i32, 0i32);
+            g.GetIntegerv(gl::TEXTURE_BINDING_2D, &mut bound);
             g.GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut draw);
-            let scissor_on = g.IsEnabled(gl::SCISSOR_TEST) != 0;
-            g.Disable(gl::SCISSOR_TEST);
-            g.BindFramebuffer(gl::READ_FRAMEBUFFER, self.fbo);
-            g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, 0);
-            for (sy, w, h, anchor) in &self.slots {
-                let (w, h, sy) = (*w as i32, *h as i32, *sy as i32);
-                let (x, y) = match anchor {
-                    Anchor::Top => (left + (aw - w) / 2, ah - 8 - h),
-                    Anchor::Bottom => (left + (aw - w) / 2, 8),
-                    Anchor::Center(nx, ny) => (
+            g.GetIntegerv(gl::UNPACK_ALIGNMENT, &mut align);
+            g.GetIntegerv(gl::UNPACK_ROW_LENGTH, &mut row_length);
+            g.GetIntegerv(gl::PIXEL_UNPACK_BUFFER_BINDING, &mut unpack);
+            if self.tex == 0 {
+                g.GenTextures(1, &mut self.tex);
+                g.GenFramebuffers(1, &mut self.fbo);
+            }
+            g.BindBuffer(gl::PIXEL_UNPACK_BUFFER, 0);
+            g.BindTexture(gl::TEXTURE_2D, self.tex);
+            g.PixelStorei(gl::UNPACK_ALIGNMENT, 4);
+            g.PixelStorei(gl::UNPACK_ROW_LENGTH, 0);
+            g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, atlas.as_ptr().cast());
+            g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::NEAREST as i32);
+            g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::NEAREST as i32);
+            g.PixelStorei(gl::UNPACK_ALIGNMENT, align);
+            g.PixelStorei(gl::UNPACK_ROW_LENGTH, row_length);
+            g.BindBuffer(gl::PIXEL_UNPACK_BUFFER, unpack as u32);
+            g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, self.fbo);
+            g.FramebufferTexture2D(gl::DRAW_FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, self.tex, 0);
+            g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, draw as u32);
+            g.BindTexture(gl::TEXTURE_2D, bound as u32);
+        }
+        self.key = key;
+    }
+
+    fn places(&self, items: &[OverlayItem], left: i32, area: (i32, i32), u: f32) -> Vec<(i32, i32, i32, i32, i32)> {
+        let (aw, ah) = area;
+        let edge = (EDGE * u).round() as i32;
+        items
+            .iter()
+            .zip(&self.slots)
+            .map(|(item, s)| {
+                let (w, h) = (s.w as i32, s.h as i32);
+                let (x, y) = match (item, s.origin) {
+                    (_, Some((px, py))) => (left + px as i32, ah - py as i32 - h),
+                    (OverlayItem::Banner(_), _) => (left + (aw - w) / 2, ah - edge - h),
+                    (OverlayItem::Hint(_), _) => (left + (aw - w) / 2, edge),
+                    (OverlayItem::Marker(_, nx, ny) | OverlayItem::Cursor(nx, ny, _), _) => (
                         (left + (nx * aw as f32) as i32 - w / 2).clamp(left, (left + aw - w).max(left)),
                         (ah - (ny * ah as f32) as i32 - h / 2).clamp(0, (ah - h).max(0)),
                     ),
-                    Anchor::TopLeft(px, py) => (left + *px as i32, ah - *py as i32 - h),
+                    (OverlayItem::Panel(_), None) => (left + (aw - w) / 2, (ah - h) / 2),
                 };
-                g.BlitFramebuffer(0, sy, w, sy + h, x, y, x + w, y + h, gl::COLOR_BUFFER_BIT, gl::NEAREST);
+                (s.y as i32, w, h, x, y)
+            })
+            .collect()
+    }
+
+    pub fn draw(&mut self, g: &gl::Gles2, items: &[OverlayItem], left: i32, area: (i32, i32), scale: f32) {
+        if items.is_empty() {
+            return;
+        }
+        let u = scale.clamp(0.5, 4.0);
+        let (aw, ah) = area;
+        self.build(g, items, (aw.max(1) as usize, ah.max(1) as usize), u);
+        if !self.quad_tried {
+            self.quad_tried = true;
+            self.quad = unsafe { compile_quad(g) };
+        }
+        let places = self.places(items, left, area, u);
+        match &self.quad {
+            Some(q) => unsafe { self.blend_quads(g, q, &places) },
+            None => unsafe { self.blit(g, &places) },
+        }
+    }
+
+    unsafe fn blend_quads(&self, g: &gl::Gles2, q: &Quad, places: &[(i32, i32, i32, i32, i32)]) {
+        let (mut program, mut vao, mut active, mut bound, mut sampler, mut draw) = (0i32, 0i32, 0i32, 0i32, 0i32, 0i32);
+        let mut viewport = [0i32; 4];
+        let mut func = [0i32; 4];
+        let mut eq = [0i32; 2];
+        let mut mask = [0u8; 4];
+        g.GetIntegerv(gl::CURRENT_PROGRAM, &mut program);
+        g.GetIntegerv(gl::VERTEX_ARRAY_BINDING, &mut vao);
+        g.GetIntegerv(gl::ACTIVE_TEXTURE, &mut active);
+        g.GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut draw);
+        g.GetIntegerv(gl::VIEWPORT, viewport.as_mut_ptr());
+        for (slot, name) in func.iter_mut().zip([gl::BLEND_SRC_RGB, gl::BLEND_DST_RGB, gl::BLEND_SRC_ALPHA, gl::BLEND_DST_ALPHA]) {
+            g.GetIntegerv(name, slot);
+        }
+        g.GetIntegerv(gl::BLEND_EQUATION_RGB, &mut eq[0]);
+        g.GetIntegerv(gl::BLEND_EQUATION_ALPHA, &mut eq[1]);
+        g.GetBooleanv(gl::COLOR_WRITEMASK, mask.as_mut_ptr());
+        g.ActiveTexture(gl::TEXTURE0);
+        g.GetIntegerv(gl::TEXTURE_BINDING_2D, &mut bound);
+        g.GetIntegerv(gl::SAMPLER_BINDING, &mut sampler);
+        let caps: Vec<bool> = crate::FILTER_CAPS.iter().map(|c| g.IsEnabled(*c) != 0).collect();
+        for c in crate::FILTER_CAPS {
+            g.Disable(c);
+        }
+        g.Enable(gl::BLEND);
+        g.BlendFuncSeparate(gl::ONE, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+        g.BlendEquationSeparate(gl::FUNC_ADD, gl::FUNC_ADD);
+        g.ColorMask(1, 1, 1, 1);
+        g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, 0);
+        g.UseProgram(q.program);
+        g.BindVertexArray(q.vao);
+        g.BindTexture(gl::TEXTURE_2D, self.tex);
+        g.BindSampler(0, 0);
+        for (sy, w, h, x, y) in places {
+            g.Viewport(*x, *y, *w, *h);
+            g.Uniform2f(q.origin, *x as f32, *y as f32);
+            g.Uniform2f(q.src, 0.0, *sy as f32);
+            g.DrawArrays(gl::TRIANGLES, 0, 3);
+        }
+        g.Disable(gl::BLEND);
+        for (c, on) in crate::FILTER_CAPS.iter().zip(caps) {
+            if on {
+                g.Enable(*c);
             }
-            g.BindFramebuffer(gl::READ_FRAMEBUFFER, read as u32);
-            g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, draw as u32);
-            if scissor_on {
-                g.Enable(gl::SCISSOR_TEST);
-            }
+        }
+        g.BlendFuncSeparate(func[0] as u32, func[1] as u32, func[2] as u32, func[3] as u32);
+        g.BlendEquationSeparate(eq[0] as u32, eq[1] as u32);
+        g.ColorMask(mask[0], mask[1], mask[2], mask[3]);
+        g.BindSampler(0, sampler as u32);
+        g.BindTexture(gl::TEXTURE_2D, bound as u32);
+        g.ActiveTexture(active as u32);
+        g.BindVertexArray(vao as u32);
+        g.UseProgram(program as u32);
+        g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, draw as u32);
+        g.Viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    }
+
+    unsafe fn blit(&self, g: &gl::Gles2, places: &[(i32, i32, i32, i32, i32)]) {
+        let (mut read, mut draw) = (0i32, 0i32);
+        g.GetIntegerv(gl::READ_FRAMEBUFFER_BINDING, &mut read);
+        g.GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut draw);
+        let scissor_on = g.IsEnabled(gl::SCISSOR_TEST) != 0;
+        g.Disable(gl::SCISSOR_TEST);
+        g.BindFramebuffer(gl::READ_FRAMEBUFFER, self.fbo);
+        g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, 0);
+        for (sy, w, h, x, y) in places {
+            g.BlitFramebuffer(0, *sy, *w, sy + h, *x, *y, x + w, y + h, gl::COLOR_BUFFER_BIT, gl::NEAREST);
+        }
+        g.BindFramebuffer(gl::READ_FRAMEBUFFER, read as u32);
+        g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, draw as u32);
+        if scissor_on {
+            g.Enable(gl::SCISSOR_TEST);
         }
     }
 }
 
 const DOT_RADIUS: f32 = 7.0;
 const DOT_RING: f32 = 1.5;
-const DOT_EDGE: [u8; 3] = [18, 16, 28];
-const DOT_FILL: [u8; 3] = [236, 232, 250];
+const DOT_EDGE: [u8; 3] = BG;
+const DOT_FILL: [u8; 3] = FG;
 
 fn dot_spans(radius: f32) -> Vec<(i32, i32)> {
     let r = radius.ceil() as i32;
@@ -378,26 +372,40 @@ mod tests {
     }
 
     #[test]
-    fn every_glyph_fits_five_columns() {
-        for (_, rows) in GLYPHS {
-            assert!(rows.iter().all(|r| *r < 32));
-        }
+    fn toast_is_rounded_with_smooth_text() {
+        let img = toast("Saved state 1", 800, 1.0);
+        assert!(img.w > 80 && img.w < 200 && img.h >= 40, "{}x{}", img.w, img.h);
+        assert_eq!(img.pixel(0, 0)[3], 0);
+        assert!(img.pixel(img.w / 2, 2)[3] > 200);
+        let alphas: Vec<[u8; 4]> = (0..img.h).flat_map(|y| (0..img.w).map(move |x| (x, y))).map(|(x, y)| img.pixel(x, y)).collect();
+        assert!(alphas.iter().any(|p| p[0] > 200));
+        assert!(alphas.iter().any(|p| p[0] > 60 && p[0] < 180));
     }
 
     #[test]
-    fn text_image_size_and_ink() {
-        let img = text_image("A1", PANEL, ACCENT);
-        assert_eq!((img.w, img.h), (2 * 6 * PIXEL - PIXEL + 2 * PAD, 7 * PIXEL + 2 * PAD));
-        assert!(img.rgb.chunks(3).any(|p| p == INK));
+    fn long_toast_is_shortened_to_the_area() {
+        let text = format!("{}\nshort", "x".repeat(300));
+        let img = toast(&text, 300, 1.0);
+        assert!(img.w <= 300);
+        assert_eq!(img.h, toast("a\nb", 300, 1.0).h);
+        assert!(toast("a\nb", 300, 2.0).h > img.h);
     }
 
     #[test]
-    fn long_text_is_shortened() {
-        let s = fit(&format!("{}\nshort", "x".repeat(200)), 200);
-        let first = s.lines().next().unwrap_or("");
-        assert!(first.ends_with("...") && first.chars().count() * 6 * PIXEL <= 200);
-        assert_eq!(s.lines().nth(1), Some("short"));
-        let img = text_image(&s, PANEL, ACCENT);
-        assert_eq!(img.h, 2 * 10 * PIXEL - 3 * PIXEL + 2 * PAD);
+    fn marker_and_cursor_scale() {
+        let small = marker("SPACE", 1.0);
+        let big = marker("SPACE", 2.0);
+        assert!(big.w > small.w && big.h == 2 * small.h);
+        let idle = cursor(false, 1.0);
+        let pressed = cursor(true, 1.0);
+        let c = idle.w / 2;
+        assert!(pressed.pixel(c, c)[0] > idle.pixel(c, c)[0]);
+        assert_eq!(idle.pixel(0, 0)[3], 0);
+    }
+
+    #[test]
+    fn keys_track_content() {
+        assert_ne!(item_key(&OverlayItem::Banner("a".into())), item_key(&OverlayItem::Hint("a".into())));
+        assert_eq!(item_key(&OverlayItem::Cursor(0.1, 0.2, false)), item_key(&OverlayItem::Cursor(0.5, 0.6, false)));
     }
 }

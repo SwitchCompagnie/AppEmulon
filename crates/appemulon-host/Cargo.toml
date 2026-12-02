@@ -9,6 +9,7 @@ winit = "0.30.13"
 raw-window-handle = "0.6.2"
 notify-rust = "4.17"
 gilrs = "0.11.2"
+ab_glyph = "0.2.32"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 glutin = "0.32.3"
