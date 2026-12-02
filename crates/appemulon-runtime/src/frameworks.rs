@@ -40,6 +40,7 @@ pub mod mapkit;
 pub mod mapview;
 pub mod messageui;
 pub mod gamekit;
+pub mod gamekit_turn;
 pub mod mediaplayer;
 pub mod movie;
 pub mod nativevideo;
@@ -246,6 +247,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.extend_from_slice(openal::CLASS_GROUPS);
     v.extend_from_slice(sqlite::CLASS_GROUPS);
     v.push(gamekit::CLASSES);
+    v.push(gamekit_turn::CLASSES);
     v.push(mediaplayer::CLASSES);
     v.push(movieplayer::CLASSES);
     v.push(social::CLASSES);

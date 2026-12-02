@@ -249,8 +249,7 @@ pub fn pump(m: &mut Machine) {
         }
         if has && !scheduled && thread_alive(m, tid) {
             m.fw.net.conns[i].scheduled = true;
-            let s = objc::sel(m, "_appemulonNetEvents:");
-            crate::foundation::runloop::schedule_perform_on(m, tid, owner, s, NIL, 0.0);
+            crate::foundation::url::deliver_later(m, owner, "_appemulonNetEvents:", tid);
         } else if has && !thread_alive(m, tid) && !scheduled {
             m.fw.net.conns[i].tid = 0;
         }
