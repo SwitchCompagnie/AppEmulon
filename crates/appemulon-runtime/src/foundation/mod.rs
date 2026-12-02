@@ -104,6 +104,8 @@ pub struct State {
     pub defaults_global: Id,
     pub notification_center: Id,
     pub notification_observers: Vec<notification::ObserverEntry>,
+    #[serde(default)]
+    pub notification_queues: HashMap<u32, Id>,
     pub locale: Id,
     pub predefined_charsets: HashMap<u32, Id>,
     #[serde(skip)]

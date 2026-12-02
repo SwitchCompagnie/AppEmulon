@@ -24,6 +24,23 @@ pub struct State {
     msgs: HashMap<GuestPtr, Msg>,
     responses: HashMap<GuestPtr, (Vec<GuestPtr>, usize)>,
     clients: HashMap<GuestPtr, (String, String, u32)>,
+    #[serde(default)]
+    filters: HashMap<GuestPtr, u32>,
+    #[serde(default)]
+    outputs: HashMap<GuestPtr, Vec<OutputFile>>,
+}
+
+const DEFAULT_FILTER: u32 = 0x3f;
+
+fn filter_of(m: &Machine, client: GuestPtr) -> u32 {
+    m.fw.libc.asl.filters.get(&client).copied().unwrap_or(DEFAULT_FILTER)
+}
+
+fn asl_set_filter(m: &mut Machine) {
+    let (client, filter): (GuestPtr, u32) = m.args();
+    let previous = filter_of(m, client);
+    m.fw.libc.asl.filters.insert(client, filter);
+    m.ret_u32(previous);
 }
 
 pub fn record(m: &mut Machine, message: &str) {
@@ -32,6 +49,11 @@ pub fn record(m: &mut Machine, message: &str) {
 }
 
 fn record_entry(m: &mut Machine, message: &str, level: u32, sender: String, facility: String) {
+    let entry = build_entry(m, message, level, sender, facility);
+    m.fw.libc.asl.log.push(entry);
+}
+
+fn build_entry(m: &mut Machine, message: &str, level: u32, sender: String, facility: String) -> Vec<(String, String)> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let id = m.fw.libc.asl.log.len() + 1;
     let entry = vec![
@@ -46,7 +68,7 @@ fn record_entry(m: &mut Machine, message: &str, level: u32, sender: String, faci
         ("Level".to_string(), level.to_string()),
         ("Message".to_string(), message.to_string()),
     ];
-    m.fw.libc.asl.log.push(entry);
+    entry
 }
 
 fn asl_open(m: &mut Machine) {
@@ -60,6 +82,8 @@ fn asl_open(m: &mut Machine) {
 
 fn asl_close(m: &mut Machine) {
     let (client,): (GuestPtr,) = m.args();
+    m.fw.libc.asl.filters.remove(&client);
+    m.fw.libc.asl.outputs.remove(&client);
     if m.fw.libc.asl.clients.remove(&client).is_some() {
         m.heap.free(client);
     }
@@ -73,8 +97,175 @@ fn asl_log(m: &mut Machine) {
     if opts & 1 != 0 {
         super::write_stderr(format!("{sender}: {text}\n").as_bytes());
     }
-    record_entry(m, &text, level, sender, facility);
+    let entry = build_entry(m, &text, level, sender, facility);
+    write_outputs(m, client, level, &entry);
+    if level < 32 && (filter_of(m, client) >> level) & 1 != 0 {
+        m.fw.libc.asl.log.push(entry);
+    }
     m.ret_i32(0);
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct OutputFile {
+    fd: i32,
+    message_format: String,
+    time_format: String,
+    filter: u32,
+}
+
+const LEVEL_NAMES: &[&str] = &["Emergency", "Alert", "Critical", "Error", "Warning", "Notice", "Info", "Debug"];
+
+fn expand_message_format(format: &str) -> Option<String> {
+    Some(match format {
+        "raw" => "$Message".to_string(),
+        "std" => "$((Time)(lcl)) $(Host) $(Sender)[$(PID)] <$((Level)(str))>: $Message".to_string(),
+        "bsd" => "$((Time)(lcl)) $(Host) $(Sender)[$(PID)]: $Message".to_string(),
+        "xml" => return None,
+        other => other.to_string(),
+    })
+}
+
+fn format_time(m: &mut Machine, secs: i64, style: &str) -> String {
+    let offset = match style {
+        "sec" | "raw" => return secs.to_string(),
+        "utc" | "zulu" | "Z" => 0,
+        _ => {
+            let zone = crate::foundation::timezone::system_zone(m);
+            let data = crate::foundation::timezone::data_of(m, zone);
+            data.offset_at((secs - 978_307_200) as f64) as i64
+        }
+    };
+    let Some(t) = chrono::DateTime::from_timestamp(secs + offset, 0).map(|d| d.naive_utc()) else {
+        return secs.to_string();
+    };
+    if offset == 0 && style != "lcl" && style != "local" {
+        t.format("%Y-%m-%d %H:%M:%SZ").to_string()
+    } else {
+        t.format("%b %e %H:%M:%S").to_string()
+    }
+}
+
+fn entry_value(m: &mut Machine, entry: &[(String, String)], key: &str, style: Option<&str>, time_format: &str) -> String {
+    let value = entry.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default();
+    match key {
+        "Time" => {
+            let secs = value.parse::<i64>().unwrap_or(0);
+            format_time(m, secs, style.unwrap_or(time_format))
+        }
+        "Level" if style == Some("str") => {
+            let n = value.parse::<usize>().unwrap_or(7);
+            LEVEL_NAMES.get(n).copied().unwrap_or("Debug").to_string()
+        }
+        _ => value,
+    }
+}
+
+fn render_output(m: &mut Machine, format: &str, time_format: &str, entry: &[(String, String)]) -> String {
+    let chars: Vec<char> = format.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' && i + 1 < chars.len() {
+            out.push(match chars[i + 1] {
+                'n' => '\n',
+                't' => '\t',
+                other => other,
+            });
+            i += 2;
+            continue;
+        }
+        if c != '$' || i + 1 >= chars.len() {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if chars[i + 1] == '$' {
+            out.push('$');
+            i += 2;
+            continue;
+        }
+        if chars[i + 1] == '(' && chars.get(i + 2) == Some(&'(') {
+            let rest: String = chars[i + 3..].iter().collect();
+            let parsed = rest.split_once(")(").and_then(|(key, tail)| tail.split_once("))").map(|(style, _)| (key.to_string(), style.to_string())));
+            if let Some((key, style)) = parsed {
+                let v = entry_value(m, entry, &key, Some(&style), time_format);
+                out.push_str(&v);
+                i += 3 + key.chars().count() + 2 + style.chars().count() + 2;
+                continue;
+            }
+        } else if chars[i + 1] == '(' {
+            let rest: String = chars[i + 2..].iter().collect();
+            if let Some((key, _)) = rest.split_once(')') {
+                let v = entry_value(m, entry, key, None, time_format);
+                out.push_str(&v);
+                i += 2 + key.chars().count() + 1;
+                continue;
+            }
+        } else {
+            let key: String = chars[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == '_').collect();
+            if !key.is_empty() {
+                let v = entry_value(m, entry, &key, None, time_format);
+                out.push_str(&v);
+                i += 1 + key.len();
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+fn write_outputs(m: &mut Machine, client: GuestPtr, level: u32, entry: &[(String, String)]) {
+    let outputs = m.fw.libc.asl.outputs.get(&client).cloned().unwrap_or_default();
+    if outputs.is_empty() {
+        return;
+    }
+    for o in outputs {
+        if level >= 32 || (o.filter >> level) & 1 == 0 {
+            continue;
+        }
+        let mut line = render_output(m, &o.message_format, &o.time_format, entry);
+        if !line.ends_with('\n') {
+            line.push('\n');
+        }
+        super::posix::write_fd(m, o.fd, line.as_bytes());
+    }
+}
+
+fn asl_add_output_file(m: &mut Machine) {
+    let (client, fd, mfmt, tfmt, filter, _encoding): (GuestPtr, i32, GuestPtr, GuestPtr, u32, u32) = m.args();
+    let mfmt = if mfmt == 0 { "std".to_string() } else { m.mem().cstr(mfmt) };
+    let Some(message_format) = expand_message_format(&mfmt) else {
+        m.crash("asl_add_output_file: the xml message format is not implemented yet");
+    };
+    let time_format = if tfmt == 0 { "lcl".to_string() } else { m.mem().cstr(tfmt) };
+    let list = m.fw.libc.asl.outputs.entry(client).or_default();
+    list.retain(|o| o.fd != fd);
+    list.push(OutputFile { fd, message_format, time_format, filter });
+    m.ret_i32(0);
+}
+
+fn asl_add_log_file(m: &mut Machine) {
+    let (client, fd): (GuestPtr, i32) = m.args();
+    let list = m.fw.libc.asl.outputs.entry(client).or_default();
+    list.retain(|o| o.fd != fd);
+    list.push(OutputFile { fd, message_format: expand_message_format("std").unwrap_or_default(), time_format: "lcl".to_string(), filter: 0xff });
+    m.ret_i32(0);
+}
+
+fn asl_remove_output_file(m: &mut Machine) {
+    let (client, fd): (GuestPtr, i32) = m.args();
+    let removed = match m.fw.libc.asl.outputs.get_mut(&client) {
+        Some(list) => {
+            let before = list.len();
+            list.retain(|o| o.fd != fd);
+            before != list.len()
+        }
+        None => false,
+    };
+    m.ret_i32(if removed { 0 } else { -1 });
 }
 
 fn new_msg(m: &mut Machine, pairs: Vec<(String, String, u32)>) -> GuestPtr {
@@ -246,6 +437,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_asl_open", asl_open),
     ("_asl_close", asl_close),
     ("_asl_log", asl_log),
+    ("_asl_set_filter", asl_set_filter),
+    ("_asl_add_output_file", asl_add_output_file),
+    ("_asl_add_log_file", asl_add_log_file),
+    ("_asl_remove_output_file", asl_remove_output_file),
     ("_asl_free", asl_free),
     ("_asl_set_query", asl_set_query),
     ("_asl_search", asl_search),

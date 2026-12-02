@@ -118,6 +118,103 @@ fn string_enumerate_lines(m: &mut Machine) {
     m.heap.free(stop);
 }
 
+struct Piece {
+    start: usize,
+    end: usize,
+    enclosing_start: usize,
+    enclosing_end: usize,
+}
+
+fn terminated_pieces(s: &str, paragraphs: bool) -> Vec<Piece> {
+    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < chars.len() {
+        let (pos, c) = chars[i];
+        let is_term = match c {
+            '\n' | '\r' | '\u{2029}' => true,
+            '\u{2028}' | '\u{85}' => !paragraphs,
+            _ => false,
+        };
+        if is_term {
+            let mut end = pos + c.len_utf8();
+            if c == '\r' && chars.get(i + 1).is_some_and(|(_, n)| *n == '\n') {
+                end += 1;
+                i += 1;
+            }
+            out.push(Piece { start, end: pos, enclosing_start: start, enclosing_end: end });
+            start = end;
+        }
+        i += 1;
+    }
+    if start < s.len() {
+        out.push(Piece { start, end: s.len(), enclosing_start: start, enclosing_end: s.len() });
+    }
+    out
+}
+
+fn word_pieces(s: &str) -> Vec<Piece> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let words: Vec<(usize, &str)> = s.unicode_word_indices().collect();
+    let mut out = Vec::new();
+    for (i, (pos, w)) in words.iter().enumerate() {
+        let enclosing_start = if i == 0 { 0 } else { *pos };
+        let enclosing_end = words.get(i + 1).map(|(p, _)| *p).unwrap_or(s.len());
+        out.push(Piece { start: *pos, end: pos + w.len(), enclosing_start, enclosing_end });
+    }
+    out
+}
+
+fn sentence_pieces(s: &str) -> Vec<Piece> {
+    use unicode_segmentation::UnicodeSegmentation;
+    s.split_sentence_bound_indices()
+        .filter(|(_, t)| !t.trim().is_empty())
+        .map(|(pos, t)| Piece { start: pos, end: pos + t.trim_end().len(), enclosing_start: pos, enclosing_end: pos + t.len() })
+        .collect()
+}
+
+fn composed_pieces(s: &str) -> Vec<Piece> {
+    use unicode_segmentation::UnicodeSegmentation;
+    s.grapheme_indices(true).map(|(pos, g)| Piece { start: pos, end: pos + g.len(), enclosing_start: pos, enclosing_end: pos + g.len() }).collect()
+}
+
+fn string_enumerate_substrings(m: &mut Machine) {
+    let (this, _sel, loc, len, options, block): (Id, Sel, u32, u32, u32, GuestPtr) = m.args();
+    let all: Vec<u16> = to_rust(m, this).encode_utf16().collect();
+    let (loc, len) = (loc as usize, len as usize);
+    if loc.checked_add(len).is_none_or(|end| end > all.len()) {
+        objc::raise_exception(m, "NSRangeException", &format!("-[NSString enumerateSubstringsInRange:options:usingBlock:]: Range {{{loc}, {len}}} out of bounds; string length {}", all.len()));
+    }
+    let text = String::from_utf16_lossy(&all[loc..loc + len]);
+    let mut pieces = match options & 0xff {
+        0 => terminated_pieces(&text, false),
+        1 => terminated_pieces(&text, true),
+        2 => composed_pieces(&text),
+        3 => word_pieces(&text),
+        4 => sentence_pieces(&text),
+        other => m.crash(&format!("-[NSString enumerateSubstringsInRange:options:usingBlock:] enumeration kind {other} is not implemented yet")),
+    };
+    if options & (1 << 8) != 0 {
+        pieces.reverse();
+    }
+    let unit = |byte: usize| loc + text[..byte].encode_utf16().count();
+    let want_substring = options & (1 << 9) == 0;
+    let stop = new_stop(m);
+    for p in pieces {
+        objc::push_pool(m);
+        let sub = if want_substring { new_autoreleased(m, &text[p.start..p.end]) } else { NIL };
+        let (s, e) = (unit(p.start), unit(p.end));
+        let (es, ee) = (unit(p.enclosing_start), unit(p.enclosing_end));
+        call_block(m, block, &[sub, s as u32, (e - s) as u32, es as u32, (ee - es) as u32, stop]);
+        objc::pop_pool(m);
+        if m.mem().read_u8(stop) != 0 {
+            break;
+        }
+    }
+    m.heap.free(stop);
+}
+
 fn percent_decode(s: &str) -> Option<String> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -445,6 +542,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("rangeOfComposedCharacterSequenceAtIndex:", composed_at_index),
             ("rangeOfComposedCharacterSequencesForRange:", composed_for_range),
             ("enumerateLinesUsingBlock:", string_enumerate_lines),
+            ("enumerateSubstringsInRange:options:usingBlock:", string_enumerate_substrings),
             ("stringByRemovingPercentEncoding", string_removing_percent),
             ("stringByResolvingSymlinksInPath", string_resolving_symlinks),
             ("lowercaseStringWithLocale:", string_lowercase_locale),

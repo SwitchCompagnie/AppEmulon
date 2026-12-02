@@ -1,4 +1,4 @@
-use crate::foundation::string::new_autoreleased;
+use crate::foundation::string::{new_autoreleased, to_rust};
 use crate::objc::{self, free_object, msg, msg_class, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
@@ -294,6 +294,227 @@ fn call_center_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct MultipartPart {
+    data: Id,
+    name: String,
+    mime: String,
+    filename: Option<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SocialRequestData {
+    service: Id,
+    method: u32,
+    url: Id,
+    parameters: Id,
+    account: Id,
+    parts: Vec<MultipartPart>,
+}
+
+const SL_METHODS: &[&str] = &["GET", "POST", "DELETE", "PUT"];
+
+fn social_request(m: &mut Machine, this: Id) -> &mut SocialRequestData {
+    if m.objc.host::<SocialRequestData>(this).is_none() {
+        m.crash("SLRequest used without being created by +requestForServiceType:requestMethod:URL:parameters:");
+    }
+    m.objc.host_mut::<SocialRequestData>(this).expect("SLRequest")
+}
+
+fn request_for_service(m: &mut Machine) {
+    let (cls, _sel, service, method, url, params): (Class, Sel, Id, u32, Id, Id) = m.args();
+    if service_name(m, service).is_none() || url == NIL || method as usize >= SL_METHODS.len() {
+        m.ret_u32(NIL);
+        return;
+    }
+    let o = msg(m, cls, "alloc", &[]);
+    let o = msg(m, o, "init", &[]);
+    let service = msg(m, service, "copy", &[]);
+    let url = objc::retain(m, url);
+    let parameters = if params == NIL { NIL } else { msg(m, params, "copy", &[]) };
+    m.objc.set_host(o, SocialRequestData { service, method, url, parameters, account: NIL, parts: Vec::new() });
+    let r = objc::autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn sl_account(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = social_request(m, this).account;
+    m.ret_u32(r);
+}
+
+fn sl_set_account(m: &mut Machine) {
+    let (this, _sel, account): (Id, Sel, Id) = m.args();
+    let account = objc::retain(m, account);
+    let old = std::mem::replace(&mut social_request(m, this).account, account);
+    objc::release(m, old);
+}
+
+fn sl_method(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = social_request(m, this).method;
+    m.ret_u32(r);
+}
+
+fn sl_url(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = social_request(m, this).url;
+    m.ret_u32(r);
+}
+
+fn sl_parameters(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = social_request(m, this).parameters;
+    m.ret_u32(r);
+}
+
+fn add_part(m: &mut Machine, this: Id, data: Id, name: Id, mime: Id, filename: Id) {
+    if data == NIL || name == NIL {
+        m.crash("-[SLRequest addMultipartData:withName:type:filename:] called with nil data or name");
+    }
+    let data = msg(m, data, "copy", &[]);
+    let name = to_rust(m, name);
+    let mime = if mime == NIL { "application/octet-stream".to_string() } else { to_rust(m, mime) };
+    let filename = if filename == NIL { None } else { Some(to_rust(m, filename)) };
+    social_request(m, this).parts.push(MultipartPart { data, name, mime, filename });
+}
+
+fn sl_add_multipart(m: &mut Machine) {
+    let (this, _sel, data, name, mime): (Id, Sel, Id, Id, Id) = m.args();
+    add_part(m, this, data, name, mime, NIL);
+}
+
+fn sl_add_multipart_file(m: &mut Machine) {
+    let (this, _sel, data, name, mime, filename): (Id, Sel, Id, Id, Id, Id) = m.args();
+    add_part(m, this, data, name, mime, filename);
+}
+
+fn form_escape(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn object_text(m: &mut Machine, o: Id) -> String {
+    if o == NIL {
+        return String::new();
+    }
+    if objc::responds_to(m, o, "UTF8String") {
+        return to_rust(m, o);
+    }
+    let d = msg(m, o, "description", &[]);
+    if d == NIL {
+        String::new()
+    } else {
+        to_rust(m, d)
+    }
+}
+
+fn parameter_pairs(m: &mut Machine, params: Id) -> Vec<(String, String)> {
+    if params == NIL {
+        return Vec::new();
+    }
+    let entries = crate::foundation::dictionary::entries(m, params);
+    let mut out = Vec::new();
+    for (k, v) in entries {
+        let k = object_text(m, k);
+        let v = object_text(m, v);
+        out.push((k, v));
+    }
+    out.sort();
+    out
+}
+
+fn prepared_request(m: &mut Machine, this: Id) -> Id {
+    let (method, url, params) = {
+        let d = social_request(m, this);
+        (d.method, d.url, d.parameters)
+    };
+    let pairs = parameter_pairs(m, params);
+    let query = pairs.iter().map(|(k, v)| format!("{}={}", form_escape(k), form_escape(v))).collect::<Vec<_>>().join("&");
+    let verb = SL_METHODS[method as usize];
+    let base = msg(m, url, "absoluteString", &[]);
+    let base = if base == NIL { String::new() } else { to_rust(m, base) };
+    let parts: Vec<(Id, String, String, Option<String>)> = social_request(m, this).parts.iter().map(|p| (p.data, p.name.clone(), p.mime.clone(), p.filename.clone())).collect();
+    let has_body = verb == "POST" || verb == "PUT";
+    let full = if !has_body && !query.is_empty() {
+        let sep = if base.contains('?') { '&' } else { '?' };
+        format!("{base}{sep}{query}")
+    } else {
+        base
+    };
+    let full = new_autoreleased(m, &full);
+    let nsurl = objc::msg_class(m, "NSURL", "URLWithString:", &[full]);
+    let req = objc::msg_class(m, "NSMutableURLRequest", "requestWithURL:", &[nsurl]);
+    let verb_s = new_autoreleased(m, verb);
+    msg(m, req, "setHTTPMethod:", &[verb_s]);
+    let (body, ctype) = if !parts.is_empty() {
+        let boundary = format!("SLR{}", crate::foundation::string::hash_str(&format!("{this:x}{}", m.now_seconds())));
+        let mut body = Vec::new();
+        for (k, v) in &pairs {
+            body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes());
+        }
+        for (data, name, mime, filename) in &parts {
+            let file = filename.as_ref().map(|f| format!("; filename=\"{f}\"")).unwrap_or_default();
+            body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"{file}\r\nContent-Type: {mime}\r\n\r\n").as_bytes());
+            body.extend_from_slice(&crate::foundation::data::bytes_of(m, *data));
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        (Some(body), Some(format!("multipart/form-data; boundary={boundary}")))
+    } else if has_body && !query.is_empty() {
+        (Some(query.into_bytes()), Some("application/x-www-form-urlencoded".to_string()))
+    } else {
+        (None, None)
+    };
+    if let Some(body) = body {
+        let d = crate::foundation::data::new_data_autoreleased(m, &body);
+        msg(m, req, "setHTTPBody:", &[d]);
+    }
+    if let Some(t) = ctype {
+        let v = new_autoreleased(m, &t);
+        let k = new_autoreleased(m, "Content-Type");
+        msg(m, req, "setValue:forHTTPHeaderField:", &[v, k]);
+    }
+    req
+}
+
+fn sl_prepared(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = prepared_request(m, this);
+    m.ret_u32(r);
+}
+
+fn sl_perform(m: &mut Machine) {
+    let (this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    let req = prepared_request(m, this);
+    if crate::net::enabled(m) && crate::foundation::urlprotocol::protocol_for(m, req).is_none() {
+        crate::net::urlconn::start_data_block(m, req, NIL, handler);
+        return;
+    }
+    let url = msg(m, req, "URL", &[]);
+    let e = crate::foundation::url::offline_error(m, url);
+    crate::foundation::ops::enqueue_block_call(m, NIL, handler, &[NIL, NIL, e], &[e]);
+}
+
+fn sl_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host_mut::<SocialRequestData>(this) {
+        let mut ids = vec![d.service, d.url, d.parameters, d.account];
+        ids.extend(d.parts.iter().map(|p| p.data));
+        for o in ids {
+            objc::release(m, o);
+        }
+    }
+    free_object(m, this);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "CTCallCenter",
@@ -368,6 +589,23 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("viewDidAppear:", compose_did_appear),
             ("alertView:clickedButtonAtIndex:", tweet_alert_clicked),
             ("dealloc", compose_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "SLRequest",
+        superclass: Some("NSObject"),
+        class_methods: &[("requestForServiceType:requestMethod:URL:parameters:", request_for_service)],
+        instance_methods: &[
+            ("account", sl_account),
+            ("setAccount:", sl_set_account),
+            ("requestMethod", sl_method),
+            ("URL", sl_url),
+            ("parameters", sl_parameters),
+            ("addMultipartData:withName:type:", sl_add_multipart),
+            ("addMultipartData:withName:type:filename:", sl_add_multipart_file),
+            ("preparedURLRequest", sl_prepared),
+            ("performRequestWithHandler:", sl_perform),
+            ("dealloc", sl_dealloc),
         ],
     },
 ];

@@ -7,6 +7,12 @@ use appemulon_cpu::GuestPtr;
 pub struct State {
     pub payment_queue: Id,
     pub transaction_observers: Vec<Id>,
+    #[serde(default)]
+    pub photo_library: Id,
+    #[serde(default)]
+    pub photo_access_answered: bool,
+    #[serde(default)]
+    pub photo_observers: Vec<Id>,
 }
 
 fn payment_queue_default(m: &mut Machine) {
@@ -310,6 +316,65 @@ fn reachability_dealloc(m: &mut Machine) {
     crate::objc::free_object(m, this);
 }
 
+fn receipt_request_init_properties(m: &mut Machine) {
+    let (this, _sel, props): (Id, Sel, Id) = m.args();
+    let ids = if props == NIL { NIL } else { objc::msg(m, props, "copy", &[]) };
+    m.objc.set_host(this, ProductsRequestData { ids, delegate: NIL });
+    m.ret_u32(this);
+}
+
+fn receipt_request_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.objc.set_host(this, ProductsRequestData { ids: NIL, delegate: NIL });
+    m.ret_u32(this);
+}
+
+fn receipt_request_properties(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ProductsRequestData>(this).map(|r| r.ids).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+const PHOTOS_NOT_DETERMINED: i32 = 0;
+const PHOTOS_DENIED: i32 = 2;
+
+fn photo_library_shared(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    if m.fw.misc.photo_library == NIL {
+        let o = alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        m.fw.misc.photo_library = o;
+    }
+    let r = m.fw.misc.photo_library;
+    m.ret_u32(r);
+}
+
+fn photo_authorization_status(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    let r = if m.fw.misc.photo_access_answered { PHOTOS_DENIED } else { PHOTOS_NOT_DETERMINED };
+    m.ret_i32(r);
+}
+
+fn photo_request_authorization(m: &mut Machine) {
+    let (_cls, _sel, handler): (Class, Sel, GuestPtr) = m.args();
+    m.fw.misc.photo_access_answered = true;
+    if handler != 0 {
+        crate::foundation::ops::enqueue_block_call(m, NIL, handler, &[PHOTOS_DENIED as u32], &[]);
+    }
+}
+
+fn photo_register_observer(m: &mut Machine) {
+    let (_this, _sel, o): (Id, Sel, Id) = m.args();
+    if o != NIL && !m.fw.misc.photo_observers.contains(&o) {
+        m.fw.misc.photo_observers.push(o);
+    }
+}
+
+fn photo_unregister_observer(m: &mut Machine) {
+    let (_this, _sel, o): (Id, Sel, Id) = m.args();
+    m.fw.misc.photo_observers.retain(|x| *x != o);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_SCNetworkReachabilitySetDispatchQueue", reachability_set_queue),
     ("_SCNetworkReachabilityCreateWithAddress", reachability_create_with_address),
@@ -440,6 +505,30 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[&[
         instance_methods: &[
             ("initWithProductIdentifiers:", products_request_init),
             ("dealloc", products_request_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "SKReceiptRefreshRequest",
+        superclass: Some("SKRequest"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", receipt_request_init),
+            ("initWithReceiptProperties:", receipt_request_init_properties),
+            ("receiptProperties", receipt_request_properties),
+            ("dealloc", products_request_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "PHPhotoLibrary",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("sharedPhotoLibrary", photo_library_shared),
+            ("authorizationStatus", photo_authorization_status),
+            ("requestAuthorization:", photo_request_authorization),
+        ],
+        instance_methods: &[
+            ("registerChangeObserver:", photo_register_observer),
+            ("unregisterChangeObserver:", photo_unregister_observer),
         ],
     },
     ClassTemplate {

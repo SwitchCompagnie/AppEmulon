@@ -181,14 +181,27 @@ pub fn alloc_fd(m: &mut Machine, fd: Fd) -> i32 {
 
 fn open(m: &mut Machine) {
     let (path, flags, _mode): (GuestPtr, i32, u32) = m.args();
-    let Some(path) = super::user_path(m, path) else {
+    let r = open_path(m, path, flags);
+    m.ret_i32(r);
+}
+
+fn open_dprotected_np(m: &mut Machine) {
+    let (path, flags, class, _dpflags, _mode): (GuestPtr, i32, i32, i32, u32) = m.args();
+    if !(-1..=7).contains(&class) {
+        set_errno(m, 22);
         m.ret_i32(-1);
         return;
+    }
+    let r = open_path(m, path, flags);
+    m.ret_i32(r);
+}
+
+fn open_path(m: &mut Machine, path: GuestPtr, flags: i32) -> i32 {
+    let Some(path) = super::user_path(m, path) else {
+        return -1;
     };
     if path == "/dev/urandom" || path == "/dev/random" {
-        let fd = alloc_fd(m, Fd::Random);
-        m.ret_i32(fd);
-        return;
+        return alloc_fd(m, Fd::Random);
     }
     let acc = flags & 3;
     let f = OpenFlags {
@@ -202,20 +215,15 @@ fn open(m: &mut Machine) {
     if m.fs.is_dir(&path) && !f.write {
         if let Some(hp) = m.fs.resolve(&path) {
             if let Ok(file) = File::open(&hp.host) {
-                let fd = alloc_fd(m, Fd::File(file));
-                m.ret_i32(fd);
-                return;
+                return alloc_fd(m, Fd::File(file));
             }
         }
     }
     match open_host(m, &path, &f) {
-        Ok(file) => {
-            let fd = alloc_fd(m, Fd::File(file));
-            m.ret_i32(fd);
-        }
+        Ok(file) => alloc_fd(m, Fd::File(file)),
         Err(e) => {
             set_errno(m, e);
-            m.ret_i32(-1);
+            -1
         }
     }
 }
@@ -1002,6 +1010,7 @@ fn getservbyname(m: &mut Machine) {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_open", open),
+    ("_open_dprotected_np", open_dprotected_np),
     ("_close", close),
     ("_pipe", pipe),
     ("_socketpair", socketpair),

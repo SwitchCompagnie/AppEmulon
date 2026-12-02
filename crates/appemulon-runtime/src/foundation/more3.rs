@@ -175,6 +175,13 @@ fn data_write_url(m: &mut Machine) {
     m.ret_bool(r & 0xff != 0);
 }
 
+fn string_write_url(m: &mut Machine) {
+    let (this, _sel, url, atomic, enc, err): (Id, Sel, Id, u32, u32, GuestPtr) = m.args();
+    let p = file_path(m, url, "writeToURL:atomically:encoding:error:");
+    let r = msg(m, this, "writeToFile:atomically:encoding:error:", &[p, atomic & 0xff, enc, err]);
+    m.ret_bool(r & 0xff != 0);
+}
+
 fn data_write_url_options(m: &mut Machine) {
     let (this, _sel, url, opts, err): (Id, Sel, Id, u32, GuestPtr) = m.args();
     let p = file_path(m, url, "writeToURL:options:error:");
@@ -684,7 +691,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("enumerateObjectsUsingBlock:", set_enumerate_block),
             ("enumerateObjectsWithOptions:usingBlock:", set_enumerate_options),
         ] },
-    CategoryTemplate { class: "NSString", class_methods: &[], instance_methods: &[("canBeConvertedToEncoding:", string_can_convert)] },
+    CategoryTemplate { class: "NSString", class_methods: &[], instance_methods: &[("canBeConvertedToEncoding:", string_can_convert), ("writeToURL:atomically:encoding:error:", string_write_url)] },
     CategoryTemplate { class: "NSLocale", class_methods: &[("localeWithLocaleIdentifier:", locale_with_identifier)], instance_methods: &[] },
     CategoryTemplate { class: "NSNumber", class_methods: &[], instance_methods: &[("initWithLong:", number_init_long)] },
     CategoryTemplate { class: "NSArray", class_methods: &[], instance_methods: &[("objectAtIndexedSubscript:", array_subscript)] },

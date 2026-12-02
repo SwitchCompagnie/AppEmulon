@@ -331,11 +331,14 @@ dependencies = [
  "jpeg-encoder",
  "libsqlite3-sys",
  "md-5",
+ "num-bigint",
+ "num-traits",
  "openh264",
  "plist",
  "quick-xml 0.37.5",
  "rcgen",
  "regex",
+ "ring",
  "rustls",
  "rustls-platform-verifier",
  "serde",
@@ -346,8 +349,10 @@ dependencies = [
  "thiserror 2.0.21",
  "ttf-parser",
  "unicode-normalization",
+ "unicode-segmentation",
  "ureq",
  "url",
+ "webpki-roots",
  "windows 0.62.2",
 ]
 
@@ -2728,6 +2733,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "num-bigint"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+dependencies = [
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
 name = "num-conv"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2742,6 +2757,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "num-integer"
+version = "0.1.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b"
+dependencies = [
+ "num-traits",
 ]
 
 [[package]]

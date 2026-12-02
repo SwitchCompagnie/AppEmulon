@@ -566,6 +566,12 @@ fn number_get_type(m: &mut Machine) {
     m.ret_i32(r);
 }
 
+fn number_is_float_type(m: &mut Machine) {
+    let (n,): (Id,) = m.args();
+    let r = matches!(crate::foundation::number::number_of(m, n), Some(NumberData::Float(_) | NumberData::Double(_)));
+    m.ret_bool(r);
+}
+
 fn make_collectable(m: &mut Machine) {
     let (o,): (Id,) = m.args();
     m.ret_u32(o);
@@ -2323,6 +2329,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFDataGetLength", data_get_length),
     ("_CFDataGetBytes", data_get_bytes),
     ("_CFNumberGetType", number_get_type),
+    ("_CFNumberIsFloatType", number_is_float_type),
     ("_CFMakeCollectable", make_collectable),
     ("_CFStringConvertEncodingToNSStringEncoding", cf_to_ns),
     ("_CFStringConvertNSStringEncodingToEncoding", ns_to_cf),

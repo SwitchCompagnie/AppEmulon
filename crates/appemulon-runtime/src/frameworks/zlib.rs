@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 const Z_OK: i32 = 0;
 const Z_STREAM_END: i32 = 1;
+const Z_ERRNO: i32 = -1;
 const Z_STREAM_ERROR: i32 = -2;
 const Z_DATA_ERROR: i32 = -3;
 const Z_BUF_ERROR: i32 = -5;
@@ -74,6 +75,15 @@ pub struct State {
 struct GzFile {
     data: Vec<u8>,
     pos: usize,
+    #[serde(default)]
+    output: Option<GzOutput>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct GzOutput {
+    host: std::path::PathBuf,
+    level: u32,
+    append: bool,
 }
 
 fn adler32(mut a: u32, data: &[u8]) -> u32 {
@@ -582,10 +592,31 @@ fn gz_decode(raw: Vec<u8>) -> Option<Vec<u8>> {
 fn gzopen(m: &mut Machine) {
     let (path, mode): (GuestPtr, GuestPtr) = m.args();
     let mode = m.mem().cstr(mode);
-    if mode.contains('w') || mode.contains('a') || mode.contains('+') {
-        m.crash(&format!("gzopen with mode \"{mode}\" (writing) is not implemented yet"));
-    }
     let p = m.mem().cstr(path);
+    if mode.contains('+') {
+        m.ret_u32(0);
+        return;
+    }
+    if mode.contains('w') || mode.contains('a') {
+        let level = mode.chars().find_map(|c| c.to_digit(10)).unwrap_or(6);
+        let append = mode.contains('a');
+        let Some(hp) = m.fs.resolve(&p).filter(|h| h.writable) else {
+            crate::libc::set_errno(m, 13);
+            m.ret_u32(0);
+            return;
+        };
+        let opened = if append { std::fs::OpenOptions::new().create(true).append(true).open(&hp.host) } else { std::fs::File::create(&hp.host) };
+        if opened.is_err() {
+            crate::libc::set_errno(m, 2);
+            m.ret_u32(0);
+            return;
+        }
+        let f = m.heap.alloc(16);
+        m.mem_mut().fill(f, 0, 16);
+        m.fw.zlib.gz_files.insert(f, GzFile { data: Vec::new(), pos: 0, output: Some(GzOutput { host: hp.host, level, append }) });
+        m.ret_u32(f);
+        return;
+    }
     let data = m.fs.resolve(&p).and_then(|h| std::fs::read(h.host).ok()).and_then(gz_decode);
     let Some(data) = data else {
         m.ret_u32(0);
@@ -593,13 +624,13 @@ fn gzopen(m: &mut Machine) {
     };
     let f = m.heap.alloc(16);
     m.mem_mut().fill(f, 0, 16);
-    m.fw.zlib.gz_files.insert(f, GzFile { data, pos: 0 });
+    m.fw.zlib.gz_files.insert(f, GzFile { data, pos: 0, output: None });
     m.ret_u32(f);
 }
 
 fn gzread(m: &mut Machine) {
     let (f, buf, len): (GuestPtr, GuestPtr, u32) = m.args();
-    let Some(g) = m.fw.zlib.gz_files.get_mut(&f) else {
+    let Some(g) = m.fw.zlib.gz_files.get_mut(&f).filter(|g| g.output.is_none()) else {
         m.ret_i32(-1);
         return;
     };
@@ -610,14 +641,37 @@ fn gzread(m: &mut Machine) {
     m.ret_i32(n as i32);
 }
 
+fn gzwrite(m: &mut Machine) {
+    let (f, buf, len): (GuestPtr, GuestPtr, u32) = m.args();
+    let bytes = m.mem().bytes(buf, len).to_vec();
+    let Some(g) = m.fw.zlib.gz_files.get_mut(&f).filter(|g| g.output.is_some()) else {
+        m.ret_i32(0);
+        return;
+    };
+    g.data.extend_from_slice(&bytes);
+    m.ret_i32(len as i32);
+}
+
+fn gz_flush_output(g: &GzFile) -> bool {
+    let Some(out) = &g.output else { return true };
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), Compression::new(out.level.min(9)));
+    if std::io::Write::write_all(&mut enc, &g.data).is_err() {
+        return false;
+    }
+    let Ok(member) = enc.finish() else { return false };
+    let file = if out.append { std::fs::OpenOptions::new().create(true).append(true).open(&out.host) } else { std::fs::File::create(&out.host) };
+    file.and_then(|mut fh| std::io::Write::write_all(&mut fh, &member)).is_ok()
+}
+
 fn gzclose(m: &mut Machine) {
     let (f,): (GuestPtr,) = m.args();
-    if m.fw.zlib.gz_files.remove(&f).is_none() {
+    let Some(g) = m.fw.zlib.gz_files.remove(&f) else {
         m.ret_i32(Z_STREAM_ERROR);
         return;
-    }
+    };
+    let ok = gz_flush_output(&g);
     m.heap.free(f);
-    m.ret_i32(Z_OK);
+    m.ret_i32(if ok { Z_OK } else { Z_ERRNO });
 }
 
 fn zlib_version(m: &mut Machine) {
@@ -647,6 +701,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_zlibVersion", zlib_version),
     ("_gzopen", gzopen),
     ("_gzread", gzread),
+    ("_gzwrite", gzwrite),
     ("_gzclose", gzclose),
 ];
 

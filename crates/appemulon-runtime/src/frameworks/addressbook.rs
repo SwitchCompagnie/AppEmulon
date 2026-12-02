@@ -319,6 +319,142 @@ fn picker_dealloc(m: &mut Machine) {
     }
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct PersonVcData {
+    delegate: Id,
+    person: Id,
+    book: Id,
+    group: Id,
+    properties: Id,
+    allows_editing: bool,
+    actions_hidden: bool,
+    linked: bool,
+}
+
+fn pvc(m: &mut Machine, this: Id) -> &mut PersonVcData {
+    crate::uikit::ext::<PersonVcData>(m, this)
+}
+
+fn pvc_delegate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pvc(m, this).delegate;
+    m.ret_u32(r);
+}
+
+fn pvc_set_delegate(m: &mut Machine) {
+    let (this, _sel, d): (Id, Sel, Id) = m.args();
+    pvc(m, this).delegate = d;
+}
+
+fn pvc_person(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pvc(m, this).person;
+    m.ret_u32(r);
+}
+
+fn pvc_set_person(m: &mut Machine) {
+    let (this, _sel, p): (Id, Sel, Id) = m.args();
+    let p = objc::retain(m, p);
+    let old = std::mem::replace(&mut pvc(m, this).person, p);
+    objc::release(m, old);
+}
+
+fn pvc_book(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pvc(m, this).book;
+    m.ret_u32(r);
+}
+
+fn pvc_set_book(m: &mut Machine) {
+    let (this, _sel, b): (Id, Sel, Id) = m.args();
+    let b = objc::retain(m, b);
+    let old = std::mem::replace(&mut pvc(m, this).book, b);
+    objc::release(m, old);
+}
+
+fn pvc_group(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pvc(m, this).group;
+    m.ret_u32(r);
+}
+
+fn pvc_set_group(m: &mut Machine) {
+    let (this, _sel, g): (Id, Sel, Id) = m.args();
+    let g = objc::retain(m, g);
+    let old = std::mem::replace(&mut pvc(m, this).group, g);
+    objc::release(m, old);
+}
+
+fn pvc_properties(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pvc(m, this).properties;
+    m.ret_u32(r);
+}
+
+fn pvc_set_properties(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = if v == NIL { NIL } else { objc::msg(m, v, "copy", &[]) };
+    let old = std::mem::replace(&mut pvc(m, this).properties, v);
+    objc::release(m, old);
+}
+
+fn pvc_allows_editing(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pvc(m, this).allows_editing;
+    m.ret_bool(r);
+}
+
+fn pvc_set_allows_editing(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    pvc(m, this).allows_editing = v;
+}
+
+fn pvc_allows_actions(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = !pvc(m, this).actions_hidden;
+    m.ret_bool(r);
+}
+
+fn pvc_set_allows_actions(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    pvc(m, this).actions_hidden = !v;
+}
+
+fn pvc_linked(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pvc(m, this).linked;
+    m.ret_bool(r);
+}
+
+fn pvc_set_linked(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    pvc(m, this).linked = v;
+}
+
+fn person_vc_load_view(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.crash("ABPersonViewController: the contact card interface is not implemented yet");
+}
+
+fn new_person_vc_load_view(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.crash("ABNewPersonViewController: the new contact interface is not implemented yet");
+}
+
+fn person_vc_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = crate::uikit::ext_take::<PersonVcData>(m, this) {
+        for o in [d.person, d.book, d.group, d.properties] {
+            objc::release(m, o);
+        }
+    }
+    let s = objc::sel(m, "dealloc");
+    let sup = objc::class_named(m, "UIViewController");
+    if let Some(imp) = m.objc.lookup_imp(sup, s) {
+        objc::call_imp(m, imp, &[this, s]);
+    }
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "ABPeoplePickerNavigationController",
@@ -338,4 +474,44 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "ABAddressBook", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "ABPerson", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", person_dealloc)] },
     ClassTemplate { name: "ABMultiValue", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", multi_dealloc)] },
+    ClassTemplate {
+        name: "ABPersonViewController",
+        superclass: Some("UIViewController"),
+        class_methods: &[],
+        instance_methods: &[
+            ("personViewDelegate", pvc_delegate),
+            ("setPersonViewDelegate:", pvc_set_delegate),
+            ("displayedPerson", pvc_person),
+            ("setDisplayedPerson:", pvc_set_person),
+            ("addressBook", pvc_book),
+            ("setAddressBook:", pvc_set_book),
+            ("displayedProperties", pvc_properties),
+            ("setDisplayedProperties:", pvc_set_properties),
+            ("allowsEditing", pvc_allows_editing),
+            ("setAllowsEditing:", pvc_set_allows_editing),
+            ("allowsActions", pvc_allows_actions),
+            ("setAllowsActions:", pvc_set_allows_actions),
+            ("shouldShowLinkedPeople", pvc_linked),
+            ("setShouldShowLinkedPeople:", pvc_set_linked),
+            ("loadView", person_vc_load_view),
+            ("dealloc", person_vc_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "ABNewPersonViewController",
+        superclass: Some("UIViewController"),
+        class_methods: &[],
+        instance_methods: &[
+            ("newPersonViewDelegate", pvc_delegate),
+            ("setNewPersonViewDelegate:", pvc_set_delegate),
+            ("displayedPerson", pvc_person),
+            ("setDisplayedPerson:", pvc_set_person),
+            ("addressBook", pvc_book),
+            ("setAddressBook:", pvc_set_book),
+            ("parentGroup", pvc_group),
+            ("setParentGroup:", pvc_set_group),
+            ("loadView", new_person_vc_load_view),
+            ("dealloc", person_vc_dealloc),
+        ],
+    },
 ];

@@ -141,13 +141,20 @@ fn type_matches(m: &Machine, exc: &Thrown, block: GuestPtr, type_ptr: GuestPtr, 
     }
 }
 
+fn thrown_summary(m: &Machine, exc: &Thrown) -> String {
+    let Thrown::Objc(obj) = exc else { return String::new() };
+    let Some(d) = m.objc.host::<crate::foundation::exception::ExceptionData>(*obj) else { return String::new() };
+    let text = |id: u32| m.objc.host::<crate::foundation::string::StringData>(id).map(|s| s.s.clone()).unwrap_or_default();
+    format!(": '{}', reason: '{}'", text(d.name), text(d.reason))
+}
+
 fn frame_action(m: &Machine, fc: GuestPtr, exc: &Thrown, block: GuestPtr) -> Action {
     let call_site = m.mem().read_i32(fc + 4);
     if call_site < 0 {
         return Action::None;
     }
     if call_site == 0 {
-        m.crash("exception reached a no-throw region (std::terminate)");
+        m.crash(&format!("exception reached a no-throw region (std::terminate){}", thrown_summary(m, exc)));
     }
     let lsda_ptr = m.mem().read_u32(fc + 28);
     if lsda_ptr == 0 {

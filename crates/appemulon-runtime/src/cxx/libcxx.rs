@@ -414,6 +414,18 @@ fn s_assign_sub(m: &mut Machine, w: u32) {
     m.ret_u32(s);
 }
 
+fn s_append_sub(m: &mut Machine, w: u32) {
+    let (s, other, pos, n): (GuestPtr, GuestPtr, u32, u32) = m.args();
+    let o = info(m, other, w);
+    if pos > o.size {
+        out_of_range(m);
+    }
+    let src = raw(m, o.data + pos * w, n.min(o.size - pos), w);
+    let size = info(m, s, w).size;
+    replace_raw(m, s, w, size, 0, &src);
+    m.ret_u32(s);
+}
+
 fn s_assign_fill(m: &mut Machine, w: u32) {
     let (s, n, c): (GuestPtr, u32, u32) = m.args();
     let src = repeat(w, n, c);
@@ -625,6 +637,7 @@ narrow!(c_append_fill, s_append_fill);
 both!(c_assign_cstr, w_assign_cstr, s_assign_cstr);
 narrow!(c_assign_ptr_len, s_assign_ptr_len);
 narrow!(c_assign_sub, s_assign_sub);
+narrow!(c_append_sub, s_append_sub);
 narrow!(c_assign_fill, s_assign_fill);
 narrow!(c_insert_iter, s_insert_iter);
 both!(c_insert_cstr, w_insert_cstr, s_insert_cstr);
@@ -922,6 +935,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assignEPKc", c_assign_cstr),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assignEPKcm", c_assign_ptr_len),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assignERKS5_mm", c_assign_sub),
+    ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6appendERKS5_mm", c_append_sub),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assignEmc", c_assign_fill),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertENS_11__wrap_iterIPKcEEc", c_insert_iter),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmPKc", c_insert_cstr),

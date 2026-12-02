@@ -657,7 +657,7 @@ fn layout_navigation_bar(m: &mut Machine, this: Id) {
         }
     }
     let span = (left_edge - b.x).max(b.x + b.w - right_edge);
-    let title_rect = Rect::new(b.x + span, b.y, (b.w - 2.0 * span).max(0.0), b.h);
+    let title_rect = Rect::new(b.x + span, b.y + current_title_adjustment(m, this), (b.w - 2.0 * span).max(0.0), b.h);
     if title_view != NIL {
         let f = super::view::frame_of(m, title_view);
         let r = Rect::new(title_rect.x + (title_rect.w - f.w) / 2.0, b.y + (b.h - f.h) / 2.0, f.w, f.h);
@@ -673,8 +673,117 @@ fn layout_navigation_bar(m: &mut Machine, this: Id) {
         msg(m, l, "setFont:", &[font]);
         msg(m, l, "setTextAlignment:", &[1]);
         msg(m, l, "setText:", &[title]);
+        apply_title_attributes(m, this, l);
         add_control(m, this, l, title_rect);
         objc::release(m, l);
+    }
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct BarAppearance {
+    attributes: Id,
+    adjustments: Vec<(i32, f32)>,
+    backgrounds: Vec<(i32, Id)>,
+}
+
+fn bar_metrics(m: &Machine) -> i32 {
+    if super::is_landscape(m) {
+        1
+    } else {
+        0
+    }
+}
+
+fn bar_title_adjustment(m: &mut Machine) {
+    let (this, _sel, metrics): (Id, Sel, i32) = m.args();
+    let r = ext::<BarAppearance>(m, this).adjustments.iter().find(|(k, _)| *k == metrics).map(|(_, v)| *v).unwrap_or(0.0);
+    m.ret_f32(r);
+}
+
+fn bar_set_title_adjustment(m: &mut Machine) {
+    let (this, _sel, adjustment, metrics): (Id, Sel, f32, i32) = m.args();
+    let d = ext::<BarAppearance>(m, this);
+    d.adjustments.retain(|(k, _)| *k != metrics);
+    d.adjustments.push((metrics, adjustment));
+    relayout_bar(m, this);
+}
+
+fn current_title_adjustment(m: &Machine, bar_obj: Id) -> f32 {
+    let metrics = bar_metrics(m);
+    let Some(d) = super::ext_get::<BarAppearance>(m, bar_obj) else { return 0.0 };
+    let find = |k: i32| d.adjustments.iter().find(|(x, _)| *x == k).map(|(_, v)| *v);
+    find(metrics).or_else(|| find(0)).unwrap_or(0.0)
+}
+
+fn bar_background_image(m: &mut Machine) {
+    let (this, _sel, metrics): (Id, Sel, i32) = m.args();
+    let r = ext::<BarAppearance>(m, this).backgrounds.iter().find(|(k, _)| *k == metrics).map(|(_, v)| *v).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn bar_set_background_image(m: &mut Machine) {
+    let (this, _sel, image, metrics): (Id, Sel, Id, i32) = m.args();
+    let image = objc::retain(m, image);
+    let d = ext::<BarAppearance>(m, this);
+    let old: Vec<Id> = d.backgrounds.iter().filter(|(k, _)| *k == metrics).map(|(_, v)| *v).collect();
+    d.backgrounds.retain(|(k, _)| *k != metrics);
+    if image != NIL {
+        d.backgrounds.push((metrics, image));
+    }
+    for o in old {
+        objc::release(m, o);
+    }
+    super::view::set_needs_display(m, this);
+}
+
+fn bar_title_attributes(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<BarAppearance>(m, this).attributes;
+    m.ret_u32(r);
+}
+
+fn bar_set_title_attributes(m: &mut Machine) {
+    let (this, _sel, attrs): (Id, Sel, Id) = m.args();
+    let attrs = if attrs == NIL { NIL } else { msg(m, attrs, "copy", &[]) };
+    let old = std::mem::replace(&mut ext::<BarAppearance>(m, this).attributes, attrs);
+    objc::release(m, old);
+    relayout_bar(m, this);
+}
+
+fn title_attribute(m: &mut Machine, attrs: Id, keys: &[&str]) -> Id {
+    for k in keys {
+        let v = crate::foundation::dictionary::get_str(m, attrs, k);
+        if v != NIL {
+            return v;
+        }
+    }
+    NIL
+}
+
+fn apply_title_attributes(m: &mut Machine, bar_obj: Id, label: Id) {
+    let attrs = super::ext_get::<BarAppearance>(m, bar_obj).map(|t| t.attributes).unwrap_or(NIL);
+    if attrs == NIL {
+        return;
+    }
+    let font = title_attribute(m, attrs, &["UITextAttributeFont", "NSFont"]);
+    if font != NIL {
+        msg(m, label, "setFont:", &[font]);
+    }
+    let color = title_attribute(m, attrs, &["UITextAttributeTextColor", "NSColor"]);
+    if color != NIL {
+        msg(m, label, "setTextColor:", &[color]);
+    }
+    let shadow = title_attribute(m, attrs, &["UITextAttributeTextShadowColor"]);
+    if shadow != NIL {
+        msg(m, label, "setShadowColor:", &[shadow]);
+    }
+    let offset = title_attribute(m, attrs, &["UITextAttributeTextShadowOffset"]);
+    if offset != NIL {
+        let buf = m.heap.alloc(8);
+        msg(m, offset, "getValue:", &[buf]);
+        let (h, v) = (m.mem().read_u32(buf), m.mem().read_u32(buf + 4));
+        m.heap.free(buf);
+        msg(m, label, "setShadowOffset:", &[h, v]);
     }
 }
 
@@ -872,7 +981,18 @@ fn bar_set_translucent(m: &mut Machine) {
 
 fn nav_bar_draw(m: &mut Machine) {
     let (this, _sel, _r): (Id, Sel, Rect) = m.args();
-    draw_bar_background(m, this, [0.43, 0.52, 0.64]);
+    let metrics = bar_metrics(m);
+    let image = super::ext_get::<BarAppearance>(m, this).and_then(|d| {
+        let find = |k: i32| d.backgrounds.iter().find(|(x, _)| *x == k).map(|(_, v)| *v);
+        find(metrics).or_else(|| find(0))
+    });
+    match image {
+        Some(img) => {
+            let b = bounds_of(m, this);
+            msg(m, img, "drawInRect:", &rect(b));
+        }
+        None => draw_bar_background(m, this, [0.43, 0.52, 0.64]),
+    }
 }
 
 fn bar_layout_subviews(m: &mut Machine) {
@@ -886,6 +1006,12 @@ fn bar_dealloc(m: &mut Machine) {
     if let Some(d) = ext_take::<BarData>(m, this) {
         crate::foundation::util::release_all(m, &d.items);
         objc::release(m, d.tint);
+    }
+    if let Some(t) = ext_take::<BarAppearance>(m, this) {
+        objc::release(m, t.attributes);
+        for (_, img) in t.backgrounds {
+            objc::release(m, img);
+        }
     }
     call_view(m, this, "dealloc", &[]);
 }
@@ -1023,14 +1149,20 @@ fn nav(m: &mut Machine, this: Id) -> &mut NavControllerData {
 }
 
 fn ensure_nav_view(m: &mut Machine, this: Id) {
+    ensure_nav_view_with(m, this, NIL, NIL);
+}
+
+fn ensure_nav_view_with(m: &mut Machine, this: Id, bar_class: Id, toolbar_class: Id) {
     if nav(m, this).bar != NIL {
         return;
     }
-    let bar_obj = msg_class(m, "UINavigationBar", "alloc", &[]);
+    let bar_class = if bar_class == NIL { objc::class_named(m, "UINavigationBar") } else { bar_class };
+    let toolbar_class = if toolbar_class == NIL { objc::class_named(m, "UIToolbar") } else { toolbar_class };
+    let bar_obj = msg(m, bar_class, "alloc", &[]);
     let bar_obj = msg(m, bar_obj, "initWithFrame:", &rect(Rect::new(0.0, 0.0, 320.0, 44.0)));
     bar(m, bar_obj).owner = this;
     nav(m, this).bar = bar_obj;
-    let tb = msg_class(m, "UIToolbar", "alloc", &[]);
+    let tb = msg(m, toolbar_class, "alloc", &[]);
     let tb = msg(m, tb, "initWithFrame:", &rect(Rect::new(0.0, 0.0, 320.0, 44.0)));
     nav(m, this).toolbar = tb;
     nav(m, this).toolbar_hidden = true;
@@ -1145,6 +1277,15 @@ fn nav_init_with_coder(m: &mut Machine) {
         for vc in crate::foundation::array::items_of(m, vcs) {
             push(m, r, vc, false);
         }
+    }
+    m.ret_u32(r);
+}
+
+fn nav_init_with_bar_classes(m: &mut Machine) {
+    let (this, _sel, bar_class, toolbar_class): (Id, Sel, Id, Id) = m.args();
+    let r = call_vc(m, this, "initWithNibName:bundle:", &[NIL, NIL]);
+    if r != NIL {
+        ensure_nav_view_with(m, r, bar_class, toolbar_class);
     }
     m.ret_u32(r);
 }
@@ -1745,6 +1886,12 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("delegate", bar_delegate),
             ("setDelegate:", bar_set_delegate),
             ("drawRect:", nav_bar_draw),
+            ("titleTextAttributes", bar_title_attributes),
+            ("setTitleTextAttributes:", bar_set_title_attributes),
+            ("titleVerticalPositionAdjustmentForBarMetrics:", bar_title_adjustment),
+            ("setTitleVerticalPositionAdjustment:forBarMetrics:", bar_set_title_adjustment),
+            ("backgroundImageForBarMetrics:", bar_background_image),
+            ("setBackgroundImage:forBarMetrics:", bar_set_background_image),
             ("layoutSubviews", bar_layout_subviews),
             ("_appemulonBack:", nav_bar_back),
             ("dealloc", bar_dealloc),
@@ -1795,6 +1942,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initWithRootViewController:", nav_init_with_root),
             ("initWithCoder:", nav_init_with_coder),
             ("initWithNibName:bundle:", nav_init_with_nib),
+            ("initWithNavigationBarClass:toolbarClass:", nav_init_with_bar_classes),
             ("loadView", nav_load_view),
             ("pushViewController:animated:", nav_push),
             ("popViewControllerAnimated:", nav_pop),
