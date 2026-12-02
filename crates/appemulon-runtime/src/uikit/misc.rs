@@ -1852,6 +1852,7 @@ fn alert_dismiss(m: &mut Machine) {
     }
     if alert(m, this).visible {
         alert(m, this).visible = false;
+        super::alert_dialog::remove(m, this);
         if objc::responds_to(m, delegate, "alertView:didDismissWithButtonIndex:") {
             msg(m, delegate, "alertView:didDismissWithButtonIndex:", &[this, index as u32]);
         }

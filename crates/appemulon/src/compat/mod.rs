@@ -1,8 +1,12 @@
 pub mod catalog;
 pub mod compare;
 pub mod games_md;
+pub mod ipa;
+pub mod observe;
 pub mod report;
 pub mod run;
+pub mod scan;
+pub mod score;
 
 use clap::{Args, Subcommand};
 use compare::Tolerances;
@@ -16,6 +20,7 @@ use std::time::Duration;
 #[derive(Subcommand, Debug)]
 pub enum Command {
     Run(RunArgs),
+    Scan(scan::ScanArgs),
     Compare {
         #[arg(long)]
         baseline: PathBuf,
@@ -83,6 +88,7 @@ pub struct RunArgs {
 pub fn main(cmd: Command) -> ExitCode {
     let res = match cmd {
         Command::Run(a) => do_run(a),
+        Command::Scan(a) => scan::run(a),
         Command::Compare { baseline, current, tolerances } => do_compare(&baseline, &current, tolerances.get()),
         Command::GamesMd { games, output, check } => do_games_md(&games, &output, check),
     };

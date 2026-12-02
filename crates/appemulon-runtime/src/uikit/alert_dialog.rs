@@ -29,7 +29,39 @@ pub struct Overlay {
     pub dirty: bool,
 }
 
+fn json_str(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn log_shown(kind: &str, id: Id, title: &str, message: &str, buttons: &[String]) {
+    let labels: Vec<String> = buttons.iter().map(|b| json_str(b)).collect();
+    println!(
+        "[alert] {{\"event\":\"show\",\"kind\":\"{kind}\",\"id\":{id},\"title\":{},\"message\":{},\"buttons\":[{}]}}",
+        json_str(title),
+        json_str(message),
+        labels.join(",")
+    );
+}
+
+fn log_dismissed(id: Id) {
+    println!("[alert] {{\"event\":\"dismiss\",\"id\":{id}}}");
+}
+
 pub fn show(m: &mut Machine, alert: Id, title: &str, message: &str, buttons: &[String]) {
+    log_shown("alert", alert, title, message, buttons);
     m.fw.uikit.overlay.queue.push(Pending {
         alert,
         title: title.to_string(),
@@ -43,6 +75,7 @@ pub fn show(m: &mut Machine, alert: Id, title: &str, message: &str, buttons: &[S
 }
 
 pub fn show_sheet(m: &mut Machine, sheet: Id, title: &str, buttons: &[String], cancel: Option<usize>, destructive: Option<usize>) {
+    log_shown("sheet", sheet, title, "", buttons);
     m.fw.uikit.overlay.queue.push(Pending {
         alert: sheet,
         title: title.to_string(),
@@ -59,6 +92,7 @@ pub fn remove(m: &mut Machine, id: Id) {
     let before = m.fw.uikit.overlay.queue.len();
     m.fw.uikit.overlay.queue.retain(|p| p.alert != id);
     if m.fw.uikit.overlay.queue.len() != before {
+        log_dismissed(id);
         m.fw.uikit.overlay.dirty = true;
         m.fw.uikit.overlay.buttons.clear();
     }
@@ -86,6 +120,7 @@ pub fn touch(m: &mut Machine, phase: appemulon_host::TouchPhase, nx: f32, ny: f3
             if let (Some(p), Some(h)) = (pressed, hit) {
                 if p == h && !m.fw.uikit.overlay.queue.is_empty() {
                     let cur = m.fw.uikit.overlay.queue.remove(0);
+                    log_dismissed(cur.alert);
                     m.fw.uikit.overlay.dirty = true;
                     m.fw.uikit.overlay.buttons.clear();
                     if cur.sheet {

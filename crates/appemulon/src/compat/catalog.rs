@@ -3,12 +3,13 @@ use std::collections::HashSet;
 use std::path::Path;
 
 pub const DEFAULT_FRAMES: u64 = 600;
+pub const MISSING_KEPT: usize = 30;
 
 fn default_frames() -> u64 {
     DEFAULT_FRAMES
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Game {
     pub name: String,
     #[serde(default)]
@@ -25,6 +26,40 @@ pub struct Game {
     pub taps: Vec<String>,
     #[serde(default)]
     pub timeout: Option<u64>,
+    #[serde(default)]
+    pub verified: bool,
+    #[serde(default)]
+    pub missing: Vec<String>,
+    #[serde(default)]
+    pub missing_total: usize,
+}
+
+impl Game {
+    pub fn new(name: &str, score: u8, status: &str) -> Game {
+        Game {
+            name: name.to_string(),
+            bundle_id: String::new(),
+            version: String::new(),
+            score,
+            status: status.to_string(),
+            ipa: String::new(),
+            frames: DEFAULT_FRAMES,
+            taps: Vec::new(),
+            timeout: None,
+            verified: false,
+            missing: Vec::new(),
+            missing_total: 0,
+        }
+    }
+
+    pub fn missing_count(&self) -> usize {
+        self.missing_total.max(self.missing.len())
+    }
+
+    pub fn set_missing(&mut self, all: &[String]) {
+        self.missing = all.iter().take(MISSING_KEPT).cloned().collect();
+        self.missing_total = if all.len() > self.missing.len() { all.len() } else { 0 };
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,6 +107,69 @@ pub fn load(path: &Path) -> Result<Vec<Game>, String> {
     parse(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+fn quoted(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn list(items: &[String]) -> String {
+    format!("[{}]", items.iter().map(|s| quoted(s)).collect::<Vec<_>>().join(", "))
+}
+
+pub fn to_toml(games: &[Game]) -> String {
+    let mut out = String::new();
+    for (i, g) in games.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str("[[game]]\n");
+        out.push_str(&format!("name = {}\n", quoted(&g.name)));
+        out.push_str(&format!("bundle_id = {}\n", quoted(&g.bundle_id)));
+        out.push_str(&format!("version = {}\n", quoted(&g.version)));
+        out.push_str(&format!("score = {}\n", g.score));
+        out.push_str(&format!("status = {}\n", quoted(&g.status)));
+        out.push_str(&format!("ipa = {}\n", quoted(&g.ipa)));
+        out.push_str(&format!("frames = {}\n", g.frames));
+        if !g.taps.is_empty() {
+            out.push_str(&format!("taps = {}\n", list(&g.taps)));
+        }
+        if let Some(t) = g.timeout {
+            out.push_str(&format!("timeout = {t}\n"));
+        }
+        if g.verified {
+            out.push_str("verified = true\n");
+        }
+        if !g.missing.is_empty() {
+            out.push_str(&format!("missing = {}\n", list(&g.missing)));
+        }
+        if g.missing_total > g.missing.len() {
+            out.push_str(&format!("missing_total = {}\n", g.missing_total));
+        }
+    }
+    out
+}
+
+pub fn save(path: &Path, games: &[Game]) -> Result<(), String> {
+    let text = to_toml(games);
+    let text = match std::fs::read_to_string(path) {
+        Ok(old) if old.contains("\r\n") => text.replace('\n', "\r\n"),
+        _ => text,
+    };
+    std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
 pub fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
@@ -91,16 +189,19 @@ pub fn slug(name: &str) -> String {
 }
 
 pub fn slugs(games: &[Game]) -> Vec<String> {
+    unique_slugs(games.iter().map(|g| g.name.as_str()))
+}
+
+pub fn unique_slugs<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut seen = HashSet::new();
-    games
-        .iter()
-        .map(|g| {
-            let base = slug(&g.name);
+    names
+        .map(|n| {
+            let base = slug(n);
             let mut s = base.clone();
-            let mut n = 2;
+            let mut k = 2;
             while !seen.insert(s.clone()) {
-                s = format!("{base}-{n}");
-                n += 1;
+                s = format!("{base}-{k}");
+                k += 1;
             }
             s
         })
@@ -121,6 +222,7 @@ mod tests {
         assert_eq!(games[0].taps, vec!["10,20,3".to_string()]);
         assert_eq!(games[1].frames, DEFAULT_FRAMES);
         assert!(games[1].ipa.is_empty());
+        assert!(!games[1].verified);
     }
 
     #[test]
@@ -132,8 +234,32 @@ mod tests {
 
     #[test]
     fn slugs_are_unique() {
-        let g = |n: &str| Game { name: n.into(), bundle_id: String::new(), version: String::new(), score: 0, status: String::new(), ipa: String::new(), frames: 1, taps: vec![], timeout: None };
+        let g = |n: &str| Game::new(n, 0, "");
         assert_eq!(slugs(&[g("Fruit Ninja HD (iPad)"), g("Fruit-Ninja HD iPad")]), vec!["fruit-ninja-hd-ipad".to_string(), "fruit-ninja-hd-ipad-2".to_string()]);
         assert_eq!(slug("Minecraft – Pocket Edition"), "minecraft-pocket-edition");
+    }
+
+    #[test]
+    fn writes_back_what_it_reads_with_manual_fields() {
+        let text = "[[game]]\nname = \"Minecraft – \\\"Pocket\\\" Edition\"\nbundle_id = \"com.mojang\"\nversion = \"0.1.2\"\nscore = 8\nstatus = \"Playable\"\nipa = \"mc.ipa\"\nframes = 900\ntaps = [\"512,384,12\", \"10,20,3.5\"]\ntimeout = 240\nverified = true\n\n[[game]]\nname = \"New\"\nbundle_id = \"com.new\"\nversion = \"1\"\nscore = 3\nstatus = \"Reaches its title or menus\"\nipa = \"new.ipa\"\nframes = 600\nmissing = [\"_SecTrustEvaluate\", \"@selector(addConstraint:)\"]\nmissing_total = 41\n";
+        let games = parse(text).unwrap();
+        assert_eq!(games[0].taps.len(), 2);
+        assert_eq!(games[0].timeout, Some(240));
+        assert!(games[0].verified);
+        assert_eq!(games[1].missing_count(), 41);
+        assert_eq!(to_toml(&games), text);
+        assert_eq!(parse(&to_toml(&games)).unwrap(), games);
+    }
+
+    #[test]
+    fn keeps_the_first_missing_items_and_the_total() {
+        let mut g = Game::new("A", 3, "x");
+        let all: Vec<String> = (0..MISSING_KEPT + 5).map(|i| format!("_f{i:02}")).collect();
+        g.set_missing(&all);
+        assert_eq!(g.missing.len(), MISSING_KEPT);
+        assert_eq!(g.missing_count(), MISSING_KEPT + 5);
+        g.set_missing(&all[..2]);
+        assert_eq!(g.missing_total, 0);
+        assert_eq!(g.missing_count(), 2);
     }
 }

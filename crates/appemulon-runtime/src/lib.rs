@@ -151,6 +151,10 @@ impl Machine {
         dyld::unimplemented_imports(self)
     }
 
+    pub fn unimplemented_selectors(&self) -> Vec<String> {
+        objc::unimplemented_selectors(self)
+    }
+
     pub fn new(bundle: Bundle, image: MachOImage) -> Result<Self, RuntimeError> {
         image.ensure_decrypted()?;
         uikit::set_device(uikit::device_for_bundle(&bundle.info));
@@ -269,6 +273,12 @@ impl Machine {
 
     pub fn now_seconds(&self) -> f64 {
         self.start_time.elapsed().as_secs_f64()
+    }
+
+    pub fn report_end(&self) {
+        if self.options.stats {
+            println!("[stats] end t={:.1}s frames={}", self.now_seconds(), self.options.frames_presented);
+        }
     }
 
     pub fn call_guest(&mut self, addr: GuestPtr, args: &[u32]) -> (u32, u32) {
@@ -618,7 +628,10 @@ impl Machine {
                     self = self.rebuild();
                     resume = Some(req);
                 }
-                Err(p) => std::panic::resume_unwind(p),
+                Err(p) => {
+                    self.report_end();
+                    std::panic::resume_unwind(p)
+                }
             }
         }
     }

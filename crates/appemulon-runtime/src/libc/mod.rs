@@ -137,6 +137,7 @@ pub fn exit_process(m: &mut Machine, code: i32) -> ! {
         m.call_guest(f, &[arg]);
     }
     stdio::flush_all(m);
+    m.report_end();
     std::process::exit(code)
 }
 

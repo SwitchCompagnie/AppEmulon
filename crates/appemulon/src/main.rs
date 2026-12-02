@@ -210,6 +210,9 @@ fn do_check(input: &Path, work: &Path) -> Result<(), String> {
     for name in machine.unimplemented_imports() {
         println!("not implemented: {name}");
     }
+    for sel in machine.unimplemented_selectors() {
+        println!("not implemented method: {sel}");
+    }
     println!("ok: the app loads");
     Ok(())
 }
