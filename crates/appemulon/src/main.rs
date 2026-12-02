@@ -59,6 +59,10 @@ enum Cmd {
         state_loads: Vec<(f64, appemulon_host::StateRequest)>,
         #[arg(long = "shot", hide = true, value_parser = parse_shot)]
         shots: Vec<(f64, PathBuf)>,
+        #[arg(long = "window-shot", hide = true, value_parser = parse_shot)]
+        window_shots: Vec<(f64, PathBuf)>,
+        #[arg(long = "key", hide = true, value_parser = parse_key)]
+        keys: Vec<Vec<(f64, String, bool)>>,
     },
     Compat {
         #[command(subcommand)]
@@ -108,6 +112,8 @@ fn main() -> ExitCode {
             state_saves,
             state_loads,
             shots,
+            window_shots,
+            keys,
         } => do_run(
             &input,
             &work,
@@ -120,7 +126,7 @@ fn main() -> ExitCode {
             pad.concat(),
             controls,
             render_scale,
-            StateFlags { dir: state_dir, script: state_saves.into_iter().chain(state_loads).collect(), shots },
+            StateFlags { dir: state_dir, script: state_saves.into_iter().chain(state_loads).collect(), shots, window_shots, keys: keys.concat() },
         ),
         Cmd::Compat { cmd } => return appemulon::compat::main(cmd),
     };
@@ -156,6 +162,10 @@ fn parse_shot(s: &str) -> Result<(f64, PathBuf), String> {
 
 fn parse_pad(s: &str) -> Result<Vec<(f64, appemulon_host::PadInput)>, String> {
     appemulon_host::parse_pad_script(s)
+}
+
+fn parse_key(s: &str) -> Result<Vec<(f64, String, bool)>, String> {
+    appemulon_host::parse_key_script(s)
 }
 
 fn do_info(input: &Path, work: &Path) -> Result<(), String> {
@@ -208,6 +218,8 @@ struct StateFlags {
     dir: Option<PathBuf>,
     script: Vec<(f64, appemulon_host::StateRequest)>,
     shots: Vec<(f64, PathBuf)>,
+    window_shots: Vec<(f64, PathBuf)>,
+    keys: Vec<(f64, String, bool)>,
 }
 
 struct RunFlags {
@@ -269,6 +281,8 @@ fn do_run(
     machine.options.states_dir = Some(states_dir);
     machine.options.state_script = states.script;
     machine.options.shots = states.shots;
+    machine.options.window_shots = states.window_shots;
+    machine.options.key_script = states.keys;
     machine.options.clock = Some(std::time::Instant::now());
     machine.run()
 }

@@ -43,13 +43,24 @@ pub fn pump_host(m: &mut Machine) {
     super::quartz::tick(m);
     super::compositor::tick(m);
     let now = m.now_seconds();
+    let typing = super::textinput::is_text_input(m, m.fw.uikit.first_responder);
     let Some(host) = m.fw.uikit.host.as_mut() else {
         return;
     };
+    host.set_typing(typing);
     let mut i = 0;
     while i < m.options.pad_script.len() {
         if now >= m.options.pad_script[i].0 {
             host.inject_pad(m.options.pad_script.remove(i).1);
+        } else {
+            i += 1;
+        }
+    }
+    let mut i = 0;
+    while i < m.options.key_script.len() {
+        if now >= m.options.key_script[i].0 {
+            let (_, name, down) = m.options.key_script.remove(i);
+            host.inject_key(&name, down);
         } else {
             i += 1;
         }
@@ -93,7 +104,6 @@ pub fn pump_host(m: &mut Machine) {
             appemulon_host::HostEvent::Text(t) => super::textinput::insert_text(m, &t),
             appemulon_host::HostEvent::Key(k) => super::textinput::key(m, k),
             appemulon_host::HostEvent::RotateDevice => rotate_device(m),
-            appemulon_host::HostEvent::Tilt(t) => m.fw.uikit.tilt = t.clamp(-1.0, 1.0),
             appemulon_host::HostEvent::Quit => terminate(m),
         }
     }

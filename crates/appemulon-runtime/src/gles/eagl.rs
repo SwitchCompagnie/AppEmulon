@@ -132,6 +132,17 @@ pub fn capture(m: &mut Machine) {
         let (_, path) = m.options.shots.remove(i);
         write_screenshot(m, &path);
     }
+    if let Some(i) = m.options.window_shots.iter().position(|(t, _)| wall >= *t) {
+        let (_, path) = m.options.window_shots.remove(i);
+        match m.fw.uikit.host.as_mut().and_then(|h| h.read_window()) {
+            Some((w, h, px)) => {
+                if let Err(e) = std::fs::write(&path, crate::uikit::png::encode(w, h, &px)) {
+                    eprintln!("[shot] cannot write {}: {e}", path.display());
+                }
+            }
+            None => eprintln!("[shot] the window cannot be read for {}", path.display()),
+        }
+    }
     let Some(path) = m.options.screenshot.clone() else {
         return;
     };
