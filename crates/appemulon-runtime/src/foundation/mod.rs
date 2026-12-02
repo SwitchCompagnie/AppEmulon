@@ -14,6 +14,9 @@ pub mod error;
 pub mod extras;
 pub mod exception;
 pub mod fileman;
+pub mod filecoord;
+pub mod fetched;
+pub mod momodel;
 pub mod invocation;
 pub mod scanner;
 pub mod urlcache;
@@ -115,6 +118,8 @@ pub struct State {
     pub default_time_zone: Id,
     pub sync: lock::SyncState,
     pub url_cache: Id,
+    pub file_presenters: Vec<Id>,
+    pub fetched_controllers: Vec<Id>,
 }
 
 pub fn log_line(m: &mut Machine, s: &str) {
@@ -617,4 +622,6 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     attributed::CLASSES,
     urlprotocol::CLASSES,
     coredata::CLASSES,
+    filecoord::CLASSES,
+    fetched::CLASSES,
 ];

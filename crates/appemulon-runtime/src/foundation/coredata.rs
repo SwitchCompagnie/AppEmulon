@@ -104,6 +104,7 @@ obj_prop!(e_hash_modifier, e_set_hash_modifier, "versionHashModifier", true);
 obj_prop!(e_properties, e_set_properties, "properties", true);
 obj_prop!(mm_entities, mm_set_entities, "entities", true);
 obj_prop!(mm_versions, mm_set_versions, "versionIdentifiers", true);
+obj_prop!(mm_templates, mm_set_templates, "fetchRequestTemplatesByName", true);
 obj_prop!(fr_entity_name, fr_set_entity_name, "entityName", true);
 obj_prop!(fr_predicate, fr_set_predicate, "predicate", false);
 obj_prop!(fr_sort, fr_set_sort, "sortDescriptors", true);
@@ -156,6 +157,30 @@ fn e_attributes_by_name(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = by_name(m, this);
     m.ret_u32(r);
+}
+
+fn mm_template(m: &mut Machine) {
+    let (this, _sel, name): (Id, Sel, Id) = m.args();
+    let t = bag_obj(m, this, "fetchRequestTemplatesByName");
+    let r = if t == NIL || name == NIL { NIL } else { msg(m, t, "objectForKey:", &[name]) };
+    m.ret_u32(r);
+}
+
+fn default_values(m: &mut Machine, entity: Id) -> Vec<(String, Id)> {
+    let props = bag_obj(m, entity, "properties");
+    if props == NIL {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for p in super::array::items_of(m, props) {
+        let n = bag_obj(m, p, "name");
+        let d = bag_obj(m, p, "defaultValue");
+        if n != NIL && d != NIL {
+            let name = to_rust(m, n);
+            out.push((name, d));
+        }
+    }
+    out
 }
 
 fn mm_entities_by_name(m: &mut Machine) {
@@ -302,8 +327,13 @@ fn mo_init(m: &mut Machine) {
         objc::raise_exception(m, "NSInvalidArgumentException", "-[NSManagedObject initWithEntity:insertIntoManagedObjectContext:]: nil entity");
     }
     ensure_accessors(m, entity);
+    let mut values = HashMap::new();
+    for (name, v) in default_values(m, entity) {
+        let v = objc::retain(m, v);
+        values.insert(name, v);
+    }
     let entity = objc::retain(m, entity);
-    m.objc.set_host(this, Managed { entity, context: ctx, values: HashMap::new() });
+    m.objc.set_host(this, Managed { entity, context: ctx, values });
     if ctx != NIL {
         objc::retain(m, this);
         if let Some(c) = m.objc.host_mut::<Context>(ctx) {
@@ -734,6 +764,7 @@ fn ctx_save(m: &mut Machine) {
     let note = super::notification::new_notification(m, name, this, info);
     objc::release(m, info);
     super::notification::post(m, note);
+    super::fetched::context_saved(m, this, &updated);
     crate::foundation::util::release_all(m, &deleted);
     m.ret_bool(true);
 }
@@ -1042,8 +1073,13 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "NSManagedObjectModel",
         superclass: Some("NSObject"),
-        class_methods: &[],
+        class_methods: &[("mergedModelFromBundles:", super::momodel::merged_model_from_bundles)],
         instance_methods: &[
+            ("initWithContentsOfURL:", super::momodel::init_with_contents_of_url),
+            ("initWithCoder:", super::momodel::init_with_coder),
+            ("fetchRequestTemplatesByName", mm_templates),
+            ("setFetchRequestTemplatesByName:", mm_set_templates),
+            ("fetchRequestTemplateForName:", mm_template),
             ("entities", mm_entities),
             ("setEntities:", mm_set_entities),
             ("entitiesByName", mm_entities_by_name),
