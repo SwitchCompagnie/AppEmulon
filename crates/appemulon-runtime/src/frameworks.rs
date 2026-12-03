@@ -167,6 +167,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     libc::passwd::FUNCTIONS,
     libc::sem::FUNCTIONS,
     libc::socket::FUNCTIONS,
+    libc::kqueue::FUNCTIONS,
     libc::uuid::FUNCTIONS,
     libc::wchar::FUNCTIONS,
     libc::asl::FUNCTIONS,

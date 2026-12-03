@@ -961,6 +961,10 @@ fn mutex_unlock(m: &mut Machine) {
     tail_to(m, "_pthread_mutex_unlock", &[this]);
 }
 
+fn hardware_concurrency(m: &mut Machine) {
+    m.ret_u32(1);
+}
+
 fn recursive_mutex_ctor(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     crate::libc::sync::init_mutex(m, this, true);
@@ -1003,6 +1007,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__15mutexD2Ev", mutex_dtor),
     ("__ZNSt3__15mutex4lockEv", mutex_lock),
     ("__ZNSt3__15mutex6unlockEv", mutex_unlock),
+    ("__ZNSt3__16thread20hardware_concurrencyEv", hardware_concurrency),
     ("__ZNSt3__15mutex8try_lockEv", mutex_try_lock),
     ("__ZNSt3__115recursive_mutexC1Ev", recursive_mutex_ctor),
     ("__ZNSt3__115recursive_mutexC2Ev", recursive_mutex_ctor),

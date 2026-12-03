@@ -13,6 +13,7 @@ pub enum Fd {
     Socket(SocketState),
     Random,
     Pipe { rx: Option<u32>, tx: Option<u32>, nonblocking: bool, socket: bool },
+    Kqueue(u32),
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -22,7 +23,7 @@ pub struct PipeBuf {
     pub writers: u32,
 }
 
-const PIPE_CAPACITY: usize = 16384;
+pub const PIPE_CAPACITY: usize = 16384;
 const EAGAIN: i32 = 35;
 const EPIPE: i32 = 32;
 
@@ -236,6 +237,7 @@ fn close(m: &mut Machine) {
             crate::net::sock::close(h);
         }
         pipe_ref(m, &f, -1);
+        super::kqueue::fd_closed(m, fd, &f);
         m.ret_i32(0);
     } else {
         set_errno(m, 9);
@@ -253,7 +255,7 @@ pub fn pread_fd(m: &mut Machine, fd: i32, buf: GuestPtr, n: u32, off: i64) -> Re
             f.seek(std::io::SeekFrom::Start(cur)).map_err(|_| 22)?;
             k
         }
-        Some(Fd::Socket(_) | Fd::Random | Fd::Pipe { .. }) => return Err(29),
+        Some(Fd::Socket(_) | Fd::Random | Fd::Pipe { .. } | Fd::Kqueue(_)) => return Err(29),
         None => return Err(9),
     };
     m.mem_mut().write_bytes(buf, &tmp[..r]);
@@ -288,6 +290,10 @@ fn read(m: &mut Machine) {
         Some(Fd::File(f)) => f.read(&mut tmp).map(|k| k as i32).unwrap_or(-1),
         Some(Fd::Random) => unreachable!("/dev/urandom reads are served before file reads"),
         Some(Fd::Pipe { .. }) => unreachable!("pipe reads are served before file reads"),
+        Some(Fd::Kqueue(_)) => {
+            set_errno(m, 6);
+            -1
+        }
         Some(Fd::Socket(_)) => {
             set_errno(m, 57);
             -1
@@ -336,7 +342,7 @@ fn pread(m: &mut Machine) {
                 }
             }
         }
-        Some(Fd::Socket(_) | Fd::Random | Fd::Pipe { .. }) => {
+        Some(Fd::Socket(_) | Fd::Random | Fd::Pipe { .. } | Fd::Kqueue(_)) => {
             set_errno(m, 29);
             -1
         }
@@ -376,7 +382,7 @@ fn pwrite(m: &mut Machine) {
                 }
             }
         }
-        Some(Fd::Socket(_) | Fd::Random | Fd::Pipe { .. }) => {
+        Some(Fd::Socket(_) | Fd::Random | Fd::Pipe { .. } | Fd::Kqueue(_)) => {
             set_errno(m, 29);
             -1
         }
@@ -422,6 +428,10 @@ pub fn write_fd(m: &mut Machine, fd: i32, data: &[u8]) -> i32 {
             Some(Fd::File(f)) => f.write(data).map(|k| k as i32).unwrap_or(-1),
             Some(Fd::Random) => n as i32,
             Some(Fd::Pipe { .. }) => unreachable!("pipe writes are served before file writes"),
+            Some(Fd::Kqueue(_)) => {
+                set_errno(m, 6);
+                -1
+            }
             Some(Fd::Socket(_)) => {
                 set_errno(m, 57);
                 -1
@@ -1483,6 +1493,7 @@ fn dup2(m: &mut Machine) {
         },
         Some(Fd::Random) => Fd::Random,
         Some(Fd::Pipe { rx, tx, nonblocking, socket }) => Fd::Pipe { rx: *rx, tx: *tx, nonblocking: *nonblocking, socket: *socket },
+        Some(Fd::Kqueue(id)) => Fd::Kqueue(*id),
         Some(Fd::Socket(_)) => m.crash("dup2 of a socket is not implemented yet"),
         None if (0..3).contains(&old) => m.crash("dup2 of a standard stream is not implemented yet"),
         None => {
@@ -1494,6 +1505,7 @@ fn dup2(m: &mut Machine) {
     super::posix::pipe_ref(m, &copy, 1);
     if let Some(old_fd) = m.fw.libc.fds.insert(new, copy) {
         super::posix::pipe_ref(m, &old_fd, -1);
+        super::kqueue::fd_closed(m, new, &old_fd);
     }
     m.ret_i32(new);
 }

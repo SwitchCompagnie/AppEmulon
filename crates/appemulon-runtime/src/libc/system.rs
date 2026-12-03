@@ -325,6 +325,7 @@ fn signal(m: &mut Machine) {
 }
 
 pub fn deliver_signal(m: &mut Machine, sig: i32) {
+    super::kqueue::note_signal(m, sig);
     let [handler, _, flags] = super::signals::signal_action(m, sig);
     match handler {
         1 => {}
