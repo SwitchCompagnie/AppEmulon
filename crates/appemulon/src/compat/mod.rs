@@ -5,6 +5,7 @@ pub mod games_md;
 pub mod ipa;
 pub mod observe;
 pub mod report;
+pub mod resources;
 pub mod run;
 pub mod scan;
 pub mod score;
