@@ -252,8 +252,8 @@ ipa = "Ninja-(com.ketchapp.ninja)-1.1.1-(iOS_6.0)-72bfdb2314eed35527ad8e45ac31c3
 frames = 600
 verified = true
 reference = true
-missing = ["_NSStrokeColorAttributeName", "_NSStrokeWidthAttributeName", "__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE", "__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", "__ZNSt3__111regex_errorD1Ev", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", "__ZNSt3__115__get_classnameEPKcb", "__ZNSt3__115__thread_structC1Ev", "__ZNSt3__115__thread_structD1Ev", "__ZNSt3__119__thread_local_dataEv", "__ZNSt3__120__get_collation_nameEPKc", "__ZNSt3__120__throw_system_errorEiPKc", "__ZNSt3__16thread4joinEv", "__ZNSt3__16threadD1Ev", "__ZTINSt3__111regex_errorE", "_deflateParams", "_getattrlist", "_inflateSync", "_kCFStreamNetworkServiceType", "_kCFStreamNetworkServiceTypeVoIP", "_kCFStreamSSLAllowsExpiredRoots", "_kCFStreamSSLIsServer", "@selector(adContentSize)", "@selector(adMobInfo)", "@selector(appearance)", "@selector(attributedText)", "@selector(bannerView:renderRawHTMLAd:)", "@selector(buttonA)", "@selector(buttonB)"]
-missing_total = 128
+missing = ["_NSStrokeColorAttributeName", "_NSStrokeWidthAttributeName", "__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE", "__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", "__ZNSt3__111regex_errorD1Ev", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", "__ZNSt3__115__get_classnameEPKcb", "__ZNSt3__115__thread_structC1Ev", "__ZNSt3__115__thread_structD1Ev", "__ZNSt3__119__thread_local_dataEv", "__ZNSt3__120__get_collation_nameEPKc", "__ZNSt3__120__throw_system_errorEiPKc", "__ZNSt3__16thread4joinEv", "__ZNSt3__16threadD1Ev", "__ZTINSt3__111regex_errorE", "_deflateParams", "_getattrlist", "_inflateSync", "_kCFStreamNetworkServiceType", "_kCFStreamNetworkServiceTypeVoIP", "_kCFStreamSSLIsServer", "@selector(adContentSize)", "@selector(adMobInfo)", "@selector(appearance)", "@selector(attributedText)", "@selector(bannerView:renderRawHTMLAd:)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)"]
+missing_total = 127
 
 [[game]]
 name = "Zombie Carnaval"
@@ -1032,8 +1032,8 @@ ipa = "FarmVille by Zynga [Zynga] (v2.01 Univ LP os30).rc333_616.ipa"
 frames = 600
 verified = true
 reference = true
-missing = ["_ABRecordCopyCompositeName", "_NSDefaultMallocZone", "_NSZoneMalloc", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(actionId)", "@selector(allowedItems)", "@selector(allowedKeyword)", "@selector(assetComponentName)", "@selector(assetComponentNames)", "@selector(awakeAfterUsingCoder:)", "@selector(categoryId)", "@selector(containerDefinition)", "@selector(contentStretch)", "@selector(defaultFriendAction)", "@selector(defaultItems)", "@selector(defaultPlayerAction)", "@selector(defaultState)", "@selector(definitionId)", "@selector(dialogCompleteWithUrl:)", "@selector(durationsByState)", "@selector(expansionLevel)", "@selector(expansionStr)", "@selector(friendActions)", "@selector(fvClassName)", "@selector(iconImage)", "@selector(imageButtonFailedToLoadImage:error:)", "@selector(imageButtonLoadedImage:)"]
-missing_total = 180
+missing = ["_NSDefaultMallocZone", "_NSZoneMalloc", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(actionId)", "@selector(allowedItems)", "@selector(allowedKeyword)", "@selector(assetComponentName)", "@selector(assetComponentNames)", "@selector(awakeAfterUsingCoder:)", "@selector(categoryId)", "@selector(containerDefinition)", "@selector(contentStretch)", "@selector(defaultFriendAction)", "@selector(defaultItems)", "@selector(defaultPlayerAction)", "@selector(defaultState)", "@selector(definitionId)", "@selector(dialogCompleteWithUrl:)", "@selector(durationsByState)", "@selector(expansionLevel)", "@selector(expansionStr)", "@selector(friendActions)", "@selector(fvClassName)", "@selector(iconImage)", "@selector(imageButtonFailedToLoadImage:error:)", "@selector(imageButtonLoadedImage:)", "@selector(imageViewFailedToLoadImage:error:)"]
+missing_total = 178
 
 [[game]]
 name = "Mafia Wars"
@@ -1256,7 +1256,7 @@ frames = 600
 taps = ["512,384,12"]
 verified = true
 reference = true
-missing = ["_fwide", "_h_errno", "_pthread_condattr_setpshared", "@selector(onSocket:wantsRunLoopForNewSocket:)", "@selector(performSelector:target:argument:order:modes:)", "@selector(proxyForJson)"]
+missing = ["_fwide", "_h_errno", "_pthread_condattr_setpshared", "@selector(onSocket:wantsRunLoopForNewSocket:)", "@selector(proxyForJson)"]
 
 [[game]]
 name = "RollerCoaster Tycoon 4 Mobile"
