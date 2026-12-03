@@ -1362,12 +1362,12 @@ pub fn dump_tree(m: &mut Machine) {
 
 fn dump_view(m: &mut Machine, v: Id, depth: usize) {
     let Some(d) = m.objc.host::<ViewData>(v) else { return };
-    let (b, c, hidden, alpha, bg, subs) = (d.bounds, d.center, d.hidden, d.alpha, d.background, d.subviews.clone());
+    let (b, c, hidden, alpha, bg, subs, interaction) = (d.bounds, d.center, d.hidden, d.alpha, d.background, d.subviews.clone(), d.interaction);
     let cls = objc::isa(m, v);
     let name = m.objc.class_name(cls).to_string();
     let color = m.objc.host::<super::color::ColorData>(bg).map(|c| format!(" bg=({:.2},{:.2},{:.2},{:.2})", c.r, c.g, c.b, c.a)).unwrap_or_default();
     let line = format!("[views] {}{name} {v:#x} center=({:.0},{:.0}) size=({:.0}x{:.0}){}{}{}
-", "  ".repeat(depth), c.x, c.y, b.w, b.h, if hidden { " hidden" } else { "" }, if alpha < 1.0 { format!(" alpha={alpha:.2}") } else { String::new() }, color);
+", "  ".repeat(depth), c.x, c.y, b.w, b.h, if hidden { " hidden" } else if !interaction { " no-touch" } else { "" }, if alpha < 1.0 { format!(" alpha={alpha:.2}") } else { String::new() }, color);
     crate::libc::write_stderr(line.as_bytes());
     for s in subs {
         dump_view(m, s, depth + 1);

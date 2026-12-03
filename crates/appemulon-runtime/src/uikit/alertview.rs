@@ -132,8 +132,8 @@ fn alert_show(m: &mut Machine) {
     if objc::responds_to(m, delegate, "willPresentAlertView:") {
         msg(m, delegate, "willPresentAlertView:", &[this]);
     }
-    if objc::responds_to(m, delegate, "didPresentAlertView:") {
-        msg(m, delegate, "didPresentAlertView:", &[this]);
+    if !alert(m, this).visible {
+        return;
     }
     let title = alert(m, this).title;
     let message = alert(m, this).message;
@@ -142,6 +142,9 @@ fn alert_show(m: &mut Machine) {
     let msgtxt = to_rust(m, message);
     let labels: Vec<String> = buttons.iter().map(|b| to_rust(m, *b)).collect();
     super::alert_dialog::show(m, this, &t, &msgtxt, &labels);
+    if objc::responds_to(m, delegate, "didPresentAlertView:") {
+        msg(m, delegate, "didPresentAlertView:", &[this]);
+    }
 }
 
 pub fn dismiss_alert(m: &mut Machine, this: Id, index: i32) {
