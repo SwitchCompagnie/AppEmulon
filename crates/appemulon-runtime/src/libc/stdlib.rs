@@ -590,10 +590,48 @@ fn arc4random_uniform(m: &mut Machine) {
     }
 }
 
+pub fn environ_cell(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.environ_cell == 0 {
+        m.fw.libc.environ_cell = m.alloc_static(4);
+        publish_environ(m);
+    }
+    m.fw.libc.environ_cell
+}
+
+pub fn publish_environ(m: &mut Machine) {
+    let cell = m.fw.libc.environ_cell;
+    if cell != 0 {
+        let v = m.fw.libc.environ;
+        m.mem_mut().write_u32(cell, v);
+    }
+}
+
+fn current_environ(m: &mut Machine) -> GuestPtr {
+    let cell = m.fw.libc.environ_cell;
+    if cell != 0 {
+        m.fw.libc.environ = m.mem().read_u32(cell);
+    }
+    m.fw.libc.environ
+}
+
+fn environ_entries(m: &mut Machine) -> Vec<GuestPtr> {
+    let mut p = current_environ(m);
+    let mut entries = Vec::new();
+    while p != 0 {
+        let e = m.mem().read_u32(p);
+        if e == 0 {
+            break;
+        }
+        entries.push(e);
+        p += 4;
+    }
+    entries
+}
+
 fn getenv(m: &mut Machine) {
     let (name,): (GuestPtr,) = m.args();
     let key = m.mem().cstr(name);
-    let mut p = m.fw.libc.environ;
+    let mut p = current_environ(m);
     while p != 0 {
         let entry = m.mem().read_u32(p);
         if entry == 0 {
@@ -616,12 +654,34 @@ fn getenv(m: &mut Machine) {
 }
 
 fn setenv(m: &mut Machine) {
-    let (name, value, _overwrite): (GuestPtr, GuestPtr, i32) = m.args();
-    let key = m.mem().cstr(name);
-    let val = m.mem().cstr(value);
-    let p = m.heap.alloc(val.len() as u32 + 1);
-    m.mem_mut().write_cstr(p, val.as_bytes());
-    m.fw.libc.env.insert(key, p);
+    let (name, value, overwrite): (GuestPtr, GuestPtr, i32) = m.args();
+    let key = if name == 0 { String::new() } else { m.mem().cstr(name) };
+    if key.is_empty() || key.contains('=') {
+        set_errno(m, EINVAL);
+        m.ret_i32(-1);
+        return;
+    }
+    let val = if value == 0 { String::new() } else { m.mem().cstr(value) };
+    let prefix = format!("{key}=");
+    let entries = environ_entries(m);
+    let exists = entries.iter().any(|e| m.mem().cstr(*e).starts_with(&prefix));
+    if exists && overwrite == 0 {
+        m.ret_i32(0);
+        return;
+    }
+    let line = format!("{prefix}{val}");
+    let entry = m.heap.alloc(line.len() as u32 + 1);
+    m.mem_mut().write_cstr(entry, line.as_bytes());
+    let mut kept: Vec<GuestPtr> = entries.into_iter().filter(|e| !m.mem().cstr(*e).starts_with(&prefix)).collect();
+    kept.push(entry);
+    kept.push(0);
+    let array = m.heap.alloc(kept.len() as u32 * 4);
+    for (i, e) in kept.iter().enumerate() {
+        m.mem_mut().write_u32(array + i as u32 * 4, *e);
+    }
+    m.fw.libc.environ = array;
+    publish_environ(m);
+    m.fw.libc.env.insert(key, entry + prefix.len() as u32);
     m.ret_i32(0);
 }
 
@@ -963,18 +1023,9 @@ fn unsetenv(m: &mut Machine) {
         return;
     }
     m.fw.libc.env.remove(&key);
+    let entries = environ_entries(m);
     let base = m.fw.libc.environ;
     if base != 0 {
-        let mut entries = Vec::new();
-        let mut p = base;
-        loop {
-            let e = m.mem().read_u32(p);
-            if e == 0 {
-                break;
-            }
-            entries.push(e);
-            p += 4;
-        }
         let prefix = format!("{key}=");
         let kept: Vec<u32> = entries.iter().copied().filter(|e| !m.mem().cstr(*e).starts_with(&prefix)).collect();
         for (i, e) in kept.iter().chain(std::iter::once(&0)).enumerate() {
@@ -982,4 +1033,38 @@ fn unsetenv(m: &mut Machine) {
         }
     }
     m.ret_i32(0);
+}
+
+#[cfg(test)]
+mod tests {
+    fn environ_lines(b: &mut crate::testbench::Bench) -> Vec<String> {
+        let cell = super::environ_cell(&mut b.m);
+        let mut p = b.read_u32(cell);
+        let mut out = Vec::new();
+        while p != 0 && b.read_u32(p) != 0 {
+            let e = b.read_u32(p);
+            out.push(b.read_cstr(e));
+            p += 4;
+        }
+        out
+    }
+
+    #[test]
+    fn environ_follows_setenv_and_unsetenv() {
+        let mut b = crate::testbench::Bench::new();
+        let name = b.cstr("APPEMULON_K");
+        let one = b.cstr("one");
+        let two = b.cstr("two");
+        assert_eq!(b.call_u32("_setenv", &[name, one, 0]), 0);
+        assert!(environ_lines(&mut b).contains(&"APPEMULON_K=one".to_string()));
+        b.call_u32("_setenv", &[name, two, 0]);
+        let got = b.call_u32("_getenv", &[name]);
+        assert_eq!(b.read_cstr(got), "one");
+        b.call_u32("_setenv", &[name, two, 1]);
+        let lines = environ_lines(&mut b);
+        assert!(lines.contains(&"APPEMULON_K=two".to_string()) && !lines.contains(&"APPEMULON_K=one".to_string()));
+        b.call_u32("_unsetenv", &[name]);
+        assert!(!environ_lines(&mut b).iter().any(|l| l.starts_with("APPEMULON_K=")));
+        assert_eq!(b.call_u32("_getenv", &[name]), 0);
+    }
 }

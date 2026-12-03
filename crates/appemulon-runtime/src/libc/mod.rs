@@ -56,6 +56,8 @@ pub struct State {
     pub uregex: uregex::State,
     pub block_imps: std::collections::HashMap<GuestPtr, GuestPtr>,
     pub environ: GuestPtr,
+    #[serde(default)]
+    pub environ_cell: GuestPtr,
     pub errno_ptr: GuestPtr,
     pub sjlj_cell: GuestPtr,
     #[serde(with = "crate::savestate::static_keys")]
@@ -577,5 +579,6 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("___stderrp", stderrp),
     ("___stdoutp", stdoutp),
     ("___stdinp", stdinp),
+    ("_environ", stdlib::environ_cell),
     ("__DefaultRuneLocale", default_rune_locale),
 ];

@@ -207,6 +207,45 @@ fn fopen(m: &mut Machine) {
     }
 }
 
+fn fdopen(m: &mut Machine) {
+    let (fd, mode): (i32, GuestPtr) = m.args();
+    let mode = m.mem().cstr(mode);
+    if parse_mode(&mode).is_none() {
+        super::set_errno(m, 22);
+        m.ret_u32(0);
+        return;
+    }
+    let stream = match fd {
+        0 => Stream::Stdin,
+        1 => Stream::Stdout,
+        2 => Stream::Stderr,
+        _ => match m.fw.libc.fds.get(&fd) {
+            Some(super::posix::Fd::File(file)) => match file.try_clone() {
+                Ok(c) => Stream::Disk(c),
+                Err(_) => {
+                    super::set_errno(m, 24);
+                    m.ret_u32(0);
+                    return;
+                }
+            },
+            Some(_) => {
+                super::set_errno(m, 22);
+                m.ret_u32(0);
+                return;
+            }
+            None => {
+                super::set_errno(m, 9);
+                m.ret_u32(0);
+                return;
+            }
+        },
+    };
+    let f = alloc_file_struct(m);
+    m.mem_mut().write_u16(f + 14, fd as u16);
+    m.fw.libc.files.insert(f, GuestFile { stream, eof: false, error: false, unget: Vec::new(), fd });
+    m.ret_u32(f);
+}
+
 pub fn write_to_file(m: &mut Machine, f: GuestPtr, data: &[u8]) {
     stream_write(file(m, f), data);
 }
@@ -797,6 +836,8 @@ fn rename(m: &mut Machine) {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_fopen", fopen),
+    ("_fopen$DARWIN_EXTSN", fopen),
+    ("_fdopen", fdopen),
     ("_fclose", fclose),
     ("_fread", fread),
     ("_fwrite", fwrite),
@@ -1025,4 +1066,30 @@ fn vasprintf(m: &mut Machine) {
     m.mem_mut().write_u8(p + out.len() as u32, 0);
     m.mem_mut().write_u32(ret, p);
     m.ret_i32(out.len() as i32);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn fdopen_wraps_an_open_descriptor() {
+        let mut b = crate::testbench::Bench::new();
+        let p = format!("{}/tmp/fdopen.txt", b.m.fs.guest_home());
+        let path = b.cstr(&p);
+        let fd = b.call_u32("_open", &[path, 0x602, 0o644]);
+        assert!((fd as i32) >= 3);
+        let w = b.cstr("w");
+        let f = b.call_u32("_fdopen", &[fd, w]);
+        assert_ne!(f, 0);
+        let text = b.cstr("hello");
+        b.call_u32("_fputs", &[text, f]);
+        assert_eq!(b.call_u32("_fclose", &[f]), 0);
+        let r = b.cstr("r");
+        let g = b.call_u32("_fopen$DARWIN_EXTSN", &[path, r]);
+        assert_ne!(g, 0);
+        let buf = b.alloc(16);
+        b.call_u32("_fgets", &[buf, 16, g]);
+        assert_eq!(b.read_cstr(buf), "hello");
+        b.call_u32("_fclose", &[g]);
+        assert_eq!(b.call_u32("_fdopen", &[999, w]), 0);
+    }
 }

@@ -967,6 +967,26 @@ fn gethostbyname(m: &mut Machine) {
         m.ret_u32(0);
         return;
     };
+    let h = fill_hostent(m, n, addr);
+    m.ret_u32(h);
+}
+
+fn gethostbyaddr(m: &mut Machine) {
+    let (addr, len, family): (GuestPtr, u32, i32) = m.args();
+    if family == 2 && len == 4 && addr != 0 {
+        let b = m.mem().bytes(addr, 4).to_vec();
+        let ip = std::net::Ipv4Addr::new(b[0], b[1], b[2], b[3]);
+        if ip.is_loopback() {
+            let h = fill_hostent(m, "localhost".to_string(), ip);
+            m.ret_u32(h);
+            return;
+        }
+    }
+    m.fw.libc.h_errno = 1;
+    m.ret_u32(0);
+}
+
+fn fill_hostent(m: &mut Machine, n: String, addr: std::net::Ipv4Addr) -> GuestPtr {
     if m.fw.libc.hostent == 0 {
         m.fw.libc.hostent = m.alloc_static(20 + 4 + 8 + 4 + 256);
     }
@@ -988,7 +1008,7 @@ fn gethostbyname(m: &mut Machine) {
     mem.write_u32(h + 8, 2);
     mem.write_u32(h + 12, 4);
     mem.write_u32(h + 16, list);
-    m.ret_u32(h);
+    h
 }
 
 fn getservbyname(m: &mut Machine) {
@@ -1046,6 +1066,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_select", select),
     ("_select$DARWIN_EXTSN", select),
     ("_gethostbyname", gethostbyname),
+    ("_gethostbyaddr", gethostbyaddr),
     ("_herror", herror),
     ("_hstrerror", hstrerror),
     ("_getservbyname", getservbyname),
@@ -1068,6 +1089,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_mprotect", mprotect),
     ("_readlink", readlink),
     ("_gethostname", gethostname),
+    ("_getdomainname", getdomainname),
     ("_writev", writev),
     ("_chmod", chmod),
     ("_dup2", dup2),
@@ -1358,6 +1380,19 @@ fn readlink(m: &mut Machine) {
     }
 }
 
+fn getdomainname(m: &mut Machine) {
+    let (buf, len): (GuestPtr, i32) = m.args();
+    let host = crate::uikit::device_model();
+    let domain = host.split_once('.').map(|(_, d)| d).unwrap_or("").as_bytes();
+    if len < 0 || (len as usize) <= domain.len() {
+        super::set_errno(m, 22);
+        m.ret_i32(-1);
+        return;
+    }
+    m.mem_mut().write_cstr(buf, domain);
+    m.ret_i32(0);
+}
+
 fn gethostname(m: &mut Machine) {
     let (buf, len): (GuestPtr, u32) = m.args();
     let name = crate::uikit::device_model().as_bytes();
@@ -1615,5 +1650,25 @@ fn utime(m: &mut Machine) {
             set_errno(m, EPERM);
             m.ret_i32(-1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reverse_lookup_and_domain_name() {
+        let mut b = crate::testbench::Bench::new();
+        let lo = b.bytes(&[127, 0, 0, 1]);
+        let h = b.call_u32("_gethostbyaddr", &[lo, 4, 2]);
+        assert_ne!(h, 0);
+        let name = b.read_u32(h);
+        assert_eq!(b.read_cstr(name), "localhost");
+        let other = b.bytes(&[192, 0, 2, 1]);
+        assert_eq!(b.call_u32("_gethostbyaddr", &[other, 4, 2]), 0);
+        assert_eq!(b.m.fw.libc.h_errno, 1);
+        let buf = b.alloc(64);
+        assert_eq!(b.call_u32("_getdomainname", &[buf, 64]), 0);
+        let host = crate::uikit::device_model();
+        assert_eq!(b.read_cstr(buf), host.split_once('.').map(|(_, d)| d).unwrap_or(""));
     }
 }
