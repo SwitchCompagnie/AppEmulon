@@ -49,6 +49,97 @@ pub struct HttpState {
 pub enum Source {
     Socket { link: Link, fd: Option<(i32, HostSock)>, native: Option<(i32, HostSock)> },
     Http(Box<HttpState>),
+    Bound(BoundState),
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct BoundState {
+    peer: Id,
+    buf: VecDeque<u8>,
+    cap: usize,
+    writer_closed: bool,
+}
+
+fn bound_stream(peer: Id, cap: usize, write: bool) -> NetStream {
+    let state = BoundState { peer, buf: VecDeque::new(), cap, writer_closed: false };
+    NetStream { source: Source::Bound(state), write, fired: 0, armed: false, perform_pending: false, err: None, acquired: false }
+}
+
+fn bound_of(m: &Machine, s: Id) -> Option<(&BoundState, bool)> {
+    let n = m.objc.host::<ReadStream>(s)?.net.as_ref()?;
+    match &n.source {
+        Source::Bound(b) => Some((b, n.write)),
+        _ => None,
+    }
+}
+
+fn bound_mut(m: &mut Machine, s: Id) -> Option<&mut BoundState> {
+    match net(m, s).map(|n| &mut n.source) {
+        Some(Source::Bound(b)) => Some(b),
+        _ => None,
+    }
+}
+
+fn bound_free(m: &Machine, writer: Id) -> Option<usize> {
+    let (b, _) = bound_of(m, writer)?;
+    if b.peer == NIL {
+        return None;
+    }
+    let reader_status = m.objc.host::<ReadStream>(b.peer).map(|r| r.status)?;
+    if reader_status == ST_CLOSED || reader_status == ST_ERROR {
+        return None;
+    }
+    let (r, _) = bound_of(m, b.peer)?;
+    Some(r.cap.saturating_sub(r.buf.len()))
+}
+
+fn bound_readable(m: &Machine, reader: Id) -> bool {
+    bound_of(m, reader).is_none_or(|(b, _)| !b.buf.is_empty() || b.writer_closed)
+}
+
+fn bound_refresh(m: &mut Machine, s: Id, st: u32) {
+    let Some((write, empty, writer_closed)) = bound_of(m, s).map(|(b, w)| (w, b.buf.is_empty(), b.writer_closed)) else { return };
+    if write {
+        if st == ST_OPEN && bound_free(m, s).is_none() {
+            fail(m, s, (DOMAIN_POSIX, 32));
+        }
+        return;
+    }
+    if st == ST_OPEN && writer_closed && empty {
+        set_status(m, s, ST_AT_END);
+    }
+}
+
+fn bound_detach(m: &mut Machine, s: Id) {
+    let Some((peer, write)) = bound_of(m, s).map(|(b, w)| (b.peer, w)) else { return };
+    if let Some(b) = bound_mut(m, s) {
+        b.peer = NIL;
+    }
+    if peer == NIL {
+        return;
+    }
+    if let Some(b) = bound_mut(m, peer) {
+        b.peer = NIL;
+        if write {
+            b.writer_closed = true;
+        }
+    }
+}
+
+pub fn create_bound_pair(m: &mut Machine) {
+    let (_alloc, read_out, write_out, size): (GuestPtr, GuestPtr, GuestPtr, i32) = m.args();
+    let cap = size.max(1) as usize;
+    let r = super::cfsocket::new_socket_stream(m, "__CFSocketReadStream", Some(bound_stream(NIL, cap, false)));
+    let w = super::cfsocket::new_socket_stream(m, "__CFSocketWriteStream", Some(bound_stream(r, cap, true)));
+    if let Some(b) = bound_mut(m, r) {
+        b.peer = w;
+    }
+    if read_out != 0 {
+        m.mem_mut().write_u32(read_out, r);
+    }
+    if write_out != 0 {
+        m.mem_mut().write_u32(write_out, w);
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -107,6 +198,7 @@ fn available(m: &Machine, s: Id) -> usize {
     match m.objc.host::<ReadStream>(s).and_then(|r| r.net.as_ref()).map(|n| &n.source) {
         Some(Source::Socket { link, .. }) => link.available(),
         Some(Source::Http(h)) => h.buf.len(),
+        Some(Source::Bound(b)) => b.buf.len(),
         None => 0,
     }
 }
@@ -114,6 +206,7 @@ fn available(m: &Machine, s: Id) -> usize {
 fn writable(m: &Machine, s: Id) -> bool {
     match m.objc.host::<ReadStream>(s).and_then(|r| r.net.as_ref()).map(|n| &n.source) {
         Some(Source::Socket { link, .. }) => link.can_write(),
+        Some(Source::Bound(_)) => bound_free(m, s).is_some_and(|f| f > 0),
         _ => false,
     }
 }
@@ -184,6 +277,10 @@ pub fn refresh(m: &mut Machine, s: Id) {
             next = ST_AT_END;
         }
         set_status(m, s, next);
+        return;
+    }
+    if bound_of(m, s).is_some() {
+        bound_refresh(m, s, st);
         return;
     }
     let Some(job) = job_of(m, s) else { return };
@@ -507,6 +604,14 @@ pub fn open(m: &mut Machine, s: Id) -> bool {
         set_status(m, s, ST_OPENING);
         return true;
     }
+    if bound_of(m, s).is_some() {
+        if let Some(n) = net(m, s) {
+            n.armed = true;
+        }
+        set_status(m, s, ST_OPEN);
+        refresh(m, s);
+        return true;
+    }
     let (job, len) = match build_request(m, s) {
         Ok((req, len)) => (Job::start(req), len),
         Err(f) => (Job::failed(f), 0),
@@ -562,7 +667,11 @@ pub fn close(m: &mut Machine, s: Id) {
                     j.cancel();
                 }
             }
+            Source::Bound(_) => {}
         }
+    }
+    if bound_of(m, s).is_some_and(|(_, w)| w) {
+        bound_detach(m, s);
     }
     for (fd, owner) in to_close {
         close_fd(m, fd, &owner);
@@ -571,6 +680,7 @@ pub fn close(m: &mut Machine, s: Id) {
 }
 
 pub fn dealloc(m: &mut Machine, s: Id) -> Vec<Id> {
+    bound_detach(m, s);
     let Some(n) = net(m, s) else { return Vec::new() };
     let acquired = std::mem::replace(&mut n.acquired, false);
     match &mut n.source {
@@ -586,6 +696,7 @@ pub fn dealloc(m: &mut Machine, s: Id) -> Vec<Id> {
             }
             vec![std::mem::replace(&mut h.response, NIL), std::mem::replace(&mut h.body_stream, NIL)]
         }
+        Source::Bound(_) => Vec::new(),
     }
 }
 
@@ -617,6 +728,10 @@ pub fn read(m: &mut Machine, s: Id, buf: GuestPtr, len: u32) -> Option<i32> {
                             let k = (len as usize).min(h.buf.len());
                             h.buf.drain(..k).collect()
                         }
+                        Source::Bound(b) => {
+                            let k = (len as usize).min(b.buf.len());
+                            b.buf.drain(..k).collect()
+                        }
                     }
                 }
                 None => Vec::new(),
@@ -632,6 +747,8 @@ pub fn read(m: &mut Machine, s: Id, buf: GuestPtr, len: u32) -> Option<i32> {
             Box::new(move |_| link.readable())
         } else if let Some(job) = job_of(m, s) {
             Box::new(move |_| job.has_events() || job.complete())
+        } else if bound_of(m, s).is_some() {
+            Box::new(move |m| bound_readable(m, s))
         } else {
             return Some(-1);
         };
@@ -648,6 +765,9 @@ pub fn write(m: &mut Machine, s: Id, buf: GuestPtr, len: u32) -> Option<i32> {
         let st = status(m, s);
         if st == ST_NOT_OPEN || st == ST_CLOSED || st == ST_ERROR {
             return Some(-1);
+        }
+        if bound_of(m, s).is_some() {
+            return bound_write(m, s, buf, len);
         }
         let Some(link) = link_of(m, s) else {
             return Some(-1);
@@ -666,6 +786,34 @@ pub fn write(m: &mut Machine, s: Id, buf: GuestPtr, len: u32) -> Option<i32> {
             }
         }
         match crate::net::wait(m, "CFWriteStreamWrite", None, move |_| link.write_settled()) {
+            Wait::Blocked => return None,
+            Wait::Ready | Wait::TimedOut => {}
+        }
+    }
+}
+
+fn bound_write(m: &mut Machine, s: Id, buf: GuestPtr, len: u32) -> Option<i32> {
+    if len == 0 {
+        return Some(0);
+    }
+    loop {
+        let Some(free) = bound_free(m, s) else {
+            fail(m, s, (DOMAIN_POSIX, 32));
+            return Some(-1);
+        };
+        if free > 0 {
+            let k = (len as usize).min(free);
+            let data = m.mem().bytes(buf, k as u32).to_vec();
+            let reader = bound_of(m, s).map(|(b, _)| b.peer).unwrap_or(NIL);
+            if let Some(r) = bound_mut(m, reader) {
+                r.buf.extend(data);
+            }
+            if let Some(n) = net(m, s) {
+                n.armed = true;
+            }
+            return Some(k as i32);
+        }
+        match crate::net::wait(m, "CFWriteStreamWrite", None, move |m| bound_free(m, s) != Some(0)) {
             Wait::Blocked => return None,
             Wait::Ready | Wait::TimedOut => {}
         }
@@ -777,4 +925,42 @@ pub(crate) fn stream_dealloc(m: &mut Machine) {
         crate::foundation::util::release_all(m, &all);
     }
     free_object(m, this);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn bound_pair_transfers_and_ends() {
+        let mut b = Bench::new();
+        let out = b.alloc(8);
+        b.call("_CFStreamCreateBoundPair", &[0, out, out + 4, 8]);
+        let r = b.read_u32(out);
+        let w = b.read_u32(out + 4);
+        assert!(r != 0 && w != 0);
+        assert_eq!(b.call_u32("_CFReadStreamOpen", &[r]) & 0xff, 1);
+        assert_eq!(b.call_u32("_CFWriteStreamOpen", &[w]) & 0xff, 1);
+        assert_eq!(b.call_u32("_CFWriteStreamGetStatus", &[w]), 2);
+        assert_eq!(b.call_u32("_CFReadStreamHasBytesAvailable", &[r]) & 0xff, 0);
+        assert_eq!(b.call_u32("_CFWriteStreamCanAcceptBytes", &[w]) & 0xff, 1);
+        let src = b.bytes(b"hello bound pair");
+        assert_eq!(b.call_u32("_CFWriteStreamWrite", &[w, src, 16]), 8);
+        assert_eq!(b.call_u32("_CFWriteStreamCanAcceptBytes", &[w]) & 0xff, 0);
+        assert_eq!(b.call_u32("_CFReadStreamHasBytesAvailable", &[r]) & 0xff, 1);
+        let dst = b.alloc(32);
+        assert_eq!(b.call_u32("_CFReadStreamRead", &[r, dst, 5]), 5);
+        assert_eq!(b.read(dst, 5), b"hello");
+        assert_eq!(b.call_u32("_CFWriteStreamCanAcceptBytes", &[w]) & 0xff, 1);
+        assert_eq!(b.call_u32("_CFWriteStreamWrite", &[w, src + 8, 8]), 5);
+        assert_eq!(b.call_u32("_CFReadStreamRead", &[r, dst, 32]), 8);
+        assert_eq!(b.read(dst, 8), b" bound p");
+        assert_eq!(b.call_u32("_CFWriteStreamWrite", &[w, src + 13, 3]), 3);
+        b.call("_CFWriteStreamClose", &[w]);
+        assert_eq!(b.call_u32("_CFReadStreamGetStatus", &[r]), 2);
+        assert_eq!(b.call_u32("_CFReadStreamRead", &[r, dst, 32]), 3);
+        assert_eq!(b.read(dst, 3), b"air");
+        assert_eq!(b.call_u32("_CFReadStreamGetStatus", &[r]), 5);
+        assert_eq!(b.call_u32("_CFReadStreamRead", &[r, dst, 32]), 0);
+    }
 }
