@@ -47,6 +47,7 @@ fn own_values(m: &mut Machine, pname: u32) -> Option<Vals> {
         gl::VERTEX_ARRAY_BINDING => i(m.fw.gles.vao as i32),
         gl::ELEMENT_ARRAY_BUFFER_BINDING => i(m.fw.gles.element_buffer() as i32),
         gl::ARRAY_BUFFER_BINDING => i(m.fw.gles.array_buffer as i32),
+        super::sso::PIPELINE_BINDING if es2 => i(m.fw.gles.sso.bound as i32),
         gl::ALIASED_POINT_SIZE_RANGE => Some(Vals::Float(vec![1.0, 511.0])),
         gl::VIEWPORT | gl::SCISSOR_BOX if scale::render_scale() > 1 => Some(Vals::Int(scale::guest_box(m, pname))),
         gl::LINE_WIDTH | gl::POLYGON_OFFSET_FACTOR if scale::render_scale() > 1 => Some(Vals::Float(vec![scale::unscaled_float(m, pname)])),

@@ -354,6 +354,17 @@ fn es2_draw(m: &mut Machine, mode: u32, call: Call) {
     }
 }
 
+fn pipeline_draw(m: &mut Machine, mode: u32, call: Call) {
+    match super::sso::prepare_draw(m) {
+        super::sso::Draw::Program => es2_draw(m, mode, call),
+        super::sso::Draw::Pipeline => {
+            es2_draw(m, mode, call);
+            super::sso::finish_draw(m);
+        }
+        super::sso::Draw::Invalid => {}
+    }
+}
+
 pub fn draw_arrays(m: &mut Machine) {
     let (mode, first, count): (u32, i32, i32) = m.args();
     if !require_context(m) {
@@ -370,7 +381,7 @@ pub fn draw_arrays(m: &mut Machine) {
     if is_es1(m) {
         es1::draw(m, mode, call);
     } else {
-        es2_draw(m, mode, call);
+        pipeline_draw(m, mode, call);
     }
 }
 
@@ -394,6 +405,6 @@ pub fn draw_elements(m: &mut Machine) {
     if is_es1(m) {
         es1::draw(m, mode, call);
     } else {
-        es2_draw(m, mode, call);
+        pipeline_draw(m, mode, call);
     }
 }
