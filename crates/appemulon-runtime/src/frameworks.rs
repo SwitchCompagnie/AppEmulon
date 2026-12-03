@@ -124,6 +124,8 @@ pub struct State {
     pub xpath: xpath::State,
     pub zlib: zlib::State,
     pub cf3: cfrunloop::State,
+    #[serde(default)]
+    pub reachability: reachability::State,
     pub cfset: cfset::State,
     pub devices: devices::State,
     pub localnet: localnet::State,

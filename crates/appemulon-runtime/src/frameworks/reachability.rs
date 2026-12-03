@@ -59,10 +59,20 @@ fn sc_status_message(status: i32) -> String {
     }
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct State {
+    error_strings: std::collections::HashMap<i32, GuestPtr>,
+}
+
 fn sc_error_string(m: &mut Machine) {
     let (status,): (i32,) = m.args();
+    if let Some(p) = m.fw.reachability.error_strings.get(&status).copied() {
+        m.ret_u32(p);
+        return;
+    }
     let text = sc_status_message(status);
     let p = m.alloc_static_cstr(&text);
+    m.fw.reachability.error_strings.insert(status, p);
     m.ret_u32(p);
 }
 
