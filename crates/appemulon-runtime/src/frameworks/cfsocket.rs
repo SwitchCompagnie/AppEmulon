@@ -472,7 +472,7 @@ pub(crate) fn stream(m: &mut Machine, s: Id) -> Option<&mut ReadStream> {
     m.objc.host_mut::<ReadStream>(s)
 }
 
-fn new_socket_stream(m: &mut Machine, class: &str, net: Option<super::cfstream::NetStream>) -> Id {
+pub(crate) fn new_socket_stream(m: &mut Machine, class: &str, net: Option<super::cfstream::NetStream>) -> Id {
     let cls = objc::class_named(m, class);
     let o = alloc_object(m, cls);
     m.objc.set_host(o, ReadStream::new(NIL, net));
@@ -850,6 +850,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFSocketSendData", socket_send_data),
     ("_CFStreamCreatePairWithSocketToHost", stream_pair_to_host),
     ("_CFStreamCreatePairWithSocket", stream_pair_with_socket),
+    ("_CFStreamCreateBoundPair", super::cfstream::create_bound_pair),
     ("_CFWriteStreamSetClient", stream_set_client),
     ("_CFWriteStreamScheduleWithRunLoop", stream_schedule),
     ("_CFWriteStreamUnscheduleFromRunLoop", stream_unschedule),
