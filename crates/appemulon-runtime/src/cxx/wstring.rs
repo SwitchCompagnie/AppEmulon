@@ -288,6 +288,12 @@ fn erase_range(m: &mut Machine) {
     m.ret_u32(s);
 }
 
+fn clear(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let len = length(m, s);
+    replace_chars(m, s, 0, len, &[]);
+}
+
 fn compare_str(m: &mut Machine) {
     let (s, o): (GuestPtr, GuestPtr) = m.args();
     let a = contents(m, s);
@@ -502,6 +508,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSbIwSt11char_traitsIwESaIwEE7compareEPKw", compare_ptr),
     ("__ZNKSbIwSt11char_traitsIwESaIwEE7compareERKS2_", compare_str),
     ("__ZNSbIwSt11char_traitsIwESaIwEE5eraseEmm", erase_range),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE5clearEv", clear),
     ("__ZNSbIwSt11char_traitsIwESaIwEE5eraseEN9__gnu_cxx17__normal_iteratorIPwS2_EES6_", erase_iter_range),
     ("__ZNSbIwSt11char_traitsIwESaIwEE5eraseEN9__gnu_cxx17__normal_iteratorIPwS2_EE", erase_iter),
     ("__ZNSbIwSt11char_traitsIwESaIwEE9push_backEw", push_back),
