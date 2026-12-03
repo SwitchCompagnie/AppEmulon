@@ -528,7 +528,9 @@ pub fn run_until(m: &mut Machine, limit: f64) {
             crate::savestate::at_safe_point(m);
         }
         objc::push_pool(m);
+        let p = m.phase_start();
         let did = run_due(m);
+        m.phase_end(0, p);
         crate::uikit::app::pump_host(m);
         objc::pop_pool(m);
         let now = m.now_seconds();
@@ -543,7 +545,9 @@ pub fn run_until(m: &mut Machine, limit: f64) {
         if wait > 0.0 {
             thread::note_wait(m, "its run loop (idle)");
             crate::diag::check_time_limit(m);
+            let p = m.phase_start();
             crate::clock::sleep(Duration::from_secs_f64(wait));
+            m.phase_end(6, p);
             thread::end_wait(m);
         }
     }

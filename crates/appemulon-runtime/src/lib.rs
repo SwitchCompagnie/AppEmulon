@@ -103,7 +103,12 @@ pub struct Stats {
     pub thread_time: f64,
     pub samples: std::collections::HashMap<u32, u64>,
     pub fixed: [f64; 8],
+    pub phases: [(f64, f64); PHASE_NAMES.len()],
 }
+
+pub const PHASE_NAMES: [&str; 10] = ["run_due", "layout", "display_links", "ticks", "compositor", "host_events", "idle_sleep", "vsync_wait", "present", "swap"];
+
+pub struct PhaseStart(Option<(Instant, f64)>);
 
 #[derive(Default, Clone)]
 pub struct Options {
@@ -298,6 +303,19 @@ impl Machine {
         clock::set_mode(if on { clock::Mode::Virtual } else { clock::Mode::Real });
         if let Some(h) = self.fw.uikit.host.as_mut() {
             h.set_turbo(on);
+        }
+    }
+
+    pub fn phase_start(&self) -> PhaseStart {
+        PhaseStart(self.options.stats.then(|| (Instant::now(), self.stats.guest_time)))
+    }
+
+    pub fn phase_end(&mut self, i: usize, start: PhaseStart) {
+        if let Some((t, g)) = start.0 {
+            let wall = t.elapsed().as_secs_f64();
+            let p = &mut self.stats.phases[i];
+            p.0 += wall;
+            p.1 += wall - (self.stats.guest_time - g);
         }
     }
 
@@ -575,6 +593,11 @@ impl Machine {
             "[stats] fixed signals={signals:.3}s exit={exit:.3}s entry={entry:.3}s alive={alive:.3}s preempt={preempt:.3}s bookkeeping={book:.3}s call_guest={calls} save_restore={save:.3}s
 "
         ));
+        s.push_str("[stats] loop");
+        for (name, (wall, own)) in PHASE_NAMES.iter().zip(self.stats.phases.iter()) {
+            s.push_str(&format!(" {name}={wall:.3}/{own:.3}s"));
+        }
+        s.push('\n');
         let (main_pc, main_lr) = match (self.threads.current, &self.threads.main_state) {
             (Some(_), Some(s)) => (s.regs[15], s.regs[14]),
             _ => (self.cpu.pc(), self.cpu.lr()),

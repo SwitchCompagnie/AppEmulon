@@ -272,9 +272,11 @@ fn frame(m: &mut Machine) {
     compose(m);
     super::alert_dialog::draw(m);
     crate::gles::capture_frame(m);
+    let p = m.phase_start();
     if let Some(h) = m.fw.uikit.host.as_mut() {
         h.swap();
     }
+    m.phase_end(9, p);
 }
 
 fn compose(m: &mut Machine) {

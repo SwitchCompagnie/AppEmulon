@@ -205,9 +205,13 @@ fn present_renderbuffer(m: &mut Machine) {
         return;
     };
     let (w, h) = m.fw.gles.rb_size.get(&rb).copied().unwrap_or((0, 0));
+    let p = m.phase_start();
     wait_for_vsync(m);
+    m.phase_end(7, p);
     let s = super::render_scale();
+    let p = m.phase_start();
     let r = crate::uikit::compositor::present_gl(m, rb, fbo, w * s, h * s);
+    m.phase_end(8, p);
     m.ret_bool(r);
 }
 
