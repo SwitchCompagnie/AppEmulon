@@ -99,6 +99,12 @@ impl Dyld {
                 return format!("{name}+{off:#x} ({addr:#x})");
             }
         }
+        if (crate::DATA_BASE..crate::DATA_END).contains(&a) {
+            let routine = self.symbols.iter().filter(|(_, v)| (**v & !1) <= a && a - (**v & !1) < 0x400).max_by_key(|(_, v)| **v & !1);
+            if let Some((name, v)) = routine {
+                return format!("guest:{name}+{:#x} ({addr:#x})", a - (*v & !1));
+            }
+        }
         format!("{addr:#x}")
     }
 
