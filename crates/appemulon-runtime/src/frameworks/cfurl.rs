@@ -49,6 +49,13 @@ fn url_copy_file_system_path(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn url_copy_host_name(m: &mut Machine) {
+    let (url,): (Id,) = m.args();
+    let h = if url == NIL { NIL } else { msg(m, url, "host", &[]) };
+    let r = if h == NIL { NIL } else { crate::objc::retain(m, h) };
+    m.ret_u32(r);
+}
+
 fn url_copy_path(m: &mut Machine) {
     let (url,): (Id,) = m.args();
     let r = if url == NIL {
@@ -193,6 +200,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFURLGetFileSystemRepresentation", url_get_file_system_representation),
     ("_CFURLCopyFileSystemPath", url_copy_file_system_path),
     ("_CFURLCopyPath", url_copy_path),
+    ("_CFURLCopyHostName", url_copy_host_name),
     ("_CFURLCreateDataAndPropertiesFromResource", url_create_data_from_resource),
     ("_CFURLCreateCopyDeletingLastPathComponent", url_copy_deleting_last),
     ("_CFURLCreateCopyAppendingPathComponent", url_copy_appending),

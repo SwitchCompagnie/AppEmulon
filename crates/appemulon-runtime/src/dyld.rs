@@ -321,6 +321,8 @@ const ABSENT_ON_IOS5: &[(&str, u32)] = &[
     ("_CTRadioAccessTechnologyDidChangeNotification", 7),
     ("_CTRadioAccessTechnologyEdge", 7),
     ("_CTRadioAccessTechnologyLTE", 7),
+    ("_UIApplicationUserDidTakeScreenshotNotification", 7),
+    ("_NSURLSessionTransferSizeUnknown", 7),
     ("_CTRadioAccessTechnologyGPRS", 7),
     ("_CTRadioAccessTechnologyWCDMA", 7),
     ("_CTRadioAccessTechnologyHSDPA", 7),

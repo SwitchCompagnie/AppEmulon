@@ -455,8 +455,46 @@ fn hmac_for(m: &mut Machine, alg: u32, k: &[u8], d: &[u8]) -> Vec<u8> {
     }
 }
 
+fn key_derivation_pbkdf(m: &mut Machine) {
+    let (alg, pw, pw_len, salt, salt_len, prf, rounds, out, out_len): (u32, GuestPtr, u32, GuestPtr, u32, u32, u32, GuestPtr, u32) = m.args();
+    let mac = match prf {
+        1 => 0,
+        2 => 5,
+        3 => 2,
+        4 => 3,
+        5 => 4,
+        _ => u32::MAX,
+    };
+    if alg != 2 || mac == u32::MAX || rounds == 0 || out == 0 || out_len == 0 {
+        m.ret_i32(-4300);
+        return;
+    }
+    let password = m.mem().bytes(pw, pw_len).to_vec();
+    let salt = m.mem().bytes(salt, salt_len).to_vec();
+    let mut key = Vec::with_capacity(out_len as usize);
+    let mut block = 1u32;
+    while key.len() < out_len as usize {
+        let mut s = salt.clone();
+        s.extend_from_slice(&block.to_be_bytes());
+        let mut u = hmac_for(m, mac, &password, &s);
+        let mut t = u.clone();
+        for _ in 1..rounds {
+            u = hmac_for(m, mac, &password, &u);
+            for (a, b) in t.iter_mut().zip(&u) {
+                *a ^= b;
+            }
+        }
+        key.extend_from_slice(&t);
+        block += 1;
+    }
+    key.truncate(out_len as usize);
+    m.mem_mut().write_bytes(out, &key);
+    m.ret_i32(0);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CCHmac", cc_hmac),
+    ("_CCKeyDerivationPBKDF", key_derivation_pbkdf),
     ("_CCCryptorCreate", cryptor_create),
     ("_CCCryptorUpdate", cryptor_update),
     ("_CCCryptorFinal", cryptor_final),
@@ -655,6 +693,19 @@ mod tests {
         let r = b.call_u32("_CC_MD4", &[data, input.len() as u32, out]);
         assert_eq!(r, out);
         b.read(out, 16).iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    #[test]
+    fn pbkdf2_matches_rfc6070_vectors() {
+        let mut b = crate::testbench::Bench::new();
+        let pw = b.cstr("password");
+        let salt = b.cstr("salt");
+        let out = b.alloc(20);
+        for (rounds, want) in [(1, "0c60c80f961f0e71f3a9b524af6012062fe037a6"), (4096, "4b007901b765489abead49d926f721d065a429c1")] {
+            assert_eq!(b.call_u32("_CCKeyDerivationPBKDF", &[2, pw, 8, salt, 4, 1, rounds, out, 20]), 0);
+            let hex: String = b.read(out, 20).iter().map(|x| format!("{x:02x}")).collect();
+            assert_eq!(hex, want);
+        }
     }
 
     #[test]

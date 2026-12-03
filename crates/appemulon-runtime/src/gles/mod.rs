@@ -1238,6 +1238,88 @@ fn guest_cstring(m: &Machine, p: GuestPtr) -> Vec<u8> {
     v
 }
 
+fn get_uniform_block_index(m: &mut Machine) {
+    let (p, name): (u32, GuestPtr) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let s = guest_cstring(m, name);
+    let r = unsafe { host_gl(m).GetUniformBlockIndex(p, s.as_ptr().cast()) };
+    m.ret_u32(r);
+}
+
+gl_fn!(uniform_block_binding, (p: u32, index: u32, binding: u32), UniformBlockBinding);
+gl_fn!(read_buffer, (src: u32), ReadBuffer);
+
+fn get_active_uniform_blockiv(m: &mut Machine) {
+    let (p, index, pname, out): (u32, u32, u32, GuestPtr) = m.args();
+    if !require_context(m) || out == 0 {
+        return;
+    }
+    let g = host_gl(m);
+    let n = if pname == gl::UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES {
+        let mut c = 0i32;
+        unsafe { g.GetActiveUniformBlockiv(p, index, gl::UNIFORM_BLOCK_ACTIVE_UNIFORMS, &mut c) };
+        c.max(0) as usize
+    } else {
+        1
+    };
+    let mut v = vec![0i32; n.max(1)];
+    unsafe { g.GetActiveUniformBlockiv(p, index, pname, v.as_mut_ptr()) };
+    for (i, x) in v.iter().take(n).enumerate() {
+        m.mem_mut().write_u32(out + i as u32 * 4, *x as u32);
+    }
+}
+
+fn get_active_uniform_block_name(m: &mut Machine) {
+    let (p, index, size, len_out, name_out): (u32, u32, i32, GuestPtr, GuestPtr) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let mut buf = vec![0u8; size.max(1) as usize];
+    let mut len = 0i32;
+    unsafe { host_gl(m).GetActiveUniformBlockName(p, index, size.max(1), &mut len, buf.as_mut_ptr().cast()) };
+    let len = len.clamp(0, size.max(1) - 1) as usize;
+    if name_out != 0 && size > 0 {
+        m.mem_mut().write_bytes(name_out, &buf[..len]);
+        m.mem_mut().write_u8(name_out + len as u32, 0);
+    }
+    if len_out != 0 {
+        m.mem_mut().write_u32(len_out, len as u32);
+    }
+}
+
+fn get_active_uniformsiv(m: &mut Machine) {
+    let (p, count, indices, pname, out): (u32, i32, GuestPtr, u32, GuestPtr) = m.args();
+    if !require_context(m) || count <= 0 {
+        return;
+    }
+    let idx: Vec<u32> = (0..count as u32).map(|i| m.mem().read_u32(indices + i * 4)).collect();
+    let mut v = vec![0i32; count as usize];
+    unsafe { host_gl(m).GetActiveUniformsiv(p, count, idx.as_ptr(), pname, v.as_mut_ptr()) };
+    for (i, x) in v.iter().enumerate() {
+        m.mem_mut().write_u32(out + i as u32 * 4, *x as u32);
+    }
+}
+
+fn flush_mapped_buffer_range(m: &mut Machine) {
+    let (target, offset, length): (u32, i32, i32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let b = bound_buffer(m, target);
+    let Some(r) = m.fw.gles.ranges.get(&b).copied() else {
+        set_error(m, gl::INVALID_OPERATION);
+        return;
+    };
+    if r.access & gl::MAP_FLUSH_EXPLICIT_BIT == 0 || offset < 0 || length < 0 || (offset + length) as u32 > r.length {
+        set_error(m, if offset < 0 || length < 0 || (offset + length) as u32 > r.length { gl::INVALID_VALUE } else { gl::INVALID_OPERATION });
+        return;
+    }
+    let data = m.mem().bytes(r.ptr + offset as u32, length as u32).to_vec();
+    unsafe { host_gl(m).BufferSubData(target, (r.offset + offset as u32) as isize, length as isize, data.as_ptr().cast()) };
+}
+
 fn bind_attrib_location(m: &mut Machine) {
     let (p, i, name): (u32, u32, GuestPtr) = m.args();
     if !require_context(m) {
@@ -1880,6 +1962,14 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_glGetQueryivEXT", get_queryiv),
     ("_glIsVertexArray", is_vertex_array),
     ("_glMapBufferRange", map_buffer_range),
+    ("_glFlushMappedBufferRange", flush_mapped_buffer_range),
+    ("_glFlushMappedBufferRangeEXT", flush_mapped_buffer_range),
+    ("_glGetUniformBlockIndex", get_uniform_block_index),
+    ("_glUniformBlockBinding", uniform_block_binding),
+    ("_glGetActiveUniformBlockiv", get_active_uniform_blockiv),
+    ("_glGetActiveUniformBlockName", get_active_uniform_block_name),
+    ("_glGetActiveUniformsiv", get_active_uniformsiv),
+    ("_glReadBuffer", read_buffer),
     ("_glMapBufferRangeEXT", map_buffer_range),
     ("_glUnmapBuffer", unmap_buffer),
 ];

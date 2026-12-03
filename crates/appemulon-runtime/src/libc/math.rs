@@ -89,6 +89,22 @@ f64_binary!(atan2, f64::atan2);
 f64_binary!(pow, f64::powf);
 f64_binary!(fmod, c_fmod);
 f64_binary!(hypot, f64::hypot);
+f64_binary!(nextafter, next_after);
+
+fn next_after(x: f64, y: f64) -> f64 {
+    if x.is_nan() || y.is_nan() {
+        return x + y;
+    }
+    if x == y {
+        return y;
+    }
+    if x == 0.0 {
+        return f64::from_bits(1).copysign(y);
+    }
+    let bits = x.to_bits();
+    let away = (y > x) == (x > 0.0);
+    f64::from_bits(if away { bits + 1 } else { bits - 1 })
+}
 f64_binary!(fmin, f64::min);
 f64_binary!(fmax, f64::max);
 
@@ -466,6 +482,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_pow", pow),
     ("_fmod", fmod),
     ("_hypot", hypot),
+    ("_nextafter", nextafter),
     ("_fmin", fmin),
     ("_fmax", fmax),
     ("_sinf", sinf),

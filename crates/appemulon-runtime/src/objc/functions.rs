@@ -508,6 +508,61 @@ fn method_get_type_encoding(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn method_get_number_of_arguments(m: &mut Machine) {
+    let (h,): (GuestPtr,) = m.args();
+    let types = if h == 0 { Vec::new() } else { m.mem().cstr_bytes(m.mem().read_u32(h + 4)).to_vec() };
+    m.ret_u32(encoded_argument_count(&types));
+}
+
+fn encoded_argument_count(t: &[u8]) -> u32 {
+    let mut i = 0;
+    let mut items = 0u32;
+    while i < t.len() {
+        while i < t.len() && b"rnNoORV".contains(&t[i]) {
+            i += 1;
+        }
+        if i >= t.len() {
+            break;
+        }
+        i = skip_type(t, i);
+        while i < t.len() && (t[i].is_ascii_digit() || t[i] == b'-' || t[i] == b'+') {
+            i += 1;
+        }
+        items += 1;
+    }
+    items.saturating_sub(1)
+}
+
+fn skip_type(t: &[u8], i: usize) -> usize {
+    let close = |open: u8| match open {
+        b'{' => b'}',
+        b'(' => b')',
+        _ => b']',
+    };
+    match t[i] {
+        b'^' => if i + 1 < t.len() { skip_type(t, i + 1) } else { i + 1 },
+        b'@' if t.get(i + 1) == Some(&b'"') => t[i + 2..].iter().position(|c| *c == b'"').map(|p| i + 3 + p).unwrap_or(t.len()),
+        b'@' if t.get(i + 1) == Some(&b'?') => i + 2,
+        open @ (b'{' | b'(' | b'[') => {
+            let mut depth = 0;
+            let mut j = i;
+            while j < t.len() {
+                if t[j] == open {
+                    depth += 1;
+                } else if t[j] == close(open) {
+                    depth -= 1;
+                    if depth == 0 {
+                        return j + 1;
+                    }
+                }
+                j += 1;
+            }
+            t.len()
+        }
+        _ => i + 1,
+    }
+}
+
 fn method_get_implementation(m: &mut Machine) {
     let (h,): (GuestPtr,) = m.args();
     let r = if h == 0 { 0 } else { m.mem().read_u32(h + 8) };
@@ -1281,6 +1336,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_method_getName", method_get_name),
     ("_method_getDescription", method_get_description),
     ("_method_getTypeEncoding", method_get_type_encoding),
+    ("_method_getNumberOfArguments", method_get_number_of_arguments),
     ("_method_getImplementation", method_get_implementation),
     ("_method_setImplementation", method_set_implementation),
     ("_NSAllocateObject", ns_allocate_object),
@@ -1317,6 +1373,13 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 #[cfg(test)]
 mod tests {
     use crate::testbench::Bench;
+
+    #[test]
+    fn counts_arguments_in_type_encodings() {
+        assert_eq!(super::encoded_argument_count(b"v8@0:4"), 2);
+        assert_eq!(super::encoded_argument_count(b"v24@0:4{CGRect={CGPoint=ff}{CGSize=ff}}8"), 3);
+        assert_eq!(super::encoded_argument_count(b"@16@0:4r^v8@\"NSString\"12"), 4);
+    }
 
     #[test]
     fn initialize_and_read_class_pairs() {

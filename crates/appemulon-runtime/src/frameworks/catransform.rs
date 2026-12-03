@@ -58,6 +58,18 @@ fn rotation(angle: f32, x: f32, y: f32, z: f32) -> Option<Mat4> {
     ])
 }
 
+fn t3d_make_affine(m: &mut Machine) {
+    let (dest, (a, b, c, d, tx, ty)): (GuestPtr, (f32, f32, f32, f32, f32, f32)) = m.args_stret();
+    let mut t = IDENTITY4;
+    t[0] = a;
+    t[1] = b;
+    t[4] = c;
+    t[5] = d;
+    t[12] = tx;
+    t[13] = ty;
+    write_t3d(m, dest, &t);
+}
+
 fn t3d_make_scale(m: &mut Machine) {
     let (dest, (sx, sy, sz)): (GuestPtr, (f32, f32, f32)) = m.args_stret();
     let mut t = IDENTITY4;
@@ -166,6 +178,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CATransform3DConcat", t3d_concat),
     ("_CATransform3DInvert", t3d_invert),
     ("_CATransform3DMakeScale", t3d_make_scale),
+    ("_CATransform3DMakeAffineTransform", t3d_make_affine),
     ("_CATransform3DMakeTranslation", t3d_make_translation),
     ("_CATransform3DMakeRotation", t3d_make_rotation),
     ("_CATransform3DTranslate", t3d_translate),

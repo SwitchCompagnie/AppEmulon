@@ -42,7 +42,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Cooking Mama | 2.0.0 | 8/10 | Playable | by hand |  |
 | Bejeweled Blitz | 1.11.0 | 7/10 | Playable, a bit slow | by hand |  |
 | Michael Jackson: The Experience HD | 1.0.3 | 5/10 | Reaches the dance gameplay; controls not tested | by hand | 4: `_copyfile`, `@selector(parseData:bufferLength:)`, … |
-| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 113: `_NSStrokeWidthAttributeName`, `__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE`, … |
+| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 112: `__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE`, `__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE`, … |
 | Tekken Bowl | 1.0.2 | 4/10 | Reaches gameplay | by hand | 8: `__ZNSs6insertEmmc`, `@selector(expectedPlayerCount)`, … |
 | Alert Meteor 2 | 1.3 | 4/10 | Reaches gameplay (use the turn button on the left to hold it upright) | by hand |  |
 | The Simpsons Arcade | 1.1.43 | 4/10 | Reaches gameplay | by hand |  |

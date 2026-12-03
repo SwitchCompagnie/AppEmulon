@@ -31,6 +31,10 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSFilePosixPermissions", s_file_posix),
     ("_NSFontAttributeName", s_font_attr),
     ("_NSForegroundColorAttributeName", s_fg_color_attr),
+    ("_NSUnderlineStyleAttributeName", s_underline_style_attr),
+    ("_NSStrokeWidthAttributeName", s_stroke_width_attr),
+    ("_UIApplicationUserDidTakeScreenshotNotification", s_app_screenshot),
+    ("_NSURLSessionTransferSizeUnknown", url_session_size_unknown),
     ("_NSParagraphStyleAttributeName", s_paragraph_attr),
     ("_NSLocaleIdentifier", s_locale_identifier),
     ("_NSURLErrorFailingURLStringErrorKey", s_url_failing_string),
@@ -291,6 +295,24 @@ fn s_file_posix(m: &mut Machine) -> GuestPtr {
 
 fn s_font_attr(m: &mut Machine) -> GuestPtr {
     string_cell(m, "NSFont")
+}
+
+fn s_underline_style_attr(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSUnderline")
+}
+
+fn s_stroke_width_attr(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSStrokeWidth")
+}
+
+fn s_app_screenshot(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationUserDidTakeScreenshotNotification")
+}
+
+fn url_session_size_unknown(m: &mut Machine) -> GuestPtr {
+    let p = zero_block(m, 8);
+    m.mem_mut().write_bytes(p, &(-1i64).to_le_bytes());
+    p
 }
 
 fn s_fg_color_attr(m: &mut Machine) -> GuestPtr {

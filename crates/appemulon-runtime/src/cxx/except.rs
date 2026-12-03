@@ -463,6 +463,18 @@ fn exception_what(m: &mut Machine) {
     m.ret_u32(p);
 }
 
+fn bad_alloc_what(m: &mut Machine) {
+    let (_this,): (GuestPtr,) = m.args();
+    let p = m.alloc_static_cstr("std::bad_alloc");
+    m.ret_u32(p);
+}
+
+fn bad_exception_what(m: &mut Machine) {
+    let (_this,): (GuestPtr,) = m.args();
+    let p = m.alloc_static_cstr("std::bad_exception");
+    m.ret_u32(p);
+}
+
 fn throw_logic_error(m: &mut Machine) {
     let (s,): (GuestPtr,) = m.args();
     let text = m.mem().cstr(s);
@@ -712,6 +724,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt13bad_exceptionD2Ev", exception_dtor),
     ("__ZNSt13bad_exceptionD1Ev", exception_dtor),
     ("__ZNKSt9exception4whatEv", exception_what),
+    ("__ZNKSt9bad_alloc4whatEv", bad_alloc_what),
+    ("__ZNKSt13bad_exception4whatEv", bad_exception_what),
     ("__ZNSt8bad_castD1Ev", exception_dtor),
     ("__ZNSt9bad_allocC1Ev", bad_alloc_ctor),
     ("__ZNSt9bad_allocC2Ev", bad_alloc_ctor),

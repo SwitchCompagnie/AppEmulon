@@ -695,6 +695,18 @@ fn sprintf_chk(m: &mut Machine) {
     m.ret_i32(out.len() as i32);
 }
 
+fn vsprintf_chk(m: &mut Machine) {
+    let (dst, _flag, size, fmt, ap): (GuestPtr, i32, u32, GuestPtr, GuestPtr) = m.args();
+    let fmt = m.mem().cstr_bytes(fmt).to_vec();
+    let mut va = VaList::from_pointer(ap);
+    let out = printf::format(m, &fmt, &mut va, false);
+    if out.len() as u32 >= size {
+        m.crash("__vsprintf_chk: buffer overflow");
+    }
+    m.mem_mut().write_cstr(dst, &out);
+    m.ret_i32(out.len() as i32);
+}
+
 fn snprintf(m: &mut Machine) {
     let (dst, size, fmt, mut va): (GuestPtr, u32, GuestPtr, VaList) = m.args();
     let fmt = m.mem().cstr_bytes(fmt).to_vec();
@@ -874,6 +886,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_snprintf", snprintf),
     ("___snprintf_chk", snprintf_chk),
     ("_vsprintf", vsprintf),
+    ("___vsprintf_chk", vsprintf_chk),
     ("_vsnprintf", vsnprintf),
     ("_sscanf", sscanf),
     ("_vsscanf", vsscanf),
