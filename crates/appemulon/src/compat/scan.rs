@@ -4,6 +4,7 @@ use super::compare::load_png;
 use super::games_md;
 use super::ipa::{self, Arch, IpaInfo};
 use super::observe::{self, End, LoadError, Observation, RunLog, Shot};
+use super::resources;
 use super::score::{self, Regression};
 use clap::Args;
 use serde::{Deserialize, Serialize};
@@ -19,7 +20,6 @@ const SHOT_POINTS: [f64; 3] = [0.25, 0.6, 0.97];
 pub const NEUTRAL_TAPS: [f64; 2] = [0.58, 0.75];
 const DEFAULT_GAME_SECONDS: f64 = 75.0;
 const STATIC_JOBS: usize = 8;
-const RUN_JOBS: usize = 6;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(600);
 const START_ALLOWANCE: Duration = Duration::from_secs(120);
 
@@ -135,6 +135,7 @@ struct Job {
     ipa: PathBuf,
     slug: String,
     timeout: f64,
+    expected: f64,
     taps: Vec<String>,
     missing: Option<Vec<String>>,
 }
@@ -644,9 +645,10 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
         }
         let timeout = entry.and_then(|g| g.timeout).map(|s| s as f64).unwrap_or(a.timeout as f64).max(10.0);
         estimate += duration;
-        jobs.push(Job { target: ti, ipa: ipa_dir.join(&info.file), slug: t.slug.clone(), timeout, taps: entry.map(|g| g.taps.clone()).unwrap_or_default(), missing: now });
+        jobs.push(Job { target: ti, ipa: ipa_dir.join(&info.file), slug: t.slug.clone(), timeout, expected: duration, taps: entry.map(|g| g.taps.clone()).unwrap_or_default(), missing: now });
     }
-    let jobs_n = a.jobs.unwrap_or_else(|| std::thread::available_parallelism().map(|n| (n.get() / 4).clamp(3, RUN_JOBS)).unwrap_or(3)).max(1);
+    jobs.sort_by(|a, b| b.expected.total_cmp(&a.expected));
+    let jobs_n = a.jobs.unwrap_or_else(resources::default_run_jobs).max(1);
     let total = jobs.len();
     if mode != Mode::Changed && mode != Mode::All {
         println!("--run would start {} games, about {:.0} min with {jobs_n} jobs", changed_estimate.0, changed_estimate.1 / jobs_n as f64 / 60.0);
