@@ -42,7 +42,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Cooking Mama | 2.0.0 | 8/10 | Playable | by hand |  |
 | Bejeweled Blitz | 1.11.0 | 7/10 | Playable, a bit slow | by hand |  |
 | Michael Jackson: The Experience HD | 1.0.3 | 5/10 | Reaches the dance gameplay; controls not tested | by hand | 5: `_AudioConverterConvertBuffer`, `_copyfile`, … |
-| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 137: `_NSFileHandleDataAvailableNotification`, `_NSFileHandleNotificationDataItem`, … |
+| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 136: `_NSFileHandleDataAvailableNotification`, `_NSFileHandleNotificationDataItem`, … |
 | Tekken Bowl | 1.0.2 | 4/10 | Reaches gameplay | by hand | 9: `__ZNSs6insertEmmc`, `@selector(expectedPlayerCount)`, … |
 | Alert Meteor 2 | 1.3 | 4/10 | Reaches gameplay (use the turn button on the left to hold it upright) | by hand |  |
 | The Simpsons Arcade | 1.1.43 | 4/10 | Reaches gameplay | by hand |  |
@@ -98,7 +98,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Mafia Wars 1.4 | 1.4 | 3/10 | Reaches its title or menus | auto | 30: `_ABGroupCopyArrayOfAllMembers`, `_ABPersonCopyLocalizedPropertyName`, … |
 | DRAGON QUEST II | 1.0.5 | 3/10 | Reaches its title or menus | auto | 8: `_objc_copyClassNamesForImage`, `_objc_initializeClassPair`, … |
 | FINAL FANTASY DIMENSIONS II | 1.0.1 | 3/10 | Reaches its title or menus | auto | 11: `_iscntrl`, `_isgraph`, … |
-| Gameloft Action Pack | 1.0.0 | 3/10 | Reaches its title or menus | auto | 35: `__ZNKSbIwSt11char_traitsIwESaIwEE12find_last_ofEwm`, `__ZNKSbIwSt11char_traitsIwESaIwEE13find_first_ofEwm`, … |
+| Gameloft Action Pack | 1.0.0 | 3/10 | Reaches its title or menus | auto | 29: `__ZNKSbIwSt11char_traitsIwESaIwEE12find_last_ofEwm`, `__ZNKSbIwSt11char_traitsIwESaIwEE13find_first_ofEwm`, … |
 | Halo Waypoint | 1.2 | 3/10 | Reaches its title or menus | auto | 67: `_ABAddressBookAddRecord`, `_ABAddressBookGetPersonWithRecordID`, … |
 | Micro Battles 3 | 1.00.0 | 3/10 | Reaches its title or menus | auto | 29: `_CFAbsoluteTimeGetDayOfWeek`, `_objc_initializeClassPair`, … |
 | NOVA | 1.1.0 | 3/10 | Reaches its title or menus | auto | 7: `@selector(GetWindow)`, `@selector(hideOpenGLView)`, … |
@@ -171,7 +171,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Ice Age | 1.13.911 | 2/10 | Freezes after its first screens | auto | 421: `_ABAddressBookCreateWithOptions`, `_ABAddressBookGetPersonWithRecordID`, … |
 | Darkness Reborn | 1.3.7 | 2/10 | Stays on its first screen | auto | 394: `_ABAddressBookCreateWithOptions`, `_ABAddressBookGetAuthorizationStatus`, … |
 | Fruit Ninja HD | 1.3 | 2/10 | Stays on its first screen | auto | 38: `__ZNSs5eraseEN9__gnu_cxx17__normal_iteratorIPcSsEES2_`, `_fdopen`, … |
-| Galaga Wars | 2.2.3 | 2/10 | Black screen | auto | 435: `_AVCaptureSessionPreset1920x1080`, `_CFAutorelease`, … |
+| Galaga Wars | 2.2.3 | 2/10 | Black screen | auto | 434: `_AVCaptureSessionPreset1920x1080`, `_CFAutorelease`, … |
 | Garfield's Wild Ride | 1.0.0 | 2/10 | Black screen | auto | 14: `_UIScrollViewDecelerationRateNormal`, `_UITrackingRunLoopMode`, … |
 | Gun Bros. | 1.0.0 | 2/10 | Black screen | auto | 33: `_CATransform3DMakeAffineTransform`, `_CFStringGetSystemEncoding`, … |
 | Indestructible | 0.1.0 | 2/10 | Stays on its first screen | auto | 16: `@selector(HandleUpdate:)`, `@selector(adCreative)`, … |
@@ -189,21 +189,22 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | The Sims FreePlay | 1.0.1 | 1/10 | Starts, then stops at its "unable to connect" screen (online-only game) | by hand | 49: `__ZNSolsEPKv`, `__ZStlsIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_St5_Setw`, … |
 | Minion Rush | 1.0.0 | 1/10 | Starts, then stops at its "no internet connection" screen (downloads its content online) | by hand | 97: `_CAST_ecb_encrypt`, `_CFErrorCreate`, … |
 | Assassin's Creed Memories | 1.0 | 1/10 | Starts, then stops at its "unable to connect to server" alert (online-only game) | by hand | 71: `_ABAddressBookCopyLocalizedLabel`, `_ABAddressBookCreateWithOptions`, … |
-| RollerCoaster Tycoon 4 Mobile | 1.1.1 | 1/10 | Starts, then stops at its "connection error" screen (online-only game) | by hand | 117: `_DNSServiceNATPortMappingCreate`, `_DNSServiceProcessResult`, … |
+| RollerCoaster Tycoon 4 Mobile | 1.1.1 | 1/10 | Starts, then stops at its "connection error" screen (online-only game) | by hand | 116: `_DNSServiceNATPortMappingCreate`, `_DNSServiceProcessResult`, … |
 | iZombieland | 1.4.9 | 1/10 | Stops: READ_UNMAPPED | auto | 4: `_MPVolumeSettingsAlertHide`, `_MPVolumeSettingsAlertIsVisible`, … |
 | Spooky Pop | 0.2.10 | 1/10 | Needs its online service | auto | 102: `_ACFacebookAppIdKey`, `_ACFacebookAudienceEveryone`, … |
 | Guitar Hero | 1.0.0 | 1/10 | Stops: Core Data model /var/mobile/Applications/A1B2C3D4-0000-4000-8000-A9910E5C0DE5/GHAspen.app/… | auto | 332: `_ExtAudioFileWrapAudioFileID`, `_MPMediaItemPropertyLastPlayedDate`, … |
+| Micro Machines | 1.0.0 | 1/10 | Stops: -[NSLayoutConstraint initWithCoder:] not implemented | auto | 343: `-[NSLayoutConstraint initWithCoder:]`, `_AVPlayerItemPlaybackStalledNotification`, … |
 | 太鼓の達人 | 1.1.0 | 1/10 | Stops: exit code 1 | auto | 1: `@selector(useCredential:forAuthenticationChallenge:)` |
 | Terraria | 1.0 | 1/10 | Stops: ZSt16__ostream_insertIwSt11char_traitsIwEERSt13basic_ostreamIT_T0_ES6_PKS3_i() not implemented | auto | 30: `__ZNKSbIwSt11char_traitsIwESaIwEE16find_last_not_ofEPKwmm`, `__ZNKSbIwSt11char_traitsIwESaIwEE17find_first_not_ofEPKwmm`, … |
 | Watch_Dogs Companion: ctOS Mobile | 1.3 | 1/10 | Stops: host_get_clock_service() not implemented | auto | 45: `_NSFileHandleConnectionAcceptedNotification`, `_NSFileHandleDataAvailableNotification`, … |
-| Asphalt 9: Legends | 0.2.9 | 0/10 | Crashes at start: terminate called after throwing an instance of 'std::bad_cast' | auto | 578: `_ABAddressBookRequestAccessWithCompletion`, `_AVMakeRectWithAspectRatioInsideRect`, … |
+| Asphalt 9: Legends | 0.2.9 | 0/10 | Crashes at start: memory fault (access of 8192 bytes) | auto | 570: `_ABAddressBookRequestAccessWithCompletion`, `_AVMakeRectWithAspectRatioInsideRect`, … |
 | BMW Motorsport Magazine | 1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Bloons TD Battles | 1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Bubble Birds HD 2.0 | 1.0 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Call of Duty | 1.4.1 | 0/10 | Crashes at start: deadlock: thread 1 waits on @synchronized held by the main thread, which cannot run until… | auto | 297: `-[UICollectionView initWithFrame:collectionViewLayout:]`, `_ACFacebookAppIdKey`, … |
 | Real Racing GTI | 1.0 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Kingdoms | 1.0.4 | 0/10 | Crashes at start: kqueue() not implemented | auto | 205: `_ABAddressBookCreateWithOptions`, `_ABAddressBookRequestAccessWithCompletion`, … |
-| Playhouse | 1.2.0 | 0/10 | Crashes at start: +[NSLayoutConstraint constraintWithItem:attribute:relatedBy:toItem:attribute:mul… not implemented | auto | 329: `+[NSLayoutConstraint constraintWithItem:attribute:relatedBy:toItem:attribute:multiplier:constant:]`, `_AVPlayerItemPlaybackStalledNotification`, … |
+| Kingdoms | 1.0.4 | 0/10 | Crashes at start: kqueue() not implemented | auto | 203: `_ABAddressBookCreateWithOptions`, `_ABAddressBookRequestAccessWithCompletion`, … |
+| Playhouse | 1.2.0 | 0/10 | Crashes at start: +[NSLayoutConstraint constraintWithItem:attribute:relatedBy:toItem:attribute:mul… not implemented | auto | 327: `+[NSLayoutConstraint constraintWithItem:attribute:relatedBy:toItem:attribute:multiplier:constant:]`, `_AVPlayerItemPlaybackStalledNotification`, … |
 | Beatbox | 1.0.1 | 0/10 | Crashes at start: READ_UNMAPPED | auto | 108: `_AVMediaTypeText`, `_CFBundleGetBundleWithIdentifier`, … |
 | WATCH_DOGS Live | 1.0.4 | 0/10 | Encrypted (FairPlay) | auto |  |
 | FarmVille 2: Country Escape | 1.5.46 | 0/10 | Encrypted (FairPlay) | auto |  |
@@ -214,7 +215,6 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Ghost Recon Network (featuring GunSmith) | 1.2 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Tom Clancy's H.A.W.X | 1.1.3 | 0/10 | Crashes at start: READ_UNMAPPED | auto | 3: `@selector(getInputStream:outputStream:)`, `@selector(initWithContentsOfURL:options:error:)`, … |
 | McDonald's | 5.5.0 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Micro Machines | 1.0.0 | 0/10 | Crashes at start: glGenProgramPipelinesEXT() not implemented | auto | 360: `_AVPlayerItemPlaybackStalledNotification`, `_AudioSessionGetPropertySize`, … |
 | Minecraft: Pocket Edition | 0.16.1 | 0/10 | Missing: TCUILaunchDelegate, TCUIManager, XBLCll and 5 more | auto |  |
 | Monster Life - Collect and battle cute mini monsters! | 1.1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Mr. Robot:1.51exfiltrati0n.ipa | 1.0.6 | 0/10 | Draws nothing in 65 s | auto | 262: `_AVCaptureSessionPreset1920x1080`, `_AVMediaTypeSubtitle`, … |

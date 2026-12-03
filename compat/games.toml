@@ -252,8 +252,8 @@ ipa = "Ninja-(com.ketchapp.ninja)-1.1.1-(iOS_6.0)-72bfdb2314eed35527ad8e45ac31c3
 frames = 600
 verified = true
 reference = true
-missing = ["_NSFileHandleDataAvailableNotification", "_NSFileHandleNotificationDataItem", "_NSStrokeColorAttributeName", "_NSStrokeWidthAttributeName", "__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE", "__ZNKSt3__16locale4nameEv", "__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", "__ZNSt3__111regex_errorD1Ev", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", "__ZNSt3__115__get_classnameEPKcb", "__ZNSt3__115__thread_structC1Ev", "__ZNSt3__115__thread_structD1Ev", "__ZNSt3__119__thread_local_dataEv", "__ZNSt3__120__get_collation_nameEPKc", "__ZNSt3__120__throw_system_errorEiPKc", "__ZNSt3__16thread4joinEv", "__ZNSt3__16threadD1Ev", "__ZTINSt3__111regex_errorE", "_deflateParams", "_getattrlist", "_inflateSync", "_kCFStreamNetworkServiceType", "_kCFStreamNetworkServiceTypeVoIP", "_kCFStreamSSLAllowsExpiredRoots", "_kCFStreamSSLIsServer", "@selector(adContentSize)", "@selector(adMobInfo)", "@selector(animateWithDuration:delay:usingSpringWithDamping:initialSpringVelocity:options:animations:completion:)", "@selector(appearance)"]
-missing_total = 137
+missing = ["_NSFileHandleDataAvailableNotification", "_NSFileHandleNotificationDataItem", "_NSStrokeColorAttributeName", "_NSStrokeWidthAttributeName", "__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE", "__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", "__ZNSt3__111regex_errorD1Ev", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", "__ZNSt3__115__get_classnameEPKcb", "__ZNSt3__115__thread_structC1Ev", "__ZNSt3__115__thread_structD1Ev", "__ZNSt3__119__thread_local_dataEv", "__ZNSt3__120__get_collation_nameEPKc", "__ZNSt3__120__throw_system_errorEiPKc", "__ZNSt3__16thread4joinEv", "__ZNSt3__16threadD1Ev", "__ZTINSt3__111regex_errorE", "_deflateParams", "_getattrlist", "_inflateSync", "_kCFStreamNetworkServiceType", "_kCFStreamNetworkServiceTypeVoIP", "_kCFStreamSSLAllowsExpiredRoots", "_kCFStreamSSLIsServer", "@selector(adContentSize)", "@selector(adMobInfo)", "@selector(animateWithDuration:delay:usingSpringWithDamping:initialSpringVelocity:options:animations:completion:)", "@selector(appearance)", "@selector(attributedText)"]
+missing_total = 136
 
 [[game]]
 name = "Zombie Carnaval"
@@ -1273,8 +1273,8 @@ status = "Starts, then stops at its \"connection error\" screen (online-only gam
 ipa = "RCT-(com.atari.mobile.rctride)-1.1.1-(iOS_5.0)-5d1f847d2908188ac15bbd46978870ad.ipa"
 frames = 600
 verified = true
-missing = ["_DNSServiceNATPortMappingCreate", "_DNSServiceProcessResult", "_DNSServiceRefDeallocate", "_DNSServiceRefSockFD", "_NSParseErrorException", "__ZSt3cin", "__ZTISt9basic_iosIcSt11char_traitsIcEE", "__ZTIa", "__ZTIe", "_h_errno", "_llround", "_objc_initializeClassPair", "_pthread_rwlock_destroy", "_sqlite3_create_function", "_sqlite3_user_data", "@selector(addMacroArray)", "@selector(addTagArray)", "@selector(attemptAttributionForApp:completion:)", "@selector(containsReferences)", "@selector(decodeDataObject)", "@selector(descriptionInStringsFileFormat)", "@selector(dictionaryGet:)", "@selector(dispatchTime)", "@selector(dispatchURL)", "@selector(drawAtPoint:withAttributes:)", "@selector(edgesForExtendedLayout)", "@selector(encodeDataObject:)", "@selector(escapingArray)", "@selector(execute:parameters:)", "@selector(experimentRandomArray)"]
-missing_total = 117
+missing = ["_DNSServiceNATPortMappingCreate", "_DNSServiceProcessResult", "_DNSServiceRefDeallocate", "_DNSServiceRefSockFD", "_NSParseErrorException", "__ZSt3cin", "__ZTISt9basic_iosIcSt11char_traitsIcEE", "__ZTIa", "__ZTIe", "_h_errno", "_llround", "_objc_initializeClassPair", "_sqlite3_create_function", "_sqlite3_user_data", "@selector(addMacroArray)", "@selector(addTagArray)", "@selector(attemptAttributionForApp:completion:)", "@selector(containsReferences)", "@selector(decodeDataObject)", "@selector(descriptionInStringsFileFormat)", "@selector(dictionaryGet:)", "@selector(dispatchTime)", "@selector(dispatchURL)", "@selector(drawAtPoint:withAttributes:)", "@selector(edgesForExtendedLayout)", "@selector(encodeDataObject:)", "@selector(escapingArray)", "@selector(execute:parameters:)", "@selector(experimentRandomArray)", "@selector(experimentSupplemental)"]
+missing_total = 116
 
 [[game]]
 name = "RollerCoaster Tycoon Classic"
@@ -1332,11 +1332,11 @@ name = "Asphalt 9: Legends"
 bundle_id = "com.gameloft.asphalt9"
 version = "0.2.9"
 score = 0
-status = "Crashes at start: terminate called after throwing an instance of 'std::bad_cast'"
+status = "Crashes at start: memory fault (access of 8192 bytes)"
 ipa = "31924-Asphalt-9-Legends-v0-2-9.ipa"
 frames = 600
-missing = ["_ABAddressBookRequestAccessWithCompletion", "_AVMakeRectWithAspectRatioInsideRect", "_AVPlayerItemFailedToPlayToEndTimeErrorKey", "_AVPlayerItemPlaybackStalledNotification", "_CFRunLoopIsWaiting", "_CFURLCopyPath", "_CGContextEOClip", "_CLLocationCoordinate2DIsValid", "_CMTimeMaximum", "_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyDidChangeNotification", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_CVPixelBufferGetBaseAddressOfPlane", "_CVPixelBufferGetBytesPerRowOfPlane", "_CVPixelBufferGetHeightOfPlane", "_GKTurnTimeoutNone", "_GLKMatrix4Identity", "_MTLCreateSystemDefaultDevice", "_NSAllocateMemoryPages", "_NSCalendarIdentifierGregorian", "_NSDeallocateMemoryPages"]
-missing_total = 578
+missing = ["_ABAddressBookRequestAccessWithCompletion", "_AVMakeRectWithAspectRatioInsideRect", "_AVPlayerItemFailedToPlayToEndTimeErrorKey", "_AVPlayerItemPlaybackStalledNotification", "_CFRunLoopIsWaiting", "_CFURLCopyPath", "_CGContextEOClip", "_CLLocationCoordinate2DIsValid", "_CMTimeMaximum", "_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyDidChangeNotification", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_CVPixelBufferGetBaseAddressOfPlane", "_CVPixelBufferGetBytesPerRowOfPlane", "_CVPixelBufferGetHeightOfPlane", "_GKTurnTimeoutNone", "_GLKMatrix4Identity", "_NSAllocateMemoryPages", "_NSCalendarIdentifierGregorian", "_NSDeallocateMemoryPages", "_NSLocaleScriptCode"]
+missing_total = 570
 
 [[game]]
 name = "Vector for iPhone"
@@ -1478,7 +1478,7 @@ status = "Crashes at start: kqueue() not implemented"
 ipa = "com.gameloft.disneykingdom-iOS8.0-(Clutch-2.0.4).ipa"
 frames = 600
 missing = ["_ABAddressBookCreateWithOptions", "_ABAddressBookRequestAccessWithCompletion", "_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_GKTurnTimeoutNone", "__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE2atEm", "__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEmmRKS5_mm", "__ZNKSt3__18time_putIcNS_19ostreambuf_iteratorIcNS_11char_traitsIcEEEEE3putES4_RNS_8ios_baseEcPK2tmPKcSC_", "__ZNSt11logic_errorC2ERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE", "__ZNSt3__111this_thread9sleep_forERKNS_6chrono8durationIxNS_5ratioILx1ELx1000000000EEEEE", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE5seekgENS_4fposI11__mbstate_tEE", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE5seekgExNS_8ios_base7seekdirE", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE5tellgEv", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE6ignoreEii", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERb", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERd", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERj", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERl", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERt", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERx"]
-missing_total = 205
+missing_total = 203
 
 [[game]]
 name = "Men in Black 3"
@@ -1572,8 +1572,8 @@ score = 0
 status = "Crashes at start: +[NSLayoutConstraint constraintWithItem:attribute:relatedBy:toItem:attribute:mul… not implemented"
 ipa = "com.pokemon.pokemonplayhouse-iOS8.0-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["+[NSLayoutConstraint constraintWithItem:attribute:relatedBy:toItem:attribute:multiplier:constant:]", "_AVPlayerItemPlaybackStalledNotification", "_CFPreferencesSetMultiple", "_CFStreamCreateBoundPair", "_CGColorSpaceCreateWithName", "_CMAudioFormatDescriptionGetRichestDecodableFormat", "_CMFormatDescriptionGetExtension", "_CMTimeMultiply", "_CMVideoFormatDescriptionGetPresentationDimensions", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_MPMovieMediaTypesAvailableNotification", "_MTAudioProcessingTapCreate", "_MTAudioProcessingTapGetSourceAudio", "_MTAudioProcessingTapGetStorage", "_WKWebsiteDataTypeCookies", "_WKWebsiteDataTypeDiskCache", "_WKWebsiteDataTypeLocalStorage", "_WKWebsiteDataTypeMemoryCache", "_WKWebsiteDataTypeSessionStorage", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE5seekgExNS_8ios_base7seekdirE", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE5tellgEv", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPNS_15basic_streambufIcS2_EE", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEs", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEt", "__ZNSt3__17num_putIcNS_19ostreambuf_iteratorIcNS_11char_traitsIcEEEEE2idE", "__ZNSt3__1plIcNS_11char_traitsIcEENS_9allocatorIcEEEENS_12basic_stringIT_T0_T1_EEPKS6_RKS9_", "__ZSt18uncaught_exceptionv"]
-missing_total = 329
+missing = ["+[NSLayoutConstraint constraintWithItem:attribute:relatedBy:toItem:attribute:multiplier:constant:]", "_AVPlayerItemPlaybackStalledNotification", "_CFPreferencesSetMultiple", "_CFStreamCreateBoundPair", "_CGColorSpaceCreateWithName", "_CMAudioFormatDescriptionGetRichestDecodableFormat", "_CMFormatDescriptionGetExtension", "_CMTimeMultiply", "_CMVideoFormatDescriptionGetPresentationDimensions", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_MPMovieMediaTypesAvailableNotification", "_MTAudioProcessingTapCreate", "_MTAudioProcessingTapGetSourceAudio", "_MTAudioProcessingTapGetStorage", "_WKWebsiteDataTypeCookies", "_WKWebsiteDataTypeDiskCache", "_WKWebsiteDataTypeLocalStorage", "_WKWebsiteDataTypeMemoryCache", "_WKWebsiteDataTypeSessionStorage", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE5seekgExNS_8ios_base7seekdirE", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE5tellgEv", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPNS_15basic_streambufIcS2_EE", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEs", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEt", "__ZNSt3__1plIcNS_11char_traitsIcEENS_9allocatorIcEEEENS_12basic_stringIT_T0_T1_EEPKS6_RKS9_", "__ZSt18uncaught_exceptionv", "__ZTINSt3__18ios_baseE"]
+missing_total = 327
 
 [[game]]
 name = "Bomb Squad"
@@ -1788,7 +1788,7 @@ status = "Black screen"
 ipa = "Galaga_Wars.ipa"
 frames = 600
 missing = ["_AVCaptureSessionPreset1920x1080", "_CFAutorelease", "_CFNetServiceCreateCopy", "_CFNetServiceGetTargetHost", "_CFNetServiceGetType", "_CFRunLoopTimerCreateWithHandler", "_CFURLCopyPath", "_CFURLCopyQueryString", "_CLLocationCoordinate2DIsValid", "_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyDidChangeNotification", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_CVMetalTextureIsFlipped", "_DNSServiceNATPortMappingCreate", "_DNSServiceProcessResult", "_DNSServiceRefDeallocate", "_DNSServiceRefSockFD"]
-missing_total = 435
+missing_total = 434
 
 [[game]]
 name = "Game of Thrones - A Telltale Games Series"
@@ -1807,8 +1807,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Gameloft Action Pack 1.0.0.ipa"
 frames = 600
-missing = ["__ZNKSbIwSt11char_traitsIwESaIwEE12find_last_ofEwm", "__ZNKSbIwSt11char_traitsIwESaIwEE13find_first_ofEwm", "__ZNKSbIwSt11char_traitsIwESaIwEE16find_last_not_ofEPKwm", "__ZNKSbIwSt11char_traitsIwESaIwEE17find_first_not_ofEPKwm", "__ZNKSbIwSt11char_traitsIwESaIwEE4findEPKwm", "__ZNKSbIwSt11char_traitsIwESaIwEE4findERKS2_m", "__ZNKSbIwSt11char_traitsIwESaIwEE4sizeEv", "__ZNKSbIwSt11char_traitsIwESaIwEE5c_strEv", "__ZNKSbIwSt11char_traitsIwESaIwEE5emptyEv", "__ZNKSbIwSt11char_traitsIwESaIwEE6lengthEv", "__ZNKSbIwSt11char_traitsIwESaIwEEixEm", "__ZNKSs16find_last_not_ofEPKcm", "__ZNKSs16find_last_not_ofERKSsm", "__ZNKSs17find_first_not_ofEPKcm", "__ZNSbIwSt11char_traitsIwESaIwEE6appendEPKw", "__ZNSbIwSt11char_traitsIwESaIwEE6appendEmw", "__ZNSbIwSt11char_traitsIwESaIwEE6insertEN9__gnu_cxx17__normal_iteratorIPwS2_EEmw", "__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKw", "__ZNSbIwSt11char_traitsIwESaIwEEaSERKS2_", "__ZNSbIwSt11char_traitsIwESaIwEEixEm", "__ZNSbIwSt11char_traitsIwESaIwEEpLEPKw", "__ZNSbIwSt11char_traitsIwESaIwEEpLERKS2_", "__ZNSbIwSt11char_traitsIwESaIwEEpLEw", "__ZNSs6insertEmRKSs", "__ZNSt13basic_ostreamIwSt11char_traitsIwEElsEi", "__ZNSt9basic_iosIwSt11char_traitsIwEE5clearESt12_Ios_Iostate", "__ZStlsIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_St5_Setw", "__ZStlsIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_St8_SetfillIS3_E", "__ZStrsIwSt11char_traitsIwESaIwEERSt13basic_istreamIT_T0_ES7_RSbIS4_S5_T1_E", "_pthread_rwlock_destroy"]
-missing_total = 35
+missing = ["__ZNKSbIwSt11char_traitsIwESaIwEE12find_last_ofEwm", "__ZNKSbIwSt11char_traitsIwESaIwEE13find_first_ofEwm", "__ZNKSbIwSt11char_traitsIwESaIwEE16find_last_not_ofEPKwm", "__ZNKSbIwSt11char_traitsIwESaIwEE17find_first_not_ofEPKwm", "__ZNKSbIwSt11char_traitsIwESaIwEE4findEPKwm", "__ZNKSbIwSt11char_traitsIwESaIwEE4findERKS2_m", "__ZNKSbIwSt11char_traitsIwESaIwEE4sizeEv", "__ZNKSbIwSt11char_traitsIwESaIwEE5c_strEv", "__ZNKSbIwSt11char_traitsIwESaIwEE5emptyEv", "__ZNKSbIwSt11char_traitsIwESaIwEE6lengthEv", "__ZNKSbIwSt11char_traitsIwESaIwEEixEm", "__ZNKSs16find_last_not_ofEPKcm", "__ZNKSs16find_last_not_ofERKSsm", "__ZNKSs17find_first_not_ofEPKcm", "__ZNSbIwSt11char_traitsIwESaIwEE6appendEPKw", "__ZNSbIwSt11char_traitsIwESaIwEE6appendEmw", "__ZNSbIwSt11char_traitsIwESaIwEE6insertEN9__gnu_cxx17__normal_iteratorIPwS2_EEmw", "__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKw", "__ZNSbIwSt11char_traitsIwESaIwEEaSERKS2_", "__ZNSbIwSt11char_traitsIwESaIwEEixEm", "__ZNSbIwSt11char_traitsIwESaIwEEpLEPKw", "__ZNSbIwSt11char_traitsIwESaIwEEpLERKS2_", "__ZNSbIwSt11char_traitsIwESaIwEEpLEw", "__ZNSs6insertEmRKSs", "__ZNSt13basic_ostreamIwSt11char_traitsIwEElsEi", "__ZNSt9basic_iosIwSt11char_traitsIwEE5clearESt12_Ios_Iostate", "__ZStlsIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_St5_Setw", "__ZStlsIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_St8_SetfillIS3_E", "__ZStrsIwSt11char_traitsIwESaIwEERSt13basic_istreamIT_T0_ES7_RSbIS4_S5_T1_E"]
 
 [[game]]
 name = "Garfield's Wild Ride"
@@ -1958,12 +1957,12 @@ frames = 600
 name = "Micro Machines"
 bundle_id = "com.chillingo.micromachines"
 version = "1.0.0"
-score = 0
-status = "Crashes at start: glGenProgramPipelinesEXT() not implemented"
+score = 1
+status = "Stops: -[NSLayoutConstraint initWithCoder:] not implemented"
 ipa = "MicroMachinesv10.ipa"
 frames = 600
-missing = ["_AVPlayerItemPlaybackStalledNotification", "_AudioSessionGetPropertySize", "_CFReadStreamCreateWithFile", "_CTFontCreateUIFontForLanguage", "_NSCalendarIdentifierGregorian", "_NSKeyValueChangeIndexesKey", "_NSLinkAttributeName", "_NSManagedObjectContextObjectsDidChangeNotification", "_NSManagedObjectContextWillSaveNotification", "_NSMetadataItemFSNameKey", "_NSMetadataItemURLKey", "_NSMetadataQueryDidFinishGatheringNotification", "_NSMetadataQueryUbiquitousDataScope", "_NSParseErrorException", "_NSTextAlignmentToCTTextAlignment", "_SCError", "_SCErrorString", "_SKStoreProductParameterAffiliateToken", "_UIApplicationOpenSettingsURLString", "_UILayoutFittingCompressedSize", "_UITransitionContextFromViewControllerKey", "_UITransitionContextToViewControllerKey", "_glBindProgramPipelineEXT", "_glBlitFramebuffer", "_glDeleteProgramPipelinesEXT", "_glGenProgramPipelinesEXT", "_glMapBufferRange", "_glProgramParameteriEXT", "_glProgramUniform1fvEXT", "_glProgramUniform1iEXT"]
-missing_total = 360
+missing = ["-[NSLayoutConstraint initWithCoder:]", "_AVPlayerItemPlaybackStalledNotification", "_AudioSessionGetPropertySize", "_CFReadStreamCreateWithFile", "_CTFontCreateUIFontForLanguage", "_NSCalendarIdentifierGregorian", "_NSKeyValueChangeIndexesKey", "_NSLinkAttributeName", "_NSManagedObjectContextObjectsDidChangeNotification", "_NSManagedObjectContextWillSaveNotification", "_NSMetadataItemFSNameKey", "_NSMetadataItemURLKey", "_NSMetadataQueryDidFinishGatheringNotification", "_NSMetadataQueryUbiquitousDataScope", "_NSParseErrorException", "_NSTextAlignmentToCTTextAlignment", "_SCError", "_SCErrorString", "_SKStoreProductParameterAffiliateToken", "_UIApplicationOpenSettingsURLString", "_UILayoutFittingCompressedSize", "_UITransitionContextFromViewControllerKey", "_UITransitionContextToViewControllerKey", "_glBlitFramebuffer", "_glMapBufferRange", "_glUnmapBuffer", "_llround", "_method_getArgumentType", "_objc_copyClassNamesForImage", "_objc_initializeClassPair"]
+missing_total = 343
 
 [[game]]
 name = "MicroPool"
