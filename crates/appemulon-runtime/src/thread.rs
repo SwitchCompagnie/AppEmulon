@@ -317,7 +317,7 @@ fn run_slice(m: &mut Machine, idx: usize) {
             }
             RunExit::Timeout => break,
             RunExit::Fault(msg) => {
-                if !crate::libc::extra3::deliver_fault(m) {
+                if !crate::libc::signals::deliver_fault(m) {
                     m.crash(&msg);
                 }
             }

@@ -4,6 +4,7 @@ use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use super::set_errno;
 
 const FILE_STRUCT_SIZE: u32 = 88;
 
@@ -839,6 +840,17 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_remove", remove),
     ("_unlink", remove),
     ("_rename", rename),
+    ("_tmpnam", tmpnam),
+    ("_perror", perror),
+    ("_freopen", freopen),
+    ("_asprintf", asprintf),
+    ("_tmpfile", tmpfile),
+    ("___vsnprintf_chk", vsnprintf_chk),
+    ("_setvbuf", setvbuf),
+    ("_flockfile", flockfile),
+    ("_ftrylockfile", ftrylockfile),
+    ("_funlockfile", funlockfile),
+    ("_vasprintf", vasprintf),
 ];
 
 fn vsscanf(m: &mut Machine) {
@@ -862,4 +874,155 @@ mod wprintf_tests {
         let f = b.bytes(&fmt);
         assert_eq!(b.call_u32("_wprintf", &[f, 42]), 5);
     }
+}
+
+const EINVAL: i32 = 22;
+
+fn tmpnam(m: &mut Machine) {
+    let (buf,): (GuestPtr,) = m.args();
+    m.fw.libc.extra_tmp_counter += 1;
+    let name = format!("{}/tmp/tmp.{:06}.{}", m.fs.guest_home(), m.fw.libc.extra_tmp_counter, std::process::id() % 100000);
+    let out = if buf != 0 {
+        buf
+    } else {
+        if m.fw.libc.extra_tmp_buf == 0 {
+            m.fw.libc.extra_tmp_buf = m.alloc_static(1024);
+        }
+        m.fw.libc.extra_tmp_buf
+    };
+    m.mem_mut().write_cstr(out, name.as_bytes());
+    m.ret_u32(out);
+}
+
+fn perror(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let e = super::errno(m);
+    let text = super::string::strerror_text(e);
+    let prefix = if s == 0 { String::new() } else { m.mem().cstr(s) };
+    let line = if prefix.is_empty() { format!("{text}\n") } else { format!("{prefix}: {text}\n") };
+    super::write_stderr(line.as_bytes());
+}
+
+fn freopen(m: &mut Machine) {
+    let (path, mode, f): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if path == 0 {
+        m.crash("freopen with a NULL path (mode change) is not implemented yet");
+    }
+    let Some(p) = super::user_path(m, path) else {
+        m.ret_u32(0);
+        return;
+    };
+    let mode = m.mem().cstr(mode);
+    let Some(flags) = super::stdio::parse_mode(&mode) else {
+        set_errno(m, EINVAL);
+        m.ret_u32(0);
+        return;
+    };
+    match super::stdio::open_host(m, &p, &flags) {
+        Ok(file) => {
+            super::stdio::replace_stream(m, f, file);
+            m.ret_u32(f);
+        }
+        Err(e) => {
+            set_errno(m, e);
+            m.ret_u32(0);
+        }
+    }
+}
+
+fn asprintf(m: &mut Machine) {
+    let (ret, fmt, mut va): (GuestPtr, GuestPtr, VaList) = m.args();
+    let f = m.mem().cstr_bytes(fmt).to_vec();
+    let out = super::printf::format(m, &f, &mut va, false);
+    let p = m.heap.alloc(out.len() as u32 + 1);
+    m.mem_mut().write_bytes(p, &out);
+    m.mem_mut().write_u8(p + out.len() as u32, 0);
+    m.mem_mut().write_u32(ret, p);
+    m.ret_i32(out.len() as i32);
+}
+
+fn tmpfile(m: &mut Machine) {
+    let home = m.fs.guest_home().to_string();
+    let n = (m.now_seconds() * 1e6) as u64;
+    let path = format!("{home}/tmp/tmpfile.{n}");
+    let r = super::stdio::open_temp_file(m, &path);
+    m.ret_u32(r);
+}
+
+fn vsnprintf_chk(m: &mut Machine) {
+    let (dst, size, _flags, _objsize, fmt, ap): (GuestPtr, u32, i32, u32, GuestPtr, GuestPtr) = m.args();
+    let f = m.mem().cstr_bytes(fmt).to_vec();
+    let mut va = VaList::from_pointer(ap);
+    let out = super::printf::format(m, &f, &mut va, false);
+    if size > 0 {
+        let n = out.len().min(size as usize - 1);
+        m.mem_mut().write_cstr(dst, &out[..n]);
+    }
+    m.ret_i32(out.len() as i32);
+}
+
+fn setvbuf(m: &mut Machine) {
+    let (_f, _buf, mode, _size): (GuestPtr, GuestPtr, i32, u32) = m.args();
+    if !(0..=2).contains(&mode) {
+        super::set_errno(m, 22);
+        m.ret_i32(-1);
+        return;
+    }
+    m.ret_i32(0);
+}
+
+fn file_lock_free(m: &Machine, f: GuestPtr, me: u32) -> bool {
+    m.fw.libc.file_locks.get(&f).is_none_or(|(o, _)| *o == me)
+}
+
+fn take_file_lock(m: &mut Machine, f: GuestPtr, me: u32) {
+    let e = m.fw.libc.file_locks.entry(f).or_insert((me, 0));
+    e.1 += 1;
+}
+
+fn flockfile(m: &mut Machine) {
+    let (f,): (GuestPtr,) = m.args();
+    let me = crate::thread::current_id(m);
+    if !crate::thread::wait_until(m, "a FILE lock", move |m| file_lock_free(m, f, me)) {
+        return;
+    }
+    take_file_lock(m, f, me);
+}
+
+fn ftrylockfile(m: &mut Machine) {
+    let (f,): (GuestPtr,) = m.args();
+    let me = crate::thread::current_id(m);
+    if file_lock_free(m, f, me) {
+        take_file_lock(m, f, me);
+        m.ret_i32(0);
+    } else {
+        m.ret_i32(-1);
+    }
+}
+
+fn funlockfile(m: &mut Machine) {
+    let (f,): (GuestPtr,) = m.args();
+    let me = crate::thread::current_id(m);
+    let done = match m.fw.libc.file_locks.get_mut(&f) {
+        Some((o, d)) if *o == me => {
+            *d -= 1;
+            *d == 0
+        }
+        _ => false,
+    };
+    if done {
+        m.fw.libc.file_locks.remove(&f);
+    }
+}
+
+fn vasprintf(m: &mut Machine) {
+    let (ret, fmt, ap): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let f = m.mem().cstr_bytes(fmt).to_vec();
+    let mut va = VaList::from_pointer(ap);
+    let out = super::printf::format(m, &f, &mut va, false);
+    let p = m.heap.alloc(out.len() as u32 + 1);
+    m.mem_mut().write_bytes(p, &out);
+    m.mem_mut().write_u8(p + out.len() as u32, 0);
+    m.mem_mut().write_u32(ret, p);
+    m.ret_i32(out.len() as i32);
 }

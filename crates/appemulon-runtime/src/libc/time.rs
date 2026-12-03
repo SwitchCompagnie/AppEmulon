@@ -382,6 +382,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_sleep", sleep),
     ("_mach_absolute_time", mach_absolute_time),
     ("_mach_timebase_info", mach_timebase_info),
+    ("_difftime", difftime),
+    ("_strftime", strftime),
+    ("_asctime", asctime),
+    ("_ctime", ctime),
 ];
 
 fn times(m: &mut Machine) {
@@ -395,4 +399,148 @@ fn times(m: &mut Machine) {
         mem.write_u32(buf + 12, 0);
     }
     m.ret_u32(ticks);
+}
+
+const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+fn difftime(m: &mut Machine) {
+    let (a, b): (i32, i32) = m.args();
+    m.ret_f64(a as f64 - b as f64);
+}
+
+fn strftime_into(f: &[i32; 9], fmt: &[u8], zone: &str) -> Vec<u8> {
+    let (sec, min, hour, mday, mon, year, wday, yday) = (f[0], f[1], f[2], f[3], f[4], f[5] + 1900, f[6], f[7]);
+    let wd = DAYS[wday.rem_euclid(7) as usize];
+    let mn = MONTHS[mon.rem_euclid(12) as usize];
+    let h12 = if hour % 12 == 0 { 12 } else { hour % 12 };
+    let mut out = String::new();
+    let mut i = 0;
+    while i < fmt.len() {
+        let c = fmt[i];
+        i += 1;
+        if c != b'%' || i >= fmt.len() {
+            out.push(c as char);
+            continue;
+        }
+        let mut k = fmt[i];
+        i += 1;
+        if (k == b'E' || k == b'O') && i < fmt.len() {
+            k = fmt[i];
+            i += 1;
+        }
+        let piece = match k {
+            b'a' => wd[..3].to_string(),
+            b'A' => wd.to_string(),
+            b'b' | b'h' => mn[..3].to_string(),
+            b'B' => mn.to_string(),
+            b'c' => format!("{} {} {:2} {:02}:{:02}:{:02} {}", &wd[..3], &mn[..3], mday, hour, min, sec, year),
+            b'C' => format!("{:02}", year / 100),
+            b'd' => format!("{mday:02}"),
+            b'D' => format!("{:02}/{:02}/{:02}", mon + 1, mday, year % 100),
+            b'e' => format!("{mday:2}"),
+            b'F' => format!("{year}-{:02}-{mday:02}", mon + 1),
+            b'H' => format!("{hour:02}"),
+            b'I' => format!("{h12:02}"),
+            b'j' => format!("{:03}", yday + 1),
+            b'k' => format!("{hour:2}"),
+            b'l' => format!("{h12:2}"),
+            b'm' => format!("{:02}", mon + 1),
+            b'M' => format!("{min:02}"),
+            b'n' => "\n".to_string(),
+            b'p' => (if hour < 12 { "AM" } else { "PM" }).to_string(),
+            b'r' => format!("{h12:02}:{min:02}:{sec:02} {}", if hour < 12 { "AM" } else { "PM" }),
+            b'R' => format!("{hour:02}:{min:02}"),
+            b'S' => format!("{sec:02}"),
+            b't' => "\t".to_string(),
+            b'T' | b'X' => format!("{hour:02}:{min:02}:{sec:02}"),
+            b'u' => format!("{}", if wday == 0 { 7 } else { wday }),
+            b'w' => format!("{wday}"),
+            b'x' => format!("{:02}/{:02}/{:02}", mon + 1, mday, year % 100),
+            b'y' => format!("{:02}", year % 100),
+            b'Y' => format!("{year}"),
+            b'z' => "+0000".to_string(),
+            b'Z' => zone.to_string(),
+            b'U' => format!("{:02}", (yday + 7 - wday) / 7),
+            b'W' => format!("{:02}", (yday + 7 - (wday + 6) % 7) / 7),
+            b'G' => format!("{year}"),
+            b'g' => format!("{:02}", year % 100),
+            b'V' => {
+                let wdm = (wday + 6) % 7;
+                let w = (yday - wdm + 10) / 7;
+                format!("{:02}", w.max(1))
+            }
+            b's' => {
+                let days = crate::libc::time::days_from_civil(year as i64, mon as i64 + 1, mday as i64);
+                format!("{}", days * 86400 + hour as i64 * 3600 + min as i64 * 60 + sec as i64)
+            }
+            b'%' => "%".to_string(),
+            other => format!("%{}", other as char),
+        };
+        out.push_str(&piece);
+    }
+    out.into_bytes()
+}
+
+fn strftime(m: &mut Machine) {
+    let (buf, max, fmt, tm): (GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    let mut f = [0i32; 9];
+    for (i, v) in f.iter_mut().enumerate() {
+        *v = m.mem().read_i32(tm + i as u32 * 4);
+    }
+    let zp = m.mem().read_u32(tm + 40);
+    let zone = if zp == 0 { "UTC".to_string() } else { m.mem().cstr(zp) };
+    let fmt = m.mem().cstr_bytes(fmt).to_vec();
+    let out = strftime_into(&f, &fmt, &zone);
+    if out.len() as u32 + 1 > max {
+        m.ret_u32(0);
+        return;
+    }
+    m.mem_mut().write_cstr(buf, &out);
+    m.ret_u32(out.len() as u32);
+}
+
+fn asctime(m: &mut Machine) {
+    let (tm,): (GuestPtr,) = m.args();
+    let r = asctime_at(m, tm);
+    m.ret_u32(r);
+}
+
+fn ctime(m: &mut Machine) {
+    let (tp,): (GuestPtr,) = m.args();
+    let t = m.mem().read_i32(tp) as i64;
+    if m.fw.libc.static_tm == 0 {
+        m.fw.libc.static_tm = m.alloc_static(44);
+    }
+    let tm = m.fw.libc.static_tm;
+    super::time::fill_tm(m, tm, t);
+    let r = asctime_at(m, tm);
+    m.ret_u32(r);
+}
+
+fn asctime_at(m: &mut Machine, tm: GuestPtr) -> GuestPtr {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let f = |i: u32| m.mem().read_i32(tm + i * 4);
+    let (sec, min, hour, mday, mon, year, wday) = (f(0), f(1), f(2), f(3), f(4), f(5), f(6));
+    let s = format!(
+        "{} {} {:2} {:02}:{:02}:{:02} {}\n",
+        DAYS.get(wday as usize).copied().unwrap_or("???"),
+        MONTHS.get(mon as usize).copied().unwrap_or("???"),
+        mday,
+        hour,
+        min,
+        sec,
+        year + 1900
+    );
+    if m.fw.libc.asctime_buf == 0 {
+        m.fw.libc.asctime_buf = m.alloc_static(64);
+    }
+    let buf = m.fw.libc.asctime_buf;
+    let mut bytes = s.into_bytes();
+    bytes.truncate(63);
+    bytes.push(0);
+    m.mem_mut().write_bytes(buf, &bytes);
+    buf
 }

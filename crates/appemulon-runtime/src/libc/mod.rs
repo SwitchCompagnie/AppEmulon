@@ -1,7 +1,6 @@
 pub mod blocks;
 pub mod ctype;
 pub mod dispatch;
-pub mod extra;
 pub mod pthread;
 pub mod math;
 pub mod posix;
@@ -16,11 +15,21 @@ pub mod string;
 pub mod system;
 pub mod time;
 pub mod softfloat;
-pub mod extra2;
-pub mod extra3;
-pub mod extra4;
 pub mod fenv;
-pub mod posix2;
+pub mod compilerrt;
+pub mod dir;
+pub mod dl;
+pub mod fsinfo;
+pub mod hash;
+pub mod iconv;
+pub mod inet;
+pub mod langinfo;
+pub mod libgen;
+pub mod passwd;
+pub mod sem;
+pub mod socket;
+pub mod uuid;
+pub mod wchar;
 pub mod asl;
 pub mod mach;
 pub mod fast;
@@ -54,12 +63,12 @@ pub struct State {
     pub self_cell: GuestPtr,
     pub caught: Vec<Caught>,
     pub sync: sync::State,
-    pub extra2: extra2::State,
-    pub extra3: extra3::State,
+    pub extra2: dir::State,
+    pub extra3: dl::State,
     pub signals: signals::State,
     #[serde(default)]
     pub rwlock: rwlock::State,
-    pub posix2: posix2::State,
+    pub posix2: passwd::State,
     pub asl: asl::State,
     pub mach: mach::State,
     pub fast: fast::State,
@@ -294,7 +303,7 @@ fn save_jmp(m: &mut Machine, buf: GuestPtr, save_mask: bool) {
         let d = m.cpu.d_reg(8 + i as usize);
         m.mem_mut().write_u64(buf + 40 + i * 8, d);
     }
-    let mask = extra3::sig_mask(m);
+    let mask = signals::sig_mask(m);
     m.mem_mut().write_u32(buf + JMP_MASK, mask);
     m.mem_mut().write_u32(buf + JMP_SAVED, save_mask as u32);
     m.ret_i32(0);
@@ -318,7 +327,7 @@ fn sigsetjmp(m: &mut Machine) {
 fn jump(m: &mut Machine, buf: GuestPtr, val: i32, restore_mask: bool) {
     if restore_mask && m.mem().read_u32(buf + JMP_SAVED) == 1 {
         let mask = m.mem().read_u32(buf + JMP_MASK);
-        extra3::set_sig_mask(m, mask);
+        signals::set_sig_mask(m, mask);
     }
     let mut st = m.cpu.save();
     for i in 4..12 {

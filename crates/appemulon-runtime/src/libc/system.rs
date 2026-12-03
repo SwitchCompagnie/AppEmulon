@@ -316,12 +316,12 @@ fn signal(m: &mut Machine) {
         m.ret_u32(u32::MAX);
         return;
     }
-    let old = super::extra2::set_action(m, sig, [handler, 0, SA_RESTART]);
+    let old = super::signals::set_action(m, sig, [handler, 0, SA_RESTART]);
     m.ret_u32(old[0]);
 }
 
 pub fn deliver_signal(m: &mut Machine, sig: i32) {
-    let [handler, _, flags] = super::extra2::signal_action(m, sig);
+    let [handler, _, flags] = super::signals::signal_action(m, sig);
     match handler {
         1 => {}
         0 => {

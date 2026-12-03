@@ -1,6 +1,12 @@
 use super::parse_float_prefix;
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
+use super::posix::Fd;
+use super::set_errno;
+use super::posix::alloc_fd;
+use super::wchar::read_wide;
+use super::wchar::wide_to_string;
+use super::libgen::basename_of;
 
 const LARGE_THRESHOLD: u32 = 15 * 1024;
 
@@ -669,4 +675,311 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_setenv", setenv),
     ("_abs", abs),
     ("_labs", abs),
+    ("_system", system),
+    ("_srandomdev", srandomdev),
+    ("_mkstemps", mkstemps),
+    ("_mkstemp", mkstemp),
+    ("_objc_terminate", objc_terminate),
+    ("_atexit", atexit),
+    ("_drand48", drand48),
+    ("_lrand48", lrand48),
+    ("_srand48", srand48),
+    ("_mbstowcs", mbstowcs),
+    ("_wcstombs", wcstombs),
+    ("_div", div),
+    ("_ecvt", ecvt),
+    ("_fcvt", fcvt),
+    ("_arc4random_buf", arc4random_buf),
+    ("_getprogname", getprogname),
+    ("_reallocf", reallocf),
+    ("_unsetenv", unsetenv),
 ];
+
+const EPERM: i32 = 1;
+
+fn system(m: &mut Machine) {
+    let (cmd,): (GuestPtr,) = m.args();
+    if cmd == 0 {
+        m.ret_i32(0);
+        return;
+    }
+    set_errno(m, EPERM);
+    m.ret_i32(-1);
+}
+
+fn srandomdev(m: &mut Machine) {
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() ^ d.as_secs() as u32).unwrap_or(1);
+    super::set_rand_seed(m, seed | 1);
+}
+
+const ENOENT: i32 = 2;
+
+const EACCES: i32 = 13;
+
+const EEXIST: i32 = 17;
+
+const EINVAL: i32 = 22;
+
+fn mkstemp(m: &mut Machine) {
+    m.cpu.set_reg(1, 0);
+    mkstemps(m);
+}
+
+fn mkstemps(m: &mut Machine) {
+    let (template, suffix): (GuestPtr, i32) = m.args();
+    let t = m.mem().cstr(template);
+    let suffix = suffix.max(0) as usize;
+    let bytes = t.as_bytes();
+    if bytes.len() < suffix + 6 {
+        set_errno(m, EINVAL);
+        m.ret_i32(-1);
+        return;
+    }
+    let end = bytes.len() - suffix;
+    let mut start = end;
+    while start > 0 && bytes[start - 1] == b'X' {
+        start -= 1;
+    }
+    if end - start < 6 {
+        set_errno(m, EINVAL);
+        m.ret_i32(-1);
+        return;
+    }
+    let alphabet = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    for attempt in 0..100u32 {
+        let mut name = bytes.to_vec();
+        let mut seed = (m.now_seconds() * 1e9) as u64 ^ ((attempt as u64) << 32) ^ template as u64;
+        for c in name.iter_mut().take(end).skip(start) {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            *c = alphabet[(seed >> 33) as usize % alphabet.len()];
+        }
+        let path = String::from_utf8_lossy(&name).into_owned();
+        let Some(hp) = m.fs.resolve(&path) else {
+            set_errno(m, ENOENT);
+            m.ret_i32(-1);
+            return;
+        };
+        if !hp.writable {
+            set_errno(m, EACCES);
+            m.ret_i32(-1);
+            return;
+        }
+        match std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&hp.host) {
+            Ok(file) => {
+                m.mem_mut().write_bytes(template, &name);
+                let fd = alloc_fd(m, Fd::File(file));
+                m.ret_i32(fd);
+                return;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => {
+                set_errno(m, ENOENT);
+                m.ret_i32(-1);
+                return;
+            }
+        }
+    }
+    set_errno(m, EEXIST);
+    m.ret_i32(-1);
+}
+
+fn objc_terminate(m: &mut Machine) {
+    m.crash("objc_terminate: the app terminated because of an uncaught exception");
+}
+
+fn atexit(m: &mut Machine) {
+    let (f,): (GuestPtr,) = m.args();
+    m.fw.libc.atexit.push((f, 0));
+    m.ret_i32(0);
+}
+
+const RAND48_A: u64 = 0x5DEECE66D;
+
+pub(crate) fn rand48_next(m: &mut Machine) -> u64 {
+    if !m.fw.libc.extra3.rand48_seeded {
+        m.fw.libc.extra3.rand48 = 0x1234ABCD330E;
+        m.fw.libc.extra3.rand48_seeded = true;
+    }
+    let x = (m.fw.libc.extra3.rand48.wrapping_mul(RAND48_A).wrapping_add(0xB)) & 0xFFFF_FFFF_FFFF;
+    m.fw.libc.extra3.rand48 = x;
+    x
+}
+
+fn drand48(m: &mut Machine) {
+    let x = rand48_next(m);
+    m.ret_f64(x as f64 / (1u64 << 48) as f64);
+}
+
+fn lrand48(m: &mut Machine) {
+    let x = rand48_next(m);
+    m.ret_u32((x >> 17) as u32 & 0x7fff_ffff);
+}
+
+fn srand48(m: &mut Machine) {
+    let (seed,): (i32,) = m.args();
+    m.fw.libc.extra3.rand48 = ((seed as u32 as u64) << 16) | 0x330E;
+    m.fw.libc.extra3.rand48_seeded = true;
+}
+
+fn mbstowcs(m: &mut Machine) {
+    let (dst, src, n): (GuestPtr, GuestPtr, u32) = m.args();
+    let s = String::from_utf8_lossy(m.mem().cstr_bytes(src)).into_owned();
+    let chars: Vec<char> = s.chars().collect();
+    if dst == 0 {
+        m.ret_u32(chars.len() as u32);
+        return;
+    }
+    let k = chars.len().min(n as usize);
+    for (i, c) in chars.iter().take(k).enumerate() {
+        m.mem_mut().write_u32(dst + i as u32 * 4, *c as u32);
+    }
+    if k < n as usize {
+        m.mem_mut().write_u32(dst + k as u32 * 4, 0);
+    }
+    m.ret_u32(k as u32);
+}
+
+fn wcstombs(m: &mut Machine) {
+    let (dst, src, n): (GuestPtr, GuestPtr, u32) = m.args();
+    let s = wide_to_string(&read_wide(m, src, None));
+    let b = s.as_bytes();
+    if dst == 0 {
+        m.ret_u32(b.len() as u32);
+        return;
+    }
+    let mut k = b.len().min(n as usize);
+    while k > 0 && k < b.len() && (b[k] & 0xC0) == 0x80 {
+        k -= 1;
+    }
+    m.mem_mut().write_bytes(dst, &b[..k]);
+    if k < n as usize {
+        m.mem_mut().write_u8(dst + k as u32, 0);
+    }
+    m.ret_u32(k as u32);
+}
+
+fn arc4random_buf(m: &mut Machine) {
+    let (buf, n): (GuestPtr, u32) = m.args();
+    let mut i = 0;
+    while i < n {
+        let r = super::stdlib::arc4_next(m).to_le_bytes();
+        for b in r {
+            if i < n {
+                m.mem_mut().write_u8(buf + i, b);
+                i += 1;
+            }
+        }
+    }
+}
+
+pub(crate) fn exe_name(m: &Machine) -> String {
+    let p = m.fs.guest_executable_path();
+    String::from_utf8_lossy(&basename_of(p.as_bytes())).into_owned()
+}
+
+fn getprogname(m: &mut Machine) {
+    if m.fw.libc.progname == 0 {
+        let n = exe_name(m);
+        m.fw.libc.progname = m.alloc_static_cstr(&n);
+    }
+    let r = m.fw.libc.progname;
+    m.ret_u32(r);
+}
+
+fn reallocf(m: &mut Machine) {
+    let (p, size): (GuestPtr, u32) = m.args();
+    let r = super::stdlib::realloc_ptr(m, p, size);
+    if r == 0 && size != 0 {
+        super::stdlib::free_ptr(m, p);
+    }
+    m.ret_u32(r);
+}
+
+fn cvt_out(m: &mut Machine, digits: String, decpt: i32, neg: bool, decpt_p: GuestPtr, sign_p: GuestPtr) {
+    if m.fw.libc.cvt_buf == 0 {
+        m.fw.libc.cvt_buf = m.alloc_static(400);
+    }
+    let buf = m.fw.libc.cvt_buf;
+    let mut bytes = digits.into_bytes();
+    bytes.truncate(399);
+    bytes.push(0);
+    m.mem_mut().write_bytes(buf, &bytes);
+    if decpt_p != 0 {
+        m.mem_mut().write_u32(decpt_p, decpt as u32);
+    }
+    if sign_p != 0 {
+        m.mem_mut().write_u32(sign_p, neg as u32);
+    }
+    m.ret_u32(buf);
+}
+
+fn ecvt(m: &mut Machine) {
+    let (v, ndigit, decpt_p, sign_p): (f64, i32, GuestPtr, GuestPtr) = m.args();
+    let neg = v.is_sign_negative() && v != 0.0;
+    let a = v.abs();
+    let n = ndigit.clamp(1, 17) as usize;
+    if a == 0.0 {
+        cvt_out(m, "0".repeat(n), 1, neg, decpt_p, sign_p);
+        return;
+    }
+    let e = format!("{:.*e}", n - 1, a);
+    let (mant, exp) = e.split_once('e').unwrap_or((&e, "0"));
+    let digits: String = mant.chars().filter(|c| c.is_ascii_digit()).collect();
+    let exp: i32 = exp.parse().unwrap_or(0);
+    cvt_out(m, digits, exp + 1, neg, decpt_p, sign_p);
+}
+
+fn fcvt(m: &mut Machine) {
+    let (v, ndigit, decpt_p, sign_p): (f64, i32, GuestPtr, GuestPtr) = m.args();
+    let neg = v.is_sign_negative() && v != 0.0;
+    let s = format!("{:.*}", ndigit.clamp(0, 300) as usize, v.abs());
+    let (int, frac) = s.split_once('.').unwrap_or((&s, ""));
+    let int = int.trim_start_matches('0');
+    let (digits, decpt) = if int.is_empty() {
+        let lead = frac.len() - frac.trim_start_matches('0').len();
+        (frac.trim_start_matches('0').to_string(), -(lead as i32))
+    } else {
+        (format!("{int}{frac}"), int.len() as i32)
+    };
+    let decpt = if digits.is_empty() { 0 } else { decpt };
+    cvt_out(m, digits, decpt, neg, decpt_p, sign_p);
+}
+
+fn div(m: &mut Machine) {
+    let (ret, a, b): (GuestPtr, i32, i32) = m.args();
+    if b == 0 {
+        m.crash("div: division by zero");
+    }
+    m.mem_mut().write_u32(ret, a.wrapping_div(b) as u32);
+    m.mem_mut().write_u32(ret + 4, a.wrapping_rem(b) as u32);
+}
+
+fn unsetenv(m: &mut Machine) {
+    let (name,): (GuestPtr,) = m.args();
+    let key = m.mem().cstr(name);
+    if key.is_empty() || key.contains('=') {
+        set_errno(m, EINVAL);
+        m.ret_i32(-1);
+        return;
+    }
+    m.fw.libc.env.remove(&key);
+    let base = m.fw.libc.environ;
+    if base != 0 {
+        let mut entries = Vec::new();
+        let mut p = base;
+        loop {
+            let e = m.mem().read_u32(p);
+            if e == 0 {
+                break;
+            }
+            entries.push(e);
+            p += 4;
+        }
+        let prefix = format!("{key}=");
+        let kept: Vec<u32> = entries.iter().copied().filter(|e| !m.mem().cstr(*e).starts_with(&prefix)).collect();
+        for (i, e) in kept.iter().chain(std::iter::once(&0)).enumerate() {
+            m.mem_mut().write_u32(base + i as u32 * 4, *e);
+        }
+    }
+    m.ret_i32(0);
+}

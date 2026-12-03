@@ -5,6 +5,7 @@ use appemulon_cpu::GuestPtr;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use super::user_path;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub enum Fd {
@@ -1048,6 +1049,49 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_herror", herror),
     ("_hstrerror", hstrerror),
     ("_getservbyname", getservbyname),
+    ("_rmdir", rmdir),
+    ("_symlink", symlink),
+    ("_fsync", fsync),
+    ("_ftruncate", ftruncate),
+    ("_getpagesize", getpagesize),
+    ("_getgid", getgid),
+    ("_getegid", getgid),
+    ("_realpath", realpath),
+    ("_realpath$DARWIN_EXTSN", realpath),
+    ("_shm_open", shm_open),
+    ("_shm_unlink", shm_unlink),
+    ("_ptrace", ptrace),
+    ("_aio_read", aio_read),
+    ("_aio_error", aio_error),
+    ("_aio_return", aio_return),
+    ("_getppid", getppid),
+    ("_mprotect", mprotect),
+    ("_readlink", readlink),
+    ("_gethostname", gethostname),
+    ("_writev", writev),
+    ("_chmod", chmod),
+    ("_dup2", dup2),
+    ("_execv", denied),
+    ("_execve", denied),
+    ("_fork", denied),
+    ("_waitpid", waitpid),
+    ("_flock", flock),
+    ("_getdtablesize", getdtablesize),
+    ("_truncate", truncate),
+    ("_execl", denied),
+    ("_execlp", denied),
+    ("_execvp", denied),
+    ("_getpriority", getpriority),
+    ("_setpriority", setpriority),
+    ("_getrusage", getrusage),
+    ("_isatty", isatty),
+    ("_tcgetattr", not_a_tty),
+    ("_tcsetattr", not_a_tty),
+    ("_tcflush", not_a_tty),
+    ("_madvise", madvise),
+    ("_sys_icache_invalidate", sys_icache_invalidate),
+    ("_sysconf", sysconf),
+    ("_utime", utime),
 ];
 
 fn h_error_text(e: i32) -> &'static str {
@@ -1073,4 +1117,503 @@ fn hstrerror(m: &mut Machine) {
     let (e,): (i32,) = m.args();
     let p = m.alloc_static_cstr(h_error_text(e));
     m.ret_u32(p);
+}
+
+const ENOENT: i32 = 2;
+
+const EBADF: i32 = 9;
+
+const EACCES: i32 = 13;
+
+const EEXIST: i32 = 17;
+
+const ENOTDIR: i32 = 20;
+
+const EINVAL: i32 = 22;
+
+const ENOTEMPTY: i32 = 66;
+
+fn rmdir(m: &mut Machine) {
+    let (path,): (GuestPtr,) = m.args();
+    let Some(p) = user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    let r = match m.fs.resolve(&p) {
+        Some(hp) if !hp.writable => Err(EACCES),
+        Some(hp) if !hp.host.exists() => Err(ENOENT),
+        Some(hp) if !hp.host.is_dir() => Err(ENOTDIR),
+        Some(hp) => {
+            if std::fs::read_dir(&hp.host).map(|mut d| d.next().is_some()).unwrap_or(false) {
+                Err(ENOTEMPTY)
+            } else {
+                std::fs::remove_dir(&hp.host).map_err(|_| EACCES)
+            }
+        }
+        None => Err(ENOENT),
+    };
+    match r {
+        Ok(()) => m.ret_i32(0),
+        Err(e) => {
+            set_errno(m, e);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn symlink(m: &mut Machine) {
+    let (target, path): (GuestPtr, GuestPtr) = m.args();
+    let t = m.mem().cstr(target);
+    let Some(p) = user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    if m.fs.add_link(&p, &t) {
+        m.ret_i32(0);
+    } else {
+        let exists = m.fs.link_target(&p).is_some() || m.fs.resolve(&p).is_some_and(|h| h.host.exists());
+        set_errno(m, if exists { EEXIST } else { EACCES });
+        m.ret_i32(-1);
+    }
+}
+
+fn file_of(m: &mut Machine, fd: i32) -> Option<&mut std::fs::File> {
+    match m.fw.libc.fds.get_mut(&fd) {
+        Some(Fd::File(f)) => Some(f),
+        _ => None,
+    }
+}
+
+fn fsync(m: &mut Machine) {
+    let (fd,): (i32,) = m.args();
+    match file_of(m, fd) {
+        Some(f) => {
+            let ok = f.sync_all().is_ok();
+            m.ret_i32(if ok { 0 } else { -1 });
+        }
+        None => {
+            set_errno(m, EBADF);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn ftruncate(m: &mut Machine) {
+    let (fd, len): (i32, i64) = m.args();
+    if len < 0 {
+        set_errno(m, EINVAL);
+        m.ret_i32(-1);
+        return;
+    }
+    match file_of(m, fd) {
+        Some(f) => {
+            let ok = f.set_len(len as u64).is_ok();
+            if !ok {
+                set_errno(m, EINVAL);
+            }
+            m.ret_i32(if ok { 0 } else { -1 });
+        }
+        None => {
+            set_errno(m, EBADF);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn getpagesize(m: &mut Machine) {
+    m.ret_u32(4096);
+}
+
+fn getgid(m: &mut Machine) {
+    m.ret_u32(501);
+}
+
+fn realpath(m: &mut Machine) {
+    let (path, resolved): (GuestPtr, GuestPtr) = m.args();
+    let Some(p) = user_path(m, path) else {
+        m.ret_u32(0);
+        return;
+    };
+    let norm = m.fs.normalize(&p);
+    let exists = m.fs.is_dir(&norm) || m.fs.resolve(&norm).is_some_and(|h| h.host.exists());
+    if !exists {
+        set_errno(m, ENOENT);
+        m.ret_u32(0);
+        return;
+    }
+    if norm.len() >= 1024 {
+        set_errno(m, 63);
+        m.ret_u32(0);
+        return;
+    }
+    let out = if resolved == 0 { super::stdlib::guest_alloc(m, norm.len() as u32 + 1) } else { resolved };
+    m.mem_mut().write_cstr(out, norm.as_bytes());
+    m.ret_u32(out);
+}
+
+fn shm_open(m: &mut Machine) {
+    let (_name, _flags, _mode): (GuestPtr, i32, u32) = m.args();
+    set_errno(m, 1);
+    m.ret_i32(-1);
+}
+
+fn shm_unlink(m: &mut Machine) {
+    let (_name,): (GuestPtr,) = m.args();
+    set_errno(m, 1);
+    m.ret_i32(-1);
+}
+
+fn ptrace(m: &mut Machine) {
+    let (request, _pid, _addr, _data): (i32, i32, GuestPtr, i32) = m.args();
+    if request != 31 {
+        m.crash(&format!("ptrace request {request} is not implemented yet"));
+    }
+    m.ret_i32(0);
+}
+
+const EINPROGRESS: i32 = 36;
+
+fn aio_read(m: &mut Machine) {
+    let (cb,): (GuestPtr,) = m.args();
+    let fd = m.mem().read_u32(cb) as i32;
+    let off = m.mem().read_u64(cb + 4) as i64;
+    let buf = m.mem().read_u32(cb + 12);
+    let n = m.mem().read_u32(cb + 16);
+    let r = super::posix::pread_fd(m, fd, buf, n, off);
+    let result = match r {
+        Ok(k) => (k as i32, 0),
+        Err(e) => (-1, e),
+    };
+    m.fw.libc.extra3.aio.insert(cb, result);
+    m.ret_i32(0);
+}
+
+fn aio_error(m: &mut Machine) {
+    let (cb,): (GuestPtr,) = m.args();
+    let r = match m.fw.libc.extra3.aio.get(&cb) {
+        Some((_, e)) => *e,
+        None => EINPROGRESS,
+    };
+    m.ret_i32(r);
+}
+
+fn aio_return(m: &mut Machine) {
+    let (cb,): (GuestPtr,) = m.args();
+    match m.fw.libc.extra3.aio.remove(&cb) {
+        Some((r, e)) => {
+            if r < 0 {
+                set_errno(m, e);
+            }
+            m.ret_i32(r);
+        }
+        None => {
+            set_errno(m, EINVAL);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn getppid(m: &mut Machine) {
+    m.ret_i32(1);
+}
+
+fn mprotect(m: &mut Machine) {
+    let (addr, len, prot): (GuestPtr, u32, u32) = m.args();
+    if addr & 0xfff != 0 {
+        set_errno(m, EINVAL);
+        m.ret_i32(-1);
+        return;
+    }
+    if len == 0 {
+        m.ret_i32(0);
+        return;
+    }
+    if !m.mem().is_valid(addr, len) {
+        set_errno(m, 12);
+        m.ret_i32(-1);
+        return;
+    }
+    super::mach::set_protection(m, addr, len, prot);
+    m.ret_i32(0);
+}
+
+fn readlink(m: &mut Machine) {
+    let (path, buf, size): (GuestPtr, GuestPtr, u32) = m.args();
+    let Some(p) = user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    match m.fs.link_target(&p) {
+        Some(t) => {
+            let b = t.as_bytes();
+            let k = b.len().min(size as usize);
+            m.mem_mut().write_bytes(buf, &b[..k]);
+            m.ret_i32(k as i32);
+        }
+        None => {
+            let exists = m.fs.is_dir(&p) || m.fs.resolve(&p).is_some_and(|h| h.host.exists());
+            set_errno(m, if exists { EINVAL } else { ENOENT });
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn gethostname(m: &mut Machine) {
+    let (buf, len): (GuestPtr, u32) = m.args();
+    let name = crate::uikit::device_model().as_bytes();
+    if (len as usize) <= name.len() {
+        super::set_errno(m, 63);
+        m.ret_i32(-1);
+        return;
+    }
+    m.mem_mut().write_cstr(buf, name);
+    m.ret_i32(0);
+}
+
+fn writev(m: &mut Machine) {
+    let (fd, iov, count): (i32, GuestPtr, i32) = m.args();
+    if !(0..=1024).contains(&count) {
+        super::set_errno(m, 22);
+        m.ret_i32(-1);
+        return;
+    }
+    let mut all = Vec::new();
+    for i in 0..count as u32 {
+        let base = m.mem().read_u32(iov + i * 8);
+        let len = m.mem().read_u32(iov + i * 8 + 4);
+        all.extend_from_slice(m.mem().bytes(base, len));
+    }
+    let r = super::posix::write_fd(m, fd, &all);
+    m.ret_i32(r);
+}
+
+const EPERM: i32 = 1;
+
+const ESRCH: i32 = 3;
+
+const ECHILD: i32 = 10;
+
+const EISDIR: i32 = 21;
+
+const ENOTTY: i32 = 25;
+
+fn chmod(m: &mut Machine) {
+    let (path, mode): (GuestPtr, u32) = m.args();
+    let Some(p) = user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    let Some(hp) = m.fs.resolve(&p).filter(|h| h.host.exists()) else {
+        set_errno(m, ENOENT);
+        m.ret_i32(-1);
+        return;
+    };
+    if !hp.writable {
+        set_errno(m, EPERM);
+        m.ret_i32(-1);
+        return;
+    }
+    let ok = std::fs::metadata(&hp.host).and_then(|md| {
+        let mut perms = md.permissions();
+        perms.set_readonly(mode & 0o222 == 0);
+        std::fs::set_permissions(&hp.host, perms)
+    });
+    match ok {
+        Ok(()) => m.ret_i32(0),
+        Err(_) => {
+            set_errno(m, EPERM);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn dup2(m: &mut Machine) {
+    let (old, new): (i32, i32) = m.args();
+    if old == new {
+        let r = if m.fw.libc.fds.contains_key(&old) || (0..3).contains(&old) { old } else { -1 };
+        if r < 0 {
+            set_errno(m, EBADF);
+        }
+        m.ret_i32(r);
+        return;
+    }
+    let copy = match m.fw.libc.fds.get(&old) {
+        Some(Fd::File(f)) => match f.try_clone() {
+            Ok(c) => Fd::File(c),
+            Err(_) => {
+                set_errno(m, EBADF);
+                m.ret_i32(-1);
+                return;
+            }
+        },
+        Some(Fd::Random) => Fd::Random,
+        Some(Fd::Pipe { rx, tx, nonblocking, socket }) => Fd::Pipe { rx: *rx, tx: *tx, nonblocking: *nonblocking, socket: *socket },
+        Some(Fd::Socket(_)) => m.crash("dup2 of a socket is not implemented yet"),
+        None if (0..3).contains(&old) => m.crash("dup2 of a standard stream is not implemented yet"),
+        None => {
+            set_errno(m, EBADF);
+            m.ret_i32(-1);
+            return;
+        }
+    };
+    super::posix::pipe_ref(m, &copy, 1);
+    if let Some(old_fd) = m.fw.libc.fds.insert(new, copy) {
+        super::posix::pipe_ref(m, &old_fd, -1);
+    }
+    m.ret_i32(new);
+}
+
+fn denied(m: &mut Machine) {
+    set_errno(m, EPERM);
+    m.ret_i32(-1);
+}
+
+fn waitpid(m: &mut Machine) {
+    set_errno(m, ECHILD);
+    m.ret_i32(-1);
+}
+
+fn flock(m: &mut Machine) {
+    let (fd, _op): (i32, i32) = m.args();
+    if m.fw.libc.fds.contains_key(&fd) {
+        m.ret_i32(0);
+    } else {
+        set_errno(m, EBADF);
+        m.ret_i32(-1);
+    }
+}
+
+fn getdtablesize(m: &mut Machine) {
+    m.ret_i32(256);
+}
+
+fn truncate(m: &mut Machine) {
+    let (path, len): (GuestPtr, i64) = m.args();
+    let Some(p) = user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    if len < 0 {
+        set_errno(m, EINVAL);
+        m.ret_i32(-1);
+        return;
+    }
+    let Some(hp) = m.fs.resolve(&p).filter(|h| h.host.is_file()) else {
+        set_errno(m, if m.fs.is_dir(&p) { EISDIR } else { ENOENT });
+        m.ret_i32(-1);
+        return;
+    };
+    if !hp.writable {
+        set_errno(m, EPERM);
+        m.ret_i32(-1);
+        return;
+    }
+    match std::fs::OpenOptions::new().write(true).open(&hp.host).and_then(|f| f.set_len(len as u64)) {
+        Ok(()) => m.ret_i32(0),
+        Err(_) => {
+            set_errno(m, EACCES);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn getpriority(m: &mut Machine) {
+    let (which, who): (i32, u32) = m.args();
+    if which != 0 || (who != 0 && who != 4242) {
+        set_errno(m, ESRCH);
+        m.ret_i32(-1);
+        return;
+    }
+    set_errno(m, 0);
+    let r = m.fw.libc.posix2.priority;
+    m.ret_i32(r);
+}
+
+fn setpriority(m: &mut Machine) {
+    let (which, who, prio): (i32, u32, i32) = m.args();
+    if which != 0 || (who != 0 && who != 4242) {
+        set_errno(m, ESRCH);
+        m.ret_i32(-1);
+        return;
+    }
+    m.fw.libc.posix2.priority = prio.clamp(-20, 20);
+    m.ret_i32(0);
+}
+
+fn getrusage(m: &mut Machine) {
+    let (_who, out): (i32, GuestPtr) = m.args();
+    m.mem_mut().fill(out, 0, 72);
+    let t = m.now_seconds();
+    m.mem_mut().write_u32(out, t as u32);
+    m.mem_mut().write_u32(out + 4, (t.fract() * 1e6) as u32);
+    m.ret_i32(0);
+}
+
+fn isatty(m: &mut Machine) {
+    let (fd,): (i32,) = m.args();
+    set_errno(m, if m.fw.libc.fds.contains_key(&fd) || (0..3).contains(&fd) { ENOTTY } else { EBADF });
+    m.ret_i32(0);
+}
+
+fn not_a_tty(m: &mut Machine) {
+    let (fd,): (i32,) = m.args();
+    set_errno(m, if m.fw.libc.fds.contains_key(&fd) || (0..3).contains(&fd) { ENOTTY } else { EBADF });
+    m.ret_i32(-1);
+}
+
+fn madvise(m: &mut Machine) {
+    m.ret_i32(0);
+}
+
+fn sys_icache_invalidate(m: &mut Machine) {
+    let (addr, len): (GuestPtr, u32) = m.args();
+    if let Err(e) = m.cpu.invalidate_code(addr, len) {
+        m.crash(&format!("sys_icache_invalidate failed: {e}"));
+    }
+}
+
+fn sysconf(m: &mut Machine) {
+    let (name,): (i32,) = m.args();
+    let v: i64 = match name {
+        1 => 262144,
+        2 => 266,
+        3 => 100,
+        4 => 16,
+        5 => 256,
+        6 | 7 => 1,
+        8 => 200112,
+        15 => 2048,
+        29 => 4096,
+        57 | 58 => 1,
+        70 | 71 => 4096,
+        200 => 512 * 1024 * 1024 / 4096,
+        other => m.crash(&format!("sysconf({other}) is not implemented yet")),
+    };
+    m.ret_i32(v as i32);
+}
+
+fn utime(m: &mut Machine) {
+    let (path, times): (GuestPtr, GuestPtr) = m.args();
+    let Some(p) = user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    let Some(hp) = m.fs.resolve(&p).filter(|h| h.host.exists()) else {
+        set_errno(m, ENOENT);
+        m.ret_i32(-1);
+        return;
+    };
+    let when = if times == 0 {
+        std::time::SystemTime::now()
+    } else {
+        let secs = m.mem().read_i32(times + 4) as i64;
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs.max(0) as u64)
+    };
+    match std::fs::OpenOptions::new().write(true).open(&hp.host).and_then(|f| f.set_modified(when)) {
+        Ok(()) => m.ret_i32(0),
+        Err(_) => {
+            set_errno(m, EPERM);
+            m.ret_i32(-1);
+        }
+    }
 }

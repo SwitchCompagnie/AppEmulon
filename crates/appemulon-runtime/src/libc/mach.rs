@@ -2,6 +2,7 @@ use crate::{thread, HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
+use crate::frameworks::DataFn;
 
 const KERN_SUCCESS: i32 = 0;
 const KERN_INVALID_ADDRESS: i32 = 1;
@@ -790,6 +791,12 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_thread_get_state", thread_get_state),
     ("_thread_set_state", thread_set_state),
     ("_vm_read_overwrite", vm_read_overwrite),
+    ("_NXGetLocalArchInfo", nx_local_arch_info),
+    ("_host_page_size", host_page_size),
+    ("_mach_error_string", mach_error_string),
+    ("_pthread_from_mach_thread_np", pthread_from_mach_thread),
+    ("_task_info", task_info),
+    ("_NXGetArchInfoFromCpuType", arch_info_from_cputype),
 ];
 
 #[cfg(test)]
@@ -854,4 +861,134 @@ mod tests {
         assert_eq!(b.call_u32("_exception_raise", &[handler, 0x103, 0x104, 1, code, 2]) as i32, -301);
         assert_eq!(b.call_u32("_exception_raise", &[0xdead, 0x103, 0x104, 1, code, 2]) as i32, 0x1000_0003);
     }
+}
+
+fn nx_local_arch_info(m: &mut Machine) {
+    if m.fw.libc.extra2.arch_info == 0 {
+        let name = m.alloc_static_cstr("armv7");
+        let desc = m.alloc_static_cstr("arm v7");
+        let p = m.alloc_static(20);
+        for (i, w) in [name, 12, 9, 1, desc].iter().enumerate() {
+            m.mem_mut().write_u32(p + i as u32 * 4, *w);
+        }
+        m.fw.libc.extra2.arch_info = p;
+    }
+    let r = m.fw.libc.extra2.arch_info;
+    m.ret_u32(r);
+}
+
+fn host_page_size(m: &mut Machine) {
+    let (_host, out): (u32, GuestPtr) = m.args();
+    m.mem_mut().write_u32(out, 4096);
+    m.ret_i32(0);
+}
+
+fn mach_error_string(m: &mut Machine) {
+    let (code,): (i32,) = m.args();
+    let s = match code {
+        0 => "(os/kern) successful",
+        1 => "(os/kern) invalid address",
+        2 => "(os/kern) protection failure",
+        3 => "(os/kern) no space available",
+        4 => "(os/kern) invalid argument",
+        5 => "(os/kern) failure",
+        14 => "(os/kern) object terminated",
+        15 => "(os/kern) invalid name",
+        16 => "(os/kern) invalid task",
+        17 => "(os/kern) invalid right",
+        46 => "(os/kern) not supported",
+        49 => "(os/kern) operation timed out",
+        _ => "unknown error code",
+    };
+    let p = m.alloc_static_cstr(s);
+    m.ret_u32(p);
+}
+
+fn pthread_from_mach_thread(m: &mut Machine) {
+    let (port,): (u32,) = m.args();
+    let tid = m.fw.libc.sync.thread_ports.iter().find(|(_, p)| **p == port).map(|(t, _)| *t);
+    let r = match tid {
+        Some(t) => super::pthread::handle_for(m, t),
+        None => 0,
+    };
+    m.ret_u32(r);
+}
+
+fn task_info(m: &mut Machine) {
+    let (_task, flavor, info, count): (u32, u32, GuestPtr, GuestPtr) = m.args();
+    let resident = (m.heap.used_bytes() as u64).max(8 << 20);
+    let virt = 256u64 << 20;
+    let cpu = m.now_seconds();
+    let (secs, usecs) = (cpu.floor() as u32, ((cpu - cpu.floor()) * 1e6) as u32);
+    let words: Vec<u32> = match flavor {
+        4 => vec![0, virt as u32, resident as u32, secs, usecs, 0, 0, 1],
+        18 => vec![0, virt as u32, (virt >> 32) as u32, resident as u32, (resident >> 32) as u32, secs, usecs, 0, 0, 1],
+        20 => vec![virt as u32, (virt >> 32) as u32, resident as u32, (resident >> 32) as u32, resident as u32, (resident >> 32) as u32, secs, usecs, 0, 0, 1, 0],
+        17 => {
+            let p = super::system::all_image_infos(m);
+            vec![p, 0, super::system::ALL_IMAGE_INFOS_SIZE, 0, 0]
+        }
+        _ => m.crash(&format!("task_info flavor {flavor} is not implemented yet")),
+    };
+    let avail = m.mem().read_u32(count) as usize;
+    if avail < words.len() {
+        m.ret_i32(4);
+        return;
+    }
+    for (i, w) in words.iter().enumerate() {
+        m.mem_mut().write_u32(info + i as u32 * 4, *w);
+    }
+    m.mem_mut().write_u32(count, words.len() as u32);
+    m.ret_i32(0);
+}
+
+fn ndr_record(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(8);
+    m.mem_mut().write_bytes(p, &[0, 0, 0, 0, 1, 0, 0, 0]);
+    p
+}
+
+fn arch_info_from_cputype(m: &mut Machine) {
+    let (ty, sub): (u32, u32) = m.args();
+    let (name, desc, sub) = match (ty, sub) {
+        (12, 9) => ("armv7", "arm v7", 9),
+        (12, 11) => ("armv7s", "arm v7s", 11),
+        (12, 6) => ("armv6", "arm v6", 6),
+        (12, _) => ("arm", "ARM", 0),
+        _ => {
+            m.ret_u32(0);
+            return;
+        }
+    };
+    if let Some(p) = m.fw.libc.extra3.arch_infos.get(&(ty, sub)) {
+        let p = *p;
+        m.ret_u32(p);
+        return;
+    }
+    let n = m.alloc_static_cstr(name);
+    let d = m.alloc_static_cstr(desc);
+    let p = m.alloc_static(20);
+    for (i, w) in [n, 12, sub, 1, d].iter().enumerate() {
+        m.mem_mut().write_u32(p + i as u32 * 4, *w);
+    }
+    m.fw.libc.extra3.arch_infos.insert((ty, sub), p);
+    m.ret_u32(p);
+}
+
+pub const DATA: &[(&str, DataFn)] = &[
+    ("_NDR_record", ndr_record),
+    ("_vm_page_size", vm_page_size),
+    ("_vm_page_mask", vm_page_mask),
+];
+
+fn vm_page_size(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(4);
+    m.mem_mut().write_u32(p, 4096);
+    p
+}
+
+fn vm_page_mask(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(4);
+    m.mem_mut().write_u32(p, 4095);
+    p
 }

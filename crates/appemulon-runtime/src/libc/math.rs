@@ -511,6 +511,25 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("___floatundidf", floatundidf),
     ("___floatdisf", floatdisf),
     ("___floatundisf", floatundisf),
+    ("_lrintf", lrintf),
+    ("_lrint", lrint),
+    ("_sinhf", sinhf),
+    ("_coshf", coshf),
+    ("_tanhf", tanhf),
+    ("_exp2f", exp2f),
+    ("_modff", modff),
+    ("_rint", rint),
+    ("_rintf", rintf),
+    ("___exp10", exp10),
+    ("___exp10f", exp10f),
+    ("___isfinited", isfinited),
+    ("___isnand", isnand),
+    ("___isinfd", isinfd),
+    ("___isnanf", isnanf),
+    ("___isinff", isinff),
+    ("___isfinitef", isfinitef),
+    ("___sincos_stret", sincos_stret),
+    ("___sincosf_stret", sincosf_stret),
 ];
 
 #[cfg(test)]
@@ -862,4 +881,109 @@ mod tests {
             }
         }
     }
+}
+
+fn lrintf(m: &mut Machine) {
+    let (v,): (f32,) = m.args();
+    let r = v.round_ties_even();
+    m.ret_i32(r as i32);
+}
+
+fn lrint(m: &mut Machine) {
+    let (v,): (f64,) = m.args();
+    m.ret_i32(v.round_ties_even() as i32);
+}
+
+fn sinhf(m: &mut Machine) {
+    let (v,): (f32,) = m.args();
+    m.ret_f32(v.sinh());
+}
+
+fn coshf(m: &mut Machine) {
+    let (v,): (f32,) = m.args();
+    m.ret_f32(v.cosh());
+}
+
+fn tanhf(m: &mut Machine) {
+    let (v,): (f32,) = m.args();
+    m.ret_f32(v.tanh());
+}
+
+fn exp2f(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_f32(x.exp2());
+}
+
+fn rint(m: &mut Machine) {
+    let (x,): (f64,) = m.args();
+    m.ret_f64(x.round_ties_even());
+}
+
+fn rintf(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_f32(x.round_ties_even());
+}
+
+fn exp10(m: &mut Machine) {
+    let (x,): (f64,) = m.args();
+    m.ret_f64(10f64.powf(x));
+}
+
+fn exp10f(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_f32(10f64.powf(x as f64) as f32);
+}
+
+fn isfinited(m: &mut Machine) {
+    let (x,): (f64,) = m.args();
+    m.ret_i32(x.is_finite() as i32);
+}
+
+fn isnand(m: &mut Machine) {
+    let (x,): (f64,) = m.args();
+    m.ret_i32(x.is_nan() as i32);
+}
+
+fn isinfd(m: &mut Machine) {
+    let (x,): (f64,) = m.args();
+    m.ret_i32(x.is_infinite() as i32);
+}
+
+fn isnanf(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_i32(x.is_nan() as i32);
+}
+
+fn isinff(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_i32(x.is_infinite() as i32);
+}
+
+fn isfinitef(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_i32(x.is_finite() as i32);
+}
+
+fn sincos_stret(m: &mut Machine) {
+    let (dest, (x,)): (GuestPtr, (f64,)) = m.args_stret();
+    let (s, c) = x.sin_cos();
+    m.mem_mut().write_u64(dest, s.to_bits());
+    m.mem_mut().write_u64(dest + 8, c.to_bits());
+}
+
+fn sincosf_stret(m: &mut Machine) {
+    let (dest, (x,)): (GuestPtr, (f32,)) = m.args_stret();
+    let (s, c) = x.sin_cos();
+    m.mem_mut().write_u32(dest, s.to_bits());
+    m.mem_mut().write_u32(dest + 4, c.to_bits());
+}
+
+fn modff(m: &mut Machine) {
+    let (x, ip): (f32, GuestPtr) = m.args();
+    let i = x.trunc();
+    if ip != 0 {
+        m.mem_mut().write_u32(ip, i.to_bits());
+    }
+    let f = if x.is_infinite() { 0.0f32.copysign(x) } else { x - i };
+    m.ret_f32(f);
 }

@@ -1,6 +1,8 @@
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 use std::collections::HashMap;
+use crate::abi::VaList;
+use super::stdlib::exe_name;
 
 const TYPE_MSG: u32 = 0;
 const TYPE_QUERY: u32 = 1;
@@ -458,4 +460,18 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_aslresponse_free", response_free),
     ("_asl_get", asl_get),
     ("_asl_key", asl_key),
+    ("_syslog", syslog),
 ];
+
+fn syslog(m: &mut Machine) {
+    let (_prio, fmt, mut va): (i32, GuestPtr, VaList) = m.args();
+    let f = m.mem().cstr_bytes(fmt).to_vec();
+    let mut out = super::printf::format(m, &f, &mut va, false);
+    let name = exe_name(m);
+    let mut line = format!("{name}[4242] ").into_bytes();
+    line.append(&mut out);
+    if line.last() != Some(&b'\n') {
+        line.push(b'\n');
+    }
+    super::write_stderr(&line);
+}

@@ -39,7 +39,7 @@ impl Fs {
             exec_name: bundle.executable_name().to_string(),
             cwd: "/".to_string(),
             system_files: BTreeMap::new(),
-            system_dirs: crate::libc::extra3::SYSTEM_FRAMEWORKS.iter().map(|f| format!("/System/Library/Frameworks/{f}.framework")).collect(),
+            system_dirs: crate::libc::dl::SYSTEM_FRAMEWORKS.iter().map(|f| format!("/System/Library/Frameworks/{f}.framework")).collect(),
         }
     }
 

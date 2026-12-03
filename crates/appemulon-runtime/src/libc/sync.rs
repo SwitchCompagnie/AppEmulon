@@ -780,6 +780,66 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_OSMemoryBarrier", memory_barrier),
     ("_thread_policy_set", thread_policy_set),
     ("_thread_info", thread_info),
+    ("_OSAtomicCompareAndSwap64", atomic_cas64),
+    ("_OSAtomicCompareAndSwap64Barrier", atomic_cas64),
+    ("_OSAtomicTestAndSet", test_and_set),
+    ("_OSAtomicTestAndSetBarrier", test_and_set),
+    ("_OSAtomicTestAndClear", test_and_clear),
+    ("_OSAtomicTestAndClearBarrier", test_and_clear),
+    ("_OSSpinLockTry", spin_try),
+    ("_OSSpinLockLock", spin_lock),
+    ("_OSSpinLockUnlock", spin_unlock),
 ];
 
 pub const DATA: &[(&str, crate::frameworks::DataFn)] = &[("_mach_task_self_", mach_task_self_data)];
+
+fn atomic_cas64(m: &mut Machine) {
+    let (old, new, p): (i64, i64, GuestPtr) = m.args();
+    let cur = m.mem().read_u64(p) as i64;
+    if cur == old {
+        m.mem_mut().write_u64(p, new as u64);
+        m.ret_bool(true);
+    } else {
+        m.ret_bool(false);
+    }
+}
+
+fn spin_try(m: &mut Machine) {
+    let (lock,): (GuestPtr,) = m.args();
+    let free = m.mem().read_i32(lock) == 0;
+    if free {
+        m.mem_mut().write_u32(lock, 1);
+    }
+    m.ret_bool(free);
+}
+
+fn spin_lock(m: &mut Machine) {
+    let (lock,): (GuestPtr,) = m.args();
+    if !crate::thread::wait_until(m, "an OSSpinLock", move |m| m.mem().read_i32(lock) == 0) {
+        return;
+    }
+    m.mem_mut().write_u32(lock, 1);
+}
+
+fn spin_unlock(m: &mut Machine) {
+    let (lock,): (GuestPtr,) = m.args();
+    m.mem_mut().write_u32(lock, 0);
+}
+
+fn test_and_change(m: &mut Machine, set: bool) {
+    let (n, addr): (u32, GuestPtr) = m.args();
+    let byte = addr + (n >> 3);
+    let mask = 0x80u8 >> (n & 7);
+    let old = m.mem().read_u8(byte);
+    let new = if set { old | mask } else { old & !mask };
+    m.mem_mut().write_u8(byte, new);
+    m.ret_bool(old & mask != 0);
+}
+
+fn test_and_set(m: &mut Machine) {
+    test_and_change(m, true);
+}
+
+fn test_and_clear(m: &mut Machine) {
+    test_and_change(m, false);
+}

@@ -439,4 +439,228 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_strdup", strdup),
     ("_strndup", strndup),
     ("_strerror", strerror),
+    ("___strcpy_chk", strcpy_chk),
+    ("___strncpy_chk", strncpy_chk),
+    ("___strncat_chk", strncat_chk),
+    ("_strcoll", strcoll),
+    ("_memset_pattern16", memset_pattern16),
+    ("_fnmatch", fnmatch),
+    ("_strcasestr", strcasestr),
+    ("_strnstr", strnstr),
+    ("_strtok_r", strtok_r),
+    ("_strerror_r", strerror_r),
+    ("_bcopy", bcopy),
 ];
+
+fn overflow(m: &mut Machine, what: &str) -> ! {
+    m.crash(&format!("{what}: buffer overflow detected (__chk failure)"))
+}
+
+fn strcpy_chk(m: &mut Machine) {
+    let (dst, src, size): (GuestPtr, GuestPtr, u32) = m.args();
+    let bytes = m.mem().cstr_bytes(src).to_vec();
+    if bytes.len() as u32 + 1 > size {
+        overflow(m, "__strcpy_chk");
+    }
+    m.mem_mut().write_cstr(dst, &bytes);
+    m.ret_u32(dst);
+}
+
+fn strncpy_chk(m: &mut Machine) {
+    let (dst, src, n, size): (GuestPtr, GuestPtr, u32, u32) = m.args();
+    if n > size {
+        overflow(m, "__strncpy_chk");
+    }
+    let bytes = m.mem().cstr_bytes(src).to_vec();
+    let k = (bytes.len() as u32).min(n);
+    m.mem_mut().write_bytes(dst, &bytes[..k as usize]);
+    if k < n {
+        m.mem_mut().fill(dst + k, 0, n - k);
+    }
+    m.ret_u32(dst);
+}
+
+fn strncat_chk(m: &mut Machine) {
+    let (dst, src, n, size): (GuestPtr, GuestPtr, u32, u32) = m.args();
+    let cur = m.mem().cstr_len(dst);
+    let bytes = m.mem().cstr_bytes(src).to_vec();
+    let k = (bytes.len() as u32).min(n);
+    if cur + k + 1 > size {
+        overflow(m, "__strncat_chk");
+    }
+    m.mem_mut().write_bytes(dst + cur, &bytes[..k as usize]);
+    m.mem_mut().write_u8(dst + cur + k, 0);
+    m.ret_u32(dst);
+}
+
+fn strcoll(m: &mut Machine) {
+    let (a, b): (GuestPtr, GuestPtr) = m.args();
+    let x = m.mem().cstr_bytes(a).to_vec();
+    let y = m.mem().cstr_bytes(b).to_vec();
+    let r = match x.cmp(&y) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    };
+    m.ret_i32(r);
+}
+
+fn memset_pattern16(m: &mut Machine) {
+    let (dst, pat, len): (GuestPtr, GuestPtr, u32) = m.args();
+    let p = m.mem().bytes(pat, 16).to_vec();
+    let out: Vec<u8> = (0..len as usize).map(|i| p[i % 16]).collect();
+    m.mem_mut().write_bytes(dst, &out);
+}
+
+fn fnmatch_impl(p: &[u8], s: &[u8], flags: i32, start: bool) -> bool {
+    let noescape = flags & 1 != 0;
+    let pathname = flags & 2 != 0;
+    let period = flags & 4 != 0;
+    if p.is_empty() {
+        return s.is_empty();
+    }
+    let leading_period = period && start && s.first() == Some(&b'.');
+    match p[0] {
+        b'*' => {
+            if leading_period {
+                return false;
+            }
+            let rest = &p[1..];
+            for i in 0..=s.len() {
+                if i > 0 && pathname && s[i - 1] == b'/' {
+                    break;
+                }
+                if fnmatch_impl(rest, &s[i..], flags, false) {
+                    return true;
+                }
+            }
+            false
+        }
+        b'?' => {
+            !s.is_empty() && !(pathname && s[0] == b'/') && !leading_period && fnmatch_impl(&p[1..], &s[1..], flags, pathname && s[0] == b'/')
+        }
+        b'[' => {
+            if s.is_empty() || (pathname && s[0] == b'/') || leading_period {
+                return false;
+            }
+            let mut i = 1;
+            let negate = p.get(1) == Some(&b'!') || p.get(1) == Some(&b'^');
+            if negate {
+                i += 1;
+            }
+            let mut matched = false;
+            let mut first = true;
+            while i < p.len() && (p[i] != b']' || first) {
+                first = false;
+                let lo = p[i];
+                if i + 2 < p.len() && p[i + 1] == b'-' && p[i + 2] != b']' {
+                    if s[0] >= lo && s[0] <= p[i + 2] {
+                        matched = true;
+                    }
+                    i += 3;
+                } else {
+                    if s[0] == lo {
+                        matched = true;
+                    }
+                    i += 1;
+                }
+            }
+            if i >= p.len() {
+                return s[0] == b'[' && fnmatch_impl(&p[1..], &s[1..], flags, false);
+            }
+            matched != negate && fnmatch_impl(&p[i + 1..], &s[1..], flags, false)
+        }
+        b'\\' if !noescape && p.len() > 1 => !s.is_empty() && s[0] == p[1] && fnmatch_impl(&p[2..], &s[1..], flags, false),
+        c => !s.is_empty() && s[0] == c && fnmatch_impl(&p[1..], &s[1..], flags, pathname && c == b'/'),
+    }
+}
+
+fn fnmatch(m: &mut Machine) {
+    let (pat, s, flags): (GuestPtr, GuestPtr, i32) = m.args();
+    let p = m.mem().cstr_bytes(pat).to_vec();
+    let t = m.mem().cstr_bytes(s).to_vec();
+    m.ret_i32(if fnmatch_impl(&p, &t, flags, true) { 0 } else { 1 });
+}
+
+fn find_ci(h: &[u8], n: &[u8]) -> Option<usize> {
+    if n.is_empty() {
+        return Some(0);
+    }
+    h.windows(n.len()).position(|w| w.eq_ignore_ascii_case(n))
+}
+
+fn strcasestr(m: &mut Machine) {
+    let (hay, needle): (GuestPtr, GuestPtr) = m.args();
+    let h = m.mem().cstr_bytes(hay).to_vec();
+    let n = m.mem().cstr_bytes(needle).to_vec();
+    let r = find_ci(&h, &n).map(|i| hay + i as u32).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn strnstr(m: &mut Machine) {
+    let (hay, needle, len): (GuestPtr, GuestPtr, u32) = m.args();
+    let mut h = Vec::new();
+    for i in 0..len {
+        let c = m.mem().read_u8(hay + i);
+        if c == 0 {
+            break;
+        }
+        h.push(c);
+    }
+    let n = m.mem().cstr_bytes(needle).to_vec();
+    let r = if n.is_empty() { hay } else { h.windows(n.len()).position(|w| w == n.as_slice()).map(|i| hay + i as u32).unwrap_or(0) };
+    m.ret_u32(r);
+}
+
+fn in_set(set: &[u8], c: u8) -> bool {
+    set.contains(&c)
+}
+
+fn strtok_r(m: &mut Machine) {
+    let (s, delim, save): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let set = m.mem().cstr_bytes(delim).to_vec();
+    let mut p = if s != 0 { s } else { m.mem().read_u32(save) };
+    if p == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    while m.mem().read_u8(p) != 0 && in_set(&set, m.mem().read_u8(p)) {
+        p += 1;
+    }
+    if m.mem().read_u8(p) == 0 {
+        m.mem_mut().write_u32(save, 0);
+        m.ret_u32(0);
+        return;
+    }
+    let mut end = p;
+    while m.mem().read_u8(end) != 0 && !in_set(&set, m.mem().read_u8(end)) {
+        end += 1;
+    }
+    if m.mem().read_u8(end) == 0 {
+        m.mem_mut().write_u32(save, 0);
+    } else {
+        m.mem_mut().write_u8(end, 0);
+        m.mem_mut().write_u32(save, end + 1);
+    }
+    m.ret_u32(p);
+}
+
+fn strerror_r(m: &mut Machine) {
+    let (e, buf, len): (i32, GuestPtr, u32) = m.args();
+    let known = super::string::strerror_text(e);
+    let text = if known == "Unknown error" { format!("Unknown error: {e}") } else { known.to_string() };
+    if len == 0 {
+        m.ret_i32(34);
+        return;
+    }
+    let n = text.len().min(len as usize - 1);
+    m.mem_mut().write_cstr(buf, &text.as_bytes()[..n]);
+    m.ret_i32(if n < text.len() { 34 } else if known == "Unknown error" { 22 } else { 0 });
+}
+
+fn bcopy(m: &mut Machine) {
+    let (src, dst, n): (GuestPtr, GuestPtr, u32) = m.args();
+    if n > 0 {
+        m.mem_mut().copy_within(src, dst, n);
+    }
+}

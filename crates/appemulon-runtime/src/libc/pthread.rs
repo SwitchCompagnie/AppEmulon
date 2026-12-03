@@ -303,4 +303,160 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_pthread_getspecific", pthread_getspecific),
     ("_pthread_setspecific", pthread_setspecific),
     ("_sched_yield", sched_yield),
+    ("_sched_get_priority_max", sched_priority_max),
+    ("_sched_get_priority_min", sched_priority_min),
+    ("_pthread_get_stackaddr_np", stackaddr_np),
+    ("_pthread_get_stacksize_np", stacksize_np),
+    ("_pthread_key_delete", key_delete),
+    ("_pthread_mutexattr_setpshared", mutexattr_setpshared),
+    ("_pthread_mutexattr_setprotocol", mutexattr_setprotocol),
+    ("_pthread_attr_setinheritsched", attr_set_inherit),
+    ("_pthread_attr_getinheritsched", attr_get_inherit),
+    ("_pthread_setname_np", pthread_setname),
+    ("_pthread_getname_np", pthread_getname),
+    ("_pthread_setschedparam", pthread_setschedparam),
+    ("_pthread_getschedparam", pthread_getschedparam),
+    ("_pthread_atfork", pthread_atfork),
+    ("_pthread_kill", pthread_kill),
 ];
+
+const EINVAL: i32 = 22;
+
+fn sched_priority_max(m: &mut Machine) {
+    let (_policy,): (i32,) = m.args();
+    m.ret_i32(47);
+}
+
+fn sched_priority_min(m: &mut Machine) {
+    let (_policy,): (i32,) = m.args();
+    m.ret_i32(15);
+}
+
+fn thread_of_handle(m: &Machine, h: GuestPtr) -> Option<u32> {
+    m.fw.libc.pthread.by_handle.get(&h).copied()
+}
+
+fn stackaddr_np(m: &mut Machine) {
+    let (h,): (GuestPtr,) = m.args();
+    let r = thread_of_handle(m, h).and_then(|t| thread::stack_bounds(m, t)).map(|b| b.0).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn stacksize_np(m: &mut Machine) {
+    let (h,): (GuestPtr,) = m.args();
+    let r = thread_of_handle(m, h).and_then(|t| thread::stack_bounds(m, t)).map(|b| b.1).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn key_delete(m: &mut Machine) {
+    let (k,): (u32,) = m.args();
+    if !super::pthread::key_valid(m, k) {
+        m.ret_i32(EINVAL);
+        return;
+    }
+    let bases: Vec<GuestPtr> = m.fw.libc.pthread.tsd.values().copied().collect();
+    for b in bases {
+        m.mem_mut().write_u32(b + k * 4, 0);
+    }
+    m.ret_i32(0);
+}
+
+fn mutexattr_setpshared(m: &mut Machine) {
+    let (_a, v): (GuestPtr, i32) = m.args();
+    m.ret_i32(if v == 1 || v == 2 { 0 } else { EINVAL });
+}
+
+fn mutexattr_setprotocol(m: &mut Machine) {
+    let (_a, v): (GuestPtr, i32) = m.args();
+    m.ret_i32(if (0..=2).contains(&v) { 0 } else { EINVAL });
+}
+
+fn attr_set_inherit(m: &mut Machine) {
+    let (a, v): (GuestPtr, i32) = m.args();
+    if v != 1 && v != 2 {
+        m.ret_i32(EINVAL);
+        return;
+    }
+    m.fw.libc.extra3.inherit_sched.insert(a, v);
+    m.ret_i32(0);
+}
+
+fn attr_get_inherit(m: &mut Machine) {
+    let (a, out): (GuestPtr, GuestPtr) = m.args();
+    let v = m.fw.libc.extra3.inherit_sched.get(&a).copied().unwrap_or(1);
+    m.mem_mut().write_u32(out, v as u32);
+    m.ret_i32(0);
+}
+
+fn pthread_setname(m: &mut Machine) {
+    let (name,): (GuestPtr,) = m.args();
+    let n = m.mem().cstr(name);
+    let tid = thread::current_id(m);
+    m.fw.libc.extra3.thread_names.insert(tid, n);
+    m.ret_i32(0);
+}
+
+fn pthread_getname(m: &mut Machine) {
+    let (h, buf, len): (GuestPtr, GuestPtr, u32) = m.args();
+    let tid = m.fw.libc.pthread.by_handle.get(&h).copied().unwrap_or(0);
+    let n = m.fw.libc.extra3.thread_names.get(&tid).cloned().unwrap_or_default();
+    if len == 0 {
+        m.ret_i32(EINVAL);
+        return;
+    }
+    let b = n.as_bytes();
+    let k = b.len().min(len as usize - 1);
+    m.mem_mut().write_bytes(buf, &b[..k]);
+    m.mem_mut().write_u8(buf + k as u32, 0);
+    m.ret_i32(0);
+}
+
+fn pthread_setschedparam(m: &mut Machine) {
+    let (h, policy, param): (GuestPtr, i32, GuestPtr) = m.args();
+    if !(1..=4).contains(&policy) || param == 0 {
+        m.ret_i32(EINVAL);
+        return;
+    }
+    let prio = m.mem().read_i32(param);
+    m.fw.libc.extra3.sched_params.insert(h, (policy, prio));
+    m.ret_i32(0);
+}
+
+fn pthread_getschedparam(m: &mut Machine) {
+    let (h, policy, param): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let (p, prio) = m.fw.libc.extra3.sched_params.get(&h).copied().unwrap_or((1, 31));
+    if policy != 0 {
+        m.mem_mut().write_u32(policy, p as u32);
+    }
+    if param != 0 {
+        m.mem_mut().write_u32(param, prio as u32);
+    }
+    m.ret_i32(0);
+}
+
+const ESRCH: i32 = 3;
+
+fn pthread_atfork(m: &mut Machine) {
+    let (prepare, parent, child): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    m.fw.libc.posix2.atfork.push((prepare, parent, child));
+    m.ret_i32(0);
+}
+
+fn pthread_kill(m: &mut Machine) {
+    let (h, sig): (GuestPtr, i32) = m.args();
+    let tid = m.fw.libc.pthread.by_handle.get(&h).copied();
+    let alive = tid.is_some_and(|t| m.threads.list.iter().any(|x| x.id == t && !x.finished));
+    if !alive {
+        m.ret_i32(ESRCH);
+        return;
+    }
+    if sig == 0 {
+        m.ret_i32(0);
+        return;
+    }
+    if !(1..32).contains(&sig) {
+        m.ret_i32(EINVAL);
+        return;
+    }
+    m.crash(&format!("pthread_kill with signal {sig} is not implemented yet (only signal 0 is)"));
+}
