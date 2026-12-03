@@ -130,6 +130,8 @@ pub struct State {
     pub eventkit: eventkit::State,
     pub watch: watchconnectivity::State,
     pub net: crate::net::State,
+    #[serde(default)]
+    pub addressbook: addressbook::State,
 }
 
 pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
