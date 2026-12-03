@@ -511,7 +511,7 @@ fn parent(m: &Machine, n: u32) -> u32 {
 
 fn kids(m: &Machine, n: u32) -> Vec<u32> {
     match kind(m, n) {
-        x::ELEMENT | x::DOCUMENT => x::children(m, n),
+        x::ELEMENT | x::DOCUMENT | x::HTML_DOCUMENT => x::children(m, n),
         _ => Vec::new(),
     }
 }

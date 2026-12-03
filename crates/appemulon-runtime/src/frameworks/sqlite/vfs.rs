@@ -28,7 +28,7 @@ pub fn enter(m: &mut Machine) -> Active {
     Active { prev: ACTIVE.with(|a| a.replace(m as *mut Machine)) }
 }
 
-fn machine<'a>() -> Option<&'a mut Machine> {
+pub fn machine<'a>() -> Option<&'a mut Machine> {
     let p = ACTIVE.with(|a| a.get());
     if p.is_null() {
         None
