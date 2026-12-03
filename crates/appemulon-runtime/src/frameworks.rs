@@ -18,6 +18,7 @@ pub mod cf5;
 pub mod cftransform;
 pub mod cfheap;
 pub mod cfdict;
+pub mod cfset;
 pub mod avplayer;
 pub mod avplayback;
 pub mod libxml;
@@ -105,6 +106,7 @@ pub struct State {
     pub xpath: xpath::State,
     pub zlib: zlib::State,
     pub cf3: cf3::State,
+    pub cfset: cfset::State,
     pub devices: devices::State,
     pub localnet: localnet::State,
     pub eventkit: eventkit::State,
@@ -186,6 +188,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     cf2::FUNCTIONS,
     localnet::FUNCTIONS,
     cf3::FUNCTIONS,
+    cfset::FUNCTIONS,
     commoncrypto::FUNCTIONS,
     capture::FUNCTIONS,
     coremedia::FUNCTIONS,
@@ -230,6 +233,7 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     gamekit::DATA,
     cf2::DATA,
     cf3::DATA,
+    cfset::DATA,
     mediaplayer::DATA,
     security::DATA,
     avsession::DATA,
@@ -273,6 +277,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(cfheap::CLASSES);
     v.push(recorder::CLASSES);
     v.push(cfdict::CLASSES);
+    v.push(cfset::CLASSES);
     v.push(avplayer::CLASSES);
     v.push(avplayback::CLASSES);
     v.push(libc::dispatch::CLASSES);

@@ -47,6 +47,7 @@ fn type_id_of(m: &mut Machine, o: Id) -> u32 {
         ("NSURL", T_URL),
         ("NSNull", T_NULL),
         ("NSSet", T_SET),
+        ("__CFCustomSet", T_SET),
         ("__NSCFUUID", T_UUID),
         ("NSError", T_ERROR),
         ("NSTimer", T_TIMER),

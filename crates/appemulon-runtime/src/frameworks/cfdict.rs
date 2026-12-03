@@ -183,3 +183,17 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("dealloc", dealloc),
     ],
 }];
+
+pub fn mutable_copy(m: &mut Machine, d: Id) -> Option<Id> {
+    let (entries, keys, values) = {
+        let x = m.objc.host::<CustomDict>(d)?;
+        (x.entries.clone(), x.keys, x.values)
+    };
+    let cls = objc::class_named(m, "__CFCustomDictionary");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, CustomDict { entries: Vec::new(), keys, values });
+    for (k, v) in entries {
+        set(m, o, k, v);
+    }
+    Some(o)
+}

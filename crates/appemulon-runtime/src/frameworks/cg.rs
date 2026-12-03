@@ -2111,6 +2111,10 @@ fn paint_gradient(m: &mut Machine, c: Id, g: Id, f: &dyn Fn(f32, f32) -> Option<
     let Some(stops) = m.objc.host::<GradientData>(g).map(|d| d.stops.clone()) else {
         return;
     };
+    paint_colors(m, c, &|t| gradient_color(&stops, t), f);
+}
+
+fn paint_colors(m: &mut Machine, c: Id, color: &dyn Fn(f32) -> [f32; 4], f: &dyn Fn(f32, f32) -> Option<f32>) {
     let snap = snapshot_ctx(m, c);
     let (ctm, alpha) = {
         let ctx = ctx_mut(m, c);
@@ -2124,36 +2128,33 @@ fn paint_gradient(m: &mut Machine, c: Id, g: Id, f: &dyn Fn(f32, f32) -> Option<
             }
             let (ux, uy) = inv.apply(x as f32 + 0.5, y as f32 + 0.5);
             if let Some(t) = f(ux, uy) {
-                let col = gradient_color(&stops, t.clamp(0.0, 1.0));
+                let col = color(t.clamp(0.0, 1.0));
                 blend_pixel(m, &snap, x, y, [col[0], col[1], col[2], col[3] * alpha], 1.0);
             }
         }
     }
 }
 
-fn draw_linear_gradient(m: &mut Machine) {
-    let (c, g, s, e, options): (Id, Id, Point, Point, u32) = m.args();
+fn axial_param(s: Point, e: Point, options: u32) -> Option<impl Fn(f32, f32) -> Option<f32>> {
     let (dx, dy) = (e.x - s.x, e.y - s.y);
     let len2 = dx * dx + dy * dy;
     if len2 <= 0.0 {
-        return;
+        return None;
     }
-    let f = move |x: f32, y: f32| {
+    Some(move |x: f32, y: f32| {
         let t = ((x - s.x) * dx + (y - s.y) * dy) / len2;
         if (t < 0.0 && options & 1 == 0) || (t > 1.0 && options & 2 == 0) {
             None
         } else {
             Some(t)
         }
-    };
-    paint_gradient(m, c, g, &f);
+    })
 }
 
-fn draw_radial_gradient(m: &mut Machine) {
-    let (c, g, c0, r0, c1, r1, options): (Id, Id, Point, f32, Point, f32, u32) = m.args();
+fn radial_param(c0: Point, r0: f32, c1: Point, r1: f32, options: u32) -> impl Fn(f32, f32) -> Option<f32> {
     let (cdx, cdy, dr) = (c1.x - c0.x, c1.y - c0.y, r1 - r0);
     let a = cdx * cdx + cdy * cdy - dr * dr;
-    let f = move |x: f32, y: f32| {
+    move |x: f32, y: f32| {
         let (px, py) = (x - c0.x, y - c0.y);
         let b = px * cdx + py * cdy + r0 * dr;
         let cc = px * px + py * py - r0 * r0;
@@ -2184,8 +2185,175 @@ fn draw_radial_gradient(m: &mut Machine) {
         } else {
             Some(t)
         }
-    };
+    }
+}
+
+fn draw_linear_gradient(m: &mut Machine) {
+    let (c, g, s, e, options): (Id, Id, Point, Point, u32) = m.args();
+    if let Some(f) = axial_param(s, e, options) {
+        paint_gradient(m, c, g, &f);
+    }
+}
+
+fn draw_radial_gradient(m: &mut Machine) {
+    let (c, g, c0, r0, c1, r1, options): (Id, Id, Point, f32, Point, f32, u32) = m.args();
+    let f = radial_param(c0, r0, c1, r1, options);
     paint_gradient(m, c, g, &f);
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct FunctionData {
+    info: GuestPtr,
+    domain: Option<(f32, f32)>,
+    range: Vec<(f32, f32)>,
+    outputs: u32,
+    evaluate: GuestPtr,
+    release: GuestPtr,
+}
+
+fn function_create(m: &mut Machine) {
+    let (info, din, domain, dout, range, callbacks): (GuestPtr, u32, GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    if callbacks == 0 {
+        m.ret_u32(NIL);
+        return;
+    }
+    if din > 1 {
+        m.crash(&format!("CGFunctionCreate with a {din}-dimensional domain is not implemented yet"));
+    }
+    let version = m.mem().read_u32(callbacks);
+    if version != 0 {
+        m.crash(&format!("CGFunctionCallbacks version {version} is not implemented yet"));
+    }
+    let evaluate = m.mem().read_u32(callbacks + 4);
+    let release = m.mem().read_u32(callbacks + 8);
+    let domain = if domain == 0 || din == 0 { None } else { Some((m.mem().read_f32(domain), m.mem().read_f32(domain + 4))) };
+    let range: Vec<(f32, f32)> = if range == 0 { Vec::new() } else { (0..dout).map(|i| (m.mem().read_f32(range + i * 8), m.mem().read_f32(range + i * 8 + 4))).collect() };
+    let cls = objc::class_named(m, "CGFunction");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, FunctionData { info, domain, range, outputs: dout, evaluate, release });
+    m.ret_u32(o);
+}
+
+fn function_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((info, release)) = m.objc.host::<FunctionData>(this).map(|d| (d.info, d.release)) {
+        if release != 0 {
+            m.call_guest(release, &[info]);
+        }
+    }
+    free_object(m, this);
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+enum ShadingGeometry {
+    Axial { start: (f32, f32), end: (f32, f32) },
+    Radial { start: (f32, f32), r0: f32, end: (f32, f32), r1: f32 },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ShadingData {
+    components: u32,
+    function: Id,
+    geometry: ShadingGeometry,
+    options: u32,
+}
+
+fn new_shading(m: &mut Machine, space: Id, function: Id, geometry: ShadingGeometry, extend_start: bool, extend_end: bool) -> Id {
+    if function == NIL || m.objc.host::<FunctionData>(function).is_none() {
+        return NIL;
+    }
+    let components = space_comps(m, space);
+    objc::retain(m, function);
+    let cls = objc::class_named(m, "CGShading");
+    let o = alloc_object(m, cls);
+    let options = u32::from(extend_start) | (u32::from(extend_end) << 1);
+    m.objc.set_host(o, ShadingData { components, function, geometry, options });
+    o
+}
+
+fn shading_create_axial(m: &mut Machine) {
+    let (space, s, e, function, extend_start, extend_end): (Id, Point, Point, Id, bool, bool) = m.args();
+    let r = new_shading(m, space, function, ShadingGeometry::Axial { start: (s.x, s.y), end: (e.x, e.y) }, extend_start, extend_end);
+    m.ret_u32(r);
+}
+
+fn shading_create_radial(m: &mut Machine) {
+    let (space, s, r0, e, r1, function, extend_start, extend_end): (Id, Point, f32, Point, f32, Id, bool, bool) = m.args();
+    let r = new_shading(m, space, function, ShadingGeometry::Radial { start: (s.x, s.y), r0, end: (e.x, e.y), r1 }, extend_start, extend_end);
+    m.ret_u32(r);
+}
+
+fn shading_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(f) = m.objc.host::<ShadingData>(this).map(|d| d.function) {
+        objc::release(m, f);
+    }
+    free_object(m, this);
+}
+
+const SHADING_SAMPLES: u32 = 256;
+
+fn sample_function(m: &mut Machine, function: Id, components: u32) -> Vec<[f32; 4]> {
+    let Some((info, domain, range, outputs, evaluate)) = m.objc.host::<FunctionData>(function).map(|d| (d.info, d.domain, d.range.clone(), d.outputs, d.evaluate)) else {
+        return Vec::new();
+    };
+    if components != 1 && components != 3 {
+        m.crash(&format!("CGContextDrawShading with a {components}-component color space is not implemented yet"));
+    }
+    let (d0, d1) = domain.unwrap_or((0.0, 1.0));
+    let slots = outputs.max(components + 1);
+    let input = m.heap.alloc(4);
+    let output = m.heap.alloc(slots * 4);
+    let mut table = Vec::with_capacity(SHADING_SAMPLES as usize);
+    for i in 0..SHADING_SAMPLES {
+        let t = i as f32 / (SHADING_SAMPLES - 1) as f32;
+        m.mem_mut().write_f32(input, d0 + (d1 - d0) * t);
+        for k in 0..slots {
+            m.mem_mut().write_f32(output + k * 4, 0.0);
+        }
+        if evaluate != 0 {
+            m.call_guest(evaluate, &[info, input, output]);
+        }
+        let v: Vec<f32> = (0..slots)
+            .map(|k| {
+                let x = m.mem().read_f32(output + k * 4);
+                match range.get(k as usize) {
+                    Some(&(lo, hi)) => x.clamp(lo.min(hi), hi.max(lo)),
+                    None => x,
+                }
+            })
+            .collect();
+        let alpha = if outputs > components { v[components as usize] } else { 1.0 };
+        table.push(if components == 1 { [v[0], v[0], v[0], alpha] } else { [v[0], v[1], v[2], alpha] });
+    }
+    m.heap.free(input);
+    m.heap.free(output);
+    table
+}
+
+fn draw_shading(m: &mut Machine) {
+    let (c, sh): (Id, Id) = m.args();
+    let Some((components, function, geometry, options)) = m.objc.host::<ShadingData>(sh).map(|d| (d.components, d.function, d.geometry, d.options)) else {
+        return;
+    };
+    let table = sample_function(m, function, components);
+    if table.is_empty() {
+        return;
+    }
+    let last = (table.len() - 1) as f32;
+    let color = |t: f32| table[(t * last).round() as usize];
+    let pt = |p: (f32, f32)| Point { x: p.0, y: p.1 };
+    match geometry {
+        ShadingGeometry::Axial { start, end } => {
+            if let Some(f) = axial_param(pt(start), pt(end), options) {
+                paint_colors(m, c, &color, &f);
+            }
+        }
+        ShadingGeometry::Radial { start, r0, end, r1 } => {
+            let f = radial_param(pt(start), r0, pt(end), r1, options);
+            paint_colors(m, c, &color, &f);
+        }
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -3766,6 +3934,14 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGGradientRetain", cf_retain_fn),
     ("_CGContextDrawLinearGradient", draw_linear_gradient),
     ("_CGContextDrawRadialGradient", draw_radial_gradient),
+    ("_CGFunctionCreate", function_create),
+    ("_CGFunctionRetain", cf_retain_fn),
+    ("_CGFunctionRelease", cf_release_fn),
+    ("_CGShadingCreateAxial", shading_create_axial),
+    ("_CGShadingCreateRadial", shading_create_radial),
+    ("_CGShadingRetain", cf_retain_fn),
+    ("_CGShadingRelease", cf_release_fn),
+    ("_CGContextDrawShading", draw_shading),
     ("_CGDataProviderCreateWithData", provider_create_with_data),
     ("_CGDataProviderCreateWithCFData", provider_create_with_cfdata),
     ("_CGDataProviderCreateSequential", provider_create_sequential),
@@ -3890,6 +4066,8 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[&[
         instance_methods: &[("dealloc", context_dealloc)],
     },
     ClassTemplate { name: "CGGradient", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "CGFunction", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", function_dealloc)] },
+    ClassTemplate { name: "CGShading", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", shading_dealloc)] },
     ClassTemplate { name: "CGPath", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "CGFont", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "CGLayer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", layer_dealloc)] },
@@ -3991,5 +4169,59 @@ mod tests {
         assert_eq!(b.call_u32("_CGImageGetHeight", &[copy]), 3);
         assert_eq!(super::image_of(&b.m, copy).map(|d| d.rgba.clone()), Some(rgba));
         assert_eq!(b.call_u32("_CGImageCreateCopy", &[0]), 0);
+    }
+
+    fn ramp(m: &mut crate::Machine) {
+        let (_info, input, out): (u32, u32, u32) = m.args();
+        let t = m.mem().read_f32(input);
+        m.mem_mut().write_f32(out, t);
+        m.mem_mut().write_f32(out + 4, 0.0);
+        m.mem_mut().write_f32(out + 8, 1.0 - t);
+        m.mem_mut().write_f32(out + 12, 1.0);
+    }
+
+    fn release_info(m: &mut crate::Machine) {
+        let (info,): (u32,) = m.args();
+        m.mem_mut().write_u32(info, 1);
+    }
+
+    #[test]
+    fn axial_and_radial_shadings_evaluate_the_function() {
+        let mut b = Bench::new();
+        let space = b.call_u32("_CGColorSpaceCreateDeviceRGB", &[]);
+        let data = b.alloc(4 * 4);
+        b.m.mem_mut().fill(data, 0, 16);
+        let ctx = b.call_u32("_CGBitmapContextCreate", &[data, 4, 1, 8, 16, space, 1]);
+        let cbs = b.alloc(12);
+        let eval = crate::dyld::host_fn_trampoline(&mut b.m, "test.ramp", ramp);
+        let rel = crate::dyld::host_fn_trampoline(&mut b.m, "test.release_info", release_info);
+        for (i, v) in [0, eval, rel].iter().enumerate() {
+            b.m.mem_mut().write_u32(cbs + i as u32 * 4, *v);
+        }
+        let domain = b.alloc(8);
+        b.m.mem_mut().write_f32(domain, 0.0);
+        b.m.mem_mut().write_f32(domain + 4, 1.0);
+        let info = b.alloc(4);
+        b.m.mem_mut().write_u32(info, 0);
+        let f = b.call_u32("_CGFunctionCreate", &[info, 1, domain, 4, 0, cbs]);
+        assert_ne!(f, 0);
+        let sh = b.call_u32("_CGShadingCreateAxial", &[space, 0f32.to_bits(), 0f32.to_bits(), 4f32.to_bits(), 0f32.to_bits(), f, 1, 1]);
+        assert_ne!(sh, 0);
+        b.call("_CGFunctionRelease", &[f]);
+        b.call("_CGContextDrawShading", &[ctx, sh]);
+        let px = b.read(data, 16);
+        assert!(px[2] > 200 && px[0] < 50, "{px:?}");
+        assert!(px[12] > 200 && px[14] < 50, "{px:?}");
+        assert_eq!(px[3], 255);
+        let rad = b.call_u32("_CGShadingCreateRadial", &[space, 0f32.to_bits(), 0f32.to_bits(), 0f32.to_bits(), 0f32.to_bits(), 0f32.to_bits(), 1f32.to_bits(), f, 0, 0]);
+        b.m.mem_mut().fill(data, 0, 16);
+        b.call("_CGContextDrawShading", &[ctx, rad]);
+        let px = b.read(data, 16);
+        assert_eq!(&px[4..16], &[0u8; 12]);
+        assert!(px[0] > 0);
+        b.call("_CGShadingRelease", &[sh]);
+        assert_eq!(b.read_u32(info), 0);
+        b.call("_CGShadingRelease", &[rad]);
+        assert_eq!(b.read_u32(info), 1);
     }
 }
