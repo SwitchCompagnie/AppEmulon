@@ -449,8 +449,7 @@ fn ensure_gl(m: &mut Machine) {
         g.GenVertexArrays(1, &mut vao);
         let mut vbo = 0;
         g.GenBuffers(1, &mut vbo);
-        let mut tex = 0;
-        g.GenTextures(1, &mut tex);
+        let tex = appemulon_host::reserved_texture(g);
         (p, vao, vbo, tex)
     };
     let o = &mut m.fw.uikit.overlay;

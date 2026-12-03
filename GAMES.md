@@ -42,8 +42,8 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Cooking Mama | 2.0.0 | 8/10 | Playable | by hand |  |
 | Bejeweled Blitz | 1.11.0 | 7/10 | Playable, a bit slow | by hand |  |
 | Michael Jackson: The Experience HD | 1.0.3 | 5/10 | Reaches the dance gameplay; controls not tested | by hand | 4: `_copyfile`, `@selector(parseData:bufferLength:)`, … |
-| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 114: `_NSStrokeWidthAttributeName`, `__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE`, … |
-| Tekken Bowl | 1.0.2 | 4/10 | Reaches gameplay | by hand | 9: `__ZNSs6insertEmmc`, `@selector(expectedPlayerCount)`, … |
+| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 113: `_NSStrokeWidthAttributeName`, `__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE`, … |
+| Tekken Bowl | 1.0.2 | 4/10 | Reaches gameplay | by hand | 8: `__ZNSs6insertEmmc`, `@selector(expectedPlayerCount)`, … |
 | Alert Meteor 2 | 1.3 | 4/10 | Reaches gameplay (use the turn button on the left to hold it upright) | by hand |  |
 | The Simpsons Arcade | 1.1.43 | 4/10 | Reaches gameplay | by hand |  |
 | Despicable Me: Minion Mania | 1.1.0 | 4/10 | Reaches the first level | by hand |  |
@@ -78,7 +78,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Monsters Run | 1.3.1 | 3/10 | Main menu | by hand | 74: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | SpongeBob Bikini Bottom Sports | 1.0 | 3/10 | Main menu | by hand | 4: `@selector(dataAvailable)`, `@selector(dataUnavailable)`, … |
 | Kinectimals | 1.1 | 3/10 | Main menu | by hand | 3: `@selector(inputPorts)`, `@selector(serverTrust)`, … |
-| Hungry Shark Evolution | 1.0.1 | 3/10 | Main menu | by hand | 25: `@selector(adCreative)`, `@selector(adSpace)`, … |
+| Hungry Shark Evolution | 1.0.1 | 3/10 | Main menu | by hand | 23: `@selector(adCreative)`, `@selector(adSpace)`, … |
 | LEGO 4+ | 1.0 | 3/10 | Main menu | by hand | 2: `@selector(serverTrust)`, `@selector(useCredential:forAuthenticationChallenge:)` |
 | Lost Oddies | 1.0.3 | 3/10 | Main menu | by hand | 43: `@selector(adType)`, `@selector(assetTrack)`, … |
 | The Dark Knight Rises | 1.0.0 | 3/10 | Main menu (first loading takes about a minute and a half) | by hand | 8: `__ZNKSi6sentrycvbEv`, `__ZNSt15basic_streambufIcSt11char_traitsIcEE5sgetcEv`, … |

@@ -105,8 +105,7 @@ fn ensure_gl(m: &mut Machine) {
         g.EnableVertexAttribArray(1);
         g.VertexAttribPointer(0, 2, gl::FLOAT, 0, 16, std::ptr::null());
         g.VertexAttribPointer(1, 2, gl::FLOAT, 0, 16, 8 as *const _);
-        let mut white = 0;
-        g.GenTextures(1, &mut white);
+        let white = appemulon_host::reserved_texture(g);
         g.BindTexture(gl::TEXTURE_2D, white);
         let px = [255u8; 4];
         g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as i32, 1, 1, 0, gl::RGBA, gl::UNSIGNED_BYTE, px.as_ptr().cast());
@@ -230,7 +229,7 @@ pub fn present_gl(m: &mut Machine, rb: u32, fbo: u32, w: i32, h: i32) -> bool {
             other => {
                 let (mut t, mut f) = other.map(|(t, f, _, _)| (t, f)).unwrap_or((0, 0));
                 if t == 0 {
-                    g.GenTextures(1, &mut t);
+                    t = appemulon_host::reserved_texture(g);
                     g.GenFramebuffers(1, &mut f);
                 }
                 g.ActiveTexture(gl::TEXTURE0);
@@ -332,7 +331,7 @@ fn keep_frame(m: &mut Machine, w: u32, h: u32) {
         g.Disable(gl::SCISSOR_TEST);
         g.BindFramebuffer(gl::READ_FRAMEBUFFER, fb);
         if tex == 0 {
-            g.GenTextures(1, &mut tex);
+            tex = appemulon_host::reserved_texture(g);
         }
         g.BindTexture(gl::TEXTURE_2D, tex);
         if size != (w, h) || m.fw.uikit.compositor.last_frame == 0 {
@@ -669,7 +668,7 @@ fn gradient_texture(m: &mut Machine, layer: Id, g: &super::layer::Gradient, b: R
     let mut t = old;
     unsafe {
         if t == 0 {
-            gl.GenTextures(1, &mut t);
+            t = appemulon_host::reserved_texture(gl);
         }
         gl.BindTexture(gl::TEXTURE_2D, t);
         gl.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, rgba.as_ptr().cast());
@@ -883,7 +882,7 @@ fn upload(m: &mut Machine, v: Id, rgba: &[u8], w: u32, h: u32, source: Id, size:
             other => {
                 let mut t = other.map(|x| x.0).unwrap_or(0);
                 if t == 0 {
-                    g.GenTextures(1, &mut t);
+                    t = appemulon_host::reserved_texture(g);
                 }
                 g.BindTexture(gl::TEXTURE_2D, t);
                 g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, rgba.as_ptr().cast());
@@ -1032,9 +1031,9 @@ fn pattern(m: &mut Machine, color: Id) -> Option<(u32, f32, f32)> {
         })
         .collect();
     let g = host_gl(m);
-    let mut t = 0;
+    let t;
     unsafe {
-        g.GenTextures(1, &mut t);
+        t = appemulon_host::reserved_texture(g);
         g.BindTexture(gl::TEXTURE_2D, t);
         g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, rgba.as_ptr().cast());
         g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR as i32);
@@ -1064,7 +1063,7 @@ pub fn set_video_frame(m: &mut Machine, v: Id, rgba: &[u8], w: u32, h: u32, mode
             other => {
                 let mut t = other.map(|x| x.0).unwrap_or(0);
                 if t == 0 {
-                    g.GenTextures(1, &mut t);
+                    t = appemulon_host::reserved_texture(g);
                 }
                 g.BindTexture(gl::TEXTURE_2D, t);
                 g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, rgba.as_ptr().cast());

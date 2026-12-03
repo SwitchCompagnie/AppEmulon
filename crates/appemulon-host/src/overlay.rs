@@ -158,7 +158,7 @@ impl Overlay {
             g.GetIntegerv(gl::UNPACK_ROW_LENGTH, &mut row_length);
             g.GetIntegerv(gl::PIXEL_UNPACK_BUFFER_BINDING, &mut unpack);
             if self.tex == 0 {
-                g.GenTextures(1, &mut self.tex);
+                self.tex = crate::reserved_texture(g);
                 g.GenFramebuffers(1, &mut self.fbo);
             }
             g.BindBuffer(gl::PIXEL_UNPACK_BUFFER, 0);

@@ -5,6 +5,7 @@ pub mod gl {
 
 mod canvas;
 pub mod controls;
+mod names;
 mod overlay;
 mod pad;
 mod panel;
@@ -17,6 +18,7 @@ pub mod fonts {
     pub const SPACE_MONO_BOLD: &[u8] = include_bytes!("../../appemulon/assets/SpaceMono-Bold.ttf");
 }
 
+pub use names::reserved_texture;
 pub use controls::{parse_key_script, parse_pad_script, PadAxis, PadButton, PadInput};
 
 #[cfg(not(target_os = "macos"))]
@@ -823,13 +825,14 @@ impl Host {
             return;
         }
         let g = &self.gl;
-        let (mut tex, mut fbo) = (0u32, 0u32);
+        let mut fbo = 0u32;
+        let tex;
         unsafe {
             let (mut bound, mut draw, mut align) = (0i32, 0i32, 4i32);
             g.GetIntegerv(gl::TEXTURE_BINDING_2D, &mut bound);
             g.GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut draw);
             g.GetIntegerv(gl::UNPACK_ALIGNMENT, &mut align);
-            g.GenTextures(1, &mut tex);
+            tex = crate::reserved_texture(g);
             g.BindTexture(gl::TEXTURE_2D, tex);
             g.PixelStorei(gl::UNPACK_ALIGNMENT, 4);
             g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, px.as_ptr().cast());
@@ -912,7 +915,7 @@ impl Host {
                 g.GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut draw);
                 g.GetIntegerv(gl::TEXTURE_BINDING_2D, &mut tex);
                 if c.game_tex == 0 {
-                    g.GenTextures(1, &mut c.game_tex);
+                    c.game_tex = crate::reserved_texture(g);
                     g.GenFramebuffers(1, &mut c.game_fbo);
                 }
                 g.BindTexture(gl::TEXTURE_2D, c.game_tex);
@@ -941,13 +944,14 @@ impl Host {
     fn make_icon(&self, px: &[u8]) -> (u32, u32) {
         let g = &self.gl;
         let icon = ICON as i32;
-        let (mut tex, mut fbo) = (0u32, 0u32);
+        let mut fbo = 0u32;
+        let tex;
         unsafe {
             let (mut bound, mut draw, mut align) = (0i32, 0i32, 4i32);
             g.GetIntegerv(gl::TEXTURE_BINDING_2D, &mut bound);
             g.GetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut draw);
             g.GetIntegerv(gl::UNPACK_ALIGNMENT, &mut align);
-            g.GenTextures(1, &mut tex);
+            tex = crate::reserved_texture(g);
             g.BindTexture(gl::TEXTURE_2D, tex);
             g.PixelStorei(gl::UNPACK_ALIGNMENT, 1);
             g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, icon, icon, 0, gl::RGBA, gl::UNSIGNED_BYTE, px.as_ptr().cast());

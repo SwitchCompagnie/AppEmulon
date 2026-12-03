@@ -252,7 +252,7 @@ frames = 600
 verified = true
 reference = true
 missing = ["_NSStrokeWidthAttributeName", "__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE", "__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", "__ZNSt3__111regex_errorD1Ev", "__ZNSt3__120__get_collation_nameEPKc", "__ZNSt3__120__throw_system_errorEiPKc", "__ZTINSt3__111regex_errorE", "_deflateParams", "_getattrlist", "_inflateSync", "@selector(adContentSize)", "@selector(adMobInfo)", "@selector(appearance)", "@selector(attributedText)", "@selector(bannerView:renderRawHTMLAd:)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(cancelAuthenticationChallenge:)", "@selector(cancelInteractiveTransition)", "@selector(completeTransition:)", "@selector(containsPass:)", "@selector(contentIsReady:withStatus:)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(dataFromTXTRecordDictionary:)", "@selector(ddLogLevel)", "@selector(ddSetLogLevel:)", "@selector(decimalNumberWithDecimal:)", "@selector(decimalValue)"]
-missing_total = 114
+missing_total = 113
 
 [[game]]
 name = "Zombie Carnaval"
@@ -524,7 +524,7 @@ ipa = "Tekken Bowl.ipa"
 frames = 600
 verified = true
 reference = true
-missing = ["__ZNSs6insertEmmc", "@selector(expectedPlayerCount)", "@selector(playerIDs)", "@selector(sendData:toPlayers:withDataMode:error:)", "@selector(sendDataToAllPlayers:withDataMode:error:)", "@selector(serverTrust)", "@selector(setHosted:)", "@selector(setMatchmakerDelegate:)", "@selector(useCredential:forAuthenticationChallenge:)"]
+missing = ["__ZNSs6insertEmmc", "@selector(expectedPlayerCount)", "@selector(playerIDs)", "@selector(sendData:toPlayers:withDataMode:error:)", "@selector(sendDataToAllPlayers:withDataMode:error:)", "@selector(setHosted:)", "@selector(setMatchmakerDelegate:)", "@selector(useCredential:forAuthenticationChallenge:)"]
 
 [[game]]
 name = "Alert Meteor 2"
@@ -1191,7 +1191,7 @@ ipa = "com.fgol.HungrySharkEvolution-iOS4.3-(Clutch-2.0.4).ipa"
 frames = 600
 verified = true
 reference = true
-missing = ["@selector(adCreative)", "@selector(adSpace)", "@selector(animationStarted)", "@selector(attributesWithString:)", "@selector(campaign)", "@selector(creativeId)", "@selector(currencyCode)", "@selector(dismissWrappedViewController)", "@selector(durationWithString:)", "@selector(getContext)", "@selector(invalidProductIdentifiers)", "@selector(loadSetting:provider:prefix:)", "@selector(magneticHeading)", "@selector(maxRange)", "@selector(outhTicketFailed:data:)", "@selector(playerIDs)", "@selector(proxyForJson)", "@selector(serverTrust)", "@selector(setAccessToken:withData:)", "@selector(setContentStretch:)", "@selector(setRequestToken:withData:)", "@selector(stringForObjectValue:)", "@selector(trueHeading)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
+missing = ["@selector(adCreative)", "@selector(adSpace)", "@selector(animationStarted)", "@selector(attributesWithString:)", "@selector(campaign)", "@selector(creativeId)", "@selector(currencyCode)", "@selector(dismissWrappedViewController)", "@selector(durationWithString:)", "@selector(getContext)", "@selector(invalidProductIdentifiers)", "@selector(loadSetting:provider:prefix:)", "@selector(magneticHeading)", "@selector(maxRange)", "@selector(outhTicketFailed:data:)", "@selector(playerIDs)", "@selector(proxyForJson)", "@selector(setAccessToken:withData:)", "@selector(setContentStretch:)", "@selector(setRequestToken:withData:)", "@selector(trueHeading)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
 
 [[game]]
 name = "LEGO 4+"

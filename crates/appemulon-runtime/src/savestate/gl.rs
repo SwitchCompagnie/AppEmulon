@@ -478,8 +478,7 @@ impl Reader {
         if float && !self.float_ok {
             return Err("the GPU driver cannot render to float textures (GL_EXT_color_buffer_float), so a float or depth texture cannot be saved".to_string());
         }
-        let mut dst = 0;
-        g.GenTextures(1, &mut dst);
+        let dst = appemulon_host::reserved_texture(g);
         g.ActiveTexture(gl::TEXTURE1);
         g.BindTexture(gl::TEXTURE_2D, dst);
         let (internal, ty, bpp) = if float { (gl::RGBA32F, gl::FLOAT, 16) } else { (gl::RGBA8, gl::UNSIGNED_BYTE, 4) };
@@ -1265,8 +1264,7 @@ pub fn restore(host: &appemulon_host::Host, snap: &GlSnapshot) -> Result<(), Str
                 g.RenderbufferStorage(gl::RENDERBUFFER, st.internal, st.width, st.height);
             }
             if st.read != Readback::None && !st.data.0.is_empty() {
-                let mut tmp = 0;
-                g.GenTextures(1, &mut tmp);
+                let tmp = appemulon_host::reserved_texture(g);
                 g.BindTexture(gl::TEXTURE_2D, tmp);
                 let float = st.read == Readback::Float;
                 g.TexImage2D(gl::TEXTURE_2D, 0, if float { gl::RGBA32F as i32 } else { gl::RGBA8 as i32 }, st.width, st.height, 0, gl::RGBA, if float { gl::FLOAT } else { gl::UNSIGNED_BYTE }, st.data.0.as_ptr().cast());

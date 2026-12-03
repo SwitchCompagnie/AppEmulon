@@ -1406,9 +1406,9 @@ fn get_string(m: &mut Machine) {
     }
     let s = match (api, name) {
         (_, gl::VENDOR) => "Imagination Technologies",
-        (_, gl::RENDERER) => "PowerVR SGX 535",
-        (ES1, gl::VERSION) => "OpenGL ES-CM 1.1 IMGSGX535-63.24",
-        (_, gl::VERSION) => "OpenGL ES 2.0 IMGSGX535-63.24",
+        (_, gl::RENDERER) => "PowerVR SGX 543",
+        (ES1, gl::VERSION) => "OpenGL ES-CM 1.1 IMGSGX543-63.24",
+        (_, gl::VERSION) => "OpenGL ES 2.0 IMGSGX543-63.24",
         (ES2, gl::SHADING_LANGUAGE_VERSION) => "OpenGL ES GLSL ES 1.00",
         (ES1, gl::EXTENSIONS) => "GL_APPLE_framebuffer_multisample GL_APPLE_texture_format_BGRA8888 GL_APPLE_texture_max_level GL_EXT_blend_minmax GL_EXT_discard_framebuffer GL_EXT_read_format_bgra GL_IMG_read_format GL_IMG_texture_compression_pvrtc GL_OES_blend_equation_separate GL_OES_blend_func_separate GL_OES_blend_subtract GL_OES_compressed_paletted_texture GL_OES_depth24 GL_OES_draw_texture GL_OES_fbo_render_mipmap GL_OES_framebuffer_object GL_OES_mapbuffer GL_OES_packed_depth_stencil GL_OES_point_size_array GL_OES_point_sprite GL_OES_read_format GL_OES_rgb8_rgba8 GL_OES_stencil8 GL_OES_stencil_wrap GL_OES_texture_mirrored_repeat GL_OES_vertex_array_object",
         (_, gl::EXTENSIONS) => "GL_APPLE_framebuffer_multisample GL_APPLE_rgb_422 GL_APPLE_texture_format_BGRA8888 GL_APPLE_texture_max_level GL_EXT_blend_minmax GL_EXT_discard_framebuffer GL_EXT_read_format_bgra GL_EXT_separate_shader_objects GL_EXT_shader_texture_lod GL_IMG_read_format GL_IMG_texture_compression_pvrtc GL_OES_depth24 GL_OES_depth_texture GL_OES_element_index_uint GL_OES_fbo_render_mipmap GL_OES_mapbuffer GL_OES_packed_depth_stencil GL_OES_rgb8_rgba8 GL_OES_standard_derivatives GL_OES_texture_float GL_OES_texture_half_float GL_OES_vertex_array_object",

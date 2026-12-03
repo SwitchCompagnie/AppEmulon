@@ -29,8 +29,8 @@ fn own_values(m: &mut Machine, pname: u32) -> Option<Vals> {
     let es2 = m.fw.gles.api == ES2;
     let i = |v: i32| Some(Vals::Int(vec![v]));
     match pname {
-        gl::MAX_TEXTURE_SIZE | gl::MAX_RENDERBUFFER_SIZE | gl::MAX_CUBE_MAP_TEXTURE_SIZE => i(2048),
-        gl::MAX_VIEWPORT_DIMS => Some(Vals::Int(vec![2048, 2048])),
+        gl::MAX_TEXTURE_SIZE | gl::MAX_RENDERBUFFER_SIZE | gl::MAX_CUBE_MAP_TEXTURE_SIZE => i(4096),
+        gl::MAX_VIEWPORT_DIMS => Some(Vals::Int(vec![4096, 4096])),
         gl::MAX_TEXTURE_IMAGE_UNITS | gl::MAX_COMBINED_TEXTURE_IMAGE_UNITS | gl::MAX_VERTEX_TEXTURE_IMAGE_UNITS if es2 => i(8),
         gl::MAX_VERTEX_UNIFORM_VECTORS if es2 => i(128),
         gl::MAX_FRAGMENT_UNIFORM_VECTORS if es2 => i(64),

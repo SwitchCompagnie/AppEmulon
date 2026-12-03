@@ -624,6 +624,20 @@ fn format_number(d: &FormatterData, v: f64) -> String {
     }
 }
 
+fn string_for_object_value(m: &mut Machine) {
+    let (this, _sel, obj): (Id, Sel, Id) = m.args();
+    let Some(v) = m.objc.host::<super::number::NumberData>(obj).map(|n| n.as_f64()) else {
+        m.ret_u32(0);
+        return;
+    };
+    let s = match m.objc.host::<FormatterData>(this) {
+        Some(d) => format_number(d, v),
+        None => super::number::format_g(v, 15),
+    };
+    let r = new_autoreleased(m, &s);
+    m.ret_u32(r);
+}
+
 fn string_from_number(m: &mut Machine) {
     let (this, _sel, num): (Id, Sel, Id) = m.args();
     let v = super::number::number_of(m, num).map(|n| n.as_f64()).unwrap_or(0.0);
@@ -739,6 +753,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setCurrencySymbol:", set_currency_symbol),
             ("setLocale:", set_locale),
             ("stringFromNumber:", string_from_number),
+            ("stringForObjectValue:", string_for_object_value),
             ("numberFromString:", number_from_string),
         ],
     },

@@ -571,6 +571,11 @@ fn space_method(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn space_server_trust(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(0);
+}
+
 fn space_is_proxy(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     m.ret_bool(space(m, this).proxy.is_some());
@@ -971,6 +976,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("realm", space_realm),
             ("authenticationMethod", space_method),
             ("isProxy", space_is_proxy),
+            ("serverTrust", space_server_trust),
             ("proxyType", space_proxy_type),
             ("receivesCredentialSecurely", space_secure),
             ("isEqual:", space_equal),

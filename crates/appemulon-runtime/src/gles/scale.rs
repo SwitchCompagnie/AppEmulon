@@ -235,7 +235,7 @@ pub fn promote_texture(m: &mut Machine, name: u32) {
         let saved = save(g);
         let mut tmp = 0u32;
         if !is_depth(format) {
-            g.GenTextures(1, &mut tmp);
+            tmp = appemulon_host::reserved_texture(g);
             g.BindTexture(gl::TEXTURE_2D, tmp);
             g.TexImage2D(gl::TEXTURE_2D, 0, internal, w, h, 0, format, ty, std::ptr::null());
             let src = texture_fbo(g, gl::READ_FRAMEBUFFER, name, 0, format);
@@ -277,8 +277,7 @@ pub unsafe fn scaled_image(m: &Machine, sub: bool, level: i32, x: i32, y: i32, w
     let name = bound_texture(m);
     let (_, mask, filter) = blit_kind(format);
     let saved = save(g);
-    let mut tmp = 0u32;
-    g.GenTextures(1, &mut tmp);
+    let tmp = appemulon_host::reserved_texture(g);
     g.BindTexture(gl::TEXTURE_2D, tmp);
     g.TexImage2D(gl::TEXTURE_2D, 0, internal, w, h, 0, format, ty, pixels);
     let src = texture_fbo(g, gl::READ_FRAMEBUFFER, tmp, 0, format);
