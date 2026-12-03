@@ -451,7 +451,7 @@ ipa = "Geometry Lite-(com.robtop.geometryjumplite)-1.0-(iOS_4.3)-1fc07ece299bff5
 frames = 600
 verified = true
 reference = true
-missing = ["_CC_MD4", "_xmlSaveFile", "@selector(baselineAdjustment)", "@selector(descriptionInStringsFileFormat)", "@selector(familyNames)", "@selector(fontNamesForFamilyName:)", "@selector(onAchievementsDescLoaded:)", "@selector(onAchievementsLoaded:)", "@selector(onAchievementsViewDismissed)", "@selector(onFriendListReceived:)", "@selector(onLeaderboardScoresRecieved:)", "@selector(onLeaderboardViewDismissed)", "@selector(onPlayerInfoReceived:)", "@selector(onResetAchievements:)", "@selector(onScoresReceived:Success:ScoreType:)", "@selector(onScoresSubmitted:Score:)", "@selector(productFetchComplete)", "@selector(productFetchFailed)", "@selector(productPurchased:)", "@selector(products)", "@selector(replaceObjectsInRange:withObjectsFromArray:)", "@selector(transactionCanceled)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
+missing = ["_CC_MD4", "_xmlSaveFile", "@selector(descriptionInStringsFileFormat)", "@selector(familyNames)", "@selector(fontNamesForFamilyName:)", "@selector(onAchievementsDescLoaded:)", "@selector(onAchievementsLoaded:)", "@selector(onAchievementsViewDismissed)", "@selector(onFriendListReceived:)", "@selector(onLeaderboardScoresRecieved:)", "@selector(onLeaderboardViewDismissed)", "@selector(onPlayerInfoReceived:)", "@selector(onResetAchievements:)", "@selector(onScoresReceived:Success:ScoreType:)", "@selector(onScoresSubmitted:Score:)", "@selector(productFetchComplete)", "@selector(productFetchFailed)", "@selector(productPurchased:)", "@selector(products)", "@selector(replaceObjectsInRange:withObjectsFromArray:)", "@selector(transactionCanceled)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
 
 [[game]]
 name = "Theme Park"
@@ -714,7 +714,7 @@ ipa = "Candy Ninja 2 V 1.1 HS.ipa"
 frames = 600
 verified = true
 reference = true
-missing = ["@selector(JSONDataRepresentation)", "@selector(baselineAdjustment)", "@selector(contentsAreFlipped)", "@selector(initEx:)", "@selector(initMine:)", "@selector(invalidProductIdentifiers)", "@selector(proxyForJson)", "@selector(replaceObjectsInRange:withObjectsFromArray:)", "@selector(scorePostFail:)", "@selector(scorePostOk:)", "@selector(scoreRequestFail:)", "@selector(scoreRequestOk:)", "@selector(scoreRequestRankOk:)", "@selector(updateProjection)"]
+missing = ["@selector(JSONDataRepresentation)", "@selector(contentsAreFlipped)", "@selector(initEx:)", "@selector(initMine:)", "@selector(invalidProductIdentifiers)", "@selector(proxyForJson)", "@selector(replaceObjectsInRange:withObjectsFromArray:)", "@selector(scorePostFail:)", "@selector(scorePostOk:)", "@selector(scoreRequestFail:)", "@selector(scoreRequestOk:)", "@selector(scoreRequestRankOk:)", "@selector(updateProjection)"]
 
 [[game]]
 name = "SAS: Zombie Assault 3"
@@ -1037,8 +1037,8 @@ ipa = "FarmVille by Zynga [Zynga] (v2.01 Univ LP os30).rc333_616.ipa"
 frames = 600
 verified = true
 reference = true
-missing = ["_ABRecordCopyCompositeName", "_NSDefaultMallocZone", "_NSZoneMalloc", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(actionId)", "@selector(allowedItems)", "@selector(allowedKeyword)", "@selector(assetComponentName)", "@selector(assetComponentNames)", "@selector(awakeAfterUsingCoder:)", "@selector(baselineAdjustment)", "@selector(categoryId)", "@selector(containerDefinition)", "@selector(contentStretch)", "@selector(defaultFriendAction)", "@selector(defaultItems)", "@selector(defaultPlayerAction)", "@selector(defaultState)", "@selector(definitionId)", "@selector(dialogCompleteWithUrl:)", "@selector(durationsByState)", "@selector(expansionLevel)", "@selector(expansionStr)", "@selector(friendActions)", "@selector(fvClassName)", "@selector(iconImage)", "@selector(imageButtonFailedToLoadImage:error:)"]
-missing_total = 184
+missing = ["_ABRecordCopyCompositeName", "_NSDefaultMallocZone", "_NSZoneMalloc", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(actionId)", "@selector(allowedItems)", "@selector(allowedKeyword)", "@selector(assetComponentName)", "@selector(assetComponentNames)", "@selector(awakeAfterUsingCoder:)", "@selector(categoryId)", "@selector(containerDefinition)", "@selector(contentStretch)", "@selector(defaultFriendAction)", "@selector(defaultItems)", "@selector(defaultPlayerAction)", "@selector(defaultState)", "@selector(definitionId)", "@selector(dialogCompleteWithUrl:)", "@selector(durationsByState)", "@selector(expansionLevel)", "@selector(expansionStr)", "@selector(friendActions)", "@selector(fvClassName)", "@selector(iconImage)", "@selector(imageButtonFailedToLoadImage:error:)", "@selector(imageButtonLoadedImage:)"]
+missing_total = 182
 
 [[game]]
 name = "Mafia Wars"

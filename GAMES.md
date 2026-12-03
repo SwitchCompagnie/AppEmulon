@@ -52,14 +52,14 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Minecraft – Pocket Edition Lite | 0.1.2 | 3/10 | Reaches the main menu | by hand |  |
 | Beyond: Touch | 1.04 | 3/10 | Reaches the main menu | by hand | 19: `_CCKeyDerivationPBKDF`, `_SecPolicyCreateSSL`, … |
 | Tentacles: Enter the Dolphin | 1.1 | 3/10 | Reaches the main menu | by hand | 24: `@selector(adCreative)`, `@selector(adSpace)`, … |
-| Geometry Dash Lite | 1.0 | 3/10 | Reaches the main menu | by hand | 24: `_CC_MD4`, `_xmlSaveFile`, … |
+| Geometry Dash Lite | 1.0 | 3/10 | Reaches the main menu | by hand | 23: `_CC_MD4`, `_xmlSaveFile`, … |
 | Alpine Racer | 1.0.0 | 3/10 | Reaches the character selection (use the turn button on the left to hold it upright) | by hand |  |
 | Sky Gamblers: Air Supremacy | 1.0.1 | 3/10 | Reaches the main menu | by hand | 18: `_glBeginQueryEXT`, `_glDeleteQueriesEXT`, … |
 | SpongeBob Kart | 1.0 | 3/10 | Reaches the main menu | by hand | 3: `@selector(fileSystemAttributesAtPath:)`, `@selector(italicSystemFontOfSize:)`, … |
 | The Sims 3 | 1.0.84 | 3/10 | Reaches the main menu | by hand |  |
 | Bejeweled 2 | 1.0 | 3/10 | Reaches the main menu | by hand | 1: `__ZNSs5eraseEN9__gnu_cxx17__normal_iteratorIPcSsEES2_` |
 | Super Hockey | 1.0 | 3/10 | Reaches the main menu | by hand | 1: `@selector(scalesPageToFit)` |
-| Candy Ninja 2 | 1.1 | 3/10 | Reaches the main menu | by hand | 14: `@selector(JSONDataRepresentation)`, `@selector(baselineAdjustment)`, … |
+| Candy Ninja 2 | 1.1 | 3/10 | Reaches the main menu | by hand | 13: `@selector(JSONDataRepresentation)`, `@selector(contentsAreFlipped)`, … |
 | SAS: Zombie Assault 3 | 2.025 | 3/10 | Reaches the loadout menu | by hand | 57: `_MPMediaItemPropertyAlbumArtist`, `_MPMediaItemPropertyComposer`, … |
 | Jumping Knights | 1.2.0 | 3/10 | Reaches the main menu | by hand |  |
 | Transformers: Dark of the Moon HD (iPad) | 1.0.0 | 3/10 | Reaches the main menu (use the turn button on the left to hold it upright) | by hand | 46: `_CFNetServiceGetDomain`, `_CFNetServiceGetPortNumber`, … |
@@ -183,7 +183,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | SAS 3 | 1.3.5 | 2/10 | Stays on its first screen | auto | 17: `_NSDetailedErrorsKey`, `_UIApplicationLaunchOptionsLocationKey`, … |
 | Tony Hawk | 1.0.0 | 2/10 | Stays on its first screen | auto | 133: `_CFArrayAppendArray`, `_CFDataDeleteBytes`, … |
 | Galaxy Life: Pocket Adventures | 35.1 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
-| FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 184: `_ABRecordCopyCompositeName`, `_NSDefaultMallocZone`, … |
+| FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 182: `_ABRecordCopyCompositeName`, `_NSDefaultMallocZone`, … |
 | Mafia Wars | 1.73 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 34: `_ABGroupCopyArrayOfAllMembers`, `_ABPersonCopyLocalizedPropertyName`, … |
 | CityVille Hometown | 1.035.14141 | 1/10 | Starts, then stops at its "connection lost" screen (online-only game) | by hand | 54: `_ABRecordCopyCompositeName`, `@selector(ErrorMessage)`, … |
 | The Sims FreePlay | 1.0.1 | 1/10 | Starts, then stops at its "unable to connect" screen (online-only game) | by hand | 49: `__ZNSolsEPKv`, `__ZStlsIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_St5_Setw`, … |
