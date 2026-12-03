@@ -2,6 +2,10 @@ use super::geometry::{Affine, Point, Rect, Size};
 use crate::objc::{self, alloc_object, free_object, isa, msg, msg_class, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
+use crate::objc::CategoryTemplate;
+use super::accessibility::Accessibility;
+use super::ext;
+use super::ext_get;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct ViewData {
@@ -247,11 +251,11 @@ fn view_dealloc(m: &mut Machine) {
     }
     m.fw.uikit.all_windows.retain(|w| *w != this);
     crate::uikit::compositor::forget_view(m, this);
-    super::more2::forget(m, this);
+    super::view::forget(m, this);
     super::animation::forget_view(m, this);
     super::gesture::view_forget(m, this);
-    super::more::view_forget(m, this);
-    super::more::button_forget(m, this);
+    super::view::view_forget(m, this);
+    super::controls::button_forget(m, this);
     super::ext_forget(m, this);
     free_object(m, this);
 }
@@ -678,7 +682,7 @@ pub fn layout_tree(m: &mut Machine, v: Id) {
     };
     if needs {
         view_mut(m, v).needs_layout = false;
-        if super::more2::take_needs_constraints(m, v) {
+        if super::view::take_needs_constraints(m, v) {
             msg(m, v, "updateConstraints", &[]);
         }
         msg(m, v, "layoutSubviews", &[]);
@@ -991,7 +995,7 @@ fn vc_dealloc(m: &mut Machine) {
     }
     super::controller::release_links(m, this);
     super::storyboard::forget_controller(m, this);
-    super::more::controller_forget(m, this);
+    super::controller::controller_forget(m, this);
     super::ext_forget(m, this);
     free_object(m, this);
 }
@@ -1348,11 +1352,231 @@ fn dump_view(m: &mut Machine, v: Id, depth: usize) {
     let (b, c, hidden, alpha, bg, subs) = (d.bounds, d.center, d.hidden, d.alpha, d.background, d.subviews.clone());
     let cls = objc::isa(m, v);
     let name = m.objc.class_name(cls).to_string();
-    let color = m.objc.host::<super::misc::ColorData>(bg).map(|c| format!(" bg=({:.2},{:.2},{:.2},{:.2})", c.r, c.g, c.b, c.a)).unwrap_or_default();
+    let color = m.objc.host::<super::color::ColorData>(bg).map(|c| format!(" bg=({:.2},{:.2},{:.2},{:.2})", c.r, c.g, c.b, c.a)).unwrap_or_default();
     let line = format!("[views] {}{name} {v:#x} center=({:.0},{:.0}) size=({:.0}x{:.0}){}{}{}
 ", "  ".repeat(depth), c.x, c.y, b.w, b.h, if hidden { " hidden" } else { "" }, if alpha < 1.0 { format!(" alpha={alpha:.2}") } else { String::new() }, color);
     crate::libc::write_stderr(line.as_bytes());
     for s in subs {
         dump_view(m, s, depth + 1);
     }
+}
+
+fn subview_index(m: &mut Machine, parent: Id, sibling: Id) -> Option<u32> {
+    let subs = msg(m, parent, "subviews", &[]);
+    let items = crate::foundation::array::items_of(m, subs);
+    items.iter().position(|x| *x == sibling).map(|i| i as u32)
+}
+
+fn insert_above(m: &mut Machine) {
+    let (this, _sel, view, sibling): (Id, Sel, Id, Id) = m.args();
+    if view == sibling {
+        return;
+    }
+    if view != NIL && objc::msg(m, view, "superview", &[]) == this {
+        objc::retain(m, view);
+        msg(m, view, "removeFromSuperview", &[]);
+        insert_relative(m, this, view, sibling, 1);
+        objc::release(m, view);
+    } else {
+        insert_relative(m, this, view, sibling, 1);
+    }
+}
+
+fn insert_below(m: &mut Machine) {
+    let (this, _sel, view, sibling): (Id, Sel, Id, Id) = m.args();
+    if view == sibling {
+        return;
+    }
+    if view != NIL && objc::msg(m, view, "superview", &[]) == this {
+        objc::retain(m, view);
+        msg(m, view, "removeFromSuperview", &[]);
+        insert_relative(m, this, view, sibling, 0);
+        objc::release(m, view);
+    } else {
+        insert_relative(m, this, view, sibling, 0);
+    }
+}
+
+fn insert_relative(m: &mut Machine, this: Id, view: Id, sibling: Id, offset: u32) {
+    match subview_index(m, this, sibling) {
+        Some(i) => {
+            msg(m, this, "insertSubview:atIndex:", &[view, i + offset]);
+        }
+        None => {
+            msg(m, this, "addSubview:", &[view]);
+        }
+    }
+}
+
+pub fn view_forget(m: &mut Machine, v: Id) {
+    if let Some(a) = super::ext_take::<Accessibility>(m, v) {
+        objc::release(m, a.label);
+        objc::release(m, a.hint);
+        objc::release(m, a.value);
+    }
+}
+
+fn convert_rect_from(m: &mut Machine) {
+    let (dest, (this, _sel, r, from)): (GuestPtr, (Id, Sel, super::geometry::Rect, Id)) = m.args_stret();
+    let conv = |m: &mut Machine, x: f32, y: f32| -> (f32, f32) {
+        let sel = objc::sel(m, "convertPoint:fromView:");
+        let tmp = m.heap.alloc(8);
+        objc::msg_send_stret(m, tmp, this, sel, &[x.to_bits(), y.to_bits(), from]);
+        let p = (m.mem().read_f32(tmp), m.mem().read_f32(tmp + 4));
+        m.heap.free(tmp);
+        p
+    };
+    let a = conv(m, r.x, r.y);
+    let b = conv(m, r.x + r.w, r.y + r.h);
+    let out = super::geometry::Rect::new(a.0.min(b.0), a.1.min(b.1), (b.0 - a.0).abs(), (b.1 - a.1).abs());
+    m.ret_struct(dest, out);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "UIView",
+        class_methods: &[],
+        instance_methods: &[
+            ("insertSubview:aboveSubview:", insert_above),
+            ("insertSubview:belowSubview:", insert_below),
+        ],
+    },
+    CategoryTemplate { class: "UIView", class_methods: &[], instance_methods: &[("convertRect:fromView:", convert_rect_from)] },
+    CategoryTemplate {
+    class: "UIView",
+    class_methods: &[],
+    instance_methods: &[
+        ("clearsContextBeforeDrawing", clears),
+        ("setClearsContextBeforeDrawing:", set_clears),
+        ("isExclusiveTouch", exclusive),
+        ("setExclusiveTouch:", set_exclusive),
+        ("accessibilityIdentifier", accessibility_id),
+        ("setAccessibilityIdentifier:", set_accessibility_id),
+        ("translatesAutoresizingMaskIntoConstraints", translates),
+        ("setTranslatesAutoresizingMaskIntoConstraints:", set_translates),
+        ("setNeedsUpdateConstraints", set_needs_update_constraints),
+        ("updateConstraints", update_constraints),
+        ("invalidateIntrinsicContentSize", invalidate_intrinsic),
+        ("convertRect:toWindow:", convert_rect_to_window),
+    ],
+},
+    CategoryTemplate { class: "UIView", class_methods: &[], instance_methods: &[("isDescendantOfView:", view_is_descendant)] },
+];
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct ViewExtras {
+    clears: bool,
+    exclusive: bool,
+    accessibility_id: Id,
+    translates: bool,
+    pub needs_constraints: bool,
+}
+
+impl Default for ViewExtras {
+    fn default() -> Self {
+        ViewExtras { clears: true, exclusive: false, accessibility_id: NIL, translates: true, needs_constraints: false }
+    }
+}
+
+fn extras(m: &mut Machine, v: Id) -> &mut ViewExtras {
+    ext::<ViewExtras>(m, v)
+}
+
+fn clears(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<ViewExtras>(m, this).map(|e| e.clears).unwrap_or(true);
+    m.ret_bool(r);
+}
+
+fn set_clears(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, u32) = m.args();
+    extras(m, this).clears = v & 0xff != 0;
+}
+
+fn exclusive(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<ViewExtras>(m, this).map(|e| e.exclusive).unwrap_or(false);
+    m.ret_bool(r);
+}
+
+fn set_exclusive(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, u32) = m.args();
+    extras(m, this).exclusive = v & 0xff != 0;
+}
+
+fn accessibility_id(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<ViewExtras>(m, this).map(|e| e.accessibility_id).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn set_accessibility_id(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = if v == NIL { NIL } else { msg(m, v, "copy", &[]) };
+    let old = std::mem::replace(&mut extras(m, this).accessibility_id, v);
+    objc::release(m, old);
+}
+
+fn translates(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<ViewExtras>(m, this).map(|e| e.translates).unwrap_or(true);
+    m.ret_bool(r);
+}
+
+fn set_translates(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, u32) = m.args();
+    extras(m, this).translates = v & 0xff != 0;
+}
+
+fn set_needs_update_constraints(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    extras(m, this).needs_constraints = true;
+    super::view::set_needs_layout(m, this);
+}
+
+fn update_constraints(_m: &mut Machine) {}
+
+fn invalidate_intrinsic(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    super::view::set_needs_layout(m, this);
+}
+
+pub fn forget(m: &mut Machine, v: Id) {
+    if let Some(e) = super::ext_take::<ViewExtras>(m, v) {
+        objc::release(m, e.accessibility_id);
+    }
+}
+
+pub fn take_needs_constraints(m: &mut Machine, v: Id) -> bool {
+    match super::ext_get_mut::<ViewExtras>(m, v) {
+        Some(e) if e.needs_constraints => {
+            e.needs_constraints = false;
+            true
+        }
+        _ => false,
+    }
+}
+
+fn convert_rect_to_window(m: &mut Machine) {
+    let (dest, (this, _sel, r, win)): (GuestPtr, (Id, Sel, Rect, Id)) = m.args_stret();
+    let sel = objc::sel(m, "convertRect:toView:");
+    let imp = m.objc.lookup_imp(objc::isa(m, this), sel).unwrap_or(0);
+    objc::call_imp(m, imp, &[dest, this, sel, r.x.to_bits(), r.y.to_bits(), r.w.to_bits(), r.h.to_bits(), win]);
+}
+
+fn view_is_descendant(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let mut v = this;
+    let mut r = false;
+    for _ in 0..4096 {
+        if v == NIL {
+            break;
+        }
+        if v == other {
+            r = true;
+            break;
+        }
+        v = msg(m, v, "superview", &[]);
+    }
+    m.ret_bool(r);
 }

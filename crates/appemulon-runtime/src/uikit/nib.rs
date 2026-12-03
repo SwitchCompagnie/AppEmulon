@@ -271,7 +271,7 @@ pub fn label_init_with_coder(m: &mut Machine) {
     let color = retained(m, c, "UITextColor");
     let align = coder::decode_int(m, c, "UITextAlignment") as i32;
     let lines = if coder::value(m, c, "UINumberOfLines").is_some() { coder::decode_int(m, c, "UINumberOfLines") as i32 } else { 1 };
-    super::misc::set_label_fields(m, this, text, font, color, align, lines);
+    super::label::set_label_fields(m, this, text, font, color, align, lines);
     if let Some(d) = m.objc.host_mut::<ViewData>(this) {
         d.content_mode = 3;
     }
@@ -283,7 +283,7 @@ fn decode_control(m: &mut Machine, this: Id, c: Id) {
     let enabled = !coder::decode_bool(m, c, "UIDisabled");
     let selected = coder::decode_bool(m, c, "UISelected");
     let highlighted = coder::decode_bool(m, c, "UIHighlighted");
-    super::misc::set_control_state(m, this, enabled, selected, highlighted);
+    super::controls::set_control_state(m, this, enabled, selected, highlighted);
 }
 
 pub fn control_init_with_coder(m: &mut Machine) {
@@ -310,7 +310,7 @@ pub fn button_init_with_coder(m: &mut Machine) {
         }
     }
     let font = coder::decode_object(m, c, "UIFont");
-    super::misc::set_button_contents(m, this, ty, &states, font);
+    super::controls::set_button_contents(m, this, ty, &states, font);
     m.ret_u32(this);
 }
 
@@ -356,7 +356,7 @@ pub fn spinner_init_with_coder(m: &mut Machine) {
     let style = coder::decode_int(m, c, "UIActivityIndicatorViewStyle") as i32;
     let animating = coder::decode_bool(m, c, "UIAnimating");
     let hides = coder::value(m, c, "UIHidesWhenStopped").is_none() || coder::decode_bool(m, c, "UIHidesWhenStopped");
-    super::misc::set_spinner_state(m, this, style, animating, hides);
+    super::spinner::set_spinner_state(m, this, style, animating, hides);
     m.ret_u32(this);
 }
 

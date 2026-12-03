@@ -1,5 +1,5 @@
 use super::geometry::Rect;
-use super::misc::ColorData;
+use super::color::ColorData;
 use super::{ext, ext_get};
 use crate::objc::{self, msg, msg_send, ClassTemplate, Id, Sel, NIL};
 use crate::Machine;
@@ -30,7 +30,7 @@ fn super_init_frame(m: &mut Machine, this: Id, r: Rect) -> Id {
 }
 
 fn setup(m: &mut Machine, this: Id, r: Rect) {
-    let bg = super::misc::new_color(m, ColorData { r: 0.73, g: 0.77, b: 0.80, a: 1.0 });
+    let bg = super::color::new_color(m, ColorData { r: 0.73, g: 0.77, b: 0.80, a: 1.0 });
     msg(m, this, "setBackgroundColor:", &[bg]);
     objc::release(m, bg);
     let cls = objc::class_named(m, "UITextField");
@@ -314,4 +314,8 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("_appemulonSearchTextChanged:", text_changed),
         ("dealloc", dealloc),
     ],
-}];
+},
+    ClassTemplate { name: "UISearchDisplayController", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+];
+
+

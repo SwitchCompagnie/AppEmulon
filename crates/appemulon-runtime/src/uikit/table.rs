@@ -8,6 +8,7 @@ use crate::objc::{self, alloc_object, autorelease, msg, msg_class, responds_to, 
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 use std::collections::HashMap;
+use crate::objc::CategoryTemplate;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct IndexPathData(pub Vec<u32>);
@@ -535,12 +536,12 @@ fn init_table(m: &mut Machine, this: Id, style: i32) {
         d.clips = true;
     }
     if style == 1 && m.objc.host::<ViewData>(this).is_some_and(|d| d.background == NIL) {
-        let bg = super::misc::new_color(m, super::misc::ColorData { r: 0.84, g: 0.86, b: 0.9, a: 1.0 });
+        let bg = super::color::new_color(m, super::color::ColorData { r: 0.84, g: 0.86, b: 0.9, a: 1.0 });
         if let Some(d) = m.objc.host_mut::<ViewData>(this) {
             d.background = bg;
         }
     } else if m.objc.host::<ViewData>(this).is_some_and(|d| d.background == NIL) {
-        let bg = super::misc::new_color(m, super::misc::ColorData { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
+        let bg = super::color::new_color(m, super::color::ColorData { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
         if let Some(d) = m.objc.host_mut::<ViewData>(this) {
             d.background = bg;
         }
@@ -898,7 +899,7 @@ fn init_cell(m: &mut Machine, this: Id, style: i32, reuse: Id) {
     d.reuse = reuse;
     d.content_view = content;
     d.selection_style = 1;
-    let white = super::misc::new_color(m, super::misc::ColorData { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
+    let white = super::color::new_color(m, super::color::ColorData { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
     if let Some(v) = m.objc.host_mut::<ViewData>(this) {
         if v.background == NIL {
             v.background = white;
@@ -1379,6 +1380,19 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
     ClassTemplate { name: "UITableViewCellContentView", superclass: Some("UIView"), class_methods: &[], instance_methods: &[] },
+    crate::objc::ClassTemplate {
+    name: "UILocalizedIndexedCollation",
+    superclass: Some("NSObject"),
+    class_methods: &[("currentCollation", collation_current)],
+    instance_methods: &[
+        ("sectionTitles", collation_titles),
+        ("sectionIndexTitles", collation_titles),
+        ("sectionForSectionIndexTitleAtIndex:", collation_section_for_index_title),
+        ("sectionForObject:collationStringSelector:", collation_section_for_object),
+        ("sortedArrayFromArray:collationStringSelector:", collation_sorted),
+    ],
+},
+    ClassTemplate { name: "UITableViewHeaderFooterView", superclass: Some("UIView"), class_methods: &[], instance_methods: &[] },
 ];
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -1485,3 +1499,93 @@ fn legacy_selected_image(m: &mut Machine) {
 fn legacy_set_selected_image(m: &mut Machine) {
     legacy_set(m, "imageView", "setHighlightedImage:");
 }
+
+const SECTION_TITLES: [&str; 27] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "#"];
+
+fn collation_current(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let key = objc::class_named(m, "UILocalizedIndexedCollation");
+    if super::ext_get::<CollationSingleton>(m, key).is_none() {
+        let o = alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        super::ext::<CollationSingleton>(m, key).0 = o;
+    }
+    let r = super::ext_get::<CollationSingleton>(m, key).map(|s| s.0).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct CollationSingleton(Id);
+
+fn collation_titles(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let items: Vec<Id> = SECTION_TITLES.iter().map(|t| crate::foundation::string::get_or_constant(m, t)).collect();
+    let r = crate::foundation::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
+fn collation_section_for_index_title(m: &mut Machine) {
+    let (_this, _sel, i): (Id, Sel, u32) = m.args();
+    m.ret_u32(i.min(SECTION_TITLES.len() as u32 - 1));
+}
+
+fn section_of(text: &str) -> u32 {
+    let first = text.trim_start().chars().next().map(|c| c.to_uppercase().next().unwrap_or(c));
+    match first {
+        Some(c) if c.is_ascii_uppercase() => c as u32 - 'A' as u32,
+        Some(c) => match c {
+            'À'..='Å' => 0,
+            'Ç' => 2,
+            'È'..='Ë' => 4,
+            'Ì'..='Ï' => 8,
+            'Ñ' => 13,
+            'Ò'..='Ö' => 14,
+            'Ù'..='Ü' => 20,
+            _ => 26,
+        },
+        None => 26,
+    }
+}
+
+fn collation_string(m: &mut Machine, o: Id, sel: Sel) -> String {
+    let (s, _) = objc::msg_send(m, o, sel, &[]);
+    if s == NIL { String::new() } else { crate::foundation::string::to_rust(m, s) }
+}
+
+fn collation_section_for_object(m: &mut Machine) {
+    let (_this, _sel, o, s): (Id, Sel, Id, Sel) = m.args();
+    let text = collation_string(m, o, s);
+    m.ret_u32(section_of(&text));
+}
+
+fn collation_sorted(m: &mut Machine) {
+    let (_this, _sel, arr, s): (Id, Sel, Id, Sel) = m.args();
+    let items = crate::foundation::array::items_of(m, arr);
+    let mut keyed: Vec<(String, Id)> = items.iter().map(|o| (collation_string(m, *o, s).to_lowercase(), *o)).collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    let sorted: Vec<Id> = keyed.into_iter().map(|(_, o)| o).collect();
+    let r = crate::foundation::array::new_array_autoreleased(m, &sorted);
+    m.ret_u32(r);
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct CellAction(pub Sel);
+
+fn cell_set_accessory_action(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, Sel) = m.args();
+    ext::<CellAction>(m, this).0 = s;
+}
+
+fn cell_accessory_action(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<CellAction>(m, this).map(|a| a.0).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "UITableViewCell",
+        class_methods: &[],
+        instance_methods: &[("setAccessoryAction:", cell_set_accessory_action), ("accessoryAction", cell_accessory_action)],
+    },
+];

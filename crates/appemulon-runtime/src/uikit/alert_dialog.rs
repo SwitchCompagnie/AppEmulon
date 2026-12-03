@@ -132,7 +132,7 @@ pub fn touch(m: &mut Machine, phase: appemulon_host::TouchPhase, nx: f32, ny: f3
                     } else if cur.sheet {
                         super::picker::sheet_clicked(m, cur.alert, h as i32);
                     } else {
-                        super::misc::dismiss_alert(m, cur.alert, h as i32);
+                        super::alertview::dismiss_alert(m, cur.alert, h as i32);
                     }
                 }
             }

@@ -1,5 +1,5 @@
 use super::geometry::{Affine, Point, Rect};
-use super::misc::ColorData;
+use super::color::ColorData;
 use super::view::ViewData;
 use crate::libc::blocks::{copy_block, release_block};
 use crate::objc::{CategoryTemplate, Class, Id, Sel, NIL};
@@ -108,7 +108,7 @@ fn model_value(m: &Machine, v: Id, prop: Prop) -> Option<Value> {
         Prop::Alpha => Value::Alpha(d.alpha),
         Prop::Transform => Value::Transform(d.transform),
         Prop::Color => {
-            let c = if d.background == NIL { ColorData { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } } else { super::misc::color_of(m, d.background) };
+            let c = if d.background == NIL { ColorData { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } } else { super::color::color_of(m, d.background) };
             Value::Color([c.r, c.g, c.b, c.a])
         }
     })
@@ -122,7 +122,7 @@ fn current_value(m: &Machine, v: Id, prop: Prop) -> Option<Value> {
         Prop::Alpha => Value::Alpha(d.alpha),
         Prop::Transform => Value::Transform(d.transform),
         Prop::Color => {
-            let c = if d.background == NIL { ColorData { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } } else { super::misc::color_of(m, d.background) };
+            let c = if d.background == NIL { ColorData { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } } else { super::color::color_of(m, d.background) };
             Value::Color([c.r, c.g, c.b, c.a])
         }
     };
@@ -157,7 +157,7 @@ pub fn record(m: &mut Machine, v: Id, to: Value) {
 }
 
 pub fn record_color(m: &mut Machine, v: Id, color: Id) {
-    let c = if color == NIL { ColorData { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } } else { super::misc::color_of(m, color) };
+    let c = if color == NIL { ColorData { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } } else { super::color::color_of(m, color) };
     record(m, v, Value::Color([c.r, c.g, c.b, c.a]));
 }
 

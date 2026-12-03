@@ -4,6 +4,7 @@ use crate::frameworks::cg;
 use crate::objc::{self, alloc_object, autorelease, free_object, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
+use crate::objc::CategoryTemplate;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct UIImageData {
@@ -367,7 +368,7 @@ fn image_with_cgimage(m: &mut Machine) {
 
 fn cg_image(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let r = match super::more::orientation_of(m, this) {
+    let r = match super::image::orientation_of(m, this) {
         Some((original, _)) => original,
         None => m.objc.host::<UIImageData>(this).map(|d| d.cg).unwrap_or(NIL),
     };
@@ -392,7 +393,7 @@ fn dealloc(m: &mut Machine) {
     if let Some(c) = m.objc.host::<UIImageData>(this).map(|d| d.cg) {
         objc::release(m, c);
     }
-    super::more::forget_orientation(m, this);
+    super::image::forget_orientation(m, this);
     super::ext_take::<ImageCaps>(m, this);
     free_object(m, this);
 }
@@ -637,7 +638,7 @@ fn color_create_with_pattern(m: &mut Machine) {
     let img = make_uiimage(m, img_cls, cgi, scale);
     let color_cls = objc::class_named(m, "UIColor");
     let o = alloc_object(m, color_cls);
-    m.objc.set_host(o, super::extras::PatternColor { image: img });
+    m.objc.set_host(o, super::color::PatternColor { image: img });
     m.ret_u32(o);
 }
 
@@ -651,4 +652,134 @@ mod inset_tests {
         let stretched: Vec<usize> = (0..10).map(|d| super::inset_axis(d, 10, 5, 1, 1, false)).collect();
         assert_eq!(stretched, vec![0, 1, 1, 1, 2, 2, 2, 3, 3, 4]);
     }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Oriented {
+    pub original: Id,
+    pub orientation: u32,
+}
+
+fn oriented_cg(m: &mut Machine, cg: Id, orientation: u32) -> Id {
+    if orientation > 7 {
+        m.crash(&format!("UIImage with invalid UIImageOrientation {orientation}"));
+    }
+    if orientation == 0 {
+        return objc::retain(m, cg);
+    }
+    let Some(src) = crate::frameworks::cg::image_of(m, cg) else {
+        m.crash("UIImage orientation applied to an invalid CGImage");
+    };
+    let (w, h) = (src.width as usize, src.height as usize);
+    let (has_alpha, gray) = (src.has_alpha, src.gray);
+    let rgba = src.rgba.clone();
+    let base = orientation & 3;
+    let mirrored = orientation >= 4;
+    let (ow, oh) = if base >= 2 { (h, w) } else { (w, h) };
+    let mut out = vec![0u8; ow * oh * 4];
+    for dy in 0..oh {
+        for dx in 0..ow {
+            let ex = if mirrored { ow - 1 - dx } else { dx };
+            let (sx, sy) = match base {
+                0 => (ex, dy),
+                1 => (w - 1 - ex, h - 1 - dy),
+                2 => (w - 1 - dy, ex),
+                _ => (dy, h - 1 - ex),
+            };
+            let s = (sy * w + sx) * 4;
+            let d = (dy * ow + dx) * 4;
+            out[d..d + 4].copy_from_slice(&rgba[s..s + 4]);
+        }
+    }
+    crate::frameworks::cg::new_image(m, super::png::Decoded { width: ow as u32, height: oh as u32, rgba: out, has_alpha, gray })
+}
+
+fn attach_orientation(m: &mut Machine, img: Id, original: Id, orientation: u32) {
+    if orientation != 0 {
+        let original = objc::retain(m, original);
+        *super::ext::<Option<Oriented>>(m, img) = Some(Oriented { original, orientation });
+    }
+}
+
+pub fn orientation_of(m: &Machine, img: Id) -> Option<(Id, u32)> {
+    super::ext_get::<Option<Oriented>>(m, img).and_then(|o| o.as_ref().map(|o| (o.original, o.orientation)))
+}
+
+pub fn forget_orientation(m: &mut Machine, img: Id) {
+    if let Some(Some(o)) = super::ext_take::<Option<Oriented>>(m, img) {
+        objc::release(m, o.original);
+    }
+}
+
+fn image_with_cg_scale(m: &mut Machine) {
+    let (cls, _sel, cg, scale, orientation): (Class, Sel, Id, f32, u32) = m.args();
+    if cg == NIL {
+        m.ret_u32(NIL);
+        return;
+    }
+    let shown = oriented_cg(m, cg, orientation);
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, UIImageData { cg: shown, scale: if scale > 0.0 { scale } else { 1.0 } });
+    attach_orientation(m, o, cg, orientation);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn init_with_cg(m: &mut Machine) {
+    let (this, _sel, cg): (Id, Sel, Id) = m.args();
+    if cg == NIL {
+        objc::release(m, this);
+        m.ret_u32(NIL);
+        return;
+    }
+    let cg = objc::retain(m, cg);
+    m.objc.set_host(this, UIImageData { cg, scale: 1.0 });
+    m.ret_u32(this);
+}
+
+fn init_with_cg_scale(m: &mut Machine) {
+    let (this, _sel, cg, scale, orientation): (Id, Sel, Id, f32, u32) = m.args();
+    if cg == NIL {
+        objc::release(m, this);
+        m.ret_u32(NIL);
+        return;
+    }
+    let shown = oriented_cg(m, cg, orientation);
+    m.objc.set_host(this, UIImageData { cg: shown, scale: if scale > 0.0 { scale } else { 1.0 } });
+    attach_orientation(m, this, cg, orientation);
+    m.ret_u32(this);
+}
+
+fn image_orientation(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = orientation_of(m, this).map(|o| o.1).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "UIImage",
+        class_methods: &[("imageWithCGImage:scale:orientation:", image_with_cg_scale)],
+        instance_methods: &[("initWithCGImage:", init_with_cg), ("initWithCGImage:scale:orientation:", init_with_cg_scale), ("imageOrientation", image_orientation)],
+    },
+    CategoryTemplate { class: "UIImage", class_methods: &[("imageWithData:scale:", image_with_data_scale)], instance_methods: &[("initWithData:scale:", image_init_with_data_scale)] },
+];
+
+fn image_with_data_scale(m: &mut Machine) {
+    let (cls, _sel, data, scale): (Class, Sel, Id, f32) = m.args();
+    let bytes = crate::foundation::data::bytes_of(m, data);
+    let r = match super::image::image_from_bytes(m, cls, &bytes, if scale > 0.0 { scale } else { 1.0 }) {
+        Some(o) => autorelease(m, o),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn image_init_with_data_scale(m: &mut Machine) {
+    let (this, _sel, data, scale): (Id, Sel, Id, f32) = m.args();
+    let cls = objc::isa(m, this);
+    let bytes = crate::foundation::data::bytes_of(m, data);
+    free_object(m, this);
+    let r = super::image::image_from_bytes(m, cls, &bytes, if scale > 0.0 { scale } else { 1.0 }).unwrap_or(NIL);
+    m.ret_u32(r);
 }

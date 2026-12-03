@@ -1,5 +1,5 @@
 use super::geometry::{Affine, Rect};
-use super::misc::ColorData;
+use super::color::ColorData;
 use super::view::{LayerData, ViewData};
 use crate::frameworks::cg;
 use crate::gles::host_gl;
@@ -280,7 +280,7 @@ fn frame(m: &mut Machine) {
 fn compose(m: &mut Machine) {
     let saved = save(host_gl(m));
     ensure_gl(m);
-    super::misc::animate_spinners(m);
+    super::spinner::animate_spinners(m);
     m.fw.uikit.compositor.last_compose = m.now_seconds();
     if m.fw.uikit.compositor.view_draw_imp == 0 {
         let cls = objc::class_named(m, "UIView");
@@ -602,7 +602,7 @@ fn draw_border(m: &mut Machine, mx: &Affine, b: Rect, g: &super::layer::Geom, a:
     if g.border_width <= 0.0 || g.border_color == NIL {
         return;
     }
-    let c = super::misc::color_of(m, g.border_color);
+    let c = super::color::color_of(m, g.border_color);
     if c.a <= 0.0 {
         return;
     }
@@ -759,7 +759,7 @@ fn draw_layer(m: &mut Machine, layer: Id, parent: &Affine, alpha: f32, clip: Opt
     apply_clip(m, clip);
     let white = m.fw.uikit.compositor.white;
     if g.background != NIL {
-        let c = super::misc::color_of(m, g.background);
+        let c = super::color::color_of(m, g.background);
         if c.a > 0.0 {
             quad(m, &mx, b, white, premultiplied(&c, a), [0.0, 0.0, 1.0, 1.0], false);
         }
@@ -1013,7 +1013,7 @@ fn pattern(m: &mut Machine, color: Id) -> Option<(u32, f32, f32)> {
     if let Some(p) = m.fw.uikit.compositor.patterns.get(&color) {
         return Some(*p);
     }
-    let img = m.objc.host::<super::extras::PatternColor>(color)?.image;
+    let img = m.objc.host::<super::color::PatternColor>(color)?.image;
     let (cgi, scale) = m.objc.host::<super::image::UIImageData>(img).map(|d| (d.cg, d.scale))?;
     let i = cg::image_of(m, cgi)?;
     let (w, h) = (i.width, i.height);

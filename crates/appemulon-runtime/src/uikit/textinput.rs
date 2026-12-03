@@ -290,7 +290,7 @@ pub fn begin_editing(m: &mut Machine, v: Id) -> bool {
     show_keyboard(m);
     tell(m, v, &format!("{p}DidBeginEditing:"), &[]);
     if p == "textField" {
-        super::misc::send_actions(m, v, 1 << 16, NIL);
+        super::controls::send_actions(m, v, 1 << 16, NIL);
         post(m, "UITextFieldTextDidBeginEditingNotification", v, NIL);
     } else {
         post(m, "UITextViewTextDidBeginEditingNotification", v, NIL);
@@ -315,7 +315,7 @@ pub fn end_editing(m: &mut Machine, v: Id, force: bool) -> bool {
     hide_keyboard(m);
     tell(m, v, &format!("{p}DidEndEditing:"), &[]);
     if p == "textField" {
-        super::misc::send_actions(m, v, 1 << 18, NIL);
+        super::controls::send_actions(m, v, 1 << 18, NIL);
         post(m, "UITextFieldTextDidEndEditingNotification", v, NIL);
     } else {
         post(m, "UITextViewTextDidEndEditingNotification", v, NIL);
@@ -348,7 +348,7 @@ fn replace(m: &mut Machine, v: Id, start: u32, len: u32, with: &str) {
     data(m, v).caret = (s + with.encode_utf16().count()) as u32;
     set_needs_display(m, v);
     if p == "textField" {
-        super::misc::send_actions(m, v, 1 << 17, NIL);
+        super::controls::send_actions(m, v, 1 << 17, NIL);
         post(m, "UITextFieldTextDidChangeNotification", v, NIL);
     } else {
         update_content_size(m, v);
@@ -420,7 +420,7 @@ pub fn key(m: &mut Machine, k: HostKey) {
         HostKey::Enter => {
             let ok = ask(m, v, "textFieldShouldReturn:", &[]);
             if ok {
-                super::misc::send_actions(m, v, 1 << 19, NIL);
+                super::controls::send_actions(m, v, 1 << 19, NIL);
             }
         }
         HostKey::Escape => {
@@ -504,7 +504,7 @@ fn field_draw(m: &mut Machine) {
             super::strings::draw_text_block(m, ctx, &p, font, tr, align, 1, true);
         }
     } else {
-        let c = if color == NIL { super::misc::ColorData { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } } else { super::misc::color_of(m, color) };
+        let c = if color == NIL { super::color::ColorData { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } } else { super::color::color_of(m, color) };
         crate::frameworks::cg::set_fill_rgba(m, ctx, [c.r, c.g, c.b, c.a]);
         let size = super::strings::text_size(m, &text, font);
         let shown = if size.w > tr.w {
@@ -546,7 +546,7 @@ fn view_draw(m: &mut Machine) {
         let d = data(m, this);
         (d.text.clone(), d.color, d.align, d.editing)
     };
-    let c = if color == NIL { super::misc::ColorData { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } } else { super::misc::color_of(m, color) };
+    let c = if color == NIL { super::color::ColorData { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } } else { super::color::color_of(m, color) };
     crate::frameworks::cg::set_fill_rgba(m, ctx, [c.r, c.g, c.b, c.a]);
     let content = super::scroll::data(m, this).content;
     let r = Rect::new(8.0, 8.0, (b.w - 16.0).max(0.0), content.h.max(b.h));
@@ -567,7 +567,7 @@ fn update_content_size(m: &mut Machine, v: Id) {
     let b = bounds_of(m, v);
     let font = font_or_default(m, v);
     let text = data(m, v).text.clone();
-    let (size, bold) = super::misc::font_metrics(m, font);
+    let (size, bold) = super::label::font_metrics(m, font);
     let lines = super::strings::layout(&text, size, bold, (b.w - 16.0).max(1.0));
     let lh = super::strings::text_size(m, "Ag", font).h;
     let h = lines.len() as f32 * lh + 16.0;
@@ -816,7 +816,7 @@ fn scroll_range(m: &mut Machine) {
     let text = data(m, this).text.clone();
     let units: Vec<u16> = text.encode_utf16().collect();
     let before = String::from_utf16_lossy(&units[..(loc as usize).min(units.len())]);
-    let (size, bold) = super::misc::font_metrics(m, font);
+    let (size, bold) = super::label::font_metrics(m, font);
     let lines = super::strings::layout(&before, size, bold, (b.w - 16.0).max(1.0)).len().max(1);
     let lh = super::strings::text_size(m, "Ag", font).h;
     let y = 8.0 + (lines - 1) as f32 * lh;
@@ -891,7 +891,7 @@ fn view_init_with_frame(m: &mut Machine) {
     let d = data(m, r);
     d.is_view = true;
     d.editable = true;
-    let white = super::misc::new_color(m, super::misc::ColorData { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
+    let white = super::color::new_color(m, super::color::ColorData { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
     if let Some(v) = m.objc.host_mut::<super::view::ViewData>(r) {
         v.background = white;
         v.content_mode = 3;
@@ -1186,9 +1186,18 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[("currentInputMode", current_input_mode), ("activeInputModes", active_input_modes)],
         instance_methods: &[("primaryLanguage", input_mode_primary_language)],
     },
+    ClassTemplate { name: "UITextPosition", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "UITextRange", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "UITextInputStringTokenizer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("initWithTextInput:", tokenizer_init)] },
+    ClassTemplate { name: "UIMenuController", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
 ];
 
 pub const CATEGORIES: &[objc::CategoryTemplate] = &[
     objc::CategoryTemplate { class: "UITextField", class_methods: &[], instance_methods: COMMON },
     objc::CategoryTemplate { class: "UITextView", class_methods: &[], instance_methods: COMMON },
 ];
+
+fn tokenizer_init(m: &mut Machine) {
+    let (this, _sel, _input): (Id, Sel, Id) = m.args();
+    m.ret_u32(this);
+}

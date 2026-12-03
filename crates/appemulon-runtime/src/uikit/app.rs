@@ -515,7 +515,7 @@ fn app_status_bar_orientation(m: &mut Machine) {
 
 fn app_set_status_bar_orientation(m: &mut Machine) {
     let (_this, _sel, o, _animated): (Id, Sel, i32, bool) = m.args();
-    super::extras::apply_status_bar_orientation(m, o);
+    super::application::apply_status_bar_orientation(m, o);
 }
 
 fn app_status_bar_orientation_duration(m: &mut Machine) {

@@ -843,4 +843,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("dealloc", ip_dealloc),
         ],
     },
+    ClassTemplate { name: "UIDatePicker", superclass: Some("UIControl"), class_methods: &[], instance_methods: &[] },
 ];
+
+

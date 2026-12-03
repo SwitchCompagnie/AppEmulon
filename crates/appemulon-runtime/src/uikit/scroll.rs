@@ -5,6 +5,7 @@ use crate::foundation::coder;
 use crate::objc::{self, msg, responds_to, ClassTemplate, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
+use crate::objc::CategoryTemplate;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct ScrollData {
@@ -559,3 +560,27 @@ pub const METHODS: &[(&str, crate::HostFn)] = &[
 ];
 
 pub const CLASSES: &[ClassTemplate] = &[ClassTemplate { name: "UIScrollView", superclass: Some("UIView"), class_methods: &[], instance_methods: METHODS }];
+
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+struct IndicatorInsets([f32; 4]);
+
+fn set_indicator_insets(m: &mut Machine) {
+    let (this, _sel, t, l, b, r): (Id, Sel, f32, f32, f32, f32) = m.args();
+    super::ext::<IndicatorInsets>(m, this).0 = [t, l, b, r];
+}
+
+fn indicator_insets(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let v = super::ext_get::<IndicatorInsets>(m, this).copied().unwrap_or_default().0;
+    for (i, f) in v.iter().enumerate() {
+        m.mem_mut().write_f32(dest + 4 * i as u32, *f);
+    }
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "UIScrollView",
+        class_methods: &[],
+        instance_methods: &[("setScrollIndicatorInsets:", set_indicator_insets), ("scrollIndicatorInsets", indicator_insets)],
+    },
+];

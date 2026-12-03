@@ -276,10 +276,10 @@ fn set_background(m: &mut Machine) {
 }
 
 fn color_object(m: &mut Machine, c: Id) -> Id {
-    if m.objc.host::<super::misc::ColorData>(c).is_some() || m.objc.host::<super::extras::PatternColor>(c).is_some() {
+    if m.objc.host::<super::color::ColorData>(c).is_some() || m.objc.host::<super::color::PatternColor>(c).is_some() {
         return c;
     }
-    let k = super::misc::color_of(m, c);
+    let k = super::color::color_of(m, c);
     msg_class(m, "UIColor", "colorWithRed:green:blue:alpha:", &[k.r.to_bits(), k.g.to_bits(), k.b.to_bits(), k.a.to_bits()])
 }
 
@@ -666,7 +666,7 @@ pub fn gradient_stops(m: &mut Machine, gd: &Gradient) -> Vec<(f32, [f32; 4])> {
         .iter()
         .enumerate()
         .map(|(i, c)| {
-            let k = super::misc::color_of(m, *c);
+            let k = super::color::color_of(m, *c);
             let t = locs.get(i).copied().unwrap_or(if n > 1 { i as f32 / (n - 1) as f32 } else { 0.0 });
             (t, [k.r, k.g, k.b, k.a])
         })
@@ -797,4 +797,8 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("endPoint", gr_end),
         ("setEndPoint:", gr_set_end),
     ],
-}];
+},
+    ClassTemplate { name: "CATextLayer", superclass: Some("CALayer"), class_methods: &[], instance_methods: &[] },
+];
+
+

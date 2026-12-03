@@ -1,5 +1,5 @@
 use super::geometry::{Point, Rect, Size};
-use super::misc::font_metrics;
+use super::label::font_metrics;
 use crate::foundation::string::to_rust;
 use crate::objc::{Id, Sel, NIL};
 use crate::Machine;

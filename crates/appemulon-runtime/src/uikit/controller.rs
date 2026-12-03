@@ -4,6 +4,7 @@ use super::{ext, ext_get, ext_take};
 use crate::objc::{self, msg, msg_class, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
+use crate::objc::CategoryTemplate;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct VcLinks {
@@ -438,3 +439,84 @@ pub const METHODS: &[(&str, crate::HostFn)] = &[
     ("modalPresentationStyle", presentation_style),
     ("setModalPresentationStyle:", set_presentation_style),
 ];
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ControllerExtras {
+    toolbar_items: Id,
+    popover_size: Option<(f32, f32)>,
+}
+
+pub fn controller_forget(m: &mut Machine, vc: Id) {
+    if let Some(c) = super::ext_take::<ControllerExtras>(m, vc) {
+        objc::release(m, c.toolbar_items);
+    }
+}
+
+fn set_toolbar_items_inner(m: &mut Machine, this: Id, items: Id) {
+    let items = if items == NIL { NIL } else { msg(m, items, "copy", &[]) };
+    let old = std::mem::replace(&mut super::ext::<ControllerExtras>(m, this).toolbar_items, items);
+    objc::release(m, old);
+    let nav = msg(m, this, "navigationController", &[]);
+    if nav != NIL && objc::responds_to(m, nav, "topViewController") && msg(m, nav, "topViewController", &[]) == this {
+        let bar = if objc::responds_to(m, nav, "toolbar") { msg(m, nav, "toolbar", &[]) } else { NIL };
+        if bar != NIL && objc::responds_to(m, bar, "setItems:animated:") {
+            msg(m, bar, "setItems:animated:", &[items, 0]);
+        }
+    }
+}
+
+fn set_toolbar_items(m: &mut Machine) {
+    let (this, _sel, items): (Id, Sel, Id) = m.args();
+    set_toolbar_items_inner(m, this, items);
+}
+
+fn set_toolbar_items_animated(m: &mut Machine) {
+    let (this, _sel, items, _animated): (Id, Sel, Id, bool) = m.args();
+    set_toolbar_items_inner(m, this, items);
+}
+
+fn toolbar_items(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<ControllerExtras>(m, this).map(|c| c.toolbar_items).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn set_popover_size(m: &mut Machine) {
+    let (this, _sel, w, h): (Id, Sel, f32, f32) = m.args();
+    super::ext::<ControllerExtras>(m, this).popover_size = Some((w, h));
+}
+
+fn popover_size(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let (w, h) = super::ext_get::<ControllerExtras>(m, this).and_then(|c| c.popover_size).unwrap_or((320.0, 1100.0));
+    m.mem_mut().write_f32(dest, w);
+    m.mem_mut().write_f32(dest + 4, h);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "UIViewController",
+        class_methods: &[],
+        instance_methods: &[
+            ("setToolbarItems:", set_toolbar_items),
+            ("setToolbarItems:animated:", set_toolbar_items_animated),
+            ("toolbarItems", toolbar_items),
+            ("setContentSizeForViewInPopover:", set_popover_size),
+            ("contentSizeForViewInPopover", popover_size),
+        ],
+    },
+    CategoryTemplate { class: "UIViewController", class_methods: &[], instance_methods: &[("nibName", vc_nib_name), ("nibBundle", vc_nib_bundle)] },
+];
+
+fn vc_nib_name(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<super::view::ControllerData>(this).map(|c| c.nib_name).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn vc_nib_bundle(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let cls = objc::class_named(m, "NSBundle");
+    let r = msg(m, cls, "mainBundle", &[]);
+    m.ret_u32(r);
+}

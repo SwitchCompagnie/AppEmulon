@@ -3,6 +3,17 @@ use super::view::{bounds_of, set_needs_display};
 use super::{ext, ext_get, ext_take};
 use crate::objc::{self, msg, msg_class, CategoryTemplate, ClassTemplate, Id, Sel, NIL};
 use crate::Machine;
+use appemulon_cpu::GuestPtr;
+use crate::foundation::string::to_rust;
+use crate::objc::alloc_object;
+use crate::objc::autorelease;
+use crate::objc::msg_send;
+use crate::objc::Class;
+use super::color::ColorData;
+use super::font::FontData;
+use super::color::color_of;
+use super::label::label;
+use super::color::make_color;
 
 const NO_SEGMENT: i32 = -1;
 const VALUE_CHANGED: u32 = 1 << 12;
@@ -26,7 +37,7 @@ fn current_ctx(m: &Machine) -> Id {
 
 fn send_actions_for(m: &mut Machine) {
     let (this, _sel, events): (Id, Sel, u32) = m.args();
-    super::misc::send_actions(m, this, events, NIL);
+    super::controls::send_actions(m, this, events, NIL);
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -125,7 +136,7 @@ fn color_or(m: &Machine, c: Id, d: [f32; 4]) -> [f32; 4] {
     if c == NIL {
         return d;
     }
-    let k = super::misc::color_of(m, c);
+    let k = super::color::color_of(m, c);
     [k.r, k.g, k.b, k.a]
 }
 
@@ -467,7 +478,7 @@ fn seg_touches_ended(m: &mut Machine) {
             let (cur, momentary) = (seg(m, this).selected, seg(m, this).momentary);
             if cur != a as i32 || momentary {
                 seg(m, this).selected = a as i32;
-                super::misc::send_actions(m, this, VALUE_CHANGED, event);
+                super::controls::send_actions(m, this, VALUE_CHANGED, event);
                 if momentary {
                     seg(m, this).selected = NO_SEGMENT;
                 }
@@ -654,7 +665,34 @@ fn tvc_dealloc(m: &mut Machine) {
     super_call(m, "UIViewController", this, "dealloc", &[]);
 }
 
-pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate { class: "UIControl", class_methods: &[], instance_methods: &[("sendActionsForControlEvents:", send_actions_for)] }];
+pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate { class: "UIControl", class_methods: &[], instance_methods: &[("sendActionsForControlEvents:", send_actions_for)] },
+    CategoryTemplate {
+        class: "UIButton",
+        class_methods: &[],
+        instance_methods: &[
+            ("setContentEdgeInsets:", set_content_insets),
+            ("contentEdgeInsets", content_insets),
+            ("setTitleShadowColor:forState:", set_title_shadow_color),
+            ("titleShadowColorForState:", title_shadow_color),
+        ],
+    },
+    CategoryTemplate {
+        class: "UIControl",
+        class_methods: &[],
+        instance_methods: &[
+            ("setContentHorizontalAlignment:", set_halign),
+            ("contentHorizontalAlignment", halign),
+            ("setContentVerticalAlignment:", set_valign),
+            ("contentVerticalAlignment", valign),
+            ("sendAction:to:forEvent:", control_send_action),
+        ],
+    },
+    CategoryTemplate {
+        class: "UIButton",
+        class_methods: &[],
+        instance_methods: &[("setAdjustsImageWhenHighlighted:", button_set_adjusts_image), ("adjustsImageWhenHighlighted", button_adjusts_image), ("setAdjustsImageWhenDisabled:", button_set_adjusts_disabled), ("adjustsImageWhenDisabled", button_adjusts_disabled)],
+    },
+];
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct PageData {
@@ -829,7 +867,7 @@ fn page_touches_ended(m: &mut Machine) {
             d.shown = next;
         }
         set_needs_display(m, this);
-        super::misc::send_actions(m, this, VALUE_CHANGED, event);
+        super::controls::send_actions(m, this, VALUE_CHANGED, event);
     }
 }
 
@@ -1072,10 +1110,10 @@ fn slider_track_to(m: &mut Machine, this: Id, touches: Id) {
 fn slider_touches_began(m: &mut Machine) {
     let (this, _sel, touches, event): (Id, Sel, Id, Id) = m.args();
     slider(m, this).tracking = true;
-    super::misc::send_actions(m, this, TOUCH_DOWN, event);
+    super::controls::send_actions(m, this, TOUCH_DOWN, event);
     slider_track_to(m, this, touches);
     if slider(m, this).continuous {
-        super::misc::send_actions(m, this, VALUE_CHANGED, event);
+        super::controls::send_actions(m, this, VALUE_CHANGED, event);
     }
 }
 
@@ -1083,7 +1121,7 @@ fn slider_touches_moved(m: &mut Machine) {
     let (this, _sel, touches, event): (Id, Sel, Id, Id) = m.args();
     slider_track_to(m, this, touches);
     if slider(m, this).continuous {
-        super::misc::send_actions(m, this, VALUE_CHANGED, event);
+        super::controls::send_actions(m, this, VALUE_CHANGED, event);
     }
 }
 
@@ -1092,15 +1130,15 @@ fn slider_touches_ended(m: &mut Machine) {
     slider_track_to(m, this, touches);
     slider(m, this).tracking = false;
     if !slider(m, this).continuous {
-        super::misc::send_actions(m, this, VALUE_CHANGED, event);
+        super::controls::send_actions(m, this, VALUE_CHANGED, event);
     }
-    super::misc::send_actions(m, this, TOUCH_UP_INSIDE, event);
+    super::controls::send_actions(m, this, TOUCH_UP_INSIDE, event);
 }
 
 fn slider_touches_cancelled(m: &mut Machine) {
     let (this, _sel, _touches, event): (Id, Sel, Id, Id) = m.args();
     slider(m, this).tracking = false;
-    super::misc::send_actions(m, this, TOUCH_CANCEL, event);
+    super::controls::send_actions(m, this, TOUCH_CANCEL, event);
 }
 
 fn slider_dealloc(m: &mut Machine) {
@@ -1229,7 +1267,7 @@ fn switch_draw(m: &mut Machine) {
 
 fn switch_touches_began(m: &mut Machine) {
     let (this, _sel, _touches, event): (Id, Sel, Id, Id) = m.args();
-    super::misc::send_actions(m, this, TOUCH_DOWN, event);
+    super::controls::send_actions(m, this, TOUCH_DOWN, event);
 }
 
 fn switch_touch_ignore(m: &mut Machine) {
@@ -1245,14 +1283,14 @@ fn switch_touches_ended(m: &mut Machine) {
         let d = switch_data(m, this);
         d.on = !d.on;
         set_needs_display(m, this);
-        super::misc::send_actions(m, this, VALUE_CHANGED, event);
-        super::misc::send_actions(m, this, TOUCH_UP_INSIDE, event);
+        super::controls::send_actions(m, this, VALUE_CHANGED, event);
+        super::controls::send_actions(m, this, TOUCH_UP_INSIDE, event);
     }
 }
 
 fn switch_touches_cancelled(m: &mut Machine) {
     let (this, _sel, _touches, event): (Id, Sel, Id, Id) = m.args();
-    super::misc::send_actions(m, this, TOUCH_CANCEL, event);
+    super::controls::send_actions(m, this, TOUCH_CANCEL, event);
 }
 
 fn switch_dealloc(m: &mut Machine) {
@@ -1425,4 +1463,632 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("dealloc", tvc_dealloc),
         ],
     },
+    ClassTemplate {
+        name: "UIControl",
+        superclass: Some("UIView"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithCoder:", super::nib::control_init_with_coder),
+            ("addTarget:action:forControlEvents:", control_add_target),
+            ("removeTarget:action:forControlEvents:", control_remove_target),
+            ("touchesBegan:withEvent:", control_touches_began),
+            ("touchesMoved:withEvent:", control_touches_moved),
+            ("touchesEnded:withEvent:", control_touches_ended),
+            ("isEnabled", control_enabled),
+            ("setEnabled:", control_set_enabled),
+            ("isSelected", control_selected),
+            ("setSelected:", control_set_selected),
+            ("isHighlighted", control_highlighted),
+            ("setHighlighted:", control_set_highlighted),
+            ("dealloc", control_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "UIButton",
+        superclass: Some("UIControl"),
+        class_methods: &[("buttonWithType:", button_with_type)],
+        instance_methods: &[
+            ("initWithCoder:", super::nib::button_init_with_coder),
+            ("setImage:forState:", button_set_image),
+            ("setBackgroundImage:forState:", button_set_background_image),
+            ("imageForState:", button_image_for_state),
+            ("backgroundImageForState:", button_background_image_for_state),
+            ("titleForState:", button_title_for_state),
+            ("currentTitle", button_current_title),
+            ("currentImage", button_current_image),
+            ("currentTitleColor", button_current_title_color),
+            ("currentBackgroundImage", button_current_background_image),
+            ("drawRect:", button_draw_rect),
+            ("setTitle:forState:", button_set_title),
+            ("setTitleColor:forState:", button_set_title_color),
+            ("titleLabel", button_title_label),
+            ("setFont:", button_set_font),
+            ("font", button_font),
+            ("imageView", button_image_view),
+            ("setShowsTouchWhenHighlighted:", button_set_shows_touch),
+        ],
+    },
+    ClassTemplate { name: "UIRefreshControl", superclass: Some("UIControl"), class_methods: &[], instance_methods: &[] },
 ];
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct ControlData {
+    pub targets: Vec<(Id, Sel, u32)>,
+    pub enabled: bool,
+    pub selected: bool,
+    pub highlighted: bool,
+    pub images: Vec<(u32, Id)>,
+    pub background_images: Vec<(u32, Id)>,
+    pub titles: Vec<(u32, Id)>,
+    pub title_colors: Vec<(u32, Id)>,
+    pub title_label: Id,
+    pub image_view: Id,
+    pub shows_touch: bool,
+    pub button_type: i32,
+}
+
+fn control_data(m: &mut Machine, this: Id) -> &mut ControlData {
+    if !m.fw.uikit.control_data.contains_key(&this) {
+        m.fw.uikit.control_data.insert(
+            this,
+            ControlData {
+                targets: Vec::new(),
+                enabled: true,
+                selected: false,
+                highlighted: false,
+                images: Vec::new(),
+                background_images: Vec::new(),
+                titles: Vec::new(),
+                title_colors: Vec::new(),
+                title_label: NIL,
+                image_view: NIL,
+                shows_touch: false,
+                button_type: 0,
+            },
+        );
+    }
+    m.fw.uikit.control_data.get_mut(&this).expect("control")
+}
+
+fn control_add_target(m: &mut Machine) {
+    let (this, _sel, target, action, events): (Id, Sel, Id, Sel, u32) = m.args();
+    control_data(m, this).targets.push((target, action, events));
+}
+
+fn control_remove_target(m: &mut Machine) {
+    let (this, _sel, target, action, events): (Id, Sel, Id, Sel, u32) = m.args();
+    control_data(m, this)
+        .targets
+        .retain(|(t, a, e)| !((target == NIL || *t == target) && (action == 0 || *a == action) && (*e & events) != 0));
+}
+
+pub fn send_actions(m: &mut Machine, this: Id, events: u32, event: Id) {
+    let targets: Vec<(Id, Sel, u32)> = control_data(m, this).targets.clone();
+    for (t, a, e) in targets {
+        if e & events != 0 {
+            let sel_name = objc::sel_name(m, a);
+            let argc = sel_name.matches(':').count();
+            match argc {
+                0 => {
+                    msg_send(m, t, a, &[]);
+                }
+                1 => {
+                    msg_send(m, t, a, &[this]);
+                }
+                _ => {
+                    msg_send(m, t, a, &[this, event]);
+                }
+            }
+        }
+    }
+}
+
+fn control_touches_began(m: &mut Machine) {
+    let (this, _sel, _touches, event): (Id, Sel, Id, Id) = m.args();
+    control_data(m, this).highlighted = true;
+    super::view::set_needs_display(m, this);
+    send_actions(m, this, 1, event);
+}
+
+fn control_touches_ended(m: &mut Machine) {
+    let (this, _sel, touches, event): (Id, Sel, Id, Id) = m.args();
+    control_data(m, this).highlighted = false;
+    super::view::set_needs_display(m, this);
+    let t = crate::foundation::set::items_of(m, touches).first().copied().unwrap_or(NIL);
+    let inside = if t != NIL {
+        let p_ptr = m.heap.alloc(8);
+        let s = objc::sel(m, "locationInView:");
+        objc::msg_send_stret(m, p_ptr, t, s, &[this]);
+        let x = m.mem().read_f32(p_ptr);
+        let y = m.mem().read_f32(p_ptr + 4);
+        m.heap.free(p_ptr);
+        super::view::bounds_of(m, this).contains(super::geometry::Point { x, y })
+    } else {
+        false
+    };
+    send_actions(m, this, if inside { 1 << 6 } else { 1 << 7 }, event);
+}
+
+fn control_touches_moved(m: &mut Machine) {
+    let (_this, _sel, _touches, _event): (Id, Sel, Id, Id) = m.args();
+}
+
+fn control_enabled(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = control_data(m, this).enabled;
+    m.ret_bool(r);
+}
+
+fn control_set_enabled(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    control_data(m, this).enabled = v;
+    super::view::set_needs_display(m, this);
+}
+
+fn control_selected(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = control_data(m, this).selected;
+    m.ret_bool(r);
+}
+
+fn control_set_selected(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    control_data(m, this).selected = v;
+    super::view::set_needs_display(m, this);
+}
+
+fn control_highlighted(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = control_data(m, this).highlighted;
+    m.ret_bool(r);
+}
+
+fn control_set_highlighted(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    control_data(m, this).highlighted = v;
+    super::view::set_needs_display(m, this);
+}
+
+fn button_with_type(m: &mut Machine) {
+    let (cls, _sel, ty): (Class, Sel, i32) = m.args();
+    let o = msg(m, cls, "alloc", &[]);
+    let o = msg(m, o, "initWithFrame:", &[0, 0, 0, 0]);
+    control_data(m, o).button_type = ty;
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn set_state_value(list: &mut Vec<(u32, Id)>, state: u32, v: Id) -> Option<Id> {
+    match list.iter_mut().find(|(s, _)| *s == state) {
+        Some(e) => Some(std::mem::replace(&mut e.1, v)),
+        None => {
+            list.push((state, v));
+            None
+        }
+    }
+}
+
+fn button_set_image(m: &mut Machine) {
+    let (this, _sel, img, state): (Id, Sel, Id, u32) = m.args();
+    let img = objc::retain(m, img);
+    let old = set_state_value(&mut control_data(m, this).images, state, img);
+    if let Some(o) = old {
+        objc::release(m, o);
+    }
+    super::view::set_needs_display(m, this);
+}
+
+fn button_set_background_image(m: &mut Machine) {
+    let (this, _sel, img, state): (Id, Sel, Id, u32) = m.args();
+    let img = objc::retain(m, img);
+    let old = set_state_value(&mut control_data(m, this).background_images, state, img);
+    if let Some(o) = old {
+        objc::release(m, o);
+    }
+    super::view::set_needs_display(m, this);
+}
+
+fn button_background_image_for_state(m: &mut Machine) {
+    let (this, _sel, state): (Id, Sel, u32) = m.args();
+    let r = control_data(m, this).background_images.iter().find(|(s, _)| *s == state).map(|x| x.1).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn button_title_for_state(m: &mut Machine) {
+    let (this, _sel, state): (Id, Sel, u32) = m.args();
+    let r = control_data(m, this).titles.iter().find(|(s, _)| *s == state).map(|x| x.1).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn button_current_title(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let state = control_state(m, this);
+    let r = state_pick(&control_data(m, this).titles, state);
+    m.ret_u32(r);
+}
+
+fn default_title_color(ty: i32, highlighted: bool) -> ColorData {
+    if ty == 1 && !highlighted {
+        ColorData { r: 0.196, g: 0.31, b: 0.522, a: 1.0 }
+    } else {
+        ColorData { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    }
+}
+
+fn button_current_title_color(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let state = control_state(m, this);
+    let (picked, ty) = {
+        let d = control_data(m, this);
+        (state_pick(&d.title_colors, state), d.button_type)
+    };
+    let r = if picked != NIL {
+        picked
+    } else {
+        let cls = objc::class_named(m, "UIColor");
+        make_color(m, cls, default_title_color(ty, state == 1))
+    };
+    m.ret_u32(r);
+}
+
+fn button_current_background_image(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let state = control_state(m, this);
+    let r = state_pick(&control_data(m, this).background_images, state);
+    m.ret_u32(r);
+}
+
+fn button_current_image(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let state = control_state(m, this);
+    let r = state_pick(&control_data(m, this).images, state);
+    m.ret_u32(r);
+}
+
+fn control_state(m: &mut Machine, this: Id) -> u32 {
+    let d = control_data(m, this);
+    if !d.enabled {
+        2
+    } else if d.highlighted {
+        1
+    } else if d.selected {
+        4
+    } else {
+        0
+    }
+}
+
+fn state_pick(list: &[(u32, Id)], state: u32) -> Id {
+    list.iter()
+        .find(|(s, v)| *s == state && *v != NIL)
+        .or_else(|| list.iter().find(|(s, v)| *s == 0 && *v != NIL))
+        .map(|x| x.1)
+        .unwrap_or(NIL)
+}
+
+fn image_points(m: &Machine, img: Id) -> (f32, f32) {
+    match super::image::cg_and_scale(m, img) {
+        Some((cg, s)) => crate::frameworks::cg::image_of(m, cg).map(|i| (i.width as f32 / s, i.height as f32 / s)).unwrap_or((0.0, 0.0)),
+        None => (0.0, 0.0),
+    }
+}
+
+fn button_draw_rect(m: &mut Machine) {
+    let (this, _sel, _r): (Id, Sel, Rect) = m.args();
+    let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
+    if ctx == NIL {
+        return;
+    }
+    let b = super::view::bounds_of(m, this);
+    let state = control_state(m, this);
+    let (bg, img, title, tcolor, label, ty, enabled) = {
+        let d = control_data(m, this);
+        (
+            state_pick(&d.background_images, state),
+            state_pick(&d.images, state),
+            state_pick(&d.titles, state),
+            state_pick(&d.title_colors, state),
+            d.title_label,
+            d.button_type,
+            d.enabled,
+        )
+    };
+    let highlighted = state == 1;
+    if ty == 1 && bg == NIL {
+        crate::frameworks::cg::fill_rect_rgba(m, ctx, b, [0.55, 0.55, 0.55, 1.0]);
+        let inner = Rect::new(b.x + 1.0, b.y + 1.0, (b.w - 2.0).max(0.0), (b.h - 2.0).max(0.0));
+        let fill = if highlighted { [0.11, 0.42, 0.93, 1.0] } else { [1.0, 1.0, 1.0, 1.0] };
+        crate::frameworks::cg::fill_rect_rgba(m, ctx, inner, fill);
+    }
+    let fade: f32 = if enabled { 1.0 } else { 0.5 };
+    if bg != NIL {
+        let s = objc::sel(m, "drawInRect:blendMode:alpha:");
+        msg_send(m, bg, s, &[b.x.to_bits(), b.y.to_bits(), b.w.to_bits(), b.h.to_bits(), 0, fade.to_bits()]);
+    }
+    let (iw, ih) = if img != NIL { image_points(m, img) } else { (0.0, 0.0) };
+    let text = if title != NIL { to_rust(m, title) } else { String::new() };
+    let font = if label != NIL { label_font_of(m, label) } else { NIL };
+    let font = if font == NIL { bold_font(m, 15.0) } else { font };
+    let ts = if text.is_empty() { super::geometry::Size::default() } else { super::strings::text_size(m, &text, font) };
+    let total = iw + ts.w;
+    let lay = super::controls::button_layout(m, this);
+    let cb = Rect::new(b.x + lay.insets[1], b.y + lay.insets[0], (b.w - lay.insets[1] - lay.insets[3]).max(0.0), (b.h - lay.insets[0] - lay.insets[2]).max(0.0));
+    let x0 = match lay.halign {
+        1 => cb.x,
+        2 => cb.x + cb.w - total,
+        _ => cb.x + (cb.w - total) / 2.0,
+    };
+    let place = |h: f32| match lay.valign {
+        1 => cb.y,
+        2 => cb.y + cb.h - h,
+        _ => cb.y + (cb.h - h) / 2.0,
+    };
+    if img != NIL {
+        let s = objc::sel(m, "drawInRect:blendMode:alpha:");
+        let y = place(ih);
+        msg_send(m, img, s, &[x0.to_bits(), y.to_bits(), iw.to_bits(), ih.to_bits(), 0, fade.to_bits()]);
+    }
+    if !text.is_empty() {
+        let c = if tcolor != NIL { color_of(m, tcolor) } else { default_title_color(ty, highlighted) };
+        let r = Rect::new(x0 + iw, place(ts.h), ts.w + 1.0, ts.h);
+        let shadow = state_pick(&lay.shadow_colors, state);
+        if shadow != NIL {
+            let off = if label != NIL { super::controls::label_shadow_offset(m, label) } else { (0.0, 0.0) };
+            let sc = color_of(m, shadow);
+            crate::frameworks::cg::set_fill_rgba(m, ctx, [sc.r, sc.g, sc.b, sc.a * fade]);
+            let sr = Rect::new(r.x + off.0, r.y + off.1, r.w, r.h);
+            super::strings::draw_text_block(m, ctx, &text, font, sr, 0, 1, true);
+        }
+        crate::frameworks::cg::set_fill_rgba(m, ctx, [c.r, c.g, c.b, c.a * fade]);
+        super::strings::draw_text_block(m, ctx, &text, font, r, 0, 1, true);
+    }
+}
+
+fn bold_font(m: &mut Machine, size: f32) -> Id {
+    let cls = objc::class_named(m, "UIFont");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, FontData { size, bold: true, name: "Helvetica-Bold".to_string() });
+    autorelease(m, o)
+}
+
+fn button_set_title(m: &mut Machine) {
+    let (this, _sel, title, state): (Id, Sel, Id, u32) = m.args();
+    let title = objc::msg(m, title, "copy", &[]);
+    let old = set_state_value(&mut control_data(m, this).titles, state, title);
+    if let Some(o) = old {
+        objc::release(m, o);
+    }
+    super::view::set_needs_display(m, this);
+}
+
+fn button_set_title_color(m: &mut Machine) {
+    let (this, _sel, color, state): (Id, Sel, Id, u32) = m.args();
+    let color = objc::retain(m, color);
+    let old = set_state_value(&mut control_data(m, this).title_colors, state, color);
+    if let Some(o) = old {
+        objc::release(m, o);
+    }
+    super::view::set_needs_display(m, this);
+}
+
+fn button_image_for_state(m: &mut Machine) {
+    let (this, _sel, state): (Id, Sel, u32) = m.args();
+    let r = control_data(m, this).images.iter().find(|(s, _)| *s == state).map(|x| x.1).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn button_title_label(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if control_data(m, this).title_label == NIL {
+        let l = msg(m, objc::class_named(m, "UILabel"), "alloc", &[]);
+        let l = msg(m, l, "initWithFrame:", &[0, 0, 0, 0]);
+        control_data(m, this).title_label = l;
+    }
+    let r = control_data(m, this).title_label;
+    m.ret_u32(r);
+}
+
+fn button_set_font(m: &mut Machine) {
+    let (this, _sel, font): (Id, Sel, Id) = m.args();
+    let l = msg(m, this, "titleLabel", &[]);
+    msg(m, l, "setFont:", &[font]);
+    super::view::set_needs_display(m, this);
+}
+
+fn button_font(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let l = msg(m, this, "titleLabel", &[]);
+    let r = msg(m, l, "font", &[]);
+    m.ret_u32(r);
+}
+
+fn button_image_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if control_data(m, this).image_view == NIL {
+        let v = msg(m, objc::class_named(m, "UIImageView"), "alloc", &[]);
+        let v = msg(m, v, "initWithFrame:", &[0, 0, 0, 0]);
+        control_data(m, this).image_view = v;
+    }
+    let state = control_state(m, this);
+    let image = state_pick(&control_data(m, this).images, state);
+    let v = control_data(m, this).image_view;
+    msg(m, v, "setImage:", &[image]);
+    m.ret_u32(v);
+}
+
+fn button_set_shows_touch(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    control_data(m, this).shows_touch = v;
+}
+
+fn control_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.fw.uikit.control_data.remove(&this) {
+        let mut all: Vec<Id> = d.images.iter().map(|x| x.1).collect();
+        all.extend(d.titles.iter().map(|x| x.1));
+        all.extend(d.background_images.iter().map(|x| x.1));
+        all.extend(d.title_colors.iter().map(|x| x.1));
+        all.push(d.title_label);
+        all.push(d.image_view);
+        crate::foundation::util::release_all(m, &all);
+    }
+    let s = objc::sel(m, "dealloc");
+    let view_cls = objc::class_named(m, "UIView");
+    let imp = m.objc.lookup_imp(view_cls, s).unwrap_or(0);
+    objc::call_imp(m, imp, &[this, s]);
+}
+
+pub fn label_shadow_offset(m: &mut Machine, l: Id) -> (f32, f32) {
+    label(m, l).shadow_offset
+}
+
+pub fn set_control_state(m: &mut Machine, this: Id, enabled: bool, selected: bool, highlighted: bool) {
+    let d = control_data(m, this);
+    d.enabled = enabled;
+    d.selected = selected;
+    d.highlighted = highlighted;
+}
+
+pub fn set_button_contents(m: &mut Machine, this: Id, ty: i32, states: &[(u32, Id, Id, Id, Id)], font: Id) {
+    control_data(m, this).button_type = ty;
+    for (state, title, image, bg, color) in states.iter().copied() {
+        for (v, which) in [(title, 0), (image, 1), (bg, 2), (color, 3)] {
+            if v == NIL {
+                continue;
+            }
+            let v = if which == 0 { objc::msg(m, v, "copy", &[]) } else { objc::retain(m, v) };
+            let d = control_data(m, this);
+            let list = match which {
+                0 => &mut d.titles,
+                1 => &mut d.images,
+                2 => &mut d.background_images,
+                _ => &mut d.title_colors,
+            };
+            if let Some(o) = set_state_value(list, state, v) {
+                objc::release(m, o);
+            }
+        }
+    }
+    if font != NIL {
+        let l = msg(m, this, "titleLabel", &[]);
+        msg(m, l, "setFont:", &[font]);
+    }
+    super::view::set_needs_display(m, this);
+}
+
+pub fn label_font_of(m: &mut Machine, l: Id) -> Id {
+    label(m, l).font
+}
+
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ButtonLayout {
+    pub insets: [f32; 4],
+    pub halign: i32,
+    pub valign: i32,
+    pub shadow_colors: Vec<(u32, Id)>,
+}
+
+pub fn button_layout(m: &Machine, b: Id) -> ButtonLayout {
+    super::ext_get::<ButtonLayout>(m, b).cloned().unwrap_or_default()
+}
+
+fn set_content_insets(m: &mut Machine) {
+    let (this, _sel, t, l, b, r): (Id, Sel, f32, f32, f32, f32) = m.args();
+    super::ext::<ButtonLayout>(m, this).insets = [t, l, b, r];
+}
+
+fn content_insets(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let v = button_layout(m, this).insets;
+    for (i, f) in v.iter().enumerate() {
+        m.mem_mut().write_f32(dest + 4 * i as u32, *f);
+    }
+}
+
+fn set_halign(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    super::ext::<ButtonLayout>(m, this).halign = v;
+}
+
+fn halign(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = button_layout(m, this).halign;
+    m.ret_i32(r);
+}
+
+fn set_valign(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    super::ext::<ButtonLayout>(m, this).valign = v;
+}
+
+fn valign(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = button_layout(m, this).valign;
+    m.ret_i32(r);
+}
+
+fn set_title_shadow_color(m: &mut Machine) {
+    let (this, _sel, color, state): (Id, Sel, Id, u32) = m.args();
+    let c = objc::retain(m, color);
+    let list = &mut super::ext::<ButtonLayout>(m, this).shadow_colors;
+    let old = match list.iter_mut().find(|(s, _)| *s == state) {
+        Some(e) => Some(std::mem::replace(&mut e.1, c)),
+        None => {
+            list.push((state, c));
+            None
+        }
+    };
+    if let Some(o) = old {
+        objc::release(m, o);
+    }
+}
+
+fn title_shadow_color(m: &mut Machine) {
+    let (this, _sel, state): (Id, Sel, u32) = m.args();
+    let l = button_layout(m, this).shadow_colors;
+    let r = l.iter().find(|(s, v)| *s == state && *v != NIL).or_else(|| l.iter().find(|(s, v)| *s == 0 && *v != NIL)).map(|x| x.1).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+pub fn button_forget(m: &mut Machine, b: Id) {
+    if let Some(l) = super::ext_take::<ButtonLayout>(m, b) {
+        for (_, c) in l.shadow_colors {
+            objc::release(m, c);
+        }
+    }
+}
+
+fn control_send_action(m: &mut Machine) {
+    let (this, _sel, action, target, event): (Id, Sel, Sel, Id, Id) = m.args();
+    let app = m.fw.uikit.application;
+    let s = objc::sel(m, "sendAction:to:from:forEvent:");
+    objc::msg_send(m, app, s, &[action, target, this, event]);
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ButtonExtras {
+    adjusts_when_highlighted: Option<bool>,
+    adjusts_when_disabled: Option<bool>,
+}
+
+fn button_set_adjusts_image(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    ext::<ButtonExtras>(m, this).adjusts_when_highlighted = Some(v);
+}
+
+fn button_adjusts_image(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<ButtonExtras>(m, this).and_then(|e| e.adjusts_when_highlighted).unwrap_or(true);
+    m.ret_bool(r);
+}
+
+fn button_set_adjusts_disabled(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    ext::<ButtonExtras>(m, this).adjusts_when_disabled = Some(v);
+}
+
+fn button_adjusts_disabled(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<ButtonExtras>(m, this).and_then(|e| e.adjusts_when_disabled).unwrap_or(true);
+    m.ret_bool(r);
+}

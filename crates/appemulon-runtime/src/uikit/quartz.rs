@@ -1,6 +1,6 @@
 use super::geometry::{Affine, Point, Rect, Size};
 use super::layer::Geom;
-use super::misc::ColorData;
+use super::color::ColorData;
 use super::{ext, ext_get, ext_get_mut, ext_take};
 use crate::foundation::number::number_of;
 use crate::foundation::string::to_rust;
@@ -563,7 +563,7 @@ fn model_value(m: &Machine, layer: Id, g: &Geom, t: Target) -> Vec<f32> {
         Target::CornerRadius => vec![g.corner],
         Target::ZPosition => vec![g.z],
         Target::Background => {
-            let c = if g.background == NIL { ColorData { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } } else { super::misc::color_of(m, g.background) };
+            let c = if g.background == NIL { ColorData { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } } else { super::color::color_of(m, g.background) };
             vec![c.r, c.g, c.b, c.a]
         }
         Target::StrokeStart => vec![ext_get::<ShapeData>(m, layer).map(|s| s.stroke_start).unwrap_or(0.0)],
@@ -582,7 +582,7 @@ fn floats_of_value(m: &mut Machine, v: Id, t: Target) -> Option<Vec<f32>> {
         _ => 1,
     };
     if t == Target::Background {
-        let c = super::misc::color_of(m, v);
+        let c = super::color::color_of(m, v);
         return Some(vec![c.r, c.g, c.b, c.a]);
     }
     if want == 1 {
@@ -915,7 +915,7 @@ fn apply_value(m: &mut Machine, g: &mut Geom, model: &Geom, t: Target, v: &[f32]
         Target::Background => {
             let c = ColorData { r: v[0], g: v[1], b: v[2], a: v[3] };
             if *color == NIL {
-                *color = super::misc::new_color(m, c);
+                *color = super::color::new_color(m, c);
             } else {
                 m.objc.set_host(*color, c);
             }
@@ -1334,7 +1334,7 @@ fn s_init(m: &mut Machine) {
     let imp = objc::lookup_from_class(m, this, sup, sel);
     let r = m.call_guest(imp, &[this, sel]).0;
     if r != NIL && ext_get::<ShapeData>(m, r).is_none() {
-        let black = super::misc::new_color(m, ColorData { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
+        let black = super::color::new_color(m, ColorData { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
         shape(m, r).fill = black;
     }
     m.ret_u32(r);
@@ -1450,11 +1450,11 @@ fn s_draw_in_context(m: &mut Machine) {
         }
     };
     if fill != NIL {
-        let c = super::misc::color_of(m, fill);
+        let c = super::color::color_of(m, fill);
         cg::context_fill_path_obj(m, ctx, path, Some([c.r, c.g, c.b, c.a]));
     }
     if stroke != NIL && width > 0.0 {
-        let c = super::misc::color_of(m, stroke);
+        let c = super::color::color_of(m, stroke);
         let start = presented_scalar(m, this, Target::StrokeStart, start);
         let end = presented_scalar(m, this, Target::StrokeEnd, end);
         if start <= 0.0 && end >= 1.0 {

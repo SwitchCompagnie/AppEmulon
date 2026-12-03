@@ -1,13 +1,39 @@
+pub mod misc {
+    pub use super::accelerometer::deliver_accelerometer;
+    pub use super::color::{color_of, new_color, ColorData};
+    pub use super::displaylink::{fire_display_links, next_display_link_time};
+    pub use super::font::FontData;
+}
+
+pub mod accelerometer;
+pub mod accessibility;
+pub mod alertview;
+pub mod appearance;
+pub mod application;
+pub mod collection;
+pub mod color;
+pub mod containers;
+pub mod device;
+pub mod displaylink;
+pub mod font;
+pub mod foundation_classes;
+pub mod framework_classes;
+pub mod label;
+pub mod layout;
+pub mod pasteboard;
+pub mod screen;
+pub mod sharing;
+pub mod spinner;
+pub mod webview;
+pub mod window;
 pub mod alert_dialog;
 pub mod alertcontroller;
 pub mod animation;
-pub mod more;
 pub mod app;
 pub mod compositor;
 pub mod controller;
 pub mod controls;
 pub mod popover;
-pub mod extras;
 pub mod geometry;
 pub mod gesture;
 pub mod icon;
@@ -15,7 +41,6 @@ pub mod launch;
 pub mod image;
 pub mod imageview;
 pub mod layer;
-pub mod misc;
 pub mod navigation;
 pub mod nib;
 pub mod picker;
@@ -23,8 +48,6 @@ pub mod scroll;
 pub mod notifications;
 pub mod png;
 pub mod quartz;
-pub mod more2;
-pub mod more3;
 pub mod document;
 pub mod activity;
 pub mod searchbar;
@@ -162,11 +185,11 @@ pub struct State {
     pub display_links: Vec<Id>,
     pub pasteboards: HashMap<String, Id>,
     pub image_cache: HashMap<String, Id>,
-    pub control_data: HashMap<Id, misc::ControlData>,
-    pub label_data: HashMap<Id, misc::LabelData>,
-    pub spinner_data: HashMap<Id, misc::SpinnerData>,
-    pub webview_data: HashMap<Id, misc::WebViewData>,
-    pub alert_data: HashMap<Id, misc::AlertData>,
+    pub control_data: HashMap<Id, controls::ControlData>,
+    pub label_data: HashMap<Id, label::LabelData>,
+    pub spinner_data: HashMap<Id, spinner::SpinnerData>,
+    pub webview_data: HashMap<Id, webview::WebViewData>,
+    pub alert_data: HashMap<Id, alertview::AlertData>,
     pub input_mode: Id,
     pub animation_stack: Vec<Animation>,
     pub status_bar_hidden: bool,
@@ -315,10 +338,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_UIImagePNGRepresentation", image::png_representation),
     ("_UIImageWriteToSavedPhotosAlbum", image::write_to_saved_photos_album),
     ("_UIImageJPEGRepresentation", image::jpeg_representation),
-    ("_CGColorGetComponents", misc::color_components),
+    ("_CGColorGetComponents", color::color_components),
     ("_UIRectFill", ui_rect_fill),
     ("_UIRectFillUsingBlendMode", ui_rect_fill_using_blend_mode),
-    ("_CGColorEqualToColor", misc::color_equal),
+    ("_CGColorEqualToColor", color::color_equal),
     ("_UIGraphicsPushContext", graphics_push),
     ("_UIGraphicsPopContext", graphics_pop),
 ];
@@ -387,14 +410,30 @@ fn window_level_status_bar(m: &mut Machine) -> GuestPtr {
 
 pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     view::CLASSES,
-    more3::CLASSES,
+    color::CLASSES,
+    font::CLASSES,
+    label::CLASSES,
+    device::CLASSES,
+    accelerometer::CLASSES,
+    displaylink::CLASSES,
+    pasteboard::CLASSES,
+    spinner::CLASSES,
+    webview::CLASSES,
+    alertview::CLASSES,
+    application::CLASSES,
+    framework_classes::CLASSES,
+    foundation_classes::CLASSES,
+    layout::CLASSES,
+    containers::CLASSES,
+    collection::CLASSES,
+    sharing::CLASSES,
+    screen::CLASSES,
     document::CLASSES,
     activity::CLASSES,
     quartz::CLASSES,
     searchbar::CLASSES,
     app::CLASSES,
     touch::CLASSES,
-    misc::CLASSES,
     image::CLASSES,
     imageview::CLASSES,
     nib::CLASSES,
@@ -408,8 +447,6 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     controls::CLASSES,
     popover::CLASSES,
     layer::CLASSES,
-    extras::CLASSES,
-    more::CLASSES,
     storyboard::CLASSES,
     glkit::CLASSES,
     alertcontroller::CLASSES,
@@ -535,22 +572,8 @@ pub fn orientation_angle(o: i32) -> f32 {
 }
 
 pub const CATEGORIES: &[objc::CategoryTemplate] = &[
-    more2::CATEGORIES[0],
-    quartz::CATEGORIES[0],
     objc::CategoryTemplate { class: "UIViewController", class_methods: &[], instance_methods: controller::METHODS },
     objc::CategoryTemplate { class: "UIView", class_methods: &[], instance_methods: textinput::VIEW_CATEGORY },
-    textinput::CATEGORIES[0],
-    textinput::CATEGORIES[1],
-    gesture::CATEGORIES[0],
-    animation::CATEGORIES[0],
-    more::CATEGORIES[0],
-    more::CATEGORIES[1],
-    more::CATEGORIES[2],
-    more::CATEGORIES[3],
-    more::CATEGORIES[4],
-    more::CATEGORIES[5],
-    more::CATEGORIES[6],
-    controls::CATEGORIES[0],
     objc::CategoryTemplate { class: "CALayer", class_methods: layer::CLASS_METHODS, instance_methods: layer::METHODS },
     objc::CategoryTemplate { class: "UIViewController", class_methods: &[], instance_methods: storyboard::VC_METHODS },
 ];

@@ -422,7 +422,7 @@ fn tint_or(m: &mut Machine, this: Id, default: [f32; 3]) -> [f32; 3] {
     if tint == NIL {
         return default;
     }
-    let c = super::misc::color_of(m, tint);
+    let c = super::color::color_of(m, tint);
     [c.r, c.g, c.b]
 }
 
