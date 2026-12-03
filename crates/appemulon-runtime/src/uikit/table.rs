@@ -193,7 +193,7 @@ fn table(m: &mut Machine, v: Id) -> &mut TableData {
     ext::<TableData>(m, v)
 }
 
-fn ask_u32(m: &mut Machine, target: Id, sel: &str, args: &[u32], default: u32) -> u32 {
+pub(super) fn ask_u32(m: &mut Machine, target: Id, sel: &str, args: &[u32], default: u32) -> u32 {
     if target != NIL && responds_to(m, target, sel) {
         msg(m, target, sel, args)
     } else {
@@ -201,7 +201,7 @@ fn ask_u32(m: &mut Machine, target: Id, sel: &str, args: &[u32], default: u32) -
     }
 }
 
-fn ask_f32(m: &mut Machine, target: Id, sel: &str, args: &[u32]) -> Option<f32> {
+pub(super) fn ask_f32(m: &mut Machine, target: Id, sel: &str, args: &[u32]) -> Option<f32> {
     if target != NIL && responds_to(m, target, sel) {
         let s = objc::sel(m, sel);
         let imp = {
@@ -1267,11 +1267,13 @@ pub const CLASSES: &[ClassTemplate] = &[
         superclass: Some("NSObject"),
         class_methods: &[
             ("indexPathForRow:inSection:", ip_for_row),
+            ("indexPathForItem:inSection:", ip_for_row),
             ("indexPathWithIndex:", ip_with_index),
             ("indexPathWithIndexes:length:", ip_with_indexes),
         ],
         instance_methods: &[
             ("row", ip_row),
+            ("item", ip_row),
             ("section", ip_section),
             ("length", ip_length),
             ("indexAtPosition:", ip_index_at),
