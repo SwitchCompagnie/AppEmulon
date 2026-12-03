@@ -635,6 +635,13 @@ fn button_intrinsic_size(m: &mut Machine) {
     m.ret_struct(dest, Size { w: (t.w + i.w).max(b.w), h: t.h.max(i.h).max(b.h) });
 }
 
+fn slider_intrinsic_size(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let thumb = msg(m, this, "currentThumbImage", &[]);
+    let t = if thumb == NIL { Size { w: 0.0, h: 0.0 } } else { size_msg(m, thumb, "size", &[]) };
+    m.ret_struct(dest, Size { w: autolayout::NO_METRIC as f32, h: t.h.max(23.0) });
+}
+
 fn view_system_layout_size(m: &mut Machine) {
     let (dest, (this, _sel, target)): (GuestPtr, (Id, Sel, Size)) = m.args_stret();
     let sys = build(m, this, Some(target));
@@ -758,6 +765,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate { class: "UILabel", class_methods: &[], instance_methods: &[("intrinsicContentSize", fitting_intrinsic_size)] },
     CategoryTemplate { class: "UIImageView", class_methods: &[], instance_methods: &[("intrinsicContentSize", fitting_intrinsic_size)] },
     CategoryTemplate { class: "UIButton", class_methods: &[], instance_methods: &[("intrinsicContentSize", button_intrinsic_size)] },
+    CategoryTemplate { class: "UISlider", class_methods: &[], instance_methods: &[("intrinsicContentSize", slider_intrinsic_size)] },
 ];
 
 #[cfg(test)]

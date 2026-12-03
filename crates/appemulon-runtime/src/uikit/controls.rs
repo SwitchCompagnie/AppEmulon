@@ -927,6 +927,29 @@ fn slider_init_frame(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn slider_init_coder(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    let r = super_call(m, "UIControl", this, "initWithCoder:", &[c]);
+    if r != NIL {
+        let mut d = SliderData::default();
+        for (key, slot) in [("UIMinValue", &mut d.min), ("UIMaxValue", &mut d.max), ("UIValue", &mut d.value)] {
+            if crate::foundation::coder::value(m, c, key).is_some() {
+                *slot = crate::foundation::coder::decode_f64(m, c, key) as f32;
+            }
+        }
+        if crate::foundation::coder::value(m, c, "UIContinuous").is_some() {
+            d.continuous = crate::foundation::coder::decode_bool(m, c, "UIContinuous");
+        }
+        d.value = slider_clamp(&d, d.value);
+        *slider(m, r) = d;
+        let f = super::view::frame_of(m, r);
+        if f.h <= 0.0 {
+            msg(m, r, "setFrame:", &rect_words(Rect::new(f.x, f.y, f.w, 23.0)));
+        }
+    }
+    m.ret_u32(r);
+}
+
 fn slider_clamp(d: &SliderData, v: f32) -> f32 {
     let (lo, hi) = if d.min <= d.max { (d.min, d.max) } else { (d.max, d.min) };
     v.clamp(lo, hi)
@@ -1333,6 +1356,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[],
         instance_methods: &[
             ("initWithFrame:", slider_init_frame),
+            ("initWithCoder:", slider_init_coder),
             ("value", slider_value),
             ("setValue:", slider_set_value),
             ("setValue:animated:", slider_set_value_animated),
