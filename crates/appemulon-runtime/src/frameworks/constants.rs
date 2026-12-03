@@ -1,0 +1,693 @@
+use crate::frameworks::DataFn;
+use crate::HostFn;
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+use super::cfbase::string_cell;
+use super::cfbase::int_cell;
+use super::cfbase::zero_block;
+
+fn failing_url_key(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSErrorFailingURLStringKey")
+}
+
+pub const DATA: &[(&str, DataFn)] = &[
+    ("_NSErrorFailingURLStringKey", failing_url_key),
+    ("_NSFileSystemSize", fs_size),
+    ("_NSFileSystemFreeSize", fs_free),
+    ("_NSFoundationVersionNumber", foundation_version),
+    ("__objc_empty_cache", objc_empty),
+    ("__objc_empty_vtable", objc_empty),
+    ("_UIEdgeInsetsZero", edge_insets_zero),
+    ("_UIWindowLevelNormal", window_level_normal),
+    ("_AVAudioSessionInterruptionNotification", s_av_interruption),
+    ("_AVAudioSessionInterruptionOptionKey", s_av_interruption_option),
+    ("_AVAudioSessionInterruptionTypeKey", s_av_interruption_type),
+    ("_AVAudioSessionPortBuiltInSpeaker", s_av_port_speaker),
+    ("_AVAudioSessionPortHeadphones", s_av_port_headphones),
+    ("_AVLayerVideoGravityResizeAspect", s_av_gravity_aspect),
+    ("_AVPlayerItemDidPlayToEndTimeNotification", s_av_did_play_to_end),
+    ("_NSFileCreationDate", s_file_creation_date),
+    ("_NSFilePosixPermissions", s_file_posix),
+    ("_NSFontAttributeName", s_font_attr),
+    ("_NSForegroundColorAttributeName", s_fg_color_attr),
+    ("_NSParagraphStyleAttributeName", s_paragraph_attr),
+    ("_NSLocaleIdentifier", s_locale_identifier),
+    ("_NSURLErrorFailingURLStringErrorKey", s_url_failing_string),
+    ("_NSURLErrorFailingURLErrorKey", s_url_failing_url),
+    ("_UIAccessibilityTraitAllowsDirectInteraction", trait_direct_interaction),
+    ("_NSURLErrorKey", s_url_error_key),
+    ("_NSURLIsDirectoryKey", s_url_is_directory),
+    ("_NSURLIsExcludedFromBackupKey", s_url_excluded_backup),
+    ("_NSURLNameKey", s_url_name),
+    ("_NSURLParentDirectoryURLKey", s_url_parent),
+    ("_NSURLIsRegularFileKey", s_url_is_regular),
+    ("_NSURLFileSizeKey", s_url_file_size),
+    ("_NSURLTotalFileSizeKey", s_url_total_file_size),
+    ("_NSURLFileAllocatedSizeKey", s_url_allocated_size),
+    ("_NSURLTotalFileAllocatedSizeKey", s_url_total_allocated_size),
+    ("_NSURLCreationDateKey", s_url_creation_date),
+    ("_NSURLContentModificationDateKey", s_url_modification_date),
+    ("_NSURLContentAccessDateKey", s_url_access_date),
+    ("_NSURLAttributeModificationDateKey", s_url_attribute_date),
+    ("_NSURLIsSymbolicLinkKey", s_url_is_symlink),
+    ("_NSURLIsHiddenKey", s_url_is_hidden),
+    ("_NSURLIsReadableKey", s_url_is_readable),
+    ("_NSURLIsWritableKey", s_url_is_writable),
+    ("_NSURLFileResourceTypeKey", s_url_resource_type),
+    ("_NSURLFileResourceTypeDirectory", s_url_type_directory),
+    ("_NSURLFileResourceTypeRegular", s_url_type_regular),
+    ("_SKStoreProductParameterITunesItemIdentifier", s_sk_item_id),
+    ("_UIApplicationDidChangeStatusBarFrameNotification", s_app_status_frame_changed),
+    ("_UIApplicationDidChangeStatusBarOrientationNotification", s_app_status_orientation_changed),
+    ("_UIApplicationDidReceiveMemoryWarningNotification", s_app_memory_warning),
+    ("_UIApplicationLaunchOptionsSourceApplicationKey", s_launch_source_app),
+    ("_UIApplicationLaunchOptionsURLKey", s_launch_url),
+    ("_UIApplicationLaunchOptionsUserActivityDictionaryKey", s_launch_user_activity_dictionary),
+    ("_UIApplicationLaunchOptionsUserActivityKey", s_launch_user_activity),
+    ("_NSUserActivityTypeBrowsingWeb", s_user_activity_browsing_web),
+    ("_UIApplicationProtectedDataDidBecomeAvailable", s_protected_available),
+    ("_UIApplicationProtectedDataWillBecomeUnavailable", s_protected_unavailable),
+    ("_UIApplicationSignificantTimeChangeNotification", s_significant_time),
+    ("_UIApplicationStatusBarFrameUserInfoKey", s_status_frame_key),
+    ("_UIApplicationWillChangeStatusBarFrameNotification", s_status_frame_will),
+    ("_UIApplicationWillChangeStatusBarOrientationNotification", s_status_orientation_will),
+    ("_UIDeviceBatteryLevelDidChangeNotification", s_battery_level),
+    ("_UIDeviceBatteryStateDidChangeNotification", s_battery_state),
+    ("_UIDeviceProximityStateDidChangeNotification", s_proximity),
+    ("_UIKeyboardDidChangeFrameNotification", s_kb_did_change_frame),
+    ("_UIKeyboardWillChangeFrameNotification", s_kb_will_change_frame),
+    ("_UITableViewSelectionDidChangeNotification", s_table_selection),
+    ("_UIWindowDidBecomeKeyNotification", s_window_key),
+    ("_UIWindowDidBecomeVisibleNotification", s_window_visible),
+    ("_UIWindowDidResignKeyNotification", s_window_resign),
+    ("_kCAFillModeBoth", s_fill_both),
+    ("_kCAFillModeForwards", s_fill_forwards),
+    ("_kCAFillModeRemoved", s_fill_removed),
+    ("_kCAGravityResize", s_gravity_resize),
+    ("_kCAFilterLinear", s_filter_linear),
+    ("_kCAFilterNearest", s_filter_nearest),
+    ("_kCAFilterTrilinear", s_filter_trilinear),
+    ("_kCAGravityResizeAspect", s_gravity_resize_aspect),
+    ("_kCAGravityResizeAspectFill", s_gravity_resize_aspect_fill),
+    ("_kCAGravityCenter", s_gravity_center),
+    ("_kCAGravityTop", s_gravity_top),
+    ("_kCAGravityBottom", s_gravity_bottom),
+    ("_kCAGravityLeft", s_gravity_left),
+    ("_kCAGravityRight", s_gravity_right),
+    ("_kCAGravityTopLeft", s_gravity_top_left),
+    ("_kCAGravityTopRight", s_gravity_top_right),
+    ("_kCAGravityBottomLeft", s_gravity_bottom_left),
+    ("_kCAGravityBottomRight", s_gravity_bottom_right),
+    ("_AVAudioSessionRouteChangeNotification", s_route_change),
+    ("_AVAudioSessionRouteChangeReasonKey", s_route_change_reason),
+    ("_AVAudioSessionSilenceSecondaryAudioHintNotification", s_silence_secondary),
+    ("_MPMovieSourceTypeAvailableNotification", s_movie_source_type),
+    ("_AVMediaTypeAudio", s_av_media_audio),
+    ("_AVMediaTypeVideo", s_av_media_video),
+    ("_kCTFontAttributeName", s_ct_font_attr),
+    ("_kCTForegroundColorAttributeName", s_ct_fg_color_attr),
+    ("_kCTLigatureAttributeName", s_ct_ligature_attr),
+    ("_kCTStrokeColorAttributeName", s_ct_stroke_color_attr),
+    ("_kCTStrokeWidthAttributeName", s_ct_stroke_width_attr),
+    ("_NSUndefinedKeyException", s_undefined_key_exception),
+    ("_AVFormatIDKey", s_av_format_id),
+    ("_AVSampleRateKey", s_av_sample_rate),
+    ("_AVNumberOfChannelsKey", s_av_channels),
+    ("_AVLinearPCMBitDepthKey", s_av_pcm_bits),
+    ("_AVLinearPCMIsBigEndianKey", s_av_pcm_big),
+    ("_AVLinearPCMIsFloatKey", s_av_pcm_float),
+    ("_AVLinearPCMIsNonInterleaved", s_av_pcm_non_interleaved),
+    ("_AVEncoderAudioQualityKey", s_av_quality),
+    ("_AVEncoderBitRateKey", s_av_bit_rate),
+    ("_AVEncoderBitRatePerChannelKey", s_av_bit_rate_per_channel),
+    ("_AVEncoderBitDepthHintKey", s_av_bit_depth_hint),
+    ("_AVSampleRateConverterAudioQualityKey", s_av_src_quality),
+    ("_NSUserDefaultsDidChangeNotification", s_defaults_did_change),
+    ("_kCAAnimationPaced", s_ca_animation_paced),
+    ("_kABPersonPhoneIPhoneLabel", s_ab_phone_iphone),
+    ("_kABPersonPhoneMainLabel", s_ab_phone_main),
+    ("_kABPersonPhoneMobileLabel", s_ab_phone_mobile),
+    ("_kCTParagraphStyleAttributeName", s_ct_paragraph_attr),
+    ("_kCTUnderlineStyleAttributeName", s_ct_underline_attr),
+    ("_NSMallocException", s_malloc_exception),
+    ("_AVCaptureSessionPreset1280x720", s_capture_720),
+    ("_AVCaptureSessionPreset640x480", s_capture_480),
+    ("_AVCaptureSessionPresetLow", s_capture_low),
+    ("_AVCaptureSessionPresetMedium", s_capture_medium),
+    ("_kCVPixelBufferPixelFormatTypeKey", s_cv_pixel_format),
+    ("_MPMediaPlaylistPropertyName", s_playlist_name),
+    ("_MPMediaPlaylistPropertyPersistentID", s_playlist_id),
+    ("_UIImagePickerControllerOriginalImage", s_picker_original),
+    ("_UIImagePickerControllerEditedImage", s_picker_edited),
+    ("_OBJC_IVAR_$_NSObject.isa", d_nsobject_isa_offset),
+    ("_kCAMediaTimingFunctionEaseInEaseOut", s_timing_ease_in_out),
+    ("_kCAMediaTimingFunctionEaseIn", s_timing_ease_in),
+    ("_kCAMediaTimingFunctionEaseOut", s_timing_ease_out),
+    ("_kCAMediaTimingFunctionLinear", s_timing_linear),
+    ("_kUTTypeTagSpecificationKey", s_ut_tag_spec),
+    ("_kUTTypeImage", s_ut_image),
+];
+
+fn fs_size(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSFileSystemSize")
+}
+
+fn fs_free(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSFileSystemFreeSize")
+}
+
+fn foundation_version(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(8);
+    m.mem_mut().write_f64(p, 890.1);
+    p
+}
+
+fn stub_binder(m: &mut Machine) {
+    m.crash("dyld_stub_binder was called: lazy symbol pointers are bound at load time, so a lazy stub reached an unbound slot");
+}
+
+fn objc_empty(m: &mut Machine) -> GuestPtr {
+    zero_block(m, 16)
+}
+
+fn edge_insets_zero(m: &mut Machine) -> GuestPtr {
+    zero_block(m, 16)
+}
+
+fn window_level_normal(m: &mut Machine) -> GuestPtr {
+    zero_block(m, 4)
+}
+
+fn trait_direct_interaction(m: &mut Machine) -> GuestPtr {
+    let p = zero_block(m, 8);
+    m.mem_mut().write_bytes(p, &(1u64 << 13).to_le_bytes());
+    p
+}
+
+fn s_av_interruption(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVAudioSessionInterruptionNotification")
+}
+
+fn s_av_format_id(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVFormatIDKey")
+}
+
+fn s_av_sample_rate(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVSampleRateKey")
+}
+
+fn s_av_channels(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVNumberOfChannelsKey")
+}
+
+fn s_av_pcm_bits(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVLinearPCMBitDepthKey")
+}
+
+fn s_av_pcm_big(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVLinearPCMIsBigEndianKey")
+}
+
+fn s_av_pcm_float(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVLinearPCMIsFloatKey")
+}
+
+fn s_av_pcm_non_interleaved(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVLinearPCMIsNonInterleaved")
+}
+
+fn s_av_quality(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVEncoderAudioQualityKey")
+}
+
+fn s_av_bit_rate(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVEncoderBitRateKey")
+}
+
+fn s_av_bit_rate_per_channel(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVEncoderBitRatePerChannelKey")
+}
+
+fn s_av_bit_depth_hint(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVEncoderBitDepthHintKey")
+}
+
+fn s_av_src_quality(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVSampleRateConverterAudioQualityKey")
+}
+
+fn s_av_interruption_option(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVAudioSessionInterruptionOptionKey")
+}
+
+fn s_av_interruption_type(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVAudioSessionInterruptionTypeKey")
+}
+
+fn s_av_port_speaker(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "Speaker")
+}
+
+fn s_av_port_headphones(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "Headphones")
+}
+
+fn s_av_gravity_aspect(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVLayerVideoGravityResizeAspect")
+}
+
+fn s_av_did_play_to_end(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVPlayerItemDidPlayToEndTimeNotification")
+}
+
+fn s_file_creation_date(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSFileCreationDate")
+}
+
+fn s_file_posix(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSFilePosixPermissions")
+}
+
+fn s_font_attr(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSFont")
+}
+
+fn s_fg_color_attr(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSColor")
+}
+
+fn s_paragraph_attr(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSParagraphStyle")
+}
+
+fn s_locale_identifier(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "locale:identifier")
+}
+
+fn s_url_failing_string(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSErrorFailingURLStringKey")
+}
+
+fn s_url_failing_url(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSErrorFailingURLKey")
+}
+
+fn s_url_error_key(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURL")
+}
+
+fn s_url_is_directory(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLIsDirectoryKey")
+}
+
+fn s_url_excluded_backup(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLIsExcludedFromBackupKey")
+}
+
+fn s_url_name(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLNameKey")
+}
+
+fn s_url_parent(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLParentDirectoryURLKey")
+}
+
+fn s_url_is_regular(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLIsRegularFileKey")
+}
+
+fn s_url_file_size(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLFileSizeKey")
+}
+
+fn s_url_total_file_size(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLTotalFileSizeKey")
+}
+
+fn s_url_allocated_size(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLFileAllocatedSizeKey")
+}
+
+fn s_url_total_allocated_size(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLTotalFileAllocatedSizeKey")
+}
+
+fn s_url_creation_date(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLCreationDateKey")
+}
+
+fn s_url_modification_date(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLContentModificationDateKey")
+}
+
+fn s_url_access_date(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLContentAccessDateKey")
+}
+
+fn s_url_attribute_date(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLAttributeModificationDateKey")
+}
+
+fn s_url_is_symlink(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLIsSymbolicLinkKey")
+}
+
+fn s_url_is_hidden(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLIsHiddenKey")
+}
+
+fn s_url_is_readable(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLIsReadableKey")
+}
+
+fn s_url_is_writable(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLIsWritableKey")
+}
+
+fn s_url_resource_type(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLFileResourceTypeKey")
+}
+
+fn s_url_type_directory(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLFileResourceTypeDirectory")
+}
+
+fn s_url_type_regular(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLFileResourceTypeRegular")
+}
+
+fn s_sk_item_id(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "id")
+}
+
+fn s_app_status_frame_changed(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationDidChangeStatusBarFrameNotification")
+}
+
+fn s_app_status_orientation_changed(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationDidChangeStatusBarOrientationNotification")
+}
+
+fn s_app_memory_warning(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationDidReceiveMemoryWarningNotification")
+}
+
+fn s_launch_source_app(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationLaunchOptionsSourceApplicationKey")
+}
+
+fn s_launch_url(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationLaunchOptionsURLKey")
+}
+
+fn s_launch_user_activity_dictionary(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationLaunchOptionsUserActivityDictionaryKey")
+}
+
+fn s_launch_user_activity(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationLaunchOptionsUserActivityKey")
+}
+
+fn s_user_activity_browsing_web(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSUserActivityTypeBrowsingWeb")
+}
+
+fn s_protected_available(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationProtectedDataDidBecomeAvailable")
+}
+
+fn s_protected_unavailable(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationProtectedDataWillBecomeUnavailable")
+}
+
+fn s_significant_time(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationSignificantTimeChangeNotification")
+}
+
+fn s_status_frame_key(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationStatusBarFrameUserInfoKey")
+}
+
+fn s_status_frame_will(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationWillChangeStatusBarFrameNotification")
+}
+
+fn s_status_orientation_will(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationWillChangeStatusBarOrientationNotification")
+}
+
+fn s_battery_level(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIDeviceBatteryLevelDidChangeNotification")
+}
+
+fn s_battery_state(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIDeviceBatteryStateDidChangeNotification")
+}
+
+fn s_proximity(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIDeviceProximityStateDidChangeNotification")
+}
+
+fn s_kb_did_change_frame(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIKeyboardDidChangeFrameNotification")
+}
+
+fn s_kb_will_change_frame(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIKeyboardWillChangeFrameNotification")
+}
+
+fn s_table_selection(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UITableViewSelectionDidChangeNotification")
+}
+
+fn s_window_key(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIWindowDidBecomeKeyNotification")
+}
+
+fn s_window_visible(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIWindowDidBecomeVisibleNotification")
+}
+
+fn s_window_resign(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIWindowDidResignKeyNotification")
+}
+
+fn s_fill_both(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "both")
+}
+
+fn s_fill_forwards(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "forwards")
+}
+
+fn s_timing_ease_in_out(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "easeInEaseOut")
+}
+
+fn s_timing_ease_in(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "easeIn")
+}
+
+fn s_timing_ease_out(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "easeOut")
+}
+
+fn s_timing_linear(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "linear")
+}
+
+fn s_ut_tag_spec(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UTTypeTagSpecification")
+}
+
+fn s_ut_image(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "public.image")
+}
+
+fn s_fill_removed(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "removed")
+}
+
+fn s_gravity_resize(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "resize")
+}
+
+fn s_filter_linear(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "linear")
+}
+
+fn s_filter_nearest(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "nearest")
+}
+
+fn s_filter_trilinear(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "trilinear")
+}
+
+fn s_gravity_resize_aspect(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "resizeAspect")
+}
+
+fn s_gravity_resize_aspect_fill(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "resizeAspectFill")
+}
+
+fn s_gravity_center(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "center")
+}
+
+fn s_gravity_top(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "top")
+}
+
+fn s_gravity_bottom(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "bottom")
+}
+
+fn s_gravity_left(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "left")
+}
+
+fn s_gravity_right(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "right")
+}
+
+fn s_gravity_top_left(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "topLeft")
+}
+
+fn s_gravity_top_right(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "topRight")
+}
+
+fn s_gravity_bottom_left(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "bottomLeft")
+}
+
+fn s_gravity_bottom_right(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "bottomRight")
+}
+
+fn s_route_change(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVAudioSessionRouteChangeNotification")
+}
+
+fn s_route_change_reason(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVAudioSessionRouteChangeReasonKey")
+}
+
+fn s_silence_secondary(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVAudioSessionSilenceSecondaryAudioHintNotification")
+}
+
+fn s_movie_source_type(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "MPMovieSourceTypeAvailableNotification")
+}
+
+fn s_av_media_audio(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "soun")
+}
+
+fn s_av_media_video(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "vide")
+}
+
+fn s_ct_font_attr(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSFont")
+}
+
+fn s_ct_fg_color_attr(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "CTForegroundColor")
+}
+
+fn s_ct_ligature_attr(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSLigature")
+}
+
+fn s_ct_stroke_color_attr(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "CTStrokeColor")
+}
+
+fn s_ct_stroke_width_attr(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSStrokeWidth")
+}
+
+fn s_undefined_key_exception(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSUnknownKeyException")
+}
+
+fn s_defaults_did_change(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSUserDefaultsDidChangeNotification")
+}
+
+fn s_ca_animation_paced(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "paced")
+}
+
+fn s_ab_phone_iphone(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "iPhone")
+}
+
+fn s_ab_phone_main(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "_$!<Main>!$_")
+}
+
+fn s_ab_phone_mobile(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "_$!<Mobile>!$_")
+}
+
+fn s_ct_paragraph_attr(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSParagraphStyle")
+}
+
+fn s_ct_underline_attr(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSUnderline")
+}
+
+fn s_malloc_exception(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSMallocException")
+}
+
+fn s_capture_720(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVCaptureSessionPreset1280x720")
+}
+
+fn s_capture_480(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVCaptureSessionPreset640x480")
+}
+
+fn s_capture_low(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVCaptureSessionPresetLow")
+}
+
+fn s_capture_medium(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVCaptureSessionPresetMedium")
+}
+
+fn s_cv_pixel_format(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "PixelFormatType")
+}
+
+fn s_playlist_name(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "name")
+}
+
+fn s_playlist_id(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "playlistPersistentID")
+}
+
+fn s_picker_original(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIImagePickerControllerOriginalImage")
+}
+
+fn s_picker_edited(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIImagePickerControllerEditedImage")
+}
+
+fn d_nsobject_isa_offset(m: &mut Machine) -> GuestPtr {
+    int_cell(m, 0)
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("dyld_stub_binder", stub_binder),
+];

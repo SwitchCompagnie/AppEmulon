@@ -88,7 +88,7 @@ pub fn items_of(m: &mut Machine, a: Id) -> Vec<Id> {
     if let Some(d) = m.objc.host::<ArrayData>(a) {
         return d.items.clone();
     }
-    if let Some(items) = crate::frameworks::cf3::raw_items(m, a) {
+    if let Some(items) = crate::frameworks::cfbase::raw_items(m, a) {
         return items;
     }
     if !objc::is_kind_of(m, a, "NSArray") {

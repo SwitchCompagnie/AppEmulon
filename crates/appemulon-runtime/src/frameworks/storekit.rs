@@ -1,7 +1,24 @@
-use crate::frameworks::DataFn;
-use crate::objc::{self, alloc_object, autorelease, free_object, msg, ClassTemplate, Class, Id, Sel, NIL};
-use crate::{HostFn, Machine};
-use appemulon_cpu::GuestPtr;
+use crate::objc;
+use crate::objc::alloc_object;
+use crate::objc::autorelease;
+use crate::objc::free_object;
+use crate::objc::msg;
+use crate::objc::ClassTemplate;
+use crate::objc::Class;
+use crate::objc::Id;
+use crate::objc::Sel;
+use crate::objc::NIL;
+use crate::Machine;
+
+macro_rules! product_field {
+    ($name:ident, $field:ident) => {
+        fn $name(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = m.objc.host::<ProductData>(this).map(|d| d.$field).unwrap_or(NIL);
+            m.ret_u32(r);
+        }
+    };
+}
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
@@ -252,74 +269,6 @@ fn products_request_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
-fn reachability_create_with_address(m: &mut Machine) {
-    let (_alloc, addr): (GuestPtr, GuestPtr) = m.args();
-    if crate::net::enabled(m) {
-        let o = crate::net::reach::create_with_address(m, addr);
-        m.ret_u32(o);
-        return;
-    }
-    let cls = objc::class_named(m, "__SCNetworkReachability");
-    let o = alloc_object(m, cls);
-    m.ret_u32(o);
-}
-
-fn reachability_create_with_name(m: &mut Machine) {
-    let (_alloc, name): (GuestPtr, GuestPtr) = m.args();
-    let n = m.mem().cstr(name);
-    if crate::net::enabled(m) {
-        let o = crate::net::reach::create_with_name(m, &n);
-        m.ret_u32(o);
-        return;
-    }
-    let cls = objc::class_named(m, "__SCNetworkReachability");
-    let o = alloc_object(m, cls);
-    m.ret_u32(o);
-}
-
-fn reachability_get_flags(m: &mut Machine) {
-    let (r, out): (Id, GuestPtr) = m.args();
-    let flags = if crate::net::enabled(m) { crate::net::reach::flags(m, r) } else { 0 };
-    m.mem_mut().write_u32(out, flags);
-    m.ret_bool(true);
-}
-
-fn reachability_set_callback(m: &mut Machine) {
-    let (r, cb, ctx): (Id, GuestPtr, GuestPtr) = m.args();
-    if crate::net::enabled(m) {
-        let ok = crate::net::reach::set_callback(m, r, cb, ctx);
-        m.ret_bool(ok);
-        return;
-    }
-    m.ret_bool(true);
-}
-
-fn reachability_schedule(m: &mut Machine) {
-    let (r, _rl, _mode): (Id, GuestPtr, Id) = m.args();
-    if crate::net::enabled(m) {
-        let ok = crate::net::reach::schedule(m, r, true);
-        m.ret_bool(ok);
-        return;
-    }
-    m.ret_bool(true);
-}
-
-fn reachability_set_queue(m: &mut Machine) {
-    let (r, q): (Id, GuestPtr) = m.args();
-    if crate::net::enabled(m) {
-        let ok = crate::net::reach::schedule(m, r, q != 0);
-        m.ret_bool(ok);
-        return;
-    }
-    m.ret_bool(true);
-}
-
-fn reachability_dealloc(m: &mut Machine) {
-    let (this, _sel): (Id, crate::objc::Sel) = m.args();
-    crate::net::reach::dealloc(m, this);
-    crate::objc::free_object(m, this);
-}
-
 fn receipt_request_init_properties(m: &mut Machine) {
     let (this, _sel, props): (Id, Sel, Id) = m.args();
     let ids = if props == NIL { NIL } else { objc::msg(m, props, "copy", &[]) };
@@ -339,57 +288,6 @@ fn receipt_request_properties(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-const PHOTOS_NOT_DETERMINED: i32 = 0;
-const PHOTOS_DENIED: i32 = 2;
-
-fn photo_library_shared(m: &mut Machine) {
-    let (cls, _sel): (Class, Sel) = m.args();
-    if m.fw.misc.photo_library == NIL {
-        let o = alloc_object(m, cls);
-        m.objc.refcounts.remove(&o);
-        m.fw.misc.photo_library = o;
-    }
-    let r = m.fw.misc.photo_library;
-    m.ret_u32(r);
-}
-
-fn photo_authorization_status(m: &mut Machine) {
-    let (_cls, _sel): (Class, Sel) = m.args();
-    let r = if m.fw.misc.photo_access_answered { PHOTOS_DENIED } else { PHOTOS_NOT_DETERMINED };
-    m.ret_i32(r);
-}
-
-fn photo_request_authorization(m: &mut Machine) {
-    let (_cls, _sel, handler): (Class, Sel, GuestPtr) = m.args();
-    m.fw.misc.photo_access_answered = true;
-    if handler != 0 {
-        crate::foundation::ops::enqueue_block_call(m, NIL, handler, &[PHOTOS_DENIED as u32], &[]);
-    }
-}
-
-fn photo_register_observer(m: &mut Machine) {
-    let (_this, _sel, o): (Id, Sel, Id) = m.args();
-    if o != NIL && !m.fw.misc.photo_observers.contains(&o) {
-        m.fw.misc.photo_observers.push(o);
-    }
-}
-
-fn photo_unregister_observer(m: &mut Machine) {
-    let (_this, _sel, o): (Id, Sel, Id) = m.args();
-    m.fw.misc.photo_observers.retain(|x| *x != o);
-}
-
-pub const FUNCTIONS: &[(&str, HostFn)] = &[
-    ("_SCNetworkReachabilitySetDispatchQueue", reachability_set_queue),
-    ("_SCNetworkReachabilityCreateWithAddress", reachability_create_with_address),
-    ("_SCNetworkReachabilityCreateWithName", reachability_create_with_name),
-    ("_SCNetworkReachabilityGetFlags", reachability_get_flags),
-    ("_SCNetworkReachabilitySetCallback", reachability_set_callback),
-    ("_SCNetworkReachabilityScheduleWithRunLoop", reachability_schedule),
-];
-
-pub const DATA: &[(&str, DataFn)] = &[];
-
 pub struct ProductData {
     pub identifier: Id,
     pub title: Id,
@@ -398,20 +296,14 @@ pub struct ProductData {
     pub locale: Id,
 }
 
-macro_rules! product_field {
-    ($name:ident, $field:ident) => {
-        fn $name(m: &mut Machine) {
-            let (this, _sel): (Id, Sel) = m.args();
-            let r = m.objc.host::<ProductData>(this).map(|d| d.$field).unwrap_or(NIL);
-            m.ret_u32(r);
-        }
-    };
-}
-
 product_field!(product_identifier, identifier);
+
 product_field!(product_title, title);
+
 product_field!(product_description, description);
+
 product_field!(product_price, price);
+
 product_field!(product_locale, locale);
 
 fn product_downloadable(m: &mut Machine) {
@@ -427,7 +319,7 @@ fn product_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
-pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[&[
+pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "SKProduct",
         superclass: Some("NSObject"),
@@ -522,23 +414,4 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[&[
             ("dealloc", products_request_dealloc),
         ],
     },
-    ClassTemplate {
-        name: "PHPhotoLibrary",
-        superclass: Some("NSObject"),
-        class_methods: &[
-            ("sharedPhotoLibrary", photo_library_shared),
-            ("authorizationStatus", photo_authorization_status),
-            ("requestAuthorization:", photo_request_authorization),
-        ],
-        instance_methods: &[
-            ("registerChangeObserver:", photo_register_observer),
-            ("unregisterChangeObserver:", photo_unregister_observer),
-        ],
-    },
-    ClassTemplate {
-        name: "__SCNetworkReachability",
-        superclass: Some("NSObject"),
-        class_methods: &[],
-        instance_methods: &[("dealloc", reachability_dealloc)],
-    },
-]];
+];

@@ -786,7 +786,7 @@ fn cf_copy_property(m: &mut Machine) {
         }
         "kCFDateFormatterIsLenientKey" => {
             let v = data(m, f).lenient;
-            let b = crate::frameworks::cf3::bool_obj(m, v);
+            let b = crate::frameworks::cfnumber::bool_obj(m, v);
             objc::retain(m, b)
         }
         "kCFDateFormatterAMSymbolKey" => {
