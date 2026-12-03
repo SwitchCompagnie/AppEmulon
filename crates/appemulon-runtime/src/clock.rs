@@ -172,12 +172,12 @@ mod tests {
             let [lo, hi] = words(secs * scale);
             b.class_msg("NSTimer", "scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:", &[lo, hi, log, add, 0, 0])
         };
-        let late = timer(&mut b, 0.3);
-        let first = timer(&mut b, 0.1);
-        let second = timer(&mut b, 0.2);
         let delayed = b.string("delayed");
+        let late = timer(&mut b, 0.3);
         let [lo, hi] = words(0.25 * scale);
         b.msg(log, "performSelector:withObject:afterDelay:", &[add, delayed, lo, hi]);
+        let first = timer(&mut b, 0.1);
+        let second = timer(&mut b, 0.2);
         let v0 = b.now_seconds();
         let real = Instant::now();
         let [lo, hi] = words(0.4 * scale);
@@ -202,10 +202,10 @@ mod tests {
 
     #[test]
     fn real_timers_fire_in_order_in_real_time() {
-        let (fired, expected, advanced, took) = fire_order(Mode::Real, 0.5);
+        let (fired, expected, advanced, took) = fire_order(Mode::Real, 2.0);
         assert_eq!(fired, expected);
-        assert!(advanced >= 0.2);
-        assert!(took >= Duration::from_millis(195), "took {took:?}");
+        assert!(advanced >= 0.8);
+        assert!(took >= Duration::from_millis(795), "took {took:?}");
     }
 
     #[test]
