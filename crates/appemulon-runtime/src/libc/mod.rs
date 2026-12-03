@@ -20,6 +20,7 @@ pub mod compilerrt;
 pub mod dir;
 pub mod dl;
 pub mod fsinfo;
+pub mod getopt;
 pub mod hash;
 pub mod iconv;
 pub mod inet;
@@ -114,6 +115,12 @@ pub struct State {
     pub hostent: GuestPtr,
     pub res_state: GuestPtr,
     pub h_errno: i32,
+    #[serde(default)]
+    pub h_errno_cell: GuestPtr,
+    #[serde(default)]
+    pub umask: Option<u32>,
+    #[serde(default)]
+    pub getopt: getopt::State,
     pub dispatch: dispatch::DispatchState,
     pub pthread: pthread::PthreadState,
     pub system: system::State,
@@ -583,5 +590,11 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("___stdoutp", stdoutp),
     ("___stdinp", stdinp),
     ("_environ", stdlib::environ_cell),
+    ("_h_errno", posix::h_errno_cell),
+    ("_optarg", getopt::optarg_cell),
+    ("_optind", getopt::optind_cell),
+    ("_opterr", getopt::opterr_cell),
+    ("_optopt", getopt::optopt_cell),
+    ("_optreset", getopt::optreset_cell),
     ("__DefaultRuneLocale", default_rune_locale),
 ];

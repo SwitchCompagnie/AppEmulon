@@ -695,6 +695,17 @@ fn ivar_get_name(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn ivar_get_type_encoding(m: &mut Machine) {
+    let (ivar,): (GuestPtr,) = m.args();
+    let r = if ivar == 0 { 0 } else { m.mem().read_u32(ivar + 8) };
+    m.ret_u32(r);
+}
+
+fn sel_is_equal(m: &mut Machine) {
+    let (a, b): (Sel, Sel) = m.args();
+    m.ret_u32((a == b) as u32);
+}
+
 fn ivar_get_offset(m: &mut Machine) {
     let (ivar,): (GuestPtr,) = m.args();
     let r = match ivar_by_handle(m, ivar) {
@@ -1267,6 +1278,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_protocol_getName", protocol_get_name),
     ("_sel_getName", sel_get_name),
     ("_ivar_getName", ivar_get_name),
+    ("_ivar_getTypeEncoding", ivar_get_type_encoding),
+    ("_sel_isEqual", sel_is_equal),
     ("_ivar_getOffset", ivar_get_offset),
     ("_protocol_conformsToProtocol", protocol_conforms_to_protocol),
     (

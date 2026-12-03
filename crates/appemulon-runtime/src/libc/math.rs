@@ -122,6 +122,11 @@ fn lround(m: &mut Machine) {
     m.ret_i32(x.round() as i32);
 }
 
+fn llround(m: &mut Machine) {
+    let (x,): (f64,) = m.args();
+    m.ret_u64(x.round() as i64 as u64);
+}
+
 fn lroundf(m: &mut Machine) {
     let (x,): (f32,) = m.args();
     m.ret_i32(x.round() as i32);
@@ -490,6 +495,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_fminf", fminf),
     ("_fmaxf", fmaxf),
     ("_lround", lround),
+    ("_llround", llround),
     ("_lroundf", lroundf),
     ("_modf", modf),
     ("_frexp", frexp),

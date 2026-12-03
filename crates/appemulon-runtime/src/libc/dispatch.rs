@@ -571,6 +571,31 @@ fn dispatch_sync(m: &mut Machine) {
     }
 }
 
+fn dispatch_barrier_sync(m: &mut Machine) {
+    let (q, _block): (GuestPtr, GuestPtr) = m.args();
+    let Some((ordered, active)) = m.fw.libc.dispatch.queues.get(&q).map(|x| (x.serial || x.main, x.running > 0 || !x.pending.is_empty())) else {
+        m.crash(&format!("dispatch_barrier_sync to invalid queue {q:#x}"));
+    };
+    if ordered {
+        dispatch_sync(m);
+        return;
+    }
+    let tid = thread::current_id(m);
+    if m.fw.libc.dispatch.thread_queue.get(&tid) == Some(&q) {
+        m.crash("dispatch_barrier_sync called on the concurrent queue it is running on (deadlock)");
+    }
+    let busy = active || m.fw.libc.dispatch.suspended.get(&q).copied().unwrap_or(0) > 0;
+    if busy {
+        m.rewind_host_call();
+        thread::block_current_for(m, std::time::Duration::from_millis(1));
+        thread::restore_svc_args(m);
+        return;
+    }
+    m.fw.libc.dispatch.suspended.insert(q, 1);
+    dispatch_sync(m);
+    release_pending(m, q);
+}
+
 fn dispatch_debug(m: &mut Machine) {
     let (object, fmt, mut va): (GuestPtr, GuestPtr, crate::abi::VaList) = m.args();
     let f = m.mem().cstr_bytes(fmt).to_vec();
@@ -994,11 +1019,15 @@ fn dispatch_resume(m: &mut Machine) {
         _ => m.crash(&format!("dispatch_resume on object {o:#x} that is not suspended")),
     };
     if left == 0 {
-        m.fw.libc.dispatch.suspended.remove(&o);
-        let pending: Vec<Work> = m.fw.libc.dispatch.queues.get_mut(&o).map(|x| x.pending.drain(..).collect()).unwrap_or_default();
-        for w in pending {
-            enqueue(m, o, w);
-        }
+        release_pending(m, o);
+    }
+}
+
+fn release_pending(m: &mut Machine, o: GuestPtr) {
+    m.fw.libc.dispatch.suspended.remove(&o);
+    let pending: Vec<Work> = m.fw.libc.dispatch.queues.get_mut(&o).map(|x| x.pending.drain(..).collect()).unwrap_or_default();
+    for w in pending {
+        enqueue(m, o, w);
     }
 }
 
@@ -1120,6 +1149,7 @@ pub const CLASSES: &[crate::objc::ClassTemplate] = &[
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_dispatch_async", dispatch_async),
     ("_dispatch_barrier_async", dispatch_barrier_async),
+    ("_dispatch_barrier_sync", dispatch_barrier_sync),
     ("_dispatch_barrier_async_f", dispatch_barrier_async_f),
     ("_dispatch_async_f", dispatch_async_f),
     ("_dispatch_sync", dispatch_sync),

@@ -14,6 +14,12 @@ pub struct State {
     pub(crate) convs: HashMap<GuestPtr, Conv>,
     pub(crate) passwd: GuestPtr,
     pub(crate) atfork: Vec<(GuestPtr, GuestPtr, GuestPtr)>,
+    #[serde(default)]
+    pub(crate) group: GuestPtr,
+    #[serde(default)]
+    pub(crate) shells: Vec<GuestPtr>,
+    #[serde(default)]
+    pub(crate) next_shell: usize,
 }
 
 struct Account {
@@ -105,6 +111,43 @@ fn fill_group(m: &mut Machine, grp: GuestPtr, buf: GuestPtr, len: u32, result: G
     m.ret_i32(0);
 }
 
+fn static_group(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.posix2.group != 0 {
+        return m.fw.libc.posix2.group;
+    }
+    let len = 32;
+    let grp = m.alloc_static(16 + len);
+    let result = m.alloc_static(4);
+    fill_group(m, grp, grp + 16, len, result);
+    m.fw.libc.posix2.group = grp;
+    grp
+}
+
+fn getgrgid(m: &mut Machine) {
+    let (gid,): (u32,) = m.args();
+    let r = if gid == MOBILE.id { static_group(m) } else { 0 };
+    m.ret_u32(r);
+}
+
+const SHELLS: [&str; 6] = ["/bin/bash", "/bin/csh", "/bin/ksh", "/bin/sh", "/bin/tcsh", "/bin/zsh"];
+
+fn getusershell(m: &mut Machine) {
+    if m.fw.libc.posix2.shells.is_empty() {
+        let list: Vec<GuestPtr> = SHELLS.iter().map(|s| m.alloc_static_cstr(s)).collect();
+        m.fw.libc.posix2.shells = list;
+    }
+    let i = m.fw.libc.posix2.next_shell;
+    let r = m.fw.libc.posix2.shells.get(i).copied().unwrap_or(0);
+    if r != 0 {
+        m.fw.libc.posix2.next_shell = i + 1;
+    }
+    m.ret_u32(r);
+}
+
+fn setusershell(m: &mut Machine) {
+    m.fw.libc.posix2.next_shell = 0;
+}
+
 fn getpwuid_r(m: &mut Machine) {
     let (uid, pwd, buf, len, result): (u32, GuestPtr, GuestPtr, u32, GuestPtr) = m.args();
     if uid != MOBILE.id {
@@ -170,6 +213,30 @@ mod tests {
     }
 
     #[test]
+    fn getgrgid_and_getusershell() {
+        let mut b = Bench::new();
+        let gr = b.call_u32("_getgrgid", &[501]);
+        assert_ne!(gr, 0);
+        assert_eq!(b.read_cstr(b.read_u32(gr)), "mobile");
+        assert_eq!(b.read_u32(gr + 8), 501);
+        assert_eq!(b.read_u32(b.read_u32(gr + 12)), 0);
+        assert_eq!(b.call_u32("_getgrgid", &[501]), gr);
+        assert_eq!(b.call_u32("_getgrgid", &[0]), 0);
+        let mut shells = Vec::new();
+        loop {
+            let s = b.call_u32("_getusershell", &[]);
+            if s == 0 {
+                break;
+            }
+            shells.push(b.read_cstr(s));
+        }
+        assert!(shells.contains(&"/bin/sh".to_string()));
+        b.call_u32("_endusershell", &[]);
+        let again = b.call_u32("_getusershell", &[]);
+        assert_eq!(b.read_cstr(again), shells[0]);
+    }
+
+    #[test]
     fn truncate_and_valloc() {
         let mut b = Bench::new();
         let home = b.fs.guest_home().to_string();
@@ -203,4 +270,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_getpwnam_r", getpwnam_r),
     ("_getgrgid_r", getgrgid_r),
     ("_getgrnam_r", getgrnam_r),
+    ("_getgrgid", getgrgid),
+    ("_getusershell", getusershell),
+    ("_setusershell", setusershell),
+    ("_endusershell", setusershell),
 ];

@@ -1011,7 +1011,7 @@ fn gethostbyname(m: &mut Machine) {
         n.parse::<std::net::Ipv4Addr>().ok()
     };
     let Some(addr) = addr else {
-        m.fw.libc.h_errno = 1;
+        set_h_errno(m, 1);
         m.ret_u32(0);
         return;
     };
@@ -1030,7 +1030,7 @@ fn gethostbyaddr(m: &mut Machine) {
             return;
         }
     }
-    m.fw.libc.h_errno = 1;
+    set_h_errno(m, 1);
     m.ret_u32(0);
 }
 
@@ -1142,6 +1142,13 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_writev", writev),
     ("_chmod", chmod),
     ("_dup2", dup2),
+    ("_dup", dup),
+    ("_umask", umask),
+    ("_fchmod", fchmod),
+    ("_chown", chown),
+    ("_link", link),
+    ("_setsid", setsid),
+    ("_getloadavg", getloadavg),
     ("_execv", denied),
     ("_execve", denied),
     ("_fork", denied),
@@ -1178,7 +1185,8 @@ fn h_error_text(e: i32) -> &'static str {
 
 fn herror(m: &mut Machine) {
     let (s,): (GuestPtr,) = m.args();
-    let text = h_error_text(m.fw.libc.h_errno);
+    let code = h_errno(m);
+    let text = h_error_text(code);
     let prefix = if s == 0 { String::new() } else { m.mem().cstr(s) };
     let line = if prefix.is_empty() { format!("{text}\n") } else { format!("{prefix}: {text}\n") };
     super::write_stderr(line.as_bytes());
@@ -1511,6 +1519,38 @@ fn chmod(m: &mut Machine) {
     }
 }
 
+fn duplicate(m: &mut Machine, old: i32) -> Option<Fd> {
+    let copy = match m.fw.libc.fds.get(&old) {
+        Some(Fd::File(f)) => match f.try_clone() {
+            Ok(c) => Fd::File(c),
+            Err(_) => {
+                set_errno(m, EBADF);
+                return None;
+            }
+        },
+        Some(Fd::Random) => Fd::Random,
+        Some(Fd::Pipe { rx, tx, nonblocking, socket }) => Fd::Pipe { rx: *rx, tx: *tx, nonblocking: *nonblocking, socket: *socket },
+        Some(Fd::Kqueue(id)) => Fd::Kqueue(*id),
+        Some(Fd::Socket(_)) => m.crash("dup of a socket is not implemented yet"),
+        None if (0..3).contains(&old) => m.crash("dup of a standard stream is not implemented yet"),
+        None => {
+            set_errno(m, EBADF);
+            return None;
+        }
+    };
+    pipe_ref(m, &copy, 1);
+    Some(copy)
+}
+
+fn dup(m: &mut Machine) {
+    let (old,): (i32,) = m.args();
+    let r = match duplicate(m, old) {
+        Some(copy) => alloc_fd(m, copy),
+        None => -1,
+    };
+    m.ret_i32(r);
+}
+
 fn dup2(m: &mut Machine) {
     let (old, new): (i32, i32) = m.args();
     if old == new {
@@ -1521,32 +1561,137 @@ fn dup2(m: &mut Machine) {
         m.ret_i32(r);
         return;
     }
-    let copy = match m.fw.libc.fds.get(&old) {
-        Some(Fd::File(f)) => match f.try_clone() {
-            Ok(c) => Fd::File(c),
-            Err(_) => {
-                set_errno(m, EBADF);
-                m.ret_i32(-1);
-                return;
-            }
-        },
-        Some(Fd::Random) => Fd::Random,
-        Some(Fd::Pipe { rx, tx, nonblocking, socket }) => Fd::Pipe { rx: *rx, tx: *tx, nonblocking: *nonblocking, socket: *socket },
-        Some(Fd::Kqueue(id)) => Fd::Kqueue(*id),
-        Some(Fd::Socket(_)) => m.crash("dup2 of a socket is not implemented yet"),
-        None if (0..3).contains(&old) => m.crash("dup2 of a standard stream is not implemented yet"),
-        None => {
-            set_errno(m, EBADF);
-            m.ret_i32(-1);
-            return;
-        }
+    let Some(copy) = duplicate(m, old) else {
+        m.ret_i32(-1);
+        return;
     };
-    super::posix::pipe_ref(m, &copy, 1);
     if let Some(old_fd) = m.fw.libc.fds.insert(new, copy) {
-        super::posix::pipe_ref(m, &old_fd, -1);
+        pipe_ref(m, &old_fd, -1);
         super::kqueue::fd_closed(m, new, &old_fd);
     }
     m.ret_i32(new);
+}
+
+const DEFAULT_UMASK: u32 = 0o022;
+
+fn umask(m: &mut Machine) {
+    let (mask,): (u32,) = m.args();
+    let old = m.fw.libc.umask.replace(mask & 0o777).unwrap_or(DEFAULT_UMASK);
+    m.ret_u32(old);
+}
+
+fn apply_mode(file: &File, mode: u32) -> std::io::Result<()> {
+    let mut perms = file.metadata()?.permissions();
+    perms.set_readonly(mode & 0o222 == 0);
+    file.set_permissions(perms)
+}
+
+fn fchmod(m: &mut Machine) {
+    let (fd, mode): (i32, u32) = m.args();
+    let r = match m.fw.libc.fds.get(&fd) {
+        Some(Fd::File(f)) => apply_mode(f, mode).map_err(|_| EPERM),
+        Some(_) => Err(EINVAL),
+        None => Err(EBADF),
+    };
+    match r {
+        Ok(()) => m.ret_i32(0),
+        Err(e) => {
+            set_errno(m, e);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn chown(m: &mut Machine) {
+    let (path, uid, gid): (GuestPtr, u32, u32) = m.args();
+    let Some(p) = user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    if m.fs.resolve(&p).filter(|h| h.host.exists()).is_none() && !m.fs.is_virtual_dir(&p) {
+        set_errno(m, ENOENT);
+        m.ret_i32(-1);
+        return;
+    }
+    let own = |id: u32| id == 501 || id == u32::MAX;
+    if own(uid) && own(gid) {
+        m.ret_i32(0);
+    } else {
+        set_errno(m, EPERM);
+        m.ret_i32(-1);
+    }
+}
+
+fn link(m: &mut Machine) {
+    let (from, to): (GuestPtr, GuestPtr) = m.args();
+    let (Some(src), Some(dst)) = (user_path(m, from), user_path(m, to)) else {
+        m.ret_i32(-1);
+        return;
+    };
+    let r = match (m.fs.resolve(&src), m.fs.resolve(&dst)) {
+        (Some(s), _) if !s.host.exists() => Err(ENOENT),
+        (Some(s), _) if s.host.is_dir() => Err(EPERM),
+        (Some(_), Some(d)) if d.host.exists() => Err(EEXIST),
+        (Some(_), Some(d)) if !d.writable => Err(EACCES),
+        (Some(s), Some(d)) => std::fs::hard_link(&s.host, &d.host).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => ENOENT,
+            std::io::ErrorKind::AlreadyExists => EEXIST,
+            _ => EACCES,
+        }),
+        _ => Err(ENOENT),
+    };
+    match r {
+        Ok(()) => m.ret_i32(0),
+        Err(e) => {
+            set_errno(m, e);
+            m.ret_i32(-1);
+        }
+    }
+}
+
+fn setsid(m: &mut Machine) {
+    set_errno(m, EPERM);
+    m.ret_i32(-1);
+}
+
+fn getloadavg(m: &mut Machine) {
+    let (out, n): (GuestPtr, i32) = m.args();
+    if n < 0 {
+        m.ret_i32(-1);
+        return;
+    }
+    let count = n.min(3);
+    let load = m.threads.list.len() as f64;
+    for i in 0..count as u32 {
+        m.mem_mut().write_u64(out + i * 8, load.to_bits());
+    }
+    m.ret_i32(count);
+}
+
+pub fn h_errno_cell(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.h_errno_cell == 0 {
+        let cell = m.alloc_static(4);
+        let v = m.fw.libc.h_errno;
+        m.mem_mut().write_u32(cell, v as u32);
+        m.fw.libc.h_errno_cell = cell;
+    }
+    m.fw.libc.h_errno_cell
+}
+
+pub fn set_h_errno(m: &mut Machine, v: i32) {
+    m.fw.libc.h_errno = v;
+    let cell = m.fw.libc.h_errno_cell;
+    if cell != 0 {
+        m.mem_mut().write_u32(cell, v as u32);
+    }
+}
+
+pub fn h_errno(m: &mut Machine) -> i32 {
+    let cell = m.fw.libc.h_errno_cell;
+    if cell != 0 {
+        m.fw.libc.h_errno = m.mem().read_i32(cell);
+    }
+    m.fw.libc.h_errno
 }
 
 fn denied(m: &mut Machine) {
@@ -1716,7 +1861,9 @@ mod tests {
         assert_eq!(b.read_cstr(name), "localhost");
         let other = b.bytes(&[192, 0, 2, 1]);
         assert_eq!(b.call_u32("_gethostbyaddr", &[other, 4, 2]), 0);
-        assert_eq!(b.m.fw.libc.h_errno, 1);
+        assert_eq!(super::h_errno(&mut b.m), 1);
+        let cell = super::h_errno_cell(&mut b.m);
+        assert_eq!(b.read_u32(cell), 1);
         let buf = b.alloc(64);
         assert_eq!(b.call_u32("_getdomainname", &[buf, 64]), 0);
         let host = crate::uikit::device_model();

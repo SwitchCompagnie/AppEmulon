@@ -325,6 +325,9 @@ pub fn begin_catch(m: &mut Machine, block: GuestPtr) -> GuestPtr {
         }
         _ => m.fw.libc.caught.push(crate::libc::Caught { block, count: 1, rethrown: false }),
     }
+    if m.fw.libc.unwinding == block {
+        m.fw.libc.unwinding = 0;
+    }
     thrown_ptr(m, block)
 }
 

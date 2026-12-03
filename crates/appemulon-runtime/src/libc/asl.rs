@@ -30,6 +30,8 @@ pub struct State {
     filters: HashMap<GuestPtr, u32>,
     #[serde(default)]
     outputs: HashMap<GuestPtr, Vec<OutputFile>>,
+    #[serde(default)]
+    ident: GuestPtr,
 }
 
 const DEFAULT_FILTER: u32 = 0x3f;
@@ -461,13 +463,25 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_asl_get", asl_get),
     ("_asl_key", asl_key),
     ("_syslog", syslog),
+    ("_openlog", openlog),
+    ("_closelog", closelog),
 ];
+
+fn openlog(m: &mut Machine) {
+    let (ident, _option, _facility): (GuestPtr, i32, i32) = m.args();
+    m.fw.libc.asl.ident = ident;
+}
+
+fn closelog(m: &mut Machine) {
+    m.fw.libc.asl.ident = 0;
+}
 
 fn syslog(m: &mut Machine) {
     let (_prio, fmt, mut va): (i32, GuestPtr, VaList) = m.args();
     let f = m.mem().cstr_bytes(fmt).to_vec();
     let mut out = super::printf::format(m, &f, &mut va, false);
-    let name = exe_name(m);
+    let ident = m.fw.libc.asl.ident;
+    let name = if ident == 0 { exe_name(m) } else { m.mem().cstr(ident) };
     let mut line = format!("{name}[4242] ").into_bytes();
     line.append(&mut out);
     if line.last() != Some(&b'\n') {

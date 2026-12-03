@@ -252,6 +252,19 @@ fn ns_search_path(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn ns_allocate_memory_pages(m: &mut Machine) {
+    let (bytes,): (u32,) = m.args();
+    let size = bytes.max(1).next_multiple_of(0x1000);
+    let p = crate::libc::stdlib::guest_alloc(m, size);
+    m.mem_mut().fill(p, 0, size);
+    m.ret_u32(p);
+}
+
+fn ns_deallocate_memory_pages(m: &mut Machine) {
+    let (p, _bytes): (GuestPtr, u32) = m.args();
+    crate::libc::stdlib::release_block(m, p, "NSDeallocateMemoryPages");
+}
+
 fn ns_home_directory(m: &mut Machine) {
     let h = m.fs.guest_home().to_string();
     let r = string::new_autoreleased(m, &h);
@@ -415,6 +428,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_NSProtocolFromString", ns_protocol_from_string),
     ("_NSSearchPathForDirectoriesInDomains", ns_search_path),
     ("_NSHomeDirectory", ns_home_directory),
+    ("_NSAllocateMemoryPages", ns_allocate_memory_pages),
+    ("_NSDeallocateMemoryPages", ns_deallocate_memory_pages),
     ("_NSTemporaryDirectory", ns_temporary_directory),
     ("_NSSetUncaughtExceptionHandler", ns_set_uncaught_exception_handler),
     ("_NSGetUncaughtExceptionHandler", ns_get_uncaught_exception_handler),
