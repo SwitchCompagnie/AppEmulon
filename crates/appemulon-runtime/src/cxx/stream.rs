@@ -1145,6 +1145,39 @@ fn is_sentry_ctor(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn is_ignore(m: &mut Machine) {
+    let (is, n, delim): (GuestPtr, i32, i32) = m.args();
+    let ios = ios_of(m, is);
+    set_gcount(m, is, 0);
+    if state(m, ios) & (BADBIT | FAILBIT | EOFBIT) != 0 {
+        add_state(m, ios, FAILBIT);
+        m.ret_u32(is);
+        return;
+    }
+    let mut count = 0i32;
+    while n == i32::MAX || count < n {
+        match read_byte(m, ios) {
+            Some(c) => {
+                count += 1;
+                if delim != EOF && c as i32 == delim {
+                    break;
+                }
+            }
+            None => {
+                add_state(m, ios, EOFBIT);
+                break;
+            }
+        }
+    }
+    set_gcount(m, is, count as u32);
+    m.ret_u32(is);
+}
+
+fn ios_narrow(m: &mut Machine) {
+    let (_ios, c, _default): (GuestPtr, u32, u32) = m.args();
+    m.ret_u32(c & 0xff);
+}
+
 fn is_get_int(m: &mut Machine) {
     let (is,): (GuestPtr,) = m.args();
     let ios = ios_of(m, is);
@@ -3013,6 +3046,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZTv0_n12_NSdD0Ev", istream_thunk_d0),
     ("__ZNSt19basic_ostringstreamIcSt11char_traitsIcESaIcEE3strERKSs", osstream_set_str),
     ("__ZNSi3getEv", is_get_int),
+    ("__ZNSi6ignoreEii", is_ignore),
+    ("__ZNKSt9basic_iosIcSt11char_traitsIcEE6narrowEcc", ios_narrow),
     ("__ZNSi3getERSt15basic_streambufIcSt11char_traitsIcEEc", is_get_streambuf_delim),
     ("__ZNSi3getERSt15basic_streambufIcSt11char_traitsIcEE", is_get_streambuf),
     ("__ZNSi4peekEv", is_peek),

@@ -831,6 +831,22 @@ fn compare_range_cstr(m: &mut Machine) {
     m.ret_i32(cmp(&a, &b));
 }
 
+fn compare_range_cstr_n(m: &mut Machine) {
+    let (s, pos, n, c, n2): (GuestPtr, u32, u32, GuestPtr, u32) = m.args();
+    let a = sub_range(m, s, pos, n, "basic_string::compare");
+    let b = m.mem().bytes(c, n2).to_vec();
+    m.ret_i32(cmp(&a, &b));
+}
+
+fn insert_fill(m: &mut Machine) {
+    let (s, pos, n, c): (GuestPtr, u32, u32, u32) = m.args();
+    if pos > length(m, s) {
+        super::except::throw_std(m, "St12out_of_range", "basic_string::insert");
+    }
+    replace_bytes(m, s, pos, 0, &vec![c as u8; n as usize]);
+    m.ret_u32(s);
+}
+
 fn compare_range_str(m: &mut Machine) {
     let (s, pos, n, o): (GuestPtr, u32, u32, GuestPtr) = m.args();
     let a = sub_range(m, s, pos, n, "basic_string::compare");
@@ -921,6 +937,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZSt21__throw_runtime_errorPKc", throw_runtime_error),
     ("__ZNKSs16find_last_not_ofEcm", find_last_not_of_char),
     ("__ZNKSs7compareEmmPKc", compare_range_cstr),
+    ("__ZNKSs7compareEmmPKcm", compare_range_cstr_n),
+    ("__ZNSs6insertEmmc", insert_fill),
     ("__ZNKSs7compareEmmRKSs", compare_range_str),
     ("__ZNSs4swapERSs", swap),
     ("__ZNSs6appendEmc", append_fill),
