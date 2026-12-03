@@ -72,6 +72,8 @@ enum Facet {
     NumpunctWchar,
     CodecvtChar,
     CollateChar,
+    NumGetChar,
+    NumPutChar,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -102,10 +104,11 @@ fn sign_char(c: u32) -> u32 {
 
 fn classic(m: &mut Machine) -> GuestPtr {
     if m.fw.cxx.libcxx_io.classic == 0 {
-        let p = m.alloc_static(8);
+        let p = m.alloc_static(12);
         let name = m.alloc_static_cstr("C");
         m.mem_mut().write_u32(p, 1);
         m.mem_mut().write_u32(p + 4, name);
+        m.mem_mut().write_u32(p + 8, p);
         m.fw.cxx.libcxx_io.classic = p;
     }
     m.fw.cxx.libcxx_io.classic
@@ -144,6 +147,14 @@ fn id_codecvt_char(m: &mut Machine) -> GuestPtr {
 
 fn id_collate_char(m: &mut Machine) -> GuestPtr {
     facet_id(m, Facet::CollateChar)
+}
+
+fn id_num_get_char(m: &mut Machine) -> GuestPtr {
+    facet_id(m, Facet::NumGetChar)
+}
+
+fn id_num_put_char(m: &mut Machine) -> GuestPtr {
+    facet_id(m, Facet::NumPutChar)
 }
 
 fn facet_dtor(m: &mut Machine) {
@@ -429,6 +440,321 @@ fn coll_hash(m: &mut Machine) {
     m.ret_u32(h);
 }
 
+fn it_peek(m: &mut Machine, sb: &mut GuestPtr) -> Option<u8> {
+    if *sb == 0 {
+        return None;
+    }
+    let c = sgetc(m, *sb);
+    if c == EOF {
+        *sb = 0;
+        None
+    } else {
+        Some(c as u8)
+    }
+}
+
+fn int_base(flags: u32) -> u32 {
+    match flags & (F_DEC | F_OCT | F_HEX) {
+        F_OCT => 8,
+        F_HEX => 16,
+        0 => 0,
+        _ => 10,
+    }
+}
+
+fn scan_integral(m: &mut Machine, sb: &mut GuestPtr, base: u32) -> Vec<u8> {
+    let atoms = b"0123456789abcdefABCDEFxX+-";
+    let mut a: Vec<u8> = Vec::new();
+    while let Some(ch) = it_peek(m, sb) {
+        if a.is_empty() && (ch == b'+' || ch == b'-') {
+            a.push(ch);
+            sbumpc(m, *sb);
+            continue;
+        }
+        let Some(f) = atoms.iter().position(|x| *x == ch) else { break };
+        if f >= 24 {
+            break;
+        }
+        match base {
+            8 | 10 if f >= base as usize => break,
+            16 if f >= 22 => {
+                if !a.is_empty() && a.len() <= 2 && *a.last().unwrap_or(&0) == b'0' {
+                    a.push(ch);
+                    sbumpc(m, *sb);
+                    continue;
+                }
+                break;
+            }
+            _ => {}
+        }
+        a.push(ch);
+        sbumpc(m, *sb);
+    }
+    a
+}
+
+fn scan_float(m: &mut Machine, sb: &mut GuestPtr) -> Vec<u8> {
+    let mut a: Vec<u8> = Vec::new();
+    while let Some(ch) = it_peek(m, sb) {
+        let ok = match ch {
+            b'+' | b'-' => a.is_empty() || matches!(a.last(), Some(b'e' | b'E' | b'p' | b'P')),
+            b'.' => !a.contains(&b'.'),
+            _ => b"0123456789abcdefABCDEFxXpPiInN".contains(&ch),
+        };
+        if !ok {
+            break;
+        }
+        a.push(ch);
+        sbumpc(m, *sb);
+    }
+    a
+}
+
+fn to_signed(a: &[u8], base: u32, bits: u32, err: &mut u32) -> i128 {
+    let max = (1i128 << (bits - 1)) - 1;
+    let min = -max - 1;
+    match parse_integral(a, base) {
+        None => {
+            *err |= FAILBIT;
+            0
+        }
+        Some((neg, mag)) => {
+            let v = if neg { -(mag as i128) } else { mag as i128 };
+            if v < min {
+                *err |= FAILBIT;
+                min
+            } else if v > max {
+                *err |= FAILBIT;
+                max
+            } else {
+                v
+            }
+        }
+    }
+}
+
+fn to_unsigned(a: &[u8], base: u32, bits: u32, err: &mut u32) -> u128 {
+    let max = (1u128 << bits) - 1;
+    match parse_integral(a, base) {
+        None => {
+            *err |= FAILBIT;
+            0
+        }
+        Some((_, mag)) if mag > max => {
+            *err |= FAILBIT;
+            max
+        }
+        Some((neg, mag)) => {
+            if neg {
+                mag.wrapping_neg() & max
+            } else {
+                mag
+            }
+        }
+    }
+}
+
+fn parse_float_atoms(a: &[u8], err: &mut u32) -> f64 {
+    let (v, n) = crate::libc::parse_float_prefix(a);
+    if a.is_empty() || n != a.len() {
+        *err |= FAILBIT;
+        0.0
+    } else {
+        v
+    }
+}
+
+fn store_sized(m: &mut Machine, out: GuestPtr, size: u32, v: u64) {
+    match size {
+        2 => m.mem_mut().write_u16(out, v as u16),
+        4 => m.mem_mut().write_u32(out, v as u32),
+        _ => m.mem_mut().write_u64(out, v),
+    }
+}
+
+fn ng_finish(m: &mut Machine, mut it: GuestPtr, end: GuestPtr, errp: GuestPtr, mut err: u32) {
+    let in_eof = it_peek(m, &mut it).is_none();
+    let mut e = end;
+    let end_eof = it_peek(m, &mut e).is_none();
+    if in_eof == end_eof {
+        err |= EOFBIT;
+    }
+    if err != 0 {
+        let old = m.mem().read_u32(errp);
+        m.mem_mut().write_u32(errp, old | err);
+    }
+    m.ret_u32(it);
+}
+
+fn ng_integral(m: &mut Machine, size: u32, signed: bool) {
+    let (_this, inp, end, ios, errp, out): (GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let base = int_base(flags);
+    let mut it = inp;
+    let a = scan_integral(m, &mut it, base);
+    let mut err = 0;
+    let v = if signed { to_signed(&a, base, size * 8, &mut err) as u64 } else { to_unsigned(&a, base, size * 8, &mut err) as u64 };
+    store_sized(m, out, size, v);
+    ng_finish(m, it, end, errp, err);
+}
+
+fn ng_long(m: &mut Machine) {
+    ng_integral(m, 4, true)
+}
+
+fn ng_longlong(m: &mut Machine) {
+    ng_integral(m, 8, true)
+}
+
+fn ng_ushort(m: &mut Machine) {
+    ng_integral(m, 2, false)
+}
+
+fn ng_uint(m: &mut Machine) {
+    ng_integral(m, 4, false)
+}
+
+fn ng_ulonglong(m: &mut Machine) {
+    ng_integral(m, 8, false)
+}
+
+fn ng_bool(m: &mut Machine) {
+    let (_this, inp, end, ios, errp, out): (GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let mut it = inp;
+    let mut err = 0;
+    let v = if flags & F_BOOLALPHA == 0 {
+        let base = int_base(flags);
+        let a = scan_integral(m, &mut it, base);
+        match to_signed(&a, base, 32, &mut err) {
+            0 => false,
+            1 => true,
+            _ => {
+                err |= FAILBIT;
+                true
+            }
+        }
+    } else {
+        let names: [&[u8]; 2] = [b"true", b"false"];
+        let mut got: Vec<u8> = Vec::new();
+        while let Some(ch) = it_peek(m, &mut it) {
+            got.push(ch);
+            if !names.iter().any(|n| n.starts_with(&got)) {
+                got.pop();
+                break;
+            }
+            sbumpc(m, it);
+            if names.iter().any(|n| *n == &got[..]) {
+                break;
+            }
+        }
+        if got == names[0] {
+            true
+        } else {
+            if got != names[1] {
+                err |= FAILBIT;
+            }
+            false
+        }
+    };
+    m.mem_mut().write_u8(out, v as u8);
+    ng_finish(m, it, end, errp, err);
+}
+
+fn ng_floating(m: &mut Machine, size: u32) {
+    let (_this, inp, end, _ios, errp, out): (GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let mut it = inp;
+    let a = scan_float(m, &mut it);
+    let mut err = 0;
+    let v = parse_float_atoms(&a, &mut err);
+    if size == 4 {
+        let f = v as f32;
+        if f.is_infinite() && v.is_finite() {
+            err |= FAILBIT;
+        }
+        m.mem_mut().write_u32(out, f.to_bits());
+    } else {
+        m.mem_mut().write_u64(out, v.to_bits());
+    }
+    ng_finish(m, it, end, errp, err);
+}
+
+fn ng_float(m: &mut Machine) {
+    ng_floating(m, 4)
+}
+
+fn ng_double(m: &mut Machine) {
+    ng_floating(m, 8)
+}
+
+fn ng_pointer(m: &mut Machine) {
+    let (_this, inp, end, _ios, errp, out): (GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let mut it = inp;
+    let a = scan_integral(m, &mut it, 16);
+    let mut err = 0;
+    let v = to_unsigned(&a, 16, 32, &mut err) as u32;
+    m.mem_mut().write_u32(out, v);
+    ng_finish(m, it, end, errp, err);
+}
+
+fn put_formatted(m: &mut Machine, sb: GuestPtr, ios: GuestPtr, fill: u32, body: &[u8]) {
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let width = m.mem().read_i32(ios + IOS_WIDTH);
+    m.mem_mut().write_u32(ios + IOS_WIDTH, 0);
+    let out = pad_body(body, flags, width, fill as u8);
+    let r = if sb != 0 && sputn(m, sb, &out) as usize == out.len() { sb } else { 0 };
+    m.ret_u32(r);
+}
+
+fn npt_bool(m: &mut Machine) {
+    let (_this, sb, ios, fill, v): (GuestPtr, GuestPtr, GuestPtr, u32, bool) = m.args();
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let body = if flags & F_BOOLALPHA != 0 { (if v { &b"true"[..] } else { &b"false"[..] }).to_vec() } else { format_int(flags, Some(v as i64), v as u64) };
+    put_formatted(m, sb, ios, fill, &body);
+}
+
+fn npt_long(m: &mut Machine) {
+    let (_this, sb, ios, fill, v): (GuestPtr, GuestPtr, GuestPtr, u32, i32) = m.args();
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let body = format_int(flags, Some(v as i64), v as u32 as u64);
+    put_formatted(m, sb, ios, fill, &body);
+}
+
+fn npt_longlong(m: &mut Machine) {
+    let (_this, sb, ios, fill, v): (GuestPtr, GuestPtr, GuestPtr, u32, i64) = m.args();
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let body = format_int(flags, Some(v), v as u64);
+    put_formatted(m, sb, ios, fill, &body);
+}
+
+fn npt_ulong(m: &mut Machine) {
+    let (_this, sb, ios, fill, v): (GuestPtr, GuestPtr, GuestPtr, u32, u32) = m.args();
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let body = format_int(flags, None, v as u64);
+    put_formatted(m, sb, ios, fill, &body);
+}
+
+fn npt_ulonglong(m: &mut Machine) {
+    let (_this, sb, ios, fill, v): (GuestPtr, GuestPtr, GuestPtr, u32, u64) = m.args();
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let body = format_int(flags, None, v);
+    put_formatted(m, sb, ios, fill, &body);
+}
+
+fn npt_double(m: &mut Machine) {
+    let (_this, sb, ios, fill, v): (GuestPtr, GuestPtr, GuestPtr, u32, f64) = m.args();
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let prec = m.mem().read_i32(ios + IOS_PRECISION);
+    let body = format_float(flags, prec, v);
+    put_formatted(m, sb, ios, fill, &body);
+}
+
+fn npt_pointer(m: &mut Machine) {
+    let (_this, sb, ios, fill, v): (GuestPtr, GuestPtr, GuestPtr, u32, u32) = m.args();
+    let body = format!("{v:#x}").into_bytes();
+    put_formatted(m, sb, ios, fill, &body);
+}
+
 fn facet_vtable(m: &mut Machine, key: &'static str, fns: &[(&'static str, HostFn)]) -> GuestPtr {
     if let Some(v) = m.fw.cxx.libcxx_io.vtables.get(key) {
         return *v;
@@ -529,6 +855,37 @@ fn make_facet(m: &mut Machine, f: Facet) -> GuestPtr {
             ],
             8,
         ),
+        Facet::NumGetChar => (
+            "num_get<char>",
+            &[
+                ("num_get<char>::do_get(bool&)", ng_bool),
+                ("num_get<char>::do_get(long&)", ng_long),
+                ("num_get<char>::do_get(long long&)", ng_longlong),
+                ("num_get<char>::do_get(unsigned short&)", ng_ushort),
+                ("num_get<char>::do_get(unsigned int&)", ng_uint),
+                ("num_get<char>::do_get(unsigned long&)", ng_uint),
+                ("num_get<char>::do_get(unsigned long long&)", ng_ulonglong),
+                ("num_get<char>::do_get(float&)", ng_float),
+                ("num_get<char>::do_get(double&)", ng_double),
+                ("num_get<char>::do_get(long double&)", ng_double),
+                ("num_get<char>::do_get(void*&)", ng_pointer),
+            ],
+            8,
+        ),
+        Facet::NumPutChar => (
+            "num_put<char>",
+            &[
+                ("num_put<char>::do_put(bool)", npt_bool),
+                ("num_put<char>::do_put(long)", npt_long),
+                ("num_put<char>::do_put(long long)", npt_longlong),
+                ("num_put<char>::do_put(unsigned long)", npt_ulong),
+                ("num_put<char>::do_put(unsigned long long)", npt_ulonglong),
+                ("num_put<char>::do_put(double)", npt_double),
+                ("num_put<char>::do_put(long double)", npt_double),
+                ("num_put<char>::do_put(const void*)", npt_pointer),
+            ],
+            8,
+        ),
     };
     let vt = facet_vtable(m, key, fns);
     let p = m.alloc_static(size);
@@ -592,6 +949,36 @@ fn locale_copy(m: &mut Machine) {
 fn locale_dtor(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     m.ret_u32(this);
+}
+
+fn locale_classic(m: &mut Machine) {
+    let c = classic(m);
+    m.ret_u32(c + 8);
+}
+
+fn locale_name_of(m: &Machine, loc: GuestPtr) -> String {
+    let imp = m.mem().read_u32(loc);
+    let n = m.mem().read_u32(imp + 4);
+    if n == 0 { "*".to_string() } else { m.mem().cstr(n) }
+}
+
+fn locale_name(m: &mut Machine) {
+    let (dest, this): (GuestPtr, GuestPtr) = m.args();
+    let n = locale_name_of(m, this);
+    libcxx::construct(m, dest, n.as_bytes());
+}
+
+fn locale_eq(m: &mut Machine) {
+    let (this, other): (GuestPtr, GuestPtr) = m.args();
+    let same = m.mem().read_u32(this) == m.mem().read_u32(other);
+    let a = locale_name_of(m, this);
+    let b = locale_name_of(m, other);
+    m.ret_bool(same || (a != "*" && a == b));
+}
+
+fn facet_on_zero_shared(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    vcall(m, this, 1, &[]);
 }
 
 fn locale_has_facet(m: &mut Machine) {
@@ -1186,16 +1573,21 @@ fn padding_point(body: &[u8], flags: u32) -> usize {
     }
 }
 
-fn pad_and_output(m: &mut Machine, ios: GuestPtr, body: &[u8]) -> bool {
-    let flags = m.mem().read_u32(ios + IOS_FLAGS);
-    let width = m.mem().read_i32(ios + IOS_WIDTH);
-    let fill = fill_char(m, ios);
+fn pad_body(body: &[u8], flags: u32, width: i32, fill: u8) -> Vec<u8> {
     let at = padding_point(body, flags);
     let pad = if width > 0 && width as usize > body.len() { width as usize - body.len() } else { 0 };
     let mut out = Vec::with_capacity(body.len() + pad);
     out.extend_from_slice(&body[..at]);
     out.extend(std::iter::repeat_n(fill, pad));
     out.extend_from_slice(&body[at..]);
+    out
+}
+
+fn pad_and_output(m: &mut Machine, ios: GuestPtr, body: &[u8]) -> bool {
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let width = m.mem().read_i32(ios + IOS_WIDTH);
+    let fill = fill_char(m, ios);
+    let out = pad_body(body, flags, width, fill);
     m.mem_mut().write_u32(ios + IOS_WIDTH, 0);
     let sb = m.mem().read_u32(ios + IOS_RDBUF);
     sputn(m, sb, &out) as usize == out.len()
@@ -1379,66 +1771,12 @@ fn is_int(m: &mut Machine) {
         return;
     }
     let flags = m.mem().read_u32(ios + IOS_FLAGS);
-    let base = match flags & (F_DEC | F_OCT | F_HEX) {
-        F_OCT => 8,
-        F_HEX => 16,
-        0 => 0,
-        _ => 10,
-    };
-    let sb = m.mem().read_u32(ios + IOS_RDBUF);
-    let atoms = b"0123456789abcdefABCDEFxX+-";
-    let mut a: Vec<u8> = Vec::new();
-    let mut at_eof = false;
-    loop {
-        let c = sgetc(m, sb);
-        if c == EOF {
-            at_eof = true;
-            break;
-        }
-        let ch = c as u8;
-        if a.is_empty() && (ch == b'+' || ch == b'-') {
-            a.push(ch);
-            sbumpc(m, sb);
-            continue;
-        }
-        let Some(f) = atoms.iter().position(|x| *x == ch) else { break };
-        if f >= 24 {
-            break;
-        }
-        match base {
-            8 | 10 if f >= base as usize => break,
-            16 if f >= 22 => {
-                if !a.is_empty() && a.len() <= 2 && *a.last().unwrap_or(&0) == b'0' {
-                    a.push(ch);
-                    sbumpc(m, sb);
-                    continue;
-                }
-                break;
-            }
-            _ => {}
-        }
-        a.push(ch);
-        sbumpc(m, sb);
-    }
+    let base = int_base(flags);
+    let mut sb = m.mem().read_u32(ios + IOS_RDBUF);
+    let a = scan_integral(m, &mut sb, base);
+    let at_eof = sb == 0;
     let mut err = 0;
-    let value: i32 = match parse_integral(&a, base) {
-        None => {
-            err |= FAILBIT;
-            0
-        }
-        Some((neg, mag)) => {
-            let v = if neg { -(mag as i128) } else { mag as i128 };
-            if v < i32::MIN as i128 {
-                err |= FAILBIT;
-                i32::MIN
-            } else if v > i32::MAX as i128 {
-                err |= FAILBIT;
-                i32::MAX
-            } else {
-                v as i32
-            }
-        }
-    };
+    let value = to_signed(&a, base, 32, &mut err) as i32;
     if at_eof {
         err |= EOFBIT;
     }
@@ -1487,6 +1825,10 @@ pub fn type_info_shape(key: &str) -> Option<(&'static str, Vec<(&'static str, i3
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSt3__16locale9has_facetERNS0_2idE", locale_has_facet),
     ("__ZNKSt3__16locale9use_facetERNS0_2idE", locale_use_facet),
+    ("__ZNKSt3__16locale4nameEv", locale_name),
+    ("__ZNKSt3__16localeeqERKS0_", locale_eq),
+    ("__ZNSt3__16locale7classicEv", locale_classic),
+    ("__ZNSt3__16locale5facet16__on_zero_sharedEv", facet_on_zero_shared),
     ("__ZNKSt3__18ios_base6getlocEv", ios_getloc),
     ("__ZNSt3__16localeC1EPKc", locale_named),
     ("__ZNSt3__16localeC2EPKc", locale_named),
@@ -1559,9 +1901,106 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__ZNSt3__18numpunctIwE2idE", id_numpunct_wchar),
     ("__ZNSt3__17codecvtIcc11__mbstate_tE2idE", id_codecvt_char),
     ("__ZNSt3__17collateIcE2idE", id_collate_char),
+    ("__ZNSt3__17num_getIcNS_19istreambuf_iteratorIcNS_11char_traitsIcEEEEE2idE", id_num_get_char),
+    ("__ZNSt3__17num_putIcNS_19ostreambuf_iteratorIcNS_11char_traitsIcEEEEE2idE", id_num_put_char),
     ("__ZTINSt3__115basic_streambufIcNS_11char_traitsIcEEEE", ti_streambuf),
     ("__ZTINSt3__113basic_istreamIcNS_11char_traitsIcEEEE", ti_istream),
     ("__ZTINSt3__113basic_ostreamIcNS_11char_traitsIcEEEE", ti_ostream),
     ("__ZTINSt3__114basic_iostreamIcNS_11char_traitsIcEEEE", ti_iostream),
     ("__ZTVNSt3__113basic_istreamIcNS_11char_traitsIcEEEE", vt_istream),
 ];
+
+#[cfg(test)]
+mod num_facet_tests {
+    use super::*;
+    use crate::testbench::Bench;
+
+    const NUM_GET: &str = "__ZNSt3__17num_getIcNS_19istreambuf_iteratorIcNS_11char_traitsIcEEEEE2idE";
+    const NUM_PUT: &str = "__ZNSt3__17num_putIcNS_19ostreambuf_iteratorIcNS_11char_traitsIcEEEEE2idE";
+
+    fn facet_of(b: &mut Bench, id_sym: &str) -> GuestPtr {
+        let loc = b.alloc(4);
+        b.call_u32("__ZNSt3__16localeC1Ev", &[loc]);
+        let id = crate::dyld::resolve_symbol(&mut b.m, id_sym).unwrap_or_else(|e| panic!("{id_sym}: {e}"));
+        b.call_u32("__ZNKSt3__16locale9use_facetERNS0_2idE", &[loc, id])
+    }
+
+    fn slot(b: &Bench, f: GuestPtr, i: u32) -> GuestPtr {
+        let vt = b.read_u32(f);
+        b.read_u32(vt + (3 + i) * 4)
+    }
+
+    fn stream(b: &mut Bench) -> (GuestPtr, GuestPtr) {
+        let sb = b.alloc(SB_SIZE);
+        b.call_u32("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEEC2Ev", &[sb]);
+        let ios = b.alloc(IOS_SIZE);
+        b.call_u32("__ZNSt3__18ios_base4initEPv", &[ios, sb]);
+        (sb, ios)
+    }
+
+    fn feed(b: &mut Bench, sb: GuestPtr, text: &str) {
+        let p = b.bytes(text.as_bytes());
+        b.m.mem_mut().write_u32(sb + 8, p);
+        b.m.mem_mut().write_u32(sb + SB_GPTR, p);
+        b.m.mem_mut().write_u32(sb + SB_EGPTR, p + text.len() as u32);
+    }
+
+    #[test]
+    fn libcxx_num_get_parses_through_facet() {
+        let mut b = Bench::new();
+        let f = facet_of(&mut b, NUM_GET);
+        let (sb, ios) = stream(&mut b);
+        let err = b.alloc(4);
+        let out = b.alloc(8);
+        b.m.mem_mut().write_u32(err, 0);
+        feed(&mut b, sb, "-42 ");
+        let it = b.m.call_guest(slot(&b, f, 1), &[f, sb, 0, ios, err, out]).0;
+        assert_eq!(it, sb);
+        assert_eq!(b.read_u32(out) as i32, -42);
+        assert_eq!(b.read_u32(err), 0);
+        feed(&mut b, sb, "3.25e2");
+        b.m.call_guest(slot(&b, f, 8), &[f, sb, 0, ios, err, out]);
+        let lo = b.read_u32(out) as u64;
+        let hi = b.read_u32(out + 4) as u64;
+        assert_eq!(f64::from_bits(lo | (hi << 32)), 325.0);
+        assert_eq!(b.read_u32(err), EOFBIT);
+        b.m.mem_mut().write_u32(err, 0);
+        feed(&mut b, sb, "99999999999");
+        b.m.call_guest(slot(&b, f, 1), &[f, sb, 0, ios, err, out]);
+        assert_eq!(b.read_u32(out) as i32, i32::MAX);
+        assert_eq!(b.read_u32(err), FAILBIT | EOFBIT);
+        b.m.mem_mut().write_u32(err, 0);
+        b.m.mem_mut().write_u32(ios + IOS_FLAGS, F_BOOLALPHA | F_DEC);
+        feed(&mut b, sb, "false!");
+        b.m.call_guest(slot(&b, f, 0), &[f, sb, 0, ios, err, out]);
+        assert_eq!(b.read(out, 1)[0], 0);
+        assert_eq!(b.read_u32(err), 0);
+        b.m.mem_mut().write_u32(ios + IOS_FLAGS, F_HEX);
+        feed(&mut b, sb, "ff ");
+        b.m.call_guest(slot(&b, f, 3), &[f, sb, 0, ios, err, out]);
+        assert_eq!(b.read(out, 2), vec![0xff, 0]);
+    }
+
+    #[test]
+    fn libcxx_num_put_formats_through_facet() {
+        let mut b = Bench::new();
+        let f = facet_of(&mut b, NUM_PUT);
+        let (sb, ios) = stream(&mut b);
+        let buf = b.alloc(64);
+        b.m.mem_mut().write_u32(sb + 20, buf);
+        b.m.mem_mut().write_u32(sb + SB_PPTR, buf);
+        b.m.mem_mut().write_u32(sb + SB_EPPTR, buf + 64);
+        b.m.mem_mut().write_u32(ios + IOS_WIDTH, 6);
+        let it = b.m.call_guest(slot(&b, f, 1), &[f, sb, ios, b'*' as u32, (-42i32) as u32]).0;
+        assert_eq!(it, sb);
+        let v = 2.5f64.to_bits();
+        b.m.call_guest(slot(&b, f, 5), &[f, sb, ios, b' ' as u32, v as u32, (v >> 32) as u32]);
+        b.m.mem_mut().write_u32(ios + IOS_FLAGS, F_HEX | F_SHOWBASE);
+        b.m.call_guest(slot(&b, f, 4), &[f, sb, ios, b' ' as u32, 255, 0]);
+        b.m.mem_mut().write_u32(ios + IOS_FLAGS, F_BOOLALPHA);
+        b.m.call_guest(slot(&b, f, 0), &[f, sb, ios, b' ' as u32, 1]);
+        let end = b.read_u32(sb + SB_PPTR);
+        assert_eq!(b.read(buf, end - buf), b"***-422.50xfftrue".to_vec());
+        assert_eq!(b.read_u32(ios + IOS_WIDTH), 0);
+    }
+}
