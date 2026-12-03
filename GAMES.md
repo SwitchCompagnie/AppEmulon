@@ -192,8 +192,9 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Micro Machines | 1.0.0 | 2/10 | Stays on its first screen | auto | 294: `_AudioSessionGetPropertySize`, `_CFReadStreamCreateWithFile`, … |
 | MicroPool | 1.0 | 2/10 | Stays on its first screen | auto | 1: `_NSCopyObject` |
 | SAS 3 | 1.3.5 | 2/10 | Stays on its first screen | auto | 15: `@selector(aDate)`, `@selector(editButtonItem)`, … |
+| ４２８ ～封鎖された渋谷で～ | 1.0.1 | 2/10 | Not run yet: loads, 10 features not implemented (_OSMemoryNotificationCurrentLevel, ___vsprintf_chk, @selector(TransWipeAlphaMovie) and 7 more) | auto | 10: `_OSMemoryNotificationCurrentLevel`, `___vsprintf_chk`, … |
 | Galaxy Life: Pocket Adventures | 35.1 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
-| FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 177: `_NSDefaultMallocZone`, `_NSZoneMalloc`, … |
+| FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 176: `_NSDefaultMallocZone`, `_NSZoneMalloc`, … |
 | Mafia Wars | 1.73 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 16: `_UIRectClip`, `_UIRectFrame`, … |
 | CityVille Hometown | 1.035.14141 | 1/10 | Starts, then stops at its "connection lost" screen (online-only game) | by hand | 47: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | The Sims FreePlay | 1.0.1 | 1/10 | Starts, then stops at its "unable to connect" screen (online-only game) | by hand | 46: `__ZNSolsEPKv`, `___stpcpy_chk`, … |
@@ -203,7 +204,6 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Kingdoms | 1.0.4 | 1/10 | Stops: message retain sent to invalid object 0x1067dd30 (isa 0x139a57e0) | auto | 139: `_CTRadioAccessTechnologyCDMA1x`, `_CTRadioAccessTechnologyCDMAEVDORev0`, … |
 | Spooky Pop | 0.2.10 | 1/10 | Needs its online service | auto | 94: `_ACFacebookAppIdKey`, `_ACFacebookAudienceEveryone`, … |
 | Geometry Dash Meltdown | 1.00 | 1/10 | Stops: uncaught exception 'NSInvalidArgumentException', reason: '*** -[AVAssetWriter addInput:]… | auto | 176: `_CVMetalTextureGetTexture`, `_UIViewNoIntrinsicMetric`, … |
-| ４２８ ～封鎖された渋谷で～ | 1.0.1 | 1/10 | Not run yet: loads, may stop: 1 core functions not implemented (_UIScrollViewDecelerationRateFast) | auto | 12: `_OSMemoryNotificationCurrentLevel`, `_UIScrollViewDecelerationRateFast`, … |
 | BMW Motorsport Magazine | 1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Bloons TD Battles | 1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Bubble Birds HD 2.0 | 1.0 | 0/10 | Encrypted (FairPlay) | auto |  |

@@ -1030,7 +1030,7 @@ frames = 600
 verified = true
 reference = true
 missing = ["_NSDefaultMallocZone", "_NSZoneMalloc", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(actionId)", "@selector(allowedItems)", "@selector(allowedKeyword)", "@selector(assetComponentName)", "@selector(assetComponentNames)", "@selector(awakeAfterUsingCoder:)", "@selector(categoryId)", "@selector(containerDefinition)", "@selector(contentStretch)", "@selector(defaultFriendAction)", "@selector(defaultItems)", "@selector(defaultPlayerAction)", "@selector(defaultState)", "@selector(definitionId)", "@selector(dialogCompleteWithUrl:)", "@selector(durationsByState)", "@selector(expansionLevel)", "@selector(expansionStr)", "@selector(friendActions)", "@selector(fvClassName)", "@selector(iconImage)", "@selector(imageButtonFailedToLoadImage:error:)", "@selector(imageButtonLoadedImage:)", "@selector(imageViewFailedToLoadImage:error:)"]
-missing_total = 177
+missing_total = 176
 
 [[game]]
 name = "Mafia Wars"
@@ -2265,8 +2265,8 @@ frames = 600
 name = "４２８ ～封鎖された渋谷で～"
 bundle_id = "jp.co.chunsoft.TOi4"
 version = "1.0.1"
-score = 1
-status = "Not run yet: loads, may stop: 1 core functions not implemented (_UIScrollViewDecelerationRateFast)"
+score = 2
+status = "Not run yet: loads, 10 features not implemented (_OSMemoryNotificationCurrentLevel, ___vsprintf_chk, @selector(TransWipeAlphaMovie) and 7 more)"
 ipa = "４２８ ～封鎖された渋谷で～ 1.0.1.ipa"
 frames = 600
-missing = ["_OSMemoryNotificationCurrentLevel", "_UIScrollViewDecelerationRateFast", "___vsprintf_chk", "@selector(TransWipeAlphaMovie)", "@selector(TransWipeReduce)", "@selector(initWithBytesNoCopy:length:)", "@selector(initWithCGColor:)", "@selector(setDecelerationRate:)", "@selector(setMenuItems:)", "@selector(setMenuVisible:)", "@selector(sharedMenuController)", "@selector(zoomToRect:animated:)"]
+missing = ["_OSMemoryNotificationCurrentLevel", "___vsprintf_chk", "@selector(TransWipeAlphaMovie)", "@selector(TransWipeReduce)", "@selector(initWithCGColor:)", "@selector(setDecelerationRate:)", "@selector(setMenuItems:)", "@selector(setMenuVisible:)", "@selector(sharedMenuController)", "@selector(zoomToRect:animated:)"]
