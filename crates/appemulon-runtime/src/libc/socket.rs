@@ -326,7 +326,7 @@ fn socket_nonblocking(m: &mut Machine, fd: i32) -> Option<bool> {
     }
 }
 
-fn poll_revents(m: &Machine, fd: i32, events: u16) -> u16 {
+pub(crate) fn poll_revents(m: &Machine, fd: i32, events: u16) -> u16 {
     match m.fw.libc.fds.get(&fd) {
         Some(Fd::Socket(s)) if s.host.is_some() => match crate::net::sock::readiness(m, fd) {
             Some((r, w)) => (if r { events & 0x0041 } else { 0 }) | (if w { events & 0x0004 } else { 0 }),
@@ -341,6 +341,7 @@ fn poll_revents(m: &Machine, fd: i32, events: u16) -> u16 {
             let w = if super::posix::pipe_writable(m, fd) { events & 0x0004 } else { 0 };
             super::posix::pipe_poll_read(m, fd, events) | w
         }
+        Some(Fd::Kqueue(_)) => if super::kqueue::readable(m, fd) { events & 0x0041 } else { 0 },
         Some(Fd::Socket(_)) => 0,
         None if fd < 0 => 0,
         None => 0x0020,

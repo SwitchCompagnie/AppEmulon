@@ -28,6 +28,7 @@ pub mod libgen;
 pub mod passwd;
 pub mod sem;
 pub mod socket;
+pub mod kqueue;
 pub mod uuid;
 pub mod wchar;
 pub mod asl;
@@ -68,6 +69,8 @@ pub struct State {
     pub extra2: dir::State,
     pub extra3: dl::State,
     pub signals: signals::State,
+    #[serde(default)]
+    pub kqueues: kqueue::State,
     #[serde(default)]
     pub rwlock: rwlock::State,
     pub posix2: passwd::State,

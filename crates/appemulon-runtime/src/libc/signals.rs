@@ -243,6 +243,7 @@ fn raise(m: &mut Machine) {
         m.ret_i32(-1);
         return;
     }
+    super::kqueue::note_signal(m, sig);
     let handler = super::signals::signal_handler(m, sig);
     match handler {
         Some((h, siginfo)) if h > 1 => {
