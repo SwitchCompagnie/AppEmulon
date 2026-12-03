@@ -25,6 +25,7 @@ pub mod asl;
 pub mod mach;
 pub mod fast;
 pub mod signals;
+pub mod rwlock;
 
 use crate::frameworks::DataFn;
 use crate::{HostFn, Machine};
@@ -56,6 +57,8 @@ pub struct State {
     pub extra2: extra2::State,
     pub extra3: extra3::State,
     pub signals: signals::State,
+    #[serde(default)]
+    pub rwlock: rwlock::State,
     pub posix2: posix2::State,
     pub asl: asl::State,
     pub mach: mach::State,
