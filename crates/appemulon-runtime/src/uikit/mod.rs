@@ -334,6 +334,15 @@ notification_symbols! {
     text_attribute_color => "UITextAttributeTextColor",
     text_attribute_shadow_color => "UITextAttributeTextShadowColor",
     text_attribute_shadow_offset => "UITextAttributeTextShadowOffset",
+    transition_from_vc => "UITransitionContextFromViewControllerKey",
+    transition_to_vc => "UITransitionContextToViewControllerKey",
+    launch_location => "UIApplicationLaunchOptionsLocationKey",
+    document_state_changed => "UIDocumentStateChangedNotification",
+    collection_section_footer => "UICollectionElementKindSectionFooter",
+    ca_transition => "transition",
+    ca_animation_discrete => "discrete",
+    ca_animation_linear => "linear",
+    ca_gradient_axial => "axial",
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
@@ -343,6 +352,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_NSTextAlignmentFromCTTextAlignment", text_alignment_to_ct),
     ("_UIImagePNGRepresentation", image::png_representation),
     ("_UIImageWriteToSavedPhotosAlbum", image::write_to_saved_photos_album),
+    ("_UISaveVideoAtPathToSavedPhotosAlbum", image::save_video_to_saved_photos_album),
+    ("_UIVideoAtPathIsCompatibleWithSavedPhotosAlbum", image::video_compatible_with_saved_photos_album),
     ("_UIImageJPEGRepresentation", image::jpeg_representation),
     ("_CGColorGetComponents", color::color_components),
     ("_UIRectFill", ui_rect_fill),
@@ -400,7 +411,50 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCATransitionFromRight", ca_from_right),
     ("_kCATransitionFromTop", ca_from_top),
     ("_kCATransitionFromBottom", ca_from_bottom),
+    ("_kCATransition", ca_transition),
+    ("_kCAAnimationDiscrete", ca_animation_discrete),
+    ("_kCAAnimationLinear", ca_animation_linear),
+    ("_kCAGradientLayerAxial", ca_gradient_axial),
+    ("_UITransitionContextFromViewControllerKey", transition_from_vc),
+    ("_UITransitionContextToViewControllerKey", transition_to_vc),
+    ("_UIApplicationLaunchOptionsLocationKey", launch_location),
+    ("_UIDocumentStateChangedNotification", document_state_changed),
+    ("_UICollectionElementKindSectionFooter", collection_section_footer),
+    ("_UIPasteboardTypeListString", pasteboard_type_list_string),
+    ("_UIScrollViewDecelerationRateNormal", scroll_deceleration_normal),
+    ("_UIWindowLevelAlert", window_level_alert),
+    ("_UILayoutFittingCompressedSize", layout_fitting_compressed),
 ];
+
+fn pasteboard_type_list_string(m: &mut Machine) -> GuestPtr {
+    let items: Vec<Id> = ["public.utf8-plain-text", "public.text", "public.plain-text", "public.utf16-plain-text", "public.utf16-external-plain-text", "public.utf8-tab-separated-values-text"]
+        .iter()
+        .map(|t| crate::foundation::string::get_or_constant(m, t))
+        .collect();
+    let a = crate::foundation::array::new_array(m, &items);
+    let cell = m.alloc_static(4);
+    m.mem_mut().write_u32(cell, a);
+    cell
+}
+
+fn scroll_deceleration_normal(m: &mut Machine) -> GuestPtr {
+    let cell = m.alloc_static(4);
+    m.mem_mut().write_f32(cell, 0.998);
+    cell
+}
+
+fn window_level_alert(m: &mut Machine) -> GuestPtr {
+    let cell = m.alloc_static(4);
+    m.mem_mut().write_f32(cell, 2000.0);
+    cell
+}
+
+fn layout_fitting_compressed(m: &mut Machine) -> GuestPtr {
+    let cell = m.alloc_static(8);
+    m.mem_mut().write_f32(cell, 0.0);
+    m.mem_mut().write_f32(cell + 4, 0.0);
+    cell
+}
 
 fn background_task_invalid(m: &mut Machine) -> GuestPtr {
     let cell = m.alloc_static(4);

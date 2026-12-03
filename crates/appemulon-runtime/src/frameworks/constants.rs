@@ -158,6 +158,10 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCAMediaTimingFunctionLinear", s_timing_linear),
     ("_kUTTypeTagSpecificationKey", s_ut_tag_spec),
     ("_kUTTypeImage", s_ut_image),
+    ("_kUTTypeMovie", s_ut_movie),
+    ("_kUTTypeBMP", s_ut_bmp),
+    ("_kUTTypeJPEG", s_ut_jpeg),
+    ("_kUTTypePNG", s_ut_png),
 ];
 
 fn fs_size(m: &mut Machine) -> GuestPtr {
@@ -514,6 +518,22 @@ fn s_ut_tag_spec(m: &mut Machine) -> GuestPtr {
 
 fn s_ut_image(m: &mut Machine) -> GuestPtr {
     string_cell(m, "public.image")
+}
+
+fn s_ut_movie(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "public.movie")
+}
+
+fn s_ut_bmp(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "com.microsoft.bmp")
+}
+
+fn s_ut_jpeg(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "public.jpeg")
+}
+
+fn s_ut_png(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "public.png")
 }
 
 fn s_fill_removed(m: &mut Machine) -> GuestPtr {

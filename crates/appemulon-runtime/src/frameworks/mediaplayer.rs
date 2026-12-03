@@ -524,6 +524,10 @@ macro_rules! string_data {
 
 string_data!(preload_done, "MPMoviePlayerContentPreloadDidFinishNotification");
 string_data!(playback_done, "MPMoviePlayerPlaybackDidFinishNotification");
+string_data!(thumbnail_image_key, "MPMoviePlayerThumbnailImageKey");
+string_data!(thumbnail_done, "MPMoviePlayerThumbnailImageRequestDidFinishNotification");
+string_data!(thumbnail_error_key, "MPMoviePlayerThumbnailErrorKey");
+string_data!(ready_for_display_changed, "MPMoviePlayerReadyForDisplayDidChangeNotification");
 string_data!(media_types_available, "MPMovieMediaTypesAvailableNotification");
 string_data!(prop_album_artist, "albumArtist");
 string_data!(prop_composer, "composer");
@@ -565,6 +569,10 @@ pub struct State {
 pub const DATA: &[(&str, DataFn)] = &[
     ("_MPMoviePlayerContentPreloadDidFinishNotification", preload_done),
     ("_MPMoviePlayerPlaybackDidFinishNotification", playback_done),
+    ("_MPMoviePlayerThumbnailImageKey", thumbnail_image_key),
+    ("_MPMoviePlayerThumbnailImageRequestDidFinishNotification", thumbnail_done),
+    ("_MPMoviePlayerThumbnailErrorKey", thumbnail_error_key),
+    ("_MPMoviePlayerReadyForDisplayDidChangeNotification", ready_for_display_changed),
     ("_MPMovieMediaTypesAvailableNotification", media_types_available),
     ("_MPMediaItemPropertyAlbumArtist", prop_album_artist),
     ("_MPMediaItemPropertyComposer", prop_composer),

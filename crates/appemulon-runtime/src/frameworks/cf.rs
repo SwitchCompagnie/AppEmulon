@@ -56,6 +56,15 @@ fn cf_release(m: &mut Machine) {
     objc::release(m, o);
 }
 
+fn cf_autorelease(m: &mut Machine) {
+    let (o,): (Id,) = m.args();
+    if o == NIL {
+        m.crash("CFAutorelease called with NULL");
+    }
+    let r = objc::autorelease(m, o);
+    m.ret_u32(r);
+}
+
 fn cf_retain(m: &mut Machine) {
     let (o,): (Id,) = m.args();
     if o == NIL {
@@ -183,6 +192,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFTimeZoneCopyDefault", time_zone_copy_default),
     ("_CFRelease", cf_release),
     ("_CFRetain", cf_retain),
+    ("_CFAutorelease", cf_autorelease),
     ("_CFStringAppendCharacters", string_append_characters),
     ("_CFStringCreateWithCString", string_create_with_cstring),
     ("_CFStringCreateMutable", string_create_mutable),

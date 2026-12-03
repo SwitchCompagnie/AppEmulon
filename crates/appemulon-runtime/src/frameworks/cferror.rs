@@ -20,9 +20,11 @@ macro_rules! const_str {
 }
 
 const_str!(k_error_cfnetwork, "kCFErrorDomainCFNetwork", "kCFErrorDomainCFNetwork");
+const_str!(k_error_osstatus, "kCFErrorDomainOSStatus", "NSOSStatusErrorDomain");
 
 pub const DATA: &[(&str, DataFn)] = &[
     ("_kCFErrorDomainCFNetwork", k_error_cfnetwork),
+    ("_kCFErrorDomainOSStatus", k_error_osstatus),
     ("_kCFErrorDescriptionKey", s_error_description),
 ];
 
@@ -34,6 +36,14 @@ fn error_create(m: &mut Machine) {
     let e = msg(m, cls, "alloc", &[]);
     let e = msg(m, e, "initWithDomain:code:userInfo:", &[domain, code as u32, info]);
     objc::release(m, info);
+    m.ret_u32(e);
+}
+
+fn error_create_with_info(m: &mut Machine) {
+    let (_alloc, domain, code, info): (GuestPtr, Id, i32, Id) = m.args();
+    let cls = objc::class_named(m, "NSError");
+    let e = msg(m, cls, "alloc", &[]);
+    let e = msg(m, e, "initWithDomain:code:userInfo:", &[domain, code as u32, info]);
     m.ret_u32(e);
 }
 
@@ -68,9 +78,33 @@ fn s_error_description(m: &mut Machine) -> GuestPtr {
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_CFErrorCreate", error_create_with_info),
     ("_CFErrorCreateWithUserInfoKeysAndValues", error_create),
     ("_CFErrorGetCode", error_get_code),
     ("_CFErrorGetDomain", error_get_domain),
     ("_CFErrorCopyDescription", error_copy_description),
     ("_CFErrorCopyUserInfo", error_copy_user_info),
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn create_keeps_domain_code_and_user_info() {
+        let mut b = Bench::new();
+        let p = crate::dyld::resolve_symbol(&mut b.m, "_kCFErrorDomainOSStatus").expect("domain");
+        let domain = b.read_u32(p);
+        assert_eq!(b.to_string(domain).as_deref(), Some("NSOSStatusErrorDomain"));
+        let key = b.string("k");
+        let value = b.string("v");
+        let info = b.class_msg("NSDictionary", "dictionaryWithObject:forKey:", &[value, key]);
+        let e = b.call_u32("_CFErrorCreate", &[0, domain, (-50i32) as u32, info]);
+        assert_eq!(b.call_u32("_CFErrorGetCode", &[e]) as i32, -50);
+        let d = b.call_u32("_CFErrorGetDomain", &[e]);
+        assert_eq!(b.to_string(d).as_deref(), Some("NSOSStatusErrorDomain"));
+        let copied = b.call_u32("_CFErrorCopyUserInfo", &[e]);
+        let got = b.msg(copied, "objectForKey:", &[key]);
+        assert_eq!(b.to_string(got).as_deref(), Some("v"));
+    }
+}

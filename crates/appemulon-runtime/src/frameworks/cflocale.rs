@@ -52,6 +52,13 @@ fn locale_language_code(m: &mut Machine) -> GuestPtr {
     c
 }
 
+fn locale_currency_code(m: &mut Machine) -> GuestPtr {
+    let o = crate::foundation::string::get_or_constant(m, "currency");
+    let c = m.alloc_static(4);
+    m.mem_mut().write_u32(c, o);
+    c
+}
+
 fn locale_create(m: &mut Machine) {
     let (_alloc, identifier): (GuestPtr, Id) = m.args();
     let cls = objc::class_named(m, "NSLocale");
@@ -72,4 +79,5 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 pub const DATA: &[(&str, DataFn)] = &[
     ("_kCFLocaleCountryCode", locale_country_code),
     ("_kCFLocaleLanguageCode", locale_language_code),
+    ("_kCFLocaleCurrencyCode", locale_currency_code),
 ];

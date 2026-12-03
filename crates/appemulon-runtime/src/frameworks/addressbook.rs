@@ -21,6 +21,7 @@ const INSTANT_MESSAGE: i32 = 13;
 const NOTE: i32 = 14;
 const BIRTHDAY: i32 = 17;
 const JOB_TITLE: i32 = 18;
+const KIND: i32 = 16;
 
 const STRING_TYPE: u32 = 1;
 const INTEGER_TYPE: u32 = 2;
@@ -46,6 +47,11 @@ struct PersonData {
     image: Id,
     #[serde(default)]
     record_id: Option<i32>,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct GroupData {
+    members: Vec<Id>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -369,6 +375,168 @@ fn multi_remove(m: &mut Machine) {
     m.ret_bool(true);
 }
 
+fn record_remove_value(m: &mut Machine) {
+    let (p, prop, err): (Id, i32, GuestPtr) = m.args();
+    clear_error(m, err);
+    let old = person(m, p).values.remove(&prop);
+    if let Some(o) = old {
+        objc::release(m, o);
+    }
+    m.ret_bool(true);
+}
+
+fn person_copy_image_with_format(m: &mut Machine) {
+    let (p, _format): (Id, u32) = m.args();
+    let img = person(m, p).image;
+    let r = objc::retain(m, img);
+    m.ret_u32(r);
+}
+
+fn property_name(prop: i32) -> Option<&'static str> {
+    Some(match prop {
+        FIRST_NAME => "First",
+        LAST_NAME => "Last",
+        MIDDLE_NAME => "Middle",
+        PHONE => "Phone",
+        EMAIL => "Email",
+        ADDRESS => "Address",
+        7 => "Phonetic First Name",
+        8 => "Phonetic Last Name",
+        9 => "Phonetic Middle Name",
+        ORGANIZATION => "Company",
+        DEPARTMENT => "Department",
+        12 => "Date",
+        INSTANT_MESSAGE => "Instant Message",
+        NOTE => "Notes",
+        KIND => "Kind",
+        BIRTHDAY => "Birthday",
+        JOB_TITLE => "Job Title",
+        NICKNAME => "Nickname",
+        PREFIX => "Prefix",
+        SUFFIX => "Suffix",
+        URL => "URL",
+        23 => "Related Names",
+        26 => "Created",
+        27 => "Modified",
+        46 => "Social Profile",
+        _ => return None,
+    })
+}
+
+fn person_copy_localized_property_name(m: &mut Machine) {
+    let (prop,): (i32,) = m.args();
+    let r = match property_name(prop) {
+        Some(n) => crate::foundation::string::new_string(m, n),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn localized_label(raw: &str) -> String {
+    let Some(inner) = raw.strip_prefix("_$!<").and_then(|r| r.strip_suffix(">!$_")) else {
+        return raw.to_string();
+    };
+    match inner {
+        "HomeFAX" => "home fax".to_string(),
+        "WorkFAX" => "work fax".to_string(),
+        "OtherFAX" => "other fax".to_string(),
+        "HomePage" => "home page".to_string(),
+        "AssistantPhone" => "assistant".to_string(),
+        "CompanyMain" => "company main".to_string(),
+        other => other.to_lowercase(),
+    }
+}
+
+fn book_copy_localized_label(m: &mut Machine) {
+    let (label,): (Id,) = m.args();
+    let r = if label == NIL {
+        NIL
+    } else {
+        let raw = to_rust(m, label);
+        crate::foundation::string::new_string(m, &localized_label(&raw))
+    };
+    m.ret_u32(r);
+}
+
+fn group(m: &mut Machine, g: Id) -> &mut GroupData {
+    if m.objc.host::<GroupData>(g).is_none() {
+        m.crash(&format!("ABGroup function called with {g:#x}, which is not an ABGroup"));
+    }
+    m.objc.host_mut::<GroupData>(g).expect("group")
+}
+
+fn group_create(m: &mut Machine) {
+    let cls = objc::class_named(m, "ABGroup");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, GroupData::default());
+    m.ret_u32(o);
+}
+
+fn group_add_member(m: &mut Machine) {
+    let (g, p, err): (Id, Id, GuestPtr) = m.args();
+    clear_error(m, err);
+    person(m, p);
+    if !group(m, g).members.contains(&p) {
+        group(m, g).members.push(p);
+        objc::retain(m, p);
+    }
+    m.ret_bool(true);
+}
+
+fn group_remove_member(m: &mut Machine) {
+    let (g, p, err): (Id, Id, GuestPtr) = m.args();
+    clear_error(m, err);
+    let pos = group(m, g).members.iter().position(|x| *x == p);
+    if let Some(i) = pos {
+        group(m, g).members.remove(i);
+        objc::release(m, p);
+    }
+    m.ret_bool(pos.is_some());
+}
+
+fn group_copy_all_members(m: &mut Machine) {
+    let (g,): (Id,) = m.args();
+    let members = group(m, g).members.clone();
+    let r = if members.is_empty() {
+        NIL
+    } else {
+        let a = crate::foundation::array::new_array_autoreleased(m, &members);
+        objc::retain(m, a)
+    };
+    m.ret_u32(r);
+}
+
+fn group_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(members) = m.objc.host::<GroupData>(this).map(|d| d.members.clone()) {
+        for p in members {
+            objc::release(m, p);
+        }
+    }
+    objc::free_object(m, this);
+}
+
+fn multi_replace(m: &mut Machine, mv: Id, i: u32, obj: Id, label: bool, name: &str) {
+    if i as usize >= multi(m, mv).entries.len() {
+        objc::raise_exception(m, "NSRangeException", &format!("{name}: index {i} out of range"));
+    }
+    let o = objc::retain(m, obj);
+    let e = &mut multi(m, mv).entries[i as usize];
+    let old = if label { std::mem::replace(&mut e.0, o) } else { std::mem::replace(&mut e.1, o) };
+    objc::release(m, old);
+    m.ret_bool(true);
+}
+
+fn multi_replace_value(m: &mut Machine) {
+    let (mv, value, i): (Id, Id, u32) = m.args();
+    multi_replace(m, mv, i, value, false, "ABMultiValueReplaceValueAtIndex");
+}
+
+fn multi_replace_label(m: &mut Machine) {
+    let (mv, label, i): (Id, Id, u32) = m.args();
+    multi_replace(m, mv, i, label, true, "ABMultiValueReplaceLabelAtIndex");
+}
+
 fn multi_count(m: &mut Machine) {
     let (mv,): (Id,) = m.args();
     let r = multi(m, mv).entries.len() as u32;
@@ -599,6 +767,16 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_ABRecordGetRecordID", record_get_id),
     ("_ABMultiValueCopyValueAtIndex", multi_copy_value),
     ("_ABMultiValueCopyLabelAtIndex", multi_copy_label),
+    ("_ABMultiValueReplaceValueAtIndex", multi_replace_value),
+    ("_ABMultiValueReplaceLabelAtIndex", multi_replace_label),
+    ("_ABRecordRemoveValue", record_remove_value),
+    ("_ABPersonCopyImageDataWithFormat", person_copy_image_with_format),
+    ("_ABPersonCopyLocalizedPropertyName", person_copy_localized_property_name),
+    ("_ABAddressBookCopyLocalizedLabel", book_copy_localized_label),
+    ("_ABGroupCreate", group_create),
+    ("_ABGroupAddMember", group_add_member),
+    ("_ABGroupRemoveMember", group_remove_member),
+    ("_ABGroupCopyArrayOfAllMembers", group_copy_all_members),
 ];
 
 fn label_work(m: &mut Machine) -> GuestPtr {
@@ -625,6 +803,22 @@ fn label_main(m: &mut Machine) -> GuestPtr {
     super::cfbase::string_cell(m, "_$!<Main>!$_")
 }
 
+fn label_work_fax(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "_$!<WorkFAX>!$_")
+}
+
+fn label_home_fax(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "_$!<HomeFAX>!$_")
+}
+
+fn label_pager(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "_$!<Pager>!$_")
+}
+
+fn k_kind(m: &mut Machine) -> GuestPtr {
+    int_cell(m, KIND)
+}
+
 pub const DATA: &[(&str, DataFn)] = &[
     ("_kABWorkLabel", label_work),
     ("_kABHomeLabel", label_home),
@@ -632,6 +826,10 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kABPersonPhoneMobileLabel", label_mobile),
     ("_kABPersonPhoneIPhoneLabel", label_iphone),
     ("_kABPersonPhoneMainLabel", label_main),
+    ("_kABPersonPhoneWorkFAXLabel", label_work_fax),
+    ("_kABPersonPhoneHomeFAXLabel", label_home_fax),
+    ("_kABPersonPhonePagerLabel", label_pager),
+    ("_kABPersonKindProperty", k_kind),
     ("_kABPersonFirstNameProperty", k_first),
     ("_kABPersonLastNameProperty", k_last),
     ("_kABPersonMiddleNameProperty", k_middle),
@@ -873,6 +1071,7 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "ABAddressBook", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", book_dealloc)] },
     ClassTemplate { name: "ABPerson", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", person_dealloc)] },
     ClassTemplate { name: "ABMultiValue", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", multi_dealloc)] },
+    ClassTemplate { name: "ABGroup", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", group_dealloc)] },
     ClassTemplate {
         name: "ABPersonViewController",
         superclass: Some("UIViewController"),
@@ -962,5 +1161,35 @@ mod tests {
         assert_eq!(b.to_string(name).as_deref(), Some("Ada Lovelace"));
         let empty = b.call_u32("_ABPersonCreate", &[]);
         assert_eq!(b.call_u32("_ABRecordCopyCompositeName", &[empty]), 0);
+    }
+
+    #[test]
+    fn labels_groups_and_replacements() {
+        let mut b = Bench::new();
+        let fax = b.string("_$!<HomeFAX>!$_");
+        let l = b.call_u32("_ABAddressBookCopyLocalizedLabel", &[fax]);
+        assert_eq!(b.to_string(l).as_deref(), Some("home fax"));
+        let n = b.call_u32("_ABPersonCopyLocalizedPropertyName", &[10]);
+        assert_eq!(b.to_string(n).as_deref(), Some("Company"));
+        let mv = b.call_u32("_ABMultiValueCreateMutable", &[0x101]);
+        let v = b.string("555");
+        let home = b.string("_$!<Home>!$_");
+        assert_eq!(b.call_u32("_ABMultiValueAddValueAndLabel", &[mv, v, home, 0]), 1);
+        let v2 = b.string("777");
+        assert_eq!(b.call_u32("_ABMultiValueReplaceValueAtIndex", &[mv, v2, 0]), 1);
+        assert_eq!(b.call_u32("_ABMultiValueReplaceLabelAtIndex", &[mv, fax, 0]), 1);
+        let got = b.call_u32("_ABMultiValueCopyValueAtIndex", &[mv, 0]);
+        assert_eq!(b.to_string(got).as_deref(), Some("777"));
+        let got = b.call_u32("_ABMultiValueCopyLabelAtIndex", &[mv, 0]);
+        assert_eq!(b.to_string(got).as_deref(), Some("_$!<HomeFAX>!$_"));
+        let person = b.call_u32("_ABPersonCreate", &[]);
+        assert_eq!(b.call_u32("_ABRecordSetValue", &[person, 0, v, 0]), 1);
+        assert_eq!(b.call_u32("_ABRecordRemoveValue", &[person, 0, 0]), 1);
+        assert_eq!(b.call_u32("_ABRecordCopyValue", &[person, 0]), 0);
+        let g = b.call_u32("_ABGroupCreate", &[]);
+        assert_eq!(b.call_u32("_ABGroupCopyArrayOfAllMembers", &[g]), 0);
+        assert_eq!(b.call_u32("_ABGroupAddMember", &[g, person, 0]), 1);
+        let all = b.call_u32("_ABGroupCopyArrayOfAllMembers", &[g]);
+        assert_eq!(b.msg(all, "count", &[]), 1);
     }
 }

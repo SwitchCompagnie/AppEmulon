@@ -2,6 +2,7 @@ use super::view::{bounds_of, window_of, LayerData};
 use super::{ext, ext_get, ext_take};
 use crate::gles::host_gl;
 use crate::objc::{self, msg, msg_class, responds_to, ClassTemplate, Id, Sel, NIL};
+use crate::frameworks::DataFn;
 use crate::Machine;
 use appemulon_host::gl;
 
@@ -636,6 +637,16 @@ fn vc_dealloc(m: &mut Machine) {
     ext_take::<GlkControllerData>(m, this);
     super_call(m, "UIViewController", this, "dealloc", &[]);
 }
+
+fn matrix4_identity(m: &mut Machine) -> appemulon_cpu::GuestPtr {
+    let p = m.alloc_static(64);
+    for i in 0..4 {
+        m.mem_mut().write_f32(p + i * 20, 1.0);
+    }
+    p
+}
+
+pub const DATA: &[(&str, DataFn)] = &[("_GLKMatrix4Identity", matrix4_identity)];
 
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {

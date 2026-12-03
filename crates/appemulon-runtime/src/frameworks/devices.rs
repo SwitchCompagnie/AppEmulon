@@ -910,6 +910,14 @@ fn error_domain(m: &mut Machine) -> GuestPtr {
     c
 }
 
+fn coordinate_is_valid(m: &mut Machine) {
+    let (lat, lon): (f64, f64) = m.args();
+    let ok = (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon);
+    m.ret_bool(ok);
+}
+
+pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[("_CLLocationCoordinate2DIsValid", coordinate_is_valid)];
+
 pub const DATA: &[(&str, DataFn)] = &[
     ("_kCLLocationAccuracyBestForNavigation", acc_best_nav),
     ("_kCLLocationAccuracyBest", acc_best),

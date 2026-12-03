@@ -1,9 +1,19 @@
 use crate::foundation::runloop::call_block_later;
 use crate::objc::{self, alloc_object, ClassTemplate, Class, Id, Sel, NIL};
+use crate::frameworks::DataFn;
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
 const MATCH_DATA_MAXIMUM_SIZE: u32 = 65536;
+const TURN_TIMEOUT_NONE: f64 = 31_449_600.0;
+
+fn turn_timeout_none(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(8);
+    m.mem_mut().write_f64(p, TURN_TIMEOUT_NONE);
+    p
+}
+
+pub const DATA: &[(&str, DataFn)] = &[("_GKTurnTimeoutNone", turn_timeout_none)];
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct MatchData {

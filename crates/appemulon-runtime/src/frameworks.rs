@@ -247,6 +247,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     capture::FUNCTIONS,
     coremedia::FUNCTIONS,
     avplayback::FUNCTIONS,
+    devices::FUNCTIONS,
 ];
 
 pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
@@ -273,6 +274,8 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     foundation::netobj::DATA,
     foundation::formatter::DATA,
     devices::DATA,
+    gamekit_turn::DATA,
+    uikit::glkit::DATA,
     social::DATA,
     gamecontroller::DATA,
     localnet::DATA,
