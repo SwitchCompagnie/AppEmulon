@@ -298,6 +298,23 @@ pub fn adopt_supported_orientation(m: &mut Machine, vc: Id, win: Id) -> bool {
     true
 }
 
+pub fn reorient_root(m: &mut Machine, vc: Id) {
+    let win = m.fw.uikit.root_controllers.iter().chain(m.fw.uikit.rotating_windows.iter()).find(|(_, v)| **v == vc).map(|(w, _)| *w);
+    let Some(win) = win else { return };
+    let current = match super::controller::links(m, vc).orientation {
+        0 => 1,
+        o => o,
+    };
+    let o = m.fw.uikit.status_bar_orientation;
+    if super::controller::supports(m, vc, o) {
+        if current != o {
+            rotate_controller(m, vc, win, current, o);
+        }
+    } else {
+        adopt_supported_orientation(m, vc, win);
+    }
+}
+
 pub fn rotate_controller(m: &mut Machine, vc: Id, win: Id, from: i32, o: i32) {
     msg(m, vc, "willRotateToInterfaceOrientation:duration:", &[o as u32, 0, 0]);
     super::controller::fit_to_window(m, vc, win);

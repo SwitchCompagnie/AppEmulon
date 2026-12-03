@@ -1341,6 +1341,7 @@ fn push(m: &mut Machine, this: Id, vc: Id, animated: bool) {
         msg(m, vc, "viewDidAppear:", &[animated as u32]);
         delegate_show(m, this, vc, false, animated);
     }
+    super::app::reorient_root(m, this);
 }
 
 fn pop_to(m: &mut Machine, this: Id, keep: usize, animated: bool) -> Vec<Id> {
@@ -1378,6 +1379,7 @@ fn pop_to(m: &mut Machine, this: Id, keep: usize, animated: bool) -> Vec<Id> {
         msg(m, new_top, "viewDidAppear:", &[animated as u32]);
         delegate_show(m, this, new_top, false, animated);
     }
+    super::app::reorient_root(m, this);
     popped.into_iter().map(|p| autorelease(m, p)).collect()
 }
 
