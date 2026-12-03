@@ -965,6 +965,13 @@ fn video_format_create_for_image(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn video_presentation_dimensions(m: &mut Machine) {
+    let (dest, (d, _aspect, _aperture)): (GuestPtr, (Id, u32, u32)) = m.args_stret();
+    let (w, h) = video_size(m, d).unwrap_or((0, 0));
+    m.mem_mut().write_f32(dest, w as f32);
+    m.mem_mut().write_f32(dest + 4, h as f32);
+}
+
 fn video_format_dimensions(m: &mut Machine) {
     let (dest, (d,)): (GuestPtr, (Id,)) = m.args_stret();
     let (w, h) = video_size(m, d).unwrap_or((0, 0));
@@ -1192,6 +1199,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CMFormatDescriptionGetExtension", format_get_extension),
     ("_CMVideoFormatDescriptionCreateForImageBuffer", video_format_create_for_image),
     ("_CMVideoFormatDescriptionGetDimensions", video_format_dimensions),
+    ("_CMVideoFormatDescriptionGetPresentationDimensions", video_presentation_dimensions),
     ("_CMVideoFormatDescriptionGetCleanAperture", video_format_clean_aperture),
     ("_CMSetAttachment", set_attachment),
     ("_CMGetAttachment", get_attachment),
