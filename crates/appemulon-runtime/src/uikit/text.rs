@@ -195,6 +195,43 @@ fn system_font(bold: bool) -> Option<&'static (std::path::PathBuf, Vec<u8>)> {
     .as_ref()
 }
 
+const CJK_FONTS: &[&str] = &[
+    "C:/Windows/Fonts/YuGothM.ttc",
+    "C:/Windows/Fonts/meiryo.ttc",
+    "C:/Windows/Fonts/msgothic.ttc",
+    "C:/Windows/Fonts/msyh.ttc",
+    "C:/Windows/Fonts/malgun.ttf",
+    "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+    "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    "/System/Library/Fonts/PingFang.ttc",
+    "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+];
+
+fn fallback_faces() -> &'static [ttf_parser::Face<'static>] {
+    static DATA: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
+    static FACES: OnceLock<Vec<ttf_parser::Face<'static>>> = OnceLock::new();
+    FACES.get_or_init(|| {
+        let data = DATA.get_or_init(|| CJK_FONTS.iter().filter_map(|p| std::fs::read(p).ok()).take(3).collect());
+        data.iter().filter_map(|b| ttf_parser::Face::parse(b, 0).ok()).collect()
+    })
+}
+
+fn glyph_for<'a>(primary: &'a ttf_parser::Face<'static>, ch: char) -> (&'a ttf_parser::Face<'static>, ttf_parser::GlyphId) {
+    if let Some(g) = primary.glyph_index(ch) {
+        return (primary, g);
+    }
+    for f in fallback_faces() {
+        if let Some(g) = f.glyph_index(ch) {
+            return (f, g);
+        }
+    }
+    (primary, ttf_parser::GlyphId(0))
+}
+
 pub fn font_data(bold: bool) -> Option<&'static [u8]> {
     system_font(bold).map(|f| f.1.as_slice())
 }
@@ -222,8 +259,8 @@ pub fn measure(text: &str, size: f32, bold: bool) -> Option<(f32, f32)> {
     let scale = size / face.units_per_em() as f32;
     let mut w = 0.0;
     for ch in drawable_chars(text) {
-        let gid = face.glyph_index(ch).unwrap_or(ttf_parser::GlyphId(0));
-        w += face.glyph_hor_advance(gid).unwrap_or(0) as f32 * scale;
+        let (f, gid) = glyph_for(&face, ch);
+        w += f.glyph_hor_advance(gid).unwrap_or(0) as f32 * size / f.units_per_em() as f32;
     }
     let h = (face.ascender() - face.descender()) as f32 * scale;
     Some((w, h))
@@ -239,10 +276,11 @@ pub fn render(text: &str, size: f32, bold: bool) -> Option<RenderedText> {
     let baseline = face.ascender() as f32 * scale + 1.0;
     let mut x = 1.0f32;
     for ch in drawable_chars(text) {
-        let gid = face.glyph_index(ch).unwrap_or(ttf_parser::GlyphId(0));
-        let mut b = Outline { cov: &mut cov, scale, ox: x, oy: baseline, last: (0.0, 0.0), start: (0.0, 0.0) };
-        face.outline_glyph(gid, &mut b);
-        x += face.glyph_hor_advance(gid).unwrap_or(0) as f32 * scale;
+        let (f, gid) = glyph_for(&face, ch);
+        let s = size / f.units_per_em() as f32;
+        let mut b = Outline { cov: &mut cov, scale: s, ox: x, oy: baseline, last: (0.0, 0.0), start: (0.0, 0.0) };
+        f.outline_glyph(gid, &mut b);
+        x += f.glyph_hor_advance(gid).unwrap_or(0) as f32 * s;
     }
     Some(RenderedText { w, h, alpha: cov.finish() })
 }

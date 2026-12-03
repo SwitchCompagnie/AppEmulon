@@ -204,6 +204,13 @@ fn init_with_bytes_no_copy(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn init_with_bytes_no_copy_owned(m: &mut Machine) {
+    let (this, _sel, p, len): (Id, Sel, GuestPtr, u32) = m.args();
+    release_buffer(m, this);
+    m.objc.set_host(this, DataData { ptr: p, len, cap: len, owned: true });
+    m.ret_u32(this);
+}
+
 fn init_with_data(m: &mut Machine) {
     let (this, _sel, other): (Id, Sel, Id) = m.args();
     let b = bytes_of(m, other);
@@ -498,6 +505,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("init", init),
             ("initWithBytes:length:", init_with_bytes_length),
             ("initWithBytesNoCopy:length:freeWhenDone:", init_with_bytes_no_copy),
+            ("initWithBytesNoCopy:length:", init_with_bytes_no_copy_owned),
             ("initWithData:", init_with_data),
             ("initWithContentsOfFile:", init_with_contents_of_file),
             ("dealloc", dealloc),

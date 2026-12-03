@@ -422,6 +422,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_UICollectionElementKindSectionFooter", collection_section_footer),
     ("_UIPasteboardTypeListString", pasteboard_type_list_string),
     ("_UIScrollViewDecelerationRateNormal", scroll_deceleration_normal),
+    ("_UIScrollViewDecelerationRateFast", scroll_deceleration_fast),
     ("_UIWindowLevelAlert", window_level_alert),
     ("_UILayoutFittingCompressedSize", layout_fitting_compressed),
 ];
@@ -440,6 +441,12 @@ fn pasteboard_type_list_string(m: &mut Machine) -> GuestPtr {
 fn scroll_deceleration_normal(m: &mut Machine) -> GuestPtr {
     let cell = m.alloc_static(4);
     m.mem_mut().write_f32(cell, 0.998);
+    cell
+}
+
+fn scroll_deceleration_fast(m: &mut Machine) -> GuestPtr {
+    let cell = m.alloc_static(4);
+    m.mem_mut().write_f32(cell, 0.99);
     cell
 }
 
