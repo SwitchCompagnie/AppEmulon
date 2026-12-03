@@ -42,7 +42,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Cooking Mama | 2.0.0 | 8/10 | Playable | by hand |  |
 | Bejeweled Blitz | 1.11.0 | 7/10 | Playable, a bit slow | by hand |  |
 | Michael Jackson: The Experience HD | 1.0.3 | 5/10 | Reaches the dance gameplay; controls not tested | by hand | 5: `_AudioConverterConvertBuffer`, `_copyfile`, … |
-| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 119: `_NSStrokeColorAttributeName`, `_NSStrokeWidthAttributeName`, … |
+| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 118: `_NSStrokeColorAttributeName`, `_NSStrokeWidthAttributeName`, … |
 | Tekken Bowl | 1.0.2 | 4/10 | Reaches gameplay | by hand | 9: `__ZNSs6insertEmmc`, `@selector(expectedPlayerCount)`, … |
 | Alert Meteor 2 | 1.3 | 4/10 | Reaches gameplay (use the turn button on the left to hold it upright) | by hand |  |
 | The Simpsons Arcade | 1.1.43 | 4/10 | Reaches gameplay | by hand |  |
@@ -190,7 +190,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | MicroPool | 1.0 | 2/10 | Stays on its first screen | auto | 1: `_NSCopyObject` |
 | SAS 3 | 1.3.5 | 2/10 | Stays on its first screen | auto | 17: `_NSDetailedErrorsKey`, `_UIApplicationLaunchOptionsLocationKey`, … |
 | Galaxy Life: Pocket Adventures | 35.1 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
-| FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 178: `_NSDefaultMallocZone`, `_NSZoneMalloc`, … |
+| FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 177: `_NSDefaultMallocZone`, `_NSZoneMalloc`, … |
 | Mafia Wars | 1.73 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 23: `_ABGroupCopyArrayOfAllMembers`, `_ABPersonCopyLocalizedPropertyName`, … |
 | CityVille Hometown | 1.035.14141 | 1/10 | Starts, then stops at its "connection lost" screen (online-only game) | by hand | 47: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | The Sims FreePlay | 1.0.1 | 1/10 | Starts, then stops at its "unable to connect" screen (online-only game) | by hand | 47: `__ZNSolsEPKv`, `__ZTIa`, … |
