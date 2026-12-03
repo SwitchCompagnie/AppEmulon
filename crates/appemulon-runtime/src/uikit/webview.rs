@@ -52,8 +52,30 @@ fn webview_delegate(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+pub fn browser_user_agent() -> String {
+    let (model, os) = if super::device() == super::Device::IPad { ("iPad", "CPU OS") } else { ("iPhone", "CPU iPhone OS") };
+    let version = super::SYSTEM_VERSION.replace('.', "_");
+    format!("Mozilla/5.0 ({model}; {os} {version} like Mac OS X) AppleWebKit/534.46 (KHTML, like Gecko) Mobile/9B206")
+}
+
+fn with_browser_headers(m: &mut Machine, req: Id) -> Id {
+    if req == NIL {
+        return req;
+    }
+    let ua_key = crate::foundation::string::new_autoreleased(m, "User-Agent");
+    if msg(m, req, "valueForHTTPHeaderField:", &[ua_key]) != NIL {
+        return req;
+    }
+    let copy = msg(m, req, "mutableCopy", &[]);
+    let ua = browser_user_agent();
+    let ua = crate::foundation::string::new_autoreleased(m, &ua);
+    msg(m, copy, "setValue:forHTTPHeaderField:", &[ua, ua_key]);
+    objc::autorelease(m, copy)
+}
+
 fn webview_load_request(m: &mut Machine) {
     let (this, _sel, req): (Id, Sel, Id) = m.args();
+    let req = with_browser_headers(m, req);
     super::webview::web_remember_request(m, this, req);
     let delegate = webview(m, this).delegate;
     let should = if objc::responds_to(m, delegate, "webView:shouldStartLoadWithRequest:navigationType:") {
@@ -77,6 +99,7 @@ fn webview_load_content(m: &mut Machine, this: Id, base: Id) {
     let url = if base == NIL { crate::foundation::url::new_url(m, "about:blank") } else { base };
     let cls = objc::class_named(m, "NSURLRequest");
     let req = msg(m, cls, "requestWithURL:", &[url]);
+    let req = with_browser_headers(m, req);
     let should = if objc::responds_to(m, delegate, "webView:shouldStartLoadWithRequest:navigationType:") {
         msg(m, delegate, "webView:shouldStartLoadWithRequest:navigationType:", &[this, req, 5]) & 0xff != 0
     } else {
@@ -157,8 +180,16 @@ fn webview_fail_load(m: &mut Machine) {
 }
 
 fn webview_eval_js(m: &mut Machine) {
-    let (_this, _sel, _js): (Id, Sel, Id) = m.args();
-    let r = crate::foundation::string::get_or_constant(m, "");
+    let (_this, _sel, js): (Id, Sel, Id) = m.args();
+    let src = if js == NIL { String::new() } else { crate::foundation::string::to_rust(m, js) };
+    let expr = src.trim().trim_end_matches(';').trim();
+    let r = match expr {
+        "navigator.userAgent" | "window.navigator.userAgent" => {
+            let ua = browser_user_agent();
+            crate::foundation::string::new_autoreleased(m, &ua)
+        }
+        _ => crate::foundation::string::get_or_constant(m, ""),
+    };
     m.ret_u32(r);
 }
 

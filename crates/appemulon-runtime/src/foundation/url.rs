@@ -734,15 +734,26 @@ fn request_dealloc(m: &mut Machine) {
 
 fn request_copy(m: &mut Machine) {
     let (this, _sel, _z): (Id, Sel, u32) = m.args();
+    let cls = if objc::is_kind_of(m, this, "NSMutableURLRequest") { objc::class_named(m, "NSURLRequest") } else { objc::isa(m, this) };
+    let r = copy_request_as(m, this, cls);
+    m.ret_u32(r);
+}
+
+fn request_mutable_copy(m: &mut Machine) {
+    let (this, _sel, _z): (Id, Sel, u32) = m.args();
+    let cls = objc::class_named(m, "NSMutableURLRequest");
+    let r = copy_request_as(m, this, cls);
+    m.ret_u32(r);
+}
+
+fn copy_request_as(m: &mut Machine, this: Id, cls: objc::Class) -> Id {
     let Some((url, method, headers, body, body_stream, timeout, extra)) = m
         .objc
         .host::<RequestData>(this)
         .map(|d| (d.url, d.method.clone(), d.headers.clone(), d.body, d.body_stream, d.timeout, d.extra))
     else {
-        m.ret_u32(0);
-        return;
+        return 0;
     };
-    let cls = objc::isa(m, this);
     let o = alloc_object(m, cls);
     let url = objc::retain(m, url);
     let body = objc::retain(m, body);
@@ -750,7 +761,7 @@ fn request_copy(m: &mut Machine) {
     objc::retain(m, extra.main_document);
     m.objc.set_host(o, RequestData { url, method, headers, body, body_stream, extra, timeout });
     super::urlprotocol::copy_properties(m, this, o);
-    m.ret_u32(o);
+    o
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1018,7 +1029,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("mainDocumentURL", main_document),
             ("dealloc", request_dealloc),
             ("copyWithZone:", request_copy),
-            ("mutableCopyWithZone:", request_copy),
+            ("mutableCopyWithZone:", request_mutable_copy),
         ],
     },
     ClassTemplate {
