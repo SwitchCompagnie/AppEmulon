@@ -113,6 +113,48 @@ fn open_url(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn type_extension(file_type: u32) -> &'static str {
+    match &file_type.to_be_bytes() {
+        b"WAVE" => "wav",
+        b"AIFF" | b"AIFC" => "aif",
+        b"caff" => "caf",
+        b"MPG3" => "mp3",
+        b"adts" => "aac",
+        _ => "m4a",
+    }
+}
+
+fn wrap_audio_file_id(m: &mut Machine) {
+    let (id, for_writing, out): (GuestPtr, bool, GuestPtr) = m.args();
+    if for_writing {
+        m.crash("ExtAudioFileWrapAudioFileID for writing is not implemented yet");
+    }
+    let Some((format, file_type, bytes, lpcm)) = m.fw.audiofile.files.get(&id).map(|f| {
+        let lpcm = (f.format.format == LPCM).then(|| super::audiofile::pcm_to_stereo(&f.format, f.data()));
+        (f.format, f.file_type, f.bytes.clone(), lpcm)
+    }) else {
+        m.ret_i32(ERR_PARAM);
+        return;
+    };
+    let (file_format, frames, channels, rate) = match lpcm {
+        Some(frames) => (format, frames, format.channels.max(1), format.rate),
+        None => match decode_file(bytes, type_extension(file_type)) {
+            Ok(v) => v,
+            Err(e) => {
+                m.ret_i32(e);
+                return;
+            }
+        },
+    };
+    if channels > 2 {
+        m.crash(&format!("ExtAudioFileWrapAudioFileID: files with {channels} channels are not implemented yet"));
+    }
+    let h = m.heap.alloc(16);
+    m.fw.extaudiofile.files.insert(h, ExtFile { file_format, client: None, frames, rate, pos: 0, converter: 0, resampled: None });
+    m.mem_mut().write_u32(out, h);
+    m.ret_i32(0);
+}
+
 fn dispose(m: &mut Machine) {
     let (f,): (GuestPtr,) = m.args();
     let Some(file) = m.fw.extaudiofile.files.remove(&f) else {
@@ -295,6 +337,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_ExtAudioFileSeek", seek),
     ("_ExtAudioFileTell", tell),
     ("_ExtAudioFileOpenURL", open_url),
+    ("_ExtAudioFileWrapAudioFileID", wrap_audio_file_id),
     ("_ExtAudioFileDispose", dispose),
     ("_ExtAudioFileGetProperty", get_property),
     ("_ExtAudioFileSetProperty", set_property),
