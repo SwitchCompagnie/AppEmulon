@@ -252,6 +252,7 @@ fn view_dealloc(m: &mut Machine) {
     m.fw.uikit.all_windows.retain(|w| *w != this);
     crate::uikit::compositor::forget_view(m, this);
     super::view::forget(m, this);
+    super::layout::forget(m, this);
     super::animation::forget_view(m, this);
     super::gesture::view_forget(m, this);
     super::view::view_forget(m, this);
@@ -685,6 +686,7 @@ pub fn layout_tree(m: &mut Machine, v: Id) {
         if super::view::take_needs_constraints(m, v) {
             msg(m, v, "updateConstraints", &[]);
         }
+        super::layout::apply(m, v);
         msg(m, v, "layoutSubviews", &[]);
         if let Some(d) = m.objc.host_mut::<ViewData>(v) {
             d.needs_layout = false;
@@ -1533,7 +1535,20 @@ fn translates(m: &mut Machine) {
 
 fn set_translates(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, u32) = m.args();
-    extras(m, this).translates = v & 0xff != 0;
+    set_translates_mask(m, this, v & 0xff != 0);
+}
+
+pub fn translates_mask(m: &Machine, v: Id) -> bool {
+    ext_get::<ViewExtras>(m, v).map(|e| e.translates).unwrap_or(true)
+}
+
+pub fn set_translates_mask(m: &mut Machine, v: Id, on: bool) {
+    extras(m, v).translates = on;
+    super::layout::invalidate(m, v);
+}
+
+pub fn needs_constraints(m: &Machine, v: Id) -> bool {
+    ext_get::<ViewExtras>(m, v).is_some_and(|e| e.needs_constraints)
 }
 
 fn set_needs_update_constraints(m: &mut Machine) {

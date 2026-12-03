@@ -246,6 +246,7 @@ pub fn decode_view(m: &mut Machine, this: Id, c: Id) {
             view::add_subview(m, this, s);
         }
     }
+    super::layout::decode_view_layout(m, this, c);
 }
 
 pub fn view_init_with_coder(m: &mut Machine) {

@@ -13,6 +13,7 @@ pub mod foundation_classes;
 pub mod framework_classes;
 pub mod label;
 pub mod layout;
+pub mod autolayout;
 pub mod pasteboard;
 pub mod screen;
 pub mod sharing;

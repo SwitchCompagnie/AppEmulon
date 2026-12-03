@@ -1,5 +1,716 @@
-use crate::objc::ClassTemplate;
+use super::autolayout::{self, Frame, Item, Spec, VflItem};
+use super::geometry::{Point, Rect, Size};
+use super::view::{self, view_data};
+use super::{ext, ext_get, ext_take};
+use crate::foundation::{array, coder};
+use crate::foundation::string::to_rust;
+use crate::objc::{self, alloc_object, free_object, msg, CategoryTemplate, Class, ClassTemplate, Id, Sel, NIL};
+use crate::Machine;
+use appemulon_cpu::GuestPtr;
+use std::collections::HashMap;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct ConstraintData {
+    pub first: Id,
+    pub first_attr: i32,
+    pub relation: i32,
+    pub second: Id,
+    pub second_attr: i32,
+    pub multiplier: f32,
+    pub constant: f32,
+    pub priority: f32,
+    pub identifier: Id,
+    pub holder: Id,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct ViewLayout {
+    constraints: Vec<Id>,
+    dirty: bool,
+    hugging: (f32, f32),
+    resistance: (f32, f32),
+}
+
+impl Default for ViewLayout {
+    fn default() -> Self {
+        ViewLayout { constraints: Vec::new(), dirty: false, hugging: (250.0, 250.0), resistance: (750.0, 750.0) }
+    }
+}
+
+fn data(m: &Machine, c: Id) -> Option<&ConstraintData> {
+    m.objc.host::<ConstraintData>(c)
+}
+
+fn data_mut(m: &mut Machine, c: Id) -> Option<&mut ConstraintData> {
+    m.objc.host_mut::<ConstraintData>(c)
+}
+
+fn superview(m: &Machine, v: Id) -> Id {
+    view_data(m, v).map(|d| d.superview).unwrap_or(NIL)
+}
+
+fn holds_constraints(m: &Machine, v: Id) -> bool {
+    ext_get::<ViewLayout>(m, v).is_some_and(|l| !l.constraints.is_empty())
+}
+
+fn topmost_holder(m: &Machine, v: Id) -> Option<Id> {
+    let mut top = None;
+    let mut c = v;
+    while c != NIL {
+        if holds_constraints(m, c) {
+            top = Some(c);
+        }
+        c = superview(m, c);
+    }
+    top
+}
+
+pub fn invalidate(m: &mut Machine, v: Id) {
+    if view_data(m, v).is_none() {
+        return;
+    }
+    ext::<ViewLayout>(m, v).dirty = true;
+    view::set_needs_layout(m, v);
+    if let Some(t) = topmost_holder(m, v) {
+        view::set_needs_layout(m, t);
+    }
+}
+
+fn new_constraint(m: &mut Machine, cls: Class, d: ConstraintData) -> Id {
+    let c = alloc_object(m, cls);
+    m.objc.set_host(c, d);
+    c
+}
+
+fn ancestors(m: &Machine, v: Id) -> Vec<Id> {
+    let mut out = Vec::new();
+    let mut c = v;
+    while c != NIL && out.len() < 4096 {
+        out.push(c);
+        c = superview(m, c);
+    }
+    out
+}
+
+fn common_ancestor(m: &Machine, a: Id, b: Id) -> Id {
+    if b == NIL || view_data(m, b).is_none() {
+        return a;
+    }
+    if view_data(m, a).is_none() {
+        return b;
+    }
+    let up = ancestors(m, a);
+    ancestors(m, b).into_iter().find(|v| up.contains(v)).unwrap_or(a)
+}
+
+fn install(m: &mut Machine, c: Id, holder: Id) {
+    if view_data(m, holder).is_none() {
+        return;
+    }
+    let old = data(m, c).map(|d| d.holder).unwrap_or(NIL);
+    if old == holder {
+        return;
+    }
+    if old != NIL {
+        uninstall(m, c);
+    }
+    objc::retain(m, c);
+    if let Some(d) = data_mut(m, c) {
+        d.holder = holder;
+    }
+    ext::<ViewLayout>(m, holder).constraints.push(c);
+    invalidate(m, holder);
+}
+
+fn uninstall(m: &mut Machine, c: Id) {
+    let Some(holder) = data(m, c).map(|d| d.holder).filter(|h| *h != NIL) else {
+        return;
+    };
+    if let Some(d) = data_mut(m, c) {
+        d.holder = NIL;
+    }
+    invalidate(m, holder);
+    if let Some(l) = super::ext_get_mut::<ViewLayout>(m, holder) {
+        l.constraints.retain(|x| *x != c);
+    }
+    objc::release(m, c);
+}
+
+fn set_active(m: &mut Machine, c: Id, on: bool) {
+    let Some((first, second)) = data(m, c).map(|d| (d.first, d.second)) else {
+        return;
+    };
+    if on {
+        let holder = common_ancestor(m, first, second);
+        install(m, c, holder);
+    } else {
+        uninstall(m, c);
+    }
+}
+
+fn touch(m: &mut Machine, c: Id) {
+    if let Some(h) = data(m, c).map(|d| d.holder).filter(|h| *h != NIL) {
+        invalidate(m, h);
+    }
+}
+
+pub fn forget(m: &mut Machine, v: Id) {
+    if let Some(l) = ext_take::<ViewLayout>(m, v) {
+        for c in l.constraints {
+            if let Some(d) = data_mut(m, c) {
+                d.holder = NIL;
+            }
+            objc::release(m, c);
+        }
+    }
+}
+
+fn size_msg(m: &mut Machine, v: Id, sel: &str, args: &[u32]) -> Size {
+    let p = m.heap.alloc(8);
+    m.mem_mut().write_u32(p, (-1.0f32).to_bits());
+    m.mem_mut().write_u32(p + 4, (-1.0f32).to_bits());
+    let s = objc::sel(m, sel);
+    objc::msg_send_stret(m, p, v, s, args);
+    let w = m.mem().read_f32(p);
+    let h = m.mem().read_f32(p + 4);
+    m.heap.free(p);
+    Size { w, h }
+}
+
+fn abs_frame(m: &Machine, v: Id) -> Frame {
+    let f = view::frame_of(m, v);
+    let sup = superview(m, v);
+    let o = if sup != NIL { view::to_window(m, sup, Point { x: f.x, y: f.y }) } else { Point { x: f.x, y: f.y } };
+    Frame { x: o.x as f64, y: o.y as f64, w: f.w as f64, h: f.h as f64 }
+}
+
+fn is_inside(m: &Machine, v: Id, root: Id) -> bool {
+    ancestors(m, v).contains(&root)
+}
+
+struct System {
+    ids: Vec<Id>,
+    items: Vec<Item>,
+    specs: Vec<Spec>,
+}
+
+impl System {
+    fn index(&mut self, m: &mut Machine, v: Id, root: Id, free_root: Option<Size>) -> Option<usize> {
+        if let Some(i) = self.ids.iter().position(|x| *x == v) {
+            return Some(i);
+        }
+        view_data(m, v)?;
+        let translates = view::translates_mask(m, v);
+        let mut frame = abs_frame(m, v);
+        let item = if v == root {
+            match free_root {
+                Some(s) => {
+                    frame.w = s.w as f64;
+                    frame.h = s.h as f64;
+                    Item::free(frame)
+                }
+                None => Item::fixed(frame),
+            }
+        } else if translates || !is_inside(m, v, root) {
+            Item::fixed(frame)
+        } else {
+            let mut it = Item::free(frame);
+            let s = size_msg(m, v, "intrinsicContentSize", &[]);
+            it.intrinsic = (s.w as f64, s.h as f64);
+            if let Some(l) = ext_get::<ViewLayout>(m, v) {
+                it.hugging = l.hugging;
+                it.resistance = l.resistance;
+            }
+            it
+        };
+        self.ids.push(v);
+        self.items.push(item);
+        Some(self.ids.len() - 1)
+    }
+}
+
+fn build(m: &mut Machine, root: Id, free_root: Option<Size>) -> System {
+    let mut sys = System { ids: Vec::new(), items: Vec::new(), specs: Vec::new() };
+    if free_root.is_some() {
+        sys.index(m, root, root, free_root);
+    }
+    let mut stack = vec![root];
+    let mut constraints = Vec::new();
+    while let Some(v) = stack.pop() {
+        if let Some(l) = super::ext_get_mut::<ViewLayout>(m, v) {
+            l.dirty = false;
+            constraints.extend(l.constraints.iter().copied());
+        }
+        if let Some(d) = view_data(m, v) {
+            stack.extend(d.subviews.iter().rev().copied());
+        }
+    }
+    for c in constraints {
+        let Some(d) = data(m, c) else { continue };
+        let (first, fa, rel, second, sa, mul, k, pri) = (d.first, d.first_attr, d.relation, d.second, d.second_attr, d.multiplier, d.constant, d.priority);
+        let Some(fi) = sys.index(m, first, root, free_root) else { continue };
+        let si = if second == NIL || sa == 0 {
+            None
+        } else {
+            match sys.index(m, second, root, free_root) {
+                Some(i) => Some(i),
+                None => continue,
+            }
+        };
+        sys.specs.push(Spec { first: fi, first_attr: fa, relation: rel, second: si, second_attr: sa, multiplier: mul as f64, constant: k as f64, priority: pri });
+    }
+    sys
+}
+
+fn solve_tree(m: &mut Machine, root: Id) {
+    let sys = build(m, root, None);
+    if sys.specs.is_empty() {
+        return;
+    }
+    let frames = autolayout::solve(&sys.items, &sys.specs);
+    let mut order: Vec<(usize, Id, Frame)> = sys
+        .ids
+        .iter()
+        .zip(&sys.items)
+        .zip(frames)
+        .filter(|((_, it), _)| !it.fixed)
+        .map(|((v, _), f)| (ancestors(m, *v).len(), *v, f))
+        .collect();
+    order.sort_by_key(|(depth, _, _)| *depth);
+    for (_, v, f) in order {
+        let sup = superview(m, v);
+        let p = Point { x: f.x as f32, y: f.y as f32 };
+        let o = if sup != NIL { view::from_window(m, sup, p) } else { p };
+        let r = Rect::new(o.x, o.y, f.w.max(0.0) as f32, f.h.max(0.0) as f32);
+        let cur = view::frame_of(m, v);
+        let close = (cur.x - r.x).abs() < 0.01 && (cur.y - r.y).abs() < 0.01 && (cur.w - r.w).abs() < 0.01 && (cur.h - r.h).abs() < 0.01;
+        if !close {
+            view::set_frame(m, v, r);
+        }
+    }
+}
+
+pub fn apply(m: &mut Machine, v: Id) {
+    let mut top = None;
+    let mut dirty = false;
+    let mut c = v;
+    while c != NIL {
+        if let Some(l) = ext_get::<ViewLayout>(m, c) {
+            dirty |= l.dirty;
+            if !l.constraints.is_empty() {
+                top = Some(c);
+            }
+        }
+        c = superview(m, c);
+    }
+    if let Some(t) = top {
+        if t == v || dirty {
+            solve_tree(m, t);
+        }
+    }
+}
+
+pub fn decode_view_layout(m: &mut Machine, this: Id, c: Id) {
+    if coder::decode_bool(m, c, "UIViewDoesNotTranslateAutoresizingMaskIntoConstraints") {
+        view::set_translates_mask(m, this, false);
+    }
+    let arr = coder::decode_object(m, c, "UIViewAutolayoutConstraints");
+    if arr == NIL {
+        return;
+    }
+    for k in array::items_of(m, arr) {
+        if data(m, k).is_some() {
+            install(m, k, this);
+        }
+    }
+}
+
+fn constraint_with_item(m: &mut Machine) {
+    let (cls, _sel, first, fa, rel, second, sa, mul, k): (Class, Sel, Id, i32, i32, Id, i32, f32, f32) = m.args();
+    let c = new_constraint(m, cls, ConstraintData { first, first_attr: fa, relation: rel, second, second_attr: sa, multiplier: mul, constant: k, priority: 1000.0, identifier: NIL, holder: NIL });
+    let r = objc::autorelease(m, c);
+    m.ret_u32(r);
+}
+
+fn dictionary_entries(m: &mut Machine, d: Id) -> Vec<(String, Id)> {
+    if d == NIL {
+        return Vec::new();
+    }
+    let keys = msg(m, d, "allKeys", &[]);
+    let mut out = Vec::new();
+    for k in array::items_of(m, keys) {
+        let v = msg(m, d, "objectForKey:", &[k]);
+        let name = to_rust(m, k);
+        out.push((name, v));
+    }
+    out
+}
+
+fn constraints_with_visual_format(m: &mut Machine) {
+    let (cls, _sel, format, options, metrics, views): (Class, Sel, Id, u32, Id, Id) = m.args();
+    let fmt = to_rust(m, format);
+    let mut metric_values = HashMap::new();
+    for (k, v) in dictionary_entries(m, metrics) {
+        let f = f32::from_bits(msg(m, v, "floatValue", &[]));
+        metric_values.insert(k, f as f64);
+    }
+    let view_map: HashMap<String, Id> = dictionary_entries(m, views).into_iter().collect();
+    let parsed = match autolayout::parse_vfl(&fmt, &metric_values) {
+        Ok(p) => p,
+        Err(e) => objc::raise_exception(m, "NSInvalidArgumentException", &format!("Unable to parse constraint format: {e}\n{fmt}")),
+    };
+    let names = autolayout::vfl_views(&parsed);
+    let mut resolved = Vec::new();
+    for n in &names {
+        match view_map.get(n) {
+            Some(v) => resolved.push(*v),
+            None => objc::raise_exception(m, "NSInvalidArgumentException", &format!("Unable to parse constraint format: {n} is not a key in the views dictionary.\n{fmt}")),
+        }
+    }
+    let sup = resolved.first().map(|v| superview(m, *v)).unwrap_or(NIL);
+    let lookup = |it: &VflItem| -> Id {
+        match it {
+            VflItem::Superview => sup,
+            VflItem::View(n) => view_map.get(n).copied().unwrap_or(NIL),
+        }
+    };
+    let mut out = Vec::new();
+    for p in &parsed {
+        let first = lookup(&p.first);
+        let second = p.second.as_ref().map(&lookup).unwrap_or(NIL);
+        if first == NIL || (p.second.is_some() && second == NIL) {
+            continue;
+        }
+        out.push(new_constraint(m, cls, ConstraintData { first, first_attr: p.first_attr, relation: p.relation, second, second_attr: p.second_attr, multiplier: 1.0, constant: p.constant as f32, priority: p.priority, identifier: NIL, holder: NIL }));
+    }
+    for attr in 1..=12 {
+        if options & (1 << attr) == 0 {
+            continue;
+        }
+        for pair in resolved.windows(2) {
+            out.push(new_constraint(m, cls, ConstraintData { first: pair[1], first_attr: attr, relation: 0, second: pair[0], second_attr: attr, multiplier: 1.0, constant: 0.0, priority: 1000.0, identifier: NIL, holder: NIL }));
+        }
+    }
+    let r = array::new_array_autoreleased(m, &out);
+    for c in out {
+        objc::release(m, c);
+    }
+    m.ret_u32(r);
+}
+
+fn activate_constraints(m: &mut Machine) {
+    let (_cls, _sel, arr): (Class, Sel, Id) = m.args();
+    for c in array::items_of(m, arr) {
+        set_active(m, c, true);
+    }
+}
+
+fn deactivate_constraints(m: &mut Machine) {
+    let (_cls, _sel, arr): (Class, Sel, Id) = m.args();
+    for c in array::items_of(m, arr) {
+        set_active(m, c, false);
+    }
+}
+
+fn init_with_coder(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    let int_of = |m: &mut Machine, keys: &[&str]| -> i32 {
+        for k in keys {
+            if coder::value(m, c, k).is_some() {
+                return coder::decode_int(m, c, k) as i32;
+            }
+        }
+        0
+    };
+    let float_of = |m: &mut Machine, keys: &[&str], default: f64| -> f32 {
+        for k in keys {
+            if coder::value(m, c, k).is_some() {
+                return coder::decode_f64(m, c, k) as f32;
+            }
+        }
+        default as f32
+    };
+    let first = coder::decode_object(m, c, "NSFirstItem");
+    let second = coder::decode_object(m, c, "NSSecondItem");
+    let first_attr = int_of(m, &["NSFirstAttribute", "NSFirstAttributeV2"]);
+    let second_attr = int_of(m, &["NSSecondAttribute", "NSSecondAttributeV2"]);
+    let relation = int_of(m, &["NSRelation"]);
+    let multiplier = float_of(m, &["NSMultiplier"], 1.0);
+    let constant = float_of(m, &["NSConstant", "NSConstantV2"], 0.0);
+    let priority = float_of(m, &["NSPriority"], 1000.0);
+    let ident = coder::decode_object(m, c, "NSLayoutIdentifier");
+    let identifier = if ident == NIL { NIL } else { msg(m, ident, "copy", &[]) };
+    m.objc.set_host(this, ConstraintData { first, first_attr, relation, second, second_attr, multiplier, constant, priority, identifier, holder: NIL });
+    m.ret_u32(this);
+}
+
+fn init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.objc.set_host(this, ConstraintData { first: NIL, first_attr: 0, relation: 0, second: NIL, second_attr: 0, multiplier: 1.0, constant: 0.0, priority: 1000.0, identifier: NIL, holder: NIL });
+    m.ret_u32(this);
+}
+
+fn dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(id) = data(m, this).map(|d| d.identifier) {
+        objc::release(m, id);
+    }
+    free_object(m, this);
+}
+
+macro_rules! getter {
+    ($name:ident, $field:ident, $ret:ident, $default:expr) => {
+        fn $name(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let v = data(m, this).map(|d| d.$field).unwrap_or($default);
+            m.$ret(v);
+        }
+    };
+}
+
+getter!(first_item, first, ret_u32, NIL);
+getter!(second_item, second, ret_u32, NIL);
+getter!(first_attribute, first_attr, ret_i32, 0);
+getter!(second_attribute, second_attr, ret_i32, 0);
+getter!(relation, relation, ret_i32, 0);
+getter!(multiplier, multiplier, ret_f32, 1.0);
+getter!(constant, constant, ret_f32, 0.0);
+getter!(priority, priority, ret_f32, 1000.0);
+getter!(identifier, identifier, ret_u32, NIL);
+
+fn set_constant(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    if let Some(d) = data_mut(m, this) {
+        d.constant = v;
+    }
+    touch(m, this);
+}
+
+fn set_priority(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    if let Some(d) = data_mut(m, this) {
+        d.priority = v;
+    }
+    touch(m, this);
+}
+
+fn set_identifier(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = if v == NIL { NIL } else { msg(m, v, "copy", &[]) };
+    let old = match data_mut(m, this) {
+        Some(d) => std::mem::replace(&mut d.identifier, v),
+        None => v,
+    };
+    objc::release(m, old);
+}
+
+fn is_active(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = data(m, this).is_some_and(|d| d.holder != NIL);
+    m.ret_bool(r);
+}
+
+fn set_active_msg(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, u32) = m.args();
+    set_active(m, this, v & 0xff != 0);
+}
+
+fn view_add_constraint(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    if data(m, c).is_some() {
+        install(m, c, this);
+    }
+}
+
+fn view_add_constraints(m: &mut Machine) {
+    let (this, _sel, arr): (Id, Sel, Id) = m.args();
+    for c in array::items_of(m, arr) {
+        if data(m, c).is_some() {
+            install(m, c, this);
+        }
+    }
+}
+
+fn remove_from(m: &mut Machine, this: Id, c: Id) {
+    if data(m, c).is_some_and(|d| d.holder == this) {
+        uninstall(m, c);
+    }
+}
+
+fn view_remove_constraint(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    remove_from(m, this, c);
+}
+
+fn view_remove_constraints(m: &mut Machine) {
+    let (this, _sel, arr): (Id, Sel, Id) = m.args();
+    for c in array::items_of(m, arr) {
+        remove_from(m, this, c);
+    }
+}
+
+fn view_constraints(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let list = ext_get::<ViewLayout>(m, this).map(|l| l.constraints.clone()).unwrap_or_default();
+    let r = array::new_array_autoreleased(m, &list);
+    m.ret_u32(r);
+}
+
+fn view_update_constraints_if_needed(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if view::take_needs_constraints(m, this) {
+        msg(m, this, "updateConstraints", &[]);
+    }
+}
+
+fn view_needs_update_constraints(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = view::needs_constraints(m, this);
+    m.ret_bool(r);
+}
+
+fn view_intrinsic_size(m: &mut Machine) {
+    let (dest, (_this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    m.ret_struct(dest, Size { w: autolayout::NO_METRIC as f32, h: autolayout::NO_METRIC as f32 });
+}
+
+fn fitting_intrinsic_size(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let s = size_msg(m, this, "sizeThatFits:", &[0, 0]);
+    m.ret_struct(dest, s);
+}
+
+fn button_intrinsic_size(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let label = msg(m, this, "titleLabel", &[]);
+    let text = if label == NIL { NIL } else { msg(m, label, "text", &[]) };
+    let t = if text == NIL { Size { w: 0.0, h: 0.0 } } else { size_msg(m, label, "sizeThatFits:", &[0, 0]) };
+    let img = msg(m, this, "currentImage", &[]);
+    let i = if img == NIL { Size { w: 0.0, h: 0.0 } } else { size_msg(m, img, "size", &[]) };
+    m.ret_struct(dest, Size { w: t.w + i.w, h: t.h.max(i.h) });
+}
+
+fn view_system_layout_size(m: &mut Machine) {
+    let (dest, (this, _sel, target)): (GuestPtr, (Id, Sel, Size)) = m.args_stret();
+    let sys = build(m, this, Some(target));
+    let r = if sys.specs.is_empty() {
+        let s = size_msg(m, this, "intrinsicContentSize", &[]);
+        if s.w >= 0.0 && s.h >= 0.0 {
+            s
+        } else {
+            let b = view::bounds_of(m, this);
+            Size { w: b.w, h: b.h }
+        }
+    } else {
+        let f = autolayout::solve(&sys.items, &sys.specs);
+        Size { w: f[0].w.max(0.0) as f32, h: f[0].h.max(0.0) as f32 }
+    };
+    m.ret_struct(dest, r);
+}
+
+fn axis_get(m: &Machine, v: Id, axis: i32, resistance: bool) -> f32 {
+    let l = ext_get::<ViewLayout>(m, v);
+    let pair = match l {
+        Some(l) if resistance => l.resistance,
+        Some(l) => l.hugging,
+        None if resistance => (750.0, 750.0),
+        None => (250.0, 250.0),
+    };
+    if axis == 0 {
+        pair.0
+    } else {
+        pair.1
+    }
+}
+
+fn axis_set(m: &mut Machine, v: Id, axis: i32, p: f32, resistance: bool) {
+    let l = ext::<ViewLayout>(m, v);
+    let pair = if resistance { &mut l.resistance } else { &mut l.hugging };
+    if axis == 0 {
+        pair.0 = p;
+    } else {
+        pair.1 = p;
+    }
+    invalidate(m, v);
+}
+
+fn set_hugging(m: &mut Machine) {
+    let (this, _sel, p, axis): (Id, Sel, f32, i32) = m.args();
+    axis_set(m, this, axis, p, false);
+}
+
+fn hugging(m: &mut Machine) {
+    let (this, _sel, axis): (Id, Sel, i32) = m.args();
+    let r = axis_get(m, this, axis, false);
+    m.ret_f32(r);
+}
+
+fn set_resistance(m: &mut Machine) {
+    let (this, _sel, p, axis): (Id, Sel, f32, i32) = m.args();
+    axis_set(m, this, axis, p, true);
+}
+
+fn resistance(m: &mut Machine) {
+    let (this, _sel, axis): (Id, Sel, i32) = m.args();
+    let r = axis_get(m, this, axis, true);
+    m.ret_f32(r);
+}
 
 pub const CLASSES: &[ClassTemplate] = &[
-    ClassTemplate { name: "NSLayoutConstraint", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate {
+        name: "NSLayoutConstraint",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("constraintWithItem:attribute:relatedBy:toItem:attribute:multiplier:constant:", constraint_with_item),
+            ("constraintsWithVisualFormat:options:metrics:views:", constraints_with_visual_format),
+            ("activateConstraints:", activate_constraints),
+            ("deactivateConstraints:", deactivate_constraints),
+        ],
+        instance_methods: &[
+            ("init", init),
+            ("initWithCoder:", init_with_coder),
+            ("dealloc", dealloc),
+            ("firstItem", first_item),
+            ("secondItem", second_item),
+            ("firstAttribute", first_attribute),
+            ("secondAttribute", second_attribute),
+            ("relation", relation),
+            ("multiplier", multiplier),
+            ("constant", constant),
+            ("setConstant:", set_constant),
+            ("priority", priority),
+            ("setPriority:", set_priority),
+            ("isActive", is_active),
+            ("active", is_active),
+            ("setActive:", set_active_msg),
+            ("identifier", identifier),
+            ("setIdentifier:", set_identifier),
+        ],
+    },
+    ClassTemplate { name: "NSIBPrototypingLayoutConstraint", superclass: Some("NSLayoutConstraint"), class_methods: &[], instance_methods: &[] },
+];
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "UIView",
+        class_methods: &[],
+        instance_methods: &[
+            ("addConstraint:", view_add_constraint),
+            ("addConstraints:", view_add_constraints),
+            ("removeConstraint:", view_remove_constraint),
+            ("removeConstraints:", view_remove_constraints),
+            ("constraints", view_constraints),
+            ("updateConstraintsIfNeeded", view_update_constraints_if_needed),
+            ("needsUpdateConstraints", view_needs_update_constraints),
+            ("intrinsicContentSize", view_intrinsic_size),
+            ("systemLayoutSizeFittingSize:", view_system_layout_size),
+            ("setContentHuggingPriority:forAxis:", set_hugging),
+            ("contentHuggingPriorityForAxis:", hugging),
+            ("setContentCompressionResistancePriority:forAxis:", set_resistance),
+            ("contentCompressionResistancePriorityForAxis:", resistance),
+        ],
+    },
+    CategoryTemplate { class: "UILabel", class_methods: &[], instance_methods: &[("intrinsicContentSize", fitting_intrinsic_size)] },
+    CategoryTemplate { class: "UIImageView", class_methods: &[], instance_methods: &[("intrinsicContentSize", fitting_intrinsic_size)] },
+    CategoryTemplate { class: "UIButton", class_methods: &[], instance_methods: &[("intrinsicContentSize", button_intrinsic_size)] },
 ];
