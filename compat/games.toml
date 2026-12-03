@@ -239,8 +239,7 @@ ipa = "Asphalt7-(com.gameloft.Asphalt7)-1.0.0-(iOS_4.0)-3d3e6c32c309c4f296e8d3d5
 frames = 2400
 timeout = 240
 verified = true
-missing = ["__ZNKSs7compareEmmPKcm", "__ZNKSt9basic_iosIcSt11char_traitsIcEE6narrowEcc", "__ZNSdD0Ev", "__ZNSdD1Ev", "__ZNSi6sentryC1ERSib", "__ZThn8_NSdD0Ev", "__ZThn8_NSdD1Ev", "__ZTv0_n12_NSdD0Ev", "__ZTv0_n12_NSdD1Ev", "_chown", "_closelog", "_crypt", "_endusershell", "_fchmod", "_getgrgid", "_getloadavg", "_getopt_long", "_getusershell", "_glBeginQueryEXT", "_glDeleteQueriesEXT", "_glEndQueryEXT", "_glGenQueriesEXT", "_glGetQueryObjectuivEXT", "_link", "_openlog", "_optarg", "_putenv", "_setsid", "_setusershell", "_umask"]
-missing_total = 40
+missing = ["__ZNKSs7compareEmmPKcm", "__ZNKSt9basic_iosIcSt11char_traitsIcEE6narrowEcc", "_crypt", "@selector(base64EncodingWithLineLength:)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(customDrawViewForLoading)", "@selector(invalidProductIdentifiers)", "@selector(onReportAchievementDone)", "@selector(products)", "@selector(proxyForJson)", "@selector(quitIGPTD)", "@selector(stringWithUniqueId)", "@selector(useCredential:forAuthenticationChallenge:)"]
 
 [[game]]
 name = "Ninja (Ketchapp)"
@@ -306,7 +305,7 @@ status = "Reaches the title screen (use the turn button on the left to hold it u
 ipa = "CBNK2-(com.activision.CBNK2)-1.0.4-(iOS_2.1)-fecb5d3aa93ef7d1b101a4b80c98656a.ipa"
 frames = 600
 verified = true
-missing = ["_closelog", "_openlog", "@selector(products)"]
+missing = ["@selector(products)"]
 
 [[game]]
 name = "Death Dome"
@@ -339,7 +338,7 @@ status = "Plays its intro movie"
 ipa = "Spiderman_v1.0.1_os31.ipa"
 frames = 600
 verified = true
-missing = ["__ZNKSbIwSt11char_traitsIwESaIwEE5c_strEv", "@selector(stringWithContentsOfURL:)"]
+missing = ["@selector(stringWithContentsOfURL:)"]
 
 [[game]]
 name = "Geometry Wars 3: Dimensions"
@@ -350,8 +349,8 @@ status = "Reaches the title screen"
 ipa = "Geometry+Wars+3+v1.0.0.ipa"
 frames = 600
 verified = true
-missing = ["_CFURLCreateDataAndPropertiesFromResource", "_SecIdentityCopyCertificate", "_SecPKCS12Import", "_glFlushMappedBufferRangeEXT", "_glMapBufferRangeEXT", "_kSecClassIdentity", "_kSecImportExportPassphrase", "_kSecImportItemIdentity", "@selector(attributedText)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(down)", "@selector(dpad)", "@selector(extendedGamepad)", "@selector(facebookViewControllerCancelWasPressed:)", "@selector(facebookViewControllerDoneWasPressed:)", "@selector(fbSessionInvalidated)", "@selector(first_name)", "@selector(friendPickerViewController:handleError:)", "@selector(gamepad)", "@selector(graphObjectPickerViewController:handleError:)", "@selector(imageEdgeInsets)", "@selector(invalidProductIdentifiers)", "@selector(isPressed)", "@selector(last_name)", "@selector(left)", "@selector(leftShoulder)", "@selector(leftThumbstick)"]
-missing_total = 57
+missing = ["_SecIdentityCopyCertificate", "_SecPKCS12Import", "_glFlushMappedBufferRangeEXT", "_kSecImportExportPassphrase", "_kSecImportItemIdentity", "@selector(attributedText)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(down)", "@selector(dpad)", "@selector(extendedGamepad)", "@selector(facebookViewControllerCancelWasPressed:)", "@selector(facebookViewControllerDoneWasPressed:)", "@selector(fbSessionInvalidated)", "@selector(first_name)", "@selector(friendPickerViewController:handleError:)", "@selector(gamepad)", "@selector(graphObjectPickerViewController:handleError:)", "@selector(imageEdgeInsets)", "@selector(invalidProductIdentifiers)", "@selector(isPressed)", "@selector(last_name)", "@selector(left)", "@selector(leftShoulder)", "@selector(leftThumbstick)", "@selector(leftTrigger)", "@selector(loginView:handleError:)", "@selector(loginViewController:receivedError:)"]
+missing_total = 54
 
 [[game]]
 name = "Gangstar: West Coast Hustle"
@@ -458,8 +457,8 @@ status = "Reaches its age check screen"
 ipa = "Theme Park  [Electronic Arts] (v1.8.2 Univ LP os511).rc325.ipa"
 frames = 600
 verified = true
-missing = ["_malloc_zone_statistics", "_objc_initializeClassPair", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(allocBatch:withEntity:count:)", "@selector(allocWithEntity:)", "@selector(authorizeRequest:)", "@selector(cancelAuthenticationChallenge:)", "@selector(defaultCollector)", "@selector(disableCollectorForPointer:)", "@selector(drawAtPoint:withAttributes:)", "@selector(encodeObject:)", "@selector(encodeValueOfObjCType:at:)", "@selector(fastIndexForKnownKey:)", "@selector(getLoginButton:)", "@selector(indexForKey:)", "@selector(invalidProductIdentifiers)", "@selector(pauseFetching)", "@selector(popupMessageClosePressed)", "@selector(products)", "@selector(proxyForJson)", "@selector(resumeFetchingWithDelegate:)", "@selector(setExtPermissions:)", "@selector(setKeyboardDisplayRequiresUserAction:)", "@selector(setSuppressesIncrementalRendering:)", "@selector(showBannerWithTitle:message:completionHandler:)", "@selector(sizeWithAttributes:)", "@selector(uploadFetcherWithRequest:uploadData:uploadMIMEType:chunkSize:)"]
-missing_total = 33
+missing = ["_objc_initializeClassPair", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(allocBatch:withEntity:count:)", "@selector(allocWithEntity:)", "@selector(authorizeRequest:)", "@selector(cancelAuthenticationChallenge:)", "@selector(defaultCollector)", "@selector(disableCollectorForPointer:)", "@selector(drawAtPoint:withAttributes:)", "@selector(encodeObject:)", "@selector(encodeValueOfObjCType:at:)", "@selector(fastIndexForKnownKey:)", "@selector(getLoginButton:)", "@selector(indexForKey:)", "@selector(invalidProductIdentifiers)", "@selector(pauseFetching)", "@selector(popupMessageClosePressed)", "@selector(products)", "@selector(proxyForJson)", "@selector(resumeFetchingWithDelegate:)", "@selector(setExtPermissions:)", "@selector(setKeyboardDisplayRequiresUserAction:)", "@selector(setSuppressesIncrementalRendering:)", "@selector(showBannerWithTitle:message:completionHandler:)", "@selector(sizeWithAttributes:)", "@selector(uploadFetcherWithRequest:uploadData:uploadMIMEType:chunkSize:)", "@selector(uploadFetcherWithRequest:uploadFileHandle:uploadMIMEType:chunkSize:)"]
+missing_total = 32
 
 [[game]]
 name = "The Amazing Race"
@@ -501,8 +500,8 @@ status = "Reaches the title screen"
 ipa = "com.lego.juniors.quest-iOS6.0-(Clutch-2.0.4).ipa"
 frames = 600
 verified = true
-missing = ["_glBeginQuery", "_glBeginTransformFeedback", "_glBindBufferBase", "_glBindTransformFeedback", "_glBindVertexArray", "_glDeleteQueries", "_glDeleteTransformFeedbacks", "_glDeleteVertexArrays", "_glDrawBuffers", "_glEndQuery", "_glEndTransformFeedback", "_glFlushMappedBufferRange", "_glGenQueries", "_glGenTransformFeedbacks", "_glGenVertexArrays", "_glGetActiveUniformBlockName", "_glGetActiveUniformBlockiv", "_glGetActiveUniformsiv", "_glGetProgramBinary", "_glGetQueryObjectuiv", "_glGetUniformBlockIndex", "_glMapBufferRange", "_glProgramBinary", "_glReadBuffer", "_glTexImage3D", "_glTransformFeedbackVaryings", "_glUniformBlockBinding", "_glUnmapBuffer", "_glVertexAttribIPointer", "@selector(activeFormat)"]
-missing_total = 77
+missing = ["_glFlushMappedBufferRange", "_glGetActiveUniformBlockName", "_glGetActiveUniformBlockiv", "_glGetActiveUniformsiv", "_glGetProgramBinary", "_glGetUniformBlockIndex", "_glProgramBinary", "_glReadBuffer", "_glTexImage3D", "_glTransformFeedbackVaryings", "_glUniformBlockBinding", "_glVertexAttribIPointer", "@selector(activeFormat)", "@selector(activeVideoMaxFrameDuration:)", "@selector(adType)", "@selector(assetTrack)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(cancelAuthenticationChallenge:)", "@selector(controllerPausedHandler)", "@selector(down)", "@selector(dpad)", "@selector(extendedGamepad)", "@selector(gamepad)", "@selector(initWithAdType:)", "@selector(isAttachedToDevice)", "@selector(isPressed)", "@selector(isRegisteredForRemoteNotifications)"]
+missing_total = 60
 
 [[game]]
 name = "PAC-MAN (iPad)"
@@ -513,7 +512,7 @@ status = "Reaches the title screen"
 ipa = "PAC-MAN-(com.namconetworks.pacman.ipad)-1.0.2-(iOS_3.2)-f128e7a7413eaf0306ad6da9a2e18bfa.ipa"
 frames = 600
 verified = true
-missing = ["_CFURLCopyHostName", "__ZNSi10_M_extractIyEERSiRT_", "__ZNSi6ignoreEii", "@selector(presentationLayer)", "@selector(useCredential:forAuthenticationChallenge:)"]
+missing = ["_CFURLCopyHostName", "__ZNSi6ignoreEii", "@selector(presentationLayer)", "@selector(useCredential:forAuthenticationChallenge:)"]
 
 [[game]]
 name = "Tekken Bowl"
@@ -578,7 +577,7 @@ status = "Plays its intro cutscene"
 ipa = "nova2-(com.gameloft.nova2)-1.0.0-(iOS_3.1.3)-9dbe17ec02349f7e9b044c9f8d0e4257.ipa"
 frames = 600
 verified = true
-missing = ["__ZNSdD0Ev", "__ZNSdD1Ev", "__ZNSt19basic_ostringstreamIcSt11char_traitsIcESaIcEE3strERKSs", "__ZThn8_NSdD0Ev", "__ZThn8_NSdD1Ev", "__ZTv0_n12_NSdD0Ev", "__ZTv0_n12_NSdD1Ev", "@selector(GetWindow)", "@selector(dismiss)", "@selector(hideOpenGLView)", "@selector(sendImage)", "@selector(setConnectionTypesMask:)", "@selector(showOpenGLView)", "@selector(stringWithContentsOfURL:)"]
+missing = ["@selector(GetWindow)", "@selector(dismiss)", "@selector(hideOpenGLView)", "@selector(sendImage)", "@selector(setConnectionTypesMask:)", "@selector(showOpenGLView)", "@selector(stringWithContentsOfURL:)"]
 
 [[game]]
 name = "Sky Gamblers: Air Supremacy"
@@ -589,7 +588,7 @@ status = "Reaches the main menu"
 ipa = "Sky Gamblers Air Supremacy 1.0.1.ipa"
 frames = 600
 verified = true
-missing = ["_glBeginQueryEXT", "_glDeleteQueriesEXT", "_glEndQueryEXT", "_glGenQueriesEXT", "_glGetQueryObjectuivEXT", "@selector(appName)", "@selector(dataAvailable)", "@selector(dataUnavailable)", "@selector(products)", "@selector(referralUrl)", "@selector(setAppIcon:)", "@selector(setAppName:)", "@selector(setContentStretch:)", "@selector(setReferralUrl:)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
+missing = ["@selector(appName)", "@selector(dataAvailable)", "@selector(dataUnavailable)", "@selector(products)", "@selector(referralUrl)", "@selector(setAppIcon:)", "@selector(setAppName:)", "@selector(setContentStretch:)", "@selector(setReferralUrl:)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
 
 [[game]]
 name = "SpongeBob Kart"
@@ -611,7 +610,6 @@ status = "Reaches the title screen"
 ipa = "FinalFantasyⅡ-(com.square-enix.FinalFantasy2)-1.0.0-(iOS_3.0)-be1d3f8f85e44ab785ce90069645273c.ipa"
 frames = 600
 verified = true
-missing = ["_AudioConverterConvertBuffer"]
 
 [[game]]
 name = "Rally-X Rumble"
@@ -720,8 +718,8 @@ status = "Reaches the loadout menu"
 ipa = "SAS ZA3 2.025.ipa"
 frames = 600
 verified = true
-missing = ["_umask", "@selector(adContentSize)", "@selector(adUnitID)", "@selector(adWithFrame:type:apid:delegate:loadAd:startTimer:)", "@selector(checkForCachedAd)", "@selector(contentIdentifier)", "@selector(contentVersion)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(dialogCompleteWithUrl:)", "@selector(displayCachedAd)", "@selector(displayFromViewController:)", "@selector(displayRequestedAdFromViewController:)", "@selector(downloads)", "@selector(exchangeSubviewAtIndex:withSubviewAtIndex:)", "@selector(fetch)", "@selector(fetchAdToCache)", "@selector(fullWebAdViewCanAllowOpenInSafari:)", "@selector(fullWebAdViewIsLoading:)", "@selector(fullscreenWebAdViewCanHideToolbar)", "@selector(id)", "@selector(initWithFrame:imAppId:imAdSize:rootViewController:)", "@selector(initWithURL:append:)", "@selector(initializeAdService:)", "@selector(interstitialWithType:apid:delegate:loadAd:)", "@selector(invalidProductIdentifiers)", "@selector(isAdReady)", "@selector(loadIMAdRequest)", "@selector(loadIMAdRequest:)", "@selector(magneticHeading)", "@selector(presentFromRootViewController:)"]
-missing_total = 53
+missing = ["@selector(adContentSize)", "@selector(adUnitID)", "@selector(adWithFrame:type:apid:delegate:loadAd:startTimer:)", "@selector(checkForCachedAd)", "@selector(contentIdentifier)", "@selector(contentVersion)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(dialogCompleteWithUrl:)", "@selector(displayCachedAd)", "@selector(displayFromViewController:)", "@selector(displayRequestedAdFromViewController:)", "@selector(downloads)", "@selector(exchangeSubviewAtIndex:withSubviewAtIndex:)", "@selector(fetch)", "@selector(fetchAdToCache)", "@selector(fullWebAdViewCanAllowOpenInSafari:)", "@selector(fullWebAdViewIsLoading:)", "@selector(fullscreenWebAdViewCanHideToolbar)", "@selector(id)", "@selector(initWithFrame:imAppId:imAdSize:rootViewController:)", "@selector(initWithURL:append:)", "@selector(initializeAdService:)", "@selector(interstitialWithType:apid:delegate:loadAd:)", "@selector(invalidProductIdentifiers)", "@selector(isAdReady)", "@selector(loadIMAdRequest)", "@selector(loadIMAdRequest:)", "@selector(magneticHeading)", "@selector(presentFromRootViewController:)", "@selector(presentFromRootViewController:animated:)"]
+missing_total = 52
 
 [[game]]
 name = "Jumping Knights"
@@ -753,8 +751,8 @@ status = "Reaches the main menu (use the turn button on the left to hold it upri
 ipa = "Transformers - Dark of the Moon HD.ipa"
 frames = 600
 verified = true
-missing = ["_CGBitmapContextGetBitmapInfo", "_CGBitmapContextGetBitsPerPixel", "_MPMediaItemPropertyAlbumTrackCount", "_MPMediaItemPropertyAlbumTrackNumber", "_MPMediaItemPropertyDiscCount", "_MPMediaItemPropertyDiscNumber", "_MPMediaItemPropertyIsCompilation", "_MPMediaItemPropertyLyrics", "_UIPasteboardTypeListString", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(attrForName:)", "@selector(authorize:permissions:delegate:)", "@selector(expectedPlayerCount)", "@selector(initWithLibXMLNode:freeOnDealloc:)", "@selector(invalidProductIdentifiers)", "@selector(inviter)", "@selector(isHosted)", "@selector(magneticHeading)", "@selector(matchmakerDelegate)", "@selector(nodeWithLibXMLNode:freeOnDealloc:)", "@selector(playerIDs)", "@selector(products)", "@selector(proximityState)", "@selector(proxyForJson)", "@selector(sendData:toPlayers:withDataMode:error:)", "@selector(sendDataToAllPlayers:withDataMode:error:)", "@selector(setHosted:)"]
-missing_total = 35
+missing = ["_CGBitmapContextGetBitmapInfo", "_CGBitmapContextGetBitsPerPixel", "_MPMediaItemPropertyAlbumTrackCount", "_MPMediaItemPropertyAlbumTrackNumber", "_MPMediaItemPropertyDiscCount", "_MPMediaItemPropertyDiscNumber", "_MPMediaItemPropertyIsCompilation", "_MPMediaItemPropertyLyrics", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(attrForName:)", "@selector(authorize:permissions:delegate:)", "@selector(expectedPlayerCount)", "@selector(initWithLibXMLNode:freeOnDealloc:)", "@selector(invalidProductIdentifiers)", "@selector(inviter)", "@selector(isHosted)", "@selector(magneticHeading)", "@selector(matchmakerDelegate)", "@selector(nodeWithLibXMLNode:freeOnDealloc:)", "@selector(playerIDs)", "@selector(products)", "@selector(proximityState)", "@selector(proxyForJson)", "@selector(sendData:toPlayers:withDataMode:error:)", "@selector(sendDataToAllPlayers:withDataMode:error:)", "@selector(setHosted:)", "@selector(setMatchmakerDelegate:)"]
+missing_total = 34
 
 [[game]]
 name = "Reckless Racing 2"
@@ -776,7 +774,7 @@ status = "Reaches the main menu (use the turn button on the left to hold it upri
 ipa = "Trainz Driver-(com.n3vgames.trainziphone)-1.1.4.1-(iOS_5.0)-4ed0728089895bcb73dd2e854f7196d9.ipa"
 frames = 600
 verified = true
-missing = ["__ZSt3cin", "_gcvt", "_h_errno", "@selector(URLForResource:withExtension:subdirectory:)", "@selector(invalidProductIdentifiers)", "@selector(products)", "@selector(proxyForJson)"]
+missing = ["_gcvt", "@selector(URLForResource:withExtension:subdirectory:)", "@selector(invalidProductIdentifiers)", "@selector(products)", "@selector(proxyForJson)"]
 
 [[game]]
 name = "Bomberman Dojo"
@@ -873,7 +871,7 @@ status = "Reaches the title screen"
 ipa = "Jurassic Park-(com.ludia.jurassicpark)-1.0-(iOS_4.2)-f9c4ee6dfded37111f10ccf36b743032.ipa"
 frames = 600
 verified = true
-missing = ["_ABPersonCopyImageDataWithFormat", "_objc_ehtype_vtable", "@selector(adCreative)", "@selector(adSpace)", "@selector(animationStarted)", "@selector(campaign)", "@selector(creativeId)", "@selector(initWithSearchBar:contentsController:)", "@selector(initWithString:relativeToURL:)", "@selector(invalidProductIdentifiers)", "@selector(paymentWithProduct)", "@selector(products)", "@selector(proxyForJson)", "@selector(searchResultsTableView)", "@selector(setContentStretch:)", "@selector(setModalInPopover:)", "@selector(setSearchResultsDataSource:)", "@selector(setSearchResultsDelegate:)", "@selector(setSectionIndexMinimumDisplayRowCount:)", "@selector(setShowsBookmarkButton:)", "@selector(stringByEvaluatingJavaScriptFromString)", "@selector(stringForObjectValue:)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
+missing = ["_objc_ehtype_vtable", "@selector(adCreative)", "@selector(adSpace)", "@selector(animationStarted)", "@selector(campaign)", "@selector(creativeId)", "@selector(initWithSearchBar:contentsController:)", "@selector(initWithString:relativeToURL:)", "@selector(invalidProductIdentifiers)", "@selector(paymentWithProduct)", "@selector(products)", "@selector(proxyForJson)", "@selector(searchResultsTableView)", "@selector(setContentStretch:)", "@selector(setModalInPopover:)", "@selector(setSearchResultsDataSource:)", "@selector(setSearchResultsDelegate:)", "@selector(setSectionIndexMinimumDisplayRowCount:)", "@selector(setShowsBookmarkButton:)", "@selector(stringByEvaluatingJavaScriptFromString)", "@selector(stringForObjectValue:)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
 
 [[game]]
 name = "Back to the Future: The Game (iPad)"
@@ -906,7 +904,7 @@ status = "Reaches the main menu"
 ipa = "MotoHeroz-(UBI-069-WW)-1.0-(iOS_4.1)-02464c413c56b04e56775ee0fcfcb321.ipa"
 frames = 600
 verified = true
-missing = ["_AUGraphClearConnections", "@selector(invalidProductIdentifiers)", "@selector(parseData:bufferLength:)", "@selector(presentationLayer)", "@selector(products)", "@selector(proxyForJson)", "@selector(setInternationalCurrencySymbol:)", "@selector(setModalPresentationStyle)", "@selector(useCredential:forAuthenticationChallenge:)"]
+missing = ["@selector(invalidProductIdentifiers)", "@selector(parseData:bufferLength:)", "@selector(presentationLayer)", "@selector(products)", "@selector(proxyForJson)", "@selector(setInternationalCurrencySymbol:)", "@selector(setModalPresentationStyle)", "@selector(useCredential:forAuthenticationChallenge:)"]
 
 [[game]]
 name = "Invaders HD (iPad)"
@@ -928,8 +926,8 @@ status = "Reaches the main menu"
 ipa = "SAS ZATD 1.1.1.ipa"
 frames = 600
 verified = true
-missing = ["_xmlSaveFile", "@selector(adMobInfo)", "@selector(adWithFrame:type:apid:delegate:loadAd:startTimer:)", "@selector(checkForCachedAd)", "@selector(contentIdentifier)", "@selector(contentVersion)", "@selector(crashlytics:ensureDeliveryOfUnixSignal:)", "@selector(decodeDataObject)", "@selector(displayCachedAd)", "@selector(displayFromViewController:)", "@selector(displayRequestedAdFromViewController:)", "@selector(downloads)", "@selector(encodeDataObject:)", "@selector(familyNames)", "@selector(fetch)", "@selector(fetchAdToCache)", "@selector(fontNamesForFamilyName:)", "@selector(getAd)", "@selector(initWithAdType:)", "@selector(initWithFrame:imAppId:imAdSize:rootViewController:)", "@selector(initializeAdService:)", "@selector(internationalCurrencySymbol)", "@selector(interstitialWithType:apid:delegate:loadAd:)", "@selector(invalidProductIdentifiers)", "@selector(isAdReady)", "@selector(loadIMAdRequest)", "@selector(loadIMAdRequest:)", "@selector(message:)", "@selector(pauseAdAutoRefresh)", "@selector(positiveFormat)"]
-missing_total = 46
+missing = ["@selector(adMobInfo)", "@selector(adWithFrame:type:apid:delegate:loadAd:startTimer:)", "@selector(checkForCachedAd)", "@selector(contentIdentifier)", "@selector(contentVersion)", "@selector(crashlytics:ensureDeliveryOfUnixSignal:)", "@selector(decodeDataObject)", "@selector(displayCachedAd)", "@selector(displayFromViewController:)", "@selector(displayRequestedAdFromViewController:)", "@selector(downloads)", "@selector(encodeDataObject:)", "@selector(familyNames)", "@selector(fetch)", "@selector(fetchAdToCache)", "@selector(fontNamesForFamilyName:)", "@selector(getAd)", "@selector(initWithAdType:)", "@selector(initWithFrame:imAppId:imAdSize:rootViewController:)", "@selector(initializeAdService:)", "@selector(internationalCurrencySymbol)", "@selector(interstitialWithType:apid:delegate:loadAd:)", "@selector(invalidProductIdentifiers)", "@selector(isAdReady)", "@selector(loadIMAdRequest)", "@selector(loadIMAdRequest:)", "@selector(message:)", "@selector(pauseAdAutoRefresh)", "@selector(positiveFormat)", "@selector(presentFromRootViewController:animated:)"]
+missing_total = 45
 
 [[game]]
 name = "TRON: Legacy"
@@ -1043,7 +1041,7 @@ status = "Starts, then stops at its \"internet connection required\" screen (onl
 ipa = "com.zynga.mafiawars-iOS3.0-(Clutch-2.0.4).ipa"
 frames = 600
 verified = true
-missing = ["_ABGroupCopyArrayOfAllMembers", "_ABPersonCopyLocalizedPropertyName", "_UIRectClip", "_UIRectFrame", "_kABPersonKindProperty", "_kCAAnimationDiscrete", "_kCAAnimationLinear", "_kCAGradientLayerAxial", "_sel_isEqual", "@selector(addObserver:toObjectsAtIndexes:forKeyPath:options:context:)", "@selector(contentRectForBounds:)", "@selector(convertTime:fromLayer:)", "@selector(currentTitleShadowColor)", "@selector(invalidProductIdentifiers)", "@selector(isEqualToValue:)", "@selector(presentationLayer)", "@selector(products)", "@selector(proxyForJson)", "@selector(rectForHeaderInSection:)", "@selector(removeObserver:fromObjectsAtIndexes:forKeyPath:)", "@selector(scrollToNearestSelectedRowAtScrollPosition:animated:)", "@selector(setEdgeAntialiasingMask:)", "@selector(titleEdgeInsets)"]
+missing = ["_UIRectClip", "_UIRectFrame", "@selector(addObserver:toObjectsAtIndexes:forKeyPath:options:context:)", "@selector(contentRectForBounds:)", "@selector(convertTime:fromLayer:)", "@selector(currentTitleShadowColor)", "@selector(invalidProductIdentifiers)", "@selector(isEqualToValue:)", "@selector(presentationLayer)", "@selector(products)", "@selector(proxyForJson)", "@selector(rectForHeaderInSection:)", "@selector(removeObserver:fromObjectsAtIndexes:forKeyPath:)", "@selector(scrollToNearestSelectedRowAtScrollPosition:animated:)", "@selector(setEdgeAntialiasingMask:)", "@selector(titleEdgeInsets)"]
 
 [[game]]
 name = "CityVille Hometown"
@@ -1066,8 +1064,8 @@ status = "Starts, then stops at its \"unable to connect\" screen (online-only ga
 ipa = "FreePlay-(com.ea.sims3deluxe.ipad.inc)-1.0.1-(iOS_3.0)-8b53298562c12c2679c573acf50cd96a.ipa"
 frames = 600
 verified = true
-missing = ["__ZNSolsEPKv", "__ZTIa", "___stpcpy_chk", "_mlock", "_setuid", "_wcstoul", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(HOOK_bridge_requestClickthroughWithCallback:)", "@selector(HOOK_setTouched:)", "@selector(HOOK_touchesEnded:withEvent:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adCreative)", "@selector(adCreativeDeliveryRule)", "@selector(adSpace)", "@selector(adWasClicked)", "@selector(allowsAirPlay)", "@selector(allowsInterfaceOrientation)", "@selector(authorizeRequest:)", "@selector(cancelAuthenticationChallenge:)", "@selector(defaultCollector)", "@selector(disableCollectorForPointer:)", "@selector(encodeObject:)", "@selector(encodeValueOfObjCType:at:)", "@selector(endUploadCrashLogs:)", "@selector(fullScreenTransitionStyle)", "@selector(initWithDirectory:limitSizeTo:limitOperationsTo:limitFileTTLTo:workerThread:)", "@selector(initWithPubliher:publisher:)", "@selector(invalidProductIdentifiers)"]
-missing_total = 47
+missing = ["__ZNSolsEPKv", "___stpcpy_chk", "_mlock", "_setuid", "_wcstoul", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(HOOK_bridge_requestClickthroughWithCallback:)", "@selector(HOOK_setTouched:)", "@selector(HOOK_touchesEnded:withEvent:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adCreative)", "@selector(adCreativeDeliveryRule)", "@selector(adSpace)", "@selector(adWasClicked)", "@selector(allowsAirPlay)", "@selector(allowsInterfaceOrientation)", "@selector(authorizeRequest:)", "@selector(cancelAuthenticationChallenge:)", "@selector(defaultCollector)", "@selector(disableCollectorForPointer:)", "@selector(encodeObject:)", "@selector(encodeValueOfObjCType:at:)", "@selector(endUploadCrashLogs:)", "@selector(fullScreenTransitionStyle)", "@selector(initWithDirectory:limitSizeTo:limitOperationsTo:limitFileTTLTo:workerThread:)", "@selector(initWithPubliher:publisher:)", "@selector(invalidProductIdentifiers)", "@selector(isCloseButtonVisible)"]
+missing_total = 46
 
 [[game]]
 name = "Call of Duty: Black Ops Zombies"
@@ -1078,7 +1076,7 @@ status = "Title screen"
 ipa = "CODBOZ_v1.3.1_os42.ipa"
 frames = 600
 verified = true
-missing = ["_ABMultiValueReplaceValueAtIndex", "_ABRecordRemoveValue", "_UIPasteboardTypeListString", "_UISaveVideoAtPathToSavedPhotosAlbum", "_UIVideoAtPathIsCompatibleWithSavedPhotosAlbum", "_kUTTypeBMP", "_kUTTypeJPEG", "_kUTTypeMovie", "_kUTTypePNG", "@selector(expectedPlayerCount)", "@selector(invalidProductIdentifiers)", "@selector(inviter)", "@selector(isHosted)", "@selector(magneticHeading)", "@selector(matchmakerDelegate)", "@selector(playerIDs)", "@selector(products)", "@selector(proximityState)", "@selector(proxyForJson)", "@selector(sendData:toPlayers:withDataMode:error:)", "@selector(sendDataToAllPlayers:withDataMode:error:)", "@selector(setHosted:)", "@selector(setHostedPlayer:connected:)", "@selector(setHostedPlayerReady:)", "@selector(setMatchmakerDelegate:)", "@selector(setModalInPopover:)", "@selector(setMute:forPlayer:)", "@selector(setPlayerStateUpdateHandler:)", "@selector(setWithObjects:count:)", "@selector(voiceChatWithName:)"]
+missing = ["@selector(expectedPlayerCount)", "@selector(invalidProductIdentifiers)", "@selector(inviter)", "@selector(isHosted)", "@selector(magneticHeading)", "@selector(matchmakerDelegate)", "@selector(playerIDs)", "@selector(products)", "@selector(proximityState)", "@selector(proxyForJson)", "@selector(sendData:toPlayers:withDataMode:error:)", "@selector(sendDataToAllPlayers:withDataMode:error:)", "@selector(setHosted:)", "@selector(setHostedPlayer:connected:)", "@selector(setHostedPlayerReady:)", "@selector(setMatchmakerDelegate:)", "@selector(setModalInPopover:)", "@selector(setMute:forPlayer:)", "@selector(setPlayerStateUpdateHandler:)", "@selector(setWithObjects:count:)", "@selector(voiceChatWithName:)"]
 
 [[game]]
 name = "Monsters Run"
@@ -1089,8 +1087,8 @@ status = "Main menu"
 ipa = "com.disney.monstersrun_1.3.1_ios-5.0_monsters-run_5387694f.ipa"
 frames = 600
 verified = true
-missing = ["_CFErrorCreate", "_UIScrollViewDecelerationRateNormal", "_kCATransition", "_kCFErrorDomainOSStatus", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(HOOK_touchesEnded:withEvent:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(UDIDForDomain:salt:)", "@selector(UDIDForDomain:usingKey:)", "@selector(adManager:adWasClicked:)", "@selector(adManager:attemptingToLoadAdOfNetwork:)", "@selector(adManagerRequestThrottled:)", "@selector(adMobInfo)", "@selector(addressCheckingResultWithRange:components:)", "@selector(addressComponents)", "@selector(automaticallyRequestAuthenticationFromURL:withCallbackURL:)", "@selector(bragAboutAchievement:overrideStrings:)", "@selector(bragAboutAllAchievementsWithTotal:unlockedAmount:overrideStrings:)", "@selector(bragAboutHighScore:onLeaderboard:overrideStrings:)", "@selector(burstlyBannerAdView:wasClicked:)", "@selector(burstlyInterstitial:wasClicked:)", "@selector(callbackURLForCompletedUserAuthorization)", "@selector(cancelAuthenticationChallenge:)", "@selector(closingWebView)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(convertTime:fromLayer:)", "@selector(dataDetectorWithTypes:error:)", "@selector(dateCheckingResultWithRange:date:)"]
-missing_total = 78
+missing = ["@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(HOOK_touchesEnded:withEvent:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(UDIDForDomain:salt:)", "@selector(UDIDForDomain:usingKey:)", "@selector(adManager:adWasClicked:)", "@selector(adManager:attemptingToLoadAdOfNetwork:)", "@selector(adManagerRequestThrottled:)", "@selector(adMobInfo)", "@selector(addressCheckingResultWithRange:components:)", "@selector(addressComponents)", "@selector(automaticallyRequestAuthenticationFromURL:withCallbackURL:)", "@selector(bragAboutAchievement:overrideStrings:)", "@selector(bragAboutAllAchievementsWithTotal:unlockedAmount:overrideStrings:)", "@selector(bragAboutHighScore:onLeaderboard:overrideStrings:)", "@selector(burstlyBannerAdView:wasClicked:)", "@selector(burstlyInterstitial:wasClicked:)", "@selector(callbackURLForCompletedUserAuthorization)", "@selector(cancelAuthenticationChallenge:)", "@selector(closingWebView)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(convertTime:fromLayer:)", "@selector(dataDetectorWithTypes:error:)", "@selector(dateCheckingResultWithRange:date:)", "@selector(dateCheckingResultWithRange:date:timeZone:duration:)", "@selector(decodeDataObject)", "@selector(editingAccessoryView)", "@selector(encodeDataObject:)"]
+missing_total = 74
 
 [[game]]
 name = "Minion Rush"
@@ -1101,8 +1099,8 @@ status = "Starts, then stops at its \"no internet connection\" screen (downloads
 ipa = "Minion Rush-(com.gameloft.despicableme2)-1.0.0-(iOS_5.0)-26a40199f561ccf8f173601e6bb96102.ipa"
 frames = 600
 verified = true
-missing = ["_CAST_ecb_encrypt", "_CFErrorCreate", "_CGFontCopyTableTags", "_UIScrollViewDecelerationRateNormal", "__ZNSi10_M_extractIlEERSiRT_", "__ZNSt14basic_ofstreamIcSt11char_traitsIcEED2Ev", "__ZTTSt14basic_ofstreamIcSt11char_traitsIcEE", "_kCATransition", "_kCFErrorDomainOSStatus", "@selector(HOOK_touchesEnded:withEvent:)", "@selector(JSONString)", "@selector(JSONStringWithOptions:error:)", "@selector(adAbsent)", "@selector(adCompleted)", "@selector(adError:)", "@selector(adExpired:)", "@selector(adManager:adWasClicked:)", "@selector(adManager:attemptingToLoadAdOfNetwork:)", "@selector(adManagerRequestThrottled:)", "@selector(adMobInfo)", "@selector(adNotReady:)", "@selector(adPresent)", "@selector(adReady:assetsCached:)", "@selector(base64EncodingWithLineLength:)", "@selector(cancelAuthenticationChallenge:)", "@selector(contentIdentifier)", "@selector(contentVersion)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(currencyCode)", "@selector(currencySymbol)"]
-missing_total = 92
+missing = ["_CAST_ecb_encrypt", "__ZNSi10_M_extractIlEERSiRT_", "__ZNSt14basic_ofstreamIcSt11char_traitsIcEED2Ev", "__ZTTSt14basic_ofstreamIcSt11char_traitsIcEE", "@selector(HOOK_touchesEnded:withEvent:)", "@selector(JSONString)", "@selector(JSONStringWithOptions:error:)", "@selector(adAbsent)", "@selector(adCompleted)", "@selector(adError:)", "@selector(adExpired:)", "@selector(adManager:adWasClicked:)", "@selector(adManager:attemptingToLoadAdOfNetwork:)", "@selector(adManagerRequestThrottled:)", "@selector(adMobInfo)", "@selector(adNotReady:)", "@selector(adPresent)", "@selector(adReady:assetsCached:)", "@selector(base64EncodingWithLineLength:)", "@selector(cancelAuthenticationChallenge:)", "@selector(contentIdentifier)", "@selector(contentVersion)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(currencyCode)", "@selector(currencySymbol)", "@selector(decodeDataObject)", "@selector(displayFromViewController:)", "@selector(displayRequestedAdFromViewController:)", "@selector(downloads)", "@selector(encodeDataObject:)"]
+missing_total = 87
 
 [[game]]
 name = "SpongeBob Bikini Bottom Sports"
@@ -1146,8 +1144,8 @@ status = "Plays its intro comic"
 ipa = "Bravoman V 1.01 HS.ipa"
 frames = 600
 verified = true
-missing = ["_NSMetadataUbiquitousItemIsDownloadedKey", "_NSURLIsUbiquitousItemKey", "_NSURLUbiquitousItemIsDownloadedKey", "@selector(allowsAirPlayVideo)", "@selector(allowsExternalPlayback)", "@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)", "@selector(application:pw_didFinishLaunchingWithOptions:)", "@selector(application:pw_didReceiveRemoteNotification:)", "@selector(application:pw_didRegisterForRemoteNotificationsWithDeviceToken:)", "@selector(assetTrack)", "@selector(contentIdentifier)", "@selector(contentLength)", "@selector(contentVersion)", "@selector(downloadState)", "@selector(downloads)", "@selector(enableUpdates)", "@selector(evictUbiquitousItemAtURL:error:)", "@selector(getForKey:withModel:withValue:)", "@selector(invalidProductIdentifiers)", "@selector(isGathering)", "@selector(isPrintingAvailable)", "@selector(isStarted)", "@selector(isStopped)", "@selector(magneticHeading)", "@selector(maxRange)", "@selector(number)", "@selector(onPlayerReady)", "@selector(onPushAccepted:withNotification:)", "@selector(onPushReceived:withNotification:onStart:)", "@selector(parametersData)"]
-missing_total = 60
+missing = ["_NSMetadataUbiquitousItemIsDownloadedKey", "_NSURLIsUbiquitousItemKey", "@selector(allowsAirPlayVideo)", "@selector(allowsExternalPlayback)", "@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)", "@selector(application:pw_didFinishLaunchingWithOptions:)", "@selector(application:pw_didReceiveRemoteNotification:)", "@selector(application:pw_didRegisterForRemoteNotificationsWithDeviceToken:)", "@selector(assetTrack)", "@selector(contentIdentifier)", "@selector(contentLength)", "@selector(contentVersion)", "@selector(downloadState)", "@selector(downloads)", "@selector(enableUpdates)", "@selector(evictUbiquitousItemAtURL:error:)", "@selector(getForKey:withModel:withValue:)", "@selector(invalidProductIdentifiers)", "@selector(isGathering)", "@selector(isPrintingAvailable)", "@selector(isStarted)", "@selector(isStopped)", "@selector(magneticHeading)", "@selector(maxRange)", "@selector(number)", "@selector(onPlayerReady)", "@selector(onPushAccepted:withNotification:)", "@selector(onPushReceived:withNotification:onStart:)", "@selector(parametersData)", "@selector(presentAnimated:completionHandler:)"]
+missing_total = 59
 
 [[game]]
 name = "Final Fantasy VI"
@@ -1158,7 +1156,7 @@ status = "Title screen"
 ipa = "FINAL FANTASY VI v1.0.1.ipa"
 frames = 600
 verified = true
-missing = ["_NSStrokeColorAttributeName", "@selector(boundingRectWithSize:options:attributes:context:)", "@selector(drawInRect:withAttributes:)", "@selector(getDateReceivedServerDate:result:dateString:date:)", "@selector(removeOtherVersionsOfItemAtURL:error:)", "@selector(resourceDownloaderNoticeProgress:processingIndex:totalResourceCount:processingFilename:receivedDataLength:totalDataLength:progress:)", "@selector(setResolved:)", "@selector(showBannerWithTitle:message:completionHandler:)", "@selector(unresolvedConflictVersionsOfItemAtURL:)"]
+missing = ["@selector(boundingRectWithSize:options:attributes:context:)", "@selector(drawInRect:withAttributes:)", "@selector(getDateReceivedServerDate:result:dateString:date:)", "@selector(removeOtherVersionsOfItemAtURL:error:)", "@selector(resourceDownloaderNoticeProgress:processingIndex:totalResourceCount:processingFilename:receivedDataLength:totalDataLength:progress:)", "@selector(setResolved:)", "@selector(showBannerWithTitle:message:completionHandler:)", "@selector(unresolvedConflictVersionsOfItemAtURL:)"]
 
 [[game]]
 name = "Jump Fever"
@@ -1169,8 +1167,8 @@ status = "Age entry screen"
 ipa = "Jump Fever-(com.sega.sjumpblitz)-1701170955-(iOS_7.0)-6df3ddaa1242537b228a80dee6e614a0.ipa"
 frames = 600
 verified = true
-missing = ["_AVAudioSessionPortHeadsetMic", "_AVMakeRectWithAspectRatioInsideRect", "_AVPlayerItemNewErrorLogEntryNotification", "_CFAutorelease", "_CFPropertyListCreateDeepCopy", "_CFRunLoopIsWaiting", "_CGPathCreateWithRoundedRect", "_CMAudioClockCreate", "_CMBlockBufferAppendMemoryBlock", "_CMBlockBufferCreateEmpty", "_CMClockGetHostTimeClock", "_CMSampleBufferGetAudioStreamPacketDescriptionsPtr", "_CMSampleBufferGetSampleAttachmentsArray", "_CMTimeMultiply", "_CMTimebaseAddTimerDispatchSource", "_CMTimebaseCreateWithMasterClock", "_CMTimebaseGetTime", "_CMTimebaseRemoveTimerDispatchSource", "_CMTimebaseSetRate", "_CMTimebaseSetTime", "_CMTimebaseSetTimerDispatchSourceNextFireTime", "_CMVideoFormatDescriptionCreateFromH264ParameterSets", "_CTRadioAccessTechnologyDidChangeNotification", "_MPMoviePlayerThumbnailErrorKey", "_MPMoviePlayerThumbnailImageKey", "_MPMoviePlayerThumbnailImageRequestDidFinishNotification", "_NSKeyedArchiveRootObjectKey", "_NSLinkAttributeName", "_NSLocalizedRecoveryOptionsErrorKey", "_NSRecoveryAttempterErrorKey"]
-missing_total = 339
+missing = ["_AVPlayerItemNewErrorLogEntryNotification", "_CGPathCreateWithRoundedRect", "_CMAudioClockCreate", "_CMBlockBufferAppendMemoryBlock", "_CMBlockBufferCreateEmpty", "_CMClockGetHostTimeClock", "_CMSampleBufferGetAudioStreamPacketDescriptionsPtr", "_CMSampleBufferGetSampleAttachmentsArray", "_CMTimebaseAddTimerDispatchSource", "_CMTimebaseCreateWithMasterClock", "_CMTimebaseGetTime", "_CMTimebaseRemoveTimerDispatchSource", "_CMTimebaseSetRate", "_CMTimebaseSetTime", "_CMTimebaseSetTimerDispatchSourceNextFireTime", "_CMVideoFormatDescriptionCreateFromH264ParameterSets", "_CTRadioAccessTechnologyDidChangeNotification", "_NSRecoveryAttempterErrorKey", "_NSStrikethroughStyleAttributeName", "_NSURLSessionTransferSizeUnknown", "_NSUnderlineStyleAttributeName", "_NSVersionOfRunTimeLibrary", "_NSXMLParserErrorDomain", "_SKStoreProductParameterCampaignToken", "_SKStoreProductParameterProviderToken", "_SecTrustSetPolicies", "_UIApplicationLaunchOptionsAnnotationKey", "_UIContentSizeCategoryAccessibilityExtraExtraExtraLarge", "_UIContentSizeCategoryAccessibilityExtraExtraLarge", "_UIContentSizeCategoryAccessibilityExtraLarge"]
+missing_total = 320
 
 [[game]]
 name = "Time Crisis 2nd Strike HD (iPad)"
@@ -1227,8 +1225,8 @@ status = "Starts, then stops at its \"unable to connect to server\" alert (onlin
 ipa = "com.ubisoft.assassin.memories_1.0_ios-6.0_ac%3a-memories_0d268857.ipa"
 frames = 600
 verified = true
-missing = ["_ABAddressBookCopyLocalizedLabel", "_ACFacebookAppIdKey", "_ACFacebookPermissionsKey", "_SCError", "_SCErrorString", "_UIWindowLevelAlert", "@selector(adType)", "@selector(assetTrack)", "@selector(asynchAchievementCallFinished:)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(controllerPausedHandler)", "@selector(currencyCode)", "@selector(discussionsToFriends)", "@selector(down)", "@selector(dpad)", "@selector(extendedGamepad)", "@selector(gamepad)", "@selector(getAchievementsKeys)", "@selector(getSavedAchievementsDictionary)", "@selector(initWithAdType:)", "@selector(invalidProductIdentifiers)", "@selector(isAttachedToDevice)", "@selector(isPressed)", "@selector(left)", "@selector(leftShoulder)", "@selector(leftThumbstick)"]
-missing_total = 65
+missing = ["_ACFacebookAppIdKey", "_ACFacebookPermissionsKey", "@selector(adType)", "@selector(assetTrack)", "@selector(asynchAchievementCallFinished:)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(controllerPausedHandler)", "@selector(currencyCode)", "@selector(discussionsToFriends)", "@selector(down)", "@selector(dpad)", "@selector(extendedGamepad)", "@selector(gamepad)", "@selector(getAchievementsKeys)", "@selector(getSavedAchievementsDictionary)", "@selector(initWithAdType:)", "@selector(invalidProductIdentifiers)", "@selector(isAttachedToDevice)", "@selector(isPressed)", "@selector(left)", "@selector(leftShoulder)", "@selector(leftThumbstick)", "@selector(leftTrigger)", "@selector(magneticHeading)", "@selector(maxRange)", "@selector(onOpenURL:)"]
+missing_total = 61
 
 [[game]]
 name = "The Dark Knight Rises"
@@ -1240,8 +1238,7 @@ ipa = "TDKR-(com.gameloft.TDKR)-1.0.0-(iOS_4.0)-3d807ae20bb3b78c16cfb5eb2ec361d2
 frames = 2400
 timeout = 240
 verified = true
-missing = ["__ZNKSi6sentrycvbEv", "__ZNSdD0Ev", "__ZNSdD1Ev", "__ZNSi6sentryC1ERSib", "__ZNSt15basic_streambufIcSt11char_traitsIcEE5sgetcEv", "__ZNSt15basic_streambufIcSt11char_traitsIcEE6snextcEv", "__ZNSt19basic_ostringstreamIcSt11char_traitsIcESaIcEE3strERKSs", "__ZThn8_NSdD0Ev", "__ZThn8_NSdD1Ev", "__ZTv0_n12_NSdD0Ev", "__ZTv0_n12_NSdD1Ev", "_chown", "_closelog", "_crypt", "_endusershell", "_fchmod", "_getgrgid", "_getloadavg", "_getopt_long", "_getusershell", "_glBeginQueryEXT", "_glDeleteQueriesEXT", "_glEndQueryEXT", "_glGenQueriesEXT", "_glGetQueryObjectuivEXT", "_link", "_openlog", "_optarg", "_putenv", "_setsid"]
-missing_total = 36
+missing = ["__ZNKSi6sentrycvbEv", "__ZNSt15basic_streambufIcSt11char_traitsIcEE5sgetcEv", "__ZNSt15basic_streambufIcSt11char_traitsIcEE6snextcEv", "_crypt", "@selector(initTextInput:)", "@selector(invalidProductIdentifiers)", "@selector(products)", "@selector(removeTextField:)"]
 
 [[game]]
 name = "Battlefield: Bad Company 2 (iPad)"
@@ -1265,8 +1262,8 @@ status = "Starts, then stops at its \"connection error\" screen (online-only gam
 ipa = "RCT-(com.atari.mobile.rctride)-1.1.1-(iOS_5.0)-5d1f847d2908188ac15bbd46978870ad.ipa"
 frames = 600
 verified = true
-missing = ["_DNSServiceNATPortMappingCreate", "_DNSServiceProcessResult", "_DNSServiceRefDeallocate", "_DNSServiceRefSockFD", "_NSParseErrorException", "__ZSt3cin", "__ZTISt9basic_iosIcSt11char_traitsIcEE", "__ZTIa", "__ZTIe", "_h_errno", "_llround", "_objc_initializeClassPair", "_sqlite3_create_function", "_sqlite3_user_data", "@selector(addMacroArray)", "@selector(addTagArray)", "@selector(attemptAttributionForApp:completion:)", "@selector(containsReferences)", "@selector(decodeDataObject)", "@selector(dictionaryGet:)", "@selector(dispatchTime)", "@selector(dispatchURL)", "@selector(drawAtPoint:withAttributes:)", "@selector(encodeDataObject:)", "@selector(escapingArray)", "@selector(execute:parameters:)", "@selector(experimentRandomArray)", "@selector(experimentSupplemental)", "@selector(ext)", "@selector(facebookViewControllerCancelWasPressed:)"]
-missing_total = 112
+missing = ["_DNSServiceNATPortMappingCreate", "_DNSServiceProcessResult", "_DNSServiceRefDeallocate", "_DNSServiceRefSockFD", "__ZTISt9basic_iosIcSt11char_traitsIcEE", "__ZTIe", "_objc_initializeClassPair", "@selector(addMacroArray)", "@selector(addTagArray)", "@selector(attemptAttributionForApp:completion:)", "@selector(containsReferences)", "@selector(decodeDataObject)", "@selector(dictionaryGet:)", "@selector(dispatchTime)", "@selector(dispatchURL)", "@selector(drawAtPoint:withAttributes:)", "@selector(encodeDataObject:)", "@selector(escapingArray)", "@selector(execute:parameters:)", "@selector(experimentRandomArray)", "@selector(experimentSupplemental)", "@selector(ext)", "@selector(facebookViewControllerCancelWasPressed:)", "@selector(facebookViewControllerDoneWasPressed:)", "@selector(fbSessionInvalidated)", "@selector(fingerprint)", "@selector(first_name)", "@selector(friendPickerViewController:handleError:)", "@selector(hasExperimentSupplemental)", "@selector(hasKey)"]
+missing_total = 105
 
 [[game]]
 name = "RollerCoaster Tycoon Classic"
@@ -1277,8 +1274,8 @@ status = "Main menu and expansion shop; slow (about 5 fps)"
 ipa = "RollerCoaster Tycoon Classic v1.1.4.ipa"
 frames = 300
 verified = true
-missing = ["_NSMetadataUbiquitousItemDownloadingStatusCurrent", "_NSMetadataUbiquitousItemDownloadingStatusKey", "_NSMetadataUbiquitousItemIsDownloadingKey", "_NSMetadataUbiquitousItemIsUploadedKey", "_NSMetadataUbiquitousItemIsUploadingKey", "_NSParseErrorException", "_NSProcessInfoPowerStateDidChangeNotification", "_UIApplicationOpenURLOptionsSourceApplicationKey", "_UIDocumentStateChangedNotification", "_dispatch_barrier_sync", "_kCFLocaleCurrencyCode", "_nextafter", "_objc_initializeClassPair", "_objc_readClassPair", "_qsort_b", "@selector(allocBatch:withEntity:count:)", "@selector(allocWithEntity:)", "@selector(appId)", "@selector(audienceId)", "@selector(audiencesArray)", "@selector(beginActivityWithOptions:reason:)", "@selector(blacklisted)", "@selector(bundleSequentialIndex)", "@selector(bundlesArray)", "@selector(complement)", "@selector(conversion)", "@selector(currentVersionOfItemAtURL:)", "@selector(decodeDataObject)", "@selector(enableUpdates)", "@selector(encodeDataObject:)"]
-missing_total = 187
+missing = ["_NSMetadataUbiquitousItemDownloadingStatusCurrent", "_NSMetadataUbiquitousItemDownloadingStatusKey", "_NSMetadataUbiquitousItemIsDownloadingKey", "_NSMetadataUbiquitousItemIsUploadedKey", "_NSMetadataUbiquitousItemIsUploadingKey", "_UIApplicationOpenURLOptionsSourceApplicationKey", "_nextafter", "_objc_initializeClassPair", "_objc_readClassPair", "@selector(allocBatch:withEntity:count:)", "@selector(allocWithEntity:)", "@selector(appId)", "@selector(audienceId)", "@selector(audiencesArray)", "@selector(beginActivityWithOptions:reason:)", "@selector(blacklisted)", "@selector(bundleSequentialIndex)", "@selector(bundlesArray)", "@selector(complement)", "@selector(conversion)", "@selector(currentVersionOfItemAtURL:)", "@selector(decodeDataObject)", "@selector(enableUpdates)", "@selector(encodeDataObject:)", "@selector(endActivity:)", "@selector(endTimestampMillis)", "@selector(enumerateByteRangesUsingBlock:)", "@selector(eventConfigArray)", "@selector(eventCountFilter)", "@selector(eventFiltersArray)"]
+missing_total = 181
 
 [[game]]
 name = "Voltron: Defender of the Universe"
@@ -1299,7 +1296,7 @@ status = "Reaches the dance gameplay; controls not tested"
 ipa = "MichaelJackson-(UBI-059-WW)-1.0.3-(iOS_4.2)-1b76f20259ae5d5e1081bae200ff483a.ipa"
 frames = 600
 verified = true
-missing = ["_AudioConverterConvertBuffer", "_copyfile", "@selector(parseData:bufferLength:)", "@selector(products)", "@selector(useCredential:forAuthenticationChallenge:)"]
+missing = ["_copyfile", "@selector(parseData:bufferLength:)", "@selector(products)", "@selector(useCredential:forAuthenticationChallenge:)"]
 
 [[game]]
 name = "007 Pack"
@@ -1327,8 +1324,8 @@ score = 2
 status = "Black screen"
 ipa = "31924-Asphalt-9-Legends-v0-2-9.ipa"
 frames = 600
-missing = ["_AVMakeRectWithAspectRatioInsideRect", "_AVPlayerItemFailedToPlayToEndTimeErrorKey", "_CFRunLoopIsWaiting", "_CFURLCopyPath", "_CGContextEOClip", "_CLLocationCoordinate2DIsValid", "_CMTimeMaximum", "_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyDidChangeNotification", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_CVPixelBufferGetBaseAddressOfPlane", "_CVPixelBufferGetBytesPerRowOfPlane", "_CVPixelBufferGetHeightOfPlane", "_GKTurnTimeoutNone", "_GLKMatrix4Identity", "_NSAllocateMemoryPages", "_NSCalendarIdentifierGregorian", "_NSDeallocateMemoryPages", "_NSLocaleScriptCode", "_NSLocalizedRecoveryOptionsErrorKey", "_NSProcessInfoPowerStateDidChangeNotification"]
-missing_total = 535
+missing = ["_AVPlayerItemFailedToPlayToEndTimeErrorKey", "_CGContextEOClip", "_CMTimeMaximum", "_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyDidChangeNotification", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_CVPixelBufferGetBaseAddressOfPlane", "_CVPixelBufferGetBytesPerRowOfPlane", "_CVPixelBufferGetHeightOfPlane", "_NSLocaleScriptCode", "_NSRecoveryAttempterErrorKey", "_NSSQLitePragmasOption", "_NSVersionOfRunTimeLibrary", "_UIAccessibilityTraitNotEnabled", "_UIAccessibilityTraitUpdatesFrequently", "_UIApplicationLaunchOptionsAnnotationKey", "_UIApplicationOpenURLOptionsAnnotationKey", "_UIApplicationOpenURLOptionsSourceApplicationKey", "_UIFontTextStyleBody", "_UIFontTextStyleHeadline", "_UIPasteboardNameFind"]
+missing_total = 501
 
 [[game]]
 name = "Vector for iPhone"
@@ -1338,8 +1335,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "[Vector][i-funbox.com].ipa"
 frames = 600
-missing = ["_ABMultiValueReplaceLabelAtIndex", "_ABMultiValueReplaceValueAtIndex", "_ABRecordRemoveValue", "_UIPasteboardTypeListString", "_UISaveVideoAtPathToSavedPhotosAlbum", "_UIVideoAtPathIsCompatibleWithSavedPhotosAlbum", "_kABPersonPhoneHomeFAXLabel", "_kABPersonPhonePagerLabel", "_kABPersonPhoneWorkFAXLabel", "_kUTTypeBMP", "_kUTTypeJPEG", "_kUTTypeMovie", "_kUTTypePNG", "@selector(adContentSize)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(copy:)", "@selector(cut:)", "@selector(expectedPlayerCount)", "@selector(invalidProductIdentifiers)", "@selector(inviter)", "@selector(isHosted)", "@selector(magneticHeading)", "@selector(matchmakerDelegate)", "@selector(paste:)", "@selector(playerIDs)", "@selector(products)", "@selector(proximityState)", "@selector(proxyForJson)", "@selector(sendData:toPlayers:withDataMode:error:)", "@selector(sendDataToAllPlayers:withDataMode:error:)"]
-missing_total = 42
+missing = ["@selector(adContentSize)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(copy:)", "@selector(cut:)", "@selector(expectedPlayerCount)", "@selector(invalidProductIdentifiers)", "@selector(inviter)", "@selector(isHosted)", "@selector(magneticHeading)", "@selector(matchmakerDelegate)", "@selector(paste:)", "@selector(playerIDs)", "@selector(products)", "@selector(proximityState)", "@selector(proxyForJson)", "@selector(sendData:toPlayers:withDataMode:error:)", "@selector(sendDataToAllPlayers:withDataMode:error:)", "@selector(serverTrust)", "@selector(setHosted:)", "@selector(setMatchmakerDelegate:)", "@selector(setModalInPopover:)", "@selector(setMute:forPlayer:)", "@selector(setPlayerStateUpdateHandler:)", "@selector(setWithObjects:count:)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(videoAdBegan)", "@selector(videoAdClosed)", "@selector(videoAdError:)", "@selector(voiceChatWithName:)"]
 
 [[game]]
 name = "Story Game"
@@ -1349,8 +1345,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "A Prom High School Sim Story - A Life Romance Dating Game!.ipa"
 frames = 600
-missing = ["_CLLocationCoordinate2DMake", "_NSShadowAttributeName", "_NSURLLocalizedTypeDescriptionKey", "_UIApplicationLaunchOptionsLocationKey", "_sqlite3_create_function", "_sqlite3_user_data", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(JSONDataRepresentation)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adBanner:adError:errorDescription:)", "@selector(adInterstitial:adError:errorDescription:)", "@selector(adNative:adError:errorDescription:)", "@selector(animateAlongsideTransition:completion:)", "@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)", "@selector(application:pw_didFinishLaunchingWithOptions:)", "@selector(application:pw_didReceiveRemoteNotification:)", "@selector(application:pw_didReceiveRemoteNotification:fetchCompletionHandler:)", "@selector(application:pw_didRegisterForRemoteNotificationsWithDeviceToken:)", "@selector(assetTrack)", "@selector(beginningOfDocument)", "@selector(boundingRectWithSize:options:context:)", "@selector(cancelAuthenticationChallenge:)", "@selector(cancelInteractiveTransition)", "@selector(completeTransition:)", "@selector(containerView)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(copyCGImageAtTime:actualTime:error:)", "@selector(currentPlaybackRate)"]
-missing_total = 109
+missing = ["_CLLocationCoordinate2DMake", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(JSONDataRepresentation)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adBanner:adError:errorDescription:)", "@selector(adInterstitial:adError:errorDescription:)", "@selector(adNative:adError:errorDescription:)", "@selector(animateAlongsideTransition:completion:)", "@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)", "@selector(application:pw_didFinishLaunchingWithOptions:)", "@selector(application:pw_didReceiveRemoteNotification:)", "@selector(application:pw_didReceiveRemoteNotification:fetchCompletionHandler:)", "@selector(application:pw_didRegisterForRemoteNotificationsWithDeviceToken:)", "@selector(assetTrack)", "@selector(beginningOfDocument)", "@selector(boundingRectWithSize:options:context:)", "@selector(cancelAuthenticationChallenge:)", "@selector(cancelInteractiveTransition)", "@selector(completeTransition:)", "@selector(containerView)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(copyCGImageAtTime:actualTime:error:)", "@selector(currentPlaybackRate)", "@selector(currentRadioAccessTechnology)", "@selector(currentScreenView)", "@selector(decimalNumberWithDecimal:)", "@selector(decimalValue)", "@selector(defaultRepresentation)"]
+missing_total = 104
 
 [[game]]
 name = "Assassin's Creed 2 Experience"
@@ -1407,7 +1403,7 @@ score = 2
 status = "Black screen"
 ipa = "CODBOZ-(com.activision.callofduty.blackopszombies)-1.0.0-(iOS_3.0)-0591a1d7fe6c56ed688e0cd5164ddfd4.ipa"
 frames = 600
-missing = ["_ABMultiValueReplaceValueAtIndex", "_ABRecordRemoveValue", "_UIPasteboardTypeListString", "_UISaveVideoAtPathToSavedPhotosAlbum", "_UIVideoAtPathIsCompatibleWithSavedPhotosAlbum", "_kUTTypeBMP", "_kUTTypeJPEG", "_kUTTypeMovie", "_kUTTypePNG", "@selector(expectedPlayerCount)", "@selector(inviter)", "@selector(isHosted)", "@selector(magneticHeading)", "@selector(matchmakerDelegate)", "@selector(playerIDs)", "@selector(proximityState)", "@selector(sendData:toPlayers:withDataMode:error:)", "@selector(sendDataToAllPlayers:withDataMode:error:)", "@selector(setHosted:)", "@selector(setHostedPlayer:connected:)", "@selector(setHostedPlayerReady:)", "@selector(setMatchmakerDelegate:)", "@selector(setMute:forPlayer:)", "@selector(setPlayerStateUpdateHandler:)", "@selector(voiceChatWithName:)"]
+missing = ["@selector(expectedPlayerCount)", "@selector(inviter)", "@selector(isHosted)", "@selector(magneticHeading)", "@selector(matchmakerDelegate)", "@selector(playerIDs)", "@selector(proximityState)", "@selector(sendData:toPlayers:withDataMode:error:)", "@selector(sendDataToAllPlayers:withDataMode:error:)", "@selector(setHosted:)", "@selector(setHostedPlayer:connected:)", "@selector(setHostedPlayerReady:)", "@selector(setMatchmakerDelegate:)", "@selector(setMute:forPlayer:)", "@selector(setPlayerStateUpdateHandler:)", "@selector(voiceChatWithName:)"]
 
 [[game]]
 name = "Call of Duty"
@@ -1417,8 +1413,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.activision.callofduty.mobile-iOS6.0-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["_ACFacebookAppIdKey", "_ACFacebookPermissionsKey", "_CGPathCreateCopyByTransformingPath", "_CGPathGetPathBoundingBox", "_CTFrameGetPath", "_DNSServiceProcessResult", "_DNSServiceQueryRecord", "_DNSServiceRefDeallocate", "_DNSServiceRefSockFD", "_NSParseErrorException", "_NSSystemClockDidChangeNotification", "_UICollectionElementKindSectionFooter", "_UICollectionElementKindSectionHeader", "__dispatch_source_type_vnode", "_dns_free_resource_record", "_dns_parse_resource_record", "_htmlSAXParseDoc", "_initGenericErrorDefaultFunc", "_kCALineCapRound", "_kCALineJoinMiter", "_llround", "_xmlCopyDoc", "_xmlCopyDtd", "_xmlCopyNamespace", "_xmlCopyProp", "_xmlCreatePushParserCtxt", "_xmlCtxtGetLastError", "_xmlEncodeSpecialChars", "_xmlFreeDtd", "_xmlFreeParserCtxt"]
-missing_total = 269
+missing = ["_ACFacebookAppIdKey", "_ACFacebookPermissionsKey", "_CGPathCreateCopyByTransformingPath", "_CGPathGetPathBoundingBox", "_CTFrameGetPath", "_DNSServiceProcessResult", "_DNSServiceQueryRecord", "_DNSServiceRefDeallocate", "_DNSServiceRefSockFD", "_NSSystemClockDidChangeNotification", "_UICollectionElementKindSectionHeader", "__dispatch_source_type_vnode", "_dns_free_resource_record", "_dns_parse_resource_record", "_htmlSAXParseDoc", "_initGenericErrorDefaultFunc", "_kCALineCapRound", "_kCALineJoinMiter", "_xmlCopyDoc", "_xmlCopyDtd", "_xmlCopyNamespace", "_xmlCopyProp", "_xmlCreatePushParserCtxt", "_xmlCtxtGetLastError", "_xmlEncodeSpecialChars", "_xmlFreeDtd", "_xmlFreeParserCtxt", "_xmlFreeProp", "_xmlGenericErrorContext", "_xmlIndentTreeOutput"]
+missing_total = 266
 
 [[game]]
 name = "Circus Atari"
@@ -1448,8 +1444,8 @@ score = 2
 status = "Stays on its first screen"
 ipa = "com.ea.themepark.inc-iOS5.1.1-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["_CFErrorCreate", "_UIScrollViewDecelerationRateNormal", "_kABPersonPhoneWorkFAXLabel", "_kCATransition", "_kCFErrorDomainOSStatus", "_malloc_zone_statistics", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(HOOK_touchesEnded:withEvent:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adManager:adWasClicked:)", "@selector(adManager:attemptingToLoadAdOfNetwork:)", "@selector(adManagerRequestThrottled:)", "@selector(adMobInfo)", "@selector(adWidget:modifyAdContent:)", "@selector(adWidget:modifyAdCss:)", "@selector(adWidget:modifyAdJs:)", "@selector(adWidget:modifyAdUrl:)", "@selector(authorizeRequest:)", "@selector(baseUrl:)", "@selector(burstlyBannerAdView:wasClicked:)", "@selector(burstlyInterstitial:wasClicked:)", "@selector(cancelAuthenticationChallenge:)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(decodeDataObject)", "@selector(defaultCollector)", "@selector(disableCollectorForPointer:)", "@selector(encodeDataObject:)", "@selector(encodeObject:)"]
-missing_total = 67
+missing = ["@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(HOOK_touchesEnded:withEvent:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adManager:adWasClicked:)", "@selector(adManager:attemptingToLoadAdOfNetwork:)", "@selector(adManagerRequestThrottled:)", "@selector(adMobInfo)", "@selector(adWidget:modifyAdContent:)", "@selector(adWidget:modifyAdCss:)", "@selector(adWidget:modifyAdJs:)", "@selector(adWidget:modifyAdUrl:)", "@selector(authorizeRequest:)", "@selector(baseUrl:)", "@selector(burstlyBannerAdView:wasClicked:)", "@selector(burstlyInterstitial:wasClicked:)", "@selector(cancelAuthenticationChallenge:)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(decodeDataObject)", "@selector(defaultCollector)", "@selector(disableCollectorForPointer:)", "@selector(encodeDataObject:)", "@selector(encodeObject:)", "@selector(encodeValueOfObjCType:at:)", "@selector(getLoginButton:)", "@selector(initWithAdType:)", "@selector(initWithDirectory:limitSizeTo:limitOperationsTo:limitFileTTLTo:workerThread:)", "@selector(initWithPubliher:publisher:)", "@selector(initWithURL:filePath:workerThread:userInfo:)"]
+missing_total = 61
 
 [[game]]
 name = "Real Racing GTI"
@@ -1465,11 +1461,11 @@ name = "Kingdoms"
 bundle_id = "com.gameloft.disneykingdom"
 version = "1.0.4"
 score = 1
-status = "Stops: message retain sent to invalid object 0x1067dd30 (isa 0x105dc460)"
+status = "Stops: message retain sent to invalid object 0x1067dd30 (isa 0x139a57e0)"
 ipa = "com.gameloft.disneykingdom-iOS8.0-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_GKTurnTimeoutNone", "__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE2atEm", "__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEmmRKS5_mm", "__ZNKSt3__18time_putIcNS_19ostreambuf_iteratorIcNS_11char_traitsIcEEEEE3putES4_RNS_8ios_baseEcPK2tmPKcSC_", "__ZNSt11logic_errorC2ERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE6ignoreEii", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERb", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERd", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERj", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERl", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERt", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERx", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERy", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPKv", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPNS_15basic_streambufIcS2_EE", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEs", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEt"]
-missing_total = 174
+missing = ["_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE2atEm", "__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEmmRKS5_mm", "__ZNKSt3__18time_putIcNS_19ostreambuf_iteratorIcNS_11char_traitsIcEEEEE3putES4_RNS_8ios_baseEcPK2tmPKcSC_", "__ZNSt11logic_errorC2ERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE6ignoreEii", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERb", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERd", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERj", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERl", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERt", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERx", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERy", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPKv", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEy", "__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE7seekoffExNS_8ios_base7seekdirEj", "__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE7seekposENS_4fposI11__mbstate_tEEj", "__ZNSt3__118condition_variable15__do_timed_waitERNS_11unique_lockINS_5mutexEEENS_6chrono10time_pointINS5_12system_clockENS5_8durationIxNS_5ratioILx1ELx1000000000EEEEEEE", "__ZNSt3__120__throw_system_errorEiPKc", "__ZNSt3__16locale14__install_ctorERKS0_PNS0_5facetEl"]
+missing_total = 139
 
 [[game]]
 name = "Men in Black 3"
@@ -1479,8 +1475,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.gameloft.mib3_1.0.0_ios-4.0_meninblack3_171bc5a6.ipa"
 frames = 600
-missing = ["_CFReadStreamCreateWithFile", "_UIPasteboardChangedNotification", "_UIPasteboardChangedTypesAddedKey", "_UIWindowLevelAlert", "__ZNKSs13find_first_ofEPKcm", "_sqlite3_free_table", "_sqlite3_get_table", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(HOOK_touchesEnded:withEvent:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adCreative)", "@selector(adSpace)", "@selector(adWasClicked)", "@selector(base64EncodingWithLineLength:)", "@selector(campaign)", "@selector(cancelAuthenticationChallenge:)", "@selector(clearCookies)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(getFollowersOf:andCursor:)", "@selector(getMultiUserInformationFor:andScreenNames:)", "@selector(initWithBytesNoCopy:length:)", "@selector(initWithDirectory:limitSizeTo:limitOperationsTo:limitFileTTLTo:workerThread:)", "@selector(initWithPubliher:publisher:)", "@selector(initWithURL:filePath:workerThread:userInfo:)", "@selector(invalidProductIdentifiers)", "@selector(isCloseButtonVisible)", "@selector(isRequestTokenOK)", "@selector(preloadGreystripeWithID:)"]
-missing_total = 45
+missing = ["_CFReadStreamCreateWithFile", "_UIPasteboardChangedNotification", "_UIPasteboardChangedTypesAddedKey", "__ZNKSs13find_first_ofEPKcm", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(HOOK_touchesEnded:withEvent:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adCreative)", "@selector(adSpace)", "@selector(adWasClicked)", "@selector(base64EncodingWithLineLength:)", "@selector(campaign)", "@selector(cancelAuthenticationChallenge:)", "@selector(clearCookies)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(getFollowersOf:andCursor:)", "@selector(getMultiUserInformationFor:andScreenNames:)", "@selector(initWithBytesNoCopy:length:)", "@selector(initWithDirectory:limitSizeTo:limitOperationsTo:limitFileTTLTo:workerThread:)", "@selector(initWithPubliher:publisher:)", "@selector(initWithURL:filePath:workerThread:userInfo:)", "@selector(invalidProductIdentifiers)", "@selector(isCloseButtonVisible)", "@selector(isRequestTokenOK)", "@selector(preloadGreystripeWithID:)", "@selector(products)", "@selector(proxyForJSON)", "@selector(proxyForJson)"]
+missing_total = 42
 
 [[game]]
 name = "James Bond: World of Espionage"
@@ -1490,8 +1486,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.glu.espionage_010.20150701.2220_ios-6.0_bond%3a-woe_d629153d.ipa"
 frames = 600
-missing = ["_CFStringTokenizerAdvanceToNextToken", "_CFStringTokenizerCopyBestStringLanguage", "_CFStringTokenizerCreate", "_CFStringTokenizerGetCurrentTokenRange", "_CFURLCopyPath", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_CVMetalTextureIsFlipped", "_DNSServiceProcessResult", "_DNSServiceQueryRecord", "_DNSServiceRefDeallocate", "_NSURLLocalizedTypeDescriptionKey", "_NSUnderlineStyleAttributeName", "_SecAccessControlCreateWithFlags", "_SecAddSharedWebCredential", "_SecCreateSharedWebCredentialPassword", "_SecRequestSharedWebCredential", "_SecTrustSetVerifyDate", "_dup", "_glBeginQuery", "_glBeginTransformFeedback", "_glBindBufferBase", "_glBindTransformFeedback", "_glBindVertexArray", "_glDeleteQueries", "_glDeleteTransformFeedbacks", "_glDeleteVertexArrays", "_glDrawBuffers"]
-missing_total = 387
+missing = ["_CFStringTokenizerAdvanceToNextToken", "_CFStringTokenizerCopyBestStringLanguage", "_CFStringTokenizerCreate", "_CFStringTokenizerGetCurrentTokenRange", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_CVMetalTextureIsFlipped", "_DNSServiceProcessResult", "_DNSServiceQueryRecord", "_DNSServiceRefDeallocate", "_NSUnderlineStyleAttributeName", "_SecAccessControlCreateWithFlags", "_SecAddSharedWebCredential", "_SecCreateSharedWebCredentialPassword", "_SecRequestSharedWebCredential", "_SecTrustSetVerifyDate", "_glFlushMappedBufferRange", "_glGetActiveUniformBlockName", "_glGetActiveUniformBlockiv", "_glGetActiveUniformsiv", "_glGetProgramBinary", "_glGetUniformBlockIndex", "_glProgramBinary", "_glReadBuffer", "_glTexImage3D", "_glTransformFeedbackVaryings", "_glUniformBlockBinding", "_glVertexAttribIPointer"]
+missing_total = 364
 
 [[game]]
 name = "Transformers: Alliance 2"
@@ -1501,7 +1497,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.idwpublishing.TFM2AL02 - Transformers - Alliance _2 (of 4) 1.0-ipwnpda.ipa"
 frames = 600
-missing = ["_htmlCreateMemoryParserCtxt", "_htmlFreeParserCtxt", "_htmlParseDocument"]
 
 [[game]]
 name = "Transformers: Alliance 3"
@@ -1511,7 +1506,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.idwpublishing.TFM2AL03 - Transformers - Alliance _3 (of 4) 1.0-ipwnpda.ipa"
 frames = 600
-missing = ["_htmlCreateMemoryParserCtxt", "_htmlFreeParserCtxt", "_htmlParseDocument"]
 
 [[game]]
 name = "Transformers: Defiance 1"
@@ -1521,7 +1515,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.idwpublishing.TFM2DE01 - Transformers Defiance Comic 1 of 4 1.0-iPWNPDA.ipa"
 frames = 600
-missing = ["_htmlCreateMemoryParserCtxt", "_htmlFreeParserCtxt", "_htmlParseDocument"]
 
 [[game]]
 name = "StormBorn"
@@ -1531,8 +1524,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.juiceboxgames.guildmaster-iOS6.0-(Clutch-2.0 RC8).ipa"
 frames = 600
-missing = ["_CFBundleGetDataPointerForName", "_CMAudioFormatDescriptionGetRichestDecodableFormat", "_CMFormatDescriptionGetExtension", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_MPMoviePlayerReadyForDisplayDidChangeNotification", "_MTAudioProcessingTapCreate", "_MTAudioProcessingTapGetSourceAudio", "_MTAudioProcessingTapGetStorage", "_NSShadowAttributeName", "_SecTrustSetPolicies", "_UIAccessibilityTraitImage", "_UICollectionElementKindSectionFooter", "__ZSt18uncaught_exceptionv", "__ZTINSt3__18ios_baseE", "_kCMFormatDescriptionExtension_Depth", "_kCVPixelBufferMetalCompatibilityKey", "_objc_initializeClassPair", "_objc_readClassPair", "_xmlLineNumbersDefault", "_xmlMemoryDump", "_xmlSchemaCleanupTypes", "_xmlSchemaFree", "_xmlSchemaFreeParserCtxt", "_xmlSchemaFreeValidCtxt", "_xmlSchemaNewMemParserCtxt", "_xmlSchemaNewValidCtxt", "_xmlSchemaParse"]
-missing_total = 444
+missing = ["_CFBundleGetDataPointerForName", "_CMAudioFormatDescriptionGetRichestDecodableFormat", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_MTAudioProcessingTapCreate", "_MTAudioProcessingTapGetSourceAudio", "_MTAudioProcessingTapGetStorage", "_SecTrustSetPolicies", "_UIAccessibilityTraitImage", "_kCMFormatDescriptionExtension_Depth", "_objc_initializeClassPair", "_objc_readClassPair", "_xmlSchemaSetParserErrors", "_xmlSchemaSetValidErrors", "_xmlSetGenericErrorFunc", "@selector(acceptInputForMode:beforeDate:)", "@selector(accessLog)", "@selector(adSizeNamed:)", "@selector(addBoundaryTimeObserverForTimes:queue:usingBlock:)", "@selector(addCompletedHandler:)", "@selector(addPlayersToMatch:)", "@selector(alertView:clickedButtonAtIndex:withTitle:)", "@selector(allocBatch:withEntity:count:)", "@selector(allocWithEntity:)", "@selector(altitudeAngle)", "@selector(animateAlongsideTransition:completion:)", "@selector(arrayLength)", "@selector(assetTrack)"]
+missing_total = 427
 
 [[game]]
 name = "Galaxy Squad"
@@ -1563,8 +1556,8 @@ score = 2
 status = "Freezes after its first screens"
 ipa = "com.pokemon.pokemonplayhouse-iOS8.0-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["_CFPreferencesSetMultiple", "_CGColorSpaceCreateWithName", "_CMAudioFormatDescriptionGetRichestDecodableFormat", "_CMFormatDescriptionGetExtension", "_CMTimeMultiply", "_CMVideoFormatDescriptionGetPresentationDimensions", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_MTAudioProcessingTapCreate", "_MTAudioProcessingTapGetSourceAudio", "_MTAudioProcessingTapGetStorage", "_WKWebsiteDataTypeCookies", "_WKWebsiteDataTypeDiskCache", "_WKWebsiteDataTypeLocalStorage", "_WKWebsiteDataTypeMemoryCache", "_WKWebsiteDataTypeSessionStorage", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPNS_15basic_streambufIcS2_EE", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEs", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEt", "__ZNSt3__1plIcNS_11char_traitsIcEENS_9allocatorIcEEEENS_12basic_stringIT_T0_T1_EEPKS6_RKS9_", "__ZSt18uncaught_exceptionv", "__ZTINSt3__18ios_baseE", "___NSArray0__", "_ivar_getTypeEncoding", "_kCGColorSpaceExtendedLinearSRGB", "_kCGColorSpaceExtendedSRGB", "_kCGColorSpaceSRGB", "_kCMFormatDescriptionExtension_Depth"]
-missing_total = 309
+missing = ["_CFPreferencesSetMultiple", "_CGColorSpaceCreateWithName", "_CMAudioFormatDescriptionGetRichestDecodableFormat", "_CMVideoFormatDescriptionGetPresentationDimensions", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_MTAudioProcessingTapCreate", "_MTAudioProcessingTapGetSourceAudio", "_MTAudioProcessingTapGetStorage", "_WKWebsiteDataTypeCookies", "_WKWebsiteDataTypeDiskCache", "_WKWebsiteDataTypeLocalStorage", "_WKWebsiteDataTypeMemoryCache", "_WKWebsiteDataTypeSessionStorage", "__ZNSt3__1plIcNS_11char_traitsIcEENS_9allocatorIcEEEENS_12basic_stringIT_T0_T1_EEPKS6_RKS9_", "___NSArray0__", "_kCGColorSpaceExtendedLinearSRGB", "_kCGColorSpaceExtendedSRGB", "_kCGColorSpaceSRGB", "_kCMFormatDescriptionExtension_Depth", "_nextafter", "_objc_initializeClassPair", "_objc_readClassPair", "_objc_unsafeClaimAutoreleasedReturnValue", "_sendfile", "@selector(URLQueryAllowedCharacterSet)", "@selector(acceptInputForMode:beforeDate:)", "@selector(addCompletedHandler:)"]
+missing_total = 300
 
 [[game]]
 name = "Bomb Squad"
@@ -1626,8 +1619,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.ubisoft.rabbids.bigbang_1.0.1_ios-4.3_big-bang_cea6d2a1.ipa"
 frames = 600
-missing = ["_SecIdentityCopyCertificate", "_htmlReadFile", "_htmlReadMemory", "_kSecClassIdentity", "_xmlDocCopyNode", "_xmlGetCharEncodingName", "_xmlSaveClose", "_xmlSaveDoc", "_xmlSaveToBuffer", "_xmlSaveToFd", "@selector(acceptConnectionInBackgroundAndNotify)", "@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)", "@selector(application:pw_didFinishLaunchingWithOptions:)", "@selector(application:pw_didReceiveRemoteNotification:)", "@selector(application:pw_didRegisterForRemoteNotificationsWithDeviceToken:)", "@selector(displayForApid:fromViewController:withOrientation:onCompletion:)", "@selector(displayFromViewController:)", "@selector(displayRequestedAdFromViewController:)", "@selector(facebookViewControllerCancelWasPressed:)", "@selector(facebookViewControllerDoneWasPressed:)", "@selector(fbSessionInvalidated)", "@selector(fetch)", "@selector(fetchWithRequest:apid:onCompletion:)", "@selector(first_name)", "@selector(friendPickerViewController:handleError:)", "@selector(getAd)", "@selector(getAdWithRequest:onCompletion:)", "@selector(getForKey:withModel:withValue:)", "@selector(initWithFrame:apid:rootViewController:)", "@selector(initWithFrame:imAppId:imAdSize:rootViewController:)"]
-missing_total = 82
+missing = ["_SecIdentityCopyCertificate", "@selector(acceptConnectionInBackgroundAndNotify)", "@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)", "@selector(application:pw_didFinishLaunchingWithOptions:)", "@selector(application:pw_didReceiveRemoteNotification:)", "@selector(application:pw_didRegisterForRemoteNotificationsWithDeviceToken:)", "@selector(displayForApid:fromViewController:withOrientation:onCompletion:)", "@selector(displayFromViewController:)", "@selector(displayRequestedAdFromViewController:)", "@selector(facebookViewControllerCancelWasPressed:)", "@selector(facebookViewControllerDoneWasPressed:)", "@selector(fbSessionInvalidated)", "@selector(fetch)", "@selector(fetchWithRequest:apid:onCompletion:)", "@selector(first_name)", "@selector(friendPickerViewController:handleError:)", "@selector(getAd)", "@selector(getAdWithRequest:onCompletion:)", "@selector(getForKey:withModel:withValue:)", "@selector(initWithFrame:apid:rootViewController:)", "@selector(initWithFrame:imAppId:imAdSize:rootViewController:)", "@selector(initializeAdService:)", "@selector(invalidProductIdentifiers)", "@selector(isAdReady)", "@selector(last_name)", "@selector(loadIMAdRequest)", "@selector(loadIMAdRequest:)", "@selector(loginView:handleError:)", "@selector(loginViewController:receivedError:)", "@selector(loginViewFetchedUserInfo:user:)"]
+missing_total = 73
 
 [[game]]
 name = "Beatbox"
@@ -1637,8 +1630,8 @@ score = 0
 status = "Crashes at start: READ_UNMAPPED"
 ipa = "com.ubisoft.rayman.beatbox.ios-iOS6.0-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["_AVMediaTypeText", "_CFBundleGetBundleWithIdentifier", "_CFBundleGetFunctionPointerForName", "_CFCalendarCreateWithIdentifier", "_CFCalendarGetFirstWeekday", "_CFDictionaryGetCountOfKey", "_CFGregorianDateGetAbsoluteTime", "_CFLocaleCopyAvailableLocaleIdentifiers", "_CFLocaleCreateCopy", "_CFNumberFormatterCopyProperty", "_CFNumberFormatterCreateStringWithValue", "_CFNumberFormatterSetProperty", "_CFReadStreamCreateWithBytesNoCopy", "_CFStringCompareWithOptionsAndLocale", "_CFStringConvertEncodingToWindowsCodepage", "_CFStringConvertWindowsCodepageToEncoding", "_CFStringGetSystemEncoding", "_CFTimeZoneCreateWithTimeIntervalFromGMT", "_CFTimeZoneGetSecondsFromGMT", "_CFTimeZoneIsDaylightSavingTime", "_CFURLCopyNetLocation", "_CFURLCreateAbsoluteURLWithBytes", "_CGContextShowGlyphsAtPositions", "_CGContextShowGlyphsWithAdvances", "_CGFontCopyTableTags", "_NSThreadWillExitNotification", "_UIPasteboardTypeListString", "_confstr", "_fchmod", "_fsctl"]
-missing_total = 98
+missing = ["_AVMediaTypeText", "_CFBundleGetBundleWithIdentifier", "_CFBundleGetFunctionPointerForName", "_CFCalendarCreateWithIdentifier", "_CFCalendarGetFirstWeekday", "_CFDictionaryGetCountOfKey", "_CFGregorianDateGetAbsoluteTime", "_CFLocaleCopyAvailableLocaleIdentifiers", "_CFLocaleCreateCopy", "_CFNumberFormatterCopyProperty", "_CFNumberFormatterCreateStringWithValue", "_CFNumberFormatterSetProperty", "_CFReadStreamCreateWithBytesNoCopy", "_CFStringCompareWithOptionsAndLocale", "_CFStringConvertEncodingToWindowsCodepage", "_CFStringConvertWindowsCodepageToEncoding", "_CFStringGetSystemEncoding", "_CFTimeZoneCreateWithTimeIntervalFromGMT", "_CFTimeZoneGetSecondsFromGMT", "_CFTimeZoneIsDaylightSavingTime", "_CFURLCopyNetLocation", "_CFURLCreateAbsoluteURLWithBytes", "_CGContextShowGlyphsAtPositions", "_CGContextShowGlyphsWithAdvances", "_NSThreadWillExitNotification", "_confstr", "_fsctl", "_fstatfs", "_futimes", "_kCFDateFormatterStandaloneMonthSymbols"]
+missing_total = 86
 
 [[game]]
 name = "TheBotSquad"
@@ -1667,8 +1660,7 @@ score = 2
 status = "Stays on its first screen"
 ipa = "com.ubisoft.zombie.zombiU-iOS5.0-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["_AVMakeRectWithAspectRatioInsideRect", "_CATransform3DGetAffineTransform", "_CATransform3DMakeAffineTransform", "_htmlReadFile", "_htmlReadMemory", "_xmlDocCopyNode", "_xmlGetCharEncodingName", "_xmlSaveClose", "_xmlSaveDoc", "_xmlSaveToBuffer", "_xmlSaveToFd", "@selector(acceptConnectionInBackgroundAndNotify)", "@selector(cancelAuthenticationChallenge:)", "@selector(dialogCompleteWithUrl:)", "@selector(imageWithCIImage:)", "@selector(initWithURL:parameters:requestMethod:)", "@selector(inputPorts)", "@selector(movieRecordingCompleted)", "@selector(movieRecordingFailedWithError:)", "@selector(newFrameReadyFromTextureOutput:)", "@selector(onCloseDialog)", "@selector(presentationLayer)", "@selector(proxyForJson)", "@selector(setModalPresentationStyle)", "@selector(setMovieFragmentInterval:)", "@selector(setNaturalSize:)", "@selector(setPreferredTransform:)", "@selector(setVideoMaxFrameDuration:)", "@selector(setVideoScaleAndCropFactor:)", "@selector(sortedArrayWithOptions:usingComparator:)"]
-missing_total = 34
+missing = ["_CATransform3DGetAffineTransform", "_CATransform3DMakeAffineTransform", "@selector(acceptConnectionInBackgroundAndNotify)", "@selector(cancelAuthenticationChallenge:)", "@selector(dialogCompleteWithUrl:)", "@selector(imageWithCIImage:)", "@selector(initWithURL:parameters:requestMethod:)", "@selector(inputPorts)", "@selector(movieRecordingCompleted)", "@selector(movieRecordingFailedWithError:)", "@selector(newFrameReadyFromTextureOutput:)", "@selector(onCloseDialog)", "@selector(presentationLayer)", "@selector(proxyForJson)", "@selector(setModalPresentationStyle)", "@selector(setMovieFragmentInterval:)", "@selector(setNaturalSize:)", "@selector(setPreferredTransform:)", "@selector(setVideoMaxFrameDuration:)", "@selector(setVideoScaleAndCropFactor:)", "@selector(sortedArrayWithOptions:usingComparator:)", "@selector(stringWithContentsOfFile:usedEncoding:error:)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)", "@selector(waitForDataInBackgroundAndNotify)"]
 
 [[game]]
 name = "Hunter Sam 2"
@@ -1687,8 +1679,8 @@ score = 2
 status = "Freezes after its first screens"
 ipa = "com.zynga.iceagematch3-iOS7.0-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["_ABPersonCopyImageDataWithFormat", "_AVAudioSessionPortHeadsetMic", "_AVMakeRectWithAspectRatioInsideRect", "_CFAutorelease", "_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyDidChangeNotification", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_MPMoviePlayerReadyForDisplayDidChangeNotification", "_MPMoviePlayerThumbnailErrorKey", "_MPMoviePlayerThumbnailImageKey", "_MPMoviePlayerThumbnailImageRequestDidFinishNotification", "_NSCalendarIdentifierGregorian", "_NSURLSessionDownloadTaskResumeData", "_SKStoreProductParameterCampaignToken", "_UITransitionContextFromViewControllerKey", "_UITransitionContextToViewControllerKey", "_kCVPixelBufferMetalCompatibilityKey"]
-missing_total = 384
+missing = ["_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyDidChangeNotification", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_NSURLSessionDownloadTaskResumeData", "_SKStoreProductParameterCampaignToken", "_nearbyint", "_objc_initializeClassPair", "_objc_readClassPair", "_sqlite3_complete", "_sqlite3_trace", "_xmlSchemaSetParserErrors", "_xmlSchemaSetValidErrors", "_xmlSetGenericErrorFunc", "@selector(URLHostAllowedCharacterSet)", "@selector(activeFormat)", "@selector(activeVideoMaxFrameDuration)", "@selector(activeVideoMinFrameDuration)"]
+missing_total = 362
 
 [[game]]
 name = "Mafia Wars 1.4"
@@ -1698,7 +1690,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.zynga.mafiawars.15-iOS3.0-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["_ABGroupCopyArrayOfAllMembers", "_ABPersonCopyLocalizedPropertyName", "_kABPersonKindProperty", "_kCAAnimationDiscrete", "_kCAAnimationLinear", "_kCAGradientLayerAxial", "_sel_isEqual", "@selector(contentRectForBounds:)", "@selector(convertTime:fromLayer:)", "@selector(currentTitleShadowColor)", "@selector(decimalNumberWithDecimal:)", "@selector(decimalValue)", "@selector(invalidProductIdentifiers)", "@selector(isEqualToValue:)", "@selector(products)", "@selector(proxyForJson)", "@selector(rectForHeaderInSection:)", "@selector(requestWasCancelled:)", "@selector(scrollToNearestSelectedRowAtScrollPosition:animated:)", "@selector(setEdgeAntialiasingMask:)", "@selector(titleEdgeInsets)"]
+missing = ["@selector(contentRectForBounds:)", "@selector(convertTime:fromLayer:)", "@selector(currentTitleShadowColor)", "@selector(decimalNumberWithDecimal:)", "@selector(decimalValue)", "@selector(invalidProductIdentifiers)", "@selector(isEqualToValue:)", "@selector(products)", "@selector(proxyForJson)", "@selector(rectForHeaderInSection:)", "@selector(requestWasCancelled:)", "@selector(scrollToNearestSelectedRowAtScrollPosition:animated:)", "@selector(setEdgeAntialiasingMask:)", "@selector(titleEdgeInsets)"]
 
 [[game]]
 name = "Darkness Reborn"
@@ -1708,8 +1700,8 @@ score = 2
 status = "Stays on its first screen"
 ipa = "Darkness-Reborn-v1.3.7.ipa"
 frames = 600
-missing = ["_ABPersonCopyImageDataWithFormat", "_CFPropertyListCreateDeepCopy", "_CGImageSourceCopyPropertiesAtIndex", "_CGImageSourceCreateThumbnailAtIndex", "_CGImageSourceCreateWithURL", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_MPMoviePlayerThumbnailImageKey", "_MPMoviePlayerThumbnailImageRequestDidFinishNotification", "_NSAllocateMemoryPages", "_NSDeallocateMemoryPages", "_NSStringFromUIEdgeInsets", "_PHImageManagerMaximumSize", "_PHImageResultRequestIDKey", "_SKStoreProductParameterCampaignToken", "_UIAccessibilityTraitNotEnabled", "_UIAccessibilityTraitSelected", "_UIEdgeInsetsFromString", "_UILayoutFittingCompressedSize", "__ZNSt3__111__call_onceERVmPvPFvS2_E", "_kCGImagePropertyPixelHeight", "_kCGImagePropertyPixelWidth", "_kCGImageSourceCreateThumbnailFromImageAlways", "_kCGImageSourceCreateThumbnailWithTransform", "_kCGImageSourceThumbnailMaxPixelSize", "_kCVPixelBufferMetalCompatibilityKey", "_objc_initializeClassPair", "_objc_readClassPair"]
-missing_total = 356
+missing = ["_CGImageSourceCopyPropertiesAtIndex", "_CGImageSourceCreateThumbnailAtIndex", "_CGImageSourceCreateWithURL", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_NSStringFromUIEdgeInsets", "_PHImageManagerMaximumSize", "_PHImageResultRequestIDKey", "_SKStoreProductParameterCampaignToken", "_UIAccessibilityTraitNotEnabled", "_UIAccessibilityTraitSelected", "_UIEdgeInsetsFromString", "__ZNSt3__111__call_onceERVmPvPFvS2_E", "_kCGImagePropertyPixelHeight", "_kCGImagePropertyPixelWidth", "_kCGImageSourceCreateThumbnailFromImageAlways", "_kCGImageSourceCreateThumbnailWithTransform", "_kCGImageSourceThumbnailMaxPixelSize", "_objc_initializeClassPair", "_objc_readClassPair", "_vImageBoxConvolve_ARGB8888", "_vImageMatrixMultiply_ARGB8888", "@selector(ETag)", "@selector(ISOCountryCodes)", "@selector(absn)", "@selector(acceptInputForMode:beforeDate:)", "@selector(accessValue)", "@selector(actionsForTarget:forControlEvent:)"]
+missing_total = 348
 
 [[game]]
 name = "DRAGON QUEST II"
@@ -1766,7 +1758,7 @@ score = 2
 status = "Stays on its first screen"
 ipa = "Fruit_Ninja_HD_v1.3_os32.ipa"
 frames = 600
-missing = ["_umask", "@selector(automaticallyRequestAuthenticationWithToken:)", "@selector(bragAboutAchievement:overridePrepopulatedText:overrideOriginalMessage:)", "@selector(bragAboutAllAchievementsWithTotal:unlockedAmount:overridePrepopulatedText:overrideOriginalMessage:)", "@selector(bragAboutHighScore:onLeaderboard:overridePrepopulatedText:overrideOriginalMessage:)", "@selector(callbackURLForCompletedUserAuthorization)", "@selector(customLoader:)", "@selector(defaultSettings:)", "@selector(getFailGetIconOFChallengeDefinition:)", "@selector(initializeAddOn:)", "@selector(loadSettings:fromReader:)", "@selector(offlineUserLoggedInPostIntro)", "@selector(onResponseData:withResponseCode:)", "@selector(onSocket:wantsRunLoopForNewSocket:)", "@selector(playerIDs)", "@selector(preInitializeAddOn:)", "@selector(privateIgnoreSocialNetworks)", "@selector(respondToPushNotification:duringApplicationLaunch:)", "@selector(sendData:toPlayers:withDataMode:error:)", "@selector(sendDataToAllPlayers:withDataMode:error:)", "@selector(setMatchmakerDelegate:)", "@selector(shutdownAddOn)", "@selector(stringWithContentsOfFile:usedEncoding:error:)", "@selector(touchReceiverWasTapped:)", "@selector(updateBadge)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(userLoggedIn)", "@selector(userLoggedInPostIntro)", "@selector(userLoggedOut)"]
+missing = ["@selector(automaticallyRequestAuthenticationWithToken:)", "@selector(bragAboutAchievement:overridePrepopulatedText:overrideOriginalMessage:)", "@selector(bragAboutAllAchievementsWithTotal:unlockedAmount:overridePrepopulatedText:overrideOriginalMessage:)", "@selector(bragAboutHighScore:onLeaderboard:overridePrepopulatedText:overrideOriginalMessage:)", "@selector(callbackURLForCompletedUserAuthorization)", "@selector(customLoader:)", "@selector(defaultSettings:)", "@selector(getFailGetIconOFChallengeDefinition:)", "@selector(initializeAddOn:)", "@selector(loadSettings:fromReader:)", "@selector(offlineUserLoggedInPostIntro)", "@selector(onResponseData:withResponseCode:)", "@selector(onSocket:wantsRunLoopForNewSocket:)", "@selector(playerIDs)", "@selector(preInitializeAddOn:)", "@selector(privateIgnoreSocialNetworks)", "@selector(respondToPushNotification:duringApplicationLaunch:)", "@selector(sendData:toPlayers:withDataMode:error:)", "@selector(sendDataToAllPlayers:withDataMode:error:)", "@selector(setMatchmakerDelegate:)", "@selector(shutdownAddOn)", "@selector(stringWithContentsOfFile:usedEncoding:error:)", "@selector(touchReceiverWasTapped:)", "@selector(updateBadge)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(userLoggedIn)", "@selector(userLoggedInPostIntro)", "@selector(userLoggedOut)"]
 
 [[game]]
 name = "Galaga Wars"
@@ -1776,8 +1768,8 @@ score = 2
 status = "Black screen"
 ipa = "Galaga_Wars.ipa"
 frames = 600
-missing = ["_CFAutorelease", "_CFNetServiceCreateCopy", "_CFRunLoopTimerCreateWithHandler", "_CFURLCopyPath", "_CFURLCopyQueryString", "_CLLocationCoordinate2DIsValid", "_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyDidChangeNotification", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_CVMetalTextureIsFlipped", "_DNSServiceNATPortMappingCreate", "_DNSServiceProcessResult", "_DNSServiceRefDeallocate", "_DNSServiceRefSockFD", "_GLKMatrix4Identity", "_NSCalendarIdentifierGregorian", "_NSKeyedArchiveRootObjectKey"]
-missing_total = 408
+missing = ["_CFNetServiceCreateCopy", "_CFRunLoopTimerCreateWithHandler", "_CFURLCopyQueryString", "_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyDidChangeNotification", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_CVMetalTextureIsFlipped", "_DNSServiceNATPortMappingCreate", "_DNSServiceProcessResult", "_DNSServiceRefDeallocate", "_DNSServiceRefSockFD", "_NSRecoveryAttempterErrorKey", "_NSURLPathKey", "_NSURLSessionTransferSizeUnknown", "_NSVersionOfRunTimeLibrary", "_OSAtomicOr32Orig", "_SKStoreProductParameterCampaignToken"]
+missing_total = 395
 
 [[game]]
 name = "Game of Thrones - A Telltale Games Series"
@@ -1796,7 +1788,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Gameloft Action Pack 1.0.0.ipa"
 frames = 600
-missing = ["__ZNKSbIwSt11char_traitsIwESaIwEE12find_last_ofEwm", "__ZNKSbIwSt11char_traitsIwESaIwEE13find_first_ofEwm", "__ZNKSbIwSt11char_traitsIwESaIwEE16find_last_not_ofEPKwm", "__ZNKSbIwSt11char_traitsIwESaIwEE17find_first_not_ofEPKwm", "__ZNKSbIwSt11char_traitsIwESaIwEE4findEPKwm", "__ZNKSbIwSt11char_traitsIwESaIwEE4findERKS2_m", "__ZNKSbIwSt11char_traitsIwESaIwEE4sizeEv", "__ZNKSbIwSt11char_traitsIwESaIwEE5c_strEv", "__ZNKSbIwSt11char_traitsIwESaIwEE5emptyEv", "__ZNKSbIwSt11char_traitsIwESaIwEE6lengthEv", "__ZNKSbIwSt11char_traitsIwESaIwEEixEm", "__ZNKSs16find_last_not_ofEPKcm", "__ZNKSs16find_last_not_ofERKSsm", "__ZNKSs17find_first_not_ofEPKcm", "__ZNSbIwSt11char_traitsIwESaIwEE6appendEPKw", "__ZNSbIwSt11char_traitsIwESaIwEE6appendEmw", "__ZNSbIwSt11char_traitsIwESaIwEE6insertEN9__gnu_cxx17__normal_iteratorIPwS2_EEmw", "__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKw", "__ZNSbIwSt11char_traitsIwESaIwEEaSERKS2_", "__ZNSbIwSt11char_traitsIwESaIwEEixEm", "__ZNSbIwSt11char_traitsIwESaIwEEpLEPKw", "__ZNSbIwSt11char_traitsIwESaIwEEpLERKS2_", "__ZNSbIwSt11char_traitsIwESaIwEEpLEw", "__ZNSs6insertEmRKSs", "__ZNSt13basic_ostreamIwSt11char_traitsIwEElsEi", "__ZNSt9basic_iosIwSt11char_traitsIwEE5clearESt12_Ios_Iostate", "__ZStrsIwSt11char_traitsIwESaIwEERSt13basic_istreamIT_T0_ES7_RSbIS4_S5_T1_E"]
+missing = ["__ZNKSbIwSt11char_traitsIwESaIwEE12find_last_ofEwm", "__ZNKSbIwSt11char_traitsIwESaIwEE13find_first_ofEwm", "__ZNKSbIwSt11char_traitsIwESaIwEE16find_last_not_ofEPKwm", "__ZNKSbIwSt11char_traitsIwESaIwEE17find_first_not_ofEPKwm", "__ZNKSbIwSt11char_traitsIwESaIwEE4findEPKwm", "__ZNKSbIwSt11char_traitsIwESaIwEE4findERKS2_m", "__ZNKSbIwSt11char_traitsIwESaIwEE4sizeEv", "__ZNKSbIwSt11char_traitsIwESaIwEE5emptyEv", "__ZNKSbIwSt11char_traitsIwESaIwEE6lengthEv", "__ZNKSbIwSt11char_traitsIwESaIwEEixEm", "__ZNKSs16find_last_not_ofEPKcm", "__ZNKSs16find_last_not_ofERKSsm", "__ZNKSs17find_first_not_ofEPKcm", "__ZNSbIwSt11char_traitsIwESaIwEE6appendEPKw", "__ZNSbIwSt11char_traitsIwESaIwEE6appendEmw", "__ZNSbIwSt11char_traitsIwESaIwEE6insertEN9__gnu_cxx17__normal_iteratorIPwS2_EEmw", "__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKw", "__ZNSbIwSt11char_traitsIwESaIwEEaSERKS2_", "__ZNSbIwSt11char_traitsIwESaIwEEixEm", "__ZNSbIwSt11char_traitsIwESaIwEEpLEPKw", "__ZNSbIwSt11char_traitsIwESaIwEEpLERKS2_", "__ZNSbIwSt11char_traitsIwESaIwEEpLEw", "__ZNSs6insertEmRKSs", "__ZNSt13basic_ostreamIwSt11char_traitsIwEElsEi", "__ZNSt9basic_iosIwSt11char_traitsIwEE5clearESt12_Ios_Iostate", "__ZStrsIwSt11char_traitsIwESaIwEERSt13basic_istreamIT_T0_ES7_RSbIS4_S5_T1_E"]
 
 [[game]]
 name = "Garfield's Wild Ride"
@@ -1806,7 +1798,7 @@ score = 2
 status = "Black screen"
 ipa = "Garfield v1.0.0 HS.ipa"
 frames = 600
-missing = ["_UIScrollViewDecelerationRateNormal", "@selector(currencyCode)", "@selector(dialogCompleteWithUrl:)", "@selector(enabled)", "@selector(products)", "@selector(proxyForJson)", "@selector(renewCredentialsForAccount:completion:)", "@selector(requestLoading:)", "@selector(setDecelerationRate:)", "@selector(updateRecipientCacheWithRecipients:)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
+missing = ["@selector(currencyCode)", "@selector(dialogCompleteWithUrl:)", "@selector(enabled)", "@selector(products)", "@selector(proxyForJson)", "@selector(renewCredentialsForAccount:completion:)", "@selector(requestLoading:)", "@selector(setDecelerationRate:)", "@selector(updateRecipientCacheWithRecipients:)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
 
 [[game]]
 name = "Geometry Dash Meltdown"
@@ -1836,8 +1828,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Guitar Hero 0.1.0.ipa"
 frames = 600
-missing = ["_MPMediaItemPropertyLastPlayedDate", "_MPMediaItemPropertyPlayCount", "_NSDetailedErrorsKey", "@selector(accountInfo)", "@selector(anonymousDemonWareAccount)", "@selector(avatarPieceData)", "@selector(avatarPieceSelectedIndexFacepaint)", "@selector(avatarPieceSelectedIndexFeet)", "@selector(avatarPieceSelectedIndexHair)", "@selector(avatarPieceSelectedIndexHats)", "@selector(avatarPieceSelectedIndexHeadAccessories)", "@selector(avatarPieceSelectedIndexInstrument)", "@selector(avatarPieceSelectedIndexLeftArm)", "@selector(avatarPieceSelectedIndexLegs)", "@selector(avatarPieceSelectedIndexRightArm)", "@selector(avatarPieceSelectedIndexTorso)", "@selector(avatarPieces)", "@selector(avatarSettings)", "@selector(bassSkill)", "@selector(challengeData)", "@selector(challengeRefName)", "@selector(contactUsCommunityCount)", "@selector(currentAppMajorVersion)", "@selector(currentAppMinorVersion)", "@selector(demonWareEmailAddress)", "@selector(demonWarePassword)", "@selector(demonWareUserName)", "@selector(deviceIdFive)", "@selector(deviceIdFour)", "@selector(deviceIdOne)"]
-missing_total = 331
+missing = ["_MPMediaItemPropertyLastPlayedDate", "_MPMediaItemPropertyPlayCount", "@selector(accountInfo)", "@selector(anonymousDemonWareAccount)", "@selector(avatarPieceData)", "@selector(avatarPieceSelectedIndexFacepaint)", "@selector(avatarPieceSelectedIndexFeet)", "@selector(avatarPieceSelectedIndexHair)", "@selector(avatarPieceSelectedIndexHats)", "@selector(avatarPieceSelectedIndexHeadAccessories)", "@selector(avatarPieceSelectedIndexInstrument)", "@selector(avatarPieceSelectedIndexLeftArm)", "@selector(avatarPieceSelectedIndexLegs)", "@selector(avatarPieceSelectedIndexRightArm)", "@selector(avatarPieceSelectedIndexTorso)", "@selector(avatarPieces)", "@selector(avatarSettings)", "@selector(bassSkill)", "@selector(challengeData)", "@selector(challengeRefName)", "@selector(contactUsCommunityCount)", "@selector(currentAppMajorVersion)", "@selector(currentAppMinorVersion)", "@selector(demonWareEmailAddress)", "@selector(demonWarePassword)", "@selector(demonWareUserName)", "@selector(deviceIdFive)", "@selector(deviceIdFour)", "@selector(deviceIdOne)", "@selector(deviceIdThree)"]
+missing_total = 330
 
 [[game]]
 name = "Gun Bros."
@@ -1847,7 +1839,7 @@ score = 2
 status = "Black screen"
 ipa = "Gun Bros. v1.0.0 (iOS 3.0) (com.glu.gunbros).ipa"
 frames = 600
-missing = ["_CATransform3DMakeAffineTransform", "_CFStringGetSystemEncoding", "_kCAFillModeBackwards", "_kCATransition", "_sqlite3_free_table", "_sqlite3_get_table", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adController:actionModelForAdClickWithResults:)", "@selector(analyticsProcesssedVisit:)", "@selector(authorizationNeededForRequest:)", "@selector(decrementUploadProgressBy:)", "@selector(dialogCompleteWithUrl:)", "@selector(incrementDownloadProgressBy:)", "@selector(incrementDownloadSizeBy:)", "@selector(incrementUploadProgressBy:)", "@selector(incrementUploadSizeBy:)", "@selector(invalidProductIdentifiers)", "@selector(products)", "@selector(proxyForJson)", "@selector(requestFailed:)", "@selector(requestFinished:)", "@selector(setDoubleValue:)", "@selector(setMaxValue:)", "@selector(setTitleEdgeInsets:)", "@selector(sharedGlobalStore)", "@selector(tjcUIWebPageViewwebRequestCanceled)", "@selector(tjcUIWebPageViewwebRequestCompleted)"]
+missing = ["_CATransform3DMakeAffineTransform", "_CFStringGetSystemEncoding", "_kCAFillModeBackwards", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adController:actionModelForAdClickWithResults:)", "@selector(analyticsProcesssedVisit:)", "@selector(authorizationNeededForRequest:)", "@selector(decrementUploadProgressBy:)", "@selector(dialogCompleteWithUrl:)", "@selector(incrementDownloadProgressBy:)", "@selector(incrementDownloadSizeBy:)", "@selector(incrementUploadProgressBy:)", "@selector(incrementUploadSizeBy:)", "@selector(invalidProductIdentifiers)", "@selector(products)", "@selector(proxyForJson)", "@selector(requestFailed:)", "@selector(requestFinished:)", "@selector(setDoubleValue:)", "@selector(setMaxValue:)", "@selector(setTitleEdgeInsets:)", "@selector(sharedGlobalStore)", "@selector(tjcUIWebPageViewwebRequestCanceled)", "@selector(tjcUIWebPageViewwebRequestCompleted)"]
 
 [[game]]
 name = "Halo Waypoint"
@@ -1857,8 +1849,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Halo Waypoint-(com.microsoft.halowaypoint)-1.2-(iOS_4.3)-a9ce58abc5570cb11bdb75eae1852089.ipa"
 frames = 600
-missing = ["_ABMultiValueCopyArrayOfAllValues", "_ABMultiValueGetIdentifierAtIndex", "_ABMultiValueReplaceLabelAtIndex", "_ABMultiValueReplaceValueAtIndex", "_ABPersonRemoveImageData", "_ABRecordRemoveValue", "_UIAccessibilityLayoutChangedNotification", "_UIAccessibilityPostNotification", "_UIAccessibilityScreenChangedNotification", "_UIAccessibilityTraitNone", "_UIAccessibilityTraitStartsMediaSession", "_UIAccessibilityTraitStaticText", "_UIAccessibilityTraitUpdatesFrequently", "_kABPersonCreationDateProperty", "_kABPersonInstantMessageServiceAIM", "_kABPersonInstantMessageServiceICQ", "_kABPersonInstantMessageServiceJabber", "_kABPersonInstantMessageServiceMSN", "_kABPersonInstantMessageServiceYahoo", "_kABPersonModificationDateProperty", "_kABPersonPhoneHomeFAXLabel", "_kABPersonPhonePagerLabel", "_kABPersonPhoneWorkFAXLabel", "_kUTTypeMovie", "_kUTTypeVideo", "@selector(cameraCaptureMode)", "@selector(headingAccuracy)", "@selector(invalidProductIdentifiers)", "@selector(isDeviceOrientationAvailable)", "@selector(magneticHeading)"]
-missing_total = 34
+missing = ["_ABMultiValueCopyArrayOfAllValues", "_ABMultiValueGetIdentifierAtIndex", "_ABPersonRemoveImageData", "_UIAccessibilityLayoutChangedNotification", "_UIAccessibilityPostNotification", "_UIAccessibilityScreenChangedNotification", "_UIAccessibilityTraitNone", "_UIAccessibilityTraitStartsMediaSession", "_UIAccessibilityTraitStaticText", "_UIAccessibilityTraitUpdatesFrequently", "_kABPersonCreationDateProperty", "_kABPersonInstantMessageServiceAIM", "_kABPersonInstantMessageServiceICQ", "_kABPersonInstantMessageServiceJabber", "_kABPersonInstantMessageServiceMSN", "_kABPersonInstantMessageServiceYahoo", "_kABPersonModificationDateProperty", "_kUTTypeVideo", "@selector(cameraCaptureMode)", "@selector(headingAccuracy)", "@selector(invalidProductIdentifiers)", "@selector(isDeviceOrientationAvailable)", "@selector(magneticHeading)", "@selector(products)", "@selector(proxyForJson)", "@selector(setCameraCaptureMode:)", "@selector(trueHeading)"]
 
 [[game]]
 name = "Tom Clancy's H.A.W.X"
@@ -1908,8 +1899,8 @@ score = 2
 status = "Stays on its first screen"
 ipa = "Jurassic Park-(com.ludia.jurassicpark)-4.9.0-(iOS_7.0)-daa5116c8978739c7c8a2ae4151392ad.ipa"
 frames = 600
-missing = ["_ABPersonCopyImageDataWithFormat", "_AVFoundationErrorDomain", "_CC_SHA512_Final", "_CC_SHA512_Init", "_CC_SHA512_Update", "_CFReadStreamCreateWithFile", "_CFURLCreateDataAndPropertiesFromResource", "_CGColorGetTypeID", "_CGImageGetTypeID", "_CGImageSourceCreateImageAtIndex", "_CGImageSourceCreateWithData", "_CGImageSourceGetCount", "_CGPointCreateDictionaryRepresentation", "_CGPointMakeWithDictionaryRepresentation", "_CGRectCreateDictionaryRepresentation", "_CGRectMakeWithDictionaryRepresentation", "_CGSizeCreateDictionaryRepresentation", "_CGSizeMakeWithDictionaryRepresentation", "_CTRadioAccessTechnologyDidChangeNotification", "_NSDocumentTypeDocumentAttribute", "_NSHTMLTextDocumentType", "_NSLocaleVariantCode", "_SCError", "_SCErrorString", "_UIActivityTypeAirDrop", "_UIApplicationBackgroundRefreshStatusDidChangeNotification", "_UIImagePickerControllerReferenceURL", "_getattrlist", "_getsectdatafromheader_64", "_ivar_getTypeEncoding"]
-missing_total = 215
+missing = ["_AVFoundationErrorDomain", "_CC_SHA512_Final", "_CC_SHA512_Init", "_CC_SHA512_Update", "_CFReadStreamCreateWithFile", "_CGColorGetTypeID", "_CGImageGetTypeID", "_CGImageSourceCreateImageAtIndex", "_CGImageSourceCreateWithData", "_CGImageSourceGetCount", "_CGPointCreateDictionaryRepresentation", "_CGPointMakeWithDictionaryRepresentation", "_CGRectCreateDictionaryRepresentation", "_CGRectMakeWithDictionaryRepresentation", "_CGSizeCreateDictionaryRepresentation", "_CGSizeMakeWithDictionaryRepresentation", "_CTRadioAccessTechnologyDidChangeNotification", "_NSDocumentTypeDocumentAttribute", "_NSHTMLTextDocumentType", "_NSLocaleVariantCode", "_UIActivityTypeAirDrop", "_UIApplicationBackgroundRefreshStatusDidChangeNotification", "_UIImagePickerControllerReferenceURL", "_getattrlist", "_getsectdatafromheader_64", "_kCFStreamPropertySSLPeerTrust", "_method_getNumberOfArguments", "_objc_initializeClassPair", "_objc_readClassPair", "_pid_for_task"]
+missing_total = 210
 
 [[game]]
 name = "Epic Run"
@@ -1919,8 +1910,8 @@ score = 2
 status = "Freezes after its first screens"
 ipa = "ljlsspk.ipa"
 frames = 600
-missing = ["_CFNetworkExecuteProxyAutoConfigurationURL", "_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyDidChangeNotification", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_DNSServiceProcessResult", "_DNSServiceQueryRecord", "_DNSServiceRefDeallocate", "_NSAllocateMemoryPages", "_NSDeallocateMemoryPages", "_NSShadowAttributeName", "_NSURLLocalizedTypeDescriptionKey", "_NSURLUbiquitousItemIsDownloadedKey", "_SecTrustCopyExceptions", "_SecTrustSetExceptions", "_UITransitionContextFromViewControllerKey", "_UITransitionContextToViewControllerKey", "__ZNSdD0Ev", "__ZNSdD1Ev", "__ZThn8_NSdD0Ev", "__ZThn8_NSdD1Ev", "__ZTv0_n12_NSdD0Ev"]
-missing_total = 336
+missing = ["_CFNetworkExecuteProxyAutoConfigurationURL", "_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyDidChangeNotification", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_DNSServiceProcessResult", "_DNSServiceQueryRecord", "_DNSServiceRefDeallocate", "_SecTrustCopyExceptions", "_SecTrustSetExceptions", "_dispatch_data_create", "_getattrlist", "_glDrawArraysInstanced", "_glDrawElementsInstanced", "_kCFNetworkProxiesProxyAutoConfigEnable", "_kCFNetworkProxiesProxyAutoConfigURLString", "@selector(CIImage)", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(ISOcountryCode)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)"]
+missing_total = 315
 
 [[game]]
 name = "MAPPY by NAMCO"
@@ -1949,8 +1940,8 @@ score = 2
 status = "Stays on its first screen"
 ipa = "MicroMachinesv10.ipa"
 frames = 600
-missing = ["_AudioSessionGetPropertySize", "_CFReadStreamCreateWithFile", "_CTFontCreateUIFontForLanguage", "_NSCalendarIdentifierGregorian", "_NSKeyValueChangeIndexesKey", "_NSLinkAttributeName", "_NSManagedObjectContextObjectsDidChangeNotification", "_NSManagedObjectContextWillSaveNotification", "_NSParseErrorException", "_SCError", "_SCErrorString", "_UIApplicationOpenSettingsURLString", "_UILayoutFittingCompressedSize", "_UITransitionContextFromViewControllerKey", "_UITransitionContextToViewControllerKey", "_glMapBufferRange", "_glUnmapBuffer", "_llround", "_method_getArgumentType", "_objc_initializeClassPair", "_objc_readClassPair", "_qsort_b", "_xmlLineNumbersDefault", "_xmlMemoryDump", "_xmlSchemaCleanupTypes", "_xmlSchemaFree", "_xmlSchemaFreeParserCtxt", "_xmlSchemaFreeValidCtxt", "_xmlSchemaNewMemParserCtxt", "_xmlSchemaNewValidCtxt"]
-missing_total = 316
+missing = ["_AudioSessionGetPropertySize", "_CFReadStreamCreateWithFile", "_CTFontCreateUIFontForLanguage", "_NSKeyValueChangeIndexesKey", "_NSManagedObjectContextObjectsDidChangeNotification", "_NSManagedObjectContextWillSaveNotification", "_UIApplicationOpenSettingsURLString", "_method_getArgumentType", "_objc_initializeClassPair", "_objc_readClassPair", "_xmlSchemaSetParserErrors", "_xmlSchemaSetValidErrors", "_xmlSetGenericErrorFunc", "@selector(CB_viewControllerForPresentation)", "@selector(ErrorMessage:)", "@selector(ISOcountryCode)", "@selector(OverWriteOperation:)", "@selector(activityIndicatorViewStyle)", "@selector(adSizedChanged:)", "@selector(adWasClicked:)", "@selector(addBoundaryTimeObserverForTimes:queue:usingBlock:)", "@selector(addMacroArray)", "@selector(addTagArray)", "@selector(administrativeArea)", "@selector(allBundles)", "@selector(allocBatch:withEntity:count:)", "@selector(allocWithEntity:)", "@selector(andPredicateWithSubpredicates:)", "@selector(animateAlongsideTransition:completion:)", "@selector(applifierImpact:completedVideoWithRewardItemKey:videoWasSkipped:)"]
+missing_total = 294
 
 [[game]]
 name = "MicroPool"
@@ -1988,8 +1979,8 @@ score = 0
 status = "Draws nothing in 65 s"
 ipa = "Mr_Robot_v1_0_6.ipa"
 frames = 600
-missing = ["_AVMediaTypeSubtitle", "_CGPathCreateCopyByStrokingPath", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_UIApplicationUserDidTakeScreenshotNotification", "__ZNSt13exception_ptrC1ERKS_", "__ZNSt13exception_ptrD1Ev", "__ZSt17current_exceptionv", "__ZSt17rethrow_exceptionSt13exception_ptr", "___cxa_current_exception_type", "_getsectdatafromheader_64", "_kCVPixelBufferMetalCompatibilityKey", "_objc_initializeClassPair", "_objc_readClassPair", "@selector(URLPathAllowedCharacterSet)", "@selector(URLQueryAllowedCharacterSet)", "@selector(acceptInputForMode:beforeDate:)", "@selector(activeFormat)", "@selector(activeVideoMaxFrameDuration)", "@selector(activeVideoMinFrameDuration)", "@selector(adType)", "@selector(addCompletedHandler:)", "@selector(addressCheckingResultWithRange:components:)", "@selector(addressComponents)", "@selector(allocBatch:withEntity:count:)", "@selector(allocWithEntity:)", "@selector(allowAutomaticFetchingForNewFeedbackForManager:)", "@selector(altitudeAngle)"]
-missing_total = 256
+missing = ["_AVMediaTypeSubtitle", "_CGPathCreateCopyByStrokingPath", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_UIApplicationUserDidTakeScreenshotNotification", "__ZNSt13exception_ptrC1ERKS_", "__ZNSt13exception_ptrD1Ev", "__ZSt17current_exceptionv", "__ZSt17rethrow_exceptionSt13exception_ptr", "_getsectdatafromheader_64", "_objc_initializeClassPair", "_objc_readClassPair", "@selector(URLPathAllowedCharacterSet)", "@selector(URLQueryAllowedCharacterSet)", "@selector(acceptInputForMode:beforeDate:)", "@selector(activeFormat)", "@selector(activeVideoMaxFrameDuration)", "@selector(activeVideoMinFrameDuration)", "@selector(adType)", "@selector(addCompletedHandler:)", "@selector(addressCheckingResultWithRange:components:)", "@selector(addressComponents)", "@selector(allocBatch:withEntity:count:)", "@selector(allocWithEntity:)", "@selector(allowAutomaticFetchingForNewFeedbackForManager:)", "@selector(altitudeAngle)", "@selector(animateAlongsideTransition:completion:)", "@selector(applicationLogForCrashManager:)"]
+missing_total = 254
 
 [[game]]
 name = "NCIS: Hidden Crimes"
@@ -2063,7 +2054,7 @@ score = 2
 status = "Stays on its first screen"
 ipa = "SAS ZA3 HD 1.3.5.ipa"
 frames = 600
-missing = ["_NSDetailedErrorsKey", "_UIApplicationLaunchOptionsLocationKey", "@selector(aDate)", "@selector(editButtonItem)", "@selector(getDeveloperNavigationController:)", "@selector(messageCountChanged:)", "@selector(moveTabbarToInboxNavController:)", "@selector(parseData:bufferLength:)", "@selector(products)", "@selector(proxyForJson)", "@selector(read)", "@selector(setADate:)", "@selector(setRead:)", "@selector(setTimeStamp:)", "@selector(timeStamp)", "@selector(update)", "@selector(useCredential:forAuthenticationChallenge:)"]
+missing = ["@selector(aDate)", "@selector(editButtonItem)", "@selector(getDeveloperNavigationController:)", "@selector(messageCountChanged:)", "@selector(moveTabbarToInboxNavController:)", "@selector(parseData:bufferLength:)", "@selector(products)", "@selector(proxyForJson)", "@selector(read)", "@selector(setADate:)", "@selector(setRead:)", "@selector(setTimeStamp:)", "@selector(timeStamp)", "@selector(update)", "@selector(useCredential:forAuthenticationChallenge:)"]
 
 [[game]]
 name = "SAS 4"
@@ -2073,8 +2064,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "SAS ZA4 1.6.1.ipa"
 frames = 600
-missing = ["_CFURLCreateDataAndPropertiesFromResource", "_CTRadioAccessTechnologyGPRS", "_NSDetailedErrorsKey", "_NSURLLocalizedTypeDescriptionKey", "_SecIdentityCopyCertificate", "_SecPKCS12Import", "_SecTrustCopyInfo", "_SecTrustSetVerifyDate", "_UILayoutFittingCompressedSize", "__ZNKSt13bad_exception4whatEv", "__ZNKSt9bad_alloc4whatEv", "__ZTISt13bad_exception", "___cxa_current_exception_type", "_kCFNetworkProxiesProxyAutoConfigEnable", "_kSecClassIdentity", "_kSecImportExportPassphrase", "_kSecImportItemIdentity", "_kSecTrustInfoExtendedValidationKey", "_objc_initializeClassPair", "_objc_readClassPair", "_sqlite3_create_function", "_sqlite3_user_data", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(ISOcountryCode)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adBanner:adError:errorDescription:)", "@selector(adNative:adError:errorDescription:)", "@selector(addBoundaryTimeObserverForTimes:queue:usingBlock:)"]
-missing_total = 219
+missing = ["_CTRadioAccessTechnologyGPRS", "_SecIdentityCopyCertificate", "_SecPKCS12Import", "_SecTrustCopyInfo", "_SecTrustSetVerifyDate", "__ZNKSt13bad_exception4whatEv", "__ZNKSt9bad_alloc4whatEv", "__ZTISt13bad_exception", "_kCFNetworkProxiesProxyAutoConfigEnable", "_kSecImportExportPassphrase", "_kSecImportItemIdentity", "_kSecTrustInfoExtendedValidationKey", "_objc_initializeClassPair", "_objc_readClassPair", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(ISOcountryCode)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adBanner:adError:errorDescription:)", "@selector(adNative:adError:errorDescription:)", "@selector(addBoundaryTimeObserverForTimes:queue:usingBlock:)", "@selector(addScriptMessageHandler:name:)", "@selector(addUserScript:)", "@selector(administrativeArea)", "@selector(allocBatch:withEntity:count:)", "@selector(allocWithEntity:)", "@selector(amount)", "@selector(andPredicateWithSubpredicates:)", "@selector(animateAlongsideTransition:completion:)"]
+missing_total = 211
 
 [[game]]
 name = "SAS 4 1.9"
@@ -2084,8 +2075,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "SAS ZA4 1.9.0.ipa"
 frames = 600
-missing = ["_CFURLCreateDataAndPropertiesFromResource", "_CTRadioAccessTechnologyGPRS", "_NSURLLocalizedTypeDescriptionKey", "_SecIdentityCopyCertificate", "_SecPKCS12Import", "_SecTrustCopyInfo", "_SecTrustSetVerifyDate", "_UIDocumentStateChangedNotification", "__ZNKSt13bad_exception4whatEv", "__ZNKSt9bad_alloc4whatEv", "__ZTISt13bad_exception", "___cxa_current_exception_type", "_dispatch_barrier_sync", "_getsectbynamefromheader_64", "_kCFNetworkProxiesProxyAutoConfigEnable", "_kSecClassIdentity", "_kSecImportExportPassphrase", "_kSecImportItemIdentity", "_kSecTrustInfoExtendedValidationKey", "_objc_initializeClassPair", "_objc_readClassPair", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(actionsForTarget:forControlEvent:)", "@selector(adBanner:adError:errorDescription:)", "@selector(adNative:adError:errorDescription:)", "@selector(adNativeExpandToggled:)", "@selector(addBoundaryTimeObserverForTimes:queue:usingBlock:)"]
-missing_total = 208
+missing = ["_CTRadioAccessTechnologyGPRS", "_SecIdentityCopyCertificate", "_SecPKCS12Import", "_SecTrustCopyInfo", "_SecTrustSetVerifyDate", "__ZNKSt13bad_exception4whatEv", "__ZNKSt9bad_alloc4whatEv", "__ZTISt13bad_exception", "_getsectbynamefromheader_64", "_kCFNetworkProxiesProxyAutoConfigEnable", "_kSecImportExportPassphrase", "_kSecImportItemIdentity", "_kSecTrustInfoExtendedValidationKey", "_objc_initializeClassPair", "_objc_readClassPair", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(actionsForTarget:forControlEvent:)", "@selector(adBanner:adError:errorDescription:)", "@selector(adNative:adError:errorDescription:)", "@selector(adNativeExpandToggled:)", "@selector(addBoundaryTimeObserverForTimes:queue:usingBlock:)", "@selector(addScriptMessageHandler:name:)", "@selector(addUserScript:)", "@selector(adsAvailable:)", "@selector(adsNotAvailable:)", "@selector(aeoipsbnrsthopdyutyrt:error:)", "@selector(allocBatch:withEntity:count:)"]
+missing_total = 202
 
 [[game]]
 name = "SpongeBob: Sponge on the Run"
@@ -2095,8 +2086,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "SpongeBob - Sponge on the Run v1.2.1 (IOS 7.0+).ipa"
 frames = 600
-missing = ["_CGPathCreateCopyByStrokingPath", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_UIApplicationLaunchOptionsLocationKey", "_UIApplicationLaunchOptionsNewsstandDownloadsKey", "_UIApplicationUserDidTakeScreenshotNotification", "_UITransitionContextFromViewControllerKey", "_UITransitionContextToViewControllerKey", "__ZNSt13exception_ptrC1ERKS_", "__ZNSt13exception_ptrD1Ev", "__ZSt17current_exceptionv", "__ZSt17rethrow_exceptionSt13exception_ptr", "___cxa_current_exception_type", "_getsectdatafromheader_64", "_kCFAllocatorMalloc", "_kCVPixelBufferMetalCompatibilityKey", "_objc_initializeClassPair", "_objc_readClassPair", "_xmlLineNumbersDefault", "_xmlMemoryDump", "_xmlSchemaCleanupTypes", "_xmlSchemaFree", "_xmlSchemaFreeParserCtxt", "_xmlSchemaFreeValidCtxt", "_xmlSchemaNewMemParserCtxt", "_xmlSchemaNewValidCtxt", "_xmlSchemaParse", "_xmlSchemaSetParserErrors"]
-missing_total = 337
+missing = ["_CGPathCreateCopyByStrokingPath", "_CVMetalTextureCacheCreate", "_CVMetalTextureCacheCreateTextureFromImage", "_CVMetalTextureCacheFlush", "_CVMetalTextureGetTexture", "_UIApplicationLaunchOptionsNewsstandDownloadsKey", "_UIApplicationUserDidTakeScreenshotNotification", "__ZNSt13exception_ptrC1ERKS_", "__ZNSt13exception_ptrD1Ev", "__ZSt17current_exceptionv", "__ZSt17rethrow_exceptionSt13exception_ptr", "_getsectdatafromheader_64", "_kCFAllocatorMalloc", "_objc_initializeClassPair", "_objc_readClassPair", "_xmlSchemaSetParserErrors", "_xmlSchemaSetValidErrors", "_xmlSetGenericErrorFunc", "@selector(GetAdvertisingAvailable)", "@selector(GetAdvertisingID)", "@selector(IAPOfferAcceptedWithObject:)", "@selector(URLPathAllowedCharacterSet)", "@selector(URLQueryAllowedCharacterSet)", "@selector(URLWithDataRepresentation:relativeToURL:)", "@selector(acceptInputForMode:beforeDate:)", "@selector(account:loginError:)", "@selector(accountLoginComplete:Account:)", "@selector(activateApp)", "@selector(adAvailabilityResponse:forZone:withError:)", "@selector(adRejected)"]
+missing_total = 322
 
 [[game]]
 name = "Stick Hero"
@@ -2106,8 +2097,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Stick Hero-(com.ketchapp.stickhero)-1.5-(iOS_6.0)-70949a880c1d01e4b11e5a2479e190ca.ipa"
 frames = 600
-missing = ["_CFBundleGetDataPointerForName", "_MPMoviePlayerReadyForDisplayDidChangeNotification", "_SCError", "_SCErrorString", "_SecTrustSetPolicies", "_sqlite3_create_function", "_sqlite3_user_data", "@selector(accessLog)", "@selector(adService)", "@selector(addBoundaryTimeObserverForTimes:queue:usingBlock:)", "@selector(appearance)", "@selector(applifierImpact:completedVideoWithRewardItemKey:videoWasSkipped:)", "@selector(applifierImpactCampaignsAreAvailable:)", "@selector(applifierImpactCampaignsFetchFailed:)", "@selector(applifierImpactVideoStarted:)", "@selector(assetTrack)", "@selector(barTintColor)", "@selector(bottomLayoutGuide)", "@selector(cacheInterstitial:)", "@selector(cacheRewardedVideo:)", "@selector(cachingQueueEmpty)", "@selector(canShowAds:)", "@selector(cancelAuthenticationChallenge:)", "@selector(cancelInteractiveTransition)", "@selector(cancelledCaching:forCampaign:)", "@selector(completeTransition:)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(currencyCode)", "@selector(currentRadioAccessTechnology)", "@selector(currentScreenView)"]
-missing_total = 106
+missing = ["_CFBundleGetDataPointerForName", "_SecTrustSetPolicies", "@selector(accessLog)", "@selector(adService)", "@selector(addBoundaryTimeObserverForTimes:queue:usingBlock:)", "@selector(appearance)", "@selector(applifierImpact:completedVideoWithRewardItemKey:videoWasSkipped:)", "@selector(applifierImpactCampaignsAreAvailable:)", "@selector(applifierImpactCampaignsFetchFailed:)", "@selector(applifierImpactVideoStarted:)", "@selector(assetTrack)", "@selector(barTintColor)", "@selector(bottomLayoutGuide)", "@selector(cacheInterstitial:)", "@selector(cacheRewardedVideo:)", "@selector(cachingQueueEmpty)", "@selector(canShowAds:)", "@selector(cancelAuthenticationChallenge:)", "@selector(cancelInteractiveTransition)", "@selector(cancelledCaching:forCampaign:)", "@selector(completeTransition:)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(currencyCode)", "@selector(currentRadioAccessTechnology)", "@selector(currentScreenView)", "@selector(decimalNumberWithDecimal:)", "@selector(decimalValue)", "@selector(drawViewHierarchyInRect:afterScreenUpdates:)", "@selector(errorLog)", "@selector(evaluateJavaScript:completionHandler:)"]
+missing_total = 101
 
 [[game]]
 name = "Streaker Run"
@@ -2117,8 +2108,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Streaker!-(com.fluik.Streaker)-1.7.3-(iOS_5.0)-ddf71690e8eba8f16fd06f031d5ff081.ipa"
 frames = 600
-missing = ["_kSecClassCertificate", "_kSecClassIdentity", "_kSecMatchCaseInsensitive", "_kSecMatchEmailAddressIfPresent", "_kSecMatchIssuers", "_kSecMatchItemList", "_kSecMatchSubjectContains", "_kSecMatchTrustedOnly", "_kSecMatchValidOnDate", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(activityViewControllerContentUnavailable:)", "@selector(attributesWithString:)", "@selector(cancelAuthenticationChallenge:)", "@selector(contentIdentifier)", "@selector(contentVersion)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(currentPlaybackRate)", "@selector(decodeDataObject)", "@selector(dismissWrappedViewController)", "@selector(displayForApid:fromViewController:withOrientation:onCompletion:)", "@selector(displayFromViewController:)", "@selector(displayRequestedAdFromViewController:)", "@selector(downloadFailed:)", "@selector(downloadFinished:)", "@selector(downloader:failedWithError:)", "@selector(downloader:finished:)", "@selector(downloader:progressUpdated:expectedLength:)"]
-missing_total = 100
+missing = ["_kSecClassCertificate", "_kSecMatchCaseInsensitive", "_kSecMatchEmailAddressIfPresent", "_kSecMatchIssuers", "_kSecMatchItemList", "_kSecMatchSubjectContains", "_kSecMatchTrustedOnly", "_kSecMatchValidOnDate", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(activityViewControllerContentUnavailable:)", "@selector(attributesWithString:)", "@selector(cancelAuthenticationChallenge:)", "@selector(contentIdentifier)", "@selector(contentVersion)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(currentPlaybackRate)", "@selector(decodeDataObject)", "@selector(dismissWrappedViewController)", "@selector(displayForApid:fromViewController:withOrientation:onCompletion:)", "@selector(displayFromViewController:)", "@selector(displayRequestedAdFromViewController:)", "@selector(downloadFailed:)", "@selector(downloadFinished:)", "@selector(downloader:failedWithError:)", "@selector(downloader:finished:)", "@selector(downloader:progressUpdated:expectedLength:)", "@selector(downloads)"]
+missing_total = 99
 
 [[game]]
 name = "Street Racing"
@@ -2184,8 +2175,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Tony Hawk's Shred Session HD.ipa"
 frames = 600
-missing = ["_CFArrayAppendArray", "_CFDataDeleteBytes", "_CFReadStreamCreateWithFile", "_CFStringCreateByCombiningStrings", "_CFURLCopyNetLocation", "_CFWriteStreamCreateWithFile", "_DNSServiceProcessResult", "_DNSServiceQueryRecord", "_DNSServiceRefDeallocate", "__ZNSi10_M_extractIyEERSiRT_", "__ZTVSt19basic_istringstreamIcSt11char_traitsIcESaIcEE", "_dup", "_kCFLocaleCurrencyCode", "_kCFStreamPropertyAppendToFile", "@selector(Kochava_adLoaded::)", "@selector(adType)", "@selector(addPlayersToMatch:)", "@selector(assetTrack)", "@selector(attributesWithString:)", "@selector(builtInPlugInsPath)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(challengeComposeControllerWithPlayers:message:completionHandler:)", "@selector(changeCount)", "@selector(chooseBestHostPlayerWithCompletionHandler:)", "@selector(controllerPausedHandler)", "@selector(decodeDataObject)", "@selector(dismissWrappedViewController)"]
-missing_total = 125
+missing = ["_CFArrayAppendArray", "_CFDataDeleteBytes", "_CFReadStreamCreateWithFile", "_CFStringCreateByCombiningStrings", "_CFURLCopyNetLocation", "_CFWriteStreamCreateWithFile", "_DNSServiceProcessResult", "_DNSServiceQueryRecord", "_DNSServiceRefDeallocate", "__ZTVSt19basic_istringstreamIcSt11char_traitsIcESaIcEE", "_kCFStreamPropertyAppendToFile", "@selector(Kochava_adLoaded::)", "@selector(adType)", "@selector(addPlayersToMatch:)", "@selector(assetTrack)", "@selector(attributesWithString:)", "@selector(builtInPlugInsPath)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(challengeComposeControllerWithPlayers:message:completionHandler:)", "@selector(changeCount)", "@selector(chooseBestHostPlayerWithCompletionHandler:)", "@selector(controllerPausedHandler)", "@selector(decodeDataObject)", "@selector(dismissWrappedViewController)", "@selector(down)", "@selector(dpad)", "@selector(drawAtPoint:withAttributes:)"]
+missing_total = 122
 
 [[game]]
 name = "Trials Frontier"
@@ -2195,8 +2186,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "TrialsFrontier110.ipa"
 frames = 600
-missing = ["_ABAddressBookCopyLocalizedLabel", "_ACFacebookAppIdKey", "_ACFacebookPermissionsKey", "_AUGraphClearConnections", "_UIWindowLevelAlert", "@selector(asynchAchievementCallFinished:)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(discussionsToFriends)", "@selector(facebookViewControllerCancelWasPressed:)", "@selector(facebookViewControllerDoneWasPressed:)", "@selector(first_name)", "@selector(friendPickerViewController:handleError:)", "@selector(last_name)", "@selector(loginView:handleError:)", "@selector(loginViewController:receivedError:)", "@selector(loginViewFetchedUserInfo:user:)", "@selector(loginViewShowingLoggedInUser:)", "@selector(loginViewShowingLoggedOutUser:)", "@selector(middle_name)", "@selector(placePickerViewController:handleError:)", "@selector(products)", "@selector(redeemReward)", "@selector(renewCredentialsForAccount:completion:)", "@selector(resetBytesInRange:)", "@selector(serverTrust)", "@selector(setDate:animated:)", "@selector(setDatePickerMode:)", "@selector(setMaximumDate:)", "@selector(setMinimumDate:)", "@selector(setRightBarButtonItems:)"]
-missing_total = 37
+missing = ["_ACFacebookAppIdKey", "_ACFacebookPermissionsKey", "@selector(asynchAchievementCallFinished:)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(discussionsToFriends)", "@selector(facebookViewControllerCancelWasPressed:)", "@selector(facebookViewControllerDoneWasPressed:)", "@selector(first_name)", "@selector(friendPickerViewController:handleError:)", "@selector(last_name)", "@selector(loginView:handleError:)", "@selector(loginViewController:receivedError:)", "@selector(loginViewFetchedUserInfo:user:)", "@selector(loginViewShowingLoggedInUser:)", "@selector(loginViewShowingLoggedOutUser:)", "@selector(middle_name)", "@selector(placePickerViewController:handleError:)", "@selector(products)", "@selector(redeemReward)", "@selector(renewCredentialsForAccount:completion:)", "@selector(resetBytesInRange:)", "@selector(serverTrust)", "@selector(setDate:animated:)", "@selector(setDatePickerMode:)", "@selector(setMaximumDate:)", "@selector(setMinimumDate:)", "@selector(setRightBarButtonItems:)", "@selector(setRightBarButtonItems:animated:)", "@selector(setShowsScopeBar:)", "@selector(setTitleEdgeInsets:)"]
+missing_total = 34
 
 [[game]]
 name = "Valiant Hearts: The Great War"
@@ -2206,8 +2197,8 @@ score = 0
 status = "Crashes at start: WRITE_UNMAPPED"
 ipa = "Valiant-Hearts-The-Great-War-1.0.2.ipa"
 frames = 600
-missing = ["_AudioFileCreateWithURL", "_AudioFileSetProperty", "_AudioFileWritePackets", "_AudioSessionGetPropertySize", "_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyDidChangeNotification", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_NSAllocateMemoryPages", "_NSDeallocateMemoryPages", "_NSURLLocalizedTypeDescriptionKey", "_NSURLUbiquitousItemDownloadingStatusKey", "_NSURLUbiquitousItemDownloadingStatusNotDownloaded", "_htmlReadFile", "_htmlReadMemory", "_xmlDocCopyNode", "_xmlGetCharEncodingName", "_xmlSaveClose", "_xmlSaveDoc", "_xmlSaveToBuffer", "_xmlSaveToFd", "@selector(ErrorMessage)"]
-missing_total = 154
+missing = ["_AudioFileCreateWithURL", "_AudioFileSetProperty", "_AudioFileWritePackets", "_AudioSessionGetPropertySize", "_CTRadioAccessTechnologyCDMA1x", "_CTRadioAccessTechnologyCDMAEVDORev0", "_CTRadioAccessTechnologyCDMAEVDORevA", "_CTRadioAccessTechnologyCDMAEVDORevB", "_CTRadioAccessTechnologyDidChangeNotification", "_CTRadioAccessTechnologyEdge", "_CTRadioAccessTechnologyGPRS", "_CTRadioAccessTechnologyHSDPA", "_CTRadioAccessTechnologyHSUPA", "_CTRadioAccessTechnologyLTE", "_CTRadioAccessTechnologyWCDMA", "_CTRadioAccessTechnologyeHRPD", "_NSURLUbiquitousItemDownloadingStatusKey", "_NSURLUbiquitousItemDownloadingStatusNotDownloaded", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(acceptConnectionInBackgroundAndNotify)", "@selector(animateAlongsideTransition:completion:)", "@selector(attributedText)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(cancelAuthenticationChallenge:)"]
+missing_total = 143
 
 [[game]]
 name = "Watch_Dogs Companion: ctOS Mobile"
@@ -2217,8 +2208,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Watch Dogs Companion ctOS Mobile 1.3.ipa"
 frames = 600
-missing = ["__ZNSi6ignoreEi", "_copyfile", "_htmlReadFile", "_htmlReadMemory", "_xmlDocCopyNode", "_xmlGetCharEncodingName", "_xmlSaveClose", "_xmlSaveDoc", "_xmlSaveToBuffer", "_xmlSaveToFd", "@selector(acceptConnectionInBackgroundAndNotify)", "@selector(beginningOfDocument)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(doNothingAtAll:)", "@selector(end)", "@selector(magneticField)", "@selector(markedTextRange)", "@selector(newSocketQueueForConnectionFromAddress:onSocket:)", "@selector(offsetFromPosition:toPosition:)", "@selector(onCloseDialog)", "@selector(positionFromPosition:offset:)", "@selector(presentationLayer)", "@selector(proxyForJson)", "@selector(serverTrust)", "@selector(setAlertViewStyle:)", "@selector(setAttributedText:)", "@selector(setModalPresentationStyle)", "@selector(setSelectedTextRange:)", "@selector(setSpellCheckingType:)", "@selector(textFieldAtIndex:)"]
-missing_total = 34
+missing = ["__ZNSi6ignoreEi", "_copyfile", "@selector(acceptConnectionInBackgroundAndNotify)", "@selector(beginningOfDocument)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(doNothingAtAll:)", "@selector(end)", "@selector(magneticField)", "@selector(markedTextRange)", "@selector(newSocketQueueForConnectionFromAddress:onSocket:)", "@selector(offsetFromPosition:toPosition:)", "@selector(onCloseDialog)", "@selector(positionFromPosition:offset:)", "@selector(presentationLayer)", "@selector(proxyForJson)", "@selector(serverTrust)", "@selector(setAlertViewStyle:)", "@selector(setAttributedText:)", "@selector(setModalPresentationStyle)", "@selector(setSelectedTextRange:)", "@selector(setSpellCheckingType:)", "@selector(textFieldAtIndex:)", "@selector(textRangeFromPosition:toPosition:)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)", "@selector(waitForDataInBackgroundAndNotify)"]
 
 [[game]]
 name = "Zombie Lane 1.4.4"
@@ -2228,8 +2218,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Zombie Lane v1.4.4 HS.ipa"
 frames = 600
-missing = ["_NSURLLocalizedTypeDescriptionKey", "_getattrlist", "_xmlSAXUserParseMemory", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(MAZeroingWeakRef_KVO_original_dealloc)", "@selector(MAZeroingWeakRef_KVO_original_release)", "@selector(MAZeroingWeakRef_KVO_original_removeObserver:forKeyPath:)", "@selector(MAZeroingWeakRef_KVO_original_removeObserver:forKeyPath:context:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(addBoundaryTimeObserverForTimes:queue:usingBlock:)", "@selector(classForCoder)", "@selector(currentPlaybackRate)", "@selector(ddLogLevel)", "@selector(ddSetLogLevel:)", "@selector(decodeDataObject)", "@selector(displayForApid:fromViewController:withOrientation:onCompletion:)", "@selector(displayFromViewController:)", "@selector(displayRequestedAdFromViewController:)", "@selector(encodeDataObject:)", "@selector(facebookViewControllerCancelWasPressed:)", "@selector(facebookViewControllerDoneWasPressed:)", "@selector(fbSessionInvalidated)", "@selector(fetch)", "@selector(fetchWithRequest:apid:onCompletion:)", "@selector(first_name)", "@selector(friendPickerViewController:handleError:)", "@selector(getAd)", "@selector(getAdWithRequest:onCompletion:)"]
-missing_total = 69
+missing = ["_getattrlist", "_xmlSAXUserParseMemory", "@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(MAZeroingWeakRef_KVO_original_dealloc)", "@selector(MAZeroingWeakRef_KVO_original_release)", "@selector(MAZeroingWeakRef_KVO_original_removeObserver:forKeyPath:)", "@selector(MAZeroingWeakRef_KVO_original_removeObserver:forKeyPath:context:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(addBoundaryTimeObserverForTimes:queue:usingBlock:)", "@selector(classForCoder)", "@selector(currentPlaybackRate)", "@selector(ddLogLevel)", "@selector(ddSetLogLevel:)", "@selector(decodeDataObject)", "@selector(displayForApid:fromViewController:withOrientation:onCompletion:)", "@selector(displayFromViewController:)", "@selector(displayRequestedAdFromViewController:)", "@selector(encodeDataObject:)", "@selector(facebookViewControllerCancelWasPressed:)", "@selector(facebookViewControllerDoneWasPressed:)", "@selector(fbSessionInvalidated)", "@selector(fetch)", "@selector(fetchWithRequest:apid:onCompletion:)", "@selector(first_name)", "@selector(friendPickerViewController:handleError:)", "@selector(getAd)", "@selector(getAdWithRequest:onCompletion:)", "@selector(initWithAdType:)"]
+missing_total = 68
 
 [[game]]
 name = "スパロボDD"
@@ -2248,8 +2238,8 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "勇敢向前冲2_v1.0.2.ipa"
 frames = 600
-missing = ["_DNSServiceProcessResult", "_DNSServiceQueryRecord", "_DNSServiceRefDeallocate", "_dup", "@selector(adType)", "@selector(assetTrack)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(changeCount)", "@selector(contentIdentifier)", "@selector(contentLength)", "@selector(contentVersion)", "@selector(controllerPausedHandler)", "@selector(currencyCode)", "@selector(down)", "@selector(downloadState)", "@selector(downloads)", "@selector(dpad)", "@selector(drawAtPoint:withAttributes:)", "@selector(elementId)", "@selector(emailResponse:trackingId:optionalParams:)", "@selector(emailSent:trackingId:optionalParams:)", "@selector(extendedGamepad)", "@selector(facebookViewControllerCancelWasPressed:)", "@selector(facebookViewControllerDoneWasPressed:)", "@selector(fbSessionInvalidated)", "@selector(first_name)", "@selector(friendPickerViewController:handleError:)"]
-missing_total = 88
+missing = ["_DNSServiceProcessResult", "_DNSServiceQueryRecord", "_DNSServiceRefDeallocate", "@selector(adType)", "@selector(assetTrack)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(changeCount)", "@selector(contentIdentifier)", "@selector(contentLength)", "@selector(contentVersion)", "@selector(controllerPausedHandler)", "@selector(currencyCode)", "@selector(down)", "@selector(downloadState)", "@selector(downloads)", "@selector(dpad)", "@selector(drawAtPoint:withAttributes:)", "@selector(elementId)", "@selector(emailResponse:trackingId:optionalParams:)", "@selector(emailSent:trackingId:optionalParams:)", "@selector(extendedGamepad)", "@selector(facebookViewControllerCancelWasPressed:)", "@selector(facebookViewControllerDoneWasPressed:)", "@selector(fbSessionInvalidated)", "@selector(first_name)", "@selector(friendPickerViewController:handleError:)", "@selector(gamepad)"]
+missing_total = 87
 
 [[game]]
 name = "RoboCop™"
@@ -2259,5 +2249,5 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "RoboCop_1.0.2_ios-5.1_robocop_245dbc3d.ipa"
 frames = 600
-missing = ["_DNSServiceProcessResult", "_DNSServiceQueryRecord", "_DNSServiceRefDeallocate", "_SecTrustSetVerifyDate", "_dup", "@selector(allowsAirPlayVideo)", "@selector(allowsExternalPlayback)", "@selector(assetTrack)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(changeCount)", "@selector(contentIdentifier)", "@selector(contentVersion)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(controllerPausedHandler)", "@selector(decodeDataObject)", "@selector(disableUpdates)", "@selector(displayForApid:fromViewController:withOrientation:onCompletion:)", "@selector(displayFromViewController:)", "@selector(displayRequestedAdFromViewController:)", "@selector(down)", "@selector(downloads)", "@selector(dpad)", "@selector(elementId)", "@selector(encodeDataObject:)", "@selector(extendedGamepad)", "@selector(facebookViewControllerCancelWasPressed:)", "@selector(facebookViewControllerDoneWasPressed:)"]
-missing_total = 109
+missing = ["_DNSServiceProcessResult", "_DNSServiceQueryRecord", "_DNSServiceRefDeallocate", "_SecTrustSetVerifyDate", "@selector(allowsAirPlayVideo)", "@selector(allowsExternalPlayback)", "@selector(assetTrack)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(changeCount)", "@selector(contentIdentifier)", "@selector(contentVersion)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(controllerPausedHandler)", "@selector(decodeDataObject)", "@selector(disableUpdates)", "@selector(displayForApid:fromViewController:withOrientation:onCompletion:)", "@selector(displayFromViewController:)", "@selector(displayRequestedAdFromViewController:)", "@selector(down)", "@selector(downloads)", "@selector(dpad)", "@selector(elementId)", "@selector(encodeDataObject:)", "@selector(extendedGamepad)", "@selector(facebookViewControllerCancelWasPressed:)", "@selector(facebookViewControllerDoneWasPressed:)", "@selector(fbSessionInvalidated)"]
+missing_total = 108
