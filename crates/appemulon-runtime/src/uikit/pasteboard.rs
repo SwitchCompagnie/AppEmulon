@@ -150,6 +150,30 @@ fn pasteboard_name(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn pasteboard_type_names(m: &mut Machine, this: Id) -> Vec<String> {
+    let types: Vec<Id> = m.objc.host::<PasteboardData>(this).map(|d| d.items.iter().map(|(t, _)| *t).collect()).unwrap_or_default();
+    types.into_iter().map(|t| to_rust(m, t)).collect()
+}
+
+fn pasteboard_types(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let names = pasteboard_type_names(m, this);
+    let ids: Vec<Id> = names.iter().map(|n| crate::foundation::string::new_autoreleased(m, n)).collect();
+    let r = crate::foundation::array::new_array_autoreleased(m, &ids);
+    m.ret_u32(r);
+}
+
+fn pasteboard_contains_types(m: &mut Machine) {
+    let (this, _sel, wanted): (Id, Sel, Id) = m.args();
+    let have = pasteboard_type_names(m, this);
+    let wanted: Vec<Id> = if wanted == NIL { Vec::new() } else { crate::foundation::array::items_of(m, wanted) };
+    let found = wanted.into_iter().any(|w| {
+        let w = to_rust(m, w);
+        have.contains(&w)
+    });
+    m.ret_bool(found);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "UIPasteboard",
@@ -170,6 +194,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("items", pasteboard_items),
             ("setPersistent:", pasteboard_set_persistent),
             ("name", pasteboard_name),
+            ("pasteboardTypes", pasteboard_types),
+            ("containsPasteboardTypes:", pasteboard_contains_types),
         ],
     },
 ];

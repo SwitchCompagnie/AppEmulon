@@ -783,6 +783,8 @@ const_str!(k_ssl_peer, "kCFStreamSSLPeerName", "kCFStreamSSLPeerName");
 
 const_str!(k_ssl_validates, "kCFStreamSSLValidatesCertificateChain", "kCFStreamSSLValidatesCertificateChain");
 
+const_str!(k_ssl_expired_roots, "kCFStreamSSLAllowsExpiredRoots", "kCFStreamSSLAllowsExpiredRoots");
+
 const_str!(k_stream_security_level, "kCFStreamPropertySocketSecurityLevel", "kCFStreamPropertySocketSecurityLevel");
 
 const_str!(k_level_none, "kCFStreamSocketSecurityLevelNone", "kCFStreamSocketSecurityLevelNone");
@@ -870,6 +872,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCFStreamPropertySSLSettings", k_stream_ssl),
     ("_kCFStreamSSLAllowsAnyRoot", k_ssl_any_root),
     ("_kCFStreamSSLAllowsExpiredCertificates", k_ssl_expired),
+    ("_kCFStreamSSLAllowsExpiredRoots", k_ssl_expired_roots),
     ("_kCFStreamSSLCertificates", k_ssl_certs),
     ("_kCFStreamSSLPeerName", k_ssl_peer),
     ("_kCFStreamSSLValidatesCertificateChain", k_ssl_validates),

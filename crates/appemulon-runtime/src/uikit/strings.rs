@@ -188,6 +188,10 @@ pub fn draw_text_block(m: &mut Machine, ctx: Id, text: &str, font: Id, rect: Rec
     }
 }
 
+pub fn measure_text_block(m: &Machine, text: &str, font: Id, max_w: f32, max_h: f32) -> Size {
+    measure_block(text, font, m, max_w, max_h)
+}
+
 pub fn text_size(m: &Machine, text: &str, font: Id) -> Size {
     let (size, bold) = if font == NIL { (17.0, false) } else { font_metrics(m, font) };
     Size { w: width_of(text, size, bold), h: line_height(size, bold) }

@@ -756,6 +756,11 @@ fn run_forever(m: &mut Machine) {
     run_until(m, f64::INFINITY);
 }
 
+fn perform_selector_target_argument(m: &mut Machine) {
+    let (_this, _sel, s, target, arg, _order, _modes): (Id, Sel, Sel, Id, Id, u32, Id) = m.args();
+    schedule_perform(m, target, s, arg, 0.0);
+}
+
 fn run_until_date(m: &mut Machine) {
     let (_this, _sel, date): (Id, Sel, Id) = m.args();
     let abs = super::date::interval_of(m, date);
@@ -832,6 +837,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("addTimer:forMode:", add_timer_for_mode),
             ("run", run_forever),
             ("runUntilDate:", run_until_date),
+            ("performSelector:target:argument:order:modes:", perform_selector_target_argument),
             ("runMode:beforeDate:", run_mode_before_date),
             ("currentMode", current_mode),
         ],

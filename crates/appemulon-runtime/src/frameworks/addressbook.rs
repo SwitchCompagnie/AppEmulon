@@ -15,6 +15,7 @@ const ORGANIZATION: i32 = 10;
 const NICKNAME: i32 = 19;
 const PREFIX: i32 = 20;
 const SUFFIX: i32 = 21;
+const URL: i32 = 22;
 
 const STRING_TYPE: u32 = 1;
 const INTEGER_TYPE: u32 = 2;
@@ -455,6 +456,32 @@ fn k_phone(m: &mut Machine) -> GuestPtr {
     int_cell(m, PHONE)
 }
 
+fn k_url(m: &mut Machine) -> GuestPtr {
+    int_cell(m, URL)
+}
+
+fn record_copy_composite_name(m: &mut Machine) {
+    let (p,): (Id,) = m.args();
+    let mut parts = Vec::new();
+    for prop in [PREFIX, FIRST_NAME, MIDDLE_NAME, LAST_NAME, SUFFIX] {
+        let v = person(m, p).values.get(&prop).copied().unwrap_or(NIL);
+        if v != NIL {
+            let s = to_rust(m, v);
+            if !s.is_empty() {
+                parts.push(s);
+            }
+        }
+    }
+    if parts.is_empty() {
+        let org = person(m, p).values.get(&ORGANIZATION).copied().unwrap_or(NIL);
+        if org != NIL {
+            parts.push(to_rust(m, org));
+        }
+    }
+    let r = if parts.is_empty() { NIL } else { crate::foundation::string::new_string(m, &parts.join(" ")) };
+    m.ret_u32(r);
+}
+
 fn k_email(m: &mut Machine) -> GuestPtr {
     int_cell(m, EMAIL)
 }
@@ -525,6 +552,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_ABMultiValueRemoveValueAndLabelAtIndex", multi_remove),
     ("_ABPersonCreate", person_create),
     ("_ABRecordCopyValue", record_copy_value),
+    ("_ABRecordCopyCompositeName", record_copy_composite_name),
     ("_ABRecordSetValue", record_set_value),
     ("_ABPersonCopyImageData", person_copy_image),
     ("_ABPersonHasImageData", person_has_image),
@@ -576,6 +604,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kABPersonMiddleNameProperty", k_middle),
     ("_kABPersonPhoneProperty", k_phone),
     ("_kABPersonEmailProperty", k_email),
+    ("_kABPersonURLProperty", k_url),
     ("_kABPersonAddressProperty", k_address),
     ("_kABPersonNicknameProperty", k_nickname),
     ("_kABPersonOrganizationProperty", k_organization),
@@ -879,5 +908,19 @@ mod tests {
         assert_eq!(b.call_u32("_ABAddressBookRemoveRecord", &[other, person, 0]), 1);
         assert_eq!(b.call_u32("_ABAddressBookSave", &[other, 0]), 1);
         assert_eq!(b.call_u32("_ABAddressBookGetPersonWithRecordID", &[book, id as u32]), 0);
+    }
+
+    #[test]
+    fn composite_name_joins_the_name_parts() {
+        let mut b = Bench::new();
+        let person = b.call_u32("_ABPersonCreate", &[]);
+        let first = b.string("Ada");
+        let last = b.string("Lovelace");
+        assert_eq!(b.call_u32("_ABRecordSetValue", &[person, 0, first, 0]), 1);
+        assert_eq!(b.call_u32("_ABRecordSetValue", &[person, 1, last, 0]), 1);
+        let name = b.call_u32("_ABRecordCopyCompositeName", &[person]);
+        assert_eq!(b.to_string(name).as_deref(), Some("Ada Lovelace"));
+        let empty = b.call_u32("_ABPersonCreate", &[]);
+        assert_eq!(b.call_u32("_ABRecordCopyCompositeName", &[empty]), 0);
     }
 }

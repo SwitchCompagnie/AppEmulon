@@ -230,6 +230,20 @@ fn label_size_that_fits(m: &mut Machine) {
     m.ret_struct(dest, r);
 }
 
+fn label_text_rect(m: &mut Machine) {
+    let (dest, (this, _sel, bounds, lines)): (GuestPtr, (Id, Sel, Rect, i32)) = m.args_stret();
+    let (text, font) = {
+        let d = label(m, this);
+        (d.text, d.font)
+    };
+    let s = if text == NIL { String::new() } else { to_rust(m, text) };
+    let one = super::strings::text_size(m, "M", font).h.max(1.0);
+    let max_h = if lines > 0 { (one * lines as f32).min(bounds.h) } else { bounds.h };
+    let size = super::strings::measure_text_block(m, &s, font, bounds.w, max_h);
+    let r = Rect::new(bounds.x, bounds.y, size.w.ceil().min(bounds.w), size.h.ceil().min(max_h));
+    m.ret_struct(dest, r);
+}
+
 fn label_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.fw.uikit.label_data.remove(&this) {
@@ -305,6 +319,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("drawRect:", label_draw_rect),
             ("drawTextInRect:", label_draw_text_in_rect),
             ("sizeThatFits:", label_size_that_fits),
+            ("textRectForBounds:limitedToNumberOfLines:", label_text_rect),
             ("adjustsFontSizeToFitWidth", label_adjusts),
             ("setAdjustsFontSizeToFitWidth:", label_set_adjusts),
             ("minimumFontSize", label_min_font),

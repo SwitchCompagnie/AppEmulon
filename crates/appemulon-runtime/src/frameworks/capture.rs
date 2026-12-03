@@ -384,6 +384,7 @@ fn unsupported_setting(m: &mut Machine) {
 fn preset_size(p: &str) -> Option<(u32, u32)> {
     Some(match p {
         "AVCaptureSessionPresetHigh" | "AVCaptureSessionPreset1280x720" => (1280, 720),
+        "AVCaptureSessionPreset1920x1080" => (1920, 1080),
         "AVCaptureSessionPreset640x480" => (640, 480),
         "AVCaptureSessionPresetMedium" => (480, 360),
         "AVCaptureSessionPresetLow" => (192, 144),

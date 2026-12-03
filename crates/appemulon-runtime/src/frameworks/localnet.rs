@@ -766,6 +766,18 @@ fn cf_service_get_name(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn cf_service_get_type(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let r = cf_service(m, s).kind;
+    m.ret_u32(r);
+}
+
+fn cf_service_get_target_host(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    cf_service(m, s);
+    m.ret_u32(NIL);
+}
+
 fn cf_service_get_addressing(m: &mut Machine) {
     let (s,): (Id,) = m.args();
     cf_service(m, s);
@@ -840,6 +852,8 @@ pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[
     ("_CFNetServiceResolveWithTimeout", cf_service_resolve),
     ("_CFNetServiceCancel", cf_service_cancel),
     ("_CFNetServiceGetName", cf_service_get_name),
+    ("_CFNetServiceGetType", cf_service_get_type),
+    ("_CFNetServiceGetTargetHost", cf_service_get_target_host),
     ("_CFNetServiceGetAddressing", cf_service_get_addressing),
     ("_CFNetServiceScheduleWithRunLoop", cf_service_schedule),
     ("_CFNetServiceUnscheduleFromRunLoop", cf_service_schedule),
