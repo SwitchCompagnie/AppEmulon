@@ -102,6 +102,7 @@ pub struct Stats {
     pub last_frames: u64,
     pub thread_time: f64,
     pub samples: std::collections::HashMap<u32, u64>,
+    pub fixed: [f64; 8],
 }
 
 #[derive(Default, Clone)]
@@ -316,7 +317,12 @@ impl Machine {
     }
 
     pub fn call_guest(&mut self, addr: GuestPtr, args: &[u32]) -> (u32, u32) {
+        let t = self.options.stats.then(Instant::now);
         let saved = self.cpu.save();
+        if let Some(t) = t {
+            self.stats.fixed[6] += t.elapsed().as_secs_f64();
+            self.stats.fixed[7] += 1.0;
+        }
         let mut sp = saved.regs[13];
         let stack_words = args.len().saturating_sub(4) as u32;
         sp = (sp - 64 - stack_words * 4) & !7;
@@ -337,7 +343,11 @@ impl Machine {
         let mut restore = saved;
         restore.regs[0] = r.0;
         restore.regs[1] = r.1;
+        let t = self.options.stats.then(Instant::now);
         self.cpu.restore(&restore);
+        if let Some(t) = t {
+            self.stats.fixed[6] += t.elapsed().as_secs_f64();
+        }
         r
     }
 
@@ -354,22 +364,31 @@ impl Machine {
 
     fn run_until_return(&mut self) {
         loop {
+            let stats = self.options.stats;
+            let t0 = stats.then(Instant::now);
             libc::signals::deliver_pending(self);
-            let t0 = if self.options.stats { Some(Instant::now()) } else { None };
-            let sliced = self.options.stats || (self.threads.current.is_none() && !self.threads.list.is_empty());
+            let t1 = stats.then(Instant::now);
+            let sliced = stats || (self.threads.current.is_none() && !self.threads.list.is_empty());
             let exit = if sliced { self.cpu.run_for(MAIN_SLICE_US) } else { self.cpu.run() };
+            let t2 = stats.then(Instant::now);
             let exit = libc::fast::finish_preempted(self, exit);
-            if let Some(t0) = t0 {
-                self.stats.guest_time += t0.elapsed().as_secs_f64();
+            if let (Some(t0), Some(t1), Some(t2)) = (t0, t1, t2) {
+                self.stats.fixed[0] += (t1 - t0).as_secs_f64();
+                self.stats.guest_time += (t2 - t1).as_secs_f64();
+                self.stats.fixed[1] += t2.elapsed().as_secs_f64();
             }
             match exit {
                 RunExit::Svc(0) => return,
                 RunExit::Svc(n) => {
                     self.dispatch_svc(n);
+                    let t = stats.then(Instant::now);
                     self.maybe_preempt_main();
+                    if let Some(t) = t {
+                        self.stats.fixed[4] += t.elapsed().as_secs_f64();
+                    }
                 }
                 RunExit::Timeout => {
-                    if self.options.stats {
+                    if stats {
                         let pc = self.cpu.pc();
                         *self.stats.samples.entry(pc).or_insert(0) += 1;
                     }
@@ -423,6 +442,7 @@ impl Machine {
     }
 
     fn dispatch_svc(&mut self, n: u32) {
+        let stats_start = self.options.stats.then(Instant::now);
         let Some(entry) = self.dyld.host_fns.get(n as usize) else {
             self.crash(&format!("svc #{n} has no host function"));
         };
@@ -447,26 +467,32 @@ impl Machine {
         let prev = self.current_host_fn.replace(n);
         let my_level = self.guest_levels.len();
         let entry_pc = self.cpu.pc();
-        let entry_args = [self.cpu.reg(0), self.cpu.reg(1), self.cpu.reg(2), self.cpu.reg(3)];
-        let t0 = if self.options.stats { Some(Instant::now()) } else { None };
-        self.entry_args.push([self.cpu.reg(0), self.cpu.reg(1), self.cpu.reg(2), self.cpu.reg(3)]);
+        let entry_args = self.cpu.args4();
+        self.entry_args.push(entry_args);
+        let t0 = stats_start.map(|s| (s, Instant::now()));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
+        let t1 = t0.map(|t| (t, Instant::now()));
         self.entry_args.pop();
         if result.is_ok() && self.cpu.pc() == entry_pc.wrapping_sub(4) {
             for (i, v) in entry_args.iter().enumerate() {
                 self.cpu.set_reg(i, *v);
             }
         }
-        if let Some(t0) = t0 {
-            let dt = t0.elapsed().as_secs_f64();
+        self.current_host_fn = prev;
+        if let Some(((s, t0), t1)) = t1 {
             self.stats.svc += 1;
             let e = self.stats.per_fn.entry(n).or_insert((0, 0.0));
             e.0 += 1;
-            e.1 += dt;
+            e.1 += (t1 - t0).as_secs_f64();
             self.report_stats();
-        }
-        self.current_host_fn = prev;
-        if result.is_ok() {
+            let t2 = Instant::now();
+            self.stats.fixed[2] += (t0 - s).as_secs_f64();
+            self.stats.fixed[5] += (t2 - t1).as_secs_f64();
+            if result.is_ok() {
+                self.keep_host_alive();
+            }
+            self.stats.fixed[3] += t2.elapsed().as_secs_f64();
+        } else if result.is_ok() {
             self.keep_host_alive();
         }
         if let Err(payload) = result {
@@ -544,6 +570,11 @@ impl Machine {
             self.stats.thread_time,
             self.options.frames_presented
         );
+        let [signals, exit, entry, alive, preempt, book, save, calls] = self.stats.fixed;
+        s.push_str(&format!(
+            "[stats] fixed signals={signals:.3}s exit={exit:.3}s entry={entry:.3}s alive={alive:.3}s preempt={preempt:.3}s bookkeeping={book:.3}s call_guest={calls} save_restore={save:.3}s
+"
+        ));
         let (main_pc, main_lr) = match (self.threads.current, &self.threads.main_state) {
             (Some(_), Some(s)) => (s.regs[15], s.regs[14]),
             _ => (self.cpu.pc(), self.cpu.lr()),
