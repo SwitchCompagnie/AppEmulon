@@ -63,6 +63,8 @@ struct WriterData {
     session: Option<CmTime>,
     end: Option<CmTime>,
     fast_start: bool,
+    #[serde(default)]
+    movie_time_scale: i32,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -204,7 +206,7 @@ fn writer_init(m: &mut Machine, this: Id, url: Id, file_type: Id, error: GuestPt
     };
     let url = objc::retain(m, url);
     let file_type = objc::retain(m, file_type);
-    m.objc.set_host(this, WriterData { url, file_type, quicktime, host, status: STATUS_UNKNOWN, error: NIL, inputs: Vec::new(), session: None, end: None, fast_start: false });
+    m.objc.set_host(this, WriterData { url, file_type, quicktime, host, status: STATUS_UNKNOWN, error: NIL, inputs: Vec::new(), session: None, end: None, fast_start: false, movie_time_scale: 0 });
     if error != 0 {
         m.mem_mut().write_u32(error, NIL);
     }
@@ -274,6 +276,17 @@ fn writer_optimize(m: &mut Machine) {
 fn writer_set_optimize(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, bool) = m.args();
     writer(m, this).fast_start = v;
+}
+
+fn writer_movie_time_scale(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = writer(m, this).movie_time_scale;
+    m.ret_i32(r);
+}
+
+fn writer_set_movie_time_scale(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    writer(m, this).movie_time_scale = v;
 }
 
 fn codec_allowed(c: &Codec, quicktime: bool) -> bool {
@@ -389,6 +402,10 @@ fn writer_start(m: &mut Machine) {
             return;
         }
     };
+    let movie_time_scale = writer(m, this).movie_time_scale;
+    if movie_time_scale > 0 {
+        muxer.set_movie_timescale(movie_time_scale as u32);
+    }
     let mut encoders = HashMap::new();
     for i in inputs {
         let (codec, t) = {
@@ -1561,6 +1578,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("availableMediaTypes", writer_media_types),
             ("shouldOptimizeForNetworkUse", writer_optimize),
             ("setShouldOptimizeForNetworkUse:", writer_set_optimize),
+            ("movieTimeScale", writer_movie_time_scale),
+            ("setMovieTimeScale:", writer_set_movie_time_scale),
             ("canAddInput:", writer_can_add_input),
             ("addInput:", writer_add_input),
             ("canApplyOutputSettings:forMediaType:", writer_can_apply),

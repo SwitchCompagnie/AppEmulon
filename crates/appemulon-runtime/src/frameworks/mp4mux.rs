@@ -41,6 +41,7 @@ pub struct Muxer {
     tracks: Vec<Track>,
     mdat_start: u64,
     pos: u64,
+    movie_timescale: u32,
 }
 
 fn put_box(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
@@ -168,7 +169,11 @@ impl Muxer {
         header.extend_from_slice(b"mdat");
         header.extend_from_slice(&16u64.to_be_bytes());
         file.write_all(&header)?;
-        Ok(Muxer { file, path: path.to_path_buf(), quicktime, tracks: Vec::new(), mdat_start, pos: mdat_start + 16 })
+        Ok(Muxer { file, path: path.to_path_buf(), quicktime, tracks: Vec::new(), mdat_start, pos: mdat_start + 16, movie_timescale: MOVIE_TIMESCALE })
+    }
+
+    pub fn set_movie_timescale(&mut self, timescale: u32) {
+        self.movie_timescale = timescale.max(1);
     }
 
     pub fn add_track(&mut self, kind: Kind, timescale: u32) -> usize {
@@ -329,12 +334,12 @@ impl Muxer {
     }
 
     fn moov(&self, shift: u64) -> Vec<u8> {
-        let movie_duration = |t: &Track| Self::track_duration(t) * MOVIE_TIMESCALE as u64 / t.timescale as u64;
+        let movie_duration = |t: &Track| Self::track_duration(t) * self.movie_timescale as u64 / t.timescale as u64;
         let duration = self.tracks.iter().map(movie_duration).max().unwrap_or(0);
         let mut body = Vec::new();
         let mut mvhd = Vec::new();
         mvhd.extend_from_slice(&[0u8; 8]);
-        mvhd.extend_from_slice(&MOVIE_TIMESCALE.to_be_bytes());
+        mvhd.extend_from_slice(&self.movie_timescale.to_be_bytes());
         mvhd.extend_from_slice(&(duration as u32).to_be_bytes());
         mvhd.extend_from_slice(&0x0001_0000u32.to_be_bytes());
         mvhd.extend_from_slice(&0x0100u16.to_be_bytes());

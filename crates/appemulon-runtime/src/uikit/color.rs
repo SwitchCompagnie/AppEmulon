@@ -128,6 +128,23 @@ fn color_set_fill(m: &mut Machine) {
     }
 }
 
+fn color_set_stroke(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let c = color_of(m, this);
+    if let Some(ctx) = m.fw.uikit.graphics_stack.last().copied() {
+        crate::frameworks::cg::set_stroke_rgba(m, ctx, [c.r, c.g, c.b, c.a]);
+    }
+}
+
+fn color_set_fill_and_stroke(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let c = color_of(m, this);
+    if let Some(ctx) = m.fw.uikit.graphics_stack.last().copied() {
+        crate::frameworks::cg::set_fill_rgba(m, ctx, [c.r, c.g, c.b, c.a]);
+        crate::frameworks::cg::set_stroke_rgba(m, ctx, [c.r, c.g, c.b, c.a]);
+    }
+}
+
 pub fn color_components(m: &mut Machine) {
     let (this,): (Id,) = m.args();
     let c = color_of(m, this);
@@ -194,7 +211,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initWithHue:saturation:brightness:alpha:", init_color_hsba),
             ("initWithWhite:alpha:", init_color_white),
             ("getRed:green:blue:alpha:", color_get_rgba),
-            ("set", color_set_fill),
+            ("set", color_set_fill_and_stroke),
+            ("setStroke", color_set_stroke),
             ("setFill", color_set_fill),
             ("CGColor", color_cg),
         ],

@@ -276,7 +276,10 @@ fn mach_make_memory_entry_64(m: &mut Machine) {
 
 fn mach_port_deallocate(m: &mut Machine) {
     let (_task, name): (u32, u32) = m.args();
-    let known = matches!(name, 0x103 | super::mach::SYSTEM_CLOCK_PORT | super::mach::CALENDAR_CLOCK_PORT);
+    let known = matches!(name, 0x103 | super::mach::SYSTEM_CLOCK_PORT | super::mach::CALENDAR_CLOCK_PORT)
+        || m.fw.libc.sync.thread_ports.values().any(|p| *p == name)
+        || super::mach::is_queue(m, name)
+        || super::sync::is_semaphore(m, name);
     m.ret_i32(if known { 0 } else { KERN_INVALID_NAME });
 }
 

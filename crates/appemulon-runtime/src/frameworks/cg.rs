@@ -394,6 +394,12 @@ pub fn set_fill_rgba(m: &mut Machine, c: Id, rgba: [f32; 4]) {
     }
 }
 
+pub fn set_stroke_rgba(m: &mut Machine, c: Id, rgba: [f32; 4]) {
+    if let Some(ctx) = m.objc.host_mut::<ContextData>(c) {
+        ctx.g_mut().stroke = rgba;
+    }
+}
+
 pub fn draw_text_line(m: &mut Machine, c: Id, text: &str, size: f32, bold: bool, origin: Point) {
     let Some((ctm, fill, alpha)) = m.objc.host::<ContextData>(c).map(|x| (x.g().ctm, x.g().fill, x.g().alpha)) else {
         return;
@@ -1661,6 +1667,11 @@ fn stroke_device(m: &mut Machine, c: Id, lines: &[Vec<(f32, f32)>]) {
 fn affine_invert(m: &mut Machine) {
     let (dest, (t,)): (GuestPtr, (Affine,)) = m.args_stret();
     m.ret_struct(dest, t.invert().unwrap_or(t));
+}
+
+fn affine_equal(m: &mut Machine) {
+    let (a, b): (Affine, Affine) = m.args();
+    m.ret_bool(a == b);
 }
 
 fn affine_is_identity(m: &mut Machine) {
@@ -3896,6 +3907,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGAffineTransformTranslate", affine_translate),
     ("_CGAffineTransformConcat", affine_concat),
     ("_CGAffineTransformIsIdentity", affine_is_identity),
+    ("_CGAffineTransformEqualToTransform", affine_equal),
     ("_CGAffineTransformInvert", affine_invert),
     ("_CGRectApplyAffineTransform", rect_apply_affine),
     ("_CGRectEqualToRect", rect_equal),

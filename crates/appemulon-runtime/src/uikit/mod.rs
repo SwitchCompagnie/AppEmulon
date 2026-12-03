@@ -248,6 +248,16 @@ pub fn schedule_animation_stop(m: &mut Machine, delegate: Id, s: Sel, anim_id: I
     m.fw.uikit.pending_stops.push((at, target, s, args, held));
 }
 
+fn text_alignment_to_ct(m: &mut Machine) {
+    let (a,): (i32,) = m.args();
+    let r = match a {
+        1 => 2,
+        2 => 1,
+        other => other,
+    };
+    m.ret_i32(r);
+}
+
 fn ui_graphics_get_current_context(m: &mut Machine) {
     let r = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
     m.ret_u32(r);
@@ -329,6 +339,8 @@ notification_symbols! {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_UIApplicationMain", app::ui_application_main),
     ("_UIGraphicsGetCurrentContext", ui_graphics_get_current_context),
+    ("_NSTextAlignmentToCTTextAlignment", text_alignment_to_ct),
+    ("_NSTextAlignmentFromCTTextAlignment", text_alignment_to_ct),
     ("_UIImagePNGRepresentation", image::png_representation),
     ("_UIImageWriteToSavedPhotosAlbum", image::write_to_saved_photos_album),
     ("_UIImageJPEGRepresentation", image::jpeg_representation),

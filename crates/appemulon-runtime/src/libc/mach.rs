@@ -893,6 +893,10 @@ fn nx_local_arch_info(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+pub(crate) fn is_queue(m: &Machine, name: u32) -> bool {
+    m.fw.libc.mach.queues.contains_key(&name)
+}
+
 pub(crate) const SYSTEM_CLOCK_PORT: u32 = 0x203;
 pub(crate) const CALENDAR_CLOCK_PORT: u32 = 0x207;
 

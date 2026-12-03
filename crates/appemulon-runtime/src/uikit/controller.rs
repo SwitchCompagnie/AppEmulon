@@ -79,6 +79,29 @@ pub fn appear(m: &mut Machine, vc: Id, will: bool, animated: bool) {
     msg(m, vc, s, &[animated as u32]);
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct AppearanceTransition(Option<(bool, bool)>);
+
+fn begin_appearance_transition(m: &mut Machine) {
+    let (this, _sel, appearing, animated): (Id, Sel, bool, bool) = m.args();
+    ext::<AppearanceTransition>(m, this).0 = Some((appearing, animated));
+    if appearing {
+        appear(m, this, true, animated);
+    } else {
+        disappear(m, this, true, animated);
+    }
+}
+
+fn end_appearance_transition(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let Some((appearing, animated)) = ext::<AppearanceTransition>(m, this).0.take() else { return };
+    if appearing {
+        appear(m, this, false, animated);
+    } else {
+        disappear(m, this, false, animated);
+    }
+}
+
 fn disappear(m: &mut Machine, vc: Id, will: bool, animated: bool) {
     let s = if will { "viewWillDisappear:" } else { "viewDidDisappear:" };
     msg(m, vc, s, &[animated as u32]);
@@ -427,6 +450,8 @@ pub const METHODS: &[(&str, crate::HostFn)] = &[
     ("childViewControllers", children),
     ("willMoveToParentViewController:", noop1),
     ("didMoveToParentViewController:", noop1),
+    ("beginAppearanceTransition:animated:", begin_appearance_transition),
+    ("endAppearanceTransition", end_appearance_transition),
     ("wantsFullScreenLayout", wants_full_screen),
     ("setWantsFullScreenLayout:", set_wants_full_screen),
     ("hidesBottomBarWhenPushed", hides_bottom),

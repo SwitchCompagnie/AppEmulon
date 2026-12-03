@@ -125,7 +125,14 @@ is_fn!(isalnum, CTYPE_A | CTYPE_D);
 is_fn!(ispunct, CTYPE_P);
 is_fn!(isprint, CTYPE_R);
 
+fn digittoint(m: &mut Machine) {
+    let (c,): (u32,) = m.args();
+    let v = char::from_u32(c).and_then(|ch| ch.to_digit(16)).unwrap_or(0);
+    m.ret_u32(v);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_digittoint", digittoint),
     ("___maskrune", maskrune),
     ("___tolower", tolower),
     ("___toupper", toupper),
