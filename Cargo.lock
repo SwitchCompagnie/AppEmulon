@@ -320,6 +320,7 @@ dependencies = [
  "appemulon-host",
  "appemulon-macho",
  "bincode",
+ "cassowary",
  "chrono",
  "chrono-tz",
  "cpal",
@@ -886,6 +887,12 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
 ]
+
+[[package]]
+name = "cassowary"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df8670b8c7b9dae1793364eafadf7239c40d669904660c5960d74cfd80b46a53"
 
 [[package]]
 name = "cc"
