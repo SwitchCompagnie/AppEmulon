@@ -41,6 +41,8 @@ pub struct ControllerData {
     pub view: Id,
     pub nib_name: Id,
     pub title: Id,
+    #[serde(default)]
+    pub nib_bundle: Id,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -891,9 +893,10 @@ fn window_send_event(m: &mut Machine) {
 }
 
 fn vc_init_with_nib(m: &mut Machine) {
-    let (this, _sel, nib, _bundle): (Id, Sel, Id, Id) = m.args();
+    let (this, _sel, nib, bundle): (Id, Sel, Id, Id) = m.args();
     let nib = objc::retain(m, nib);
-    m.objc.set_host(this, ControllerData { view: NIL, nib_name: nib, title: NIL });
+    let bundle = objc::retain(m, bundle);
+    m.objc.set_host(this, ControllerData { view: NIL, nib_name: nib, title: NIL, nib_bundle: bundle });
     m.ret_u32(this);
 }
 
@@ -905,7 +908,7 @@ fn vc_init(m: &mut Machine) {
 
 fn vc_data(m: &mut Machine, this: Id) -> &mut ControllerData {
     if m.objc.host::<ControllerData>(this).is_none() {
-        m.objc.set_host(this, ControllerData { view: NIL, nib_name: NIL, title: NIL });
+        m.objc.set_host(this, ControllerData { view: NIL, nib_name: NIL, title: NIL, nib_bundle: NIL });
     }
     m.objc.host_mut::<ControllerData>(this).expect("controller")
 }
@@ -929,7 +932,8 @@ fn vc_load_view(m: &mut Machine) {
     let name = if nib != NIL { Some(crate::foundation::string::to_rust(m, nib)) } else { super::nib::controller_nib_name(m, this) };
     if let Some(n) = name {
         let dir = super::storyboard::nib_dir_of(m, this).unwrap_or_default();
-        if !super::nib::load_into_owner_in(m, &n, &dir, this) {
+        let bundle = vc_data(m, this).nib_bundle;
+        if !super::nib::load_into_owner_from(m, bundle, &n, &dir, this) {
             let reason = format!("Could not load NIB in bundle with name '{n}'");
             objc::raise_exception(m, "NSInternalInconsistencyException", &reason);
         }

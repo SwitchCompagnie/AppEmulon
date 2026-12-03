@@ -89,6 +89,8 @@ pub struct DispatchState {
     pub sema_waits: HashMap<u32, (GuestPtr, Option<f64>)>,
     pub specific: HashMap<(GuestPtr, GuestPtr), GuestPtr>,
     pub concurrent_attr: GuestPtr,
+    #[serde(default)]
+    pub serial_qos_attr: GuestPtr,
     pub contexts: HashMap<GuestPtr, GuestPtr>,
     pub finalizers: HashMap<GuestPtr, GuestPtr>,
 }
@@ -321,10 +323,35 @@ fn dispatch_once_f(m: &mut Machine) {
     m.mem_mut().write_u32(pred, u32::MAX);
 }
 
+fn attr_object(m: &mut Machine) -> GuestPtr {
+    let cls = crate::objc::class_named(m, "NSObject");
+    let o = crate::objc::alloc_object(m, cls);
+    crate::objc::raw_retain(m, o);
+    o
+}
+
+fn serial_qos_attr(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.dispatch.serial_qos_attr == 0 {
+        let p = attr_object(m);
+        m.fw.libc.dispatch.serial_qos_attr = p;
+    }
+    m.fw.libc.dispatch.serial_qos_attr
+}
+
+fn queue_attr_make_with_qos_class(m: &mut Machine) {
+    let (attr, _qos, priority): (GuestPtr, u32, i32) = m.args();
+    if !(-15..=0).contains(&priority) {
+        m.ret_u32(0);
+        return;
+    }
+    let concurrent = queue_attr_concurrent(m);
+    let r = if attr == concurrent { concurrent } else { serial_qos_attr(m) };
+    m.ret_u32(r);
+}
+
 fn queue_attr_concurrent(m: &mut Machine) -> GuestPtr {
     if m.fw.libc.dispatch.concurrent_attr == 0 {
-        let p = m.alloc_static(16);
-        m.mem_mut().fill(p, 0, 16);
+        let p = attr_object(m);
         m.fw.libc.dispatch.concurrent_attr = p;
     }
     m.fw.libc.dispatch.concurrent_attr
@@ -602,7 +629,8 @@ fn dispatch_get_current_queue(m: &mut Machine) {
 fn dispatch_queue_create(m: &mut Machine) {
     let (label, attr): (GuestPtr, GuestPtr) = m.args();
     let l = if label == 0 { String::new() } else { m.mem().cstr(label) };
-    let q = new_queue(m, &l, attr == 0, false);
+    let serial = attr == 0 || attr == m.fw.libc.dispatch.serial_qos_attr;
+    let q = new_queue(m, &l, serial, false);
     m.ret_u32(q);
 }
 
@@ -1100,6 +1128,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_dispatch_get_global_queue", dispatch_get_global_queue),
     ("_dispatch_get_current_queue", dispatch_get_current_queue),
     ("_dispatch_queue_create", dispatch_queue_create),
+    ("_dispatch_queue_attr_make_with_qos_class", queue_attr_make_with_qos_class),
     ("_dispatch_retain", dispatch_retain),
     ("_dispatch_release", dispatch_release),
     ("_dispatch_set_context", dispatch_set_context),

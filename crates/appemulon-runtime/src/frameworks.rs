@@ -19,6 +19,7 @@ pub mod cftransform;
 pub mod cfheap;
 pub mod cfdict;
 pub mod cfset;
+pub mod metal;
 pub mod avplayer;
 pub mod avplayback;
 pub mod libxml;
@@ -190,6 +191,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     localnet::FUNCTIONS,
     cf3::FUNCTIONS,
     cfset::FUNCTIONS,
+    metal::FUNCTIONS,
     commoncrypto::FUNCTIONS,
     capture::FUNCTIONS,
     coremedia::FUNCTIONS,

@@ -17,6 +17,12 @@ fn compare_options_range(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn compare_options_range_locale(m: &mut Machine) {
+    let (this, _sel, other, opts, loc, len, _locale): (Id, Sel, Id, u32, u32, u32, Id) = m.args();
+    let r = msg(m, this, "compare:options:range:", &[other, opts, loc, len]);
+    m.ret_u32(r);
+}
+
 fn read_with_detected_encoding(m: &mut Machine, this: Id, path: Id, used: GuestPtr, err: GuestPtr) -> Id {
     let p = to_rust(m, path);
     let bytes = m.fs.resolve(&p).and_then(|h| std::fs::read(h.host).ok());
@@ -239,6 +245,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         instance_methods: &[
             ("cString", c_string),
             ("compare:options:range:", compare_options_range),
+            ("compare:options:range:locale:", compare_options_range_locale),
             ("initWithContentsOfFile:usedEncoding:error:", init_with_file_used_encoding),
             ("initWithContentsOfURL:encoding:error:", init_with_url_encoding),
         ],

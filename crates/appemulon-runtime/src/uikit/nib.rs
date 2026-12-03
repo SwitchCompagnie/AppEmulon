@@ -133,8 +133,9 @@ fn autoreleased_array(m: &mut Machine, items: Vec<Id>) -> Id {
     a
 }
 
-pub fn load_into_owner_in(m: &mut Machine, name: &str, dir: &str, owner: Id) -> bool {
-    let Some(bytes) = nib_bytes_in(m, name, dir) else {
+pub fn load_into_owner_from(m: &mut Machine, bundle: Id, name: &str, dir: &str, owner: Id) -> bool {
+    let base = crate::foundation::bundle::resource_root(m, bundle);
+    let Some(bytes) = nib_bytes_under(m, &base, name, dir) else {
         return false;
     };
     let objs = instantiate(m, &bytes, owner, Vec::new());
@@ -143,6 +144,7 @@ pub fn load_into_owner_in(m: &mut Machine, name: &str, dir: &str, owner: Id) -> 
     }
     true
 }
+
 
 pub fn load_main_nib(m: &mut Machine, name: &str, owner: Id) {
     let Some(bytes) = nib_bytes(m, name) else {
@@ -482,7 +484,7 @@ pub fn vc_init_with_coder(m: &mut Machine) {
     let nib = if nib == NIL { NIL } else { msg(m, nib, "copy", &[]) };
     let title = coder::decode_object(m, c, "UITitle");
     let title = if title == NIL { NIL } else { msg(m, title, "copy", &[]) };
-    m.objc.set_host(this, view::ControllerData { view: NIL, nib_name: nib, title });
+    m.objc.set_host(this, view::ControllerData { view: NIL, nib_name: nib, title, nib_bundle: NIL });
     let v = coder::decode_object(m, c, "UIView");
     if v != NIL {
         view::set_vc_view(m, this, v);
