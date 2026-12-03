@@ -252,8 +252,8 @@ ipa = "Ninja-(com.ketchapp.ninja)-1.1.1-(iOS_6.0)-72bfdb2314eed35527ad8e45ac31c3
 frames = 600
 verified = true
 reference = true
-missing = ["_NSStrokeColorAttributeName", "_NSStrokeWidthAttributeName", "__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE", "__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", "__ZNSt3__111regex_errorD1Ev", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", "__ZNSt3__120__get_collation_nameEPKc", "__ZNSt3__120__throw_system_errorEiPKc", "__ZTINSt3__111regex_errorE", "_deflateParams", "_getattrlist", "_inflateSync", "@selector(adContentSize)", "@selector(adMobInfo)", "@selector(appearance)", "@selector(attributedText)", "@selector(bannerView:renderRawHTMLAd:)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(cancelAuthenticationChallenge:)", "@selector(cancelInteractiveTransition)", "@selector(completeTransition:)", "@selector(containsPass:)", "@selector(contentIsReady:withStatus:)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(currentRadioAccessTechnology)", "@selector(dataFromTXTRecordDictionary:)"]
-missing_total = 118
+missing = ["_NSStrokeWidthAttributeName", "__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE", "__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", "__ZNSt3__111regex_errorD1Ev", "__ZNSt3__120__get_collation_nameEPKc", "__ZNSt3__120__throw_system_errorEiPKc", "__ZTINSt3__111regex_errorE", "_deflateParams", "_getattrlist", "_inflateSync", "@selector(adContentSize)", "@selector(adMobInfo)", "@selector(appearance)", "@selector(attributedText)", "@selector(bannerView:renderRawHTMLAd:)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(cancelAuthenticationChallenge:)", "@selector(cancelInteractiveTransition)", "@selector(completeTransition:)", "@selector(containsPass:)", "@selector(contentIsReady:withStatus:)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(currentRadioAccessTechnology)", "@selector(dataFromTXTRecordDictionary:)", "@selector(ddLogLevel)", "@selector(ddSetLogLevel:)", "@selector(decimalNumberWithDecimal:)"]
+missing_total = 115
 
 [[game]]
 name = "Zombie Carnaval"
@@ -447,7 +447,7 @@ ipa = "Geometry Lite-(com.robtop.geometryjumplite)-1.0-(iOS_4.3)-1fc07ece299bff5
 frames = 600
 verified = true
 reference = true
-missing = ["_xmlSaveFile", "@selector(familyNames)", "@selector(fontNamesForFamilyName:)", "@selector(onAchievementsDescLoaded:)", "@selector(onAchievementsLoaded:)", "@selector(onAchievementsViewDismissed)", "@selector(onFriendListReceived:)", "@selector(onLeaderboardScoresRecieved:)", "@selector(onLeaderboardViewDismissed)", "@selector(onPlayerInfoReceived:)", "@selector(onResetAchievements:)", "@selector(onScoresReceived:Success:ScoreType:)", "@selector(onScoresSubmitted:Score:)", "@selector(productFetchComplete)", "@selector(productFetchFailed)", "@selector(productPurchased:)", "@selector(products)", "@selector(transactionCanceled)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
+missing = ["@selector(familyNames)", "@selector(fontNamesForFamilyName:)", "@selector(onAchievementsDescLoaded:)", "@selector(onAchievementsLoaded:)", "@selector(onAchievementsViewDismissed)", "@selector(onFriendListReceived:)", "@selector(onLeaderboardScoresRecieved:)", "@selector(onLeaderboardViewDismissed)", "@selector(onPlayerInfoReceived:)", "@selector(onResetAchievements:)", "@selector(onScoresReceived:Success:ScoreType:)", "@selector(onScoresSubmitted:Score:)", "@selector(productFetchComplete)", "@selector(productFetchFailed)", "@selector(productPurchased:)", "@selector(products)", "@selector(transactionCanceled)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
 
 [[game]]
 name = "Theme Park"
@@ -1254,7 +1254,7 @@ frames = 600
 taps = ["512,384,12"]
 verified = true
 reference = true
-missing = ["_fwide", "_h_errno", "_pthread_condattr_setpshared", "@selector(onSocket:wantsRunLoopForNewSocket:)", "@selector(proxyForJson)"]
+missing = ["_fwide", "_pthread_condattr_setpshared", "@selector(onSocket:wantsRunLoopForNewSocket:)", "@selector(proxyForJson)"]
 
 [[game]]
 name = "RollerCoaster Tycoon 4 Mobile"

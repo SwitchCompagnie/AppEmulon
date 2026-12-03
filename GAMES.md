@@ -42,7 +42,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Cooking Mama | 2.0.0 | 8/10 | Playable | by hand |  |
 | Bejeweled Blitz | 1.11.0 | 7/10 | Playable, a bit slow | by hand |  |
 | Michael Jackson: The Experience HD | 1.0.3 | 5/10 | Reaches the dance gameplay; controls not tested | by hand | 5: `_AudioConverterConvertBuffer`, `_copyfile`, … |
-| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 118: `_NSStrokeColorAttributeName`, `_NSStrokeWidthAttributeName`, … |
+| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 115: `_NSStrokeWidthAttributeName`, `__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE`, … |
 | Tekken Bowl | 1.0.2 | 4/10 | Reaches gameplay | by hand | 9: `__ZNSs6insertEmmc`, `@selector(expectedPlayerCount)`, … |
 | Alert Meteor 2 | 1.3 | 4/10 | Reaches gameplay (use the turn button on the left to hold it upright) | by hand |  |
 | The Simpsons Arcade | 1.1.43 | 4/10 | Reaches gameplay | by hand |  |
@@ -52,7 +52,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Minecraft – Pocket Edition Lite | 0.1.2 | 3/10 | Reaches the main menu | by hand |  |
 | Beyond: Touch | 1.04 | 3/10 | Reaches the main menu | by hand | 14: `_CCKeyDerivationPBKDF`, `_SecTrustSetPolicies`, … |
 | Tentacles: Enter the Dolphin | 1.1 | 3/10 | Reaches the main menu | by hand | 23: `@selector(adCreative)`, `@selector(adSpace)`, … |
-| Geometry Dash Lite | 1.0 | 3/10 | Reaches the main menu | by hand | 20: `_xmlSaveFile`, `@selector(familyNames)`, … |
+| Geometry Dash Lite | 1.0 | 3/10 | Reaches the main menu | by hand | 19: `@selector(familyNames)`, `@selector(fontNamesForFamilyName:)`, … |
 | Alpine Racer | 1.0.0 | 3/10 | Reaches the character selection (use the turn button on the left to hold it upright) | by hand |  |
 | Sky Gamblers: Air Supremacy | 1.0.1 | 3/10 | Reaches the main menu | by hand | 16: `_glBeginQueryEXT`, `_glDeleteQueriesEXT`, … |
 | SpongeBob Kart | 1.0 | 3/10 | Reaches the main menu | by hand | 2: `@selector(fileSystemAttributesAtPath:)`, `@selector(useCredential:forAuthenticationChallenge:)` |
@@ -82,7 +82,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | LEGO 4+ | 1.0 | 3/10 | Main menu | by hand | 2: `@selector(serverTrust)`, `@selector(useCredential:forAuthenticationChallenge:)` |
 | Lost Oddies | 1.0.3 | 3/10 | Main menu | by hand | 43: `@selector(adType)`, `@selector(assetTrack)`, … |
 | The Dark Knight Rises | 1.0.0 | 3/10 | Main menu (first loading takes about a minute and a half) | by hand | 36: `__ZNKSi6sentrycvbEv`, `__ZNSdD0Ev`, … |
-| Battlefield: Bad Company 2 (iPad) | 1.0.2 | 3/10 | Main menu | by hand | 5: `_fwide`, `_h_errno`, … |
+| Battlefield: Bad Company 2 (iPad) | 1.0.2 | 3/10 | Main menu | by hand | 4: `_fwide`, `_pthread_condattr_setpshared`, … |
 | RollerCoaster Tycoon Classic | 1.1.4 | 3/10 | Main menu and expansion shop; slow (about 5 fps) | by hand | 187: `_NSMetadataUbiquitousItemDownloadingStatusCurrent`, `_NSMetadataUbiquitousItemDownloadingStatusKey`, … |
 | Voltron: Defender of the Universe | 1.0 | 3/10 | Main menu | by hand |  |
 | iZombieland | 1.4.9 | 3/10 | Reaches its title or menus | auto | 4: `_MPVolumeSettingsAlertHide`, `_MPVolumeSettingsAlertIsVisible`, … |
