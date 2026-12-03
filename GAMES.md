@@ -42,24 +42,24 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Cooking Mama | 2.0.0 | 8/10 | Playable | by hand |  |
 | Bejeweled Blitz | 1.11.0 | 7/10 | Playable, a bit slow | by hand |  |
 | Michael Jackson: The Experience HD | 1.0.3 | 5/10 | Reaches the dance gameplay; controls not tested | by hand | 5: `_AudioConverterConvertBuffer`, `_copyfile`, … |
-| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 135: `_NSFileHandleDataAvailableNotification`, `_NSFileHandleNotificationDataItem`, … |
+| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 129: `_NSStrokeColorAttributeName`, `_NSStrokeWidthAttributeName`, … |
 | Tekken Bowl | 1.0.2 | 4/10 | Reaches gameplay | by hand | 9: `__ZNSs6insertEmmc`, `@selector(expectedPlayerCount)`, … |
 | Alert Meteor 2 | 1.3 | 4/10 | Reaches gameplay (use the turn button on the left to hold it upright) | by hand |  |
 | The Simpsons Arcade | 1.1.43 | 4/10 | Reaches gameplay | by hand |  |
 | Despicable Me: Minion Mania | 1.1.0 | 4/10 | Reaches the first level | by hand |  |
-| Zombie Carnaval | 1.0.0 | 3/10 | Reaches the main menu | by hand | 4: `@selector(hitDispatched:)`, `@selector(localizedRecoverySuggestion)`, … |
+| Zombie Carnaval | 1.0.0 | 3/10 | Reaches the main menu | by hand | 3: `@selector(hitDispatched:)`, `@selector(parseData:bufferLength:)`, … |
 | The Karate Kid | 2.0 | 3/10 | Reaches the main menu (use the turn button on the left to hold it upright) | by hand | 2: `@selector(baselineAdjustment)`, `@selector(replaceObjectsInRange:withObjectsFromArray:)` |
 | Minecraft – Pocket Edition Lite | 0.1.2 | 3/10 | Reaches the main menu | by hand |  |
 | Beyond: Touch | 1.04 | 3/10 | Reaches the main menu | by hand | 19: `_CCKeyDerivationPBKDF`, `_SecPolicyCreateSSL`, … |
 | Tentacles: Enter the Dolphin | 1.1 | 3/10 | Reaches the main menu | by hand | 24: `@selector(adCreative)`, `@selector(adSpace)`, … |
-| Geometry Dash Lite | 1.0 | 3/10 | Reaches the main menu | by hand | 22: `_CC_MD4`, `_xmlSaveFile`, … |
+| Geometry Dash Lite | 1.0 | 3/10 | Reaches the main menu | by hand | 20: `_xmlSaveFile`, `@selector(familyNames)`, … |
 | Alpine Racer | 1.0.0 | 3/10 | Reaches the character selection (use the turn button on the left to hold it upright) | by hand |  |
 | Sky Gamblers: Air Supremacy | 1.0.1 | 3/10 | Reaches the main menu | by hand | 18: `_glBeginQueryEXT`, `_glDeleteQueriesEXT`, … |
 | SpongeBob Kart | 1.0 | 3/10 | Reaches the main menu | by hand | 3: `@selector(fileSystemAttributesAtPath:)`, `@selector(italicSystemFontOfSize:)`, … |
 | The Sims 3 | 1.0.84 | 3/10 | Reaches the main menu | by hand |  |
 | Bejeweled 2 | 1.0 | 3/10 | Reaches the main menu | by hand | 1: `__ZNSs5eraseEN9__gnu_cxx17__normal_iteratorIPcSsEES2_` |
 | Super Hockey | 1.0 | 3/10 | Reaches the main menu | by hand | 1: `@selector(scalesPageToFit)` |
-| Candy Ninja 2 | 1.1 | 3/10 | Reaches the main menu | by hand | 13: `@selector(JSONDataRepresentation)`, `@selector(contentsAreFlipped)`, … |
+| Candy Ninja 2 | 1.1 | 3/10 | Reaches the main menu | by hand | 12: `@selector(JSONDataRepresentation)`, `@selector(contentsAreFlipped)`, … |
 | SAS: Zombie Assault 3 | 2.025 | 3/10 | Reaches the loadout menu | by hand | 57: `_MPMediaItemPropertyAlbumArtist`, `_MPMediaItemPropertyComposer`, … |
 | Jumping Knights | 1.2.0 | 3/10 | Reaches the main menu | by hand |  |
 | Transformers: Dark of the Moon HD (iPad) | 1.0.0 | 3/10 | Reaches the main menu (use the turn button on the left to hold it upright) | by hand | 46: `_CFNetServiceGetDomain`, `_CFNetServiceGetPortNumber`, … |
@@ -78,11 +78,11 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Monsters Run | 1.3.1 | 3/10 | Main menu | by hand | 88: `_CFErrorCreate`, `_UIScrollViewDecelerationRateNormal`, … |
 | SpongeBob Bikini Bottom Sports | 1.0 | 3/10 | Main menu | by hand | 4: `@selector(dataAvailable)`, `@selector(dataUnavailable)`, … |
 | Kinectimals | 1.1 | 3/10 | Main menu | by hand | 3: `@selector(inputPorts)`, `@selector(serverTrust)`, … |
-| Hungry Shark Evolution | 1.0.1 | 3/10 | Main menu | by hand | 26: `@selector(adCreative)`, `@selector(adSpace)`, … |
+| Hungry Shark Evolution | 1.0.1 | 3/10 | Main menu | by hand | 25: `@selector(adCreative)`, `@selector(adSpace)`, … |
 | LEGO 4+ | 1.0 | 3/10 | Main menu | by hand | 2: `@selector(serverTrust)`, `@selector(useCredential:forAuthenticationChallenge:)` |
 | Lost Oddies | 1.0.3 | 3/10 | Main menu | by hand | 43: `@selector(adType)`, `@selector(assetTrack)`, … |
 | The Dark Knight Rises | 1.0.0 | 3/10 | Main menu (first loading takes about a minute and a half) | by hand | 40: `__ZNKSi6sentrycvbEv`, `__ZNSdD0Ev`, … |
-| Battlefield: Bad Company 2 (iPad) | 1.0.2 | 3/10 | Main menu | by hand | 7: `_fwide`, `_h_errno`, … |
+| Battlefield: Bad Company 2 (iPad) | 1.0.2 | 3/10 | Main menu | by hand | 6: `_fwide`, `_h_errno`, … |
 | RollerCoaster Tycoon Classic | 1.1.4 | 3/10 | Main menu and expansion shop; slow (about 5 fps) | by hand | 196: `_NSMetadataItemFSContentChangeDateKey`, `_NSMetadataItemFSNameKey`, … |
 | Voltron: Defender of the Universe | 1.0 | 3/10 | Main menu | by hand |  |
 | Vector for iPhone | 1.0.3 | 3/10 | Reaches its title or menus | auto | 78: `_ABAddressBookAddRecord`, `_ABAddressBookGetPersonWithRecordID`, … |
@@ -183,7 +183,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | SAS 3 | 1.3.5 | 2/10 | Stays on its first screen | auto | 17: `_NSDetailedErrorsKey`, `_UIApplicationLaunchOptionsLocationKey`, … |
 | Tony Hawk | 1.0.0 | 2/10 | Stays on its first screen | auto | 133: `_CFArrayAppendArray`, `_CFDataDeleteBytes`, … |
 | Galaxy Life: Pocket Adventures | 35.1 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
-| FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 182: `_ABRecordCopyCompositeName`, `_NSDefaultMallocZone`, … |
+| FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 180: `_ABRecordCopyCompositeName`, `_NSDefaultMallocZone`, … |
 | Mafia Wars | 1.73 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 34: `_ABGroupCopyArrayOfAllMembers`, `_ABPersonCopyLocalizedPropertyName`, … |
 | CityVille Hometown | 1.035.14141 | 1/10 | Starts, then stops at its "connection lost" screen (online-only game) | by hand | 54: `_ABRecordCopyCompositeName`, `@selector(ErrorMessage)`, … |
 | The Sims FreePlay | 1.0.1 | 1/10 | Starts, then stops at its "unable to connect" screen (online-only game) | by hand | 49: `__ZNSolsEPKv`, `__ZStlsIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_St5_Setw`, … |
