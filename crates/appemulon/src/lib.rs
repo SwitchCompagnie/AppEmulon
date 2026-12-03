@@ -1,5 +1,6 @@
 pub mod bundle;
 pub mod compat;
+pub mod diagnose;
 
 use appemulon_macho::MachOImage;
 use appemulon_runtime::Bundle;

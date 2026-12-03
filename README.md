@@ -269,6 +269,22 @@ To test save states, `--state-save 1@30 --state-load 1@50 --shot 29:before.png -
 30 s after launch, loads it at 50 s and captures the game screen at those wall-clock times (`--state-dir DIR`
 stores the states elsewhere).
 
+**To investigate a game:** `cargo fast` then `targetastppemulon.exe diagnose <game>` (an `.ipa` path or a name
+from `compat/games.toml`). One run of 60 emulated seconds (`--seconds`) prints a short report: whether it loaded,
+crashed (with the guest backtrace and registers) or survived, the unimplemented functions and methods it actually
+hit, the last 30 host calls, every thread and what it waits on, frames and fps, whether the screen is blank or
+frozen over time and the alerts still open. Three screenshots and the full log go to `--out` (a temporary folder by
+default). Exit code: 0 content on screen, 1 crash or load failure, 2 blank or frozen screen. Use it instead of
+repeated `run --trace` / `--stats` runs.
+
+**Turbo mode.** `run --turbo` runs the game as fast as the computer allows instead of in real time: every clock the
+game can read (mach_absolute_time, gettimeofday, NSDate, CACurrentMediaTime, timers, display links, sleeps, timed
+waits, audio playback) follows an emulated clock that skips the waiting, so a game that idles between frames runs
+several times faster (Geometry Dash Lite and Bejeweled 2: 8-10x), while a game whose own code keeps the CPU busy runs
+at about real speed. Network waits stay in real time. `--shot`, `--tap` and scan timeouts are in emulated seconds.
+`diagnose`, `compat scan` and `compat run` use turbo by default (`--real-time` turns it off); the launcher and plain
+`run` stay in real time.
+
 **Implementing a system API: test it first, without a game.** `crates/appemulon-runtime/src/testbench.rs` builds a
 real emulator machine with no app loaded. Write a `#[test]` next to your code with `Bench::new()`, call functions by
 their exported name (`b.call_u32("_CFHTTPMessageCreateEmpty", &[0, 1])`), send messages (`b.msg`, `b.class_msg`)

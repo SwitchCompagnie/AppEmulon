@@ -1125,7 +1125,7 @@ pub const DATA: &[(&str, DataFn)] = &[
 
 fn system_clock_now(m: &mut Machine) {
     let (dest,): (GuestPtr,) = m.args();
-    let micros = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0);
+    let micros = (crate::clock::unix_now() * 1e6) as i64;
     m.mem_mut().write_u64(dest, micros as u64);
 }
 

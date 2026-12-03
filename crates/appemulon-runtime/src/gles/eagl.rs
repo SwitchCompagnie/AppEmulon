@@ -127,7 +127,7 @@ fn renderbuffer_storage_from_drawable(m: &mut Machine) {
 
 pub fn capture(m: &mut Machine) {
     m.options.frames_presented += 1;
-    let wall = m.options.clock.map(|c| c.elapsed().as_secs_f64()).unwrap_or(0.0);
+    let wall = m.script_time().unwrap_or(0.0);
     if let Some(i) = m.options.shots.iter().position(|(t, _)| wall >= *t) {
         let (_, path) = m.options.shots.remove(i);
         write_screenshot(m, &path);

@@ -1,7 +1,7 @@
 use crate::objc::{self, alloc_object, autorelease, free_object, msg_send, ClassTemplate, Class, Id, Sel, NIL};
 use crate::{thread, Machine};
 use appemulon_cpu::GuestPtr;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct TimerData {
@@ -285,8 +285,7 @@ fn secondary_run(m: &mut Machine, limit: f64, single: bool) -> Option<bool> {
             let now = m.now_seconds();
             now >= deadline || thread_has_work(m, tid, now)
         };
-        let until = Duration::try_from_secs_f64(deadline - now).ok().and_then(|d| Instant::now().checked_add(d));
-        if !thread::wait_until_deadline(m, "a background run loop", ready, until) {
+        if !thread::wait_until_deadline(m, "a background run loop", ready, deadline.is_finite().then_some(deadline)) {
             return None;
         }
         if !thread::in_nested_call(m) {
@@ -314,22 +313,37 @@ pub fn cancel_perform(m: &mut Machine, target: Id, which: Option<(Sel, Id)>) {
 }
 
 pub fn wait_host(m: &mut Machine, d: Duration) {
+    wait_host_with(m, d, crate::clock::sleep);
+}
+
+pub fn wait_host_real(m: &mut Machine, d: Duration) {
+    wait_host_with(m, d, std::thread::sleep);
+}
+
+fn wait_host_with(m: &mut Machine, d: Duration, nap: fn(Duration)) {
     if thread::block_current_for(m, d) {
         return;
     }
-    let until = Instant::now() + d;
+    let until = m.now_seconds() + d.as_secs_f64();
+    let main = thread::is_main(m);
+    if main {
+        thread::note_wait(m, "a sleep or timed wait");
+    }
     loop {
         crate::frameworks::audiounit::pump_audio_threads(m);
         thread::run_ready_threads(m);
-        let now = Instant::now();
+        let now = m.now_seconds();
         if now >= until {
-            return;
+            break;
         }
         let next = thread::next_wake(m).map(|w| w.min(until)).unwrap_or(until);
-        let nap = next.saturating_duration_since(now).min(Duration::from_millis(2));
-        if !nap.is_zero() {
-            std::thread::sleep(nap);
+        let left = (next - now).clamp(0.0, 0.002);
+        if left > 0.0 {
+            nap(Duration::from_secs_f64(left));
         }
+    }
+    if main {
+        thread::end_wait(m);
     }
 }
 
@@ -496,8 +510,7 @@ pub fn next_event_time(m: &Machine) -> Option<f64> {
         best = Some(best.map_or(t, |b| b.min(t)));
     }
     if let Some(w) = thread::next_wake(m) {
-        let secs = m.now_seconds() + w.saturating_duration_since(Instant::now()).as_secs_f64();
-        best = Some(best.map_or(secs, |b| b.min(secs)));
+        best = Some(best.map_or(w, |b| b.min(w)));
     }
     best
 }
@@ -528,7 +541,10 @@ pub fn run_until(m: &mut Machine, limit: f64) {
         let next = next_event_time(m).unwrap_or(limit).min(limit);
         let wait = (next - now).clamp(0.0, 0.004);
         if wait > 0.0 {
-            std::thread::sleep(Duration::from_secs_f64(wait));
+            thread::note_wait(m, "its run loop (idle)");
+            crate::diag::check_time_limit(m);
+            crate::clock::sleep(Duration::from_secs_f64(wait));
+            thread::end_wait(m);
         }
     }
 }
@@ -763,7 +779,7 @@ fn run_mode_before_date(m: &mut Machine) {
     while !did && m.now_seconds() < limit {
         let next = next_event_time(m).unwrap_or(limit).min(limit);
         let wait = (next - m.now_seconds()).clamp(0.0, 0.004);
-        std::thread::sleep(Duration::from_secs_f64(wait));
+        crate::clock::sleep(Duration::from_secs_f64(wait));
         objc::push_pool(m);
         did = run_due(m);
         crate::uikit::app::pump_host(m);

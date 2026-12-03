@@ -52,18 +52,6 @@ pub mod moment {
     }
 }
 
-pub mod opt_moment {
-    use super::*;
-
-    pub fn serialize<S: Serializer>(t: &Option<Instant>, s: S) -> Result<S::Ok, S::Error> {
-        t.map(offset).serialize(s)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Instant>, D::Error> {
-        Ok(Option::<i64>::deserialize(d)?.map(instant))
-    }
-}
-
 #[inline(never)]
 fn anchor() {}
 
@@ -542,8 +530,8 @@ mod tests {
     #[derive(Serialize, Deserialize)]
     struct Holder {
         boxed: HostBox,
-        #[serde(with = "opt_moment")]
-        when: Option<Instant>,
+        #[serde(with = "moment")]
+        when: Instant,
         #[serde(with = "code")]
         f: fn(&mut Machine),
     }
@@ -552,11 +540,11 @@ mod tests {
 
     #[test]
     fn host_boxes_instants_and_code_round_trip() {
-        let h = Holder { boxed: HostBox::new(Sample { a: 7, b: "x".into() }), when: Some(Instant::now() + Duration::from_secs(5)), f: marker };
+        let h = Holder { boxed: HostBox::new(Sample { a: 7, b: "x".into() }), when: Instant::now() + Duration::from_secs(5), f: marker };
         let bytes = with_clock(|| encode(&h)).unwrap();
         let back: Holder = with_clock(|| decode(&bytes)).unwrap();
         assert_eq!(back.boxed.downcast_ref::<Sample>(), Some(&Sample { a: 7, b: "x".into() }));
-        let left = back.when.unwrap().saturating_duration_since(Instant::now());
+        let left = back.when.saturating_duration_since(Instant::now());
         assert!(left > Duration::from_secs(4) && left <= Duration::from_secs(5));
         assert_eq!(back.f as usize, marker as fn(&mut Machine) as usize);
         let again = with_clock(|| encode(&back)).unwrap();

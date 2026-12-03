@@ -11,8 +11,7 @@ pub struct GuestThread {
     pub id: u32,
     pub state: CpuState,
     pub stack: GuestPtr,
-    #[serde(with = "crate::savestate::opt_moment")]
-    pub wake_at: Option<Instant>,
+    pub wake_at: Option<f64>,
     pub finished: bool,
     pub exit_value: u32,
     pub nsthread: Id,
@@ -47,6 +46,8 @@ pub struct Threads {
     pub main_suspended: u32,
     #[serde(skip)]
     pub nested: Vec<u32>,
+    #[serde(skip)]
+    pub waiting: std::collections::HashMap<u32, String>,
 }
 
 fn thread_exit(m: &mut Machine) {
@@ -181,7 +182,7 @@ pub fn block_current_for(m: &mut Machine, d: Duration) -> bool {
     }
     match m.threads.current {
         Some(idx) => {
-            m.threads.list[idx].wake_at = Some(Instant::now() + d);
+            m.threads.list[idx].wake_at = Some(m.now_seconds() + d.as_secs_f64());
             m.threads.yield_requested = true;
             true
         }
@@ -208,7 +209,7 @@ pub fn in_nested_call(m: &Machine) -> bool {
     m.threads.current.is_some() && !m.guest_levels.is_empty()
 }
 
-fn runnable_now(t: &GuestThread, now: Instant, parked: &[u32]) -> bool {
+fn runnable_now(t: &GuestThread, now: f64, parked: &[u32]) -> bool {
     !t.finished && t.suspended == 0 && t.wake_at.is_none_or(|w| w <= now) && !parked.contains(&t.id)
 }
 
@@ -221,7 +222,7 @@ fn run_others(m: &mut Machine) -> bool {
         return false;
     };
     let me = m.threads.list[idx].id;
-    let now = Instant::now();
+    let now = m.now_seconds();
     let mut ready: Vec<(bool, u32)> = m.threads.list.iter().filter(|t| t.id != me && runnable_now(t, now, &m.threads.nested)).map(|t| (t.started, t.id)).collect();
     if ready.is_empty() {
         return false;
@@ -234,7 +235,7 @@ fn run_others(m: &mut Machine) -> bool {
     m.threads.current = None;
     m.threads.nested.push(me);
     for (_, id) in ready {
-        let now = Instant::now();
+        let now = m.now_seconds();
         if let Some(i) = m.threads.list.iter().position(|t| t.id == id && runnable_now(t, now, &m.threads.nested)) {
             m.threads.list[i].wake_at = None;
             run_slice(m, i);
@@ -256,7 +257,7 @@ pub fn pause_nested(m: &mut Machine, d: Duration) {
     let ran = run_others(m);
     m.keep_host_alive();
     if !ran {
-        std::thread::sleep(d.min(Duration::from_millis(1)));
+        crate::clock::sleep(d.min(Duration::from_millis(1)));
     }
 }
 
@@ -365,7 +366,7 @@ pub fn run_ready_threads(m: &mut Machine) -> bool {
     m.keep_host_alive();
     let mut ran = false;
     m.threads.start_pending = false;
-    let now = Instant::now();
+    let now = m.now_seconds();
     let mut ready: Vec<(bool, u32)> = m.threads.list.iter().filter(|t| runnable_now(t, now, &m.threads.nested)).map(|t| (t.started, t.id)).collect();
     ready.sort_by_key(|(started, _)| *started);
     let ids: Vec<u32> = ready.into_iter().map(|(_, id)| id).collect();
@@ -380,7 +381,7 @@ pub fn run_ready_threads(m: &mut Machine) -> bool {
         if !m.threads.list.iter().any(|t| can_still_run(t, &m.threads.nested)) {
             m.crash("deadlock: the main thread is suspended and no other thread can run to resume it");
         }
-        let now = Instant::now();
+        let now = m.now_seconds();
         let ids: Vec<u32> = m.threads.list.iter().filter(|t| runnable_now(t, now, &m.threads.nested)).map(|t| t.id).collect();
         for id in ids {
             if let Some(idx) = m.threads.list.iter().position(|t| t.id == id && !m.threads.nested.contains(&t.id)) {
@@ -390,21 +391,42 @@ pub fn run_ready_threads(m: &mut Machine) -> bool {
         }
         m.keep_host_alive();
         if m.threads.main_suspended > 0 {
-            let pause = next_wake(m).map(|w| w.saturating_duration_since(Instant::now())).unwrap_or(Duration::from_millis(1));
-            std::thread::sleep(pause.min(Duration::from_millis(1)));
+            pause_until(m, next_wake(m));
         }
     }
     ran
 }
 
-pub fn next_wake(m: &Machine) -> Option<Instant> {
+pub fn next_wake(m: &Machine) -> Option<f64> {
     let me = m.threads.current.map(|i| m.threads.list[i].id);
+    let now = m.now_seconds();
     m.threads
         .list
         .iter()
         .filter(|t| Some(t.id) != me && can_still_run(t, &m.threads.nested))
-        .map(|t| t.wake_at.unwrap_or_else(Instant::now))
-        .min()
+        .map(|t| t.wake_at.unwrap_or(now))
+        .reduce(f64::min)
+}
+
+fn pause_until(m: &Machine, until: Option<f64>) {
+    let left = until.map(|w| w - m.now_seconds()).unwrap_or(0.001).clamp(0.0, 0.001);
+    if left > 0.0 {
+        crate::clock::sleep(Duration::from_secs_f64(left));
+    }
+}
+
+pub fn note_wait(m: &mut Machine, what: &str) {
+    let me = current_id(m);
+    if m.threads.waiting.get(&me).is_none_or(|w| w != what) {
+        m.threads.waiting.insert(me, what.to_string());
+    }
+}
+
+pub fn end_wait(m: &mut Machine) {
+    if !m.threads.waiting.is_empty() {
+        let me = current_id(m);
+        m.threads.waiting.remove(&me);
+    }
 }
 
 
@@ -412,7 +434,7 @@ pub fn wait_until(m: &mut Machine, what: &str, ready: impl Fn(&Machine) -> bool)
     wait_until_deadline(m, what, ready, None)
 }
 
-pub fn wait_until_deadline(m: &mut Machine, what: &str, ready: impl Fn(&Machine) -> bool, deadline: Option<Instant>) -> bool {
+pub fn wait_until_deadline(m: &mut Machine, what: &str, ready: impl Fn(&Machine) -> bool, deadline: Option<f64>) -> bool {
     wait_for(m, what, ready, |_| None, deadline)
 }
 
@@ -435,11 +457,12 @@ fn check_holder(m: &mut Machine, what: &str, holder: &impl Fn(&Machine) -> Optio
     }
 }
 
-fn wait_nested(m: &mut Machine, what: &str, ready: impl Fn(&Machine) -> bool, holder: impl Fn(&Machine) -> Option<u32>, deadline: Option<Instant>) -> bool {
+fn wait_nested(m: &mut Machine, what: &str, ready: impl Fn(&Machine) -> bool, holder: impl Fn(&Machine) -> Option<u32>, deadline: Option<f64>) -> bool {
     loop {
         check_holder(m, what, &holder);
         let ran = run_others(m);
         if ready(m) {
+            end_wait(m);
             return true;
         }
         m.keep_host_alive();
@@ -451,29 +474,31 @@ fn wait_nested(m: &mut Machine, what: &str, ready: impl Fn(&Machine) -> bool, ho
         if !others && deadline.is_none() {
             m.crash(&format!("deadlock: thread {me} waits on {what} inside a nested guest call and no other thread can run (the main thread cannot run until that call returns)"));
         }
-        let until = [next_wake(m), deadline].into_iter().flatten().min();
-        let pause = until.map(|w| w.saturating_duration_since(Instant::now())).unwrap_or(Duration::from_millis(1)).min(Duration::from_millis(1));
-        if !pause.is_zero() {
-            std::thread::sleep(pause);
-        }
+        let until = [next_wake(m), deadline].into_iter().flatten().reduce(f64::min);
+        pause_until(m, until);
     }
 }
 
-fn wait_for(m: &mut Machine, what: &str, ready: impl Fn(&Machine) -> bool, holder: impl Fn(&Machine) -> Option<u32>, deadline: Option<Instant>) -> bool {
+fn wait_for(m: &mut Machine, what: &str, ready: impl Fn(&Machine) -> bool, holder: impl Fn(&Machine) -> Option<u32>, deadline: Option<f64>) -> bool {
     if ready(m) {
+        end_wait(m);
         return true;
     }
+    note_wait(m, what);
     if is_main(m) {
         loop {
             crate::foundation::ops::pump_background(m);
             if ready(m) {
+                end_wait(m);
                 return true;
             }
             check_holder(m, what, &holder);
             if !m.threads.list.iter().any(|t| !t.finished && !m.threads.nested.contains(&t.id)) {
                 match deadline {
                     Some(d) => {
-                        crate::foundation::runloop::wait_host(m, d.saturating_duration_since(Instant::now()));
+                        let left = (d - m.now_seconds()).max(0.0);
+                        crate::foundation::runloop::wait_host(m, Duration::from_secs_f64(left));
+                        note_wait(m, what);
                         continue;
                     }
                     None => m.crash(&format!("deadlock: the main thread waits on {what} and no other thread can run")),
@@ -481,10 +506,10 @@ fn wait_for(m: &mut Machine, what: &str, ready: impl Fn(&Machine) -> bool, holde
             }
             run_ready_threads(m);
             if ready(m) {
+                end_wait(m);
                 return true;
             }
-            let pause = next_wake(m).map(|w| w.saturating_duration_since(Instant::now())).unwrap_or(Duration::from_millis(1));
-            std::thread::sleep(pause.min(Duration::from_millis(1)));
+            pause_until(m, next_wake(m));
         }
     }
     if !m.guest_levels.is_empty() {

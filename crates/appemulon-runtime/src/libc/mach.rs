@@ -409,13 +409,12 @@ fn mach_msg(m: &mut Machine) {
     }
     if thread::in_nested_call(m) {
         let deadline = m.fw.libc.mach.deadlines.get(&(tid, rcv_name)).copied().unwrap_or(f64::INFINITY);
-        let until = Duration::try_from_secs_f64(deadline - now).ok().and_then(|d| std::time::Instant::now().checked_add(d));
         let ports: Vec<u32> = match m.fw.libc.mach.sets.get(&rcv_name) {
             Some(members) => members.clone(),
             None => vec![rcv_name],
         };
         let ready = move |m: &Machine| m.now_seconds() >= deadline || ports.iter().any(|p| m.fw.libc.mach.queues.get(p).is_some_and(|q| !q.is_empty()));
-        thread::wait_until_deadline(m, "mach_msg", ready, until);
+        thread::wait_until_deadline(m, "mach_msg", ready, deadline.is_finite().then_some(deadline));
         mach_msg(m);
         return;
     }

@@ -377,6 +377,7 @@ pub fn keep_alive(m: &mut Machine) {
         std::process::exit(0);
     }
     crate::savestate::poll(m);
+    crate::diag::check_time_limit(m);
 }
 
 pub fn ui_application_main(m: &mut Machine) {

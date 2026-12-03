@@ -1220,7 +1220,7 @@ fn socket_send_data(m: &mut Machine) {
                     if !crate::thread::is_main(m) {
                         m.crash("CFSocketSendData waiting for socket buffer space on a secondary thread is not implemented yet");
                     }
-                    crate::foundation::runloop::wait_host(m, std::time::Duration::from_millis(2));
+                    crate::foundation::runloop::wait_host_real(m, std::time::Duration::from_millis(2));
                 }
                 Err(_) => {
                     m.ret_i32(-1);

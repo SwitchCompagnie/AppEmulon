@@ -889,13 +889,11 @@ fn c_wait_common(m: &mut Machine, this: Id, deadline: Option<f64>) -> Option<boo
         c.waiting.insert(me, t);
         c.owner = None;
     }
-    let start = std::time::Instant::now();
-    let limit = deadline.map(|d| (d - m.now_seconds()).max(0.0));
     let ready = move |m: &Machine| {
         let sig = m.objc.host::<CondData>(this).is_some_and(|c| c.signaled.contains(&me));
-        (sig || limit.is_some_and(|l| start.elapsed().as_secs_f64() >= l)) && cond_free(m, this)
+        (sig || deadline.is_some_and(|d| m.now_seconds() >= d)) && cond_free(m, this)
     };
-    if !thread::wait_until(m, "an NSCondition", ready) {
+    if !thread::wait_until_deadline(m, "an NSCondition", ready, deadline) {
         return None;
     }
     let c = cond(m, this);

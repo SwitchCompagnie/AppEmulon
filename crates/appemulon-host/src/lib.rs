@@ -640,8 +640,10 @@ pub struct Host {
     start: Instant,
     notice: Option<(String, f64)>,
     touch_points: Vec<(f32, f32)>,
+    turbo: bool,
 }
 
+const TURBO_SWAP_PERIOD: Duration = Duration::from_millis(16);
 const KEEP_ALIVE_PERIOD: Duration = Duration::from_millis(25);
 const STALE_FRAME: Duration = Duration::from_millis(200);
 const QUIT_GRACE: Duration = Duration::from_millis(1500);
@@ -687,7 +689,7 @@ impl Host {
         });
         let now = Instant::now();
         let black: Vec<u8> = [0u8, 0, 0, 255].repeat((width * height) as usize);
-        let mut host = Host { event_loop, app, gl, chrome: Chrome::default(), last_pump: now, last_swap: now, quit_since: None, splash: None, pads: pad::Pads::new(), overlay: overlay::Overlay::new(), start: now, notice: None, touch_points: Vec::new() };
+        let mut host = Host { event_loop, app, gl, chrome: Chrome::default(), last_pump: now, last_swap: now, quit_since: None, splash: None, pads: pad::Pads::new(), overlay: overlay::Overlay::new(), start: now, notice: None, touch_points: Vec::new(), turbo: false };
         host.show_image(&black);
         Ok(host)
     }
@@ -782,6 +784,9 @@ impl Host {
         let gfx = self.app.gfx.as_mut().ok_or("the window has no OpenGL context")?;
         gfx.reset_context()?;
         let gfx = self.app.gfx.as_ref().ok_or("the window has no OpenGL context")?;
+        if self.turbo {
+            gfx.set_vsync(false);
+        }
         self.gl = gl::Gles2::load_with(|name| {
             let c = CString::new(name).expect("gl symbol name");
             gfx.proc_address(c.as_c_str())
@@ -1134,7 +1139,18 @@ impl Host {
         std::mem::take(&mut self.app.events)
     }
 
+    pub fn set_turbo(&mut self, on: bool) {
+        self.turbo = on;
+        if let Some(g) = &self.app.gfx {
+            g.set_vsync(!on);
+        }
+    }
+
     pub fn swap(&mut self) {
+        if self.turbo && self.last_swap.elapsed() < TURBO_SWAP_PERIOD {
+            self.splash = None;
+            return;
+        }
         self.draw_chrome();
         self.last_swap = Instant::now();
         self.splash = None;

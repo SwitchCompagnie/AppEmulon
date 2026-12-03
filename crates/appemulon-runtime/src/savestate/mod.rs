@@ -1,7 +1,7 @@
 mod gl;
 mod serial;
 
-pub use serial::{code, file, idle_digest, mapped_file, moment, opt_file, opt_moment, opt_plist_dicts, plist_dicts, plist_values, refuse, regex_bytes, regex_fancy, regex_text, static_keys, time_zone, typed_ext, HostBox};
+pub use serial::{code, file, idle_digest, mapped_file, moment, opt_file, opt_plist_dicts, plist_dicts, plist_values, refuse, regex_bytes, regex_fancy, regex_text, static_keys, time_zone, typed_ext, HostBox};
 
 use crate::{alloc, dyld, frameworks, fs, objc, thread, GuestUnwind, Machine};
 use appemulon_cpu::{CpuState, GuestPtr};
@@ -90,8 +90,7 @@ fn queue(m: &mut Machine, r: StateRequest) {
 }
 
 pub fn poll(m: &mut Machine) {
-    if let Some(clock) = m.options.clock {
-        let wall = clock.elapsed().as_secs_f64();
+    if let Some(wall) = m.script_time() {
         if let Some(i) = m.options.state_script.iter().position(|(t, _)| wall >= *t) {
             let (_, r) = m.options.state_script.remove(i);
             queue(m, r);
@@ -437,7 +436,7 @@ fn load_into(m: &mut Machine, path: &Path) -> Result<(), String> {
     m.fw.uikit.phone = phone;
     m.fs = fs;
     m.threads = threads;
-    m.start_time = Instant::now().checked_sub(Duration::from_secs_f64(elapsed.max(0.0))).unwrap_or_else(Instant::now);
+    crate::clock::set_now(elapsed.max(0.0));
     m.data_bump = data_bump;
     m.current_host_fn = Some(current_host_fn);
     m.guest_levels.clear();
