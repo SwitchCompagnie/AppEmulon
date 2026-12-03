@@ -52,6 +52,21 @@ fn cxa_get_exception_ptr(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn cxa_current_exception_type(m: &mut Machine) {
+    let r = match m.fw.libc.caught.last().map(|c| c.block) {
+        Some(block) if matches!(crate::objc::exceptions::thrown_of(m, block), crate::objc::exceptions::Thrown::Cxx(_)) => {
+            m.mem().read_u32(block + except::BLOCK_TYPE)
+        }
+        _ => 0,
+    };
+    m.ret_u32(r);
+}
+
+fn uncaught_exception(m: &mut Machine) {
+    let r = m.fw.libc.unwinding != 0;
+    m.ret_u32(r as u32);
+}
+
 fn cxa_end_catch(m: &mut Machine) {
     crate::objc::exceptions::end_catch(m);
 }
@@ -379,6 +394,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("___cxa_begin_catch", cxa_begin_catch),
     ("___cxa_get_exception_ptr", cxa_get_exception_ptr),
     ("___cxa_end_catch", cxa_end_catch),
+    ("___cxa_current_exception_type", cxa_current_exception_type),
+    ("__ZSt18uncaught_exceptionv", uncaught_exception),
     ("___cxa_rethrow", cxa_rethrow),
     ("__ZSt9terminatev", terminate),
     ("__ZSt13set_terminatePFvvE", set_terminate),

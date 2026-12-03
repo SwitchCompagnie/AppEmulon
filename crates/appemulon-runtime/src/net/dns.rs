@@ -173,11 +173,12 @@ pub fn gethostbyname(m: &mut Machine, name: &str, af: i32) {
         Err(_) => Vec::new(),
     };
     if addrs.is_empty() {
-        m.fw.libc.h_errno = match found {
+        let code = match found {
             Err(EAI_AGAIN) => 2,
             Ok(_) => 4,
             Err(_) => 1,
         };
+        crate::libc::posix::set_h_errno(m, code);
         m.ret_u32(0);
         return;
     }

@@ -601,6 +601,7 @@ ti_data!(ti_pv, "Pv");
 ti_data!(ti_h, "h");
 ti_data!(ti_ostream, "So");
 ti_data!(ti_b, "b");
+ti_data!(ti_a, "a");
 ti_data!(ti_c, "c");
 ti_data!(ti_d, "d");
 ti_data!(ti_f, "f");
@@ -747,6 +748,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__ZTISo", ti_ostream),
     ("__ZTIPc", ti_pc),
     ("__ZTIb", ti_b),
+    ("__ZTIa", ti_a),
     ("__ZTIc", ti_c),
     ("__ZTId", ti_d),
     ("__ZTIf", ti_f),

@@ -343,6 +343,20 @@ impl Allocator {
         small + self.large_live.values().map(|v| *v as u64).sum::<u64>()
     }
 
+    pub fn used_blocks(&self) -> u64 {
+        let small: u64 = (0..SMALL_CLASSES)
+            .map(|c| {
+                let idle = self.spill[c].len() as u64 + if c < GUEST_CLASSES { self.count(c) as u64 } else { 0 };
+                self.carved[c] - idle
+            })
+            .sum();
+        small + self.large_live.len() as u64
+    }
+
+    pub fn issued_bytes(&self) -> u64 {
+        (self.bump - self.first) as u64
+    }
+
     pub fn was_issued(&self, p: GuestPtr) -> bool {
         p >= self.first && p < self.bump
     }

@@ -1920,6 +1920,10 @@ fn is_int(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn ti_ios_base(m: &mut Machine) -> GuestPtr {
+    type_info(m, TI_IOS_BASE)
+}
+
 fn ti_streambuf(m: &mut Machine) -> GuestPtr {
     type_info(m, TI_STREAMBUF)
 }
@@ -2035,6 +2039,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 ];
 
 pub const DATA: &[(&str, DataFn)] = &[
+    ("__ZTINSt3__18ios_baseE", ti_ios_base),
     ("__ZNSt3__14coutE", cout_sym),
     ("__ZNSt3__15ctypeIcE2idE", id_ctype_char),
     ("__ZNSt3__15ctypeIwE2idE", id_ctype_wchar),

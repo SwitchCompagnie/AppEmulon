@@ -159,6 +159,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     libc::dir::FUNCTIONS,
     libc::dl::FUNCTIONS,
     libc::fsinfo::FUNCTIONS,
+    libc::getopt::FUNCTIONS,
     libc::hash::FUNCTIONS,
     libc::iconv::FUNCTIONS,
     libc::inet::FUNCTIONS,

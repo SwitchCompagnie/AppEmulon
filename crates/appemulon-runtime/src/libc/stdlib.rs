@@ -204,6 +204,22 @@ fn malloc_default_zone(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn malloc_zone_statistics(m: &mut Machine) {
+    let (zone, stats): (GuestPtr, GuestPtr) = m.args();
+    let (blocks, used, allocated) = match m.fw.libc.zones.get(&zone) {
+        Some(set) => {
+            let used: u64 = set.iter().map(|p| m.heap.capacity_of(*p).unwrap_or(0) as u64).sum();
+            (set.len() as u64, used, used)
+        }
+        None => (m.heap.used_blocks(), m.heap.used_bytes(), m.heap.issued_bytes()),
+    };
+    let mem = m.mem_mut();
+    mem.write_u32(stats, blocks as u32);
+    mem.write_u32(stats + 4, used as u32);
+    mem.write_u32(stats + 8, allocated.max(used) as u32);
+    mem.write_u32(stats + 12, allocated.max(used) as u32);
+}
+
 fn malloc_create_zone(m: &mut Machine) {
     let (_start, _flags): (u32, u32) = m.args();
     let z = build_zone(m, "");
@@ -446,6 +462,35 @@ impl SortAccess for GuestSort<'_> {
     }
 }
 
+struct BlockSort<'a> {
+    m: &'a mut Machine,
+    block: GuestPtr,
+    invoke: GuestPtr,
+}
+
+impl SortAccess for BlockSort<'_> {
+    fn compare(&mut self, a: GuestPtr, b: GuestPtr) -> i32 {
+        self.m.call_guest(self.invoke, &[self.block, a, b]).0 as i32
+    }
+
+    fn copy(&mut self, src: GuestPtr, dst: GuestPtr, n: u32) {
+        self.m.mem_mut().copy_within(src, dst, n);
+    }
+}
+
+fn qsort_b(m: &mut Machine) {
+    let (base, n, size, block): (GuestPtr, u32, u32, GuestPtr) = m.args();
+    if n < 2 || size == 0 {
+        return;
+    }
+    let invoke = m.mem().read_u32(block + 12);
+    let tmp = m.heap.alloc(size);
+    let pivot = m.heap.alloc(size);
+    sort_range(&mut BlockSort { m: &mut *m, block, invoke }, base, 0, n as i64 - 1, size, tmp, pivot);
+    m.heap.free(tmp);
+    m.heap.free(pivot);
+}
+
 fn qsort(m: &mut Machine) {
     let (base, n, size, cmp): (GuestPtr, u32, u32, GuestPtr) = m.args();
     if n < 2 || size == 0 {
@@ -653,6 +698,33 @@ fn getenv(m: &mut Machine) {
     m.ret_u32(0);
 }
 
+fn install_entry(m: &mut Machine, key: String, entry: GuestPtr) {
+    let prefix = format!("{key}=");
+    let entries = environ_entries(m);
+    let mut kept: Vec<GuestPtr> = entries.into_iter().filter(|e| !m.mem().cstr(*e).starts_with(&prefix)).collect();
+    kept.push(entry);
+    kept.push(0);
+    let array = m.heap.alloc(kept.len() as u32 * 4);
+    for (i, e) in kept.iter().enumerate() {
+        m.mem_mut().write_u32(array + i as u32 * 4, *e);
+    }
+    m.fw.libc.environ = array;
+    publish_environ(m);
+    m.fw.libc.env.insert(key, entry + prefix.len() as u32);
+}
+
+fn putenv(m: &mut Machine) {
+    let (string,): (GuestPtr,) = m.args();
+    let line = if string == 0 { String::new() } else { m.mem().cstr(string) };
+    let Some((key, _)) = line.split_once('=').filter(|(k, _)| !k.is_empty()) else {
+        set_errno(m, EINVAL);
+        m.ret_i32(-1);
+        return;
+    };
+    install_entry(m, key.to_string(), string);
+    m.ret_i32(0);
+}
+
 fn setenv(m: &mut Machine) {
     let (name, value, overwrite): (GuestPtr, GuestPtr, i32) = m.args();
     let key = if name == 0 { String::new() } else { m.mem().cstr(name) };
@@ -672,16 +744,7 @@ fn setenv(m: &mut Machine) {
     let line = format!("{prefix}{val}");
     let entry = m.heap.alloc(line.len() as u32 + 1);
     m.mem_mut().write_cstr(entry, line.as_bytes());
-    let mut kept: Vec<GuestPtr> = entries.into_iter().filter(|e| !m.mem().cstr(*e).starts_with(&prefix)).collect();
-    kept.push(entry);
-    kept.push(0);
-    let array = m.heap.alloc(kept.len() as u32 * 4);
-    for (i, e) in kept.iter().enumerate() {
-        m.mem_mut().write_u32(array + i as u32 * 4, *e);
-    }
-    m.fw.libc.environ = array;
-    publish_environ(m);
-    m.fw.libc.env.insert(key, entry + prefix.len() as u32);
+    install_entry(m, key, entry);
     m.ret_i32(0);
 }
 
@@ -725,6 +788,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_strtoq", strtoll),
     ("_strtouq", strtoull),
     ("_qsort", qsort),
+    ("_qsort_b", qsort_b),
+    ("_malloc_zone_statistics", malloc_zone_statistics),
+    ("_putenv", putenv),
     ("_bsearch", bsearch),
     ("_srand", srand),
     ("_rand_r", rand_r),
@@ -1047,6 +1113,37 @@ mod tests {
             p += 4;
         }
         out
+    }
+
+    #[test]
+    fn putenv_shares_the_callers_string_with_environ() {
+        let mut b = crate::testbench::Bench::new();
+        let line = b.cstr("APPEMULON_P=first");
+        assert_eq!(b.call_u32("_putenv", &[line]), 0);
+        assert!(environ_lines(&mut b).contains(&"APPEMULON_P=first".to_string()));
+        let name = b.cstr("APPEMULON_P");
+        assert_eq!(b.call_u32("_getenv", &[name]), line + 12);
+        b.m.mem_mut().write_cstr(line + 12, b"later");
+        assert!(environ_lines(&mut b).contains(&"APPEMULON_P=later".to_string()));
+        let bad = b.cstr("NOEQUALS");
+        assert_eq!(b.call_u32("_putenv", &[bad]) as i32, -1);
+    }
+
+    #[test]
+    fn qsort_b_sorts_with_a_block_comparator() {
+        let mut b = crate::testbench::Bench::new();
+        let words: Vec<u8> = [5u32, 3, 9, 1, 7, 2, 8, 6, 4, 0, 11, 10, 13, 12].iter().flat_map(|w| w.to_le_bytes()).collect();
+        let base = b.bytes(&words);
+        fn descending(m: &mut crate::Machine) {
+            let (_block, a, c): (u32, u32, u32) = m.args();
+            let (x, y) = (m.mem().read_u32(a) as i32, m.mem().read_u32(c) as i32);
+            m.ret_i32(y - x);
+        }
+        let invoke = crate::dyld::host_fn_trampoline(&mut b.m, "test.descending", descending);
+        let block = b.bytes(&[0u32, 0, 0, invoke, 0].iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>());
+        b.call_u32("_qsort_b", &[base, 14, 4, block]);
+        let got: Vec<u32> = (0..14).map(|i| b.read_u32(base + i * 4)).collect();
+        assert_eq!(got, vec![13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
     }
 
     #[test]
