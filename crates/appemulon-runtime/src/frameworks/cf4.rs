@@ -224,10 +224,6 @@ fn fs_free(m: &mut Machine) -> GuestPtr {
     string_cell(m, "NSFileSystemFreeSize")
 }
 
-fn locale_currency_symbol(m: &mut Machine) -> GuestPtr {
-    string_cell(m, "locale:currencySymbol")
-}
-
 fn foundation_version(m: &mut Machine) -> GuestPtr {
     let p = m.alloc_static(8);
     m.mem_mut().write_f64(p, 890.1);
@@ -365,7 +361,6 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 pub const DATA: &[(&str, DataFn)] = &[
     ("_NSFileSystemSize", fs_size),
     ("_NSFileSystemFreeSize", fs_free),
-    ("_NSLocaleCurrencySymbol", locale_currency_symbol),
     ("_NSFoundationVersionNumber", foundation_version),
     ("_CATransform3DIdentity", transform3d_identity),
 ];
