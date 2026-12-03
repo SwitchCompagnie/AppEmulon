@@ -49,6 +49,39 @@ fn url_copy_file_system_path(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn url_copy_net_location(m: &mut Machine) {
+    let (url,): (Id,) = m.args();
+    let host = if url == NIL { NIL } else { msg(m, url, "host", &[]) };
+    if host == NIL {
+        m.ret_u32(NIL);
+        return;
+    }
+    let part = |m: &mut Machine, sel: &str| {
+        let o = msg(m, url, sel, &[]);
+        if o == NIL {
+            return None;
+        }
+        let d = msg(m, o, "description", &[]);
+        Some(to_rust(m, d))
+    };
+    let mut out = String::new();
+    if let Some(u) = part(m, "user") {
+        out.push_str(&u);
+        if let Some(p) = part(m, "password") {
+            out.push(':');
+            out.push_str(&p);
+        }
+        out.push('@');
+    }
+    out.push_str(&to_rust(m, host));
+    if let Some(p) = part(m, "port") {
+        out.push(':');
+        out.push_str(&p);
+    }
+    let r = new_string(m, &out);
+    m.ret_u32(r);
+}
+
 fn url_copy_host_name(m: &mut Machine) {
     let (url,): (Id,) = m.args();
     let h = if url == NIL { NIL } else { msg(m, url, "host", &[]) };
@@ -201,6 +234,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFURLCopyFileSystemPath", url_copy_file_system_path),
     ("_CFURLCopyPath", url_copy_path),
     ("_CFURLCopyHostName", url_copy_host_name),
+    ("_CFURLCopyNetLocation", url_copy_net_location),
     ("_CFURLCreateDataAndPropertiesFromResource", url_create_data_from_resource),
     ("_CFURLCreateCopyDeletingLastPathComponent", url_copy_deleting_last),
     ("_CFURLCreateCopyAppendingPathComponent", url_copy_appending),
