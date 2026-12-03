@@ -26,6 +26,7 @@ const T_ERROR: u32 = 34;
 const T_DATE: u32 = 42;
 const T_TIMER: u32 = 47;
 const T_HTTP_MESSAGE: u32 = 266;
+const T_DATE_FORMATTER: u32 = 56;
 
 fn type_id_of(m: &mut Machine, o: Id) -> u32 {
     if o == NIL {
@@ -50,6 +51,7 @@ fn type_id_of(m: &mut Machine, o: Id) -> u32 {
         ("NSError", T_ERROR),
         ("NSTimer", T_TIMER),
         ("__CFHTTPMessage", T_HTTP_MESSAGE),
+        ("NSDateFormatter", T_DATE_FORMATTER),
     ];
     for (cls, id) in table {
         if objc::is_kind_of(m, o, cls) {
@@ -76,6 +78,8 @@ macro_rules! type_id_fn {
 }
 
 type_id_fn!(boolean_type_id, T_BOOLEAN);
+type_id_fn!(date_formatter_type_id, T_DATE_FORMATTER);
+type_id_fn!(date_type_id, T_DATE);
 type_id_fn!(data_type_id, T_DATA);
 type_id_fn!(number_type_id, T_NUMBER);
 type_id_fn!(string_type_id, T_STRING);
@@ -702,6 +706,66 @@ fn url_copy_scheme(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn url_copy_user(m: &mut Machine) {
+    let (u,): (Id,) = m.args();
+    let s = msg(m, u, "user", &[]);
+    let r = objc::retain(m, s);
+    m.ret_u32(r);
+}
+
+fn url_copy_password(m: &mut Machine) {
+    let (u,): (Id,) = m.args();
+    let s = msg(m, u, "password", &[]);
+    let r = objc::retain(m, s);
+    m.ret_u32(r);
+}
+
+fn string_trim_whitespace(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let text = to_rust(m, s);
+    let trimmed = text.trim_matches(|c: char| c.is_whitespace() || c == '\u{85}' || c == '\u{a0}');
+    if trimmed.len() != text.len() {
+        let n = new_string(m, trimmed);
+        msg(m, s, "setString:", &[n]);
+        objc::release(m, n);
+    }
+}
+
+fn number_compare(m: &mut Machine) {
+    let (a, b, _ctx): (Id, Id, GuestPtr) = m.args();
+    let r = msg(m, a, "compare:", &[b]);
+    m.ret_u32(r);
+}
+
+fn date_create(m: &mut Machine) {
+    let (_alloc, t): (GuestPtr, f64) = m.args();
+    let r = crate::foundation::date::new_date(m, t);
+    m.ret_u32(r);
+}
+
+fn date_get_absolute_time(m: &mut Machine) {
+    let (d,): (Id,) = m.args();
+    if d == NIL {
+        m.crash("CFDateGetAbsoluteTime called with NULL");
+    }
+    let t = crate::foundation::date::interval_of(m, d);
+    m.ret_f64(t);
+}
+
+fn date_compare(m: &mut Machine) {
+    let (a, b, _ctx): (Id, Id, GuestPtr) = m.args();
+    let x = crate::foundation::date::interval_of(m, a);
+    let y = crate::foundation::date::interval_of(m, b);
+    m.ret_i32(if x < y { -1 } else if x > y { 1 } else { 0 });
+}
+
+fn date_get_time_interval_since_date(m: &mut Machine) {
+    let (a, b): (Id, Id) = m.args();
+    let x = crate::foundation::date::interval_of(m, a);
+    let y = crate::foundation::date::interval_of(m, b);
+    m.ret_f64(x - y);
+}
+
 fn url_get_string(m: &mut Machine) {
     let (u,): (Id,) = m.args();
     let r = msg(m, u, "relativeString", &[]);
@@ -1221,6 +1285,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFStringSetExternalCharactersNoCopy", string_set_external_chars),
     ("_CFGetTypeID", get_type_id),
     ("_CFBooleanGetTypeID", boolean_type_id),
+    ("_CFDateFormatterGetTypeID", date_formatter_type_id),
     ("_CFDataGetTypeID", data_type_id),
     ("_CFNumberGetTypeID", number_type_id),
     ("_CFStringGetTypeID", string_type_id),
@@ -1267,6 +1332,15 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFStringUppercase", string_uppercase),
     ("_CFLocaleCreate", locale_create),
     ("_CFURLCopyScheme", url_copy_scheme),
+    ("_CFURLCopyUserName", url_copy_user),
+    ("_CFURLCopyPassword", url_copy_password),
+    ("_CFStringTrimWhitespace", string_trim_whitespace),
+    ("_CFNumberCompare", number_compare),
+    ("_CFDateCreate", date_create),
+    ("_CFDateGetAbsoluteTime", date_get_absolute_time),
+    ("_CFDateCompare", date_compare),
+    ("_CFDateGetTimeIntervalSinceDate", date_get_time_interval_since_date),
+    ("_CFDateGetTypeID", date_type_id),
     ("_CFURLGetString", url_get_string),
     ("_CFUUIDGetUUIDBytes", uuid_get_bytes),
     ("_CFUUIDCreateFromUUIDBytes", uuid_create_from_uuid_bytes),

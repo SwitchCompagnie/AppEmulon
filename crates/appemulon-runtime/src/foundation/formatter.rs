@@ -1,7 +1,9 @@
 use super::string::{new_autoreleased, to_rust};
 use super::timezone;
-use crate::objc::{self, free_object, ClassTemplate, Class, Id, Sel, NIL};
-use crate::Machine;
+use crate::frameworks::DataFn;
+use crate::objc::{self, free_object, msg, ClassTemplate, Class, Id, Sel, NIL};
+use crate::{HostFn, Machine};
+use appemulon_cpu::GuestPtr;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -19,6 +21,8 @@ pub struct DateFormatterData {
     am: Option<String>,
     pm: Option<String>,
     behavior: u32,
+    #[serde(default)]
+    cf_format: Id,
 }
 
 fn data(m: &mut Machine, this: Id) -> &mut DateFormatterData {
@@ -589,7 +593,7 @@ fn localized_string(m: &mut Machine) {
 fn dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.objc.host::<DateFormatterData>(this) {
-        let all = [d.zone, d.locale, d.calendar];
+        let all = [d.zone, d.locale, d.calendar, d.cf_format];
         super::util::release_all(m, &all);
     }
     free_object(m, this);
@@ -628,3 +632,319 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+fn cf_create(m: &mut Machine) {
+    let (_alloc, locale, ds, ts): (GuestPtr, Id, u32, u32) = m.args();
+    let cls = objc::class_named(m, "NSDateFormatter");
+    let f = msg(m, cls, "alloc", &[]);
+    let f = msg(m, f, "init", &[]);
+    let locale = objc::retain(m, locale);
+    let d = data(m, f);
+    d.date_style = ds;
+    d.time_style = ts;
+    d.locale = locale;
+    m.ret_u32(f);
+}
+
+fn cf_set_format(m: &mut Machine) {
+    let (f, s): (Id, Id) = m.args();
+    let v = if s == NIL { None } else { Some(to_rust(m, s)) };
+    data(m, f).format = v;
+}
+
+fn cf_get_format(m: &mut Machine) {
+    let (f,): (Id,) = m.args();
+    let pattern = effective_format(m, f);
+    let cached = data(m, f).cf_format;
+    if cached != NIL && to_rust(m, cached) == pattern {
+        m.ret_u32(cached);
+        return;
+    }
+    let s = super::string::new_string(m, &pattern);
+    data(m, f).cf_format = s;
+    objc::release(m, cached);
+    m.ret_u32(s);
+}
+
+fn cf_locale(m: &mut Machine) {
+    let (f,): (Id,) = m.args();
+    let l = data(m, f).locale;
+    let r = if l == NIL {
+        let cls = objc::class_named(m, "NSLocale");
+        msg(m, cls, "systemLocale", &[])
+    } else {
+        l
+    };
+    m.ret_u32(r);
+}
+
+fn cf_date_style(m: &mut Machine) {
+    let (f,): (Id,) = m.args();
+    let r = data(m, f).date_style;
+    m.ret_u32(r);
+}
+
+fn cf_time_style(m: &mut Machine) {
+    let (f,): (Id,) = m.args();
+    let r = data(m, f).time_style;
+    m.ret_u32(r);
+}
+
+fn cf_format_time(m: &mut Machine, f: Id, t: f64) -> Id {
+    let pattern = effective_format(m, f);
+    let zone = zone_of(m, f);
+    let (a, p) = symbols(m, f);
+    let s = format_date(t, &zone, &pattern, &a, &p);
+    super::string::new_string(m, &s)
+}
+
+fn cf_string_with_date(m: &mut Machine) {
+    let (_alloc, f, date): (GuestPtr, Id, Id) = m.args();
+    if f == NIL || date == NIL {
+        m.crash("CFDateFormatterCreateStringWithDate called with NULL");
+    }
+    let t = super::date::interval_of(m, date);
+    let r = cf_format_time(m, f, t);
+    m.ret_u32(r);
+}
+
+fn cf_string_with_time(m: &mut Machine) {
+    let (_alloc, f, t): (GuestPtr, Id, f64) = m.args();
+    if f == NIL {
+        m.crash("CFDateFormatterCreateStringWithAbsoluteTime called with NULL");
+    }
+    let r = cf_format_time(m, f, t);
+    m.ret_u32(r);
+}
+
+fn cf_parse(m: &mut Machine, f: Id, text: Id, rangep: GuestPtr) -> Option<f64> {
+    let full = to_rust(m, text);
+    let units: Vec<u16> = full.encode_utf16().collect();
+    let (loc, len) = if rangep != 0 { (m.mem().read_u32(rangep) as usize, m.mem().read_u32(rangep + 4) as usize) } else { (0, units.len()) };
+    let end = (loc + len).min(units.len());
+    let start = loc.min(end);
+    let sub = String::from_utf16_lossy(&units[start..end]);
+    let pattern = effective_format(m, f);
+    let zone = zone_of(m, f);
+    let (a, p) = symbols(m, f);
+    let t = parse_date(&sub, &zone, &pattern, &a, &p)?;
+    if rangep != 0 {
+        m.mem_mut().write_u32(rangep + 4, (end - start) as u32);
+    }
+    Some(t)
+}
+
+fn cf_date_from_string(m: &mut Machine) {
+    let (_alloc, f, text, rangep): (GuestPtr, Id, Id, GuestPtr) = m.args();
+    if f == NIL || text == NIL {
+        m.crash("CFDateFormatterCreateDateFromString called with NULL");
+    }
+    let r = match cf_parse(m, f, text, rangep) {
+        Some(t) => super::date::new_date(m, t),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn cf_time_from_string(m: &mut Machine) {
+    let (f, text, rangep, out): (Id, Id, GuestPtr, GuestPtr) = m.args();
+    if f == NIL || text == NIL {
+        m.crash("CFDateFormatterGetAbsoluteTimeFromString called with NULL");
+    }
+    match cf_parse(m, f, text, rangep) {
+        Some(t) => {
+            if out != 0 {
+                m.mem_mut().write_bytes(out, &t.to_le_bytes());
+            }
+            m.ret_bool(true);
+        }
+        None => m.ret_bool(false),
+    }
+}
+
+fn string_array(m: &mut Machine, items: &[String]) -> Id {
+    let ids: Vec<Id> = items.iter().map(|s| super::string::new_string(m, s)).collect();
+    let a = super::array::new_array(m, &ids);
+    super::util::release_all(m, &ids);
+    a
+}
+
+fn symbol_array(m: &mut Machine, names: &[&str], short: bool) -> Id {
+    let v: Vec<String> = names.iter().map(|s| if short { s[..3].to_string() } else { s.to_string() }).collect();
+    string_array(m, &v)
+}
+
+fn cf_copy_property(m: &mut Machine) {
+    let (f, key): (Id, Id) = m.args();
+    let k = to_rust(m, key);
+    let r = match k.as_str() {
+        "kCFDateFormatterTimeZoneKey" => {
+            let z = data(m, f).zone;
+            let z = if z == NIL { timezone::default_zone(m) } else { z };
+            objc::retain(m, z)
+        }
+        "kCFDateFormatterIsLenientKey" => {
+            let v = data(m, f).lenient;
+            let b = crate::frameworks::cf3::bool_obj(m, v);
+            objc::retain(m, b)
+        }
+        "kCFDateFormatterAMSymbolKey" => {
+            let (a, _) = symbols(m, f);
+            super::string::new_string(m, &a)
+        }
+        "kCFDateFormatterPMSymbolKey" => {
+            let (_, p) = symbols(m, f);
+            super::string::new_string(m, &p)
+        }
+        "kCFDateFormatterDefaultFormatKey" => {
+            let d = data(m, f);
+            let pattern = style_pattern(d.date_style, d.time_style);
+            super::string::new_string(m, &pattern)
+        }
+        "kCFDateFormatterCalendarNameKey" => super::string::new_string(m, "gregorian"),
+        "kCFDateFormatterCalendarKey" => {
+            let c = data(m, f).calendar;
+            let c = if c == NIL {
+                let cls = objc::class_named(m, "NSCalendar");
+                msg(m, cls, "currentCalendar", &[])
+            } else {
+                c
+            };
+            objc::retain(m, c)
+        }
+        "kCFDateFormatterMonthSymbolsKey" | "kCFDateFormatterStandaloneMonthSymbolsKey" => symbol_array(m, &MONTHS, false),
+        "kCFDateFormatterShortMonthSymbolsKey" | "kCFDateFormatterShortStandaloneMonthSymbolsKey" => symbol_array(m, &MONTHS, true),
+        "kCFDateFormatterWeekdaySymbolsKey" | "kCFDateFormatterStandaloneWeekdaySymbolsKey" => symbol_array(m, &DAYS, false),
+        "kCFDateFormatterShortWeekdaySymbolsKey" | "kCFDateFormatterShortStandaloneWeekdaySymbolsKey" => symbol_array(m, &DAYS, true),
+        _ => m.crash(&format!("CFDateFormatterCopyProperty({k}) not implemented")),
+    };
+    m.ret_u32(r);
+}
+
+fn replace_object(m: &mut Machine, slot: fn(&mut DateFormatterData) -> &mut Id, f: Id, value: Id) {
+    let v = objc::retain(m, value);
+    let old = std::mem::replace(slot(data(m, f)), v);
+    objc::release(m, old);
+}
+
+fn cf_set_property(m: &mut Machine) {
+    let (f, key, value): (Id, Id, Id) = m.args();
+    let k = to_rust(m, key);
+    match k.as_str() {
+        "kCFDateFormatterTimeZoneKey" => replace_object(m, |d| &mut d.zone, f, value),
+        "kCFDateFormatterCalendarKey" => replace_object(m, |d| &mut d.calendar, f, value),
+        "kCFDateFormatterIsLenientKey" => {
+            let v = matches!(super::number::number_of(m, value), Some(super::number::NumberData::Bool(true)));
+            data(m, f).lenient = v;
+        }
+        "kCFDateFormatterAMSymbolKey" => {
+            let s = to_rust(m, value);
+            data(m, f).am = Some(s);
+        }
+        "kCFDateFormatterPMSymbolKey" => {
+            let s = to_rust(m, value);
+            data(m, f).pm = Some(s);
+        }
+        "kCFDateFormatterCalendarNameKey" => {
+            let s = to_rust(m, value);
+            if s != "gregorian" {
+                m.crash(&format!("CFDateFormatterSetProperty: calendar {s} not implemented"));
+            }
+        }
+        _ => m.crash(&format!("CFDateFormatterSetProperty({k}) not implemented")),
+    }
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_CFDateFormatterCreate", cf_create),
+    ("_CFDateFormatterSetFormat", cf_set_format),
+    ("_CFDateFormatterGetFormat", cf_get_format),
+    ("_CFDateFormatterGetLocale", cf_locale),
+    ("_CFDateFormatterGetDateStyle", cf_date_style),
+    ("_CFDateFormatterGetTimeStyle", cf_time_style),
+    ("_CFDateFormatterCreateStringWithDate", cf_string_with_date),
+    ("_CFDateFormatterCreateStringWithAbsoluteTime", cf_string_with_time),
+    ("_CFDateFormatterCreateDateFromString", cf_date_from_string),
+    ("_CFDateFormatterGetAbsoluteTimeFromString", cf_time_from_string),
+    ("_CFDateFormatterCopyProperty", cf_copy_property),
+    ("_CFDateFormatterSetProperty", cf_set_property),
+];
+
+fn key_cell(m: &mut Machine, v: &str) -> GuestPtr {
+    let o = super::string::get_or_constant(m, v);
+    let c = m.alloc_static(4);
+    m.mem_mut().write_u32(c, o);
+    c
+}
+
+macro_rules! keys {
+    ($($f:ident => $v:expr),* $(,)?) => {
+        $(fn $f(m: &mut Machine) -> GuestPtr { key_cell(m, $v) })*
+    };
+}
+
+keys! {
+    k_time_zone => "kCFDateFormatterTimeZoneKey",
+    k_is_lenient => "kCFDateFormatterIsLenientKey",
+    k_am => "kCFDateFormatterAMSymbolKey",
+    k_pm => "kCFDateFormatterPMSymbolKey",
+    k_default_format => "kCFDateFormatterDefaultFormatKey",
+    k_calendar => "kCFDateFormatterCalendarKey",
+    k_calendar_name => "kCFDateFormatterCalendarNameKey",
+    k_months => "kCFDateFormatterMonthSymbolsKey",
+    k_short_months => "kCFDateFormatterShortMonthSymbolsKey",
+    k_weekdays => "kCFDateFormatterWeekdaySymbolsKey",
+    k_short_weekdays => "kCFDateFormatterShortWeekdaySymbolsKey",
+}
+
+pub const DATA: &[(&str, DataFn)] = &[
+    ("_kCFDateFormatterTimeZone", k_time_zone),
+    ("_kCFDateFormatterIsLenient", k_is_lenient),
+    ("_kCFDateFormatterAMSymbol", k_am),
+    ("_kCFDateFormatterPMSymbol", k_pm),
+    ("_kCFDateFormatterDefaultFormat", k_default_format),
+    ("_kCFDateFormatterCalendar", k_calendar),
+    ("_kCFDateFormatterCalendarName", k_calendar_name),
+    ("_kCFDateFormatterMonthSymbols", k_months),
+    ("_kCFDateFormatterShortMonthSymbols", k_short_months),
+    ("_kCFDateFormatterWeekdaySymbols", k_weekdays),
+    ("_kCFDateFormatterShortWeekdaySymbols", k_short_weekdays),
+];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn cf_date_formatter_round_trip() {
+        let mut b = Bench::new();
+        let f = b.call_u32("_CFDateFormatterCreate", &[0, 0, 0, 0]);
+        let tzk = crate::dyld::resolve_symbol(&mut b.m, "_kCFDateFormatterTimeZone").expect("key");
+        let tzk = b.read_u32(tzk);
+        let gmt = b.string("GMT");
+        let zone = b.class_msg("NSTimeZone", "timeZoneWithAbbreviation:", &[gmt]);
+        b.call_u32("_CFDateFormatterSetProperty", &[f, tzk, zone]);
+        let fmt = b.string("yyyy-MM-dd HH:mm:ss");
+        b.call_u32("_CFDateFormatterSetFormat", &[f, fmt]);
+        let got = b.call_u32("_CFDateFormatterGetFormat", &[f]);
+        assert_eq!(b.to_string(got).as_deref(), Some("yyyy-MM-dd HH:mm:ss"));
+        let t: f64 = 1_000_000_000.0;
+        let bits = t.to_bits();
+        let s = b.call_u32("_CFDateFormatterCreateStringWithAbsoluteTime", &[0, f, bits as u32, (bits >> 32) as u32]);
+        assert_eq!(b.to_string(s).as_deref(), Some("2032-09-09 01:46:40"));
+        let date = b.class_msg("NSDate", "dateWithTimeIntervalSinceReferenceDate:", &[bits as u32, (bits >> 32) as u32]);
+        let s2 = b.call_u32("_CFDateFormatterCreateStringWithDate", &[0, f, date]);
+        assert_eq!(b.to_string(s2).as_deref(), Some("2032-09-09 01:46:40"));
+        let range = b.alloc(8);
+        b.write(range, &[0u32.to_le_bytes(), 19u32.to_le_bytes()].concat());
+        let out = b.alloc(8);
+        let ok = b.call_u32("_CFDateFormatterGetAbsoluteTimeFromString", &[f, s, range, out]) & 0xff;
+        assert_eq!(ok, 1);
+        let back = f64::from_le_bytes(b.read(out, 8).try_into().expect("f64"));
+        assert_eq!(back, t);
+        assert_ne!(b.call_u32("_CFDateFormatterCreateDateFromString", &[0, f, s, 0]), 0);
+        let bad = b.string("nope");
+        assert_eq!(b.call_u32("_CFDateFormatterCreateDateFromString", &[0, f, bad, 0]), 0);
+        assert_eq!(b.call_u32("_CFDateFormatterCopyProperty", &[f, tzk]), zone);
+    }
+}

@@ -196,6 +196,17 @@ pub fn class_for_name(m: &Machine, n: &str) -> u32 {
     }
 }
 
+fn ns_protocol_from_string(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let r = if s == NIL {
+        0
+    } else {
+        let n = string::to_rust(m, s);
+        m.objc.protocols.get(&n).copied().unwrap_or(0)
+    };
+    m.ret_u32(r);
+}
+
 fn ns_class_from_string(m: &mut Machine) {
     let (s,): (Id,) = m.args();
     let r = if s == NIL {
@@ -399,6 +410,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_NSStringFromSelector", ns_string_from_selector),
     ("_NSSelectorFromString", ns_selector_from_string),
     ("_NSClassFromString", ns_class_from_string),
+    ("_NSProtocolFromString", ns_protocol_from_string),
     ("_NSSearchPathForDirectoriesInDomains", ns_search_path),
     ("_NSHomeDirectory", ns_home_directory),
     ("_NSTemporaryDirectory", ns_temporary_directory),
