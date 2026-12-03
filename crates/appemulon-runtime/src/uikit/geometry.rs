@@ -22,6 +22,14 @@ pub struct Rect {
     pub h: f32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Insets {
+    pub top: f32,
+    pub left: f32,
+    pub bottom: f32,
+    pub right: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Affine {
     pub a: f32,
@@ -155,4 +163,5 @@ macro_rules! guest_floats {
 guest_floats!(Point, 2, [x, y]);
 guest_floats!(Size, 2, [w, h]);
 guest_floats!(Rect, 4, [x, y, w, h]);
+guest_floats!(Insets, 4, [top, left, bottom, right]);
 guest_floats!(Affine, 6, [a, b, c, d, tx, ty]);
