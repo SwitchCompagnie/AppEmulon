@@ -5,6 +5,7 @@ pub mod metadata;
 pub mod archiver;
 pub mod charset;
 pub mod coredata;
+pub mod coredata_relationship;
 pub mod coder;
 pub mod data;
 pub mod date;
@@ -644,6 +645,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     attributed::CLASSES,
     urlprotocol::CLASSES,
     coredata::CLASSES,
+    coredata_relationship::CLASSES,
     filecoord::CLASSES,
     fetched::CLASSES,
 ];
