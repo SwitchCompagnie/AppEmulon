@@ -1,5 +1,6 @@
 use crate::foundation::string::to_rust;
-use crate::frameworks::cf3::{self, ReadStream};
+use crate::frameworks::cfbase;
+use crate::frameworks::cfsocket::ReadStream;
 use crate::net::http::{self, Event, Failure, Head, Job};
 use crate::net::link::{Link, TlsCfg, DOMAIN_NETDB, DOMAIN_POSIX, DOMAIN_SSL};
 use crate::net::sock::HostSock;
@@ -180,7 +181,7 @@ pub fn refresh(m: &mut Machine, s: Id) {
         match ev {
             Event::Redirect { .. } => {}
             Event::Response(head) => {
-                let resp = cf3::new_response_message(m, &head);
+                let resp = cfbase::new_response_message(m, &head);
                 let old = match net(m, s).map(|n| &mut n.source) {
                     Some(Source::Http(h)) => {
                         h.head = Some(head);
@@ -447,7 +448,7 @@ fn build_request(m: &mut Machine, s: Id) -> Result<(http::Request, u64), Failure
         ),
         None => return Err(bad(http::ERR_BAD_URL, "")),
     };
-    let Some((method, url, headers, body)) = cf3::request_parts(m, request) else {
+    let Some((method, url, headers, body)) = cfbase::request_parts(m, request) else {
         return Err(bad(http::ERR_BAD_URL, ""));
     };
     let url = if url == NIL {

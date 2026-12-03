@@ -2,6 +2,28 @@ use crate::objc::ClassTemplate;
 use crate::{cxx, foundation, gles, libc, objc, uikit, HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 
+pub mod catransform;
+pub mod cfarray;
+pub mod cfbase;
+pub mod cfbitvector;
+pub mod cfbundle;
+pub mod cfdata;
+pub mod cfdate;
+pub mod cferror;
+pub mod cfhost;
+pub mod cfhttp;
+pub mod cflocale;
+pub mod cfnotification;
+pub mod cfnumber;
+pub mod cfpreferences;
+pub mod cfrunloop;
+pub mod cfsocket;
+pub mod cfstring;
+pub mod cfurl;
+pub mod cfuuid;
+pub mod constants;
+pub mod reachability;
+pub mod storekit;
 pub mod audio;
 pub mod audiofile;
 pub mod audiofilestream;
@@ -13,8 +35,6 @@ pub mod security;
 pub mod sectrust;
 pub mod securetransport;
 pub mod avsession;
-pub mod cf4;
-pub mod cf5;
 pub mod cftransform;
 pub mod cfheap;
 pub mod cfdict;
@@ -28,8 +48,6 @@ pub mod addressbook;
 pub mod assetslibrary;
 pub mod assetreader;
 pub mod cf;
-pub mod cf2;
-pub mod cf3;
 pub mod cfstream;
 pub mod cg;
 pub mod coretext;
@@ -57,7 +75,6 @@ pub mod coremedia;
 pub mod facedetect;
 pub mod mp4mux;
 pub mod movieplayer;
-pub mod misc;
 pub mod mic;
 pub mod recorder;
 pub mod mixer;
@@ -82,8 +99,8 @@ pub struct State {
     pub coretext: coretext::State,
     pub audio: audio::State,
     pub cf: cf::State,
-    pub cf5: cf5::State,
-    pub misc: misc::State,
+    pub cf5: cfbase::State,
+    pub misc: storekit::State,
     pub openal: openal::State,
     pub sqlite: sqlite::State,
     pub gamekit: gamekit::State,
@@ -106,7 +123,7 @@ pub struct State {
     pub libxml: libxml::State,
     pub xpath: xpath::State,
     pub zlib: zlib::State,
-    pub cf3: cf3::State,
+    pub cf3: cfrunloop::State,
     pub cfset: cfset::State,
     pub devices: devices::State,
     pub localnet: localnet::State,
@@ -152,9 +169,29 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     libc::wchar::FUNCTIONS,
     libc::asl::FUNCTIONS,
     libc::mach::FUNCTIONS,
-    cf4::FUNCTIONS,
-    cf5::FUNCTIONS,
     cftransform::FUNCTIONS,
+    reachability::FUNCTIONS,
+    constants::FUNCTIONS,
+    cfuuid::FUNCTIONS,
+    cfurl::FUNCTIONS,
+    cfstring::FUNCTIONS,
+    cfsocket::FUNCTIONS,
+    cfrunloop::FUNCTIONS,
+    cfpreferences::FUNCTIONS,
+    cfnumber::FUNCTIONS,
+    cfnotification::FUNCTIONS,
+    cflocale::FUNCTIONS,
+    cfhttp::FUNCTIONS,
+    cfhost::FUNCTIONS,
+    cferror::FUNCTIONS,
+    cfdict::FUNCTIONS,
+    cfdate::FUNCTIONS,
+    cfdata::FUNCTIONS,
+    cfbundle::FUNCTIONS,
+    cfbitvector::FUNCTIONS,
+    cfbase::FUNCTIONS,
+    cfarray::FUNCTIONS,
+    catransform::FUNCTIONS,
     cfheap::FUNCTIONS,
     crate::uikit::quartz::FUNCTIONS,
     libxml::FUNCTIONS,
@@ -195,10 +232,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     openal::FUNCTIONS,
     sqlite::FUNCTIONS,
     sqlite::vfs::FUNCTIONS,
-    misc::FUNCTIONS,
-    cf2::FUNCTIONS,
     localnet::FUNCTIONS,
-    cf3::FUNCTIONS,
     cfset::FUNCTIONS,
     metal::FUNCTIONS,
     commoncrypto::FUNCTIONS,
@@ -241,19 +275,30 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     cf::DATA,
     cg::DATA,
     audio::DATA,
-    misc::DATA,
     openal::DATA,
     sqlite::DATA,
     gamekit::DATA,
-    cf2::DATA,
-    cf3::DATA,
     cfset::DATA,
     mediaplayer::DATA,
     security::DATA,
     avsession::DATA,
-    cf4::DATA,
-    cf5::DATA,
     cftransform::DATA,
+    reachability::DATA,
+    constants::DATA,
+    cfsocket::DATA,
+    cfrunloop::DATA,
+    cfpreferences::DATA,
+    cfnumber::DATA,
+    cflocale::DATA,
+    cfhttp::DATA,
+    cfhost::DATA,
+    cferror::DATA,
+    cfdict::DATA,
+    cfdate::DATA,
+    cfbundle::DATA,
+    cfbase::DATA,
+    cfarray::DATA,
+    catransform::DATA,
     libxml::DATA,
     addressbook::DATA,
     assetslibrary::DATA,
@@ -273,7 +318,6 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(libc::blocks::CLASSES);
     v.extend_from_slice(uikit::CLASS_GROUPS);
     v.extend_from_slice(gles::CLASS_GROUPS);
-    v.extend_from_slice(misc::CLASS_GROUPS);
     v.extend_from_slice(audio::CLASS_GROUPS);
     v.extend_from_slice(cf::CLASS_GROUPS);
     v.extend_from_slice(cg::CLASS_GROUPS);
@@ -286,9 +330,15 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(social::CLASSES);
     v.push(devices::CLASSES);
     v.push(localnet::CLASSES);
-    v.push(cf3::CLASSES);
-    v.push(cf5::CLASSES);
     v.push(cfheap::CLASSES);
+    v.push(storekit::CLASSES);
+    v.push(reachability::CLASSES);
+    v.push(cfsocket::CLASSES);
+    v.push(cfrunloop::CLASSES);
+    v.push(cfhttp::CLASSES);
+    v.push(cfhost::CLASSES);
+    v.push(cfbitvector::CLASSES);
+    v.push(cfarray::CLASSES);
     v.push(recorder::CLASSES);
     v.push(cfdict::CLASSES);
     v.push(cfset::CLASSES);
@@ -314,7 +364,6 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(coretext::CLASSES);
     v.push(ctlayout::CLASSES);
     v.push(cfattributed::CLASSES);
-    v.push(cf4::CLASSES);
     v.push(addressbook::CLASSES);
     v.push(assetslibrary::CLASSES);
     v.push(assetreader::CLASSES);
