@@ -5,6 +5,7 @@ mod es1_shader;
 mod pvrtc;
 mod query;
 mod scale;
+mod sso;
 pub(crate) mod tex;
 
 use crate::frameworks::DataFn;
@@ -72,6 +73,10 @@ pub struct State {
     pub draw_scale: i32,
     pub objects: Objects,
     pub links: HashMap<u32, LinkRecord>,
+    #[serde(default)]
+    pub program: u32,
+    #[serde(default)]
+    pub sso: sso::Sso,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
@@ -131,11 +136,13 @@ pub struct Snapshot {
     viewport: [i32; 4],
     guest_viewport: Option<[i32; 4]>,
     guest_scissor: Option<[i32; 4]>,
+    #[serde(default)]
+    pipeline: u32,
 }
 
 impl Default for Snapshot {
     fn default() -> Self {
-        Snapshot { array_buffer: 0, vao: 0, active_unit: 0, bound_2d: [0; MAX_UNITS], unpack_alignment: 4, framebuffer: 0, renderbuffer: 0, program: 0, viewport: [0, 0, 0, 0], guest_viewport: None, guest_scissor: None }
+        Snapshot { array_buffer: 0, vao: 0, active_unit: 0, bound_2d: [0; MAX_UNITS], unpack_alignment: 4, framebuffer: 0, renderbuffer: 0, program: 0, viewport: [0, 0, 0, 0], guest_viewport: None, guest_scissor: None, pipeline: 0 }
     }
 }
 
@@ -152,7 +159,7 @@ fn save_snapshot(m: &Machine) -> Snapshot {
         g.GetIntegerv(gl::VIEWPORT, vp.as_mut_ptr());
     }
     let st = &m.fw.gles;
-    Snapshot { array_buffer: st.array_buffer, vao: st.vao, active_unit: st.active_unit, bound_2d: st.bound_2d, unpack_alignment: st.unpack_alignment, framebuffer: fb, renderbuffer: rb, program: prog, viewport: vp, guest_viewport: st.viewport, guest_scissor: st.scissor }
+    Snapshot { array_buffer: st.array_buffer, vao: st.vao, active_unit: st.active_unit, bound_2d: st.bound_2d, unpack_alignment: st.unpack_alignment, framebuffer: fb, renderbuffer: rb, program: prog, viewport: vp, guest_viewport: st.viewport, guest_scissor: st.scissor, pipeline: st.sso.bound }
 }
 
 fn restore_snapshot(m: &mut Machine, s: &Snapshot) {
@@ -183,6 +190,8 @@ fn restore_snapshot(m: &mut Machine, s: &Snapshot) {
     st.unpack_alignment = s.unpack_alignment;
     st.viewport = s.guest_viewport;
     st.scissor = s.guest_scissor;
+    st.program = s.program as u32;
+    st.sso.bound = s.pipeline;
     scale::apply_draw_scale(m);
 }
 
@@ -319,6 +328,7 @@ fn delete_program(m: &mut Machine) {
     unsafe { host_gl(m).DeleteProgram(p) };
     if p != 0 && unsafe { host_gl(m).IsProgram(p) } == 0 {
         untrack(m, Kind::Program, p);
+        sso::program_deleted(m, p);
     }
 }
 
@@ -340,6 +350,10 @@ gl_fn!(front_face, (mode: u32), FrontFace);
 fn link_program(m: &mut Machine) {
     let (p,): (u32,) = m.args();
     if !require_context(m) {
+        return;
+    }
+    if m.fw.gles.sso.is_separable(p) {
+        sso::link_separable(m, p);
         return;
     }
     let g = host_gl(m);
@@ -404,15 +418,16 @@ gl_fn!(stencil_mask, (mk: u32), StencilMask);
 gl_fn!(stencil_mask_separate, (face: u32, mk: u32), StencilMaskSeparate);
 gl_fn!(stencil_op, (a: u32, b: u32, c: u32), StencilOp);
 gl_fn!(stencil_op_separate, (face: u32, a: u32, b: u32, c: u32), StencilOpSeparate);
-gl_fn!(uniform1f, (l: i32, x: f32), Uniform1f);
-gl_fn!(uniform2f, (l: i32, x: f32, y: f32), Uniform2f);
-gl_fn!(uniform3f, (l: i32, x: f32, y: f32, z: f32), Uniform3f);
-gl_fn!(uniform4f, (l: i32, x: f32, y: f32, z: f32, w: f32), Uniform4f);
-gl_fn!(uniform1i, (l: i32, x: i32), Uniform1i);
-gl_fn!(uniform2i, (l: i32, x: i32, y: i32), Uniform2i);
-gl_fn!(uniform3i, (l: i32, x: i32, y: i32, z: i32), Uniform3i);
-gl_fn!(uniform4i, (l: i32, x: i32, y: i32, z: i32, w: i32), Uniform4i);
-gl_fn!(use_program, (p: u32), UseProgram);
+fn use_program(m: &mut Machine) {
+    let (p,): (u32,) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    unsafe { host_gl(m).UseProgram(p) };
+    if p == 0 || unsafe { host_gl(m).IsProgram(p) } != 0 {
+        m.fw.gles.program = p;
+    }
+}
 gl_fn!(validate_program, (p: u32), ValidateProgram);
 gl_fn!(vertex_attrib1f, (i: u32, x: f32), VertexAttrib1f);
 gl_fn!(vertex_attrib2f, (i: u32, x: f32, y: f32), VertexAttrib2f);
@@ -912,7 +927,10 @@ fn get_programiv(m: &mut Machine) {
         return;
     }
     let mut v = 0i32;
-    unsafe { host_gl(m).GetProgramiv(p, pname, &mut v) };
+    match sso::programiv(m, p, pname) {
+        Some(x) => v = x,
+        None => unsafe { host_gl(m).GetProgramiv(p, pname, &mut v) },
+    }
     m.mem_mut().write_u32(out, v as u32);
 }
 
@@ -930,6 +948,13 @@ fn info_log(m: &mut Machine, kind: u8) {
     let (obj, size, len_out, buf): (u32, i32, GuestPtr, GuestPtr) = m.args();
     if !require_context(m) {
         return;
+    }
+    if kind == 1 {
+        if let Some(log) = sso::program_log_override(m, obj) {
+            let b = log.into_bytes();
+            copy_out_string(m, &b, b.len() as i32, size, len_out, buf);
+            return;
+        }
     }
     let mut tmp = vec![0u8; size.max(1) as usize];
     let mut len = 0i32;
@@ -1080,6 +1105,17 @@ fn get_uniform(m: &mut Machine, float: bool) {
     if !require_context(m) {
         return;
     }
+    if let Some((kind, words)) = sso::stored_uniform(m, p, loc) {
+        for (i, w) in words.iter().enumerate() {
+            let x = match (float, kind == 1) {
+                (true, true) => (*w as i32 as f32).to_bits(),
+                (false, false) => f32::from_bits(*w).round() as i32 as u32,
+                _ => *w,
+            };
+            m.mem_mut().write_u32(out + i as u32 * 4, x);
+        }
+        return;
+    }
     let n = uniform_components(m, p, loc);
     let mut v = [0u32; 16];
     unsafe {
@@ -1136,6 +1172,14 @@ fn shader_source(m: &mut Machine) {
     if !require_context(m) {
         return;
     }
+    let src = gather_source(m, count, strings, lengths);
+    let src = scale::rewrite_shader(m, shader, src);
+    let ptr = src.as_ptr() as *const GLchar;
+    let len = src.len() as i32;
+    unsafe { host_gl(m).ShaderSource(shader, 1, &ptr, &len) };
+}
+
+fn gather_source(m: &Machine, count: i32, strings: GuestPtr, lengths: GuestPtr) -> Vec<u8> {
     let mut src = Vec::new();
     for i in 0..count.max(0) as u32 {
         let p = m.mem().read_u32(strings + i * 4);
@@ -1146,10 +1190,7 @@ fn shader_source(m: &mut Machine) {
             src.extend_from_slice(m.mem().bytes(p, len as u32));
         }
     }
-    let src = scale::rewrite_shader(m, shader, src);
-    let ptr = src.as_ptr() as *const GLchar;
-    let len = src.len() as i32;
-    unsafe { host_gl(m).ShaderSource(shader, 1, &ptr, &len) };
+    src
 }
 
 fn get_string(m: &mut Machine) {
@@ -1167,7 +1208,7 @@ fn get_string(m: &mut Machine) {
         (_, gl::VERSION) => "OpenGL ES 2.0 IMGSGX535-63.24",
         (ES2, gl::SHADING_LANGUAGE_VERSION) => "OpenGL ES GLSL ES 1.00",
         (ES1, gl::EXTENSIONS) => "GL_APPLE_framebuffer_multisample GL_APPLE_texture_format_BGRA8888 GL_APPLE_texture_max_level GL_EXT_blend_minmax GL_EXT_discard_framebuffer GL_EXT_read_format_bgra GL_IMG_read_format GL_IMG_texture_compression_pvrtc GL_OES_blend_equation_separate GL_OES_blend_func_separate GL_OES_blend_subtract GL_OES_compressed_paletted_texture GL_OES_depth24 GL_OES_draw_texture GL_OES_fbo_render_mipmap GL_OES_framebuffer_object GL_OES_mapbuffer GL_OES_packed_depth_stencil GL_OES_point_size_array GL_OES_point_sprite GL_OES_read_format GL_OES_rgb8_rgba8 GL_OES_stencil8 GL_OES_stencil_wrap GL_OES_texture_mirrored_repeat GL_OES_vertex_array_object",
-        (_, gl::EXTENSIONS) => "GL_APPLE_framebuffer_multisample GL_APPLE_rgb_422 GL_APPLE_texture_format_BGRA8888 GL_APPLE_texture_max_level GL_EXT_blend_minmax GL_EXT_discard_framebuffer GL_EXT_read_format_bgra GL_EXT_shader_texture_lod GL_IMG_read_format GL_IMG_texture_compression_pvrtc GL_OES_depth24 GL_OES_depth_texture GL_OES_element_index_uint GL_OES_fbo_render_mipmap GL_OES_mapbuffer GL_OES_packed_depth_stencil GL_OES_rgb8_rgba8 GL_OES_standard_derivatives GL_OES_texture_float GL_OES_texture_half_float GL_OES_vertex_array_object",
+        (_, gl::EXTENSIONS) => "GL_APPLE_framebuffer_multisample GL_APPLE_rgb_422 GL_APPLE_texture_format_BGRA8888 GL_APPLE_texture_max_level GL_EXT_blend_minmax GL_EXT_discard_framebuffer GL_EXT_read_format_bgra GL_EXT_separate_shader_objects GL_EXT_shader_texture_lod GL_IMG_read_format GL_IMG_texture_compression_pvrtc GL_OES_depth24 GL_OES_depth_texture GL_OES_element_index_uint GL_OES_fbo_render_mipmap GL_OES_mapbuffer GL_OES_packed_depth_stencil GL_OES_rgb8_rgba8 GL_OES_standard_derivatives GL_OES_texture_float GL_OES_texture_half_float GL_OES_vertex_array_object",
         _ => {
             set_error(m, gl::INVALID_ENUM);
             m.ret_u32(0);
@@ -1242,86 +1283,108 @@ fn hint(m: &mut Machine) {
     unsafe { host_gl(m).Hint(target, mode) };
 }
 
-fn uniform_v(m: &mut Machine, comps: u32, kind: u8) {
-    let (loc, count, ptr): (i32, i32, GuestPtr) = m.args();
-    if !require_context(m) {
+fn set_uniform(m: &mut Machine, prog: Option<u32>, loc: i32, v: sso::UVal) {
+    let target = prog.unwrap_or_else(|| sso::active_target(m));
+    if sso::store(m, target, loc, &v) {
         return;
     }
-    if count <= 0 {
-        return;
-    }
-    let p = m.mem().bytes(ptr, count as u32 * comps * 4).as_ptr();
+    let cur = m.fw.gles.program;
     let g = host_gl(m);
     unsafe {
-        match (kind, comps) {
-            (0, 1) => g.Uniform1fv(loc, count, p.cast()),
-            (0, 2) => g.Uniform2fv(loc, count, p.cast()),
-            (0, 3) => g.Uniform3fv(loc, count, p.cast()),
-            (0, _) => g.Uniform4fv(loc, count, p.cast()),
-            (_, 1) => g.Uniform1iv(loc, count, p.cast()),
-            (_, 2) => g.Uniform2iv(loc, count, p.cast()),
-            (_, 3) => g.Uniform3iv(loc, count, p.cast()),
-            (_, _) => g.Uniform4iv(loc, count, p.cast()),
+        if target != 0 && target != cur {
+            g.UseProgram(target);
+            v.apply(g, loc);
+            g.UseProgram(cur);
+        } else {
+            v.apply(g, loc);
         }
     }
 }
 
-fn uniform1fv(m: &mut Machine) {
-    uniform_v(m, 1, 0)
-}
-fn uniform2fv(m: &mut Machine) {
-    uniform_v(m, 2, 0)
-}
-fn uniform3fv(m: &mut Machine) {
-    uniform_v(m, 3, 0)
-}
-fn uniform4fv(m: &mut Machine) {
-    uniform_v(m, 4, 0)
-}
-fn uniform1iv(m: &mut Machine) {
-    uniform_v(m, 1, 1)
-}
-fn uniform2iv(m: &mut Machine) {
-    uniform_v(m, 2, 1)
-}
-fn uniform3iv(m: &mut Machine) {
-    uniform_v(m, 3, 1)
-}
-fn uniform4iv(m: &mut Machine) {
-    uniform_v(m, 4, 1)
-}
-
-fn uniform_matrix(m: &mut Machine, n: u32) {
-    let (loc, count, transpose, ptr): (i32, i32, u8, GuestPtr) = m.args();
+fn uniform_scalar(m: &mut Machine, comps: u32, kind: u8, program: bool) {
+    let a: (u32, u32, u32, u32, u32, u32) = m.args();
     if !require_context(m) {
         return;
     }
-    if count <= 0 {
+    let w = [a.0, a.1, a.2, a.3, a.4, a.5];
+    let (prog, rest) = if program { (Some(w[0]), &w[1..]) } else { (None, &w[..]) };
+    let v = sso::UVal { kind, comps, count: 1, words: rest[1..1 + comps as usize].to_vec() };
+    set_uniform(m, prog, rest[0] as i32, v);
+}
+
+fn uniform_v(m: &mut Machine, comps: u32, kind: u8, program: bool) {
+    let a: (u32, u32, u32, u32, u32) = m.args();
+    if !require_context(m) {
         return;
     }
-    if transpose != 0 {
+    let w = [a.0, a.1, a.2, a.3, a.4];
+    let (prog, rest) = if program { (Some(w[0]), &w[1..]) } else { (None, &w[..]) };
+    let (loc, count) = (rest[0] as i32, rest[1] as i32);
+    let transpose = kind == 2 && rest[2] & 0xFF != 0;
+    let ptr = if kind == 2 { rest[3] } else { rest[2] };
+    if count < 0 {
         set_error(m, gl::INVALID_VALUE);
         return;
     }
-    let p = m.mem().bytes(ptr, count as u32 * n * n * 4).as_ptr().cast();
-    let g = host_gl(m);
-    unsafe {
-        match n {
-            2 => g.UniformMatrix2fv(loc, count, 0, p),
-            3 => g.UniformMatrix3fv(loc, count, 0, p),
-            _ => g.UniformMatrix4fv(loc, count, 0, p),
-        }
+    if count == 0 {
+        return;
     }
+    if transpose {
+        set_error(m, gl::INVALID_VALUE);
+        return;
+    }
+    let per = if kind == 2 { comps * comps } else { comps };
+    let words: Vec<u32> = (0..count as u32 * per).map(|i| m.mem().read_u32(ptr + i * 4)).collect();
+    set_uniform(m, prog, loc, sso::UVal { kind, comps, count, words });
 }
 
-fn uniform_matrix2fv(m: &mut Machine) {
-    uniform_matrix(m, 2)
+macro_rules! uniform_fns {
+    ($($name:ident = $f:ident($c:expr, $k:expr, $p:expr);)*) => {
+        $(fn $name(m: &mut Machine) {
+            $f(m, $c, $k, $p)
+        })*
+    };
 }
-fn uniform_matrix3fv(m: &mut Machine) {
-    uniform_matrix(m, 3)
-}
-fn uniform_matrix4fv(m: &mut Machine) {
-    uniform_matrix(m, 4)
+
+uniform_fns! {
+    uniform1f = uniform_scalar(1, 0, false);
+    uniform2f = uniform_scalar(2, 0, false);
+    uniform3f = uniform_scalar(3, 0, false);
+    uniform4f = uniform_scalar(4, 0, false);
+    uniform1i = uniform_scalar(1, 1, false);
+    uniform2i = uniform_scalar(2, 1, false);
+    uniform3i = uniform_scalar(3, 1, false);
+    uniform4i = uniform_scalar(4, 1, false);
+    uniform1fv = uniform_v(1, 0, false);
+    uniform2fv = uniform_v(2, 0, false);
+    uniform3fv = uniform_v(3, 0, false);
+    uniform4fv = uniform_v(4, 0, false);
+    uniform1iv = uniform_v(1, 1, false);
+    uniform2iv = uniform_v(2, 1, false);
+    uniform3iv = uniform_v(3, 1, false);
+    uniform4iv = uniform_v(4, 1, false);
+    uniform_matrix2fv = uniform_v(2, 2, false);
+    uniform_matrix3fv = uniform_v(3, 2, false);
+    uniform_matrix4fv = uniform_v(4, 2, false);
+    program_uniform1f = uniform_scalar(1, 0, true);
+    program_uniform2f = uniform_scalar(2, 0, true);
+    program_uniform3f = uniform_scalar(3, 0, true);
+    program_uniform4f = uniform_scalar(4, 0, true);
+    program_uniform1i = uniform_scalar(1, 1, true);
+    program_uniform2i = uniform_scalar(2, 1, true);
+    program_uniform3i = uniform_scalar(3, 1, true);
+    program_uniform4i = uniform_scalar(4, 1, true);
+    program_uniform1fv = uniform_v(1, 0, true);
+    program_uniform2fv = uniform_v(2, 0, true);
+    program_uniform3fv = uniform_v(3, 0, true);
+    program_uniform4fv = uniform_v(4, 0, true);
+    program_uniform1iv = uniform_v(1, 1, true);
+    program_uniform2iv = uniform_v(2, 1, true);
+    program_uniform3iv = uniform_v(3, 1, true);
+    program_uniform4iv = uniform_v(4, 1, true);
+    program_uniform_matrix2fv = uniform_v(2, 2, true);
+    program_uniform_matrix3fv = uniform_v(3, 2, true);
+    program_uniform_matrix4fv = uniform_v(4, 2, true);
 }
 
 fn vertex_attrib_v(m: &mut Machine, n: u32) {
@@ -1557,6 +1620,36 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_glVertexAttrib4fv", vertex_attrib4fv),
     ("_glVertexAttribPointer", draw::vertex_attrib_pointer),
     ("_glViewport", scale::viewport),
+    ("_glActiveShaderProgramEXT", sso::active_shader_program),
+    ("_glBindProgramPipelineEXT", sso::bind_program_pipeline),
+    ("_glCreateShaderProgramvEXT", sso::create_shader_programv),
+    ("_glDeleteProgramPipelinesEXT", sso::delete_program_pipelines),
+    ("_glGenProgramPipelinesEXT", sso::gen_program_pipelines),
+    ("_glGetProgramPipelineInfoLogEXT", sso::get_program_pipeline_info_log),
+    ("_glGetProgramPipelineivEXT", sso::get_program_pipelineiv),
+    ("_glIsProgramPipelineEXT", sso::is_program_pipeline),
+    ("_glProgramParameteriEXT", sso::program_parameteri),
+    ("_glUseProgramStagesEXT", sso::use_program_stages),
+    ("_glValidateProgramPipelineEXT", sso::validate_program_pipeline),
+    ("_glProgramUniform1fEXT", program_uniform1f),
+    ("_glProgramUniform1fvEXT", program_uniform1fv),
+    ("_glProgramUniform1iEXT", program_uniform1i),
+    ("_glProgramUniform1ivEXT", program_uniform1iv),
+    ("_glProgramUniform2fEXT", program_uniform2f),
+    ("_glProgramUniform2fvEXT", program_uniform2fv),
+    ("_glProgramUniform2iEXT", program_uniform2i),
+    ("_glProgramUniform2ivEXT", program_uniform2iv),
+    ("_glProgramUniform3fEXT", program_uniform3f),
+    ("_glProgramUniform3fvEXT", program_uniform3fv),
+    ("_glProgramUniform3iEXT", program_uniform3i),
+    ("_glProgramUniform3ivEXT", program_uniform3iv),
+    ("_glProgramUniform4fEXT", program_uniform4f),
+    ("_glProgramUniform4fvEXT", program_uniform4fv),
+    ("_glProgramUniform4iEXT", program_uniform4i),
+    ("_glProgramUniform4ivEXT", program_uniform4iv),
+    ("_glProgramUniformMatrix2fvEXT", program_uniform_matrix2fv),
+    ("_glProgramUniformMatrix3fvEXT", program_uniform_matrix3fv),
+    ("_glProgramUniformMatrix4fvEXT", program_uniform_matrix4fv),
 ];
 
 pub const DATA: &[(&str, DataFn)] = eagl::DATA;
