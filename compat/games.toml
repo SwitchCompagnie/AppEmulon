@@ -252,8 +252,8 @@ ipa = "Ninja-(com.ketchapp.ninja)-1.1.1-(iOS_6.0)-72bfdb2314eed35527ad8e45ac31c3
 frames = 600
 verified = true
 reference = true
-missing = ["_NSStrokeColorAttributeName", "_NSStrokeWidthAttributeName", "__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE", "__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", "__ZNSt3__111regex_errorD1Ev", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", "__ZNSt3__115__get_classnameEPKcb", "__ZNSt3__120__get_collation_nameEPKc", "__ZNSt3__120__throw_system_errorEiPKc", "__ZTINSt3__111regex_errorE", "_deflateParams", "_getattrlist", "_inflateSync", "_kCFStreamNetworkServiceType", "_kCFStreamNetworkServiceTypeVoIP", "_kCFStreamSSLIsServer", "@selector(adContentSize)", "@selector(adMobInfo)", "@selector(appearance)", "@selector(attributedText)", "@selector(bannerView:renderRawHTMLAd:)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(cancelAuthenticationChallenge:)", "@selector(cancelInteractiveTransition)", "@selector(completeTransition:)", "@selector(containsPass:)"]
-missing_total = 122
+missing = ["_NSStrokeColorAttributeName", "_NSStrokeWidthAttributeName", "__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE", "__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", "__ZNSt3__111regex_errorD1Ev", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", "__ZNSt3__115__get_classnameEPKcb", "__ZNSt3__120__get_collation_nameEPKc", "__ZNSt3__120__throw_system_errorEiPKc", "__ZTINSt3__111regex_errorE", "_deflateParams", "_getattrlist", "_inflateSync", "@selector(adContentSize)", "@selector(adMobInfo)", "@selector(appearance)", "@selector(attributedText)", "@selector(bannerView:renderRawHTMLAd:)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(cancelAuthenticationChallenge:)", "@selector(cancelInteractiveTransition)", "@selector(completeTransition:)", "@selector(containsPass:)", "@selector(contentIsReady:withStatus:)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(currentRadioAccessTechnology)"]
+missing_total = 119
 
 [[game]]
 name = "Zombie Carnaval"
@@ -664,7 +664,6 @@ ipa = "Bejeweled 2-(com.popcap.bejeweled2)-1.0-(iOS_2.0)-51accf3762f7bf4f3d0716e
 frames = 600
 verified = true
 reference = true
-missing = ["__ZNSs5eraseEN9__gnu_cxx17__normal_iteratorIPcSsEES2_"]
 
 [[game]]
 name = "Super Hockey"
