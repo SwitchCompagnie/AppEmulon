@@ -48,9 +48,21 @@ fn session_set_property(m: &mut Machine) {
     m.ret_i32(0);
 }
 
-fn session_get_property(m: &mut Machine) {
-    let (id, size_ptr, data): (u32, GuestPtr, GuestPtr) = m.args();
-    let value: Vec<u8> = if id == fourcc(b"othr") {
+fn session_get_property_size(m: &mut Machine) {
+    let (id, size_ptr): (u32, GuestPtr) = m.args();
+    let size = if id == fourcc(b"aurt") || id == fourcc(b"rout") { Some(4) } else { session_property_value(m, id).map(|v| v.len() as u32) };
+    let Some(size) = size else {
+        m.ret_i32(0x7074_793f);
+        return;
+    };
+    if size_ptr != 0 {
+        m.mem_mut().write_u32(size_ptr, size);
+    }
+    m.ret_i32(0);
+}
+
+fn session_property_value(m: &mut Machine, id: u32) -> Option<Vec<u8>> {
+    Some(if id == fourcc(b"othr") {
         0u32.to_le_bytes().to_vec()
     } else if id == fourcc(b"chov") {
         1.0f32.to_le_bytes().to_vec()
@@ -63,9 +75,14 @@ fn session_get_property(m: &mut Machine) {
         (super::mic::host_has_input() as u32).to_le_bytes().to_vec()
     } else if id == fourcc(b"acat") {
         m.fw.audio.properties.get(&id).cloned().unwrap_or_else(|| fourcc(b"solo").to_le_bytes().to_vec())
-    } else if let Some(v) = m.fw.audio.properties.get(&id) {
-        v.clone()
     } else {
+        return m.fw.audio.properties.get(&id).cloned();
+    })
+}
+
+fn session_get_property(m: &mut Machine) {
+    let (id, size_ptr, data): (u32, GuestPtr, GuestPtr) = m.args();
+    let Some(value) = session_property_value(m, id) else {
         m.ret_i32(0x7074_793f);
         return;
     };
@@ -380,6 +397,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_AudioSessionSetActive", session_set_active),
     ("_AudioSessionSetProperty", session_set_property),
     ("_AudioSessionGetProperty", session_get_property),
+    ("_AudioSessionGetPropertySize", session_get_property_size),
     ("_AudioSessionAddPropertyListener", session_add_listener),
     ("_AudioSessionRemovePropertyListener", session_remove_listener),
     ("_AudioSessionRemovePropertyListenerWithUserData", session_remove_listener_with_data),
