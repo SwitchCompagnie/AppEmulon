@@ -53,6 +53,26 @@ const GPRS: [RegisterARM; 16] = [
     RegisterARM::PC,
 ];
 
+const STATE_REGS: usize = 50;
+
+const STATE_IDS: [i32; STATE_REGS] = {
+    let mut ids = [0i32; STATE_REGS];
+    let mut i = 0;
+    while i < 15 {
+        ids[i] = GPRS[i] as i32;
+        i += 1;
+    }
+    ids[15] = RegisterARM::CPSR as i32;
+    ids[16] = RegisterARM::PC as i32;
+    ids[17] = RegisterARM::FPSCR as i32;
+    let mut j = 0;
+    while j < 32 {
+        ids[18 + j] = RegisterARM::D0 as i32 + j as i32;
+        j += 1;
+    }
+    ids
+};
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CpuState {
     pub regs: [u32; 16],
@@ -307,6 +327,10 @@ impl Cpu {
         self.uc.reg_read(GPRS[n]).unwrap_or(0) as u32
     }
 
+    pub fn args4(&self) -> [u32; 4] {
+        [self.reg(0), self.reg(1), self.reg(2), self.reg(3)]
+    }
+
     pub fn set_reg(&mut self, n: usize, v: u32) {
         let _ = self.uc.reg_write(GPRS[n], v as u64);
     }
@@ -362,32 +386,34 @@ impl Cpu {
     }
 
     pub fn save(&self) -> CpuState {
+        let mut vals = [0u64; STATE_REGS];
+        let base = vals.as_mut_ptr();
+        let mut ptrs: [*mut std::ffi::c_void; STATE_REGS] = std::array::from_fn(|i| unsafe { base.add(i) }.cast());
+        unsafe {
+            unicorn_engine_sys::uc_reg_read_batch(self.uc.get_handle(), STATE_IDS.as_ptr(), ptrs.as_mut_ptr(), STATE_REGS as i32);
+        }
         let mut regs = [0u32; 16];
-        for (i, r) in regs.iter_mut().enumerate() {
-            *r = self.reg(i);
+        for (r, v) in regs.iter_mut().zip(&vals[..15]) {
+            *r = *v as u32;
         }
+        regs[15] = vals[16] as u32;
         let mut d = [0u64; 32];
-        for (i, v) in d.iter_mut().enumerate() {
-            *v = self.d_reg(i);
-        }
-        CpuState {
-            regs,
-            cpsr: self.cpsr(),
-            fpscr: self.uc.reg_read(RegisterARM::FPSCR).unwrap_or(0) as u32,
-            d,
-        }
+        d.copy_from_slice(&vals[18..]);
+        CpuState { regs, cpsr: vals[15] as u32, fpscr: vals[17] as u32, d }
     }
 
     pub fn restore(&mut self, s: &CpuState) {
-        for (i, r) in s.regs.iter().enumerate().take(15) {
-            self.set_reg(i, *r);
+        let mut vals = [0u64; STATE_REGS];
+        for (v, r) in vals.iter_mut().zip(&s.regs[..15]) {
+            *v = *r as u64;
         }
-        let _ = self.uc.reg_write(RegisterARM::CPSR, s.cpsr as u64);
-        let thumb = (s.cpsr & CPSR_THUMB != 0) as u32;
-        let _ = self.uc.reg_write(RegisterARM::PC, (s.regs[15] | thumb) as u64);
-        let _ = self.uc.reg_write(RegisterARM::FPSCR, s.fpscr as u64);
-        for (i, v) in s.d.iter().enumerate() {
-            let _ = self.uc.reg_write(RegisterARM::D0 as i32 + i as i32, *v);
+        vals[15] = s.cpsr as u64;
+        vals[16] = (s.regs[15] | (s.cpsr & CPSR_THUMB != 0) as u32) as u64;
+        vals[17] = s.fpscr as u64;
+        vals[18..].copy_from_slice(&s.d);
+        let ptrs: [*const std::ffi::c_void; STATE_REGS] = std::array::from_fn(|i| (&vals[i] as *const u64).cast());
+        unsafe {
+            unicorn_engine_sys::uc_reg_write_batch(self.uc.get_handle(), STATE_IDS.as_ptr(), ptrs.as_ptr() as *const *mut std::ffi::c_void, STATE_REGS as i32);
         }
     }
 
@@ -580,6 +606,67 @@ mod tests {
         for (i, w) in v.iter().enumerate() {
             cpu.mem_mut().write_u32(at + i as u32 * 4, *w);
         }
+    }
+
+    fn round_trip_ns(cpu: &mut Cpu, n: u32, run: &dyn Fn(&mut Cpu) -> RunExit) -> f64 {
+        let t0 = Instant::now();
+        for i in 0..n {
+            assert_eq!(run(cpu), RunExit::Svc(1));
+            let args = cpu.args4();
+            cpu.set_reg(0, args[0].wrapping_add(i));
+        }
+        t0.elapsed().as_nanos() as f64 / n as f64
+    }
+
+    #[test]
+    fn batched_save_restore_round_trips_every_register() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cpu = Cpu::new().unwrap();
+        let mut s = cpu.save();
+        for (i, r) in s.regs.iter_mut().enumerate() {
+            *r = 0x1000_0000 + i as u32 * 0x111;
+        }
+        s.regs[15] = CODE + 0x40;
+        s.cpsr = (s.cpsr & !0xf000_0000) | 0x6000_0000 | CPSR_THUMB;
+        s.fpscr = 0x0300_0000;
+        for (i, d) in s.d.iter_mut().enumerate() {
+            *d = 0x0123_4567_89ab_cdef ^ ((i as u64) << 40);
+        }
+        cpu.restore(&s);
+        let back = cpu.save();
+        assert_eq!(back.regs, s.regs);
+        assert_eq!(back.cpsr, s.cpsr);
+        assert_eq!(back.fpscr, s.fpscr);
+        assert_eq!(back.d, s.d);
+        assert_eq!(cpu.reg(5), s.regs[5]);
+        assert_eq!(cpu.d_reg(31), s.d[31]);
+        assert!(cpu.thumb());
+    }
+
+    #[test]
+    fn host_call_round_trip_cost() {
+        const N: u32 = 20_000;
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cpu = Cpu::new().unwrap();
+        for (i, w) in [0xEF00_0001u32, 0xEAFF_FFFD].iter().enumerate() {
+            cpu.mem_mut().write_u32(CODE + i as u32 * 4, *w);
+        }
+        cpu.invalidate_code(CODE, 8).unwrap();
+        cpu.set_pc_with_thumb(CODE);
+        let untimed = round_trip_ns(&mut cpu, N, &|c| c.run());
+        let sliced = round_trip_ns(&mut cpu, N, &|c| c.run_for(10_000));
+        cpu.set_tick(Some(Duration::from_millis(16)));
+        let ticking = round_trip_ns(&mut cpu, N, &|c| c.run());
+        cpu.set_tick(None);
+        let t0 = Instant::now();
+        for _ in 0..N {
+            let s = cpu.save();
+            cpu.restore(&s);
+        }
+        let save_restore = t0.elapsed().as_nanos() as f64 / N as f64;
+        assert_eq!(cpu.pc(), CODE + 4);
+        eprintln!("host call round trip: untimed {untimed:.0} ns, sliced {sliced:.0} ns, ticking {ticking:.0} ns, save+restore {save_restore:.0} ns");
+        assert!(untimed > 0.0 && sliced > 0.0 && ticking > 0.0);
     }
 
     #[test]
