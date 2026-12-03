@@ -473,7 +473,7 @@ pub fn run_due(m: &mut Machine) -> bool {
     super::ops::pump(m);
     super::io::pump(m);
     crate::net::pump(m);
-    if crate::frameworks::cfbase::pump(m) {
+    if crate::frameworks::cfsocket::pump(m) {
         did = true;
     }
     crate::frameworks::devices::pump(m);
@@ -503,7 +503,7 @@ pub fn next_event_time(m: &Machine) -> Option<f64> {
     if let Some(t) = crate::libc::dispatch::next_deadline(m) {
         best = Some(best.map_or(t, |b| b.min(t)));
     }
-    if let Some(t) = crate::uikit::misc::next_display_link_time(m) {
+    if let Some(t) = crate::uikit::displaylink::next_display_link_time(m) {
         best = Some(best.map_or(t, |b| b.min(t)));
     }
     if let Some(t) = crate::uikit::glkit::next_time(m) {

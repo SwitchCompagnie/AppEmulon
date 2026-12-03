@@ -13,7 +13,6 @@ use crate::objc::free_object;
 use crate::objc::ClassTemplate;
 use crate::objc::Sel;
 use std::collections::HashMap;
-use super::cfbase::SourceData;
 use crate::foundation::runloop::RunLoopData;
 use crate::foundation::runloop::TimerData;
 
@@ -330,4 +329,16 @@ fn run_loop_contains_timer(m: &mut Machine) {
     let thread = m.objc.host::<crate::foundation::runloop::RunLoopData>(rl).map(|d| d.thread);
     let r = m.objc.host::<TimerData>(t).is_some_and(|d| d.valid && d.scheduled && thread.is_none_or(|x| x == d.thread));
     m.ret_bool(r);
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct SourceData {
+    pub(crate) info: GuestPtr,
+    pub(crate) perform: GuestPtr,
+    pub(crate) schedule: GuestPtr,
+    pub(crate) cancel: GuestPtr,
+    pub(crate) release: GuestPtr,
+    pub(crate) signaled: bool,
+    pub(crate) valid: bool,
+    pub(crate) scheduled: Vec<(Id, Id)>,
 }

@@ -11,7 +11,6 @@ use crate::objc::alloc_object;
 use crate::objc::ClassTemplate;
 use crate::objc::Class;
 use crate::objc::Sel;
-use super::cfbase::raw;
 
 fn array_get_count(m: &mut Machine) {
     let (a,): (Id,) = m.args();
@@ -327,7 +326,7 @@ fn array_sort_values(m: &mut Machine) {
 }
 
 fn array_matches(m: &mut Machine, a: Id, loc: u32, len: u32, v: u32) -> Vec<u32> {
-    let items = match super::cfbase::raw_items(m, a) {
+    let items = match super::cfarray::raw_items(m, a) {
         Some(raw) => raw,
         None => crate::foundation::array::items_of(m, a),
     };
@@ -335,7 +334,7 @@ fn array_matches(m: &mut Machine, a: Id, loc: u32, len: u32, v: u32) -> Vec<u32>
     if end as usize > items.len() {
         objc::raise_exception(m, "NSRangeException", &format!("CFArray range {loc}+{len} is beyond the {} values", items.len()));
     }
-    let raw = super::cfbase::raw_items(m, a).is_some();
+    let raw = super::cfarray::raw_items(m, a).is_some();
     let mut out = Vec::new();
     for i in loc..end {
         let x = items[i as usize];
@@ -391,4 +390,22 @@ fn array_replace_values(m: &mut Machine) {
         let v = m.mem().read_u32(values + i * 4);
         msg(m, a, "insertObject:atIndex:", &[v, loc + i]);
     }
+}
+
+pub fn raw_items(m: &Machine, a: Id) -> Option<Vec<u32>> {
+    m.objc.host::<RawArray>(a).map(|r| r.0.clone())
+}
+
+pub fn new_raw_array(m: &mut Machine, items: Vec<u32>) -> Id {
+    let cls = raw_class(m);
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, RawArray(items));
+    o
+}
+
+pub(crate) fn raw(m: &mut Machine, this: Id) -> &mut RawArray {
+    if m.objc.host::<RawArray>(this).is_none() {
+        m.objc.set_host(this, RawArray(Vec::new()));
+    }
+    m.objc.host_mut::<RawArray>(this).expect("raw array")
 }

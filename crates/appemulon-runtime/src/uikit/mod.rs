@@ -1,10 +1,3 @@
-pub mod misc {
-    pub use super::accelerometer::deliver_accelerometer;
-    pub use super::color::{color_of, new_color, ColorData};
-    pub use super::displaylink::{fire_display_links, next_display_link_time};
-    pub use super::font::FontData;
-}
-
 pub mod accelerometer;
 pub mod accessibility;
 pub mod alertview;

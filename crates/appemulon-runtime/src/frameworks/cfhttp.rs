@@ -17,20 +17,20 @@ use crate::HostFn;
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 use super::cfsocket::ReadStream;
-use super::cfbase::bridge;
+use super::cfstream::bridge;
 use super::cfnumber::cell;
-use super::cfbase::ns_stream_close;
-use super::cfbase::ns_stream_delegate;
-use super::cfbase::ns_stream_error;
-use super::cfbase::ns_stream_open;
-use super::cfbase::ns_stream_property;
-use super::cfbase::ns_stream_schedule;
-use super::cfbase::ns_stream_set_delegate;
-use super::cfbase::ns_stream_set_property;
-use super::cfbase::ns_stream_status;
-use super::cfbase::ns_stream_unschedule;
-use super::cfbase::stream_dealloc;
-use super::cfbase::stream_has_bytes;
+use super::cfstream::ns_stream_close;
+use super::cfstream::ns_stream_delegate;
+use super::cfstream::ns_stream_error;
+use super::cfstream::ns_stream_open;
+use super::cfstream::ns_stream_property;
+use super::cfstream::ns_stream_schedule;
+use super::cfstream::ns_stream_set_delegate;
+use super::cfstream::ns_stream_set_property;
+use super::cfstream::ns_stream_status;
+use super::cfstream::ns_stream_unschedule;
+use super::cfstream::stream_dealloc;
+use super::cfstream::stream_has_bytes;
 use super::cfsocket::stream_read;
 use super::cfbase::string_cell;
 
@@ -638,6 +638,20 @@ const_str!(k_stream_https_proxy_host, "kCFStreamPropertyHTTPSProxyHost", "HTTPSP
 const_str!(k_stream_https_proxy_port, "kCFStreamPropertyHTTPSProxyPort", "HTTPSPort");
 
 const_str!(k_stream_final_url, "kCFStreamPropertyHTTPFinalURL", "kCFStreamPropertyHTTPFinalURL");
+
+pub fn new_response_message(m: &mut Machine, head: &crate::net::http::Head) -> Id {
+    let text = crate::foundation::string::new_autoreleased(m, &head.url);
+    let url = msg_class(m, "NSURL", "URLWithString:", &[text]);
+    let url = objc::retain(m, url);
+    let cls = objc::class_named(m, "__CFHTTPMessage");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, HttpMessage { url, version: "HTTP/1.1".into(), headers: head.headers.clone(), status: head.status as i32, ..Default::default() });
+    o
+}
+
+pub fn request_parts(m: &Machine, message: Id) -> Option<(String, Id, Vec<(String, String)>, Id)> {
+    m.objc.host::<HttpMessage>(message).filter(|h| h.request).map(|h| (h.method.clone(), h.url, h.headers.clone(), h.body))
+}
 
 #[cfg(test)]
 mod tests {

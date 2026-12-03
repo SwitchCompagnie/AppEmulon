@@ -1782,7 +1782,7 @@ fn set_gray_stroke(m: &mut Machine) {
 }
 
 fn color_rgba(m: &Machine, color: Id) -> [f32; 4] {
-    let k = crate::uikit::misc::color_of(m, color);
+    let k = crate::uikit::color::color_of(m, color);
     [k.r, k.g, k.b, k.a]
 }
 
@@ -3290,13 +3290,13 @@ fn image_bitmap_info(m: &mut Machine) {
 
 fn color_create_generic_rgb(m: &mut Machine) {
     let (r, g, b, a): (f32, f32, f32, f32) = m.args();
-    let o = crate::uikit::misc::new_color(m, crate::uikit::misc::ColorData { r, g, b, a });
+    let o = crate::uikit::color::new_color(m, crate::uikit::color::ColorData { r, g, b, a });
     m.ret_u32(o);
 }
 
 fn color_create_generic_gray(m: &mut Machine) {
     let (g, a): (f32, f32) = m.args();
-    let o = crate::uikit::misc::new_color(m, crate::uikit::misc::ColorData { r: g, g, b: g, a });
+    let o = crate::uikit::color::new_color(m, crate::uikit::color::ColorData { r: g, g, b: g, a });
     m.ret_u32(o);
 }
 
@@ -3305,11 +3305,11 @@ fn color_create(m: &mut Machine) {
     let n = space_comps(m, space);
     let v: Vec<f32> = (0..=n).map(|k| m.mem().read_f32(comps + k * 4)).collect();
     let c = match n {
-        1 => crate::uikit::misc::ColorData { r: v[0], g: v[0], b: v[0], a: v[1] },
-        3 => crate::uikit::misc::ColorData { r: v[0], g: v[1], b: v[2], a: v[3] },
+        1 => crate::uikit::color::ColorData { r: v[0], g: v[0], b: v[0], a: v[1] },
+        3 => crate::uikit::color::ColorData { r: v[0], g: v[1], b: v[2], a: v[3] },
         _ => m.crash(&format!("CGColorCreate with a {n}-component color space is not implemented")),
     };
-    let o = crate::uikit::misc::new_color(m, c);
+    let o = crate::uikit::color::new_color(m, c);
     m.ret_u32(o);
 }
 
@@ -3319,9 +3319,9 @@ fn color_create_copy_with_alpha(m: &mut Machine) {
         m.ret_u32(0);
         return;
     }
-    let mut d = crate::uikit::misc::color_of(m, c);
+    let mut d = crate::uikit::color::color_of(m, c);
     d.a = a.clamp(0.0, 1.0);
-    let o = crate::uikit::misc::new_color(m, d);
+    let o = crate::uikit::color::new_color(m, d);
     m.ret_u32(o);
 }
 
@@ -3331,14 +3331,14 @@ fn color_create_copy(m: &mut Machine) {
         m.ret_u32(0);
         return;
     }
-    let d = crate::uikit::misc::color_of(m, c);
-    let o = crate::uikit::misc::new_color(m, d);
+    let d = crate::uikit::color::color_of(m, c);
+    let o = crate::uikit::color::new_color(m, d);
     m.ret_u32(o);
 }
 
 fn color_get_alpha(m: &mut Machine) {
     let (c,): (Id,) = m.args();
-    let a = if c == NIL { 0.0 } else { crate::uikit::misc::color_of(m, c).a };
+    let a = if c == NIL { 0.0 } else { crate::uikit::color::color_of(m, c).a };
     m.ret_f32(a);
 }
 

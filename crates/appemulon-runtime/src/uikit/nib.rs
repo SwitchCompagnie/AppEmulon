@@ -1,5 +1,6 @@
 use super::geometry::Rect;
-use super::misc::{ColorData, FontData};
+use super::color::ColorData;
+use super::font::FontData;
 use super::view::{self, ViewData};
 use crate::foundation::coder;
 use crate::foundation::string::to_rust;

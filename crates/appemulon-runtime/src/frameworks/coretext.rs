@@ -392,7 +392,7 @@ pub fn font_of(m: &mut Machine, f: Id) -> (Rc<Vec<u8>>, f32) {
         if let Some(cf) = m.objc.host::<CtFont>(f) {
             return (cf.bytes.clone(), cf.size);
         }
-        if let Some(uf) = m.objc.host::<crate::uikit::misc::FontData>(f) {
+        if let Some(uf) = m.objc.host::<crate::uikit::font::FontData>(f) {
             let (size, bold, name) = (uf.size, uf.bold, uf.name.clone());
             let bytes = if m.fw.coretext.registered.contains_key(&name) {
                 font_for_name(m, &name)

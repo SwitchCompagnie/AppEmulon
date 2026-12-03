@@ -416,7 +416,7 @@ fn remove_all_objects(m: &mut Machine) {
 fn all_objects(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let values = values_of(m, this);
-    let r = super::cfbase::new_raw_array(m, values);
+    let r = super::cfarray::new_raw_array(m, values);
     let r = objc::autorelease(m, r);
     m.ret_u32(r);
 }

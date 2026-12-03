@@ -89,7 +89,7 @@ fn super_view(m: &mut Machine, this: Id, sel: &str, args: &[u32]) -> u32 {
 
 fn setup(m: &mut Machine, this: Id) {
     map(m, this);
-    let color = crate::uikit::misc::new_color(m, crate::uikit::misc::ColorData { r: 0.933, g: 0.922, b: 0.882, a: 1.0 });
+    let color = crate::uikit::color::new_color(m, crate::uikit::color::ColorData { r: 0.933, g: 0.922, b: 0.882, a: 1.0 });
     msg(m, this, "setBackgroundColor:", &[color]);
     objc::release(m, color);
     msg(m, this, "setClipsToBounds:", &[1]);

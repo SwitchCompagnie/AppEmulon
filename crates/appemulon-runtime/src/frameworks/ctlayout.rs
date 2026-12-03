@@ -398,7 +398,7 @@ fn color_attr(m: &mut Machine, dict: Id, keys: &[&str]) -> Option<[f32; 4]> {
     for k in keys {
         let c = attr(m, dict, k);
         if c != NIL {
-            let v = crate::uikit::misc::color_of(m, c);
+            let v = crate::uikit::color::color_of(m, c);
             return Some([v.r, v.g, v.b, v.a]);
         }
     }

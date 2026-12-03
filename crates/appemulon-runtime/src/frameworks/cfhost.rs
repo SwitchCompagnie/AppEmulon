@@ -114,3 +114,7 @@ fn s_addrinfo_failure(m: &mut Machine) -> GuestPtr {
 pub const DATA: &[(&str, DataFn)] = &[
     ("_kCFGetAddrInfoFailureKey", s_addrinfo_failure),
 ];
+
+pub fn host_name(m: &Machine, h: Id) -> Option<String> {
+    m.objc.host::<HostData>(h).map(|d| d.name.clone())
+}

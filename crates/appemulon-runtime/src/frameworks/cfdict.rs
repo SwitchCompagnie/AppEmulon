@@ -151,7 +151,7 @@ fn release_entries(m: &mut Machine, d: Id) {
 fn all_keys(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let keys: Vec<u32> = dict(m, this).0.iter().map(|e| e.0).collect();
-    let r = super::cfbase::new_raw_array(m, keys);
+    let r = super::cfarray::new_raw_array(m, keys);
     let r = objc::autorelease(m, r);
     m.ret_u32(r);
 }
@@ -159,7 +159,7 @@ fn all_keys(m: &mut Machine) {
 fn all_values(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let values: Vec<u32> = dict(m, this).0.iter().map(|e| e.1).collect();
-    let r = super::cfbase::new_raw_array(m, values);
+    let r = super::cfarray::new_raw_array(m, values);
     let r = objc::autorelease(m, r);
     m.ret_u32(r);
 }

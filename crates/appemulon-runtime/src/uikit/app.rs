@@ -41,11 +41,11 @@ pub fn pump_host(m: &mut Machine) {
     crate::frameworks::capture::tick(m);
     m.phase_end(3, p);
     let p = m.phase_start();
-    super::misc::fire_display_links(m);
+    super::displaylink::fire_display_links(m);
     super::glkit::tick(m);
     m.phase_end(2, p);
     let p = m.phase_start();
-    super::misc::deliver_accelerometer(m);
+    super::accelerometer::deliver_accelerometer(m);
     super::scroll::animate_scroll_views(m);
     crate::frameworks::movieplayer::tick_movies(m);
     crate::frameworks::avplayback::tick(m);
