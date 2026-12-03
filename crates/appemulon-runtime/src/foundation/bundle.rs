@@ -93,6 +93,13 @@ fn bundle_url(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn app_store_receipt_url(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let p = root_of(m, this);
+    let r = super::url::new_file_url(m, &format!("{p}/StoreKit/receipt"));
+    m.ret_u32(r);
+}
+
 fn executable_path(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if is_main(m, this) {
@@ -553,6 +560,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("initWithPath:", init_with_path),
         ("bundlePath", bundle_path),
         ("bundleURL", bundle_url),
+        ("appStoreReceiptURL", app_store_receipt_url),
         ("resourcePath", bundle_path),
         ("executablePath", executable_path),
         ("pathForResource:ofType:", path_for_resource),

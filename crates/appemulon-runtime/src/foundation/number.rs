@@ -346,6 +346,16 @@ fn decimal_with_mantissa(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn init_decimal_with_mantissa(m: &mut Machine) {
+    let (this, _sel, mant, exp, neg): (Id, Sel, u64, i16, bool) = m.args();
+    let v = mant as f64 * 10f64.powi(exp as i32) * if neg { -1.0 } else { 1.0 };
+    let cls = isa(m, this);
+    objc::free_object(m, this);
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, NumberData::Double(v));
+    m.ret_u32(o);
+}
+
 fn decimal_zero(m: &mut Machine) {
     let (cls, _sel): (Class, Sel) = m.args();
     let r = make(m, cls, NumberData::Double(0.0));
@@ -461,6 +471,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("one", decimal_one),
         ],
         instance_methods: &[
+            ("initWithMantissa:exponent:isNegative:", init_decimal_with_mantissa),
             ("decimalNumberByAdding:", decimal_add),
             ("decimalNumberBySubtracting:", decimal_sub),
             ("decimalNumberByMultiplyingBy:", decimal_mul),

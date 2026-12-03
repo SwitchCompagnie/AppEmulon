@@ -602,11 +602,40 @@ fn data_init_with_contents_of_url(m: &mut Machine) {
     }
 }
 
+fn data_init_with_url_options(m: &mut Machine) {
+    let (this, _sel, url, _opts, err): (Id, Sel, Id, u32, GuestPtr) = m.args();
+    let loaded = match crate::net::urlconn::contents_of_url(m, url) {
+        crate::net::urlconn::Contents::Blocked => return,
+        crate::net::urlconn::Contents::Done(Ok(b)) => Ok(b),
+        crate::net::urlconn::Contents::Done(Err(f)) => Err(Some(f)),
+        crate::net::urlconn::Contents::NotRemote => url_path_on_disk(m, url).and_then(|p| std::fs::read(p).ok()).ok_or(None),
+    };
+    match loaded {
+        Ok(b) => {
+            let cls = objc::isa(m, this);
+            objc::free_object(m, this);
+            let o = super::data::new_data_of_class(m, cls, &b);
+            m.ret_u32(o);
+        }
+        Err(failure) => {
+            if err != 0 {
+                let e = match failure {
+                    Some(f) => crate::net::urlconn::error_object(m, &f),
+                    None => super::error::new_error(m, "NSCocoaErrorDomain", 260, "The file couldn\u{2019}t be opened because there is no such file."),
+                };
+                m.mem_mut().write_u32(err, e);
+            }
+            objc::release(m, this);
+            m.ret_u32(NIL);
+        }
+    }
+}
+
 pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate {
         class: "NSData",
         class_methods: &[("dataWithContentsOfURL:", data_with_contents_of_url)],
-        instance_methods: &[("initWithContentsOfURL:", data_init_with_contents_of_url)],
+        instance_methods: &[("initWithContentsOfURL:", data_init_with_contents_of_url), ("initWithContentsOfURL:options:error:", data_init_with_url_options)],
     },
     CategoryTemplate {
         class: "NSData",

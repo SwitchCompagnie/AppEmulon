@@ -673,6 +673,8 @@ pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate { class: "UIContr
             ("setContentEdgeInsets:", set_content_insets),
             ("contentEdgeInsets", content_insets),
             ("setTitleShadowColor:forState:", set_title_shadow_color),
+            ("setTitleShadowOffset:", set_title_shadow_offset),
+            ("titleShadowOffset", title_shadow_offset),
             ("titleShadowColorForState:", title_shadow_color),
         ],
     },
@@ -2025,6 +2027,20 @@ fn valign(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = button_layout(m, this).valign;
     m.ret_i32(r);
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct TitleShadowOffset(f32, f32);
+
+fn set_title_shadow_offset(m: &mut Machine) {
+    let (this, _sel, w, h): (Id, Sel, f32, f32) = m.args();
+    *ext::<TitleShadowOffset>(m, this) = TitleShadowOffset(w, h);
+}
+
+fn title_shadow_offset(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let o = ext_get::<TitleShadowOffset>(m, this).map(|o| super::geometry::Size { w: o.0, h: o.1 }).unwrap_or_default();
+    m.ret_struct(dest, o);
 }
 
 fn set_title_shadow_color(m: &mut Machine) {

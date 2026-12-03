@@ -15,6 +15,12 @@ pub struct PasteboardData {
     pub items: Vec<(Id, Id)>,
 }
 
+fn remove_pasteboard_with_name(m: &mut Machine) {
+    let (_cls, _sel, name): (Class, Sel, Id) = m.args();
+    let n = to_rust(m, name);
+    m.fw.uikit.pasteboards.remove(&n);
+}
+
 fn pasteboard_with_name(m: &mut Machine) {
     let (cls, _sel, name, create): (Class, Sel, Id, bool) = m.args();
     let n = to_rust(m, name);
@@ -150,6 +156,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         superclass: Some("NSObject"),
         class_methods: &[
             ("pasteboardWithName:create:", pasteboard_with_name),
+            ("removePasteboardWithName:", remove_pasteboard_with_name),
             ("generalPasteboard", general_pasteboard),
         ],
         instance_methods: &[
