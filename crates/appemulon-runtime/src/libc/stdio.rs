@@ -823,6 +823,69 @@ fn remove(m: &mut Machine) {
     m.ret_i32(r);
 }
 
+fn copy_tree(from: &std::path::Path, to: &std::path::Path, recursive: bool) -> std::io::Result<()> {
+    if from.is_dir() {
+        if !recursive {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        }
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            copy_tree(&e.path(), &to.join(e.file_name()), true)?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(from, to).map(|_| ())
+    }
+}
+
+fn copyfile(m: &mut Machine) {
+    let (a, b, _state, flags): (GuestPtr, GuestPtr, GuestPtr, u32) = m.args();
+    let (Some(a), Some(b)) = (super::user_path(m, a), super::user_path(m, b)) else {
+        super::set_errno(m, 14);
+        m.ret_i32(-1);
+        return;
+    };
+    let (Some(x), Some(y)) = (m.fs.resolve(&a), m.fs.resolve(&b)) else {
+        super::set_errno(m, 2);
+        m.ret_i32(-1);
+        return;
+    };
+    if !y.writable || (flags & (1 << 20) != 0 && !x.writable) {
+        super::set_errno(m, 13);
+        m.ret_i32(-1);
+        return;
+    }
+    if !x.host.exists() {
+        super::set_errno(m, 2);
+        m.ret_i32(-1);
+        return;
+    }
+    if flags & (1 << 17) != 0 && y.host.exists() {
+        super::set_errno(m, 17);
+        m.ret_i32(-1);
+        return;
+    }
+    if flags & (1 << 21) != 0 && y.host.is_file() {
+        let _ = std::fs::remove_file(&y.host);
+    }
+    if flags & 8 == 0 && flags & (1 << 15) == 0 {
+        m.ret_i32(0);
+        return;
+    }
+    let r = copy_tree(&x.host, &y.host, flags & (1 << 15) != 0);
+    if r.is_ok() && flags & (1 << 20) != 0 {
+        let _ = if x.host.is_dir() { std::fs::remove_dir_all(&x.host) } else { std::fs::remove_file(&x.host) };
+    }
+    match r {
+        Ok(()) => m.ret_i32(0),
+        Err(e) => {
+            super::set_errno(m, if e.kind() == std::io::ErrorKind::InvalidInput { 21 } else { 5 });
+            m.ret_i32(-1);
+        }
+    }
+}
+
 fn rename(m: &mut Machine) {
     let (a, b): (GuestPtr, GuestPtr) = m.args();
     let (Some(a), Some(b)) = (super::user_path(m, a), super::user_path(m, b)) else {
@@ -894,6 +957,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_remove", remove),
     ("_unlink", remove),
     ("_rename", rename),
+    ("_copyfile", copyfile),
     ("_tmpnam", tmpnam),
     ("_perror", perror),
     ("_freopen", freopen),

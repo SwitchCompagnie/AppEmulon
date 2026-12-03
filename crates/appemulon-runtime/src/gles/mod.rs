@@ -1320,6 +1320,27 @@ fn flush_mapped_buffer_range(m: &mut Machine) {
     unsafe { host_gl(m).BufferSubData(target, (r.offset + offset as u32) as isize, length as isize, data.as_ptr().cast()) };
 }
 
+fn transform_feedback_varyings(m: &mut Machine) {
+    let (p, count, names, mode): (u32, i32, GuestPtr, u32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let owned: Vec<Vec<u8>> = (0..count.max(0) as u32).map(|i| guest_cstring(m, m.mem().read_u32(names + i * 4))).collect();
+    let ptrs: Vec<*const GLchar> = owned.iter().map(|s| s.as_ptr().cast()).collect();
+    unsafe { host_gl(m).TransformFeedbackVaryings(p, ptrs.len() as i32, ptrs.as_ptr(), mode) };
+}
+
+fn vertex_attrib_i_pointer(m: &mut Machine) {
+    let (i, size, ty, stride, ptr): (u32, i32, u32, i32, GuestPtr) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    if m.fw.gles.array_buffer == 0 {
+        m.crash("glVertexAttribIPointer with a client-side array (no buffer bound) is not implemented yet");
+    }
+    unsafe { host_gl(m).VertexAttribIPointer(i, size, ty, stride, ptr as usize as *const std::ffi::c_void) };
+}
+
 fn bind_attrib_location(m: &mut Machine) {
     let (p, i, name): (u32, u32, GuestPtr) = m.args();
     if !require_context(m) {
@@ -1970,6 +1991,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_glGetActiveUniformBlockName", get_active_uniform_block_name),
     ("_glGetActiveUniformsiv", get_active_uniformsiv),
     ("_glReadBuffer", read_buffer),
+    ("_glTexImage3D", tex::tex_image_3d),
+    ("_glTexSubImage3D", tex::tex_sub_image_3d),
+    ("_glTransformFeedbackVaryings", transform_feedback_varyings),
+    ("_glVertexAttribIPointer", vertex_attrib_i_pointer),
     ("_glMapBufferRangeEXT", map_buffer_range),
     ("_glUnmapBuffer", unmap_buffer),
 ];

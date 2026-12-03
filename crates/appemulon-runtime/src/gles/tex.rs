@@ -337,6 +337,38 @@ pub fn delete_texture(m: &mut Machine, name: u32) {
     }
 }
 
+pub fn tex_image_3d(m: &mut Machine) {
+    let (target, level, internal, w, h, d, _border, format, ty, pixels): (u32, i32, i32, i32, i32, i32, i32, u32, u32, GuestPtr) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let ptr = match image_size(m, w, h.saturating_mul(d), format, ty) {
+        Some(size) if pixels != 0 && size > 0 => m.mem().bytes(pixels, size).as_ptr() as *const c_void,
+        Some(_) => std::ptr::null(),
+        None => {
+            set_error(m, gl::INVALID_ENUM);
+            return;
+        }
+    };
+    unsafe { host_gl(m).TexImage3D(target, level, internal, w, h, d, 0, format, ty, ptr) };
+}
+
+pub fn tex_sub_image_3d(m: &mut Machine) {
+    let (target, level, x, y, z, w, h, d, format, ty, pixels): (u32, i32, i32, i32, i32, i32, i32, i32, u32, u32, GuestPtr) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let Some(size) = image_size(m, w, h.saturating_mul(d), format, ty) else {
+        set_error(m, gl::INVALID_ENUM);
+        return;
+    };
+    if pixels == 0 || size == 0 {
+        return;
+    }
+    let ptr = m.mem().bytes(pixels, size).as_ptr() as *const c_void;
+    unsafe { host_gl(m).TexSubImage3D(target, level, x, y, z, w, h, d, format, ty, ptr) };
+}
+
 pub fn tex_image_2d(m: &mut Machine) {
     let (target, level, internal, w, h, _border, format, ty, pixels): (u32, i32, i32, i32, i32, i32, u32, u32, GuestPtr) =
         m.args();

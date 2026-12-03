@@ -16,6 +16,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_dlerror", dlerror),
     ("_dlclose", dlclose),
     ("_NSVersionOfLinkTimeLibrary", version_of_link_time_library),
+    ("_NSVersionOfRunTimeLibrary", version_of_link_time_library),
+    ("_getsectdatafromheader_64", getsectdatafromheader_64),
     ("__NSGetExecutablePath", ns_get_executable_path),
     ("_getsectbynamefromheader", getsectbynamefromheader),
     ("_getsectdatafromheader", getsectdatafromheader),
@@ -157,6 +159,48 @@ fn getsectdatafromheader(m: &mut Machine) {
             m.ret_u32(0);
         }
     }
+}
+
+fn getsectdatafromheader_64(m: &mut Machine) {
+    let (mh, seg, sect, size): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let found = find_section_64(m, mh, seg, sect);
+    let (addr, len) = found.map(|s| (m.mem().read_u32(s + 32), m.mem().read_u32(s + 40))).unwrap_or((0, 0));
+    if size != 0 {
+        m.mem_mut().write_bytes(size, &(len as u64).to_le_bytes());
+    }
+    m.ret_u32(addr);
+}
+
+fn find_section_64(m: &Machine, mh: GuestPtr, seg: GuestPtr, sect: GuestPtr) -> Option<GuestPtr> {
+    if mh == 0 || m.mem().read_u32(mh) != 0xfeed_facf {
+        return None;
+    }
+    let segname = m.mem().cstr(seg);
+    let sectname = m.mem().cstr(sect);
+    let name16 = |p: GuestPtr| -> String {
+        let b = m.mem().bytes(p, 16);
+        String::from_utf8_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(16)]).into_owned()
+    };
+    let ncmds = m.mem().read_u32(mh + 16);
+    let mut p = mh + 32;
+    for _ in 0..ncmds {
+        let cmd = m.mem().read_u32(p);
+        let size = m.mem().read_u32(p + 4);
+        if cmd == 0x19 {
+            let nsects = m.mem().read_u32(p + 64);
+            for i in 0..nsects {
+                let s = p + 72 + i * 80;
+                if name16(s) == sectname && name16(s + 16) == segname {
+                    return Some(s);
+                }
+            }
+        }
+        if size == 0 {
+            break;
+        }
+        p += size;
+    }
+    None
 }
 
 fn find_section(m: &Machine, mh: GuestPtr, seg: GuestPtr, sect: GuestPtr) -> Option<GuestPtr> {

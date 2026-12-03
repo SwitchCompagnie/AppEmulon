@@ -185,6 +185,17 @@ fn allocator_default(m: &mut Machine) -> GuestPtr {
     p
 }
 
+fn bundle_symbol_for_name(m: &mut Machine) {
+    let (_bundle, name): (Id, Id) = m.args();
+    let r = if name == NIL {
+        0
+    } else {
+        let n = to_rust(m, name);
+        crate::dyld::lookup_existing(m, &format!("_{n}")).unwrap_or(0)
+    };
+    m.ret_u32(r);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFAbsoluteTimeGetCurrent", absolute_time_get_current),
     ("_CFAbsoluteTimeGetGregorianDate", absolute_time_get_gregorian_date),
@@ -201,6 +212,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFUUIDCreate", uuid_create),
     ("_CFUUIDCreateString", uuid_create_string),
     ("_CFBundleGetMainBundle", bundle_get_main_bundle),
+    ("_CFBundleGetFunctionPointerForName", bundle_symbol_for_name),
+    ("_CFBundleGetDataPointerForName", bundle_symbol_for_name),
     ("_CFBundleGetValueForInfoDictionaryKey", bundle_get_value_for_key),
 ];
 
