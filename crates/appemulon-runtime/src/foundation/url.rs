@@ -209,6 +209,41 @@ fn set_resource_value(m: &mut Machine) {
     m.ret_bool(true);
 }
 
+fn localized_type_description(path: &str, is_dir: bool) -> String {
+    if is_dir {
+        return "Folder".to_string();
+    }
+    let name = path.rsplit('/').next().unwrap_or("");
+    let ext = match name.rsplit_once('.') {
+        Some((stem, e)) if !stem.is_empty() => e.to_ascii_lowercase(),
+        _ => return "Document".to_string(),
+    };
+    let known = match ext.as_str() {
+        "png" => "PNG image",
+        "jpg" | "jpeg" => "JPEG image",
+        "gif" => "GIF image",
+        "bmp" => "Windows bitmap image",
+        "tif" | "tiff" => "TIFF image",
+        "txt" | "text" => "Plain Text Document",
+        "rtf" => "Rich Text Document",
+        "html" | "htm" => "HTML document",
+        "xml" => "XML document",
+        "json" => "JSON document",
+        "plist" => "Property List",
+        "pdf" => "PDF document",
+        "zip" => "ZIP archive",
+        "sqlite" | "db" => "SQLite database",
+        "mov" => "QuickTime movie",
+        "mp4" | "m4v" => "MPEG-4 movie",
+        "mp3" => "MP3 audio",
+        "m4a" => "Apple MPEG-4 audio",
+        "wav" => "Waveform audio",
+        "caf" => "Core Audio Format audio",
+        _ => return format!("{} Document", ext.to_ascii_uppercase()),
+    };
+    known.to_string()
+}
+
 fn get_resource_value(m: &mut Machine) {
     let (this, _sel, out, key, err): (Id, Sel, GuestPtr, Id, GuestPtr) = m.args();
     let k = to_rust(m, key);
@@ -237,6 +272,10 @@ fn get_resource_value(m: &mut Machine) {
         (None, "NSURLIsDirectoryKey") => super::number::new_number_autoreleased(m, super::number::NumberData::Bool(is_dir)),
         (None, "NSURLIsRegularFileKey") => super::number::new_number_autoreleased(m, super::number::NumberData::Bool(!is_dir)),
         (None, "NSURLIsExcludedFromBackupKey") => super::number::new_number_autoreleased(m, super::number::NumberData::Bool(false)),
+        (None, "NSURLLocalizedTypeDescriptionKey") => {
+            let desc = localized_type_description(&norm, is_dir);
+            new_autoreleased(m, &desc)
+        }
         (None, "NSURLNameKey" | "NSURLLocalizedNameKey") => {
             let name = norm.rsplit('/').next().unwrap_or("").to_string();
             new_autoreleased(m, &name)

@@ -516,6 +516,17 @@ string_symbols! {
     file_path_error => "NSFilePath",
     gk_error_domain => "GKErrorDomain",
     sk_error_domain => "SKErrorDomain",
+    url_localized_type_description => "NSURLLocalizedTypeDescriptionKey",
+    shadow_attribute => "NSShadow",
+    stroke_color_attribute => "NSStrokeColor",
+    link_attribute => "NSLink",
+    detailed_errors => "NSDetailedErrors",
+    parse_error_exception => "NSParseErrorException",
+    calendar_identifier_gregorian => "gregorian",
+    keyed_archive_root => "root",
+    recovery_options => "NSLocalizedRecoveryOptions",
+    url_ubiquitous_downloaded => "NSURLUbiquitousItemIsDownloadedKey",
+    power_state_changed => "NSProcessInfoPowerStateDidChangeNotification",
 }
 
 fn constant_string_class_ref(m: &mut Machine) -> GuestPtr {
@@ -593,6 +604,17 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSFilePathErrorKey", file_path_error),
     ("_GKErrorDomain", gk_error_domain),
     ("_SKErrorDomain", sk_error_domain),
+    ("_NSURLLocalizedTypeDescriptionKey", url_localized_type_description),
+    ("_NSShadowAttributeName", shadow_attribute),
+    ("_NSStrokeColorAttributeName", stroke_color_attribute),
+    ("_NSLinkAttributeName", link_attribute),
+    ("_NSDetailedErrorsKey", detailed_errors),
+    ("_NSParseErrorException", parse_error_exception),
+    ("_NSCalendarIdentifierGregorian", calendar_identifier_gregorian),
+    ("_NSKeyedArchiveRootObjectKey", keyed_archive_root),
+    ("_NSLocalizedRecoveryOptionsErrorKey", recovery_options),
+    ("_NSURLUbiquitousItemIsDownloadedKey", url_ubiquitous_downloaded),
+    ("_NSProcessInfoPowerStateDidChangeNotification", power_state_changed),
     ("___CFConstantStringClassReference", constant_string_class_ref),
 ];
 

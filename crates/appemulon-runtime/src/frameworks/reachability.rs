@@ -32,7 +32,43 @@ fn reachability_unschedule(m: &mut Machine) {
     m.ret_bool(true);
 }
 
+fn sc_error(m: &mut Machine) {
+    m.ret_i32(0);
+}
+
+fn sc_status_message(status: i32) -> String {
+    match status {
+        0 => "Success!".to_string(),
+        1001 => "Failed!".to_string(),
+        1002 => "Invalid argument".to_string(),
+        1003 => "Permission denied".to_string(),
+        1004 => "No such key".to_string(),
+        1005 => "Data associated with key already defined".to_string(),
+        1006 => "Lock already held".to_string(),
+        1007 => "Lock is not held".to_string(),
+        1008 => "Configuration daemon session not active".to_string(),
+        1009 => "Configuration daemon not (no longer) available".to_string(),
+        1010 => "Write attempted on stale version of object".to_string(),
+        1011 => "A lock is required for this operation".to_string(),
+        1012 => "Requested key is not being monitored".to_string(),
+        2001 => "Configuration daemon not (no longer) available".to_string(),
+        3001 => "Network connection information not available at this time".to_string(),
+        5001 => "Connection reply message not available".to_string(),
+        1..=106 if crate::libc::string::strerror_text(status) != "Unknown error" => crate::libc::string::strerror_text(status).to_string(),
+        _ => "Unknown Error".to_string(),
+    }
+}
+
+fn sc_error_string(m: &mut Machine) {
+    let (status,): (i32,) = m.args();
+    let text = sc_status_message(status);
+    let p = m.alloc_static_cstr(&text);
+    m.ret_u32(p);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_SCError", sc_error),
+    ("_SCErrorString", sc_error_string),
     ("_CNCopySupportedInterfaces", cn_copy_supported_interfaces),
     ("_CNCopyCurrentNetworkInfo", cn_copy_current_network_info),
     ("_SCNetworkReachabilityUnscheduleFromRunLoop", reachability_unschedule),

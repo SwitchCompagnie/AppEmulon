@@ -44,10 +44,16 @@ fn run_loop_copy_all_modes(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn run_loop_is_waiting(m: &mut Machine) {
+    let (_rl,): (Id,) = m.args();
+    m.ret_bool(false);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFRunLoopGetMain", run_loop_main),
     ("_CFRunLoopGetCurrent", run_loop_current),
     ("_CFRunLoopCopyAllModes", run_loop_copy_all_modes),
+    ("_CFRunLoopIsWaiting", run_loop_is_waiting),
     ("_CFRunLoopSourceCreate", source_create),
     ("_CFRunLoopAddSource", source_add),
     ("_CFRunLoopRemoveSource", source_remove),

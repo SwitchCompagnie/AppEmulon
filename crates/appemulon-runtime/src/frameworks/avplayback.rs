@@ -1630,6 +1630,21 @@ fn time_multiply_float(m: &mut Machine) {
     m.mem_mut().write_bytes(dest, &b);
 }
 
+pub fn aspect_fit(aspect: crate::uikit::geometry::Size, bounds: crate::uikit::geometry::Rect) -> crate::uikit::geometry::Rect {
+    use crate::uikit::geometry::Rect;
+    if aspect.w <= 0.0 || aspect.h <= 0.0 {
+        return Rect { x: bounds.x + bounds.w / 2.0, y: bounds.y + bounds.h / 2.0, w: 0.0, h: 0.0 };
+    }
+    let scale = (bounds.w / aspect.w).min(bounds.h / aspect.h);
+    let (w, h) = (aspect.w * scale, aspect.h * scale);
+    Rect { x: bounds.x + (bounds.w - w) / 2.0, y: bounds.y + (bounds.h - h) / 2.0, w, h }
+}
+
+fn make_rect_with_aspect_ratio(m: &mut Machine) {
+    let (dest, (aspect, bounds)): (GuestPtr, (crate::uikit::geometry::Size, crate::uikit::geometry::Rect)) = m.args_stret();
+    m.ret_struct(dest, aspect_fit(aspect, bounds));
+}
+
 fn time_range_make(m: &mut Machine) {
     let (dest, (v1, t1, f1, e1, v2, t2, f2, e2)): (GuestPtr, (i64, i32, u32, i64, i64, i32, u32, i64)) = m.args_stret();
     let mut b = Vec::with_capacity(48);
@@ -1658,6 +1673,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CMTimeCompare", time_compare),
     ("_CMTimeMultiplyByFloat64", time_multiply_float),
     ("_CMTimeRangeMake", time_range_make),
+    ("_AVMakeRectWithAspectRatioInsideRect", make_rect_with_aspect_ratio),
 ];
 
 pub const CLASSES: &[ClassTemplate] = &[
@@ -1810,3 +1826,18 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "CVOpenGLESTextureCache", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "CVOpenGLESTexture", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", texture_dealloc)] },
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn aspect_rect_is_centered_inside_bounds() {
+        let mut b = Bench::new();
+        let dest = b.alloc(16);
+        let args = [dest, 16f32.to_bits(), 9f32.to_bits(), 10f32.to_bits(), 20f32.to_bits(), 320f32.to_bits(), 480f32.to_bits()];
+        b.call_u32("_AVMakeRectWithAspectRatioInsideRect", &args);
+        let r: Vec<f32> = (0..4).map(|i| f32::from_bits(b.read_u32(dest + i * 4))).collect();
+        assert_eq!(r, vec![10.0, 170.0, 320.0, 180.0]);
+    }
+}

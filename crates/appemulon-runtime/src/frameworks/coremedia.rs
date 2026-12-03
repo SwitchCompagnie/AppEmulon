@@ -64,6 +64,8 @@ pub struct FormatData {
     pub asbd: GuestPtr,
     pub layout: GuestPtr,
     pub layout_size: u32,
+    #[serde(default)]
+    pub extensions: Id,
 }
 
 pub const VALID: u32 = 1;
@@ -157,6 +159,24 @@ impl CmTime {
             return a.cmp(&b);
         }
         (self.value as i128 * other.timescale as i128).cmp(&(other.value as i128 * self.timescale as i128))
+    }
+
+    pub fn multiply(&self, k: i32) -> CmTime {
+        if !self.is_valid() || self.flags & INDEFINITE != 0 {
+            return *self;
+        }
+        if self.flags & (POSITIVE_INFINITY | NEGATIVE_INFINITY) != 0 {
+            let positive = (self.flags & POSITIVE_INFINITY != 0) == (k > 0);
+            let flags = if k == 0 { INDEFINITE } else if positive { POSITIVE_INFINITY } else { NEGATIVE_INFINITY };
+            return CmTime { value: 0, timescale: 0, flags: VALID | flags, epoch: self.epoch };
+        }
+        match self.value.checked_mul(k as i64) {
+            Some(v) => CmTime { value: v, timescale: self.timescale, flags: VALID, epoch: self.epoch },
+            None => {
+                let positive = (self.value > 0) == (k > 0);
+                CmTime { value: 0, timescale: 0, flags: VALID | if positive { POSITIVE_INFINITY } else { NEGATIVE_INFINITY }, epoch: self.epoch }
+            }
+        }
     }
 
     pub fn convert_scale(&self, timescale: i32, method: u32) -> CmTime {
@@ -273,6 +293,13 @@ fn time_subtract(m: &mut Machine) {
     r.write(m, dest);
 }
 
+fn time_multiply(m: &mut Machine) {
+    let dest = crate::arg::<u32>(m, 0);
+    let w = words(m, 1, 7);
+    let r = CmTime::from_words(&w[0..6]).multiply(w[6] as i32);
+    r.write(m, dest);
+}
+
 fn time_convert_scale(m: &mut Machine) {
     let dest = crate::arg::<u32>(m, 0);
     let w = words(m, 1, 8);
@@ -353,6 +380,7 @@ strings! {
     s_cv_image_compat => "CGImageCompatibility",
     s_cv_bytes_per_row_alignment => "BytesPerRowAlignment",
     s_cv_opengles_compat => "OpenGLESCompatibility",
+    s_cv_metal_compat => "MetalCompatibility",
 }
 
 pub fn host_time(m: &Machine) -> CmTime {
@@ -365,7 +393,7 @@ fn format_class(m: &Machine) -> objc::Class {
 
 fn new_video_format(m: &mut Machine, width: i32, height: i32) -> Id {
     let f = alloc_object(m, format_class(m));
-    m.objc.set_host(f, FormatData { media: MEDIA_VIDEO, subtype: BGRA, width, height, asbd: 0, layout: 0, layout_size: 0 });
+    m.objc.set_host(f, FormatData { media: MEDIA_VIDEO, subtype: BGRA, width, height, asbd: 0, layout: 0, layout_size: 0, extensions: NIL });
     f
 }
 
@@ -451,13 +479,14 @@ fn sample_dealloc(m: &mut Machine) {
 
 fn format_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some((asbd, layout)) = format_data(m, this).map(|d| (d.asbd, d.layout)) {
+    if let Some((asbd, layout, extensions)) = format_data(m, this).map(|d| (d.asbd, d.layout, d.extensions)) {
         if asbd != 0 {
             m.heap.free(asbd);
         }
         if layout != 0 {
             m.heap.free(layout);
         }
+        objc::release(m, extensions);
     }
     objc::free_object(m, this);
 }
@@ -466,7 +495,7 @@ pub fn new_audio_sample(m: &mut Machine, asbd: Asbd, buffers: Vec<Vec<u8>>, fram
     let a = m.heap.alloc(40);
     asbd.write(m, a);
     let format = alloc_object(m, format_class(m));
-    m.objc.set_host(format, FormatData { media: MEDIA_AUDIO, subtype: asbd.format, width: 0, height: 0, asbd: a, layout: 0, layout_size: 0 });
+    m.objc.set_host(format, FormatData { media: MEDIA_AUDIO, subtype: asbd.format, width: 0, height: 0, asbd: a, layout: 0, layout_size: 0, extensions: NIL });
     let rate = (asbd.rate.round() as i32).max(1);
     let timing = vec![Timing { duration: CmTime::new(1, rate), pts, dts: pts }];
     let sb = new_sample(m, NIL, format, timing, frames, true);
@@ -864,7 +893,7 @@ fn set_data_from_abl(m: &mut Machine) {
 }
 
 fn audio_format_create(m: &mut Machine) {
-    let (_alloc, asbd, layout_size, layout, cookie_size, _cookie, _ext, out): (u32, GuestPtr, u32, GuestPtr, u32, GuestPtr, Id, GuestPtr) = m.args();
+    let (_alloc, asbd, layout_size, layout, cookie_size, _cookie, ext, out): (u32, GuestPtr, u32, GuestPtr, u32, GuestPtr, Id, GuestPtr) = m.args();
     if asbd == 0 || out == 0 {
         m.ret_i32(ERR_FORMAT_INVALID);
         return;
@@ -883,8 +912,9 @@ fn audio_format_create(m: &mut Machine) {
     } else {
         (0, 0)
     };
+    let extensions = if ext == NIL { NIL } else { objc::msg(m, ext, "copy", &[]) };
     let d = alloc_object(m, format_class(m));
-    m.objc.set_host(d, FormatData { media: MEDIA_AUDIO, subtype: f.format, width: 0, height: 0, asbd: a, layout: lp, layout_size: ls });
+    m.objc.set_host(d, FormatData { media: MEDIA_AUDIO, subtype: f.format, width: 0, height: 0, asbd: a, layout: lp, layout_size: ls, extensions });
     m.mem_mut().write_u32(out, d);
     m.ret_i32(0);
 }
@@ -907,6 +937,13 @@ fn audio_format_get_layout(m: &mut Machine) {
 fn format_media_type(m: &mut Machine) {
     let (d,): (Id,) = m.args();
     let r = format_data(m, d).map(|x| x.media).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn format_get_extension(m: &mut Machine) {
+    let (d, key): (Id, Id) = m.args();
+    let ext = format_data(m, d).map(|x| x.extensions).unwrap_or(NIL);
+    let r = if ext == NIL || key == NIL { NIL } else { objc::msg(m, ext, "objectForKey:", &[key]) };
     m.ret_u32(r);
 }
 
@@ -1152,6 +1189,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CMAudioFormatDescriptionGetChannelLayout", audio_format_get_layout),
     ("_CMFormatDescriptionGetMediaType", format_media_type),
     ("_CMFormatDescriptionGetMediaSubType", format_media_subtype),
+    ("_CMFormatDescriptionGetExtension", format_get_extension),
     ("_CMVideoFormatDescriptionCreateForImageBuffer", video_format_create_for_image),
     ("_CMVideoFormatDescriptionGetDimensions", video_format_dimensions),
     ("_CMVideoFormatDescriptionGetCleanAperture", video_format_clean_aperture),
@@ -1172,6 +1210,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CMTimeAdd", time_add),
     ("_CMTimeSubtract", time_subtract),
     ("_CMTimeConvertScale", time_convert_scale),
+    ("_CMTimeMultiply", time_multiply),
     ("_CMTimeRangeContainsTime", range_contains_time),
     ("_CMTimeRangeGetEnd", range_get_end),
     ("_CMTimeCopyDescription", time_copy_description),
@@ -1192,6 +1231,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCVPixelBufferCGImageCompatibilityKey", s_cv_image_compat),
     ("_kCVPixelBufferBytesPerRowAlignmentKey", s_cv_bytes_per_row_alignment),
     ("_kCVPixelBufferOpenGLESCompatibilityKey", s_cv_opengles_compat),
+    ("_kCVPixelBufferMetalCompatibilityKey", s_cv_metal_compat),
     ("_kCMTimeZero", cm_time_zero),
 ];
 
@@ -1223,6 +1263,19 @@ mod tests {
         assert_eq!(CmTime::new(-1, 3).convert_scale(1, 2).value, 0);
         assert_eq!(CmTime::new(-1, 3).convert_scale(1, 3).value, -1);
         assert_eq!(CmTime::new(1, 3).convert_scale(1, 6).value, 1);
+    }
+
+    #[test]
+    fn multiply_through_the_guest_call() {
+        let mut b = crate::testbench::Bench::new();
+        let dest = b.alloc(24);
+        b.call_u32("_CMTimeMultiply", &[dest, 7, 0, 600, VALID, 0, 0, (-3i32) as u32]);
+        let t = CmTime::from_words(&(0..6).map(|i| b.read_u32(dest + i * 4)).collect::<Vec<_>>());
+        assert_eq!(t, CmTime::new(-21, 600));
+        let inf = CmTime { value: 0, timescale: 0, flags: VALID | POSITIVE_INFINITY, epoch: 0 };
+        assert_eq!(inf.multiply(-2).flags, VALID | NEGATIVE_INFINITY);
+        assert_eq!(inf.multiply(0).flags, VALID | INDEFINITE);
+        assert_eq!(CmTime::new(i64::MAX, 1).multiply(2).flags, VALID | POSITIVE_INFINITY);
     }
 
     #[test]

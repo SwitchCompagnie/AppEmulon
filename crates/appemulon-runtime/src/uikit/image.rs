@@ -544,6 +544,55 @@ pub fn write_to_saved_photos_album(m: &mut Machine) {
     }
 }
 
+const SAVED_VIDEO_EXTENSIONS: &[&str] = &["mov", "mp4", "m4v", "3gp"];
+
+fn saved_video_host_path(m: &mut Machine, path: Id) -> Option<std::path::PathBuf> {
+    if path == NIL {
+        return None;
+    }
+    let p = to_rust(m, path);
+    let ext = p.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
+    if !SAVED_VIDEO_EXTENSIONS.contains(&ext.as_str()) {
+        return None;
+    }
+    let norm = m.fs.normalize(&p);
+    m.fs.resolve(&norm).map(|r| r.host).filter(|h| h.is_file())
+}
+
+pub fn video_compatible_with_saved_photos_album(m: &mut Machine) {
+    let (path,): (Id,) = m.args();
+    let ok = saved_video_host_path(m, path).is_some();
+    m.ret_bool(ok);
+}
+
+pub fn save_video_to_saved_photos_album(m: &mut Machine) {
+    let (path, target, sel, context): (Id, Id, Sel, GuestPtr) = m.args();
+    let err = match saved_video_host_path(m, path) {
+        Some(src) => {
+            let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("MOV").to_ascii_uppercase();
+            let dir = m.bundle.sandbox.join("Media").join("DCIM").join("100APPLE");
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                m.crash(&format!("UISaveVideoAtPathToSavedPhotosAlbum: cannot create {}: {e}", dir.display()));
+            }
+            let mut n = 1;
+            while dir.join(format!("IMG_{n:04}.{ext}")).exists() {
+                n += 1;
+            }
+            let dst = dir.join(format!("IMG_{n:04}.{ext}"));
+            if let Err(e) = std::fs::copy(&src, &dst) {
+                m.crash(&format!("UISaveVideoAtPathToSavedPhotosAlbum: cannot copy {} to {}: {e}", src.display(), dst.display()));
+            }
+            NIL
+        }
+        None => crate::foundation::error::new_error(m, "ALAssetsLibraryErrorDomain", -3302, "The video is not compatible with the saved photos album."),
+    };
+    if target != NIL && sel != 0 {
+        let name = m.objc.sel_name(sel).unwrap_or("").to_string();
+        let keep: Vec<Id> = [path, err].into_iter().filter(|o| *o != NIL).collect();
+        crate::foundation::runloop::send_later(m, target, &name, &[path, err, context], &keep);
+    }
+}
+
 pub fn png_representation(m: &mut Machine) {
     let (img,): (Id,) = m.args();
     let cgi = m.objc.host::<UIImageData>(img).map(|d| d.cg).unwrap_or(NIL);

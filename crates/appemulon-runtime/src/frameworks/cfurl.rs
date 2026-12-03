@@ -49,6 +49,48 @@ fn url_copy_file_system_path(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn url_copy_path(m: &mut Machine) {
+    let (url,): (Id,) = m.args();
+    let r = if url == NIL {
+        NIL
+    } else {
+        let p = msg(m, url, "path", &[]);
+        let text = if p == NIL { String::new() } else { to_rust(m, p) };
+        let mut out = String::new();
+        for b in text.bytes() {
+            if b.is_ascii_alphanumeric() || b"/-._~!$&'()*+,;=:@".contains(&b) {
+                out.push(b as char);
+            } else {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        }
+        new_string(m, &out)
+    };
+    m.ret_u32(r);
+}
+
+fn url_create_data_from_resource(m: &mut Machine) {
+    let (_alloc, url, data_out, props_out, _desired, err_out): (GuestPtr, Id, GuestPtr, GuestPtr, Id, GuestPtr) = m.args();
+    let data = match url_path_string(m, url) {
+        Some(_) => msg_class(m, "NSData", "dataWithContentsOfURL:", &[url]),
+        None => NIL,
+    };
+    let ok = data != NIL;
+    if data_out != 0 {
+        let d = if ok { objc::retain(m, data) } else { NIL };
+        m.mem_mut().write_u32(data_out, d);
+    }
+    if props_out != 0 {
+        let p = if ok { crate::foundation::dictionary::new_dict(m, &[]) } else { NIL };
+        m.mem_mut().write_u32(props_out, p);
+    }
+    if err_out != 0 {
+        let code: i32 = if ok { 0 } else if url_path_string(m, url).is_some() { -12 } else { -11 };
+        m.mem_mut().write_u32(err_out, code as u32);
+    }
+    m.ret_bool(ok);
+}
+
 fn url_retained(m: &mut Machine, url: Id, sel: &str, args: &[u32]) -> Id {
     if url == NIL {
         return NIL;
@@ -150,6 +192,8 @@ fn replace_percent_escapes(m: &mut Machine) {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFURLGetFileSystemRepresentation", url_get_file_system_representation),
     ("_CFURLCopyFileSystemPath", url_copy_file_system_path),
+    ("_CFURLCopyPath", url_copy_path),
+    ("_CFURLCreateDataAndPropertiesFromResource", url_create_data_from_resource),
     ("_CFURLCreateCopyDeletingLastPathComponent", url_copy_deleting_last),
     ("_CFURLCreateCopyAppendingPathComponent", url_copy_appending),
     ("_CFURLCopyLastPathComponent", url_copy_last_component),

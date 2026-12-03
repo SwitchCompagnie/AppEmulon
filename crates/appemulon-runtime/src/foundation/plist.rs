@@ -293,8 +293,22 @@ fn cf_is_valid(m: &mut Machine) {
     m.ret_bool(ok);
 }
 
+fn cf_create_deep_copy(m: &mut Machine) {
+    let (_alloc, obj, options): (GuestPtr, Id, u32) = m.args();
+    let r = match cf_serialize(m, obj, 200) {
+        Some(d) => {
+            let copy = cf_parse(m, d, options).map(|(o, _)| o).unwrap_or(NIL);
+            objc::release(m, d);
+            copy
+        }
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFPropertyListCreateFromXMLData", cf_create_from_xml_data),
+    ("_CFPropertyListCreateDeepCopy", cf_create_deep_copy),
     ("_CFPropertyListCreateWithData", cf_create_with_data),
     ("_CFPropertyListCreateXMLData", cf_create_xml_data),
     ("_CFPropertyListCreateData", cf_create_data),
