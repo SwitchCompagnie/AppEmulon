@@ -3,6 +3,7 @@ use crate::objc::{self, free_object, isa, msg, responds_to, ClassTemplate, Class
 use crate::uikit::geometry::{Affine, Point, Rect, Size};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
+use crate::objc::CategoryTemplate;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Val {
@@ -817,4 +818,14 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[],
         instance_methods: &[],
     },
+];
+
+fn decode_object_of_class(m: &mut Machine) {
+    let (this, _sel, _cls, key): (Id, Sel, Class, Id) = m.args();
+    let r = msg(m, this, "decodeObjectForKey:", &[key]);
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate { class: "NSCoder", class_methods: &[], instance_methods: &[("decodeObjectOfClass:forKey:", decode_object_of_class)] },
 ];

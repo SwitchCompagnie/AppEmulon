@@ -1,6 +1,15 @@
 use crate::objc::{self, alloc_object, autorelease, free_object, isa, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
+use super::string::new_autoreleased;
+use super::string::to_rust;
+use crate::objc::msg;
+use crate::objc::CategoryTemplate;
+use super::util::B64;
+use super::util::data_write_url;
+use super::util::file_path;
+use super::util::set_error;
+use super::util::url_path_on_disk;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct DataData {
@@ -529,3 +538,267 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+fn read_url_bytes(m: &mut Machine, url: Id) -> Option<Vec<u8>> {
+    if url == NIL {
+        return None;
+    }
+    let s = super::url::url_string(m, url);
+    if !s.starts_with("file:") {
+        return None;
+    }
+    let p = msg(m, url, "path", &[]);
+    let path = to_rust(m, p);
+    let hp = m.fs.resolve(&path)?;
+    if hp.host.is_dir() {
+        return None;
+    }
+    std::fs::read(hp.host).ok()
+}
+
+fn data_with_contents_of_url(m: &mut Machine) {
+    let (cls, _sel, url): (Class, Sel, Id) = m.args();
+    let remote = match crate::net::urlconn::contents_of_url(m, url) {
+        crate::net::urlconn::Contents::Blocked => return,
+        crate::net::urlconn::Contents::Done(r) => Some(r.ok()),
+        crate::net::urlconn::Contents::NotRemote => None,
+    };
+    let bytes = match remote {
+        Some(b) => b,
+        None => read_url_bytes(m, url),
+    };
+    let r = match bytes {
+        Some(b) => {
+            let o = super::data::new_data_of_class(m, cls, &b);
+            autorelease(m, o)
+        }
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn data_init_with_contents_of_url(m: &mut Machine) {
+    let (this, _sel, url): (Id, Sel, Id) = m.args();
+    let remote = match crate::net::urlconn::contents_of_url(m, url) {
+        crate::net::urlconn::Contents::Blocked => return,
+        crate::net::urlconn::Contents::Done(r) => Some(r.ok()),
+        crate::net::urlconn::Contents::NotRemote => None,
+    };
+    let bytes = match remote {
+        Some(b) => b,
+        None => read_url_bytes(m, url),
+    };
+    match bytes {
+        Some(b) => {
+            let cls = objc::isa(m, this);
+            objc::free_object(m, this);
+            let o = super::data::new_data_of_class(m, cls, &b);
+            m.ret_u32(o);
+        }
+        None => {
+            objc::release(m, this);
+            m.ret_u32(NIL);
+        }
+    }
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "NSData",
+        class_methods: &[("dataWithContentsOfURL:", data_with_contents_of_url)],
+        instance_methods: &[("initWithContentsOfURL:", data_init_with_contents_of_url)],
+    },
+    CategoryTemplate {
+        class: "NSData",
+        class_methods: &[],
+        instance_methods: &[
+            ("writeToURL:atomically:", data_write_url),
+            ("writeToURL:options:error:", data_write_url_options),
+            ("base64EncodedStringWithOptions:", data_b64_string),
+            ("base64EncodedDataWithOptions:", data_b64_data),
+            ("base64Encoding", data_b64_encoding),
+            ("initWithBase64EncodedString:options:", data_init_b64_string),
+            ("initWithBase64EncodedData:options:", data_init_b64_data),
+            ("initWithBase64Encoding:", data_init_b64_encoding),
+        ],
+    },
+    CategoryTemplate { class: "NSData", class_methods: &[], instance_methods: &[("initWithContentsOfFile:options:error:", data_init_contents_options)] },
+    CategoryTemplate { class: "NSData", class_methods: &[("dataWithContentsOfURL:options:error:", data_with_url_options)], instance_methods: &[] },
+];
+
+fn data_write_url_options(m: &mut Machine) {
+    let (this, _sel, url, opts, err): (Id, Sel, Id, u32, GuestPtr) = m.args();
+    let p = file_path(m, url, "writeToURL:options:error:");
+    let r = msg(m, this, "writeToFile:options:error:", &[p, opts, err]);
+    m.ret_bool(r & 0xff != 0);
+}
+
+fn b64_encode(data: &[u8], opts: u32) -> String {
+    let mut raw = String::new();
+    for c in data.chunks(3) {
+        let b = [c[0], *c.get(1).unwrap_or(&0), *c.get(2).unwrap_or(&0)];
+        let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
+        raw.push(B64[(n >> 18) as usize & 63] as char);
+        raw.push(B64[(n >> 12) as usize & 63] as char);
+        raw.push(if c.len() > 1 { B64[(n >> 6) as usize & 63] as char } else { '=' });
+        raw.push(if c.len() > 2 { B64[n as usize & 63] as char } else { '=' });
+    }
+    let line = if opts & 1 != 0 { 64 } else if opts & 2 != 0 { 76 } else { 0 };
+    if line == 0 {
+        return raw;
+    }
+    let sep = match (opts & 16 != 0, opts & 32 != 0) {
+        (true, false) => "\r",
+        (false, true) => "\n",
+        _ => "\r\n",
+    };
+    let parts: Vec<&str> = raw.as_bytes().chunks(line).map(|c| std::str::from_utf8(c).unwrap_or("")).collect();
+    parts.join(sep)
+}
+
+fn b64_decode(text: &[u8], ignore_unknown: bool) -> Option<Vec<u8>> {
+    let mut vals = Vec::new();
+    let mut pad = 0;
+    for &c in text {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => {
+                pad += 1;
+                continue;
+            }
+            b'\r' | b'\n' if ignore_unknown => continue,
+            _ if ignore_unknown => continue,
+            _ => return None,
+        };
+        if pad > 0 {
+            return None;
+        }
+        vals.push(v as u32);
+    }
+    if (vals.len() + pad) % 4 != 0 || pad > 2 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for c in vals.chunks(4) {
+        let n = c.iter().enumerate().fold(0u32, |acc, (i, v)| acc | v << (18 - 6 * i as u32));
+        out.push((n >> 16) as u8);
+        if c.len() > 2 {
+            out.push((n >> 8) as u8);
+        }
+        if c.len() > 3 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
+}
+
+fn data_b64_string(m: &mut Machine) {
+    let (this, _sel, opts): (Id, Sel, u32) = m.args();
+    let bytes = super::data::bytes_of(m, this);
+    let r = new_autoreleased(m, &b64_encode(&bytes, opts));
+    m.ret_u32(r);
+}
+
+fn data_b64_encoding(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let bytes = super::data::bytes_of(m, this);
+    let r = new_autoreleased(m, &b64_encode(&bytes, 0));
+    m.ret_u32(r);
+}
+
+fn data_b64_data(m: &mut Machine) {
+    let (this, _sel, opts): (Id, Sel, u32) = m.args();
+    let bytes = super::data::bytes_of(m, this);
+    let r = super::data::new_data_autoreleased(m, b64_encode(&bytes, opts).as_bytes());
+    m.ret_u32(r);
+}
+
+fn init_data_with(m: &mut Machine, this: Id, decoded: Option<Vec<u8>>) -> Id {
+    match decoded {
+        Some(b) => {
+            let tmp = super::data::new_data_autoreleased(m, &b);
+            msg(m, this, "initWithData:", &[tmp])
+        }
+        None => {
+            objc::release(m, this);
+            NIL
+        }
+    }
+}
+
+fn data_init_b64_string(m: &mut Machine) {
+    let (this, _sel, s, opts): (Id, Sel, Id, u32) = m.args();
+    let text = if s == NIL { String::new() } else { to_rust(m, s) };
+    let d = b64_decode(text.as_bytes(), opts & 1 != 0);
+    let r = init_data_with(m, this, d);
+    m.ret_u32(r);
+}
+
+fn data_init_b64_encoding(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, Id) = m.args();
+    let text = if s == NIL { String::new() } else { to_rust(m, s) };
+    let d = b64_decode(text.as_bytes(), true);
+    let r = init_data_with(m, this, d);
+    m.ret_u32(r);
+}
+
+fn data_init_b64_data(m: &mut Machine) {
+    let (this, _sel, data, opts): (Id, Sel, Id, u32) = m.args();
+    let bytes = super::data::bytes_of(m, data);
+    let d = b64_decode(&bytes, opts & 1 != 0);
+    let r = init_data_with(m, this, d);
+    m.ret_u32(r);
+}
+
+fn data_init_contents_options(m: &mut Machine) {
+    let (this, _sel, path, _opts, err): (Id, Sel, Id, u32, GuestPtr) = m.args();
+    let r = msg(m, this, "initWithContentsOfFile:", &[path]);
+    if r == NIL {
+        set_error(m, err, 260, "The file couldn't be opened because there is no such file.");
+    }
+    m.ret_u32(r);
+}
+
+fn data_with_url_options(m: &mut Machine) {
+    let (_cls, _sel, url, _opts, err): (Class, Sel, Id, u32, GuestPtr) = m.args();
+    match crate::net::urlconn::contents_of_url(m, url) {
+        crate::net::urlconn::Contents::Blocked => return,
+        crate::net::urlconn::Contents::Done(Ok(b)) => {
+            let r = super::data::new_data_autoreleased(m, &b);
+            m.ret_u32(r);
+            return;
+        }
+        crate::net::urlconn::Contents::Done(Err(f)) => {
+            if err != 0 {
+                let e = crate::net::urlconn::error_object(m, &f);
+                m.mem_mut().write_u32(err, e);
+            }
+            m.ret_u32(NIL);
+            return;
+        }
+        crate::net::urlconn::Contents::NotRemote => {}
+    }
+    let bytes = url_path_on_disk(m, url).and_then(|p| std::fs::read(p).ok());
+    match bytes {
+        Some(b) => {
+            let r = super::data::new_data_autoreleased(m, &b);
+            m.ret_u32(r);
+        }
+        None => {
+            if err != 0 {
+                let is_file = url != NIL && msg(m, url, "isFileURL", &[]) & 0xff != 0;
+                let e = if is_file {
+                    super::error::new_error(m, "NSCocoaErrorDomain", 260, "The file couldn\u{2019}t be opened because there is no such file.")
+                } else {
+                    super::error::new_error(m, "NSURLErrorDomain", -1009, "The Internet connection appears to be offline.")
+                };
+                m.mem_mut().write_u32(err, e);
+            }
+            m.ret_u32(NIL);
+        }
+    }
+}

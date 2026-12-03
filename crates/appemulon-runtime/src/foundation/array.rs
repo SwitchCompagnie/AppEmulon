@@ -3,6 +3,15 @@ use crate::abi::VaList;
 use crate::objc::{self, alloc_object, autorelease, free_object, isa, msg, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
+use crate::objc::CategoryTemplate;
+use super::util::copied_items;
+use super::util::description_locale_indent;
+use super::util::indexes;
+use super::util::description_with_locale;
+use crate::objc::msg_class;
+use super::util::array_subscript;
+use super::util::data_write_url;
+use super::util::new_stop;
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ItemCallbacks {
@@ -825,3 +834,253 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+fn array_objects_at_indexes(m: &mut Machine) {
+    let (this, _sel, set): (Id, Sel, Id) = m.args();
+    let items = super::array::items_of(m, this);
+    let s = indexes(m, set);
+    if let Some(bad) = s.iter().find(|i| **i as usize >= items.len()) {
+        let msg_text = format!("-[NSArray objectsAtIndexes:]: index {bad} beyond bounds [0 .. {}]", items.len() as i64 - 1);
+        objc::raise_exception(m, "NSRangeException", &msg_text);
+    }
+    let picked: Vec<Id> = s.iter().map(|i| items[*i as usize]).collect();
+    let r = super::array::new_array_autoreleased(m, &picked);
+    m.ret_u32(r);
+}
+
+fn mutable_remove_at_indexes(m: &mut Machine) {
+    let (this, _sel, set): (Id, Sel, Id) = m.args();
+    let s = indexes(m, set);
+    for i in s.into_iter().rev() {
+        msg(m, this, "removeObjectAtIndex:", &[i]);
+    }
+}
+
+fn mutable_insert_at_indexes(m: &mut Machine) {
+    let (this, _sel, objects, set): (Id, Sel, Id, Id) = m.args();
+    let objs = super::array::items_of(m, objects);
+    let s = indexes(m, set);
+    if objs.len() != s.len() {
+        objc::raise_exception(m, "NSInvalidArgumentException", "-[NSMutableArray insertObjects:atIndexes:]: count of array does not match count of index set");
+    }
+    for (i, o) in s.into_iter().zip(objs) {
+        msg(m, this, "insertObject:atIndex:", &[o, i]);
+    }
+}
+
+fn array_init_copy_items(m: &mut Machine) {
+    let (this, _sel, other, copy): (Id, Sel, Id, bool) = m.args();
+    if !copy {
+        let r = msg(m, this, "initWithArray:", &[other]);
+        m.ret_u32(r);
+        return;
+    }
+    let items = super::array::items_of(m, other);
+    let copies = copied_items(m, &items);
+    let tmp = super::array::new_array_autoreleased(m, &copies);
+    for c in &copies {
+        objc::release(m, *c);
+    }
+    let r = msg(m, this, "initWithArray:", &[tmp]);
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "NSArray",
+        class_methods: &[],
+        instance_methods: &[
+            ("objectsAtIndexes:", array_objects_at_indexes),
+            ("initWithArray:copyItems:", array_init_copy_items),
+            ("descriptionWithLocale:indent:", description_locale_indent),
+        ],
+    },
+    CategoryTemplate {
+        class: "NSMutableArray",
+        class_methods: &[],
+        instance_methods: &[("removeObjectsAtIndexes:", mutable_remove_at_indexes), ("insertObjects:atIndexes:", mutable_insert_at_indexes)],
+    },
+    CategoryTemplate { class: "NSArray", class_methods: &[], instance_methods: &[("descriptionWithLocale:", description_with_locale)] },
+    CategoryTemplate { class: "NSArray", class_methods: &[], instance_methods: &[("writeToURL:atomically:", data_write_url)] },
+    CategoryTemplate {
+        class: "NSArray",
+        class_methods: &[],
+        instance_methods: &[
+            ("indexOfObjectPassingTest:", array_index_passing),
+            ("indexesOfObjectsPassingTest:", array_indexes_passing),
+            ("enumerateObjectsWithOptions:usingBlock:", array_enumerate_options),
+            ("sortedArrayUsingComparator:", array_sorted_comparator),
+        ],
+    },
+    CategoryTemplate { class: "NSMutableArray", class_methods: &[], instance_methods: &[("sortUsingComparator:", array_sort_comparator)] },
+    CategoryTemplate { class: "NSArray", class_methods: &[], instance_methods: &[("objectAtIndexedSubscript:", array_subscript)] },
+    CategoryTemplate { class: "NSMutableArray", class_methods: &[], instance_methods: &[("setObject:atIndexedSubscript:", array_set_subscript)] },
+    CategoryTemplate {
+        class: "NSArray",
+        class_methods: &[],
+        instance_methods: &[
+            ("indexOfObject:inSortedRange:options:usingComparator:", array_index_in_sorted_range),
+            ("enumerateObjectsAtIndexes:options:usingBlock:", array_enumerate_at_indexes),
+        ],
+    },
+];
+
+fn array_set_subscript(m: &mut Machine) {
+    let (this, _sel, obj, idx): (Id, Sel, Id, u32) = m.args();
+    let count = msg(m, this, "count", &[]);
+    if idx == count {
+        msg(m, this, "addObject:", &[obj]);
+    } else {
+        msg(m, this, "replaceObjectAtIndex:withObject:", &[idx, obj]);
+    }
+}
+
+pub(crate) fn call_block(m: &mut Machine, block: GuestPtr, args: &[u32]) -> u32 {
+    let invoke = m.mem().read_u32(block + 12);
+    let mut all = vec![block];
+    all.extend_from_slice(args);
+    m.call_guest(invoke, &all).0
+}
+
+fn array_index_passing(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let items = super::array::items_of(m, this);
+    let stop = new_stop(m);
+    let mut r = 0x7fff_ffff;
+    for (i, o) in items.iter().enumerate() {
+        if call_block(m, block, &[*o, i as u32, stop]) & 0xff != 0 {
+            r = i as u32;
+            break;
+        }
+        if m.mem().read_u8(stop) != 0 {
+            break;
+        }
+    }
+    m.heap.free(stop);
+    m.ret_u32(r);
+}
+
+fn array_indexes_passing(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let items = super::array::items_of(m, this);
+    let stop = new_stop(m);
+    let set = msg_class(m, "NSMutableIndexSet", "indexSet", &[]);
+    for (i, o) in items.iter().enumerate() {
+        if call_block(m, block, &[*o, i as u32, stop]) & 0xff != 0 {
+            msg(m, set, "addIndex:", &[i as u32]);
+        }
+        if m.mem().read_u8(stop) != 0 {
+            break;
+        }
+    }
+    m.heap.free(stop);
+    m.ret_u32(set);
+}
+
+fn array_enumerate_options(m: &mut Machine) {
+    let (this, _sel, opts, block): (Id, Sel, u32, GuestPtr) = m.args();
+    let items = super::array::items_of(m, this);
+    let stop = new_stop(m);
+    let order: Vec<usize> = if opts & 2 != 0 { (0..items.len()).rev().collect() } else { (0..items.len()).collect() };
+    for i in order {
+        call_block(m, block, &[items[i], i as u32, stop]);
+        if m.mem().read_u8(stop) != 0 {
+            break;
+        }
+    }
+    m.heap.free(stop);
+}
+
+fn sorted_by_block(m: &mut Machine, this: Id, block: GuestPtr) -> Vec<Id> {
+    let mut items = super::array::items_of(m, this);
+    super::array::sort_items(m, &mut items, |m, a, b| call_block(m, block, &[a, b]) as i32);
+    items
+}
+
+fn array_sorted_comparator(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let items = sorted_by_block(m, this, block);
+    let r = super::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
+fn array_sort_comparator(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let items = sorted_by_block(m, this, block);
+    let tmp = super::array::new_array(m, &items);
+    msg(m, this, "setArray:", &[tmp]);
+    objc::release(m, tmp);
+}
+
+const NOT_FOUND: u32 = 0x7fff_ffff;
+
+fn array_index_in_sorted_range(m: &mut Machine) {
+    let (this, _sel, obj, loc, len, opts, block): (Id, Sel, Id, u32, u32, u32, GuestPtr) = m.args();
+    let items = super::array::items_of(m, this);
+    let end = loc as usize + len as usize;
+    if end > items.len() {
+        objc::raise_exception(m, "NSRangeException", "-[NSArray indexOfObject:inSortedRange:options:usingComparator:]: range out of bounds");
+    }
+    let first = opts & (1 << 8) != 0;
+    let last = opts & (1 << 9) != 0;
+    let insertion = opts & (1 << 10) != 0;
+    let (mut lo, mut hi) = (loc as usize, end);
+    let mut found: Option<usize> = None;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let c = call_block(m, block, &[items[mid], obj]) as i32;
+        if c < 0 {
+            lo = mid + 1;
+        } else if c > 0 {
+            hi = mid;
+        } else {
+            found = Some(mid);
+            if first {
+                hi = mid;
+            } else if last || insertion {
+                lo = mid + 1;
+            } else {
+                break;
+            }
+        }
+    }
+    let r = if insertion {
+        if first { found.unwrap_or(lo) } else { lo }
+    } else {
+        match found {
+            Some(i) => i,
+            None => NOT_FOUND as usize,
+        }
+    };
+    m.ret_u32(r as u32);
+}
+
+fn index_list(m: &mut Machine, set: Id) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut i = msg(m, set, "firstIndex", &[]);
+    while i != NOT_FOUND && out.len() < 1 << 24 {
+        out.push(i);
+        i = msg(m, set, "indexGreaterThanIndex:", &[i]);
+    }
+    out
+}
+
+fn array_enumerate_at_indexes(m: &mut Machine) {
+    let (this, _sel, set, opts, block): (Id, Sel, Id, u32, GuestPtr) = m.args();
+    let items = super::array::items_of(m, this);
+    let mut idx = index_list(m, set);
+    if opts & 2 != 0 {
+        idx.reverse();
+    }
+    let stop = new_stop(m);
+    for i in idx {
+        let Some(o) = items.get(i as usize).copied() else {
+            objc::raise_exception(m, "NSRangeException", "-[NSArray enumerateObjectsAtIndexes:options:usingBlock:]: index beyond bounds");
+        };
+        call_block(m, block, &[o, i, stop]);
+        if m.mem().read_u8(stop) != 0 {
+            break;
+        }
+    }
+    m.heap.free(stop);
+}

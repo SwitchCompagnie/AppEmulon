@@ -150,7 +150,7 @@ pub fn response_object(m: &mut Machine, head: &Head) -> Id {
     let headers = headers_dict(m, &head.headers);
     let cls = objc::class_named(m, "NSHTTPURLResponse");
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, crate::foundation::extras::ResponseData { url, mime, length: head.length, encoding, status: head.status as i32, headers });
+    m.objc.set_host(o, crate::foundation::urlresponse::ResponseData { url, mime, length: head.length, encoding, status: head.status as i32, headers });
     o
 }
 

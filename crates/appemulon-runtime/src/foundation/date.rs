@@ -1,6 +1,8 @@
 use crate::libc::time::{civil_from_days, unix_now};
 use crate::objc::{self, alloc_object, autorelease, isa, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
+use crate::objc::CategoryTemplate;
+use super::util::description_with_locale;
 
 pub const REFERENCE_EPOCH: f64 = 978_307_200.0;
 
@@ -228,3 +230,29 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("copyWithZone:", copy_with_zone),
     ],
 }];
+
+fn date_init_interval_since(m: &mut Machine) {
+    let (this, _sel, secs, date): (Id, Sel, f64, Id) = m.args();
+    let base = super::date::interval_of(m, date);
+    m.objc.set_host(this, super::date::DateData(base + secs));
+    m.ret_u32(this);
+}
+
+fn date_with_interval_since(m: &mut Machine) {
+    let (_cls, _sel, secs, date): (Class, Sel, f64, Id) = m.args();
+    let base = super::date::interval_of(m, date);
+    let d = super::date::new_date(m, base + secs);
+    let r = autorelease(m, d);
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "NSDate",
+        class_methods: &[("dateWithTimeInterval:sinceDate:", date_with_interval_since)],
+        instance_methods: &[("initWithTimeInterval:sinceDate:", date_init_interval_since)],
+    },
+    CategoryTemplate { class: "NSDate", class_methods: &[], instance_methods: &[("descriptionWithLocale:", description_with_locale)] },
+];
+
+

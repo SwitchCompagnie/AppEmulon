@@ -1,5 +1,7 @@
 use crate::objc::{self, alloc_object, autorelease, free_object, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
+use crate::objc::msg;
+use crate::objc::CategoryTemplate;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct ErrorData {
@@ -107,3 +109,19 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("dealloc", dealloc),
     ],
 }];
+
+fn localized_failure_reason(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let info = msg(m, this, "userInfo", &[]);
+    let r = if info == NIL {
+        NIL
+    } else {
+        let k = super::string::get_or_constant(m, "NSLocalizedFailureReason");
+        msg(m, info, "objectForKey:", &[k])
+    };
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate { class: "NSError", class_methods: &[], instance_methods: &[("localizedFailureReason", localized_failure_reason)] },
+];

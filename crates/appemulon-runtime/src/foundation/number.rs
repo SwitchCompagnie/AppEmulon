@@ -1,5 +1,8 @@
 use crate::objc::{self, alloc_object, autorelease, isa, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
+use crate::objc::msg;
+use crate::objc::CategoryTemplate;
+use super::util::description_with_locale;
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum NumberData {
@@ -465,3 +468,30 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+fn decimal_with_string_locale(m: &mut Machine) {
+    let (cls, _sel, s, _locale): (Class, Sel, Id, Id) = m.args();
+    let r = msg(m, cls, "decimalNumberWithString:", &[s]);
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate { class: "NSNumber", class_methods: &[], instance_methods: &[("descriptionWithLocale:", description_with_locale)] },
+    CategoryTemplate { class: "NSDecimalNumber", class_methods: &[("decimalNumberWithString:locale:", decimal_with_string_locale)], instance_methods: &[] },
+    CategoryTemplate { class: "NSNumber", class_methods: &[], instance_methods: &[("initWithLong:", number_init_long)] },
+    CategoryTemplate { class: "NSDecimalNumber", class_methods: &[("notANumber", not_a_number)], instance_methods: &[] },
+];
+
+fn number_init_long(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    let r = msg(m, this, "initWithInt:", &[v as u32]);
+    m.ret_u32(r);
+}
+
+fn not_a_number(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let o = objc::alloc_object(m, cls);
+    m.objc.set_host(o, super::number::NumberData::Double(f64::NAN));
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}

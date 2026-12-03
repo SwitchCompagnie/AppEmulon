@@ -2,6 +2,8 @@ use super::string::{new_autoreleased, to_rust};
 use crate::objc::{self, alloc_object, autorelease, free_object, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 use chrono::{Offset, TimeZone};
+use crate::objc::msg;
+use crate::objc::CategoryTemplate;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum Zone {
@@ -399,3 +401,19 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("copyWithZone:", copy_with_zone),
     ],
 }];
+
+fn is_equal_to_time_zone(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    if other == NIL {
+        m.ret_bool(false);
+        return;
+    }
+    let a = msg(m, this, "name", &[]);
+    let b = msg(m, other, "name", &[]);
+    let r = to_rust(m, a) == to_rust(m, b);
+    m.ret_bool(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate { class: "NSTimeZone", class_methods: &[], instance_methods: &[("isEqualToTimeZone:", is_equal_to_time_zone)] },
+];

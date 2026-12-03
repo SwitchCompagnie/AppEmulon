@@ -3,6 +3,8 @@ use crate::abi::VaList;
 use crate::objc::{self, alloc_object, autorelease, free_object, msg, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
+use crate::objc::CategoryTemplate;
+use super::util::array_subscript;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct OrderedData {
@@ -511,4 +513,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("exchangeObjectAtIndex:withObjectAtIndex:", exchange),
         ],
     },
+];
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate { class: "NSOrderedSet", class_methods: &[], instance_methods: &[("objectAtIndexedSubscript:", array_subscript)] },
 ];

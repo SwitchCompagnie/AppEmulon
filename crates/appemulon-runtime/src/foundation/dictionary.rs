@@ -4,6 +4,15 @@ use crate::objc::{self, alloc_object, autorelease, free_object, isa, msg, ClassT
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 use std::collections::HashMap;
+use crate::objc::CategoryTemplate;
+use super::util::copied_items;
+use super::util::description_locale_indent;
+use super::util::description_with_locale;
+use crate::objc::msg_class;
+use super::array::call_block;
+use super::util::data_write_url;
+use super::util::new_stop;
+use super::util::url_path_on_disk;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct DictData {
@@ -674,3 +683,138 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+fn dict_init_copy_items(m: &mut Machine) {
+    let (this, _sel, other, copy): (Id, Sel, Id, bool) = m.args();
+    if !copy {
+        let r = msg(m, this, "initWithDictionary:", &[other]);
+        m.ret_u32(r);
+        return;
+    }
+    let pairs = super::dictionary::entries(m, other);
+    let values: Vec<Id> = pairs.iter().map(|p| p.1).collect();
+    let copies = copied_items(m, &values);
+    let new_pairs: Vec<(Id, Id)> = pairs.iter().map(|p| p.0).zip(copies.iter().copied()).collect();
+    let tmp = super::dictionary::new_dict(m, &new_pairs);
+    for c in &copies {
+        objc::release(m, *c);
+    }
+    let r = msg(m, this, "initWithDictionary:", &[tmp]);
+    objc::release(m, tmp);
+    m.ret_u32(r);
+}
+
+fn dict_value(m: &mut Machine, this: Id, key: &str) -> Id {
+    let k = super::string::get_or_constant(m, key);
+    msg(m, this, "objectForKey:", &[k])
+}
+
+fn dict_file_type(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = dict_value(m, this, "NSFileType");
+    m.ret_u32(r);
+}
+
+fn dict_file_size(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let v = dict_value(m, this, "NSFileSize");
+    let r = if v == NIL { 0 } else { super::number::number_of(m, v).map(|n| n.as_f64() as u64).unwrap_or(0) };
+    m.ret_u64(r);
+}
+
+fn dict_file_mod_date(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = dict_value(m, this, "NSFileModificationDate");
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "NSDictionary",
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithDictionary:copyItems:", dict_init_copy_items),
+            ("descriptionWithLocale:indent:", description_locale_indent),
+            ("fileType", dict_file_type),
+            ("fileSize", dict_file_size),
+            ("fileModificationDate", dict_file_mod_date),
+        ],
+    },
+    CategoryTemplate { class: "NSDictionary", class_methods: &[], instance_methods: &[("descriptionWithLocale:", description_with_locale)] },
+    CategoryTemplate { class: "NSDictionary", class_methods: &[], instance_methods: &[("writeToURL:atomically:", data_write_url)] },
+    CategoryTemplate { class: "NSDictionary", class_methods: &[], instance_methods: &[("keysOfEntriesPassingTest:", dict_keys_passing)] },
+    CategoryTemplate { class: "NSDictionary", class_methods: &[], instance_methods: &[("objectForKeyedSubscript:", dict_subscript)] },
+    CategoryTemplate { class: "NSMutableDictionary", class_methods: &[], instance_methods: &[("setObject:forKeyedSubscript:", dict_set_subscript)] },
+    CategoryTemplate {
+        class: "NSDictionary",
+        class_methods: &[],
+        instance_methods: &[("objectsForKeys:notFoundMarker:", dict_objects_for_keys), ("keysSortedByValueUsingComparator:", dict_keys_sorted_by_value)],
+    },
+    CategoryTemplate { class: "NSDictionary", class_methods: &[("dictionaryWithContentsOfURL:", dictionary_with_url)], instance_methods: &[] },
+];
+
+fn dict_subscript(m: &mut Machine) {
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let r = msg(m, this, "objectForKey:", &[key]);
+    m.ret_u32(r);
+}
+
+fn dict_set_subscript(m: &mut Machine) {
+    let (this, _sel, obj, key): (Id, Sel, Id, Id) = m.args();
+    msg(m, this, "setObject:forKey:", &[obj, key]);
+}
+
+fn dict_keys_passing(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let entries = super::dictionary::entries(m, this);
+    let stop = new_stop(m);
+    let mut keys = Vec::new();
+    for (k, v) in entries {
+        if call_block(m, block, &[k, v, stop]) & 0xff != 0 {
+            keys.push(k);
+        }
+        if m.mem().read_u8(stop) != 0 {
+            break;
+        }
+    }
+    m.heap.free(stop);
+    let arr = super::array::new_array_autoreleased(m, &keys);
+    let r = msg_class(m, "NSSet", "setWithArray:", &[arr]);
+    m.ret_u32(r);
+}
+
+fn dict_objects_for_keys(m: &mut Machine) {
+    let (this, _sel, keys, marker): (Id, Sel, Id, Id) = m.args();
+    let keys = super::array::items_of(m, keys);
+    let mut out = Vec::with_capacity(keys.len());
+    for k in keys {
+        let v = msg(m, this, "objectForKey:", &[k]);
+        out.push(if v == NIL { marker } else { v });
+    }
+    let r = super::array::new_array_autoreleased(m, &out);
+    m.ret_u32(r);
+}
+
+fn dict_keys_sorted_by_value(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let entries = super::dictionary::entries(m, this);
+    let mut keys: Vec<Id> = entries.iter().map(|(k, _)| *k).collect();
+    super::array::sort_items(m, &mut keys, |m, a, b| {
+        let va = msg(m, this, "objectForKey:", &[a]);
+        let vb = msg(m, this, "objectForKey:", &[b]);
+        call_block(m, block, &[va, vb]) as i32
+    });
+    let r = super::array::new_array_autoreleased(m, &keys);
+    m.ret_u32(r);
+}
+
+fn dictionary_with_url(m: &mut Machine) {
+    let (cls, _sel, url): (Class, Sel, Id) = m.args();
+    let r = if url_path_on_disk(m, url).is_some() {
+        let guest = msg(m, url, "path", &[]);
+        msg(m, cls, "dictionaryWithContentsOfFile:", &[guest])
+    } else {
+        NIL
+    };
+    m.ret_u32(r);
+}

@@ -5,6 +5,7 @@ use crate::objc::{self, free_object, msg, ClassTemplate, Class, Id, Sel, NIL};
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
+use crate::objc::CategoryTemplate;
 
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -948,3 +949,59 @@ mod tests {
         assert_eq!(b.call_u32("_CFDateFormatterCopyProperty", &[f, tzk]), zone);
     }
 }
+
+fn formatter_parse(m: &mut Machine, this: Id, text: Id) -> Id {
+    if text == NIL {
+        return NIL;
+    }
+    if objc::is_kind_of(m, this, "NSDateFormatter") {
+        msg(m, this, "dateFromString:", &[text])
+    } else if objc::is_kind_of(m, this, "NSNumberFormatter") {
+        msg(m, this, "numberFromString:", &[text])
+    } else {
+        let name = { let c = objc::isa(m, this); m.objc.class_name(c).to_string() };
+        m.crash(&format!("-[{name} getObjectValue:forString:...] is not implemented for this formatter class yet"))
+    }
+}
+
+fn formatter_get_object_range(m: &mut Machine) {
+    let (this, _sel, out, text, _range, err): (Id, Sel, GuestPtr, Id, GuestPtr, GuestPtr) = m.args();
+    let v = formatter_parse(m, this, text);
+    if v != NIL {
+        if out != 0 {
+            m.mem_mut().write_u32(out, v);
+        }
+        m.ret_bool(true);
+    } else {
+        if err != 0 {
+            let e = super::error::new_error(m, "NSCocoaErrorDomain", 2048, "The value is invalid.");
+            m.mem_mut().write_u32(err, e);
+        }
+        m.ret_bool(false);
+    }
+}
+
+fn formatter_get_object_desc(m: &mut Machine) {
+    let (this, _sel, out, text, desc): (Id, Sel, GuestPtr, Id, GuestPtr) = m.args();
+    let v = formatter_parse(m, this, text);
+    if v != NIL {
+        if out != 0 {
+            m.mem_mut().write_u32(out, v);
+        }
+        m.ret_bool(true);
+    } else {
+        if desc != 0 {
+            let d = new_autoreleased(m, "Invalid value");
+            m.mem_mut().write_u32(desc, d);
+        }
+        m.ret_bool(false);
+    }
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "NSFormatter",
+        class_methods: &[],
+        instance_methods: &[("getObjectValue:forString:range:error:", formatter_get_object_range), ("getObjectValue:forString:errorDescription:", formatter_get_object_desc)],
+    },
+];

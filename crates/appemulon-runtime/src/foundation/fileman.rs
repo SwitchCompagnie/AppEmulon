@@ -2,6 +2,11 @@ use super::string::{new_autoreleased, path_append, to_rust};
 use crate::objc::{self, alloc_object, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
+use crate::objc::msg;
+use crate::objc::msg_class;
+use crate::objc::CategoryTemplate;
+use super::util::file_path;
+use super::util::string_with_fs_representation;
 
 fn default_manager(m: &mut Machine) {
     let (cls, _sel): (Class, Sel) = m.args();
@@ -574,3 +579,169 @@ pub const EXTRA_CATEGORIES: &[crate::objc::CategoryTemplate] = &[crate::objc::Ca
     class_methods: &[],
     instance_methods: &[("attributesOfFileSystemForPath:error:", filesystem_attributes), ("URLForDirectory:inDomain:appropriateForURL:create:error:", url_for_directory)],
 }];
+
+fn fm_contents_url(m: &mut Machine) {
+    let (this, _sel, url, _keys, opts, err): (Id, Sel, Id, Id, u32, GuestPtr) = m.args();
+    let path = file_path(m, url, "contentsOfDirectoryAtURL:includingPropertiesForKeys:options:error:");
+    let names = msg(m, this, "contentsOfDirectoryAtPath:error:", &[path, err]);
+    if names == NIL {
+        m.ret_u32(NIL);
+        return;
+    }
+    let mut out = Vec::new();
+    for n in super::array::items_of(m, names) {
+        let t = to_rust(m, n);
+        if opts & 4 != 0 && t.starts_with('.') {
+            continue;
+        }
+        let full = msg(m, path, "stringByAppendingPathComponent:", &[n]);
+        out.push(msg_class(m, "NSURL", "fileURLWithPath:", &[full]));
+    }
+    let r = super::array::new_array_autoreleased(m, &out);
+    m.ret_u32(r);
+}
+
+fn fm_create_dir_url(m: &mut Machine) {
+    let (this, _sel, url, inter, attrs, err): (Id, Sel, Id, u32, Id, GuestPtr) = m.args();
+    let path = file_path(m, url, "createDirectoryAtURL:withIntermediateDirectories:attributes:error:");
+    let r = msg(m, this, "createDirectoryAtPath:withIntermediateDirectories:attributes:error:", &[path, inter & 0xff, attrs, err]);
+    m.ret_bool(r & 0xff != 0);
+}
+
+fn fm_move_url(m: &mut Machine) {
+    let (this, _sel, from, to, err): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let a = file_path(m, from, "moveItemAtURL:toURL:error:");
+    let b = file_path(m, to, "moveItemAtURL:toURL:error:");
+    let r = msg(m, this, "moveItemAtPath:toPath:error:", &[a, b, err]);
+    m.ret_bool(r & 0xff != 0);
+}
+
+fn fm_copy_url(m: &mut Machine) {
+    let (this, _sel, from, to, err): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let a = file_path(m, from, "copyItemAtURL:toURL:error:");
+    let b = file_path(m, to, "copyItemAtURL:toURL:error:");
+    let r = msg(m, this, "copyItemAtPath:toPath:error:", &[a, b, err]);
+    m.ret_bool(r & 0xff != 0);
+}
+
+fn fm_remove_url(m: &mut Machine) {
+    let (this, _sel, url, err): (Id, Sel, Id, GuestPtr) = m.args();
+    let a = file_path(m, url, "removeItemAtURL:error:");
+    let r = msg(m, this, "removeItemAtPath:error:", &[a, err]);
+    m.ret_bool(r & 0xff != 0);
+}
+
+fn fm_enumerator_url(m: &mut Machine) {
+    let (this, _sel, url, _keys, opts, _handler): (Id, Sel, Id, Id, u32, GuestPtr) = m.args();
+    let path = file_path(m, url, "enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:");
+    let subs = msg(m, this, "subpathsAtPath:", &[path]);
+    let mut out = Vec::new();
+    if subs != NIL {
+        for n in super::array::items_of(m, subs) {
+            let t = to_rust(m, n);
+            if opts & 1 != 0 && t.contains('/') {
+                continue;
+            }
+            if opts & 4 != 0 && t.split('/').any(|c| c.starts_with('.')) {
+                continue;
+            }
+            let full = msg(m, path, "stringByAppendingPathComponent:", &[n]);
+            out.push(msg_class(m, "NSURL", "fileURLWithPath:", &[full]));
+        }
+    }
+    let r = super::enumerator::new_enumerator(m, out);
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "NSFileManager",
+        class_methods: &[],
+        instance_methods: &[
+            ("contentsOfDirectoryAtURL:includingPropertiesForKeys:options:error:", fm_contents_url),
+            ("createDirectoryAtURL:withIntermediateDirectories:attributes:error:", fm_create_dir_url),
+            ("moveItemAtURL:toURL:error:", fm_move_url),
+            ("copyItemAtURL:toURL:error:", fm_copy_url),
+            ("removeItemAtURL:error:", fm_remove_url),
+            ("enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:", fm_enumerator_url),
+        ],
+    },
+    CategoryTemplate {
+        class: "NSFileManager",
+        class_methods: &[],
+        instance_methods: &[
+            ("URLsForDirectory:inDomains:", fm_urls_for_directory),
+            ("setAttributes:ofItemAtPath:error:", fm_set_attributes),
+            ("fileSystemRepresentationWithPath:", fm_fs_representation),
+            ("stringWithFileSystemRepresentation:length:", string_with_fs_representation),
+            ("URLForUbiquityContainerIdentifier:", fm_no_ubiquity),
+            ("ubiquityIdentityToken", fm_no_ubiquity_token),
+        ],
+    },
+];
+
+fn fm_fs_representation(m: &mut Machine) {
+    let (_this, _sel, path): (Id, Sel, Id) = m.args();
+    let r = msg(m, path, "fileSystemRepresentation", &[]);
+    m.ret_u32(r);
+}
+
+fn fm_urls_for_directory(m: &mut Machine) {
+    let (this, _sel, dir, domain): (Id, Sel, u32, u32) = m.args();
+    let sel = objc::sel(m, "URLForDirectory:inDomain:appropriateForURL:create:error:");
+    let u = objc::msg_send(m, this, sel, &[dir, domain, NIL, 0, 0]).0;
+    let list = if u == NIL { Vec::new() } else { vec![u] };
+    let r = super::array::new_array_autoreleased(m, &list);
+    m.ret_u32(r);
+}
+
+fn fm_set_attributes(m: &mut Machine) {
+    let (_this, _sel, attrs, path, err): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let p = to_rust(m, path);
+    let Some(hp) = m.fs.resolve(&p) else {
+        set_error(m, err, 4, "The file doesn't exist.");
+        m.ret_bool(false);
+        return;
+    };
+    if !hp.host.exists() {
+        set_error(m, err, 4, "The file doesn't exist.");
+        m.ret_bool(false);
+        return;
+    }
+    for (k, v) in super::dictionary::entries(m, attrs) {
+        let key = to_rust(m, k);
+        match key.as_str() {
+            "NSFileProtectionKey" | "NSFileExtendedAttributes" | "NSFilePosixPermissions" | "NSFileOwnerAccountName" | "NSFileGroupOwnerAccountName" => {}
+            "NSFileOwnerAccountID" | "NSFileGroupOwnerAccountID" => {
+                let id = super::number::number_of(m, v).map(|n| n.as_i64()).unwrap_or(-1);
+                if id != 501 {
+                    set_error(m, err, 513, "You don't have permission to change the owner of the file.");
+                    m.ret_bool(false);
+                    return;
+                }
+            }
+            "NSFileModificationDate" => {
+                let t = super::date::interval_of(m, v) + 978_307_200.0;
+                let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(t.max(0.0));
+                let ok = std::fs::File::options().write(true).open(&hp.host).and_then(|f| f.set_modified(when)).is_ok();
+                if !ok {
+                    set_error(m, err, 513, "You don't have permission to modify the file.");
+                    m.ret_bool(false);
+                    return;
+                }
+            }
+            other => m.crash(&format!("-[NSFileManager setAttributes:ofItemAtPath:error:] with the attribute {other} is not implemented")),
+        }
+    }
+    m.ret_bool(true);
+}
+
+fn fm_no_ubiquity(m: &mut Machine) {
+    let (_this, _sel, _ident): (Id, Sel, Id) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn fm_no_ubiquity_token(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}

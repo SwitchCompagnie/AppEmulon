@@ -264,7 +264,7 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
 ];
 
 pub fn category_lists() -> Vec<&'static [objc::CategoryTemplate]> {
-    vec![foundation::extras::CATEGORIES, foundation::io::CATEGORIES, foundation::kvc::CATEGORIES, foundation::more::CATEGORIES, foundation::more2::CATEGORIES, foundation::more3::CATEGORIES, foundation::more4::CATEGORIES, uikit::more::CATEGORIES2, foundation::fileman::EXTRA_CATEGORIES, uikit::more3::CATEGORIES, uikit::CATEGORIES, uikit::extras::CATEGORIES, movieplayer::CATEGORIES]
+    vec![foundation::io::CATEGORIES, foundation::kvc::CATEGORIES, foundation::indexset::CATEGORIES, foundation::array::CATEGORIES, foundation::dictionary::CATEGORIES, foundation::string::CATEGORIES, foundation::bundle::CATEGORIES, foundation::data::CATEGORIES, foundation::date::CATEGORIES, foundation::timer::CATEGORIES, foundation::formatter::CATEGORIES, foundation::number::CATEGORIES, foundation::set::CATEGORIES, foundation::timezone::CATEGORIES, foundation::url::CATEGORIES, foundation::object::CATEGORIES, foundation::fileman::CATEGORIES, foundation::locale::CATEGORIES, foundation::orderedset::CATEGORIES, foundation::coder::CATEGORIES, foundation::charset::CATEGORIES, foundation::error::CATEGORIES, foundation::urlparts::CATEGORIES, foundation::urlresponse::CATEGORIES, uikit::more::CATEGORIES2, foundation::fileman::EXTRA_CATEGORIES, uikit::more3::CATEGORIES, uikit::CATEGORIES, uikit::extras::CATEGORIES, movieplayer::CATEGORIES]
 }
 
 pub fn class_lists() -> Vec<&'static [ClassTemplate]> {

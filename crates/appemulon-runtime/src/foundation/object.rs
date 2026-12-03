@@ -4,6 +4,8 @@ use crate::objc::{
 };
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
+use super::string::to_rust;
+use crate::objc::CategoryTemplate;
 
 fn class_alloc(m: &mut Machine) {
     let (cls, _sel): (Class, Sel) = m.args();
@@ -530,3 +532,41 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+fn perform_on_thread_modes(m: &mut Machine) {
+    let (this, _sel, s, thread, arg, wait, _modes): (Id, Sel, Sel, Id, Id, bool, Id) = m.args();
+    let sel = objc::sel(m, "performSelector:onThread:withObject:waitUntilDone:");
+    super::thread::tail_send(m, this, sel, &[s, thread, arg, wait as u32]);
+}
+
+fn remove_observer_context(m: &mut Machine) {
+    let (this, _sel, observer, path, _ctx): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let sel = objc::sel(m, "removeObserver:forKeyPath:");
+    super::thread::tail_send(m, this, sel, &[observer, path]);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "NSObject",
+        class_methods: &[],
+        instance_methods: &[("performSelector:onThread:withObject:waitUntilDone:modes:", perform_on_thread_modes), ("removeObserver:forKeyPath:context:", remove_observer_context)],
+    },
+    CategoryTemplate { class: "NSObject", class_methods: &[], instance_methods: &[("valueForUndefinedKey:", value_for_undefined), ("setValue:forUndefinedKey:", set_value_for_undefined)] },
+];
+
+fn undefined_key(m: &mut Machine, this: Id, key: Id, setter: bool) -> ! {
+    let cls = m.objc.class_name(objc::isa(m, this)).to_string();
+    let k = if key == NIL { "(null)".to_string() } else { to_rust(m, key) };
+    let what = if setter { "setValue:forUndefinedKey:" } else { "valueForUndefinedKey:" };
+    objc::raise_exception(m, "NSUnknownKeyException", &format!("[<{cls} {this:#x}> {what}]: this class is not key value coding-compliant for the key {k}."))
+}
+
+fn value_for_undefined(m: &mut Machine) {
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    undefined_key(m, this, key, false);
+}
+
+fn set_value_for_undefined(m: &mut Machine) {
+    let (this, _sel, _v, key): (Id, Sel, Id, Id) = m.args();
+    undefined_key(m, this, key, true);
+}

@@ -3,6 +3,8 @@ use super::string::{new_autoreleased, to_rust};
 use crate::libc::time::civil_from_days;
 use crate::objc::{self, alloc_object, autorelease, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
+use crate::objc::msg;
+use crate::objc::CategoryTemplate;
 
 pub const LOCALE_ID: &str = "en_US";
 
@@ -740,4 +742,16 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("numberFromString:", number_from_string),
         ],
     },
+];
+
+fn locale_with_identifier(m: &mut Machine) {
+    let (cls, _sel, ident): (Class, Sel, Id) = m.args();
+    let o = msg(m, cls, "alloc", &[]);
+    let o = msg(m, o, "initWithLocaleIdentifier:", &[ident]);
+    let r = objc::autorelease(m, o);
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate { class: "NSLocale", class_methods: &[("localeWithLocaleIdentifier:", locale_with_identifier)], instance_methods: &[] },
 ];

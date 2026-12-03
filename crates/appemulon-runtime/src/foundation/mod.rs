@@ -11,9 +11,13 @@ pub mod defaults;
 pub mod dictionary;
 pub mod enumerator;
 pub mod error;
-pub mod extras;
 pub mod exception;
 pub mod fileman;
+pub mod indexset;
+pub mod textenc;
+pub mod timer;
+pub mod urlparts;
+pub mod urlresponse;
 pub mod filecoord;
 pub mod fetched;
 pub mod momodel;
@@ -37,10 +41,6 @@ pub mod string;
 pub mod thread;
 pub mod io;
 pub mod kvc;
-pub mod more;
-pub mod more2;
-pub mod more3;
-pub mod more4;
 pub mod orderedset;
 pub mod json;
 pub mod regex;
@@ -635,7 +635,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     ops::CLASSES,
     netobj::CLASSES,
     io::CLASSES,
-    more::CLASSES,
+    indexset::CLASSES,
     orderedset::CLASSES,
     json::CLASSES,
     regex::CLASSES,

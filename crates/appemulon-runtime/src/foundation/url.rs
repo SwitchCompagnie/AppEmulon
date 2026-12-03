@@ -2,6 +2,8 @@ use super::string::{new_autoreleased, to_rust};
 use crate::objc::{self, alloc_object, autorelease, free_object, msg, msg_class, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
+use crate::objc::CategoryTemplate;
+use super::util::set_error;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct UrlData {
@@ -1075,3 +1077,182 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[],
     },
 ];
+
+fn url_init_scheme_host_path(m: &mut Machine) {
+    let (this, _sel, scheme, host, path): (Id, Sel, Id, Id, Id) = m.args();
+    let s = to_rust(m, scheme);
+    let h = if host == NIL { String::new() } else { to_rust(m, host) };
+    let p = to_rust(m, path);
+    if !p.starts_with('/') {
+        objc::raise_exception(m, "NSInvalidArgumentException", &format!("-[NSURL initWithScheme:host:path:]: path {p} should be absolute"));
+    }
+    let text = new_autoreleased(m, &format!("{s}://{h}{p}"));
+    let r = msg(m, this, "initWithString:", &[text]);
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate { class: "NSURL", class_methods: &[], instance_methods: &[("initWithScheme:host:path:", url_init_scheme_host_path)] },
+    CategoryTemplate {
+        class: "NSURL",
+        class_methods: &[("fileURLWithPathComponents:", c_file_url_components)],
+        instance_methods: &[
+            ("URLByAppendingPathComponent:isDirectory:", url_append_dir),
+            ("URLByDeletingLastPathComponent", url_deleting_last),
+            ("URLByStandardizingPath", url_standardizing),
+            ("port", url_port),
+            ("user", url_user),
+            ("password", url_password),
+        ],
+    },
+    CategoryTemplate { class: "NSURL", class_methods: &[], instance_methods: &[("checkResourceIsReachableAndReturnError:", url_check_reachable)] },
+];
+
+fn url_append_dir(m: &mut Machine) {
+    let (this, _sel, comp, dir): (Id, Sel, Id, u32) = m.args();
+    let u = msg(m, this, "URLByAppendingPathComponent:", &[comp]);
+    let r = if dir & 0xff != 0 {
+        let s = msg(m, u, "absoluteString", &[]);
+        let t = to_rust(m, s);
+        if t.ends_with('/') {
+            u
+        } else {
+            let cls = objc::class_named(m, "NSURL");
+            let ns = new_autoreleased(m, &format!("{t}/"));
+            msg(m, cls, "URLWithString:", &[ns])
+        }
+    } else {
+        u
+    };
+    m.ret_u32(r);
+}
+
+fn url_with_path_string(m: &mut Machine, this: Id, path: &str) -> Id {
+    if msg(m, this, "isFileURL", &[]) & 0xff != 0 {
+        let p = new_autoreleased(m, path);
+        let dir = path.ends_with('/') as u32;
+        msg_class(m, "NSURL", "fileURLWithPath:isDirectory:", &[p, dir])
+    } else {
+        let s = msg(m, this, "absoluteString", &[]);
+        let t = to_rust(m, s);
+        let scheme_end = t.find("://").map(|i| i + 3).unwrap_or(0);
+        let host_end = t[scheme_end..].find('/').map(|i| i + scheme_end).unwrap_or(t.len());
+        let full = format!("{}{}", &t[..host_end], path);
+        let ns = new_autoreleased(m, &full);
+        msg_class(m, "NSURL", "URLWithString:", &[ns])
+    }
+}
+
+fn url_deleting_last(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let p = msg(m, this, "path", &[]);
+    let path = if p == NIL { String::new() } else { to_rust(m, p) };
+    let parent = super::string::deleting_last_component(&path);
+    let parent = if parent.is_empty() { "/".to_string() } else if parent.ends_with('/') { parent } else { format!("{parent}/") };
+    let r = url_with_path_string(m, this, &parent);
+    m.ret_u32(r);
+}
+
+fn url_standardizing(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let p = msg(m, this, "path", &[]);
+    let path = if p == NIL { String::new() } else { to_rust(m, p) };
+    let mut parts: Vec<&str> = Vec::new();
+    for c in path.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            x => parts.push(x),
+        }
+    }
+    let mut out = format!("/{}", parts.join("/"));
+    if path.ends_with('/') && out != "/" {
+        out.push('/');
+    }
+    let r = url_with_path_string(m, this, &out);
+    m.ret_u32(r);
+}
+
+fn c_file_url_components(m: &mut Machine) {
+    let (_cls, _sel, comps): (Class, Sel, Id) = m.args();
+    let items = super::array::items_of(m, comps);
+    let mut path = String::new();
+    for (i, c) in items.iter().enumerate() {
+        let t = to_rust(m, *c);
+        path = if i == 0 { t } else { super::string::path_append(&path, &t) };
+    }
+    let p = new_autoreleased(m, &path);
+    let r = msg_class(m, "NSURL", "fileURLWithPath:", &[p]);
+    m.ret_u32(r);
+}
+
+fn authority(m: &mut Machine, url: Id) -> Option<String> {
+    let s = msg(m, url, "absoluteString", &[]);
+    let t = to_rust(m, s);
+    let start = t.find("://")? + 3;
+    let rest = &t[start..];
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    Some(rest[..end].to_string())
+}
+
+fn url_port(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let a = authority(m, this).unwrap_or_default();
+    let host_port = a.rsplit('@').next().unwrap_or("");
+    let after = match host_port.rfind(']') {
+        Some(i) => &host_port[i + 1..],
+        None => host_port,
+    };
+    let r = match after.rfind(':').map(|i| &after[i + 1..]).and_then(|p| p.parse::<i64>().ok()) {
+        Some(p) => super::number::new_number_autoreleased(m, super::number::NumberData::Int(p)),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn userinfo_part(m: &mut Machine, this: Id, index: usize) -> Id {
+    let a = authority(m, this).unwrap_or_default();
+    let Some(at) = a.rfind('@') else { return NIL };
+    let info = &a[..at];
+    let part = match index {
+        0 => info.split(':').next(),
+        _ => info.split_once(':').map(|x| x.1),
+    };
+    match part {
+        Some(p) => {
+            let decoded = super::string::unescape_percent(p).unwrap_or_else(|| p.to_string());
+            new_autoreleased(m, &decoded)
+        }
+        None => NIL,
+    }
+}
+
+fn url_user(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = userinfo_part(m, this, 0);
+    m.ret_u32(r);
+}
+
+fn url_password(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = userinfo_part(m, this, 1);
+    m.ret_u32(r);
+}
+
+fn url_check_reachable(m: &mut Machine) {
+    let (this, _sel, err): (Id, Sel, GuestPtr) = m.args();
+    if msg(m, this, "isFileURL", &[]) & 0xff == 0 {
+        let s = msg(m, this, "absoluteString", &[]);
+        let t = to_rust(m, s);
+        m.crash(&format!("-[NSURL checkResourceIsReachableAndReturnError:] for the non-file URL {t} is not implemented"));
+    }
+    let path = msg(m, this, "path", &[]);
+    let fm = msg_class(m, "NSFileManager", "defaultManager", &[]);
+    let ok = msg(m, fm, "fileExistsAtPath:", &[path]) & 0xff != 0;
+    if !ok {
+        set_error(m, err, 260, "The file couldn't be opened because there is no such file.");
+    }
+    m.ret_bool(ok);
+}

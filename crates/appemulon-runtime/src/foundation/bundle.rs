@@ -1,6 +1,8 @@
 use super::string::{new_autoreleased, path_append, to_rust};
 use crate::objc::{self, alloc_object, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
+use crate::objc::msg;
+use crate::objc::CategoryTemplate;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct BundleData {
@@ -582,5 +584,33 @@ fn class_named(m: &mut Machine) {
     let in_app = cls != 0 && super::class_in_app(m, cls);
     let system = root_of(m, this).starts_with("/System/Library/Frameworks/");
     let r = if (is_main(m, this) && in_app) || (system && cls != 0 && !in_app) { cls } else { NIL };
+    m.ret_u32(r);
+}
+
+fn bundle_preferred_from_array(m: &mut Machine) {
+    let (_cls, _sel, arr): (Class, Sel, Id) = m.args();
+    let items = super::array::items_of(m, arr);
+    let names: Vec<String> = items.iter().map(|i| to_rust(m, *i)).collect();
+    let dev = m.bundle.string("CFBundleDevelopmentRegion").unwrap_or("en").to_string();
+    let mut pick = None;
+    for want in ["en", "English", "en_US", dev.as_str(), "Base"] {
+        if let Some(i) = names.iter().position(|n| n == want) {
+            pick = Some(i);
+            break;
+        }
+    }
+    let chosen: Vec<Id> = pick.or(if items.is_empty() { None } else { Some(0) }).map(|i| vec![items[i]]).unwrap_or_default();
+    let r = super::array::new_array_autoreleased(m, &chosen);
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate { class: "NSBundle", class_methods: &[("preferredLocalizationsFromArray:", bundle_preferred_from_array)], instance_methods: &[] },
+    CategoryTemplate { class: "NSBundle", class_methods: &[("bundleForClass:", bundle_for_class)], instance_methods: &[] },
+];
+
+fn bundle_for_class(m: &mut Machine) {
+    let (cls, _sel, _c): (Class, Sel, Class) = m.args();
+    let r = msg(m, cls, "mainBundle", &[]);
     m.ret_u32(r);
 }

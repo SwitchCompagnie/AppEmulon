@@ -2,6 +2,13 @@ use super::util::{describe, obj_equal, obj_hash, release_all};
 use crate::abi::VaList;
 use crate::objc::{self, alloc_object, autorelease, free_object, isa, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
+use crate::objc::msg;
+use crate::objc::CategoryTemplate;
+use appemulon_cpu::GuestPtr;
+use super::util::description_with_locale;
+use crate::objc::msg_class;
+use super::array::call_block;
+use super::util::new_stop;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct SetData {
@@ -390,3 +397,193 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[("countForObject:", count_for_object)],
     },
 ];
+
+fn set_items(m: &mut Machine, s: Id) -> Vec<Id> {
+    super::set::items_of(m, s)
+}
+
+fn contains_item(m: &mut Machine, list: &[Id], o: Id) -> bool {
+    list.iter().any(|x| obj_equal(m, *x, o))
+}
+
+fn intersect_set(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let mine = set_items(m, this);
+    let theirs = set_items(m, other);
+    for o in mine {
+        if !contains_item(m, &theirs, o) {
+            msg(m, this, "removeObject:", &[o]);
+        }
+    }
+}
+
+fn is_subset(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let mine = set_items(m, this);
+    let theirs = set_items(m, other);
+    let r = mine.iter().all(|o| contains_item(m, &theirs, *o));
+    m.ret_bool(r);
+}
+
+fn is_equal_to_set(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    if other == NIL {
+        m.ret_bool(false);
+        return;
+    }
+    let mine = set_items(m, this);
+    let theirs = set_items(m, other);
+    let r = mine.len() == theirs.len() && mine.iter().all(|o| contains_item(m, &theirs, *o));
+    m.ret_bool(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "NSSet",
+        class_methods: &[],
+        instance_methods: &[("descriptionWithLocale:", description_with_locale), ("isEqualToSet:", is_equal_to_set), ("isSubsetOfSet:", is_subset)],
+    },
+    CategoryTemplate { class: "NSMutableSet", class_methods: &[], instance_methods: &[("intersectSet:", intersect_set)] },
+    CategoryTemplate { class: "NSSet", class_methods: &[], instance_methods: &[
+            ("setByAddingObjectsFromArray:", set_adding_array),
+            ("setByAddingObject:", set_adding_object),
+            ("setByAddingObjectsFromSet:", set_adding_set),
+            ("objectsPassingTest:", set_objects_passing),
+            ("objectsWithOptions:passingTest:", set_objects_options_passing),
+            ("enumerateObjectsUsingBlock:", set_enumerate_block),
+            ("enumerateObjectsWithOptions:usingBlock:", set_enumerate_options),
+        ] },
+    CategoryTemplate {
+        class: "NSSet",
+        class_methods: &[],
+        instance_methods: &[("intersectsSet:", set_intersects), ("initWithSet:copyItems:", set_init_with_set_copy)],
+    },
+    CategoryTemplate { class: "NSMutableSet", class_methods: &[], instance_methods: &[("setSet:", set_set_set)] },
+];
+
+fn set_passing(m: &mut Machine, this: Id, block: GuestPtr) -> Id {
+    let items = super::set::items_of(m, this);
+    let stop = new_stop(m);
+    let mut kept = Vec::new();
+    for o in items {
+        if call_block(m, block, &[o, stop]) & 0xff != 0 {
+            kept.push(o);
+        }
+        if m.mem().read_u8(stop) != 0 {
+            break;
+        }
+    }
+    m.heap.free(stop);
+    let arr = super::array::new_array_autoreleased(m, &kept);
+    msg_class(m, "NSSet", "setWithArray:", &[arr])
+}
+
+fn set_objects_passing(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let r = set_passing(m, this, block);
+    m.ret_u32(r);
+}
+
+fn set_objects_options_passing(m: &mut Machine) {
+    let (this, _sel, _opts, block): (Id, Sel, u32, GuestPtr) = m.args();
+    let r = set_passing(m, this, block);
+    m.ret_u32(r);
+}
+
+fn set_enumerate(m: &mut Machine, this: Id, block: GuestPtr) {
+    let items = super::set::items_of(m, this);
+    let stop = new_stop(m);
+    for o in items {
+        call_block(m, block, &[o, stop]);
+        if m.mem().read_u8(stop) != 0 {
+            break;
+        }
+    }
+    m.heap.free(stop);
+}
+
+fn set_enumerate_block(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    set_enumerate(m, this, block);
+}
+
+fn set_enumerate_options(m: &mut Machine) {
+    let (this, _sel, _opts, block): (Id, Sel, u32, GuestPtr) = m.args();
+    set_enumerate(m, this, block);
+}
+
+fn set_adding_array(m: &mut Machine) {
+    let (this, _sel, arr): (Id, Sel, Id) = m.args();
+    let s = msg(m, this, "mutableCopy", &[]);
+    if arr != NIL {
+        msg(m, s, "addObjectsFromArray:", &[arr]);
+    }
+    let r = msg(m, s, "copy", &[]);
+    objc::release(m, s);
+    let r = objc::autorelease(m, r);
+    m.ret_u32(r);
+}
+
+fn set_adding_object(m: &mut Machine) {
+    let (this, _sel, obj): (Id, Sel, Id) = m.args();
+    let s = msg(m, this, "mutableCopy", &[]);
+    if obj != NIL {
+        msg(m, s, "addObject:", &[obj]);
+    }
+    let r = msg(m, s, "copy", &[]);
+    objc::release(m, s);
+    let r = objc::autorelease(m, r);
+    m.ret_u32(r);
+}
+
+fn set_adding_set(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let s = msg(m, this, "mutableCopy", &[]);
+    if other != NIL {
+        msg(m, s, "unionSet:", &[other]);
+    }
+    let r = msg(m, s, "copy", &[]);
+    objc::release(m, s);
+    let r = objc::autorelease(m, r);
+    m.ret_u32(r);
+}
+
+fn set_intersects(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let items = if other == NIL { Vec::new() } else { super::set::items_of(m, other) };
+    let mut r = false;
+    for o in items {
+        if msg(m, this, "containsObject:", &[o]) & 0xff != 0 {
+            r = true;
+            break;
+        }
+    }
+    m.ret_bool(r);
+}
+
+fn set_init_with_set_copy(m: &mut Machine) {
+    let (this, _sel, other, copy): (Id, Sel, Id, bool) = m.args();
+    let items = if other == NIL { Vec::new() } else { super::set::items_of(m, other) };
+    let arr = if copy {
+        let mut copies = Vec::with_capacity(items.len());
+        for o in items {
+            copies.push(msg(m, o, "copy", &[]));
+        }
+        let a = super::array::new_array_autoreleased(m, &copies);
+        crate::foundation::util::release_all(m, &copies);
+        a
+    } else {
+        super::array::new_array_autoreleased(m, &items)
+    };
+    let r = msg(m, this, "initWithArray:", &[arr]);
+    m.ret_u32(r);
+}
+
+fn set_set_set(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let items = if other == NIL { Vec::new() } else { super::set::items_of(m, other) };
+    let arr = super::array::new_array(m, &items);
+    msg(m, this, "removeAllObjects", &[]);
+    msg(m, this, "addObjectsFromArray:", &[arr]);
+    objc::release(m, arr);
+}

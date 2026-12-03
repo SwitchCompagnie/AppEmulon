@@ -5,6 +5,11 @@ use crate::objc::{
 };
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
+use crate::objc::CategoryTemplate;
+use super::util::file_path;
+use super::util::call_block;
+use super::util::new_stop;
+use super::util::string_with_fs_representation;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct StringData {
@@ -1680,4 +1685,561 @@ mod tilde_tests {
         let r = b.msg(s, "stringByStandardizingPath", &[]);
         assert_eq!(b.to_string(r).unwrap(), format!("{home}/tmp"));
     }
+}
+
+fn string_path_with_components(m: &mut Machine) {
+    let (_cls, _sel, comps): (Class, Sel, Id) = m.args();
+    let items = super::array::items_of(m, comps);
+    let mut out = String::new();
+    for it in items {
+        let c = to_rust(m, it);
+        if c.is_empty() {
+            continue;
+        }
+        if c == "/" && out.is_empty() {
+            out.push('/');
+            continue;
+        }
+        out = if out.is_empty() { c.trim_end_matches('/').to_string() } else { path_append(&out, c.trim_matches('/')) };
+    }
+    let r = new_autoreleased(m, &out);
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate { class: "NSString", class_methods: &[("pathWithComponents:", string_path_with_components)], instance_methods: &[] },
+    CategoryTemplate {
+        class: "NSString",
+        class_methods: &[("stringWithContentsOfURL:encoding:error:", string_with_url_encoding), ("stringWithContentsOfURL:usedEncoding:error:", string_with_url_used_encoding)],
+        instance_methods: &[
+            ("cString", c_string),
+            ("compare:options:range:", compare_options_range),
+            ("compare:options:range:locale:", compare_options_range_locale),
+            ("initWithContentsOfFile:usedEncoding:error:", init_with_file_used_encoding),
+            ("initWithContentsOfURL:encoding:error:", init_with_url_encoding),
+        ],
+    },
+    CategoryTemplate { class: "NSString", class_methods: &[], instance_methods: &[("canBeConvertedToEncoding:", string_can_convert), ("writeToURL:atomically:encoding:error:", string_write_url)] },
+    CategoryTemplate {
+        class: "NSString",
+        class_methods: &[("stringWithFileSystemRepresentation:length:", string_with_fs_representation)],
+        instance_methods: &[
+            ("containsString:", string_contains),
+            ("rangeOfComposedCharacterSequenceAtIndex:", composed_at_index),
+            ("rangeOfComposedCharacterSequencesForRange:", composed_for_range),
+            ("enumerateLinesUsingBlock:", string_enumerate_lines),
+            ("enumerateSubstringsInRange:options:usingBlock:", string_enumerate_substrings),
+            ("stringByRemovingPercentEncoding", string_removing_percent),
+            ("stringByResolvingSymlinksInPath", string_resolving_symlinks),
+            ("lowercaseStringWithLocale:", string_lowercase_locale),
+        ],
+    },
+    CategoryTemplate {
+        class: "NSString",
+        class_methods: &[("defaultCStringEncoding", default_cstring_encoding)],
+        instance_methods: &[
+            ("initWithCString:", init_with_cstring),
+            ("initWithBytesNoCopy:length:encoding:freeWhenDone:", init_with_bytes_no_copy),
+            ("initWithCharactersNoCopy:length:freeWhenDone:", init_with_characters_no_copy),
+            ("stringByPaddingToLength:withString:startingAtIndex:", padding),
+        ],
+    },
+];
+
+fn c_string(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = msg(m, this, "UTF8String", &[]);
+    m.ret_u32(r);
+}
+
+fn compare_options_range(m: &mut Machine) {
+    let (this, _sel, other, opts, loc, len): (Id, Sel, Id, u32, u32, u32) = m.args();
+    let sub = msg(m, this, "substringWithRange:", &[loc, len]);
+    let r = msg(m, sub, "compare:options:", &[other, opts]);
+    m.ret_u32(r);
+}
+
+fn compare_options_range_locale(m: &mut Machine) {
+    let (this, _sel, other, opts, loc, len, _locale): (Id, Sel, Id, u32, u32, u32, Id) = m.args();
+    let r = msg(m, this, "compare:options:range:", &[other, opts, loc, len]);
+    m.ret_u32(r);
+}
+
+fn read_with_detected_encoding(m: &mut Machine, this: Id, path: Id, used: GuestPtr, err: GuestPtr) -> Id {
+    let p = to_rust(m, path);
+    let bytes = m.fs.resolve(&p).and_then(|h| std::fs::read(h.host).ok());
+    let enc = match bytes.as_deref() {
+        Some([0xff, 0xfe, ..]) | Some([0xfe, 0xff, ..]) => 10,
+        Some(b) if std::str::from_utf8(b).is_ok() => 4,
+        Some(_) => 5,
+        None => 4,
+    };
+    let r = msg(m, this, "initWithContentsOfFile:encoding:error:", &[path, enc, err]);
+    if r != NIL && used != 0 {
+        m.mem_mut().write_u32(used, enc);
+    }
+    r
+}
+
+fn init_with_file_used_encoding(m: &mut Machine) {
+    let (this, _sel, path, used, err): (Id, Sel, Id, GuestPtr, GuestPtr) = m.args();
+    let r = read_with_detected_encoding(m, this, path, used, err);
+    m.ret_u32(r);
+}
+
+enum UrlSource {
+    File(Id),
+    Bytes(Vec<u8>),
+    Failed,
+    Blocked,
+}
+
+fn url_source(m: &mut Machine, url: Id, err: GuestPtr) -> UrlSource {
+    match crate::net::urlconn::contents_of_url(m, url) {
+        crate::net::urlconn::Contents::Blocked => UrlSource::Blocked,
+        crate::net::urlconn::Contents::Done(Ok(b)) => UrlSource::Bytes(b),
+        crate::net::urlconn::Contents::Done(Err(f)) => {
+            if err != 0 {
+                let e = crate::net::urlconn::error_object(m, &f);
+                m.mem_mut().write_u32(err, e);
+            }
+            UrlSource::Failed
+        }
+        crate::net::urlconn::Contents::NotRemote => match url_path_or_error(m, url, err) {
+            Some(p) => UrlSource::File(p),
+            None => UrlSource::Failed,
+        },
+    }
+}
+
+fn string_from_bytes(m: &mut Machine, this: Id, bytes: &[u8], enc: u32, err: GuestPtr) -> Id {
+    let d = super::data::new_data_autoreleased(m, bytes);
+    let r = msg(m, this, "initWithData:encoding:", &[d, enc]);
+    if r == NIL && err != 0 {
+        let e = super::error::new_error(m, "NSCocoaErrorDomain", 261, "The file couldn\u{2019}t be opened using the specified text encoding.");
+        m.mem_mut().write_u32(err, e);
+    }
+    r
+}
+
+fn url_path_or_error(m: &mut Machine, url: Id, err: GuestPtr) -> Option<Id> {
+    let s = super::url::url_string(m, url);
+    if s.starts_with("file:") {
+        return Some(msg(m, url, "path", &[]));
+    }
+    if err != 0 {
+        let e = super::error::new_error(m, "NSURLErrorDomain", -1009, "The Internet connection appears to be offline.");
+        m.mem_mut().write_u32(err, e);
+    }
+    None
+}
+
+fn string_with_url_encoding(m: &mut Machine) {
+    let (cls, _sel, url, enc, err): (Class, Sel, Id, u32, GuestPtr) = m.args();
+    let r = match url_source(m, url, err) {
+        UrlSource::Blocked => return,
+        UrlSource::File(p) => msg(m, cls, "stringWithContentsOfFile:encoding:error:", &[p, enc, err]),
+        UrlSource::Bytes(b) => {
+            let o = msg(m, cls, "alloc", &[]);
+            let r = string_from_bytes(m, o, &b, enc, err);
+            if r == NIL { NIL } else { objc::autorelease(m, r) }
+        }
+        UrlSource::Failed => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn string_with_url_used_encoding(m: &mut Machine) {
+    let (cls, _sel, url, used, err): (Class, Sel, Id, GuestPtr, GuestPtr) = m.args();
+    let source = match url_source(m, url, err) {
+        UrlSource::Blocked => return,
+        UrlSource::File(p) => Some(p),
+        UrlSource::Bytes(b) => {
+            let enc = if std::str::from_utf8(&b).is_ok() { 4 } else { 5 };
+            let o = msg(m, cls, "alloc", &[]);
+            let r = string_from_bytes(m, o, &b, enc, err);
+            if r != NIL && used != 0 {
+                m.mem_mut().write_u32(used, enc);
+            }
+            let r = if r == NIL { NIL } else { objc::autorelease(m, r) };
+            m.ret_u32(r);
+            return;
+        }
+        UrlSource::Failed => None,
+    };
+    let r = match source {
+        Some(p) => {
+            let o = msg(m, cls, "alloc", &[]);
+            let r = read_with_detected_encoding(m, o, p, used, err);
+            if r == NIL { NIL } else { objc::autorelease(m, r) }
+        }
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn init_with_url_encoding(m: &mut Machine) {
+    let (this, _sel, url, enc, err): (Id, Sel, Id, u32, GuestPtr) = m.args();
+    let r = match url_source(m, url, err) {
+        UrlSource::Blocked => return,
+        UrlSource::File(p) => msg(m, this, "initWithContentsOfFile:encoding:error:", &[p, enc, err]),
+        UrlSource::Bytes(b) => string_from_bytes(m, this, &b, enc, err),
+        UrlSource::Failed => {
+            objc::release(m, this);
+            NIL
+        }
+    };
+    m.ret_u32(r);
+}
+
+fn string_write_url(m: &mut Machine) {
+    let (this, _sel, url, atomic, enc, err): (Id, Sel, Id, u32, u32, GuestPtr) = m.args();
+    let p = file_path(m, url, "writeToURL:atomically:encoding:error:");
+    let r = msg(m, this, "writeToFile:atomically:encoding:error:", &[p, atomic & 0xff, enc, err]);
+    m.ret_bool(r & 0xff != 0);
+}
+
+fn string_can_convert(m: &mut Machine) {
+    let (this, _sel, enc): (Id, Sel, u32) = m.args();
+    let t = to_rust(m, this);
+    let ok = match enc {
+        1 => t.is_ascii(),
+        5 | 12 => t.chars().all(|c| (c as u32) < 0x100),
+        4 | 7 | 10 | 0x9000_0100 | 0x9400_0100 | 0x8c00_0100 | 0x9800_0100 | 0x9c00_0100 => true,
+        30 => {
+            let probe = new_autoreleased(m, &t);
+            msg(m, probe, "cStringUsingEncoding:", &[enc]) != 0
+        }
+        _ => m.crash(&format!("-[NSString canBeConvertedToEncoding:] with NSStringEncoding {enc} is not implemented")),
+    };
+    m.ret_bool(ok);
+}
+
+fn string_contains(m: &mut Machine) {
+    let (this, _sel, other): (Id, Sel, Id) = m.args();
+    if other == NIL {
+        objc::raise_exception(m, "NSInvalidArgumentException", "-[NSString containsString:]: nil argument");
+    }
+    let a = to_rust(m, this);
+    let b = to_rust(m, other);
+    m.ret_bool(a.contains(&b));
+}
+
+fn string_enumerate_lines(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let s = to_rust(m, this);
+    let stop = new_stop(m);
+    let lines: Vec<String> = s.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l).to_string()).collect();
+    let count = if s.ends_with('\n') { lines.len() - 1 } else { lines.len() };
+    for line in lines.into_iter().take(count) {
+        objc::push_pool(m);
+        let l = new_autoreleased(m, &line);
+        call_block(m, block, &[l, stop]);
+        objc::pop_pool(m);
+        if m.mem().read_u8(stop) != 0 {
+            break;
+        }
+    }
+    m.heap.free(stop);
+}
+
+struct Piece {
+    start: usize,
+    end: usize,
+    enclosing_start: usize,
+    enclosing_end: usize,
+}
+
+fn terminated_pieces(s: &str, paragraphs: bool) -> Vec<Piece> {
+    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < chars.len() {
+        let (pos, c) = chars[i];
+        let is_term = match c {
+            '\n' | '\r' | '\u{2029}' => true,
+            '\u{2028}' | '\u{85}' => !paragraphs,
+            _ => false,
+        };
+        if is_term {
+            let mut end = pos + c.len_utf8();
+            if c == '\r' && chars.get(i + 1).is_some_and(|(_, n)| *n == '\n') {
+                end += 1;
+                i += 1;
+            }
+            out.push(Piece { start, end: pos, enclosing_start: start, enclosing_end: end });
+            start = end;
+        }
+        i += 1;
+    }
+    if start < s.len() {
+        out.push(Piece { start, end: s.len(), enclosing_start: start, enclosing_end: s.len() });
+    }
+    out
+}
+
+fn word_pieces(s: &str) -> Vec<Piece> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let words: Vec<(usize, &str)> = s.unicode_word_indices().collect();
+    let mut out = Vec::new();
+    for (i, (pos, w)) in words.iter().enumerate() {
+        let enclosing_start = if i == 0 { 0 } else { *pos };
+        let enclosing_end = words.get(i + 1).map(|(p, _)| *p).unwrap_or(s.len());
+        out.push(Piece { start: *pos, end: pos + w.len(), enclosing_start, enclosing_end });
+    }
+    out
+}
+
+fn sentence_pieces(s: &str) -> Vec<Piece> {
+    use unicode_segmentation::UnicodeSegmentation;
+    s.split_sentence_bound_indices()
+        .filter(|(_, t)| !t.trim().is_empty())
+        .map(|(pos, t)| Piece { start: pos, end: pos + t.trim_end().len(), enclosing_start: pos, enclosing_end: pos + t.len() })
+        .collect()
+}
+
+fn composed_pieces(s: &str) -> Vec<Piece> {
+    use unicode_segmentation::UnicodeSegmentation;
+    s.grapheme_indices(true).map(|(pos, g)| Piece { start: pos, end: pos + g.len(), enclosing_start: pos, enclosing_end: pos + g.len() }).collect()
+}
+
+fn string_enumerate_substrings(m: &mut Machine) {
+    let (this, _sel, loc, len, options, block): (Id, Sel, u32, u32, u32, GuestPtr) = m.args();
+    let all: Vec<u16> = to_rust(m, this).encode_utf16().collect();
+    let (loc, len) = (loc as usize, len as usize);
+    if loc.checked_add(len).is_none_or(|end| end > all.len()) {
+        objc::raise_exception(m, "NSRangeException", &format!("-[NSString enumerateSubstringsInRange:options:usingBlock:]: Range {{{loc}, {len}}} out of bounds; string length {}", all.len()));
+    }
+    let text = String::from_utf16_lossy(&all[loc..loc + len]);
+    let mut pieces = match options & 0xff {
+        0 => terminated_pieces(&text, false),
+        1 => terminated_pieces(&text, true),
+        2 => composed_pieces(&text),
+        3 => word_pieces(&text),
+        4 => sentence_pieces(&text),
+        other => m.crash(&format!("-[NSString enumerateSubstringsInRange:options:usingBlock:] enumeration kind {other} is not implemented yet")),
+    };
+    if options & (1 << 8) != 0 {
+        pieces.reverse();
+    }
+    let unit = |byte: usize| loc + text[..byte].encode_utf16().count();
+    let want_substring = options & (1 << 9) == 0;
+    let stop = new_stop(m);
+    for p in pieces {
+        objc::push_pool(m);
+        let sub = if want_substring { new_autoreleased(m, &text[p.start..p.end]) } else { NIL };
+        let (s, e) = (unit(p.start), unit(p.end));
+        let (es, ee) = (unit(p.enclosing_start), unit(p.enclosing_end));
+        call_block(m, block, &[sub, s as u32, (e - s) as u32, es as u32, (ee - es) as u32, stop]);
+        objc::pop_pool(m);
+        if m.mem().read_u8(stop) != 0 {
+            break;
+        }
+    }
+    m.heap.free(stop);
+}
+
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn string_removing_percent(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = to_rust(m, this);
+    let r = match percent_decode(&s) {
+        Some(d) => new_autoreleased(m, &d),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn string_resolving_symlinks(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = to_rust(m, this);
+    let std = msg(m, this, "stringByStandardizingPath", &[]);
+    let p = to_rust(m, std);
+    let resolved = m.fs.resolve(&p).and_then(|h| std::fs::read_link(&h.host).ok());
+    let r = match resolved {
+        Some(_) => m.crash(&format!("-[NSString stringByResolvingSymlinksInPath] on the host symbolic link {s} is not implemented")),
+        None => std,
+    };
+    m.ret_u32(r);
+}
+
+fn string_lowercase_locale(m: &mut Machine) {
+    let (this, _sel, _locale): (Id, Sel, Id) = m.args();
+    let r = msg(m, this, "lowercaseString", &[]);
+    m.ret_u32(r);
+}
+
+fn code_point_at(u: &[u16], i: usize) -> (u32, usize) {
+    let a = u[i] as u32;
+    if (0xD800..0xDC00).contains(&a) && i + 1 < u.len() && (0xDC00..0xE000).contains(&(u[i + 1] as u32)) {
+        (0x10000 + ((a - 0xD800) << 10) + (u[i + 1] as u32 - 0xDC00), 2)
+    } else {
+        (a, 1)
+    }
+}
+
+fn is_extender(c: u32) -> bool {
+    matches!(c, 0x0300..=0x036F | 0x0483..=0x0489 | 0x0591..=0x05BD | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06DC
+        | 0x0900..=0x0903 | 0x093A..=0x094F | 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF
+        | 0x200C | 0x20D0..=0x20FF | 0x3099..=0x309A | 0xFE00..=0xFE0F | 0xFE20..=0xFE2F | 0x1F3FB..=0x1F3FF | 0xE0020..=0xE007F)
+}
+
+fn is_regional(c: u32) -> bool {
+    (0x1F1E6..=0x1F1FF).contains(&c)
+}
+
+fn cluster_bounds(u: &[u16]) -> Vec<usize> {
+    let mut b = vec![0];
+    let mut i = 0;
+    while i < u.len() {
+        let (c, n) = code_point_at(u, i);
+        let mut j = i + n;
+        let mut regional = if is_regional(c) { 1 } else { 0 };
+        while j < u.len() {
+            let (d, k) = code_point_at(u, j);
+            if is_extender(d) {
+                j += k;
+            } else if d == 0x200D {
+                j += k;
+                if j < u.len() {
+                    j += code_point_at(u, j).1;
+                }
+            } else if regional == 1 && is_regional(d) {
+                regional = 2;
+                j += k;
+            } else {
+                break;
+            }
+        }
+        b.push(j);
+        i = j;
+    }
+    b
+}
+
+fn cluster_containing(bounds: &[usize], i: usize) -> (usize, usize) {
+    let k = bounds.partition_point(|&x| x <= i);
+    (bounds[k - 1], bounds[k.min(bounds.len() - 1)])
+}
+
+fn composed_at_index(m: &mut Machine) {
+    let (dest, (this, _sel, idx)): (GuestPtr, (Id, Sel, u32)) = m.args_stret();
+    let u = super::string::utf16(&to_rust(m, this));
+    if idx as usize >= u.len() {
+        let reason = format!("-[NSString rangeOfComposedCharacterSequenceAtIndex:]: index {idx} out of bounds; string length {}", u.len());
+        objc::raise_exception(m, "NSRangeException", &reason);
+    }
+    let (a, b) = cluster_containing(&cluster_bounds(&u), idx as usize);
+    m.mem_mut().write_u32(dest, a as u32);
+    m.mem_mut().write_u32(dest + 4, (b - a) as u32);
+}
+
+fn composed_for_range(m: &mut Machine) {
+    let (dest, (this, _sel, loc, len)): (GuestPtr, (Id, Sel, u32, u32)) = m.args_stret();
+    let u = super::string::utf16(&to_rust(m, this));
+    let (loc, len) = (loc as usize, len as usize);
+    if loc + len > u.len() {
+        let reason = format!("-[NSString rangeOfComposedCharacterSequencesForRange:]: range {{{loc}, {len}}} out of bounds; string length {}", u.len());
+        objc::raise_exception(m, "NSRangeException", &reason);
+    }
+    let bounds = cluster_bounds(&u);
+    let (start, end) = if loc == u.len() {
+        (loc, loc)
+    } else {
+        let start = cluster_containing(&bounds, loc).0;
+        let last = if len == 0 { loc } else { loc + len - 1 };
+        (start, cluster_containing(&bounds, last).1)
+    };
+    m.mem_mut().write_u32(dest, start as u32);
+    m.mem_mut().write_u32(dest + 4, (end - start) as u32);
+}
+
+fn default_cstring_encoding(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    m.ret_u32(30);
+}
+
+fn set_string(m: &mut Machine, this: Id, s: String) {
+    m.objc.set_host(this, StringData { s, cstr: None });
+}
+
+fn init_with_cstring(m: &mut Machine) {
+    let (this, _sel, p): (Id, Sel, GuestPtr) = m.args();
+    if p == 0 {
+        free_object(m, this);
+        objc::raise_exception(m, "NSInvalidArgumentException", "-[NSString initWithCString:]: NULL cString");
+    }
+    let bytes = m.mem().cstr_bytes(p).to_vec();
+    let s = super::textenc::decode_bytes(&bytes, 30).unwrap_or_default();
+    set_string(m, this, s);
+    m.ret_u32(this);
+}
+
+fn init_with_bytes_no_copy(m: &mut Machine) {
+    let (this, _sel, p, len, enc, free_when_done): (Id, Sel, GuestPtr, u32, u32, bool) = m.args();
+    let bytes = if len == 0 { Vec::new() } else { m.mem().bytes(p, len).to_vec() };
+    let decoded = super::textenc::decode_bytes(&bytes, enc);
+    if free_when_done && p != 0 {
+        m.heap.free(p);
+    }
+    match decoded {
+        Some(s) => {
+            set_string(m, this, s);
+            m.ret_u32(this);
+        }
+        None => {
+            free_object(m, this);
+            m.ret_u32(NIL);
+        }
+    }
+}
+
+fn init_with_characters_no_copy(m: &mut Machine) {
+    let (this, _sel, p, len, free_when_done): (Id, Sel, GuestPtr, u32, bool) = m.args();
+    let units: Vec<u16> = (0..len).map(|i| m.mem().read_u16(p + i * 2)).collect();
+    if free_when_done && p != 0 {
+        m.heap.free(p);
+    }
+    set_string(m, this, super::string::from_utf16(&units));
+    m.ret_u32(this);
+}
+
+fn padding(m: &mut Machine) {
+    let (this, _sel, len, pad, start): (Id, Sel, u32, Id, u32) = m.args();
+    let units = super::string::utf16(&to_rust(m, this));
+    let pad_units = super::string::utf16(&to_rust(m, pad));
+    let len = len as usize;
+    let out: Vec<u16> = if units.len() >= len {
+        units[..len].to_vec()
+    } else {
+        if pad_units.is_empty() || start as usize >= pad_units.len() {
+            objc::raise_exception(m, "NSRangeException", "-[NSString stringByPaddingToLength:withString:startingAtIndex:]: out of range padIndex");
+        }
+        let mut v = units.clone();
+        let mut i = start as usize;
+        while v.len() < len {
+            v.push(pad_units[i % pad_units.len()]);
+            i += 1;
+        }
+        v
+    };
+    let r = new_autoreleased(m, &String::from_utf16_lossy(&out));
+    m.ret_u32(r);
 }

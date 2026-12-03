@@ -1,6 +1,7 @@
 use crate::objc::{self, alloc_object, autorelease, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 use std::collections::BTreeSet;
+use crate::objc::CategoryTemplate;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum CharSet {
@@ -241,4 +242,17 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("invert", invert),
         ],
     },
+];
+
+fn control_character_set(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let set: std::collections::BTreeSet<u32> = (0..0x20).chain(0x7F..0xA0).chain([0xAD, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2028, 0x2029, 0xFEFF]).collect();
+    let o = objc::alloc_object(m, cls);
+    m.objc.set_host(o, super::charset::CharSet::Explicit(set));
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate { class: "NSCharacterSet", class_methods: &[("controlCharacterSet", control_character_set)], instance_methods: &[] },
 ];
