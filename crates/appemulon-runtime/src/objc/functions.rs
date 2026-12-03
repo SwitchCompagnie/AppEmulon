@@ -78,6 +78,11 @@ fn objc_retain_autorelease(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn objc_unsafe_claim_autoreleased_return_value(m: &mut Machine) {
+    let (obj,): (Id,) = m.args();
+    m.ret_u32(obj);
+}
+
 fn objc_retain_autoreleased_return_value(m: &mut Machine) {
     let (obj,): (Id,) = m.args();
     let r = retain(m, obj);
@@ -1292,6 +1297,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
         objc_retain_autoreleased_return_value,
     ),
     ("_objc_storeStrong", objc_store_strong),
+    ("_objc_unsafeClaimAutoreleasedReturnValue", objc_unsafe_claim_autoreleased_return_value),
     ("_objc_getProperty", objc_get_property),
     ("_objc_setProperty", objc_set_property),
     ("_objc_copyStruct", objc_copy_struct),

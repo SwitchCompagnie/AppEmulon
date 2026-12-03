@@ -159,6 +159,34 @@ fn create_device_rgb(m: &mut Machine) {
     m.ret_u32(o);
 }
 
+const RGB_SPACE_NAMES: &[&str] = &["kCGColorSpaceSRGB", "kCGColorSpaceExtendedSRGB", "kCGColorSpaceExtendedLinearSRGB", "kCGColorSpaceGenericRGB", "kCGColorSpaceGenericRGBLinear"];
+const GRAY_SPACE_NAMES: &[&str] = &["kCGColorSpaceGenericGray", "kCGColorSpaceGenericGrayGamma2_2", "kCGColorSpaceLinearGray", "kCGColorSpaceExtendedGray"];
+
+fn create_with_name(m: &mut Machine) {
+    let (name,): (Id,) = m.args();
+    let n = if name == NIL { String::new() } else { crate::foundation::string::to_rust(m, name) };
+    let r = if RGB_SPACE_NAMES.contains(&n.as_str()) {
+        color_space(m, 3)
+    } else if GRAY_SPACE_NAMES.contains(&n.as_str()) {
+        color_space(m, 1)
+    } else {
+        NIL
+    };
+    m.ret_u32(r);
+}
+
+fn space_name_srgb(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "kCGColorSpaceSRGB")
+}
+
+fn space_name_extended_srgb(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "kCGColorSpaceExtendedSRGB")
+}
+
+fn space_name_extended_linear_srgb(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "kCGColorSpaceExtendedLinearSRGB")
+}
+
 fn create_device_gray(m: &mut Machine) {
     let o = color_space(m, 1);
     m.ret_u32(o);
@@ -3859,6 +3887,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGContextSetLineCap", set_line_cap),
     ("_CGColorSpaceCreateDeviceRGB", create_device_rgb),
     ("_CGColorSpaceCreateDeviceGray", create_device_gray),
+    ("_CGColorSpaceCreateWithName", create_with_name),
     ("_CGColorSpaceCreatePattern", create_pattern_space),
     ("_CGPatternCreate", pattern_create),
     ("_CGPatternRelease", cf_release_fn),
@@ -4063,6 +4092,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 ];
 
 pub const DATA: &[(&str, DataFn)] = &[
+    ("_kCGColorSpaceSRGB", space_name_srgb),
+    ("_kCGColorSpaceExtendedSRGB", space_name_extended_srgb),
+    ("_kCGColorSpaceExtendedLinearSRGB", space_name_extended_linear_srgb),
     ("_CGAffineTransformIdentity", affine_identity),
     ("_CGRectZero", rect_zero),
     ("_CGRectNull", rect_null),

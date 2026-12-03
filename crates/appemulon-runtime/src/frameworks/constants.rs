@@ -31,6 +31,13 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSFilePosixPermissions", s_file_posix),
     ("_NSFontAttributeName", s_font_attr),
     ("_NSForegroundColorAttributeName", s_fg_color_attr),
+    ("___NSArray0__", empty_array_singleton),
+    ("_WKWebsiteDataTypeCookies", s_wk_cookies),
+    ("_WKWebsiteDataTypeDiskCache", s_wk_disk_cache),
+    ("_WKWebsiteDataTypeMemoryCache", s_wk_memory_cache),
+    ("_WKWebsiteDataTypeLocalStorage", s_wk_local_storage),
+    ("_WKWebsiteDataTypeSessionStorage", s_wk_session_storage),
+    ("_kCMFormatDescriptionExtension_Depth", s_cm_extension_depth),
     ("_NSUnderlineStyleAttributeName", s_underline_style_attr),
     ("_NSStrokeWidthAttributeName", s_stroke_width_attr),
     ("_UIApplicationUserDidTakeScreenshotNotification", s_app_screenshot),
@@ -313,6 +320,35 @@ fn url_session_size_unknown(m: &mut Machine) -> GuestPtr {
     let p = zero_block(m, 8);
     m.mem_mut().write_bytes(p, &(-1i64).to_le_bytes());
     p
+}
+
+fn empty_array_singleton(m: &mut Machine) -> GuestPtr {
+    let a = crate::foundation::array::new_array(m, &[]);
+    crate::objc::retain(m, a)
+}
+
+fn s_wk_cookies(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "WKWebsiteDataTypeCookies")
+}
+
+fn s_wk_disk_cache(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "WKWebsiteDataTypeDiskCache")
+}
+
+fn s_wk_memory_cache(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "WKWebsiteDataTypeMemoryCache")
+}
+
+fn s_wk_local_storage(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "WKWebsiteDataTypeLocalStorage")
+}
+
+fn s_wk_session_storage(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "WKWebsiteDataTypeSessionStorage")
+}
+
+fn s_cm_extension_depth(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "Depth")
 }
 
 fn s_fg_color_attr(m: &mut Machine) -> GuestPtr {

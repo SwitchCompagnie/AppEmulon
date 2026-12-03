@@ -69,6 +69,27 @@ fn prefs_set_app_value(m: &mut Machine) {
     }
 }
 
+fn prefs_set_multiple(m: &mut Machine) {
+    let (set, remove, app, user, host): (Id, Id, Id, Id, Id) = m.args();
+    check_user_host(m, user, host, "CFPreferencesSetMultiple");
+    let name = app_name(m, app);
+    let store = crate::foundation::defaults::named_domain(m, &name);
+    if set != NIL {
+        let keys = msg(m, set, "allKeys", &[]);
+        for i in 0..msg(m, keys, "count", &[]) {
+            let k = msg(m, keys, "objectAtIndex:", &[i]);
+            let v = msg(m, set, "objectForKey:", &[k]);
+            msg(m, store, "setObject:forKey:", &[v, k]);
+        }
+    }
+    if remove != NIL {
+        for i in 0..msg(m, remove, "count", &[]) {
+            let k = msg(m, remove, "objectAtIndex:", &[i]);
+            msg(m, store, "removeObjectForKey:", &[k]);
+        }
+    }
+}
+
 fn prefs_app_synchronize(m: &mut Machine) {
     let (app,): (Id,) = m.args();
     let name = app_name(m, app);
@@ -110,6 +131,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFPreferencesSetValue", prefs_set_value),
     ("_CFPreferencesSynchronize", prefs_synchronize),
     ("_CFPreferencesSetAppValue", prefs_set_app_value),
+    ("_CFPreferencesSetMultiple", prefs_set_multiple),
     ("_CFPreferencesAppSynchronize", prefs_app_synchronize),
 ];
 
