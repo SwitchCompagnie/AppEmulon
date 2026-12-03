@@ -421,6 +421,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFDictionaryReplaceValue", dictionary_replace_value),
     ("_CFDictionaryRemoveValue", dictionary_remove_value),
     ("_CFDictionaryRemoveAllValues", dictionary_remove_all),
+    ("_CFDictionaryApplyFunction", dictionary_apply_function),
+    ("_CFDictionaryCreateMutableCopy", dictionary_create_mutable_copy),
+    ("_CFArrayApplyFunction", array_apply_function),
     ("_CFNumberGetValue", number_get_value),
     ("_CFNotificationCenterGetLocalCenter", notification_center_local),
     ("_CFNotificationCenterAddObserver", notification_center_add_observer),
@@ -556,4 +559,41 @@ fn run_loop_copy_all_modes(m: &mut Machine) {
     let tracking = get_or_constant(m, "UITrackingRunLoopMode");
     let r = crate::foundation::array::new_array(m, &[default, tracking]);
     m.ret_u32(r);
+}
+
+fn dictionary_apply_function(m: &mut Machine) {
+    let (d, f, ctx): (Id, GuestPtr, GuestPtr) = m.args();
+    if f == 0 {
+        return;
+    }
+    for (k, v) in crate::foundation::dictionary::entries(m, d) {
+        m.call_guest(f, &[k, v, ctx]);
+    }
+}
+
+fn dictionary_create_mutable_copy(m: &mut Machine) {
+    let (_alloc, _cap, d): (GuestPtr, i32, Id) = m.args();
+    if d == NIL {
+        m.crash("CFDictionaryCreateMutableCopy called with a NULL dictionary");
+    }
+    let r = match super::cfdict::mutable_copy(m, d) {
+        Some(r) => r,
+        None => msg(m, d, "mutableCopy", &[]),
+    };
+    m.ret_u32(r);
+}
+
+fn array_apply_function(m: &mut Machine) {
+    let (a, loc, len, f, ctx): (Id, u32, u32, GuestPtr, GuestPtr) = m.args();
+    if f == 0 {
+        return;
+    }
+    let items = crate::foundation::array::items_of(m, a);
+    let end = loc.saturating_add(len) as usize;
+    if end > items.len() {
+        m.crash(&format!("CFArrayApplyFunction range {loc}+{len} is beyond the array count {}", items.len()));
+    }
+    for v in items[loc as usize..end].to_vec() {
+        m.call_guest(f, &[v, ctx]);
+    }
 }
