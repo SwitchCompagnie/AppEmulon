@@ -493,7 +493,28 @@ fn popover_size(m: &mut Machine) {
     m.mem_mut().write_f32(dest + 4, h);
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ExtendedLayout(u32);
+
+impl Default for ExtendedLayout {
+    fn default() -> Self {
+        ExtendedLayout(15)
+    }
+}
+
+fn vc_edges_for_extended_layout(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext::<ExtendedLayout>(m, this).0;
+    m.ret_u32(r);
+}
+
+fn vc_set_edges_for_extended_layout(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, u32) = m.args();
+    super::ext::<ExtendedLayout>(m, this).0 = v;
+}
+
 pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate { class: "UIViewController", class_methods: &[], instance_methods: &[("edgesForExtendedLayout", vc_edges_for_extended_layout), ("setEdgesForExtendedLayout:", vc_set_edges_for_extended_layout)] },
     CategoryTemplate {
         class: "UIViewController",
         class_methods: &[],

@@ -200,6 +200,14 @@ fn perform_after_delay(m: &mut Machine) {
     super::runloop::schedule_perform_current(m, this, s, arg, delay);
 }
 
+fn perform_after_delay_in_modes(m: &mut Machine) {
+    let (this, _sel, s, arg, delay, modes): (Id, Sel, Sel, Id, f64, Id) = m.args();
+    if modes != NIL && super::array::items_of(m, modes).is_empty() {
+        return;
+    }
+    super::runloop::schedule_perform_current(m, this, s, arg, delay);
+}
+
 fn perform_on_main_thread(m: &mut Machine) {
     let (this, _sel, s, arg, wait): (Id, Sel, Sel, Id, bool) = m.args();
     if !wait {
@@ -486,6 +494,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("performSelector:withObject:", perform_selector_with),
             ("performSelector:withObject:withObject:", perform_selector_with_with),
             ("performSelector:withObject:afterDelay:", perform_after_delay),
+            ("performSelector:withObject:afterDelay:inModes:", perform_after_delay_in_modes),
             ("performSelector:onThread:withObject:waitUntilDone:", perform_on_thread),
             (
                 "performSelectorOnMainThread:withObject:waitUntilDone:",

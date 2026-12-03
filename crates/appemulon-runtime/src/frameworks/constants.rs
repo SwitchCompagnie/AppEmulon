@@ -26,6 +26,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_AVAudioSessionPortHeadphones", s_av_port_headphones),
     ("_AVLayerVideoGravityResizeAspect", s_av_gravity_aspect),
     ("_AVPlayerItemDidPlayToEndTimeNotification", s_av_did_play_to_end),
+    ("_AVPlayerItemPlaybackStalledNotification", s_av_playback_stalled),
     ("_NSFileCreationDate", s_file_creation_date),
     ("_NSFilePosixPermissions", s_file_posix),
     ("_NSFontAttributeName", s_font_attr),
@@ -39,6 +40,13 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSURLIsDirectoryKey", s_url_is_directory),
     ("_NSURLIsExcludedFromBackupKey", s_url_excluded_backup),
     ("_NSURLNameKey", s_url_name),
+    ("_NSFileHandleNotificationFileHandleItem", s_fh_file_handle_item),
+    ("_NSFileHandleNotificationDataItem", s_fh_data_item),
+    ("_NSFileHandleConnectionAcceptedNotification", s_fh_connection_accepted),
+    ("_NSFileHandleReadToEndOfFileCompletionNotification", s_fh_read_to_end),
+    ("_NSFileHandleReadCompletionNotification", s_fh_read_completion),
+    ("_NSFileHandleDataAvailableNotification", s_fh_data_available),
+    ("_NSURLLocalizedNameKey", s_url_localized_name),
     ("_NSURLParentDirectoryURLKey", s_url_parent),
     ("_NSURLIsRegularFileKey", s_url_is_regular),
     ("_NSURLFileSizeKey", s_url_file_size),
@@ -57,7 +65,9 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSURLFileResourceTypeDirectory", s_url_type_directory),
     ("_NSURLFileResourceTypeRegular", s_url_type_regular),
     ("_SKStoreProductParameterITunesItemIdentifier", s_sk_item_id),
+    ("_SKStoreProductParameterAffiliateToken", s_sk_affiliate_token),
     ("_UIApplicationDidChangeStatusBarFrameNotification", s_app_status_frame_changed),
+    ("_UITrackingRunLoopMode", s_ui_tracking_mode),
     ("_UIApplicationDidChangeStatusBarOrientationNotification", s_app_status_orientation_changed),
     ("_UIApplicationDidReceiveMemoryWarningNotification", s_app_memory_warning),
     ("_UIApplicationLaunchOptionsSourceApplicationKey", s_launch_source_app),
@@ -691,3 +701,43 @@ fn d_nsobject_isa_offset(m: &mut Machine) -> GuestPtr {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("dyld_stub_binder", stub_binder),
 ];
+
+fn s_ui_tracking_mode(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UITrackingRunLoopMode")
+}
+
+fn s_av_playback_stalled(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVPlayerItemPlaybackStalledNotification")
+}
+
+fn s_sk_affiliate_token(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "at")
+}
+
+fn s_url_localized_name(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLLocalizedNameKey")
+}
+
+fn s_fh_data_available(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSFileHandleDataAvailableNotification")
+}
+
+fn s_fh_read_completion(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSFileHandleReadCompletionNotification")
+}
+
+fn s_fh_read_to_end(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSFileHandleReadToEndOfFileCompletionNotification")
+}
+
+fn s_fh_connection_accepted(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSFileHandleConnectionAcceptedNotification")
+}
+
+fn s_fh_data_item(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSFileHandleNotificationDataItem")
+}
+
+fn s_fh_file_handle_item(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSFileHandleNotificationFileHandleItem")
+}

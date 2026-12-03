@@ -852,6 +852,13 @@ fn window_make_key(m: &mut Machine) {
     m.fw.uikit.key_window = this;
 }
 
+fn window_resign_key(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if m.fw.uikit.key_window == this {
+        m.fw.uikit.key_window = NIL;
+    }
+}
+
 fn window_root_vc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = m.fw.uikit.root_controllers.get(&this).copied().unwrap_or(NIL);
@@ -1268,6 +1275,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initWithCoder:", super::nib::window_init_with_coder),
             ("makeKeyAndVisible", window_make_key_and_visible),
             ("makeKeyWindow", window_make_key),
+            ("resignKeyWindow", window_resign_key),
             ("screen", window_screen),
             ("rootViewController", window_root_vc),
             ("setRootViewController:", window_set_root_vc),

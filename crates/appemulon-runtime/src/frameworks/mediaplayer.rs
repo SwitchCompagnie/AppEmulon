@@ -524,6 +524,9 @@ macro_rules! string_data {
 
 string_data!(preload_done, "MPMoviePlayerContentPreloadDidFinishNotification");
 string_data!(playback_done, "MPMoviePlayerPlaybackDidFinishNotification");
+string_data!(media_types_available, "MPMovieMediaTypesAvailableNotification");
+string_data!(prop_album_artist, "albumArtist");
+string_data!(prop_composer, "composer");
 string_data!(prepared_changed, "MPMediaPlaybackIsPreparedToPlayDidChangeNotification");
 string_data!(scaling_changed, "MPMoviePlayerScalingModeDidChangeNotification");
 string_data!(now_playing_changed, "MPMusicPlayerControllerNowPlayingItemDidChangeNotification");
@@ -562,6 +565,9 @@ pub struct State {
 pub const DATA: &[(&str, DataFn)] = &[
     ("_MPMoviePlayerContentPreloadDidFinishNotification", preload_done),
     ("_MPMoviePlayerPlaybackDidFinishNotification", playback_done),
+    ("_MPMovieMediaTypesAvailableNotification", media_types_available),
+    ("_MPMediaItemPropertyAlbumArtist", prop_album_artist),
+    ("_MPMediaItemPropertyComposer", prop_composer),
     ("_MPMediaPlaybackIsPreparedToPlayDidChangeNotification", prepared_changed),
     ("_MPMoviePlayerScalingModeDidChangeNotification", scaling_changed),
     ("_MPMusicPlayerControllerNowPlayingItemDidChangeNotification", now_playing_changed),

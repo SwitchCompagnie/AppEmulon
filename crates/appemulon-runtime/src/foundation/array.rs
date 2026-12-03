@@ -706,6 +706,18 @@ fn remove_objects_in_range(m: &mut Machine) {
     drop_all(m, this, &removed);
 }
 
+fn replace_objects_in_range_with_array(m: &mut Machine) {
+    let (this, _sel, loc, len, other): (Id, Sel, u32, u32, Id) = m.args();
+    let total = items_of(m, this).len();
+    if (loc as usize).saturating_add(len as usize) > total {
+        range_exception(m, loc + len, total);
+    }
+    let incoming = if other == NIL { Vec::new() } else { items_of(m, other) };
+    let kept: Vec<Id> = incoming.into_iter().map(|o| keep(m, this, o)).collect();
+    let removed: Vec<Id> = mutate(m, this).items.splice(loc as usize..(loc + len) as usize, kept).collect();
+    drop_all(m, this, &removed);
+}
+
 fn replace_object_at_index(m: &mut Machine) {
     let (this, _sel, idx, o): (Id, Sel, u32, Id) = m.args();
     let len = items_of(m, this).len();
@@ -826,6 +838,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("removeObjectsInArray:", remove_objects_in_array),
             ("removeObjectsInRange:", remove_objects_in_range),
             ("replaceObjectAtIndex:withObject:", replace_object_at_index),
+            ("replaceObjectsInRange:withObjectsFromArray:", replace_objects_in_range_with_array),
             ("exchangeObjectAtIndex:withObjectAtIndex:", exchange_objects),
             ("setArray:", set_array),
             ("sortUsingSelector:", sort_using_selector),
@@ -1083,4 +1096,27 @@ fn array_enumerate_at_indexes(m: &mut Machine) {
         }
     }
     m.heap.free(stop);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn replace_objects_in_range_with_array() {
+        let mut b = Bench::new();
+        let a = b.class_msg("NSMutableArray", "array", &[]);
+        for s in ["a", "b", "c", "d"] {
+            let o = b.string(s);
+            b.msg(a, "addObject:", &[o]);
+        }
+        let x = b.string("x");
+        let y = b.string("y");
+        let z = b.string("z");
+        let other = b.class_msg("NSArray", "arrayWithObjects:", &[x, y, z, 0]);
+        b.msg(a, "replaceObjectsInRange:withObjectsFromArray:", &[1, 2, other]);
+        let n = b.msg(a, "count", &[]);
+        let got: Vec<String> = (0..n).map(|i| { let o = b.msg(a, "objectAtIndex:", &[i]); b.to_string(o).unwrap() }).collect();
+        assert_eq!(got, ["a", "x", "y", "z", "d"]);
+    }
 }

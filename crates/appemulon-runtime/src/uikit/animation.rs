@@ -275,6 +275,11 @@ fn animate_full(m: &mut Machine) {
     run_animations(m, duration, delay, options, animations, completion);
 }
 
+fn animate_spring(m: &mut Machine) {
+    let (_cls, _sel, duration, delay, _damping, _velocity, options, animations, completion): (Class, Sel, f64, f64, f32, f32, u32, GuestPtr, GuestPtr) = m.args();
+    run_animations(m, duration, delay, options, animations, completion);
+}
+
 fn transition_with_view(m: &mut Machine) {
     let (_cls, _sel, _view, duration, options, animations, completion): (Class, Sel, Id, f64, u32, GuestPtr, GuestPtr) = m.args();
     run_animations(m, duration, 0.0, options, animations, completion);
@@ -338,6 +343,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate {
         ("animateWithDuration:animations:", animate),
         ("animateWithDuration:animations:completion:", animate_completion),
         ("animateWithDuration:delay:options:animations:completion:", animate_full),
+        ("animateWithDuration:delay:usingSpringWithDamping:initialSpringVelocity:options:animations:completion:", animate_spring),
         ("transitionWithView:duration:options:animations:completion:", transition_with_view),
         ("setAnimationsEnabled:", set_enabled),
         ("areAnimationsEnabled", are_enabled),

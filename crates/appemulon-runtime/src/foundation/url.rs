@@ -237,7 +237,7 @@ fn get_resource_value(m: &mut Machine) {
         (None, "NSURLIsDirectoryKey") => super::number::new_number_autoreleased(m, super::number::NumberData::Bool(is_dir)),
         (None, "NSURLIsRegularFileKey") => super::number::new_number_autoreleased(m, super::number::NumberData::Bool(!is_dir)),
         (None, "NSURLIsExcludedFromBackupKey") => super::number::new_number_autoreleased(m, super::number::NumberData::Bool(false)),
-        (None, "NSURLNameKey") => {
+        (None, "NSURLNameKey" | "NSURLLocalizedNameKey") => {
             let name = norm.rsplit('/').next().unwrap_or("").to_string();
             new_autoreleased(m, &name)
         }

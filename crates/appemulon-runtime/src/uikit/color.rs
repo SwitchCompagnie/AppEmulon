@@ -40,6 +40,39 @@ fn color_rgba(m: &mut Machine) {
     m.ret_u32(o);
 }
 
+pub(crate) fn hsb_to_rgb(h: f32, s: f32, v: f32) -> (f32, f32, f32) {
+    let h = (h.rem_euclid(1.0)) * 6.0;
+    let s = s.clamp(0.0, 1.0);
+    let v = v.clamp(0.0, 1.0);
+    let i = h.floor();
+    let f = h - i;
+    let p = v * (1.0 - s);
+    let q = v * (1.0 - s * f);
+    let t = v * (1.0 - s * (1.0 - f));
+    match i as i32 % 6 {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    }
+}
+
+fn color_hsba(m: &mut Machine) {
+    let (cls, _sel, h, s, v, a): (Class, Sel, f32, f32, f32, f32) = m.args();
+    let (r, g, b) = hsb_to_rgb(h, s, v);
+    let o = make_color(m, cls, ColorData { r, g, b, a });
+    m.ret_u32(o);
+}
+
+fn init_color_hsba(m: &mut Machine) {
+    let (this, _sel, h, s, v, a): (Id, Sel, f32, f32, f32, f32) = m.args();
+    let (r, g, b) = hsb_to_rgb(h, s, v);
+    m.objc.set_host(this, ColorData { r, g, b, a });
+    m.ret_u32(this);
+}
+
 fn color_white_alpha(m: &mut Machine) {
     let (cls, _sel, w, a): (Class, Sel, f32, f32) = m.args();
     let o = make_color(m, cls, ColorData { r: w, g: w, b: w, a });
@@ -144,6 +177,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[
             ("colorWithRed:green:blue:alpha:", color_rgba),
             ("colorWithWhite:alpha:", color_white_alpha),
+            ("colorWithHue:saturation:brightness:alpha:", color_hsba),
             ("clearColor", clear_color),
             ("whiteColor", white_color),
             ("blackColor", black_color),
@@ -157,6 +191,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("initWithCoder:", super::nib::color_init_with_coder),
             ("initWithRed:green:blue:alpha:", init_color_rgba),
+            ("initWithHue:saturation:brightness:alpha:", init_color_hsba),
             ("initWithWhite:alpha:", init_color_white),
             ("getRed:green:blue:alpha:", color_get_rgba),
             ("set", color_set_fill),
@@ -279,4 +314,17 @@ fn color_dealloc(m: &mut Machine) {
         objc::release(m, i);
     }
     objc::free_object(m, this);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hsb_to_rgb;
+
+    #[test]
+    fn hue_saturation_brightness_to_rgb() {
+        assert_eq!(hsb_to_rgb(0.0, 1.0, 1.0), (1.0, 0.0, 0.0));
+        let (r, g, b) = hsb_to_rgb(1.0 / 3.0, 1.0, 1.0);
+        assert!(r.abs() < 1e-5 && (g - 1.0).abs() < 1e-5 && b.abs() < 1e-5);
+        assert_eq!(hsb_to_rgb(0.5, 0.0, 0.25), (0.25, 0.25, 0.25));
+    }
 }

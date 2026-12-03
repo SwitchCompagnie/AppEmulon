@@ -122,6 +122,18 @@ fn localized_failure_reason(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn localized_recovery_suggestion(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let info = msg(m, this, "userInfo", &[]);
+    let r = if info == NIL {
+        NIL
+    } else {
+        let k = super::string::get_or_constant(m, "NSLocalizedRecoverySuggestion");
+        msg(m, info, "objectForKey:", &[k])
+    };
+    m.ret_u32(r);
+}
+
 pub const CATEGORIES: &[CategoryTemplate] = &[
-    CategoryTemplate { class: "NSError", class_methods: &[], instance_methods: &[("localizedFailureReason", localized_failure_reason)] },
+    CategoryTemplate { class: "NSError", class_methods: &[], instance_methods: &[("localizedFailureReason", localized_failure_reason), ("localizedRecoverySuggestion", localized_recovery_suggestion)] },
 ];

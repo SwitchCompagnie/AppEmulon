@@ -50,6 +50,24 @@ fn ip_with_indexes(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn ip_by_adding_index(m: &mut Machine) {
+    let (this, _sel, i): (Id, Sel, u32) = m.args();
+    let mut v = ip_values(m, this);
+    v.push(i);
+    let cls = objc::isa(m, this);
+    let r = new_index_path(m, cls, v);
+    m.ret_u32(r);
+}
+
+fn ip_by_removing_last_index(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let mut v = ip_values(m, this);
+    v.pop();
+    let cls = objc::isa(m, this);
+    let r = new_index_path(m, cls, v);
+    m.ret_u32(r);
+}
+
 fn ip_row(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = path_of(m, this).1;
@@ -1257,6 +1275,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("section", ip_section),
             ("length", ip_length),
             ("indexAtPosition:", ip_index_at),
+            ("indexPathByAddingIndex:", ip_by_adding_index),
+            ("indexPathByRemovingLastIndex", ip_by_removing_last_index),
             ("isEqual:", ip_is_equal),
             ("hash", ip_hash),
             ("compare:", ip_compare),
