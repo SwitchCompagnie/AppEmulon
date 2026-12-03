@@ -1,5 +1,5 @@
 use super::autolayout::{self, Frame, Item, Spec, VflItem};
-use super::geometry::{Point, Rect, Size};
+use super::geometry::{Affine, Point, Rect, Size};
 use super::view::{self, view_data};
 use super::{ext, ext_get, ext_take};
 use crate::foundation::{array, coder};
@@ -73,6 +73,12 @@ pub fn invalidate(m: &mut Machine, v: Id) {
     view::set_needs_layout(m, v);
     if let Some(t) = topmost_holder(m, v) {
         view::set_needs_layout(m, t);
+    }
+}
+
+pub fn bounds_changed(m: &mut Machine, v: Id) {
+    if let Some(l) = super::ext_get_mut::<ViewLayout>(m, v) {
+        l.dirty = true;
     }
 }
 
@@ -177,10 +183,46 @@ fn size_msg(m: &mut Machine, v: Id, sel: &str, args: &[u32]) -> Size {
     Size { w, h }
 }
 
-fn abs_frame(m: &Machine, v: Id) -> Frame {
+fn to_root(m: &Machine, mut v: Id, root: Id, mut p: Point) -> Point {
+    while v != root {
+        let Some(d) = view_data(m, v) else {
+            return p;
+        };
+        let (tx, ty) = d.transform.apply(p.x - d.bounds.x - d.bounds.w / 2.0, p.y - d.bounds.y - d.bounds.h / 2.0);
+        p = Point { x: d.center.x + tx, y: d.center.y + ty };
+        if d.superview == NIL {
+            return view::from_window(m, root, p);
+        }
+        v = d.superview;
+    }
+    p
+}
+
+fn from_root(m: &Machine, v: Id, root: Id, p: Point) -> Point {
+    let mut chain = ancestors(m, v);
+    let Some(at) = chain.iter().position(|c| *c == root) else {
+        return view::from_window(m, v, view::to_window(m, root, p));
+    };
+    chain.truncate(at);
+    let mut p = p;
+    for c in chain.into_iter().rev() {
+        let Some(d) = view_data(m, c) else {
+            continue;
+        };
+        let inv = d.transform.invert().unwrap_or(Affine::IDENTITY);
+        let (lx, ly) = inv.apply(p.x - d.center.x, p.y - d.center.y);
+        p = Point { x: lx + d.bounds.x + d.bounds.w / 2.0, y: ly + d.bounds.y + d.bounds.h / 2.0 };
+    }
+    p
+}
+
+fn root_frame(m: &Machine, v: Id, root: Id) -> Frame {
+    if v == root {
+        let b = view::bounds_of(m, v);
+        return Frame { x: b.x as f64, y: b.y as f64, w: b.w as f64, h: b.h as f64 };
+    }
     let f = view::frame_of(m, v);
-    let sup = superview(m, v);
-    let o = if sup != NIL { view::to_window(m, sup, Point { x: f.x, y: f.y }) } else { Point { x: f.x, y: f.y } };
+    let o = to_root(m, superview(m, v), root, Point { x: f.x, y: f.y });
     Frame { x: o.x as f64, y: o.y as f64, w: f.w as f64, h: f.h as f64 }
 }
 
@@ -201,7 +243,7 @@ impl System {
         }
         view_data(m, v)?;
         let translates = view::translates_mask(m, v);
-        let mut frame = abs_frame(m, v);
+        let mut frame = root_frame(m, v, root);
         let item = if v == root {
             match free_root {
                 Some(s) => {
@@ -280,7 +322,7 @@ fn solve_tree(m: &mut Machine, root: Id) {
     for (_, v, f) in order {
         let sup = superview(m, v);
         let p = Point { x: f.x as f32, y: f.y as f32 };
-        let o = if sup != NIL { view::from_window(m, sup, p) } else { p };
+        let o = if sup != NIL { from_root(m, sup, root, p) } else { p };
         let r = Rect::new(o.x, o.y, f.w.max(0.0) as f32, f.h.max(0.0) as f32);
         let cur = view::frame_of(m, v);
         let close = (cur.x - r.x).abs() < 0.01 && (cur.y - r.y).abs() < 0.01 && (cur.w - r.w).abs() < 0.01 && (cur.h - r.h).abs() < 0.01;
@@ -583,11 +625,14 @@ fn fitting_intrinsic_size(m: &mut Machine) {
 fn button_intrinsic_size(m: &mut Machine) {
     let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
     let label = msg(m, this, "titleLabel", &[]);
-    let text = if label == NIL { NIL } else { msg(m, label, "text", &[]) };
-    let t = if text == NIL { Size { w: 0.0, h: 0.0 } } else { size_msg(m, label, "sizeThatFits:", &[0, 0]) };
+    let title = msg(m, this, "currentTitle", &[]);
+    let font = if label == NIL { NIL } else { msg(m, label, "font", &[]) };
+    let t = if title == NIL || font == NIL { Size { w: 0.0, h: 0.0 } } else { size_msg(m, title, "sizeWithFont:", &[font]) };
     let img = msg(m, this, "currentImage", &[]);
     let i = if img == NIL { Size { w: 0.0, h: 0.0 } } else { size_msg(m, img, "size", &[]) };
-    m.ret_struct(dest, Size { w: t.w + i.w, h: t.h.max(i.h) });
+    let bg = msg(m, this, "currentBackgroundImage", &[]);
+    let b = if bg == NIL { Size { w: 0.0, h: 0.0 } } else { size_msg(m, bg, "size", &[]) };
+    m.ret_struct(dest, Size { w: (t.w + i.w).max(b.w), h: t.h.max(i.h).max(b.h) });
 }
 
 fn view_system_layout_size(m: &mut Machine) {
@@ -714,3 +759,54 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate { class: "UIImageView", class_methods: &[], instance_methods: &[("intrinsicContentSize", fitting_intrinsic_size)] },
     CategoryTemplate { class: "UIButton", class_methods: &[], instance_methods: &[("intrinsicContentSize", button_intrinsic_size)] },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testbench::Bench;
+
+    fn new_view(b: &mut Bench, w: f32, h: f32) -> Id {
+        let v = b.class_msg("UIView", "alloc", &[]);
+        b.msg(v, "initWithFrame:", &[0, 0, w.to_bits(), h.to_bits()])
+    }
+
+    fn pin(b: &mut Bench, holder: Id, first: Id, fa: u32, second: Id, sa: u32, k: f32) {
+        let c = b.class_msg("NSLayoutConstraint", "constraintWithItem:attribute:relatedBy:toItem:attribute:multiplier:constant:", &[first, fa, 0, second, sa, 1f32.to_bits(), k.to_bits()]);
+        b.msg(holder, "addConstraint:", &[c]);
+    }
+
+    fn laid_out(b: &mut Bench, window: Id, v: Id) -> Rect {
+        view::layout_tree(&mut b.m, window);
+        view::frame_of(&b.m, v)
+    }
+
+    #[test]
+    fn constraints_solve_in_rotated_root_space_and_again_after_resize() {
+        let mut b = Bench::new();
+        let window = new_view(&mut b, 320.0, 480.0);
+        let root = new_view(&mut b, 480.0, 320.0);
+        b.msg(window, "addSubview:", &[root]);
+        b.msg(root, "setCenter:", &[160f32.to_bits(), 240f32.to_bits()]);
+        b.msg(root, "setTransform:", &[0, 1f32.to_bits(), (-1f32).to_bits(), 0, 0, 0]);
+        let panel = new_view(&mut b, 10.0, 10.0);
+        b.msg(root, "addSubview:", &[panel]);
+        b.msg(panel, "setTranslatesAutoresizingMaskIntoConstraints:", &[0]);
+        pin(&mut b, root, panel, 9, root, 9, 0.0);
+        pin(&mut b, root, panel, 10, root, 10, 0.0);
+        pin(&mut b, root, panel, 7, NIL, 0, 200.0);
+        pin(&mut b, root, panel, 8, NIL, 0, 100.0);
+        assert_eq!(laid_out(&mut b, window, panel), Rect::new(140.0, 110.0, 200.0, 100.0));
+        let inner = new_view(&mut b, 100.0, 50.0);
+        b.msg(panel, "addSubview:", &[inner]);
+        let dot = new_view(&mut b, 1.0, 1.0);
+        b.msg(inner, "addSubview:", &[dot]);
+        b.msg(dot, "setTranslatesAutoresizingMaskIntoConstraints:", &[0]);
+        pin(&mut b, inner, dot, 6, inner, 6, -10.0);
+        pin(&mut b, inner, dot, 3, inner, 3, 5.0);
+        pin(&mut b, inner, dot, 7, NIL, 0, 20.0);
+        pin(&mut b, inner, dot, 8, NIL, 0, 20.0);
+        assert_eq!(laid_out(&mut b, window, dot), Rect::new(70.0, 5.0, 20.0, 20.0));
+        b.msg(inner, "setFrame:", &[0, 0, 180f32.to_bits(), 50f32.to_bits()]);
+        assert_eq!(laid_out(&mut b, window, dot), Rect::new(150.0, 5.0, 20.0, 20.0));
+    }
+}
