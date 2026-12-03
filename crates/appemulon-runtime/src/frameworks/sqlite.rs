@@ -86,6 +86,19 @@ impl Drop for State {
 
 pub fn after_load(m: &mut Machine) -> Result<(), String> {
     vfs::after_load(m);
+    for i in 0..m.fw.sqlite.functions.len() {
+        let f = m.fw.sqlite.functions[i].clone();
+        if !f.live {
+            continue;
+        }
+        let Some(raw) = db_raw(m, f.db) else {
+            return Err(format!("the SQLite function {} belongs to a closed database", f.name));
+        };
+        let rc = register_function(raw, &f, i);
+        if rc != ffi::SQLITE_OK {
+            return Err(format!("cannot register the SQLite function {} again (error {rc})", f.name));
+        }
+    }
     let handles: Vec<GuestPtr> = m.fw.sqlite.stmts.keys().copied().collect();
     for h in handles {
         let Some(st) = m.fw.sqlite.stmts.get_mut(&h) else { continue };
@@ -126,6 +139,25 @@ pub struct State {
     pub busy_trampoline: GuestPtr,
     #[serde(skip)]
     pub opening: GuestPtr,
+    #[serde(default)]
+    pub functions: Vec<GuestFunction>,
+    #[serde(skip)]
+    pub contexts: HashMap<GuestPtr, (*mut ffi::sqlite3_context, GuestPtr)>,
+    #[serde(skip)]
+    pub values: HashMap<GuestPtr, *mut ffi::sqlite3_value>,
+    #[serde(skip)]
+    pub value_bufs: Vec<Vec<GuestPtr>>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct GuestFunction {
+    pub db: GuestPtr,
+    pub name: String,
+    pub nargs: i32,
+    pub encoding: i32,
+    pub user_data: GuestPtr,
+    pub func: GuestPtr,
+    pub live: bool,
 }
 
 fn host_path(m: &Machine, path: &str) -> Option<String> {
@@ -738,7 +770,336 @@ fn sqlite3_bind_parameter_index(m: &mut Machine) {
     m.ret_i32(r);
 }
 
+fn register_function(raw: *mut ffi::sqlite3, f: &GuestFunction, index: usize) -> i32 {
+    let Ok(name) = CString::new(f.name.clone()) else {
+        return ffi::SQLITE_MISUSE;
+    };
+    let app = (index + 1) as *mut std::os::raw::c_void;
+    unsafe { ffi::sqlite3_create_function_v2(raw, name.as_ptr(), f.nargs, f.encoding, app, Some(scalar_trampoline), None, None, None) }
+}
+
+extern "C" fn scalar_trampoline(ctx: *mut ffi::sqlite3_context, argc: i32, argv: *mut *mut ffi::sqlite3_value) {
+    let Some(m) = vfs::machine() else {
+        unsafe { ffi::sqlite3_result_error(ctx, c"SQLite function called without an active machine".as_ptr(), -1) };
+        return;
+    };
+    let index = (unsafe { ffi::sqlite3_user_data(ctx) } as usize).wrapping_sub(1);
+    let Some(f) = m.fw.sqlite.functions.get(index).cloned() else {
+        unsafe { ffi::sqlite3_result_error(ctx, c"unknown SQLite function".as_ptr(), -1) };
+        return;
+    };
+    let count = argc.max(0) as u32;
+    let block = m.heap.alloc((count * 2 + 1) * 4);
+    let handle = block + count * 8;
+    for k in 0..count {
+        let v = block + (count + k) * 4;
+        m.mem_mut().write_u32(block + k * 4, v);
+        m.mem_mut().write_u32(v, 0);
+        m.fw.sqlite.values.insert(v, unsafe { *argv.add(k as usize) });
+    }
+    m.mem_mut().write_u32(handle, 0);
+    m.fw.sqlite.contexts.insert(handle, (ctx, f.user_data));
+    m.fw.sqlite.value_bufs.push(Vec::new());
+    m.call_guest(f.func, &[handle, argc as u32, block]);
+    for b in m.fw.sqlite.value_bufs.pop().unwrap_or_default() {
+        m.heap.free(b);
+    }
+    for k in 0..count {
+        m.fw.sqlite.values.remove(&(block + (count + k) * 4));
+    }
+    m.fw.sqlite.contexts.remove(&handle);
+    m.heap.free(block);
+}
+
+fn sqlite3_create_function(m: &mut Machine) {
+    let (h, name, nargs, encoding, user_data, func, step, fin): (GuestPtr, GuestPtr, i32, i32, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let Some(raw) = db_raw(m, h) else {
+        m.ret_i32(ffi::SQLITE_MISUSE);
+        return;
+    };
+    if step != 0 || fin != 0 {
+        m.crash("sqlite3_create_function with aggregate step/final callbacks is not implemented yet");
+    }
+    let fname = m.mem().cstr(name);
+    for f in m.fw.sqlite.functions.iter_mut() {
+        if f.db == h && f.name.eq_ignore_ascii_case(&fname) && f.nargs == nargs {
+            f.live = false;
+        }
+    }
+    let f = GuestFunction { db: h, name: fname, nargs, encoding, user_data, func, live: func != 0 };
+    let rc = if func == 0 {
+        let Ok(c) = CString::new(f.name.clone()) else {
+            m.ret_i32(ffi::SQLITE_MISUSE);
+            return;
+        };
+        unsafe { ffi::sqlite3_create_function_v2(raw, c.as_ptr(), nargs, encoding, std::ptr::null_mut(), None, None, None, None) }
+    } else {
+        let index = m.fw.sqlite.functions.len();
+        m.fw.sqlite.functions.push(f.clone());
+        register_function(raw, &f, index)
+    };
+    if rc != ffi::SQLITE_OK {
+        if let Some(last) = m.fw.sqlite.functions.last_mut().filter(|_| func != 0) {
+            last.live = false;
+        }
+        set_db_errmsg(m, h);
+    }
+    m.ret_i32(rc);
+}
+
+fn context_raw(m: &mut Machine, ctx: GuestPtr, what: &str) -> *mut ffi::sqlite3_context {
+    match m.fw.sqlite.contexts.get(&ctx) {
+        Some((raw, _)) => *raw,
+        None => m.crash(&format!("{what} called with an invalid sqlite3_context {ctx:#x}")),
+    }
+}
+
+fn value_raw(m: &mut Machine, v: GuestPtr, what: &str) -> *mut ffi::sqlite3_value {
+    match m.fw.sqlite.values.get(&v) {
+        Some(raw) => *raw,
+        None => m.crash(&format!("{what} called with an invalid sqlite3_value {v:#x}")),
+    }
+}
+
+fn sqlite3_user_data(m: &mut Machine) {
+    let (ctx,): (GuestPtr,) = m.args();
+    let r = match m.fw.sqlite.contexts.get(&ctx) {
+        Some((_, user)) => *user,
+        None => m.crash(&format!("sqlite3_user_data called with an invalid sqlite3_context {ctx:#x}")),
+    };
+    m.ret_u32(r);
+}
+
+fn sqlite3_value_type(m: &mut Machine) {
+    let (v,): (GuestPtr,) = m.args();
+    let raw = value_raw(m, v, "sqlite3_value_type");
+    let r = unsafe { ffi::sqlite3_value_type(raw) };
+    m.ret_i32(r);
+}
+
+fn sqlite3_value_int(m: &mut Machine) {
+    let (v,): (GuestPtr,) = m.args();
+    let raw = value_raw(m, v, "sqlite3_value_int");
+    let r = unsafe { ffi::sqlite3_value_int(raw) };
+    m.ret_i32(r);
+}
+
+fn sqlite3_value_int64(m: &mut Machine) {
+    let (v,): (GuestPtr,) = m.args();
+    let raw = value_raw(m, v, "sqlite3_value_int64");
+    let r = unsafe { ffi::sqlite3_value_int64(raw) };
+    m.ret_u64(r as u64);
+}
+
+fn sqlite3_value_double(m: &mut Machine) {
+    let (v,): (GuestPtr,) = m.args();
+    let raw = value_raw(m, v, "sqlite3_value_double");
+    let r = unsafe { ffi::sqlite3_value_double(raw) };
+    m.ret_f64(r);
+}
+
+fn sqlite3_value_bytes(m: &mut Machine) {
+    let (v,): (GuestPtr,) = m.args();
+    let raw = value_raw(m, v, "sqlite3_value_bytes");
+    let r = unsafe { ffi::sqlite3_value_bytes(raw) };
+    m.ret_i32(r);
+}
+
+fn value_copy(m: &mut Machine, p: *const u8, n: usize) -> GuestPtr {
+    let bytes = unsafe { std::slice::from_raw_parts(p, n) }.to_vec();
+    let g = m.heap.alloc(n as u32 + 1);
+    m.mem_mut().write_cstr(g, &bytes);
+    if let Some(frame) = m.fw.sqlite.value_bufs.last_mut() {
+        frame.push(g);
+    }
+    g
+}
+
+fn sqlite3_value_text(m: &mut Machine) {
+    let (v,): (GuestPtr,) = m.args();
+    let raw = value_raw(m, v, "sqlite3_value_text");
+    let p = unsafe { ffi::sqlite3_value_text(raw) };
+    if p.is_null() {
+        m.ret_u32(0);
+        return;
+    }
+    let n = unsafe { ffi::sqlite3_value_bytes(raw) } as usize;
+    let g = value_copy(m, p, n);
+    m.ret_u32(g);
+}
+
+fn sqlite3_value_blob(m: &mut Machine) {
+    let (v,): (GuestPtr,) = m.args();
+    let raw = value_raw(m, v, "sqlite3_value_blob");
+    let p = unsafe { ffi::sqlite3_value_blob(raw) };
+    if p.is_null() {
+        m.ret_u32(0);
+        return;
+    }
+    let n = unsafe { ffi::sqlite3_value_bytes(raw) } as usize;
+    let g = value_copy(m, p.cast(), n);
+    m.ret_u32(g);
+}
+
+fn sqlite3_result_int(m: &mut Machine) {
+    let (ctx, v): (GuestPtr, i32) = m.args();
+    let raw = context_raw(m, ctx, "sqlite3_result_int");
+    unsafe { ffi::sqlite3_result_int(raw, v) };
+}
+
+fn sqlite3_result_int64(m: &mut Machine) {
+    let (ctx, v): (GuestPtr, i64) = m.args();
+    let raw = context_raw(m, ctx, "sqlite3_result_int64");
+    unsafe { ffi::sqlite3_result_int64(raw, v) };
+}
+
+fn sqlite3_result_double(m: &mut Machine) {
+    let (ctx, v): (GuestPtr, f64) = m.args();
+    let raw = context_raw(m, ctx, "sqlite3_result_double");
+    unsafe { ffi::sqlite3_result_double(raw, v) };
+}
+
+fn sqlite3_result_null(m: &mut Machine) {
+    let (ctx,): (GuestPtr,) = m.args();
+    let raw = context_raw(m, ctx, "sqlite3_result_null");
+    unsafe { ffi::sqlite3_result_null(raw) };
+}
+
+fn result_bytes(m: &mut Machine, data: GuestPtr, n: i32, text: bool) -> Vec<u8> {
+    let len = if n < 0 && text { m.mem().cstr_len(data) } else { n.max(0) as u32 };
+    m.mem().bytes(data, len).to_vec()
+}
+
+fn sqlite3_result_text(m: &mut Machine) {
+    let (ctx, text, n, destructor): (GuestPtr, GuestPtr, i32, GuestPtr) = m.args();
+    let raw = context_raw(m, ctx, "sqlite3_result_text");
+    if text == 0 {
+        unsafe { ffi::sqlite3_result_null(raw) };
+        return;
+    }
+    let bytes = result_bytes(m, text, n, true);
+    unsafe { ffi::sqlite3_result_text(raw, bytes.as_ptr().cast(), bytes.len() as i32, ffi::SQLITE_TRANSIENT()) };
+    if destructor != 0 && destructor != u32::MAX {
+        m.call_guest(destructor, &[text]);
+    }
+}
+
+fn sqlite3_result_blob(m: &mut Machine) {
+    let (ctx, data, n, destructor): (GuestPtr, GuestPtr, i32, GuestPtr) = m.args();
+    let raw = context_raw(m, ctx, "sqlite3_result_blob");
+    if data == 0 {
+        unsafe { ffi::sqlite3_result_null(raw) };
+        return;
+    }
+    let bytes = result_bytes(m, data, n, false);
+    unsafe { ffi::sqlite3_result_blob(raw, bytes.as_ptr().cast(), bytes.len() as i32, ffi::SQLITE_TRANSIENT()) };
+    if destructor != 0 && destructor != u32::MAX {
+        m.call_guest(destructor, &[data]);
+    }
+}
+
+fn sqlite3_result_error(m: &mut Machine) {
+    let (ctx, msg, n): (GuestPtr, GuestPtr, i32) = m.args();
+    let raw = context_raw(m, ctx, "sqlite3_result_error");
+    let bytes = result_bytes(m, msg, n, true);
+    unsafe { ffi::sqlite3_result_error(raw, bytes.as_ptr().cast(), bytes.len() as i32) };
+}
+
+fn guest_cstr_copy(m: &mut Machine, p: *const std::os::raw::c_char) -> GuestPtr {
+    if p.is_null() {
+        return 0;
+    }
+    let b = unsafe { CStr::from_ptr(p) }.to_bytes().to_vec();
+    let g = m.heap.alloc(b.len() as u32 + 1);
+    m.mem_mut().write_cstr(g, &b);
+    g
+}
+
+fn sqlite3_get_table(m: &mut Machine) {
+    let (h, sql, result, nrow, ncol, errmsg): (GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let Some(raw) = db_raw(m, h) else {
+        m.ret_i32(ffi::SQLITE_MISUSE);
+        return;
+    };
+    let s = CString::new(m.mem().cstr_bytes(sql).to_vec()).unwrap_or_default();
+    let mut table: *mut *mut std::os::raw::c_char = std::ptr::null_mut();
+    let mut rows = 0;
+    let mut cols = 0;
+    let mut err: *mut std::os::raw::c_char = std::ptr::null_mut();
+    let rc = {
+        let _active = vfs::enter(m);
+        unsafe { ffi::sqlite3_get_table(raw, s.as_ptr(), &mut table, &mut rows, &mut cols, &mut err) }
+    };
+    if errmsg != 0 {
+        let g = guest_cstr_copy(m, err);
+        m.mem_mut().write_u32(errmsg, g);
+    }
+    if !err.is_null() {
+        unsafe { ffi::sqlite3_free(err.cast()) };
+    }
+    let guest = if table.is_null() {
+        0
+    } else {
+        let cells = ((rows + 1) * cols).max(0) as u32;
+        let block = m.heap.alloc((cells + 1) * 4);
+        m.mem_mut().write_u32(block, cells);
+        for k in 0..cells {
+            let g = guest_cstr_copy(m, unsafe { *table.add(k as usize) });
+            m.mem_mut().write_u32(block + 4 + k * 4, g);
+        }
+        unsafe { ffi::sqlite3_free_table(table) };
+        block + 4
+    };
+    if result != 0 {
+        m.mem_mut().write_u32(result, guest);
+    }
+    if nrow != 0 {
+        m.mem_mut().write_u32(nrow, rows as u32);
+    }
+    if ncol != 0 {
+        m.mem_mut().write_u32(ncol, cols as u32);
+    }
+    if rc != ffi::SQLITE_OK {
+        set_db_errmsg(m, h);
+    }
+    m.ret_i32(rc);
+}
+
+fn sqlite3_free_table(m: &mut Machine) {
+    let (table,): (GuestPtr,) = m.args();
+    if table == 0 {
+        return;
+    }
+    let block = table - 4;
+    let cells = m.mem().read_u32(block);
+    for k in 0..cells {
+        let p = m.mem().read_u32(table + k * 4);
+        if p != 0 {
+            m.heap.free(p);
+        }
+    }
+    m.heap.free(block);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_sqlite3_create_function", sqlite3_create_function),
+    ("_sqlite3_user_data", sqlite3_user_data),
+    ("_sqlite3_value_type", sqlite3_value_type),
+    ("_sqlite3_value_int", sqlite3_value_int),
+    ("_sqlite3_value_int64", sqlite3_value_int64),
+    ("_sqlite3_value_double", sqlite3_value_double),
+    ("_sqlite3_value_bytes", sqlite3_value_bytes),
+    ("_sqlite3_value_text", sqlite3_value_text),
+    ("_sqlite3_value_blob", sqlite3_value_blob),
+    ("_sqlite3_result_int", sqlite3_result_int),
+    ("_sqlite3_result_int64", sqlite3_result_int64),
+    ("_sqlite3_result_double", sqlite3_result_double),
+    ("_sqlite3_result_null", sqlite3_result_null),
+    ("_sqlite3_result_text", sqlite3_result_text),
+    ("_sqlite3_result_blob", sqlite3_result_blob),
+    ("_sqlite3_result_error", sqlite3_result_error),
+    ("_sqlite3_get_table", sqlite3_get_table),
+    ("_sqlite3_free_table", sqlite3_free_table),
     ("_sqlite3_bind_parameter_index", sqlite3_bind_parameter_index),
     ("_sqlite3_bind_int64", sqlite3_bind_int64),
     ("_sqlite3_bind_null", sqlite3_bind_null),
@@ -783,3 +1144,70 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 
 pub const DATA: &[(&str, DataFn)] = &[];
 pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+    use crate::Machine;
+
+    fn host_call(m: &mut Machine, name: &str, args: &[u32]) -> u32 {
+        let f = crate::dyld::lookup_existing(m, name).unwrap_or(0);
+        m.call_guest(f, args).0
+    }
+
+    fn twice(m: &mut Machine) {
+        let (ctx, _argc, argv): (u32, i32, u32) = m.args();
+        let v = m.mem().read_u32(argv);
+        let n = host_call(m, "_sqlite3_value_int", &[v]);
+        let scale = host_call(m, "_sqlite3_user_data", &[ctx]);
+        host_call(m, "_sqlite3_result_int", &[ctx, n * scale]);
+    }
+
+    fn open(b: &mut Bench) -> u32 {
+        let path = b.cstr(":memory:");
+        let out = b.alloc(4);
+        assert_eq!(b.call_u32("_sqlite3_open", &[path, out]), 0);
+        let db = b.read_u32(out);
+        let sql = b.cstr("CREATE TABLE t(a INTEGER, b TEXT); INSERT INTO t VALUES(1,'x'); INSERT INTO t VALUES(2,NULL);");
+        assert_eq!(b.call_u32("_sqlite3_exec", &[db, sql, 0, 0, 0]), 0);
+        db
+    }
+
+    #[test]
+    fn get_table_returns_header_and_rows() {
+        let mut b = Bench::new();
+        let db = open(&mut b);
+        let sql = b.cstr("SELECT a, b FROM t ORDER BY a");
+        let out = b.alloc(16);
+        assert_eq!(b.call_u32("_sqlite3_get_table", &[db, sql, out, out + 4, out + 8, out + 12]), 0);
+        let table = b.read_u32(out);
+        assert_eq!((b.read_u32(out + 4), b.read_u32(out + 8), b.read_u32(out + 12)), (2, 2, 0));
+        let cells: Vec<Option<String>> = (0..6)
+            .map(|k| match b.read_u32(table + k * 4) {
+                0 => None,
+                p => Some(b.read_cstr(p)),
+            })
+            .collect();
+        let want = [Some("a"), Some("b"), Some("1"), Some("x"), Some("2"), None].map(|c| c.map(String::from));
+        assert_eq!(cells, want);
+        b.call_u32("_sqlite3_free_table", &[table]);
+        assert_eq!(b.call_u32("_sqlite3_close", &[db]), 0);
+    }
+
+    #[test]
+    fn guest_scalar_function_runs_from_sql() {
+        let mut b = Bench::new();
+        let db = open(&mut b);
+        let f = crate::dyld::host_fn_trampoline(&mut b.m, "twice", twice);
+        let name = b.cstr("twice");
+        assert_eq!(b.call_u32("_sqlite3_create_function", &[db, name, 1, 1, 3, f, 0, 0]), 0);
+        let sql = b.cstr("SELECT sum(twice(a)) FROM t");
+        let out = b.alloc(4);
+        assert_eq!(b.call_u32("_sqlite3_prepare_v2", &[db, sql, u32::MAX, out, 0]), 0);
+        let st = b.read_u32(out);
+        assert_eq!(b.call_u32("_sqlite3_step", &[st]), 100);
+        assert_eq!(b.call_u32("_sqlite3_column_int", &[st, 0]), 9);
+        assert_eq!(b.call_u32("_sqlite3_finalize", &[st]), 0);
+        assert_eq!(b.call_u32("_sqlite3_close", &[db]), 0);
+    }
+}

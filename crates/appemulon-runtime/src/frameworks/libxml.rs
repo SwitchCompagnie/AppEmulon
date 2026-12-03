@@ -48,7 +48,30 @@ pub struct State {
     outputs: HashMap<GuestPtr, Vec<u8>>,
     free_cell: GuestPtr,
     readers: HashMap<GuestPtr, TextReader>,
+    #[serde(default)]
+    html_ctxts: HashMap<GuestPtr, (Vec<u8>, u32)>,
+    #[serde(default)]
+    saves: HashMap<GuestPtr, SaveCtx>,
+    #[serde(default)]
+    schema_parsers: HashMap<GuestPtr, Vec<u8>>,
+    #[serde(default)]
+    schemas: HashMap<GuestPtr, GuestPtr>,
+    #[serde(default)]
+    schema_valids: HashMap<GuestPtr, GuestPtr>,
+    #[serde(default)]
+    line_numbers: i32,
 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SaveCtx {
+    buffer: GuestPtr,
+    fd: i32,
+    options: u32,
+    written: i32,
+    failed: bool,
+}
+
+pub const HTML_DOCUMENT: u32 = 13;
 
 const R_ELEMENT: u32 = 1;
 const R_TEXT: u32 = 3;
@@ -335,7 +358,7 @@ pub fn free_node(m: &mut Machine, n: GuestPtr) {
             free_ns(m, ns);
         }
     }
-    if t == DOCUMENT {
+    if t == DOCUMENT || t == HTML_DOCUMENT {
         let old = rd(m, n, D_OLDNS);
         if old != 0 {
             free_ns(m, old);
@@ -1072,16 +1095,18 @@ fn serialize(m: &Machine, n: GuestPtr, level: usize, format: bool, out: &mut Str
             let v = string_value(m, n);
             out.push_str(&format!(" {}=\"{}\"", qualified(m, n), esc(&v, true)));
         }
-        DOCUMENT => serialize_doc(m, n, format, out),
+        DOCUMENT | HTML_DOCUMENT => serialize_doc(m, n, format, true, out),
         _ => {}
     }
 }
 
-fn serialize_doc(m: &Machine, d: GuestPtr, format: bool, out: &mut String) {
+fn serialize_doc(m: &Machine, d: GuestPtr, format: bool, decl: bool, out: &mut String) {
     let v = rstr(m, rd(m, d, D_VERSION)).unwrap_or_else(|| "1.0".into());
-    match rstr(m, rd(m, d, D_ENCODING)) {
-        Some(e) => out.push_str(&format!("<?xml version=\"{v}\" encoding=\"{e}\"?>\n")),
-        None => out.push_str(&format!("<?xml version=\"{v}\"?>\n")),
+    if decl && node_type(m, d) == DOCUMENT {
+        match rstr(m, rd(m, d, D_ENCODING)) {
+            Some(e) => out.push_str(&format!("<?xml version=\"{v}\" encoding=\"{e}\"?>\n")),
+            None => out.push_str(&format!("<?xml version=\"{v}\"?>\n")),
+        }
     }
     for c in children(m, d) {
         serialize(m, c, 0, format, out);
@@ -1091,10 +1116,10 @@ fn serialize_doc(m: &Machine, d: GuestPtr, format: bool, out: &mut String) {
 
 fn check_serializable(m: &mut Machine, n: GuestPtr) {
     let t = node_type(m, n);
-    if !matches!(t, ELEMENT | TEXT | CDATA | COMMENT | PI | ATTRIBUTE | DOCUMENT) {
+    if !matches!(t, ELEMENT | TEXT | CDATA | COMMENT | PI | ATTRIBUTE | DOCUMENT | HTML_DOCUMENT) {
         m.crash(&format!("libxml2 serialization of node type {t} is not implemented yet"));
     }
-    if t == ELEMENT || t == DOCUMENT {
+    if matches!(t, ELEMENT | DOCUMENT | HTML_DOCUMENT) {
         for c in children(m, n) {
             check_serializable(m, c);
         }
@@ -1113,7 +1138,7 @@ fn doc_dump(m: &mut Machine, d: GuestPtr, mem: GuestPtr, size: GuestPtr, format:
     }
     check_serializable(m, d);
     let mut out = String::new();
-    serialize_doc(m, d, format, &mut out);
+    serialize_doc(m, d, format, true, &mut out);
     let p = gstr(m, &out);
     if mem != 0 {
         wr(m, mem, 0, p);
@@ -1774,7 +1799,7 @@ fn node_set_content(m: &mut Machine) {
     }
     let s = rstr(m, content);
     match node_type(m, n) {
-        ELEMENT | ATTRIBUTE | DOCUMENT => {
+        ELEMENT | ATTRIBUTE | DOCUMENT | HTML_DOCUMENT => {
             for c in children(m, n) {
                 unlink(m, c);
                 free_node(m, c);
@@ -1799,7 +1824,7 @@ fn node_set_content(m: &mut Machine) {
 fn node_set_name(m: &mut Machine) {
     let (n, name): (GuestPtr, GuestPtr) = m.args();
     let Some(s) = rstr(m, name) else { return };
-    if n == 0 || matches!(node_type(m, n), TEXT | CDATA | COMMENT | DOCUMENT) {
+    if n == 0 || matches!(node_type(m, n), TEXT | CDATA | COMMENT | DOCUMENT | HTML_DOCUMENT) {
         return;
     }
     let old = rd(m, n, N_NAME);
@@ -1949,7 +1974,687 @@ pub fn set_xml_error(m: &mut Machine, code: i32, msg: &str) {
     set_error(m, code, msg);
 }
 
+const HTML_VOID: &[&str] = &["area", "base", "basefont", "br", "col", "embed", "frame", "hr", "img", "input", "isindex", "keygen", "link", "meta", "param", "source", "track", "wbr"];
+const HTML_HEAD: &[&str] = &["base", "link", "meta", "script", "style", "title", "noscript"];
+const HTML_BLOCK: &[&str] = &["address", "article", "aside", "blockquote", "div", "dl", "fieldset", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "menu", "nav", "ol", "p", "pre", "section", "table", "ul"];
+const HTML_ENTITIES: &[(&str, char)] = &[
+    ("amp", '&'), ("lt", '<'), ("gt", '>'), ("quot", '"'), ("apos", '\''), ("nbsp", '\u{a0}'), ("copy", '\u{a9}'), ("reg", '\u{ae}'), ("trade", '\u{2122}'),
+    ("hellip", '\u{2026}'), ("mdash", '\u{2014}'), ("ndash", '\u{2013}'), ("lsquo", '\u{2018}'), ("rsquo", '\u{2019}'), ("ldquo", '\u{201c}'), ("rdquo", '\u{201d}'),
+    ("bull", '\u{2022}'), ("middot", '\u{b7}'), ("laquo", '\u{ab}'), ("raquo", '\u{bb}'), ("euro", '\u{20ac}'), ("pound", '\u{a3}'), ("yen", '\u{a5}'), ("cent", '\u{a2}'),
+    ("deg", '\u{b0}'), ("plusmn", '\u{b1}'), ("times", '\u{d7}'), ("divide", '\u{f7}'), ("sect", '\u{a7}'), ("para", '\u{b6}'), ("iexcl", '\u{a1}'), ("iquest", '\u{bf}'),
+    ("agrave", '\u{e0}'), ("aacute", '\u{e1}'), ("acirc", '\u{e2}'), ("atilde", '\u{e3}'), ("auml", '\u{e4}'), ("aring", '\u{e5}'), ("aelig", '\u{e6}'), ("ccedil", '\u{e7}'),
+    ("egrave", '\u{e8}'), ("eacute", '\u{e9}'), ("ecirc", '\u{ea}'), ("euml", '\u{eb}'), ("igrave", '\u{ec}'), ("iacute", '\u{ed}'), ("icirc", '\u{ee}'), ("iuml", '\u{ef}'),
+    ("ntilde", '\u{f1}'), ("ograve", '\u{f2}'), ("oacute", '\u{f3}'), ("ocirc", '\u{f4}'), ("otilde", '\u{f5}'), ("ouml", '\u{f6}'), ("oslash", '\u{f8}'), ("ugrave", '\u{f9}'),
+    ("uacute", '\u{fa}'), ("ucirc", '\u{fb}'), ("uuml", '\u{fc}'), ("yacute", '\u{fd}'), ("yuml", '\u{ff}'), ("szlig", '\u{df}'), ("Agrave", '\u{c0}'), ("Aacute", '\u{c1}'),
+    ("Acirc", '\u{c2}'), ("Auml", '\u{c4}'), ("Ccedil", '\u{c7}'), ("Egrave", '\u{c8}'), ("Eacute", '\u{c9}'), ("Ecirc", '\u{ca}'), ("Ouml", '\u{d6}'), ("Uuml", '\u{dc}'),
+];
+
+fn html_decode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let body = &rest[1..];
+        let decoded = if let Some(num) = body.strip_prefix('#') {
+            let (hex, digits) = match num.strip_prefix(['x', 'X']) {
+                Some(h) => (true, h),
+                None => (false, num),
+            };
+            let len = digits.find(|c: char| !(if hex { c.is_ascii_hexdigit() } else { c.is_ascii_digit() })).unwrap_or(digits.len());
+            let value = u32::from_str_radix(&digits[..len], if hex { 16 } else { 10 }).ok().and_then(char::from_u32);
+            value.filter(|_| len > 0).map(|c| {
+                let consumed = 2 + hex as usize + len + digits[len..].starts_with(';') as usize;
+                (c, consumed)
+            })
+        } else {
+            let len = body.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(body.len());
+            HTML_ENTITIES.iter().find(|(n, _)| *n == &body[..len]).map(|(_, c)| (*c, 1 + len + body[len..].starts_with(';') as usize))
+        };
+        match decoded {
+            Some((c, consumed)) => {
+                out.push(c);
+                rest = &rest[consumed..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn html_text(bytes: &[u8], encoding: Option<&str>) -> String {
+    let latin = encoding.is_some_and(|e| ["iso-8859-1", "latin1", "iso-latin-1", "windows-1252"].iter().any(|n| e.eq_ignore_ascii_case(n)));
+    match std::str::from_utf8(bytes) {
+        Ok(s) if !latin => s.to_string(),
+        _ => bytes.iter().map(|b| *b as char).collect(),
+    }
+}
+
+struct HtmlTree {
+    stack: Vec<(String, Vec<(String, String)>, Vec<PNode>)>,
+    top: Vec<PNode>,
+    implied: bool,
+    head: bool,
+    body: bool,
+}
+
+impl HtmlTree {
+    fn push(&mut self, n: PNode) {
+        let list = match self.stack.last_mut() {
+            Some(s) => &mut s.2,
+            None => &mut self.top,
+        };
+        if let (PNode::Text(new), Some(PNode::Text(prev))) = (&n, list.last_mut()) {
+            prev.push_str(new);
+            return;
+        }
+        list.push(n);
+    }
+
+    fn close_top(&mut self) {
+        if let Some((n, a, k)) = self.stack.pop() {
+            self.push(PNode::Elem(n, a, k));
+        }
+    }
+
+    fn top_name(&self) -> Option<&str> {
+        self.stack.last().map(|s| s.0.as_str())
+    }
+
+    fn open(&mut self, name: &str, attrs: Vec<(String, String)>) {
+        self.stack.push((name.to_string(), attrs, Vec::new()));
+    }
+
+    fn ensure_html(&mut self) {
+        if self.implied && self.stack.is_empty() {
+            self.open("html", Vec::new());
+        }
+    }
+
+    fn ensure_body(&mut self) {
+        if !self.implied || self.body {
+            return;
+        }
+        self.ensure_html();
+        if self.top_name() == Some("head") {
+            self.close_top();
+        }
+        if self.top_name() == Some("html") {
+            self.open("body", Vec::new());
+            self.body = true;
+        }
+    }
+
+    fn auto_close(&mut self, new: &str) {
+        while let Some(top) = self.top_name() {
+            let closes = match top {
+                "p" => HTML_BLOCK.contains(&new),
+                "li" => new == "li",
+                "dt" | "dd" => matches!(new, "dt" | "dd"),
+                "option" => matches!(new, "option" | "optgroup"),
+                "td" | "th" => matches!(new, "td" | "th" | "tr" | "tbody" | "thead" | "tfoot"),
+                "tr" => matches!(new, "tr" | "tbody" | "thead" | "tfoot"),
+                "thead" | "tbody" | "tfoot" => matches!(new, "tbody" | "thead" | "tfoot"),
+                _ => false,
+            };
+            if !closes {
+                break;
+            }
+            self.close_top();
+        }
+        if HTML_BLOCK.contains(&new) {
+            let scope = self.stack.iter().rposition(|s| matches!(s.0.as_str(), "p" | "html" | "body" | "table" | "td" | "th" | "caption" | "object" | "button"));
+            if let Some(pos) = scope.filter(|p| self.stack[*p].0 == "p") {
+                while self.stack.len() > pos {
+                    self.close_top();
+                }
+            }
+        }
+    }
+
+    fn start(&mut self, name: &str, attrs: Vec<(String, String)>, self_closing: bool) {
+        if self.implied {
+            match name {
+                "html" => {
+                    if self.stack.is_empty() {
+                        self.open("html", attrs);
+                    }
+                    return;
+                }
+                "head" => {
+                    self.ensure_html();
+                    if !self.head && !self.body && self.top_name() == Some("html") {
+                        self.open("head", attrs);
+                        self.head = true;
+                    }
+                    return;
+                }
+                "body" => {
+                    if !self.body {
+                        self.ensure_html();
+                        if self.top_name() == Some("head") {
+                            self.close_top();
+                        }
+                        self.open("body", attrs);
+                        self.body = true;
+                    }
+                    return;
+                }
+                _ => {}
+            }
+            self.ensure_html();
+            if HTML_HEAD.contains(&name) && !self.body {
+                if self.top_name() == Some("html") && !self.head {
+                    self.open("head", Vec::new());
+                    self.head = true;
+                }
+            } else if !self.body {
+                self.ensure_body();
+            }
+        }
+        self.auto_close(name);
+        if HTML_VOID.contains(&name) || self_closing {
+            self.push(PNode::Elem(name.to_string(), attrs, Vec::new()));
+        } else {
+            self.open(name, attrs);
+        }
+    }
+
+    fn end(&mut self, name: &str) {
+        if matches!(name, "html" | "body") || HTML_VOID.contains(&name) {
+            return;
+        }
+        if let Some(pos) = self.stack.iter().rposition(|s| s.0 == name) {
+            while self.stack.len() > pos {
+                self.close_top();
+            }
+        }
+    }
+
+    fn text(&mut self, s: String) {
+        if s.is_empty() {
+            return;
+        }
+        let blank = s.chars().all(|c| c.is_ascii_whitespace());
+        if self.implied && matches!(self.top_name(), None | Some("html") | Some("head")) {
+            if blank {
+                return;
+            }
+            self.ensure_body();
+            if matches!(self.top_name(), Some("body")) && !self.stack.is_empty() {
+                self.open("p", Vec::new());
+            }
+        } else if !self.implied && self.stack.is_empty() && blank {
+            return;
+        }
+        self.push(PNode::Text(s));
+    }
+}
+
+fn html_attrs(src: &str) -> (Vec<(String, String)>, bool, usize) {
+    let b = src.as_bytes();
+    let mut i = 0;
+    let mut attrs: Vec<(String, String)> = Vec::new();
+    let mut self_closing = false;
+    loop {
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= b.len() {
+            return (attrs, self_closing, i);
+        }
+        if b[i] == b'>' {
+            return (attrs, self_closing, i + 1);
+        }
+        if b[i] == b'/' {
+            self_closing = b.get(i + 1) == Some(&b'>');
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < b.len() && !b[i].is_ascii_whitespace() && !matches!(b[i], b'=' | b'>') && !(b[i] == b'/' && b.get(i + 1) == Some(&b'>')) {
+            i += 1;
+        }
+        let name = src[start..i].to_ascii_lowercase();
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let mut value = String::new();
+        if i < b.len() && b[i] == b'=' {
+            i += 1;
+            while i < b.len() && b[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < b.len() && matches!(b[i], b'"' | b'\'') {
+                let q = b[i];
+                let vs = i + 1;
+                let ve = b[vs..].iter().position(|c| *c == q).map(|p| vs + p).unwrap_or(b.len());
+                value = html_decode(&src[vs..ve]);
+                i = (ve + 1).min(b.len());
+            } else {
+                let vs = i;
+                while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'>' {
+                    i += 1;
+                }
+                value = html_decode(&src[vs..i]);
+            }
+        }
+        if !name.is_empty() && !attrs.iter().any(|(k, _)| *k == name) {
+            attrs.push((name, value));
+        }
+    }
+}
+
+fn find_ci(hay: &str, needle: &str) -> Option<usize> {
+    hay.as_bytes().windows(needle.len()).position(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
+fn parse_html(src: &str, implied: bool) -> Vec<PNode> {
+    let mut t = HtmlTree { stack: Vec::new(), top: Vec::new(), implied, head: false, body: false };
+    let mut rest = src;
+    while !rest.is_empty() {
+        let Some(lt) = rest.find('<') else {
+            t.text(html_decode(rest));
+            break;
+        };
+        if lt > 0 {
+            t.text(html_decode(&rest[..lt]));
+        }
+        rest = &rest[lt..];
+        if let Some(after) = rest.strip_prefix("<!--") {
+            let end = after.find("-->").unwrap_or(after.len());
+            let comment = after[..end].to_string();
+            if implied {
+                t.ensure_html();
+            }
+            t.push(PNode::Comment(comment));
+            rest = after.get(end + 3..).unwrap_or("");
+        } else if rest.starts_with("<!") || rest.starts_with("<?") {
+            let end = rest.find('>').map(|p| p + 1).unwrap_or(rest.len());
+            rest = &rest[end..];
+        } else if let Some(after) = rest.strip_prefix("</") {
+            let len = after.find(|c: char| c.is_ascii_whitespace() || c == '>').unwrap_or(after.len());
+            let name = after[..len].to_ascii_lowercase();
+            let end = after.find('>').map(|p| p + 1).unwrap_or(after.len());
+            if !name.is_empty() {
+                t.end(&name);
+            }
+            rest = &after[end..];
+        } else if rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            let after = &rest[1..];
+            let len = after.find(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/').unwrap_or(after.len());
+            let name = after[..len].to_ascii_lowercase();
+            let (attrs, self_closing, used) = html_attrs(&after[len..]);
+            rest = &after[len + used..];
+            let raw = matches!(name.as_str(), "script" | "style");
+            let rcdata = matches!(name.as_str(), "textarea" | "title");
+            t.start(&name, attrs, self_closing && !raw && !rcdata);
+            if (raw || rcdata) && !self_closing {
+                let close = format!("</{name}");
+                let end = find_ci(rest, &close).unwrap_or(rest.len());
+                let body = &rest[..end];
+                if !body.is_empty() {
+                    t.push(PNode::Text(if raw { body.to_string() } else { html_decode(body) }));
+                }
+                t.end(&name);
+                let after_close = &rest[end..];
+                let skip = after_close.find('>').map(|p| p + 1).unwrap_or(after_close.len());
+                rest = &after_close[skip..];
+            }
+        } else {
+            t.text("<".to_string());
+            rest = &rest[1..];
+        }
+    }
+    while !t.stack.is_empty() {
+        t.close_top();
+    }
+    t.top
+}
+
+fn html_to_doc(m: &mut Machine, bytes: &[u8], url: Option<String>, encoding: Option<String>, options: u32) -> GuestPtr {
+    let text = html_text(bytes, encoding.as_deref());
+    let top = parse_html(&text, options & (1 << 13) == 0);
+    if top.is_empty() {
+        set_error(m, 4, "Document is empty");
+        return 0;
+    }
+    let doc = new_doc(m, None);
+    wr(m, doc, N_TYPE, HTML_DOCUMENT);
+    let enc = opt_gstr(m, encoding.as_deref());
+    wr(m, doc, D_ENCODING, enc);
+    let u = opt_gstr(m, url.as_deref());
+    wr(m, doc, D_URL, u);
+    wr(m, doc, D_PARSEFLAGS, options);
+    for n in &top {
+        build(m, doc, doc, n, options & (1 << 8) != 0);
+    }
+    doc
+}
+
+fn html_read_memory(m: &mut Machine) {
+    let (buf, size, url, enc, options): (GuestPtr, i32, GuestPtr, GuestPtr, u32) = m.args();
+    if buf == 0 || size < 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let bytes = m.mem().bytes(buf, size as u32).to_vec();
+    let u = rstr(m, url);
+    let e = rstr(m, enc);
+    let r = html_to_doc(m, &bytes, u, e, options);
+    m.ret_u32(r);
+}
+
+fn html_read_file(m: &mut Machine) {
+    let (file, enc, options): (GuestPtr, GuestPtr, u32) = m.args();
+    let Some(bytes) = read_path(m, file) else {
+        let name = rstr(m, file).unwrap_or_default();
+        set_error(m, 1549, &format!("failed to load HTML file \"{name}\""));
+        m.ret_u32(0);
+        return;
+    };
+    let u = rstr(m, file);
+    let e = rstr(m, enc);
+    let r = html_to_doc(m, &bytes, u, e, options);
+    m.ret_u32(r);
+}
+
+const CTXT_SIZE: u32 = 512;
+
+fn html_create_memory_ctxt(m: &mut Machine) {
+    let (buf, size): (GuestPtr, i32) = m.args();
+    if buf == 0 || size <= 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let bytes = m.mem().bytes(buf, size as u32).to_vec();
+    let c = m.heap.alloc(CTXT_SIZE);
+    m.mem_mut().fill(c, 0, CTXT_SIZE);
+    wr(m, c, 32, 1);
+    m.fw.libxml.html_ctxts.insert(c, (bytes, 0));
+    m.ret_u32(c);
+}
+
+fn html_parse_document(m: &mut Machine) {
+    let (c,): (GuestPtr,) = m.args();
+    let Some((bytes, options)) = m.fw.libxml.html_ctxts.get(&c).cloned() else {
+        m.crash(&format!("htmlParseDocument called with an invalid parser context {c:#x}"));
+    };
+    let doc = html_to_doc(m, &bytes, None, None, options);
+    wr(m, c, 8, doc);
+    wr(m, c, 12, (doc != 0) as u32);
+    m.ret_i32(if doc != 0 { 0 } else { -1 });
+}
+
+fn html_free_ctxt(m: &mut Machine) {
+    let (c,): (GuestPtr,) = m.args();
+    if m.fw.libxml.html_ctxts.remove(&c).is_some() {
+        m.heap.free(c);
+    }
+}
+
+fn doc_copy_node(m: &mut Machine) {
+    let (n, doc, extended): (GuestPtr, GuestPtr, i32) = m.args();
+    if n == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let r = copy_node_rec(m, n, doc, 0, extended);
+    m.ret_u32(r);
+}
+
+fn char_encoding_name(m: &mut Machine) {
+    let (e,): (i32,) = m.args();
+    let name = match e {
+        1 => "UTF-8",
+        2 | 3 => "UTF-16",
+        4 => "EBCDIC",
+        5..=8 => "ISO-10646-UCS-4",
+        9 => "ISO-10646-UCS-2",
+        10 => "ISO-8859-1",
+        11 => "ISO-8859-2",
+        12 => "ISO-8859-3",
+        13 => "ISO-8859-4",
+        14 => "ISO-8859-5",
+        15 => "ISO-8859-6",
+        16 => "ISO-8859-7",
+        17 => "ISO-8859-8",
+        18 => "ISO-8859-9",
+        19 => "ISO-2022-JP",
+        20 => "Shift-JIS",
+        21 => "EUC-JP",
+        _ => {
+            m.ret_u32(0);
+            return;
+        }
+    };
+    let p = static_name(m, name);
+    m.ret_u32(p);
+}
+
+fn check_save_args(m: &mut Machine, encoding: GuestPtr, options: u32, what: &str) {
+    if let Some(e) = rstr(m, encoding) {
+        if !e.eq_ignore_ascii_case("utf-8") && !e.eq_ignore_ascii_case("utf8") {
+            m.crash(&format!("{what} with encoding {e} is not implemented yet"));
+        }
+    }
+    if options & !(1 | 2 | 8 | 32) != 0 {
+        m.crash(&format!("{what} with save options {options:#x} is not implemented yet"));
+    }
+}
+
+fn new_save(m: &mut Machine, buffer: GuestPtr, fd: i32, options: u32) -> GuestPtr {
+    let s = m.heap.alloc(16);
+    m.mem_mut().fill(s, 0, 16);
+    m.fw.libxml.saves.insert(s, SaveCtx { buffer, fd, options, written: 0, failed: false });
+    s
+}
+
+fn save_to_buffer(m: &mut Machine) {
+    let (buffer, encoding, options): (GuestPtr, GuestPtr, u32) = m.args();
+    check_save_args(m, encoding, options, "xmlSaveToBuffer");
+    if buffer == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let s = new_save(m, buffer, -1, options);
+    m.ret_u32(s);
+}
+
+fn save_to_fd(m: &mut Machine) {
+    let (fd, encoding, options): (i32, GuestPtr, u32) = m.args();
+    check_save_args(m, encoding, options, "xmlSaveToFd");
+    let s = new_save(m, 0, fd, options);
+    m.ret_u32(s);
+}
+
+fn save_doc(m: &mut Machine) {
+    let (s, d): (GuestPtr, GuestPtr) = m.args();
+    let Some((buffer, fd, options)) = m.fw.libxml.saves.get(&s).map(|c| (c.buffer, c.fd, c.options)) else {
+        m.ret_i32(-1);
+        return;
+    };
+    if d == 0 {
+        m.ret_i32(-1);
+        return;
+    }
+    check_serializable(m, d);
+    let mut out = String::new();
+    serialize_doc(m, d, options & 1 != 0, options & 2 == 0, &mut out);
+    let ok = if buffer != 0 {
+        buffer_append(m, buffer, out.as_bytes());
+        true
+    } else {
+        crate::libc::posix::write_fd(m, fd, out.as_bytes()) == out.len() as i32
+    };
+    if let Some(c) = m.fw.libxml.saves.get_mut(&s) {
+        if ok {
+            c.written += out.len() as i32;
+        } else {
+            c.failed = true;
+        }
+    }
+    m.ret_i32(if ok { 0 } else { -1 });
+}
+
+fn save_close(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let Some(c) = m.fw.libxml.saves.remove(&s) else {
+        m.ret_i32(-1);
+        return;
+    };
+    m.heap.free(s);
+    m.ret_i32(if c.failed { -1 } else { c.written });
+}
+
+fn save_file(m: &mut Machine) {
+    let (file, d): (GuestPtr, GuestPtr) = m.args();
+    let Some(name) = rstr(m, file) else {
+        m.ret_i32(-1);
+        return;
+    };
+    if d == 0 {
+        m.ret_i32(-1);
+        return;
+    }
+    check_serializable(m, d);
+    let mut out = String::new();
+    serialize_doc(m, d, false, true, &mut out);
+    let ok = if name == "-" {
+        crate::libc::posix::write_fd(m, 1, out.as_bytes()) == out.len() as i32
+    } else {
+        let path = name.strip_prefix("file://").unwrap_or(&name).to_string();
+        m.fs.resolve(&path).is_some_and(|h| std::fs::write(h.host, out.as_bytes()).is_ok())
+    };
+    m.ret_i32(if ok { out.len() as i32 } else { -1 });
+}
+
+fn line_numbers_default(m: &mut Machine) {
+    let (v,): (i32,) = m.args();
+    let old = m.fw.libxml.line_numbers;
+    m.fw.libxml.line_numbers = v;
+    m.ret_i32(old);
+}
+
+fn memory_dump(_m: &mut Machine) {}
+
+const XSD_NS: &str = "http://www.w3.org/2001/XMLSchema";
+
+fn schema_new_mem_parser(m: &mut Machine) {
+    let (buf, size): (GuestPtr, i32) = m.args();
+    if buf == 0 || size <= 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let bytes = m.mem().bytes(buf, size as u32).to_vec();
+    let c = m.heap.alloc(16);
+    m.mem_mut().fill(c, 0, 16);
+    m.fw.libxml.schema_parsers.insert(c, bytes);
+    m.ret_u32(c);
+}
+
+fn schema_parse(m: &mut Machine) {
+    let (c,): (GuestPtr,) = m.args();
+    let Some(bytes) = m.fw.libxml.schema_parsers.get(&c).cloned() else {
+        m.ret_u32(0);
+        return;
+    };
+    let parsed = match parse_xml(&bytes, false) {
+        Ok(p) => p,
+        Err((msg, code)) => {
+            set_error(m, code, &msg);
+            m.ret_u32(0);
+            return;
+        }
+    };
+    let root = parsed.top.iter().find_map(|n| match n {
+        PNode::Elem(name, attrs, _) => Some((name, attrs)),
+        _ => None,
+    });
+    let is_schema = root.is_some_and(|(name, attrs)| {
+        let (prefix, local) = split_qname(name);
+        let decl = match prefix {
+            Some(p) => format!("xmlns:{p}"),
+            None => "xmlns".to_string(),
+        };
+        local == "schema" && attrs.iter().any(|(k, v)| *k == decl && v == XSD_NS)
+    });
+    if !is_schema {
+        set_error(m, 1771, "The XML document is not a schema document");
+        m.ret_u32(0);
+        return;
+    }
+    let s = m.heap.alloc(16);
+    m.mem_mut().fill(s, 0, 16);
+    m.fw.libxml.schemas.insert(s, c);
+    m.ret_u32(s);
+}
+
+fn schema_new_valid(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    if s != 0 && !m.fw.libxml.schemas.contains_key(&s) {
+        m.crash(&format!("xmlSchemaNewValidCtxt called with an invalid schema {s:#x}"));
+    }
+    let v = m.heap.alloc(16);
+    m.mem_mut().fill(v, 0, 16);
+    m.fw.libxml.schema_valids.insert(v, s);
+    m.ret_u32(v);
+}
+
+fn schema_validate_doc(m: &mut Machine) {
+    m.crash("xmlSchemaValidateDoc: XML Schema validation is not implemented yet");
+}
+
+fn schema_free(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    if m.fw.libxml.schemas.remove(&s).is_some() {
+        m.heap.free(s);
+    }
+}
+
+fn schema_free_parser(m: &mut Machine) {
+    let (c,): (GuestPtr,) = m.args();
+    if m.fw.libxml.schema_parsers.remove(&c).is_some() {
+        m.heap.free(c);
+    }
+}
+
+fn schema_free_valid(m: &mut Machine) {
+    let (v,): (GuestPtr,) = m.args();
+    if m.fw.libxml.schema_valids.remove(&v).is_some() {
+        m.heap.free(v);
+    }
+}
+
+fn schema_cleanup_types(_m: &mut Machine) {}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_htmlReadMemory", html_read_memory),
+    ("_htmlReadFile", html_read_file),
+    ("_htmlCreateMemoryParserCtxt", html_create_memory_ctxt),
+    ("_htmlParseDocument", html_parse_document),
+    ("_htmlFreeParserCtxt", html_free_ctxt),
+    ("_xmlDocCopyNode", doc_copy_node),
+    ("_xmlGetCharEncodingName", char_encoding_name),
+    ("_xmlSaveToBuffer", save_to_buffer),
+    ("_xmlSaveToFd", save_to_fd),
+    ("_xmlSaveDoc", save_doc),
+    ("_xmlSaveClose", save_close),
+    ("_xmlSaveFile", save_file),
+    ("_xmlLineNumbersDefault", line_numbers_default),
+    ("_xmlMemoryDump", memory_dump),
+    ("_xmlSchemaNewMemParserCtxt", schema_new_mem_parser),
+    ("_xmlSchemaParse", schema_parse),
+    ("_xmlSchemaNewValidCtxt", schema_new_valid),
+    ("_xmlSchemaValidateDoc", schema_validate_doc),
+    ("_xmlSchemaFree", schema_free),
+    ("_xmlSchemaFreeParserCtxt", schema_free_parser),
+    ("_xmlSchemaFreeValidCtxt", schema_free_valid),
+    ("_xmlSchemaCleanupTypes", schema_cleanup_types),
     ("_xmlInitParser", init_parser),
     ("_xmlCleanupParser", init_parser),
     ("_xmlReadMemory", read_memory),
@@ -2020,3 +2725,68 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 ];
 
 pub const DATA: &[(&str, DataFn)] = &[("_xmlFree", free_cell)];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testbench::Bench;
+
+    fn names(b: &Bench, n: u32) -> Vec<String> {
+        children(&b.m, n).into_iter().filter(|c| node_type(&b.m, *c) == ELEMENT).map(|c| node_name(&b.m, c)).collect()
+    }
+
+    #[test]
+    fn html_parser_repairs_a_messy_snippet() {
+        let mut b = Bench::new();
+        let src = "<TITLE>T &amp; c</title><P class=x>one<br><Li>a<li>b &eacute;</ul><p>two";
+        let buf = b.cstr(src);
+        let doc = b.call_u32("_htmlReadMemory", &[buf, src.len() as u32, 0, 0, 0]);
+        assert_ne!(doc, 0);
+        assert_eq!(node_type(&b.m, doc), HTML_DOCUMENT);
+        let root = b.call_u32("_xmlDocGetRootElement", &[doc]);
+        assert_eq!(node_name(&b.m, root), "html");
+        assert_eq!(names(&b, root), ["head", "body"]);
+        let head = children(&b.m, root)[0];
+        assert_eq!(string_value(&b.m, head), "T & c");
+        let body = children(&b.m, root)[1];
+        assert_eq!(names(&b, body), ["p", "p"]);
+        let p = children(&b.m, body)[0];
+        assert_eq!(names(&b, p), ["br", "li", "li"]);
+        assert_eq!(string_value(&b.m, children(&b.m, p)[3]), "b \u{e9}");
+        let class = b.cstr("class");
+        let v = b.call_u32("_xmlGetProp", &[p, class]);
+        assert_eq!(b.read_cstr(v), "x");
+        b.call_u32("_xmlFreeDoc", &[doc]);
+        let ctxt = b.call_u32("_htmlCreateMemoryParserCtxt", &[buf, src.len() as u32]);
+        assert_eq!(b.call_u32("_htmlParseDocument", &[ctxt]), 0);
+        let doc = b.read_u32(ctxt + 8);
+        assert_ne!(doc, 0);
+        b.call_u32("_htmlFreeParserCtxt", &[ctxt]);
+        b.call_u32("_xmlFreeDoc", &[doc]);
+    }
+
+    #[test]
+    fn save_to_buffer_round_trips_a_document() {
+        let mut b = Bench::new();
+        let src = "<a x=\"1\"><b>t&lt;</b><c/></a>";
+        let buf = b.cstr(src);
+        let doc = b.call_u32("_xmlReadMemory", &[buf, src.len() as u32, 0, 0, 0]);
+        assert_ne!(doc, 0);
+        let out = b.call_u32("_xmlBufferCreate", &[]);
+        let save = b.call_u32("_xmlSaveToBuffer", &[out, 0, 2]);
+        assert_eq!(b.call_u32("_xmlSaveDoc", &[save, doc]), 0);
+        let written = b.call_u32("_xmlSaveClose", &[save]);
+        let content = b.call_u32("_xmlBufferContent", &[out]);
+        let text = b.read_cstr(content);
+        assert_eq!(text, format!("{src}\n"));
+        assert_eq!(written as usize, text.len());
+        let again = b.call_u32("_xmlReadMemory", &[content, text.len() as u32, 0, 0, 0]);
+        assert_ne!(again, 0);
+        let root = b.call_u32("_xmlDocGetRootElement", &[again]);
+        let copy = b.call_u32("_xmlDocCopyNode", &[root, doc, 1]);
+        assert_eq!(rd(&b.m, copy, N_DOC), doc);
+        assert_eq!(string_value(&b.m, copy), "t<");
+        let name = b.call_u32("_xmlGetCharEncodingName", &[10]);
+        assert_eq!(b.read_cstr(name), "ISO-8859-1");
+    }
+}
