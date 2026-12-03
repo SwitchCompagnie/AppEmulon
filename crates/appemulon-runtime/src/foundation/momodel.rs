@@ -238,6 +238,38 @@ fn make_attribute(md: &Model, m: &mut Machine, d: &Obj) -> Id {
     attr
 }
 
+fn referenced(md: &Model, m: &mut Machine, d: &Obj, names: &[&str], object: &str, name_key: &str) -> Option<String> {
+    for key in names {
+        if let Some(s) = md.string(m, d, key) {
+            return Some(s);
+        }
+    }
+    let o = md.obj(m, d.uid(object))?;
+    md.string(m, &o, name_key)
+}
+
+fn make_relationship(md: &Model, m: &mut Machine, d: &Obj) -> Id {
+    let cls = objc::class_named(m, "NSRelationshipDescription");
+    let r = alloc_object(m, cls);
+    let name = md.string(m, d, "NSPropertyName");
+    set_string(m, r, "setName:", name);
+    msg(m, r, "setOptional:", &[d.flag("NSIsOptional") as u32]);
+    msg(m, r, "setTransient:", &[d.flag("NSIsTransient") as u32]);
+    msg(m, r, "setMinCount:", &[d.int("NSMinCount") as u32]);
+    msg(m, r, "setMaxCount:", &[d.int("NSMaxCount") as u32]);
+    msg(m, r, "setDeleteRule:", &[d.int("NSDeleteRule") as u32]);
+    msg(m, r, "setOrdered:", &[d.flag("NSIsOrdered") as u32]);
+    let dest = referenced(md, m, d, &["_NSDestinationEntityName", "NSDestinationEntityName"], "NSDestinationEntity", "NSEntityName");
+    set_string(m, r, "setDestinationEntityName:", dest);
+    let inverse = referenced(md, m, d, &["_NSInverseRelationshipName", "NSInverseName"], "NSInverseRelationship", "NSPropertyName");
+    set_string(m, r, "setInverseRelationshipName:", inverse);
+    let info = md.value(m, d, "NSUserInfo");
+    if info != NIL {
+        msg(m, r, "setUserInfo:", &[info]);
+    }
+    r
+}
+
 struct EntityParts {
     index: usize,
     entity: Id,
@@ -262,11 +294,14 @@ fn build(m: &mut Machine, model: Id, coder: Id, root: usize) -> Result<(), Strin
         let mut own = Vec::new();
         for (_, pi) in md.pairs(m, ed.uid("NSProperties")) {
             let pd = md.need(m, pi, "property")?;
-            if pd.class != "NSAttributeDescription" {
-                let pname = md.string(m, &pd, "NSPropertyName").unwrap_or_default();
-                return Err(format!("{} {name}.{pname} in Core Data models is not implemented yet", pd.class));
+            match pd.class.as_str() {
+                "NSAttributeDescription" => own.push(make_attribute(&md, m, &pd)),
+                "NSRelationshipDescription" => own.push(make_relationship(&md, m, &pd)),
+                other => {
+                    let pname = md.string(m, &pd, "NSPropertyName").unwrap_or_default();
+                    return Err(format!("{other} {name}.{pname} in Core Data models is not implemented yet"));
+                }
             }
-            own.push(make_attribute(&md, m, &pd));
         }
         parts.push(EntityParts { index: ei, entity, parent: ed.uid("NSSuperentity"), own });
     }
@@ -293,6 +328,7 @@ fn build(m: &mut Machine, model: Id, coder: Id, root: usize) -> Result<(), Strin
     for p in &parts {
         super::util::release_all(m, &p.own);
     }
+    super::coredata_relationship::resolve(m, &entities);
     let arr = super::array::new_array_autoreleased(m, &entities);
     msg(m, model, "setEntities:", &[arr]);
     let mut templates = Vec::new();

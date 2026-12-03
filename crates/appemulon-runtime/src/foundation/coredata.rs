@@ -1,3 +1,4 @@
+use super::coredata_relationship as rel;
 use super::string::{get_or_constant, new_autoreleased, to_rust};
 use crate::dyld::host_fn_trampoline;
 use crate::frameworks::DataFn;
@@ -8,6 +9,8 @@ use std::collections::HashMap;
 
 const TRANSFORMABLE: u32 = 1800;
 const BINARY_DATA: u32 = 1000;
+const STORE_ID: &str = "$id";
+const STORE_LINKS: &str = "$relationships";
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Bag {
@@ -22,11 +25,11 @@ fn bag(m: &mut Machine, o: Id) -> &mut Bag {
     m.objc.host_mut::<Bag>(o).expect("bag")
 }
 
-fn bag_obj(m: &Machine, o: Id, k: &str) -> Id {
+pub(super) fn bag_obj(m: &Machine, o: Id, k: &str) -> Id {
     m.objc.host::<Bag>(o).and_then(|b| b.objs.iter().find(|(x, _)| x == k).map(|(_, v)| *v)).unwrap_or(NIL)
 }
 
-fn bag_num(m: &Machine, o: Id, k: &str, def: f64) -> f64 {
+pub(super) fn bag_num(m: &Machine, o: Id, k: &str, def: f64) -> f64 {
     m.objc.host::<Bag>(o).and_then(|b| b.nums.iter().find(|(x, _)| x == k).map(|(_, v)| *v)).unwrap_or(def)
 }
 
@@ -115,6 +118,20 @@ num_prop!(fr_batch, fr_set_batch, "fetchBatchSize", 0);
 obj_prop!(ps_url, ps_set_url, "URL", true);
 obj_prop!(ps_type, ps_set_type, "type", true);
 obj_prop!(ps_options, ps_set_options, "options", true);
+obj_prop!(r_destination, r_set_destination, "destinationEntity", false);
+obj_prop!(r_inverse, r_set_inverse, "inverseRelationship", false);
+obj_prop!(r_destination_name, r_set_destination_name, "destinationEntityName", true);
+obj_prop!(r_inverse_name, r_set_inverse_name, "inverseName", true);
+num_prop!(r_min, r_set_min, "minCount", 0);
+num_prop!(r_max, r_set_max, "maxCount", 1);
+num_prop!(r_rule, r_set_rule, "deleteRule", 1);
+num_prop!(r_ordered, r_set_ordered, "ordered", 0);
+
+fn r_to_many(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = bag_num(m, this, "maxCount", 1.0) as u32 != 1;
+    m.ret_bool(r);
+}
 
 fn attributes(m: &mut Machine, entity: Id) -> Vec<(String, u32)> {
     let props = bag_obj(m, entity, "properties");
@@ -124,7 +141,7 @@ fn attributes(m: &mut Machine, entity: Id) -> Vec<(String, u32)> {
     let mut out = Vec::new();
     for p in super::array::items_of(m, props) {
         let n = bag_obj(m, p, "name");
-        if n == NIL {
+        if n == NIL || rel::is_relationship(m, p) {
             continue;
         }
         let name = to_rust(m, n);
@@ -139,13 +156,13 @@ fn entity_name(m: &mut Machine, entity: Id) -> String {
     if n == NIL { String::new() } else { to_rust(m, n) }
 }
 
-fn by_name(m: &mut Machine, entity: Id) -> Id {
+fn by_name(m: &mut Machine, entity: Id, which: Option<bool>) -> Id {
     let props = bag_obj(m, entity, "properties");
     let items = if props == NIL { Vec::new() } else { super::array::items_of(m, props) };
     let mut pairs = Vec::new();
     for p in items {
         let n = bag_obj(m, p, "name");
-        if n != NIL {
+        if n != NIL && which.is_none_or(|w| rel::is_relationship(m, p) == w) {
             pairs.push((n, p));
         }
     }
@@ -155,7 +172,19 @@ fn by_name(m: &mut Machine, entity: Id) -> Id {
 
 fn e_attributes_by_name(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let r = by_name(m, this);
+    let r = by_name(m, this, Some(false));
+    m.ret_u32(r);
+}
+
+fn e_relationships_by_name(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = by_name(m, this, Some(true));
+    m.ret_u32(r);
+}
+
+fn e_properties_by_name(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = by_name(m, this, None);
     m.ret_u32(r);
 }
 
@@ -220,11 +249,15 @@ struct Context {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Managed {
-    entity: Id,
+    pub(super) entity: Id,
     context: Id,
-    values: HashMap<String, Id>,
+    pub(super) values: HashMap<String, Id>,
     #[serde(default)]
     id: Id,
+    #[serde(default)]
+    pub(super) many: HashMap<String, Vec<Id>>,
+    #[serde(default)]
+    pub(super) rev: u32,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -253,39 +286,93 @@ fn context_model(m: &Machine, ctx: Id) -> Id {
     m.objc.host::<Store>(coord).map(|s| s.model).unwrap_or(NIL)
 }
 
+fn get_key(m: &mut Machine, this: Id, key: &str) -> Id {
+    match rel::rel_for(m, this, key) {
+        Some(r) => rel::get_relationship(m, this, &r),
+        None => m.objc.host::<Managed>(this).and_then(|d| d.values.get(key).copied()).unwrap_or(NIL),
+    }
+}
+
 fn mo_get(m: &mut Machine) {
     let (this, sel): (Id, Sel) = m.args();
     let key = objc::sel_name(m, sel);
-    let r = m.objc.host::<Managed>(this).and_then(|d| d.values.get(&key).copied()).unwrap_or(NIL);
+    let r = get_key(m, this, &key);
     m.ret_u32(r);
 }
 
+pub(super) fn touch(m: &mut Machine, this: Id) {
+    let ctx = m.objc.host::<Managed>(this).map(|d| d.context).unwrap_or(NIL);
+    if let Some(c) = m.objc.host_mut::<Context>(ctx) {
+        if !c.inserted.contains(&this) && !c.updated.contains(&this) && !c.deleted.contains(&this) {
+            c.updated.push(this);
+        }
+    }
+}
+
+pub(super) fn is_deleted_in(m: &Machine, ctx: Id, o: Id) -> bool {
+    m.objc.host::<Context>(ctx).is_some_and(|c| c.deleted.contains(&o))
+}
+
 fn set_value(m: &mut Machine, this: Id, key: &str, v: Id) {
+    if let Some(r) = rel::rel_for(m, this, key) {
+        rel::set_relationship(m, this, &r, v);
+        return;
+    }
     let v = objc::retain(m, v);
-    let (old, ctx) = match m.objc.host_mut::<Managed>(this) {
-        Some(d) => (d.values.insert(key.to_string(), v), d.context),
+    let old = match m.objc.host_mut::<Managed>(this) {
+        Some(d) => d.values.insert(key.to_string(), v),
         None => m.crash("Core Data attribute setter on an object without an entity"),
     };
     if let Some(o) = old {
         objc::release(m, o);
     }
-    if let Some(c) = m.objc.host_mut::<Context>(ctx) {
-        if !c.inserted.contains(&this) && !c.updated.contains(&this) {
-            c.updated.push(this);
-        }
+    touch(m, this);
+}
+
+fn lower_first(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) => c.to_lowercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
     }
+}
+
+fn accessor_key(m: &mut Machine, this: Id, base: &str) -> String {
+    let lower = lower_first(base);
+    if rel::rel_for(m, this, &lower).is_some() || is_attribute(m, this, &lower) { lower } else { base.to_string() }
 }
 
 fn mo_set(m: &mut Machine) {
     let (this, sel, v): (Id, Sel, Id) = m.args();
     let name = objc::sel_name(m, sel);
     let base = name.strip_prefix("set").and_then(|s| s.strip_suffix(':')).unwrap_or(&name);
-    let mut chars = base.chars();
-    let key = match chars.next() {
-        Some(c) => c.to_lowercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
-    };
+    let key = accessor_key(m, this, base);
     set_value(m, this, &key, v);
+}
+
+fn many_accessor(m: &mut Machine, add: bool) {
+    let (this, sel, arg): (Id, Sel, Id) = m.args();
+    let name = objc::sel_name(m, sel);
+    let rest = name.strip_prefix(if add { "add" } else { "remove" }).unwrap_or(&name);
+    let (base, single) = match rest.strip_suffix("Object:") {
+        Some(b) => (b, true),
+        None => (rest.strip_suffix(':').unwrap_or(rest), false),
+    };
+    let key = accessor_key(m, this, base);
+    let items = if single { vec![arg] } else { rel::collection_items(m, arg) };
+    if add {
+        rel::add_objects(m, this, &key, &items);
+    } else {
+        rel::remove_objects(m, this, &key, &items);
+    }
+}
+
+fn mo_add_many(m: &mut Machine) {
+    many_accessor(m, true);
+}
+
+fn mo_remove_many(m: &mut Machine) {
+    many_accessor(m, false);
 }
 
 fn ensure_accessors(m: &mut Machine, entity: Id) {
@@ -299,13 +386,24 @@ fn ensure_accessors(m: &mut Machine, entity: Id) {
     };
     let getter = host_fn_trampoline(m, "<Core Data attribute getter>", mo_get);
     let setter = host_fn_trampoline(m, "<Core Data attribute setter>", mo_set);
-    for (name, _) in attributes(m, entity) {
+    let adder = host_fn_trampoline(m, "<Core Data relationship adder>", mo_add_many);
+    let remover = host_fn_trampoline(m, "<Core Data relationship remover>", mo_remove_many);
+    let mut names: Vec<(String, bool)> = attributes(m, entity).into_iter().map(|(n, _)| (n, false)).collect();
+    names.extend(rel::relationships(m, entity).into_iter().map(|r| (r.name, r.many)));
+    for (name, many) in names {
         let mut chars = name.chars();
-        let set_name = match chars.next() {
-            Some(c) => format!("set{}{}:", c.to_uppercase(), chars.as_str()),
+        let upper = match chars.next() {
+            Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
             None => continue,
         };
-        for (sel_name, imp) in [(name.clone(), getter), (set_name, setter)] {
+        let mut sels = vec![(name.clone(), getter), (format!("set{upper}:"), setter)];
+        if many {
+            sels.push((format!("add{upper}Object:"), adder));
+            sels.push((format!("remove{upper}Object:"), remover));
+            sels.push((format!("add{upper}:"), adder));
+            sels.push((format!("remove{upper}:"), remover));
+        }
+        for (sel_name, imp) in sels {
             let sel = objc::sel(m, &sel_name);
             let has = m.objc.classes.get(&cls).is_some_and(|c| c.methods.contains_key(&sel));
             if !has {
@@ -343,7 +441,7 @@ fn mo_init(m: &mut Machine) {
         values.insert(name, v);
     }
     let entity = objc::retain(m, entity);
-    m.objc.set_host(this, Managed { entity, context: ctx, values, id: NIL });
+    m.objc.set_host(this, Managed { entity, context: ctx, values, id: NIL, many: HashMap::new(), rev: 0 });
     if ctx != NIL {
         objc::retain(m, this);
         if let Some(c) = m.objc.host_mut::<Context>(ctx) {
@@ -379,31 +477,51 @@ fn super_call(m: &mut Machine, this: Id, sel: &str, args: &[u32]) -> u32 {
     objc::call_imp(m, imp, &all).0
 }
 
+fn is_property(m: &mut Machine, this: Id, key: &str) -> bool {
+    is_attribute(m, this, key) || rel::rel_for(m, this, key).is_some()
+}
+
 fn mo_value_for_key(m: &mut Machine) {
     let (this, _sel, key): (Id, Sel, Id) = m.args();
     let k = to_rust(m, key);
-    let r = if is_attribute(m, this, &k) {
-        m.objc.host::<Managed>(this).and_then(|d| d.values.get(&k).copied()).unwrap_or(NIL)
-    } else {
-        super_call(m, this, "valueForKey:", &[key])
-    };
+    let r = if is_property(m, this, &k) { get_key(m, this, &k) } else { super_call(m, this, "valueForKey:", &[key]) };
     m.ret_u32(r);
 }
 
 fn mo_set_value_for_key(m: &mut Machine) {
     let (this, _sel, v, key): (Id, Sel, Id, Id) = m.args();
     let k = to_rust(m, key);
-    if is_attribute(m, this, &k) {
+    if is_property(m, this, &k) {
         set_value(m, this, &k, v);
     } else {
         super_call(m, this, "setValue:forKey:", &[v, key]);
     }
 }
 
+fn mutable_collection(m: &mut Machine, this: Id, key: Id, sel: &str) -> Id {
+    let k = to_rust(m, key);
+    match rel::rel_for(m, this, &k) {
+        Some(r) if r.many => rel::new_proxy(m, this, &k),
+        _ => objc::raise_exception(m, "NSUnknownKeyException", &format!("-[NSManagedObject {sel}]: {k} is not a to-many relationship of this entity")),
+    }
+}
+
+fn mo_mutable_set(m: &mut Machine) {
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let r = mutable_collection(m, this, key, "mutableSetValueForKey:");
+    m.ret_u32(r);
+}
+
+fn mo_mutable_ordered_set(m: &mut Machine) {
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let r = mutable_collection(m, this, key, "mutableOrderedSetValueForKey:");
+    m.ret_u32(r);
+}
+
 fn mo_primitive_value(m: &mut Machine) {
     let (this, _sel, key): (Id, Sel, Id) = m.args();
     let k = to_rust(m, key);
-    let r = m.objc.host::<Managed>(this).and_then(|d| d.values.get(&k).copied()).unwrap_or(NIL);
+    let r = get_key(m, this, &k);
     m.ret_u32(r);
 }
 
@@ -455,7 +573,8 @@ fn mo_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.objc.host_mut::<Managed>(this) {
         let entity = d.entity;
-        let values: Vec<Id> = d.values.drain().map(|(_, v)| v).collect();
+        let mut values: Vec<Id> = d.values.drain().map(|(_, v)| v).collect();
+        values.extend(d.many.drain().flat_map(|(_, v)| v));
         let id = std::mem::replace(&mut d.id, NIL);
         crate::foundation::util::release_all(m, &values);
         objc::release(m, entity);
@@ -655,10 +774,14 @@ fn write_store(m: &mut Machine, coord: Id) {
     }
     let Some(path) = store_path(m, url) else { return };
     let mut entities: plist::Dictionary = plist::Dictionary::new();
-    for o in objects {
+    for (index, o) in objects.iter().copied().enumerate() {
         let Some((entity, values)) = m.objc.host::<Managed>(o).map(|d| (d.entity, d.values.clone())) else { continue };
         let ename = entity_name(m, entity);
         let mut rec = plist::Dictionary::new();
+        rec.insert(STORE_ID.into(), plist::Value::Integer((index as i64).into()));
+        if let Some(links) = rel::encode_links(m, o, &objects) {
+            rec.insert(STORE_LINKS.into(), links);
+        }
         for (name, ty) in attributes(m, entity) {
             if let Some(v) = values.get(&name) {
                 if let Some(pv) = encode_value(m, *v, ty) {
@@ -685,6 +808,8 @@ fn load_store(m: &mut Machine, coord: Id, path: &str) {
     let Ok(v) = plist::Value::from_file(&hp.host) else { return };
     let Some(d) = v.as_dictionary().cloned() else { return };
     let model = m.objc.host::<Store>(coord).map(|s| s.model).unwrap_or(NIL);
+    let mut by_id = HashMap::new();
+    let mut pending = Vec::new();
     for (ename, list) in d {
         let Some(entity) = model_entity(m, model, &ename) else { continue };
         ensure_accessors(m, entity);
@@ -701,11 +826,20 @@ fn load_store(m: &mut Machine, coord: Id, path: &str) {
             }
             let o = alloc_object(m, cls);
             let ent = objc::retain(m, entity);
-            m.objc.set_host(o, Managed { entity: ent, context: NIL, values, id: NIL });
+            m.objc.set_host(o, Managed { entity: ent, context: NIL, values, id: NIL, many: HashMap::new(), rev: 0 });
             if let Some(s) = m.objc.host_mut::<Store>(coord) {
                 s.objects.push(o);
             }
+            if let Some(id) = rec.get(STORE_ID).and_then(|v| v.as_signed_integer()) {
+                by_id.insert(id, o);
+            }
+            if let Some(links) = rec.get(STORE_LINKS).and_then(|v| v.as_dictionary()) {
+                pending.push((o, links.clone()));
+            }
         }
+    }
+    for (o, links) in pending {
+        rel::decode_links(m, o, &links, &by_id);
     }
 }
 
@@ -831,15 +965,17 @@ fn ctx_insert(m: &mut Machine) {
 
 fn ctx_delete(m: &mut Machine) {
     let (this, _sel, o): (Id, Sel, Id) = m.args();
-    let c = ctx(m, this);
-    if let Some(i) = c.inserted.iter().position(|x| *x == o) {
-        c.inserted.remove(i);
-        objc::release(m, o);
+    if ctx(m, this).deleted.contains(&o) {
         return;
     }
+    ctx(m, this).deleted.push(o);
+    rel::on_delete(m, this, o);
+    let c = ctx(m, this);
     c.updated.retain(|x| *x != o);
-    if !c.deleted.contains(&o) {
-        c.deleted.push(o);
+    if let Some(i) = c.inserted.iter().position(|x| *x == o) {
+        c.inserted.remove(i);
+        c.deleted.retain(|x| *x != o);
+        autorelease(m, o);
     }
 }
 
@@ -856,7 +992,16 @@ fn set_of(m: &mut Machine, items: &[Id]) -> Id {
 }
 
 fn ctx_save(m: &mut Machine) {
-    let (this, _sel, _err): (Id, Sel, GuestPtr) = m.args();
+    let (this, _sel, err): (Id, Sel, GuestPtr) = m.args();
+    let pending = ctx(m, this).deleted.clone();
+    if let Some(name) = rel::denied(m, &pending) {
+        if err != 0 {
+            let e = super::error::new_error(m, "NSCocoaErrorDomain", 1600, &format!("The {name} relationship has a deny delete rule and still has destination objects."));
+            m.mem_mut().write_u32(err, e);
+        }
+        m.ret_bool(false);
+        return;
+    }
     let (coord, inserted, updated, deleted) = {
         let c = ctx(m, this);
         (c.coordinator, std::mem::take(&mut c.inserted), std::mem::take(&mut c.updated), std::mem::take(&mut c.deleted))
@@ -1172,6 +1317,30 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
     ClassTemplate {
+        name: "NSRelationshipDescription",
+        superclass: Some("NSPropertyDescription"),
+        class_methods: &[],
+        instance_methods: &[
+            ("destinationEntity", r_destination),
+            ("setDestinationEntity:", r_set_destination),
+            ("inverseRelationship", r_inverse),
+            ("setInverseRelationship:", r_set_inverse),
+            ("destinationEntityName", r_destination_name),
+            ("setDestinationEntityName:", r_set_destination_name),
+            ("inverseRelationshipName", r_inverse_name),
+            ("setInverseRelationshipName:", r_set_inverse_name),
+            ("minCount", r_min),
+            ("setMinCount:", r_set_min),
+            ("maxCount", r_max),
+            ("setMaxCount:", r_set_max),
+            ("deleteRule", r_rule),
+            ("setDeleteRule:", r_set_rule),
+            ("isOrdered", r_ordered),
+            ("setOrdered:", r_set_ordered),
+            ("isToMany", r_to_many),
+        ],
+    },
+    ClassTemplate {
         name: "NSEntityDescription",
         superclass: Some("NSObject"),
         class_methods: &[("entityForName:inManagedObjectContext:", c_entity_for_name), ("insertNewObjectForEntityForName:inManagedObjectContext:", c_insert_new)],
@@ -1185,7 +1354,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("properties", e_properties),
             ("setProperties:", e_set_properties),
             ("attributesByName", e_attributes_by_name),
-            ("propertiesByName", e_attributes_by_name),
+            ("relationshipsByName", e_relationships_by_name),
+            ("propertiesByName", e_properties_by_name),
             ("copyWithZone:", copy_retain),
             ("dealloc", bag_dealloc),
         ],
@@ -1300,6 +1470,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("objectID", mo_object_id),
             ("valueForKey:", mo_value_for_key),
             ("setValue:forKey:", mo_set_value_for_key),
+            ("mutableSetValueForKey:", mo_mutable_set),
+            ("mutableOrderedSetValueForKey:", mo_mutable_ordered_set),
             ("primitiveValueForKey:", mo_primitive_value),
             ("setPrimitiveValue:forKey:", mo_set_primitive_value),
             ("isInserted", mo_is_inserted),
