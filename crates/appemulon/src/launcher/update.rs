@@ -12,6 +12,7 @@ const API: &str = "https://api.github.com/repos/SwitchCompagnie/AppEmulon/releas
 const RELEASES: &str = "https://github.com/SwitchCompagnie/AppEmulon/releases";
 const DOWNLOADS: &str = "https://github.com/SwitchCompagnie/AppEmulon/releases/download/";
 const CACHE_FOR: u64 = 6 * 3600;
+const START_GAP: u64 = 15 * 60;
 const NOTE_FOR: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,8 +269,8 @@ impl Cache {
         std::fs::write(file, text).map_err(|e| format!("could not save the update check: {e}"))
     }
 
-    pub fn due(&self, now: u64) -> bool {
-        now < self.checked || now - self.checked >= CACHE_FOR
+    pub fn due(&self, now: u64, gap: u64) -> bool {
+        now < self.checked || now - self.checked >= gap
     }
 
     pub fn record(&mut self, release: Release, now: u64, manual: bool) {
@@ -357,6 +358,7 @@ pub struct Updater {
     pub note: Option<(String, Instant)>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
+    attempted: u64,
 }
 
 fn now() -> u64 {
@@ -368,7 +370,7 @@ impl Updater {
         let _ = std::fs::remove_dir_all(download_dir());
         let file = data.join("update.json");
         let (tx, rx) = channel();
-        Updater { cache: Cache::load(&file), file, current: Version::parse(CURRENT).unwrap_or(Version { core: [0, 0, 0], pre: Vec::new() }), phase: Phase::Idle, check_error: None, note: None, tx, rx }
+        Updater { cache: Cache::load(&file), file, current: Version::parse(CURRENT).unwrap_or(Version { core: [0, 0, 0], pre: Vec::new() }), phase: Phase::Idle, check_error: None, note: None, tx, rx, attempted: 0 }
     }
 
     pub fn current(&self) -> &Version {
@@ -392,9 +394,20 @@ impl Updater {
     }
 
     pub fn check(&mut self, manual: bool, notify: impl Fn() + Send + 'static) {
-        if self.busy() || (!manual && !self.cache.due(now())) {
+        self.check_after(if manual { 0 } else { CACHE_FOR }, manual, notify);
+    }
+
+    pub fn check_on_start(&mut self, notify: impl Fn() + Send + 'static) {
+        self.check_after(START_GAP, false, notify);
+    }
+
+    fn check_after(&mut self, gap: u64, manual: bool, notify: impl Fn() + Send + 'static) {
+        let t = now();
+        let tried_recently = t >= self.attempted && t - self.attempted < gap;
+        if self.busy() || (!manual && (!self.cache.due(t, gap) || tried_recently)) {
             return;
         }
+        self.attempted = t;
         self.phase = Phase::Checking { manual };
         let tx = self.tx.clone();
         let spawned = std::thread::Builder::new().name("appemulon-update-check".into()).spawn(move || {
@@ -602,12 +615,14 @@ mod tests {
     fn caches_and_skips() {
         let current = v("1.0.1");
         let mut c = Cache::default();
-        assert!(c.due(1_000_000));
+        assert!(c.due(1_000_000, CACHE_FOR));
         assert!(c.offer(&current).is_none());
         c.record(release("v1.0.2", &[]), 1_000_000, false);
-        assert!(!c.due(1_000_000 + 3600));
-        assert!(c.due(1_000_000 + CACHE_FOR));
-        assert!(c.due(999_000));
+        assert!(!c.due(1_000_000 + 3600, CACHE_FOR));
+        assert!(c.due(1_000_000 + 3600, START_GAP));
+        assert!(!c.due(1_000_000 + 60, START_GAP));
+        assert!(c.due(1_000_000 + CACHE_FOR, CACHE_FOR));
+        assert!(c.due(999_000, CACHE_FOR));
         assert_eq!(c.offer(&current).unwrap().tag, "v1.0.2");
         assert!(c.offer(&v("1.0.2")).is_none());
         let r = c.offer(&current).cloned().unwrap();

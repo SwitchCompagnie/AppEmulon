@@ -245,7 +245,7 @@ impl App {
         app.render_scale = load_render_scale(&app.data);
         app.start_checks(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
-        app.updater.check(false, move || ctx.request_repaint());
+        app.updater.check_on_start(move || ctx.request_repaint());
         let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
         if args.first().is_some_and(|a| a.as_os_str() == "--play") {
             args.remove(0);
@@ -799,6 +799,9 @@ impl eframe::App for App {
         if self.running.is_some() || self.importing > 0 || !self.checking.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        let c = ctx.clone();
+        self.updater.check(false, move || c.request_repaint());
+        ctx.request_repaint_after(std::time::Duration::from_secs(3600));
         if let Some(l) = self.updater.poll() {
             match std::process::Command::new(&l.program).args(&l.args).spawn() {
                 Ok(_) if l.quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
