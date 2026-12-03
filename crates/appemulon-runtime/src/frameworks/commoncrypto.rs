@@ -41,6 +41,55 @@ fn cc_md5(m: &mut Machine) {
     one_shot::<md5::Md5>(m)
 }
 
+fn md4(data: &[u8]) -> [u8; 16] {
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_le_bytes());
+    let mut st = [0x6745_2301u32, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
+    for block in msg.chunks_exact(64) {
+        let x: Vec<u32> = block.chunks_exact(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect();
+        let [mut a, mut b, mut c, mut d] = st;
+        let f = |x: u32, y: u32, z: u32| (x & y) | (!x & z);
+        let g = |x: u32, y: u32, z: u32| (x & y) | (x & z) | (y & z);
+        let h = |x: u32, y: u32, z: u32| x ^ y ^ z;
+        for i in [0usize, 4, 8, 12] {
+            a = a.wrapping_add(f(b, c, d)).wrapping_add(x[i]).rotate_left(3);
+            d = d.wrapping_add(f(a, b, c)).wrapping_add(x[i + 1]).rotate_left(7);
+            c = c.wrapping_add(f(d, a, b)).wrapping_add(x[i + 2]).rotate_left(11);
+            b = b.wrapping_add(f(c, d, a)).wrapping_add(x[i + 3]).rotate_left(19);
+        }
+        for i in 0..4usize {
+            a = a.wrapping_add(g(b, c, d)).wrapping_add(x[i]).wrapping_add(0x5a82_7999).rotate_left(3);
+            d = d.wrapping_add(g(a, b, c)).wrapping_add(x[i + 4]).wrapping_add(0x5a82_7999).rotate_left(5);
+            c = c.wrapping_add(g(d, a, b)).wrapping_add(x[i + 8]).wrapping_add(0x5a82_7999).rotate_left(9);
+            b = b.wrapping_add(g(c, d, a)).wrapping_add(x[i + 12]).wrapping_add(0x5a82_7999).rotate_left(13);
+        }
+        for i in [0usize, 2, 1, 3] {
+            a = a.wrapping_add(h(b, c, d)).wrapping_add(x[i]).wrapping_add(0x6ed9_eba1).rotate_left(3);
+            d = d.wrapping_add(h(a, b, c)).wrapping_add(x[i + 8]).wrapping_add(0x6ed9_eba1).rotate_left(9);
+            c = c.wrapping_add(h(d, a, b)).wrapping_add(x[i + 4]).wrapping_add(0x6ed9_eba1).rotate_left(11);
+            b = b.wrapping_add(h(c, d, a)).wrapping_add(x[i + 12]).wrapping_add(0x6ed9_eba1).rotate_left(15);
+        }
+        st = [st[0].wrapping_add(a), st[1].wrapping_add(b), st[2].wrapping_add(c), st[3].wrapping_add(d)];
+    }
+    let mut out = [0u8; 16];
+    for (i, w) in st.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+    }
+    out
+}
+
+fn cc_md4(m: &mut Machine) {
+    let (data, len, out): (GuestPtr, u32, GuestPtr) = m.args();
+    let bytes = if len == 0 { Vec::new() } else { m.mem().bytes(data, len).to_vec() };
+    let digest = md4(&bytes);
+    m.mem_mut().write_bytes(out, &digest);
+    m.ret_u32(out);
+}
+
 fn cc_sha1(m: &mut Machine) {
     one_shot::<sha1::Sha1>(m)
 }
@@ -419,6 +468,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CC_SHA224", cc_sha224),
     ("_CC_SHA384", cc_sha384),
     ("_CC_SHA512", cc_sha512),
+    ("_CC_MD4", cc_md4),
     ("_CC_MD5", cc_md5),
     ("_CC_MD5_Init", md5_init),
     ("_CC_MD5_Update", md5_update),
@@ -595,4 +645,23 @@ fn cryptor_output_length(m: &mut Machine) {
         }
     };
     m.ret_u32(r);
+}
+
+#[cfg(test)]
+mod tests {
+    fn md4_hex(b: &mut crate::testbench::Bench, input: &str) -> String {
+        let data = b.cstr(input);
+        let out = b.alloc(16);
+        let r = b.call_u32("_CC_MD4", &[data, input.len() as u32, out]);
+        assert_eq!(r, out);
+        b.read(out, 16).iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    #[test]
+    fn cc_md4_matches_rfc1320_vectors() {
+        let mut b = crate::testbench::Bench::new();
+        assert_eq!(md4_hex(&mut b, ""), "31d6cfe0d16ae931b73c59d7e0c089c0");
+        assert_eq!(md4_hex(&mut b, "abc"), "a448017aaf21d8525fc10ae87aa6729d");
+        assert_eq!(md4_hex(&mut b, "12345678901234567890123456789012345678901234567890123456789012345678901234567890"), "e33b4ddc9c38f2199c3e7b164fcc0536");
+    }
 }

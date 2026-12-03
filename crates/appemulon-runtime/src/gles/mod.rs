@@ -780,6 +780,16 @@ fn resolve_multisample_framebuffer(m: &mut Machine) {
     }
 }
 
+fn blit_framebuffer(m: &mut Machine) {
+    let (sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter): (i32, i32, i32, i32, i32, i32, i32, i32, u32, u32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let rs = scale::framebuffer_scale(m, gl::READ_FRAMEBUFFER_BINDING);
+    let ds = scale::framebuffer_scale(m, gl::DRAW_FRAMEBUFFER_BINDING);
+    unsafe { host_gl(m).BlitFramebuffer(sx0 * rs, sy0 * rs, sx1 * rs, sy1 * rs, dx0 * ds, dy0 * ds, dx1 * ds, dy1 * ds, mask, filter) };
+}
+
 fn discard_framebuffer(m: &mut Machine) {
     let (target, n, list): (u32, i32, GuestPtr) = m.args();
     if !require_context(m) {
@@ -1459,6 +1469,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_glBlendFunc", blend_func),
     ("_glBlendFuncSeparate", blend_func_separate),
     ("_glBlendFuncSeparateOES", blend_func_separate),
+    ("_glBlitFramebuffer", blit_framebuffer),
     ("_glBufferData", buffer_data),
     ("_glBufferSubData", buffer_sub_data),
     ("_glCheckFramebufferStatus", check_framebuffer_status),

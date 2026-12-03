@@ -813,6 +813,7 @@ impl Machine {
         self.cpu.set_reg(2, envp);
         self.cpu.set_reg(3, apple);
         self.fw.libc.environ = envp;
+        crate::libc::stdlib::publish_environ(self);
         (argv, envp, apple, 1)
     }
 
