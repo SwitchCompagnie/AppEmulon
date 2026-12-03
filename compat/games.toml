@@ -2251,3 +2251,22 @@ ipa = "RoboCop_1.0.2_ios-5.1_robocop_245dbc3d.ipa"
 frames = 600
 missing = ["_DNSServiceProcessResult", "_DNSServiceQueryRecord", "_DNSServiceRefDeallocate", "_SecTrustSetVerifyDate", "@selector(allowsAirPlayVideo)", "@selector(allowsExternalPlayback)", "@selector(assetTrack)", "@selector(buttonA)", "@selector(buttonB)", "@selector(buttonX)", "@selector(buttonY)", "@selector(changeCount)", "@selector(contentIdentifier)", "@selector(contentVersion)", "@selector(continueWithoutCredentialForAuthenticationChallenge:)", "@selector(controllerPausedHandler)", "@selector(decodeDataObject)", "@selector(disableUpdates)", "@selector(displayForApid:fromViewController:withOrientation:onCompletion:)", "@selector(displayFromViewController:)", "@selector(displayRequestedAdFromViewController:)", "@selector(down)", "@selector(downloads)", "@selector(dpad)", "@selector(elementId)", "@selector(encodeDataObject:)", "@selector(extendedGamepad)", "@selector(facebookViewControllerCancelWasPressed:)", "@selector(facebookViewControllerDoneWasPressed:)", "@selector(fbSessionInvalidated)"]
 missing_total = 108
+
+[[game]]
+name = "SwordAndPoker"
+bundle_id = "jp.gaiagames.SwordAndPoker"
+version = "1.1"
+score = 3
+status = "Not run yet: loads, no missing features"
+ipa = "Sword & Poker.ipa"
+frames = 600
+
+[[game]]
+name = "４２８ ～封鎖された渋谷で～"
+bundle_id = "jp.co.chunsoft.TOi4"
+version = "1.0.1"
+score = 1
+status = "Not run yet: loads, may stop: 1 core functions not implemented (_UIScrollViewDecelerationRateFast)"
+ipa = "４２８ ～封鎖された渋谷で～ 1.0.1.ipa"
+frames = 600
+missing = ["_OSMemoryNotificationCurrentLevel", "_UIScrollViewDecelerationRateFast", "___vsprintf_chk", "@selector(TransWipeAlphaMovie)", "@selector(TransWipeReduce)", "@selector(initWithBytesNoCopy:length:)", "@selector(initWithCGColor:)", "@selector(setDecelerationRate:)", "@selector(setMenuItems:)", "@selector(setMenuVisible:)", "@selector(sharedMenuController)", "@selector(zoomToRect:animated:)"]

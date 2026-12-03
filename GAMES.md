@@ -124,6 +124,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Zombie Lane 1.4.4 | 1.4.4 | 3/10 | Reaches its title or menus | auto | 68: `_getattrlist`, `_xmlSAXUserParseMemory`, … |
 | Wipeout 2 | 1.0.2 | 3/10 | Reaches its title or menus | auto | 87: `_DNSServiceProcessResult`, `_DNSServiceQueryRecord`, … |
 | RoboCop™ | 1.0.2 | 3/10 | Reaches its title or menus | auto | 108: `_DNSServiceProcessResult`, `_DNSServiceQueryRecord`, … |
+| SwordAndPoker | 1.1 | 3/10 | Not run yet: loads, no missing features | auto |  |
 | Asphalt 7: Heat | 1.0.0 | 2/10 | Reaches the title screen (first start takes about a minute) | by hand | 13: `__ZNKSs7compareEmmPKcm`, `__ZNKSt9basic_iosIcSt11char_traitsIcEE6narrowEcc`, … |
 | Iron Man 2 HD (iPad) | 1.0.0 | 2/10 | Reaches the title screen (use the turn button on the left to hold it upright) | by hand |  |
 | Zombie Infection | 1.0.0 | 2/10 | Reaches the title screen | by hand |  |
@@ -202,6 +203,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Kingdoms | 1.0.4 | 1/10 | Stops: message retain sent to invalid object 0x1067dd30 (isa 0x139a57e0) | auto | 139: `_CTRadioAccessTechnologyCDMA1x`, `_CTRadioAccessTechnologyCDMAEVDORev0`, … |
 | Spooky Pop | 0.2.10 | 1/10 | Needs its online service | auto | 94: `_ACFacebookAppIdKey`, `_ACFacebookAudienceEveryone`, … |
 | Geometry Dash Meltdown | 1.00 | 1/10 | Stops: uncaught exception 'NSInvalidArgumentException', reason: '*** -[AVAssetWriter addInput:]… | auto | 176: `_CVMetalTextureGetTexture`, `_UIViewNoIntrinsicMetric`, … |
+| ４２８ ～封鎖された渋谷で～ | 1.0.1 | 1/10 | Not run yet: loads, may stop: 1 core functions not implemented (_UIScrollViewDecelerationRateFast) | auto | 12: `_OSMemoryNotificationCurrentLevel`, `_UIScrollViewDecelerationRateFast`, … |
 | BMW Motorsport Magazine | 1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Bloons TD Battles | 1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Bubble Birds HD 2.0 | 1.0 | 0/10 | Encrypted (FairPlay) | auto |  |
