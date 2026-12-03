@@ -112,6 +112,7 @@ pub fn set_geometry(m: &mut Machine, v: Id, bounds: Rect, center: Point, transfo
         d.needs_layout = true;
     }
     if old.w != bounds.w || old.h != bounds.h {
+        super::layout::bounds_changed(m, v);
         resize_subviews(m, v, old);
     }
 }
@@ -126,6 +127,7 @@ pub fn set_frame(m: &mut Machine, v: Id, f: Rect) {
     d.bounds.h = f.h;
     if old.w != f.w || old.h != f.h {
         d.needs_layout = true;
+        super::layout::bounds_changed(m, v);
         resize_subviews(m, v, old);
     }
 }
@@ -285,6 +287,7 @@ fn view_set_bounds(m: &mut Machine) {
     view_mut(m, this).bounds = b;
     if old.w != b.w || old.h != b.h {
         view_mut(m, this).needs_layout = true;
+        super::layout::bounds_changed(m, this);
         resize_subviews(m, this, old);
     }
 }
