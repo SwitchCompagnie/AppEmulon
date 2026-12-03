@@ -461,10 +461,14 @@ fn file_identity(f: &File) -> Option<(u32, u64)> {
 }
 
 #[cfg(windows)]
-fn path_identity(path: &Path) -> Option<(u32, u64)> {
+fn path_stat(path: &Path) -> Option<(std::fs::Metadata, Option<(u32, u64)>)> {
     use std::os::windows::fs::OpenOptionsExt;
-    let f = std::fs::OpenOptions::new().read(true).custom_flags(0x0200_0000).open(path).ok()?;
-    file_identity(&f)
+    let opened = std::fs::OpenOptions::new().access_mode(0).custom_flags(0x0200_0000).open(path);
+    match opened.as_ref().map(|f| f.metadata()) {
+        Ok(Ok(meta)) => Some((meta, opened.ok().and_then(|f| file_identity(&f)))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        _ => std::fs::metadata(path).ok().map(|meta| (meta, None)),
+    }
 }
 
 #[cfg(unix)]
@@ -474,9 +478,12 @@ fn file_identity(f: &File) -> Option<(u32, u64)> {
 }
 
 #[cfg(unix)]
-fn path_identity(path: &Path) -> Option<(u32, u64)> {
+fn path_stat(path: &Path) -> Option<(std::fs::Metadata, Option<(u32, u64)>)> {
     use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).ok().map(|m| (m.dev() as u32, m.ino()))
+    std::fs::metadata(path).ok().map(|m| {
+        let id = (m.dev() as u32, m.ino());
+        (m, Some(id))
+    })
 }
 
 fn write_stat(m: &mut Machine, out: GuestPtr, meta: &std::fs::Metadata, id: Option<(u32, u64)>) {
@@ -506,13 +513,12 @@ fn write_stat(m: &mut Machine, out: GuestPtr, meta: &std::fs::Metadata, id: Opti
 
 fn stat_path(m: &mut Machine, path: &str, out: GuestPtr) -> i32 {
     if let Some(hp) = m.fs.resolve(path) {
-        if let Ok(meta) = std::fs::metadata(&hp.host) {
-            let id = path_identity(&hp.host);
+        if let Some((meta, id)) = path_stat(&hp.host) {
             write_stat(m, out, &meta, id);
             return 0;
         }
     }
-    if m.fs.is_dir(path) {
+    if m.fs.is_virtual_dir(path) {
         let meta = std::fs::metadata(Path::new(".")).ok();
         if let Some(meta) = meta {
             write_stat(m, out, &meta, None);

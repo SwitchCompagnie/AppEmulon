@@ -181,6 +181,10 @@ impl Fs {
     }
 
     pub fn is_dir(&self, path: &str) -> bool {
+        self.is_virtual_dir(path) || self.resolve(path).is_some_and(|h| h.host.is_dir())
+    }
+
+    pub fn is_virtual_dir(&self, path: &str) -> bool {
         if path.is_empty() {
             return false;
         }
@@ -193,7 +197,7 @@ impl Fs {
                 return true;
             }
         }
-        self.resolve(path).is_some_and(|h| h.host.is_dir())
+        false
     }
 }
 
