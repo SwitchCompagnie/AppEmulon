@@ -23,7 +23,7 @@ struct SceneData {
 fn storyboard_dir(m: &Machine, name: &str) -> Option<String> {
     let suffix = match super::device() {
         super::Device::IPad => "~ipad",
-        super::Device::IPhone4 => "~iphone",
+        super::Device::IPhone4S => "~iphone",
     };
     for candidate in [format!("{name}{suffix}"), name.to_string()] {
         if let Some(p) = crate::foundation::bundle::find_resource(m, &candidate, "storyboardc", "") {
@@ -171,7 +171,7 @@ fn vc_set_storyboard(m: &mut Machine) {
 pub fn main_storyboard_name(m: &Machine) -> Option<String> {
     let keys: &[&str] = match super::device() {
         super::Device::IPad => &["UIMainStoryboardFile~ipad", "UIMainStoryboardFile"],
-        super::Device::IPhone4 => &["UIMainStoryboardFile~iphone", "UIMainStoryboardFile"],
+        super::Device::IPhone4S => &["UIMainStoryboardFile~iphone", "UIMainStoryboardFile"],
     };
     keys.iter().find_map(|k| m.bundle.string(k)).map(str::to_string)
 }

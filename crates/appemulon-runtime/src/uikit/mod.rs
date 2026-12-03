@@ -63,7 +63,7 @@ use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Device {
-    IPhone4,
+    IPhone4S,
     IPad,
 }
 
@@ -77,7 +77,7 @@ pub fn device() -> Device {
     if DEVICE.load(std::sync::atomic::Ordering::Relaxed) == 1 {
         Device::IPad
     } else {
-        Device::IPhone4
+        Device::IPhone4S
     }
 }
 
@@ -90,14 +90,14 @@ pub fn device_for_bundle(info: &plist::Dictionary) -> Device {
     if families.contains(&2) && !families.contains(&1) {
         Device::IPad
     } else {
-        Device::IPhone4
+        Device::IPhone4S
     }
 }
 
 pub fn screen_scale() -> f32 {
     match device() {
         Device::IPad => 1.0,
-        Device::IPhone4 => 2.0,
+        Device::IPhone4S => 2.0,
     }
 }
 
@@ -110,21 +110,21 @@ pub fn raster_scale(w: f32, h: f32) -> f32 {
 pub fn device_model() -> &'static str {
     match device() {
         Device::IPad => "iPad",
-        Device::IPhone4 => "iPhone",
+        Device::IPhone4S => "iPhone",
     }
 }
 
 pub fn machine_id() -> &'static str {
     match device() {
         Device::IPad => "iPad2,1",
-        Device::IPhone4 => "iPhone3,1",
+        Device::IPhone4S => "iPhone4,1",
     }
 }
 
 pub fn hardware_model() -> &'static str {
     match device() {
         Device::IPad => "K93AP",
-        Device::IPhone4 => "N90AP",
+        Device::IPhone4S => "N94AP",
     }
 }
 pub const SYSTEM_VERSION: &str = "5.1.1";
@@ -141,7 +141,7 @@ pub fn screen_application_frame(m: &Machine) -> Rect {
 pub fn screen_bounds() -> Rect {
     match device() {
         Device::IPad => Rect::new(0.0, 0.0, 768.0, 1024.0),
-        Device::IPhone4 => Rect::new(0.0, 0.0, 320.0, 480.0),
+        Device::IPhone4S => Rect::new(0.0, 0.0, 320.0, 480.0),
     }
 }
 

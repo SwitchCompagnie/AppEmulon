@@ -1,8 +1,10 @@
+pub mod algorithm;
 pub mod except;
 pub mod libcxx;
 pub mod libcxx_io;
 pub mod stream;
 pub mod string;
+pub mod thread;
 pub mod wstring;
 pub(crate) mod tree;
 
@@ -22,6 +24,8 @@ pub struct State {
     pub libcxx_io: libcxx_io::State,
     pub terminate_handler: GuestPtr,
     pub default_terminate: GuestPtr,
+    #[serde(default)]
+    pub thread_local_data: GuestPtr,
 }
 
 fn op_new(m: &mut Machine) {

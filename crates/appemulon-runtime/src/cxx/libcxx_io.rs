@@ -1738,6 +1738,66 @@ fn is_read(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+const SLOT_SEEKOFF: u32 = 4;
+const SEEK_CUR: u32 = 1;
+const OPEN_IN: u32 = 8;
+const FPOS_SIZE: u32 = 136;
+const FPOS_OFF: u32 = 128;
+
+fn seekoff(m: &mut Machine, sb: GuestPtr, off: i64, dir: u32) -> i64 {
+    let dest = m.heap.alloc(FPOS_SIZE);
+    let vptr = m.mem().read_u32(sb);
+    let f = m.mem().read_u32(vptr + SLOT_SEEKOFF * 4);
+    m.call_guest(f, &[dest, sb, off as u32, (off >> 32) as u32, dir, OPEN_IN]);
+    let r = m.mem().read_u64(dest + FPOS_OFF) as i64;
+    m.heap.free(dest);
+    r
+}
+
+fn is_seekg_off(m: &mut Machine) {
+    let (this, off, dir): (GuestPtr, u64, u32) = m.args();
+    let ios = ios_of(m, this);
+    let st = m.mem().read_u32(ios + IOS_STATE);
+    ios_clear_to(m, ios, st & !EOFBIT);
+    if is_sentry(m, this, true) {
+        let sb = m.mem().read_u32(ios + IOS_RDBUF);
+        if sb == 0 || seekoff(m, sb, off as i64, dir) == -1 {
+            setstate(m, ios, FAILBIT);
+        }
+    }
+    m.ret_u32(this);
+}
+
+fn is_seekg_pos(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let sp = m.cpu.sp();
+    let off = m.mem().read_u64(sp + FPOS_OFF - 12) as i64;
+    let ios = ios_of(m, this);
+    let st = m.mem().read_u32(ios + IOS_STATE);
+    ios_clear_to(m, ios, st & !EOFBIT);
+    if is_sentry(m, this, true) {
+        let sb = m.mem().read_u32(ios + IOS_RDBUF);
+        if sb == 0 || seekoff(m, sb, off, 0) == -1 {
+            setstate(m, ios, FAILBIT);
+        }
+    }
+    m.ret_u32(this);
+}
+
+fn is_tellg(m: &mut Machine) {
+    let (dest, this): (GuestPtr, GuestPtr) = m.args();
+    let ios = ios_of(m, this);
+    let pos = if is_sentry(m, this, true) {
+        let sb = m.mem().read_u32(ios + IOS_RDBUF);
+        if sb == 0 { -1 } else { seekoff(m, sb, 0, SEEK_CUR) }
+    } else {
+        -1
+    };
+    m.mem_mut().fill(dest, 0, FPOS_OFF);
+    m.mem_mut().write_u64(dest + FPOS_OFF, pos as u64);
+    m.ret_u32(dest);
+}
+
 fn parse_integral(a: &[u8], base: u32) -> Option<(bool, u128)> {
     let mut i = 0;
     let mut neg = false;
@@ -1857,6 +1917,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEEC2Ev", sb_ctor),
     ("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEED2Ev", sb_dtor),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE4readEPci", is_read),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE5seekgExNS_8ios_base7seekdirE", is_seekg_off),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE5tellgEv", is_tellg),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE5seekgENS_4fposI11__mbstate_tEE", is_seekg_pos),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE6sentryC1ERS3_b", is_sentry_ctor),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE6sentryC2ERS3_b", is_sentry_ctor),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED0Ev", is_d0),

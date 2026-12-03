@@ -660,6 +660,44 @@ fn getpid(m: &mut Machine) {
     m.ret_i32(4242);
 }
 
+fn syscall(m: &mut Machine) {
+    let (number, a, b, c, d): (u32, u32, u32, u32, u32) = m.args();
+    let forward = match number {
+        3 => Some("_read"),
+        4 => Some("_write"),
+        5 => Some("_open"),
+        6 => Some("_close"),
+        10 => Some("_unlink"),
+        26 => Some("_ptrace"),
+        33 => Some("_access"),
+        128 => Some("_rename"),
+        136 => Some("_mkdir"),
+        137 => Some("_rmdir"),
+        188 => Some("_stat"),
+        189 => Some("_fstat"),
+        190 => Some("_lstat"),
+        _ => None,
+    };
+    if let Some(symbol) = forward {
+        crate::dyld::tail_call(m, symbol, &[a, b, c, d]);
+        return;
+    }
+    match number {
+        2 => {
+            super::set_errno(m, 1);
+            m.ret_i32(-1);
+        }
+        20 => m.ret_i32(4242),
+        39 => m.ret_i32(1),
+        24 | 25 | 43 | 47 => m.ret_u32(501),
+        372 => {
+            let tid = crate::thread::current_id(m);
+            m.ret_u64(0x1_0000 + tid as u64);
+        }
+        _ => m.crash(&format!("syscall({number}) is not implemented")),
+    }
+}
+
 fn getuid(m: &mut Machine) {
     m.ret_u32(501);
 }
@@ -1064,6 +1102,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_getcwd", getcwd),
     ("_chdir", chdir),
     ("_getpid", getpid),
+    ("_syscall", syscall),
     ("_getuid", getuid),
     ("_geteuid", getuid),
     ("_socket", socket),

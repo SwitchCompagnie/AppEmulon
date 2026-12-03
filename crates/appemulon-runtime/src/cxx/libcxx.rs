@@ -327,19 +327,6 @@ fn rs_default_call(m: &mut Machine) {
     m.ret_u32(z as u32);
 }
 
-fn sort_less_float(m: &mut Machine) {
-    let (first, last, _comp): (GuestPtr, GuestPtr, GuestPtr) = m.args();
-    if last <= first {
-        return;
-    }
-    let n = (last - first) / 4;
-    let mut v: Vec<f32> = (0..n).map(|i| f32::from_bits(m.mem().read_u32(first + i * 4))).collect();
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    for (i, x) in v.iter().enumerate() {
-        m.mem_mut().write_u32(first + i as u32 * 4, x.to_bits());
-    }
-}
-
 fn s_rfind(m: &mut Machine, w: u32) {
     let (s, c, pos): (GuestPtr, u32, u32) = m.args();
     let i = info(m, s, w);
@@ -745,27 +732,6 @@ fn string_throw_out_of_range(m: &mut Machine) {
     out_of_range(m)
 }
 
-fn sort_words<T: Ord + Copy>(m: &mut Machine, conv: impl Fn(u32) -> T, back: impl Fn(T) -> u32) {
-    let (first, last): (GuestPtr, GuestPtr) = m.args();
-    if last <= first {
-        return;
-    }
-    let n = (last - first) / 4;
-    let mut v: Vec<T> = (0..n).map(|i| conv(m.mem().read_u32(first + i * 4))).collect();
-    v.sort_unstable();
-    for (i, x) in v.into_iter().enumerate() {
-        m.mem_mut().write_u32(first + i as u32 * 4, back(x));
-    }
-}
-
-fn sort_ints(m: &mut Machine) {
-    sort_words(m, |w| w as i32, |x| x as u32);
-}
-
-fn sort_uints(m: &mut Machine) {
-    sort_words(m, |w| w, |x| x);
-}
-
 fn string_throw_length(m: &mut Machine) {
     length_error(m)
 }
@@ -934,17 +900,6 @@ fn vt_bad_weak_ptr(m: &mut Machine) -> GuestPtr {
     p
 }
 
-fn tail_to(m: &mut Machine, symbol: &str, args: &[u32]) {
-    let target = match crate::dyld::resolve_symbol(m, symbol) {
-        Ok(a) => a,
-        Err(e) => m.crash(&format!("cannot resolve {symbol}: {e}")),
-    };
-    for (i, a) in args.iter().enumerate() {
-        m.cpu.set_reg(i, *a);
-    }
-    m.cpu.set_pc_with_thumb(target);
-}
-
 fn mutex_dtor(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     crate::libc::sync::forget_mutex(m, this);
@@ -953,16 +908,12 @@ fn mutex_dtor(m: &mut Machine) {
 
 fn mutex_lock(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
-    tail_to(m, "_pthread_mutex_lock", &[this]);
+    crate::dyld::tail_call(m, "_pthread_mutex_lock", &[this]);
 }
 
 fn mutex_unlock(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
-    tail_to(m, "_pthread_mutex_unlock", &[this]);
-}
-
-fn hardware_concurrency(m: &mut Machine) {
-    m.ret_u32(1);
+    crate::dyld::tail_call(m, "_pthread_mutex_unlock", &[this]);
 }
 
 fn recursive_mutex_ctor(m: &mut Machine) {
@@ -985,12 +936,12 @@ fn cond_dtor(m: &mut Machine) {
 
 fn cond_notify_one(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
-    tail_to(m, "_pthread_cond_signal", &[this]);
+    crate::dyld::tail_call(m, "_pthread_cond_signal", &[this]);
 }
 
 fn cond_notify_all(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
-    tail_to(m, "_pthread_cond_broadcast", &[this]);
+    crate::dyld::tail_call(m, "_pthread_cond_broadcast", &[this]);
 }
 
 fn cond_wait(m: &mut Machine) {
@@ -999,7 +950,7 @@ fn cond_wait(m: &mut Machine) {
     if mutex == 0 || m.mem().read_u8(lock + 4) == 0 {
         m.crash("std::condition_variable::wait with a unique_lock that does not own its mutex");
     }
-    tail_to(m, "_pthread_cond_wait", &[this, mutex]);
+    crate::dyld::tail_call(m, "_pthread_cond_wait", &[this, mutex]);
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
@@ -1007,7 +958,6 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__15mutexD2Ev", mutex_dtor),
     ("__ZNSt3__15mutex4lockEv", mutex_lock),
     ("__ZNSt3__15mutex6unlockEv", mutex_unlock),
-    ("__ZNSt3__16thread20hardware_concurrencyEv", hardware_concurrency),
     ("__ZNSt3__15mutex8try_lockEv", mutex_try_lock),
     ("__ZNSt3__115recursive_mutexC1Ev", recursive_mutex_ctor),
     ("__ZNSt3__115recursive_mutexC2Ev", recursive_mutex_ctor),
@@ -1027,7 +977,6 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__18__rs_getEv", rs_get),
     ("__ZNSt3__112__rs_defaultD1Ev", rs_default_dtor),
     ("__ZNSt3__112__rs_defaultclEv", rs_default_call),
-    ("__ZNSt3__16__sortIRNS_6__lessIffEEPfEEvT0_S5_T_", sort_less_float),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE5rfindEcm", c_rfind),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE5rfindEPKcmm", c_rfind_n),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEPKc", c_compare_cstr),
@@ -1103,8 +1052,6 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSt3__120__vector_base_commonILb1EE20__throw_out_of_rangeEv", vector_throw_range),
     ("__ZNKSt3__121__basic_string_commonILb1EE20__throw_length_errorEv", string_throw_length),
     ("__ZNKSt3__121__basic_string_commonILb1EE20__throw_out_of_rangeEv", string_throw_out_of_range),
-    ("__ZNSt3__16__sortIRNS_6__lessIiiEEPiEEvT0_S5_T_", sort_ints),
-    ("__ZNSt3__16__sortIRNS_6__lessIjjEEPjEEvT0_S5_T_", sort_uints),
     ("__ZNSt13runtime_errorC1ERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE", runtime_error_from_string),
     ("__ZNSt13runtime_errorC2ERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE", runtime_error_from_string),
     ("__ZNSt3__112__next_primeEm", next_prime),
@@ -1149,22 +1096,4 @@ fn steady_clock_now(m: &mut Machine) {
     let (dest,): (GuestPtr,) = m.args();
     let nanos = (m.now_seconds() * 1e9) as i64;
     m.mem_mut().write_u64(dest, nanos as u64);
-}
-
-#[cfg(test)]
-mod sort_tests {
-    use crate::testbench::Bench;
-
-    #[test]
-    fn libcxx_sort_ints_and_uints() {
-        let mut b = Bench::new();
-        let vals: [i32; 5] = [3, -7, 0, 12, -1];
-        let p = b.bytes(&vals.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
-        b.call_u32("__ZNSt3__16__sortIRNS_6__lessIiiEEPiEEvT0_S5_T_", &[p, p + 20, 0]);
-        let got: Vec<i32> = (0..5).map(|i| b.read_u32(p + i * 4) as i32).collect();
-        assert_eq!(got, vec![-7, -1, 0, 3, 12]);
-        b.call_u32("__ZNSt3__16__sortIRNS_6__lessIjjEEPjEEvT0_S5_T_", &[p, p + 20, 0]);
-        let got: Vec<u32> = (0..5).map(|i| b.read_u32(p + i * 4)).collect();
-        assert_eq!(got, vec![0, 3, 12, (-7i32) as u32, (-1i32) as u32]);
-    }
 }

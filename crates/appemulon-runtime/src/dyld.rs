@@ -216,6 +216,17 @@ pub fn lookup_existing(m: &mut Machine, name: &str) -> Option<GuestPtr> {
     }
 }
 
+pub fn tail_call(m: &mut Machine, symbol: &str, args: &[u32]) {
+    let target = match resolve_symbol(m, symbol) {
+        Ok(a) => a,
+        Err(e) => m.crash(&format!("cannot resolve {symbol}: {e}")),
+    };
+    for (i, a) in args.iter().enumerate() {
+        m.cpu.set_reg(i, *a);
+    }
+    m.cpu.set_pc_with_thumb(target);
+}
+
 pub fn resolve_symbol(m: &mut Machine, name: &str) -> Result<GuestPtr, String> {
     if let Some(a) = m.dyld.symbols.get(name) {
         return Ok(*a);

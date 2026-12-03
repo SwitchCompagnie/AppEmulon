@@ -200,16 +200,23 @@ pub fn key_valid(m: &Machine, k: u32) -> bool {
     k >= FIRST_KEY && k < FIRST_KEY + m.fw.libc.pthread.keys.len() as u32
 }
 
-fn pthread_key_create(m: &mut Machine) {
-    let (out, dtor): (GuestPtr, GuestPtr) = m.args();
+pub(crate) fn new_key(m: &mut Machine, dtor: GuestPtr) -> Option<u32> {
     let k = FIRST_KEY + m.fw.libc.pthread.keys.len() as u32;
     if k >= TSD_SLOTS {
-        m.ret_i32(35);
-        return;
+        return None;
     }
     m.fw.libc.pthread.keys.push(dtor);
     let tid = thread::current_id(m);
     install_thread_register(m, tid);
+    Some(k)
+}
+
+fn pthread_key_create(m: &mut Machine) {
+    let (out, dtor): (GuestPtr, GuestPtr) = m.args();
+    let Some(k) = new_key(m, dtor) else {
+        m.ret_i32(35);
+        return;
+    };
     m.mem_mut().write_u32(out, k);
     m.ret_i32(0);
 }

@@ -206,6 +206,8 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     cxx::stream::FUNCTIONS,
     cxx::except::FUNCTIONS,
     cxx::libcxx::FUNCTIONS,
+    cxx::thread::FUNCTIONS,
+    cxx::algorithm::FUNCTIONS,
     cxx::libcxx_io::FUNCTIONS,
     foundation::FUNCTIONS,
     foundation::lock::FUNCTIONS,
