@@ -1,12 +1,9 @@
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 pub fn unix_now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
+    crate::clock::unix_now()
 }
 
 fn time_fn(m: &mut Machine) {
@@ -20,7 +17,7 @@ fn time_fn(m: &mut Machine) {
 
 fn ftime(m: &mut Machine) {
     let (tb,): (GuestPtr,) = m.args();
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
+    let now = Duration::from_secs_f64(unix_now().max(0.0));
     if tb != 0 {
         m.mem_mut().write_u32(tb, now.as_secs() as u32);
         m.mem_mut().write_u16(tb + 4, now.subsec_millis() as u16);
@@ -32,9 +29,7 @@ fn ftime(m: &mut Machine) {
 
 fn gettimeofday(m: &mut Machine) {
     let (tv, tz): (GuestPtr, GuestPtr) = m.args();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO);
+    let now = Duration::from_secs_f64(unix_now().max(0.0));
     if tv != 0 {
         m.mem_mut().write_u32(tv, now.as_secs() as u32);
         m.mem_mut().write_u32(tv + 4, now.subsec_micros());

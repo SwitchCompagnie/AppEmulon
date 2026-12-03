@@ -22,6 +22,7 @@ pub struct Settings {
     pub timeout: Duration,
     pub settle: Duration,
     pub keep_work: bool,
+    pub turbo: bool,
 }
 
 #[derive(Default)]
@@ -148,6 +149,9 @@ pub fn run_one(job: &Job, s: &Settings) -> GameResult {
         .arg(&shot)
         .arg("--screenshot-frame")
         .arg(job.game.frames.to_string());
+    if s.turbo {
+        cmd.arg("--turbo");
+    }
     for t in &job.game.taps {
         cmd.arg(format!("--tap={t}"));
     }

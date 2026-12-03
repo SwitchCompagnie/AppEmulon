@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const SHOT_POINTS: [f64; 3] = [0.25, 0.6, 0.97];
-const NEUTRAL_TAPS: [f64; 2] = [0.58, 0.75];
+pub const NEUTRAL_TAPS: [f64; 2] = [0.58, 0.75];
 const DEFAULT_GAME_SECONDS: f64 = 75.0;
 const STATIC_JOBS: usize = 8;
 const RUN_JOBS: usize = 6;
@@ -57,6 +57,8 @@ pub struct ScanArgs {
     pub prune: bool,
     #[arg(long)]
     pub dry_run: bool,
+    #[arg(long)]
+    pub real_time: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -141,6 +143,7 @@ struct Settings {
     exe: PathBuf,
     out: PathBuf,
     work: PathBuf,
+    turbo: bool,
 }
 
 fn default_cache() -> PathBuf {
@@ -234,14 +237,14 @@ fn pump<R: Read + Send + 'static>(r: R, log: Arc<Mutex<BufWriter<File>>>, run: O
     })
 }
 
-struct Child {
-    child: std::process::Child,
+pub(crate) struct Child {
+    pub(crate) child: std::process::Child,
     readers: Vec<std::thread::JoinHandle<()>>,
     log: Arc<Mutex<BufWriter<File>>>,
 }
 
 impl Child {
-    fn spawn(mut cmd: Command, log_path: &Path, run: Option<Arc<Mutex<RunLog>>>, text: Option<Arc<Mutex<String>>>) -> Result<Child, String> {
+    pub(crate) fn spawn(mut cmd: Command, log_path: &Path, run: Option<Arc<Mutex<RunLog>>>, text: Option<Arc<Mutex<String>>>) -> Result<Child, String> {
         let file = File::create(log_path).map_err(|e| format!("cannot create {}: {e}", log_path.display()))?;
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| format!("cannot start the emulator: {e}"))?;
@@ -256,7 +259,7 @@ impl Child {
         Ok(Child { child, readers, log })
     }
 
-    fn finish(mut self, status: Option<ExitStatus>) -> Option<ExitStatus> {
+    pub(crate) fn finish(mut self, status: Option<ExitStatus>) -> Option<ExitStatus> {
         let status = match status {
             Some(s) => Some(s),
             None => {
@@ -315,6 +318,9 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
     }
     let mut cmd = Command::new(&s.exe);
     cmd.arg("run").arg(&job.ipa).arg("--work").arg(work).arg("--stats");
+    if s.turbo {
+        cmd.arg("--turbo");
+    }
     for (t, (_, p)) in times.iter().zip(&shots) {
         cmd.arg("--shot").arg(format!("{t}:{}", p.display()));
     }
@@ -648,7 +654,7 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
     if total > 0 {
         println!("running {total} games with {jobs_n} jobs, about {:.0} min (reports in {})", estimate / jobs_n as f64 / 60.0, out.display());
     }
-    let settings = Arc::new(Settings { exe, out: out.clone(), work: work.clone() });
+    let settings = Arc::new(Settings { exe, out: out.clone(), work: work.clone(), turbo: !a.real_time });
     let done = Arc::new(Mutex::new(0usize));
     let names: Arc<Vec<String>> = Arc::new(targets.iter().map(|t| t.name.clone()).collect());
     let ran = parallel(jobs, jobs_n, {

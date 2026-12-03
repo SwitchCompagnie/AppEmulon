@@ -724,7 +724,7 @@ fn ensure_evaluated(m: &mut Machine, t: Id, what: &str) -> u32 {
     };
     let certs: Vec<Vec<u8>> = cert_ids.iter().map(|c| certificate_der(m, *c).unwrap_or_default()).collect();
     let anchors: Vec<Vec<u8>> = anchor_ids.iter().map(|c| certificate_der(m, *c).unwrap_or_default()).collect();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let now = crate::clock::unix_now() as i64;
     let e = match evaluate(&certs, &anchors, only, now) {
         Ok(e) => e,
         Err(what_failed) => m.crash(&format!("SecTrustEvaluate: certificates using the {what_failed} are not implemented yet")),

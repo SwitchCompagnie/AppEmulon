@@ -132,6 +132,10 @@ impl Gfx {
         let _ = self.egl.swap_buffers(self.display, self.surface);
     }
 
+    pub fn set_vsync(&self, on: bool) {
+        let _ = self.egl.swap_interval(self.display, on as i32);
+    }
+
     pub fn resize(&self, _size: PhysicalSize<u32>) {
         unsafe { set_contents_scale(self.layer, self.window.scale_factor()) };
     }

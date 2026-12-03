@@ -65,7 +65,14 @@ enum Cmd {
         window_shots: Vec<(f64, PathBuf)>,
         #[arg(long = "key", hide = true, value_parser = parse_key)]
         keys: Vec<Vec<(f64, String, bool)>>,
+        #[arg(long)]
+        turbo: bool,
+        #[arg(long = "exit-after", hide = true)]
+        exit_after: Option<f64>,
+        #[arg(long = "recent-calls", hide = true, default_value_t = 0)]
+        recent_calls: usize,
     },
+    Diagnose(appemulon::diagnose::Args),
     Compat {
         #[command(subcommand)]
         cmd: appemulon::compat::Command,
@@ -117,10 +124,13 @@ fn main() -> ExitCode {
             shots,
             window_shots,
             keys,
+            turbo,
+            exit_after,
+            recent_calls,
         } => do_run(
             &input,
             &work,
-            RunFlags { trace, stats, profile, network },
+            RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls },
             screenshot,
             screenshot_frame,
             Taps { at: taps, center: center_taps },
@@ -132,6 +142,7 @@ fn main() -> ExitCode {
             StateFlags { dir: state_dir, script: state_saves.into_iter().chain(state_loads).collect(), shots, window_shots, keys: keys.concat() },
         ),
         Cmd::Compat { cmd } => return appemulon::compat::main(cmd),
+        Cmd::Diagnose(a) => return appemulon::diagnose::main(a),
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,
@@ -233,6 +244,9 @@ struct RunFlags {
     stats: bool,
     profile: bool,
     network: bool,
+    turbo: bool,
+    exit_after: Option<f64>,
+    recent_calls: usize,
 }
 
 struct Taps {
@@ -254,7 +268,7 @@ fn do_run(
     render_scale: u32,
     states: StateFlags,
 ) -> Result<(), String> {
-    let RunFlags { trace, stats, profile, network } = flags;
+    let RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls } = flags;
     appemulon_runtime::set_render_scale(render_scale);
     let (bundle, image) = load(input, work)?;
     let controls = controls.unwrap_or_else(|| appemulon::controls_file(&bundle.identifier()));
@@ -278,6 +292,7 @@ fn do_run(
         }
     }
     machine.open_window();
+    machine.set_turbo(turbo);
     machine.set_controls_file(&controls);
     machine.options.network = network;
     machine.options.trace = trace;
@@ -295,6 +310,8 @@ fn do_run(
     machine.options.shots = states.shots;
     machine.options.window_shots = states.window_shots;
     machine.options.key_script = states.keys;
-    machine.options.clock = Some(std::time::Instant::now());
+    machine.options.exit_after = exit_after;
+    machine.options.recent_calls = recent_calls;
+    machine.options.clock = Some(machine.now_seconds());
     machine.run()
 }

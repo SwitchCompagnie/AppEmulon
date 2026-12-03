@@ -66,21 +66,51 @@ pub struct Mixer {
     #[serde(skip)]
     _stream: Option<cpal::Stream>,
     next: u64,
+    #[serde(skip)]
+    mixed_until: Option<f64>,
 }
+
+const VIRTUAL_CHUNK: usize = 4096;
 
 impl Mixer {
     pub fn reopen(&mut self) {
+        if crate::clock::is_virtual() {
+            self.mixed_until.get_or_insert_with(crate::clock::now);
+            return;
+        }
         if self._stream.is_none() {
             self._stream = open_stream(self.shared.clone());
         }
+    }
+
+    pub fn advance(&mut self, now: f64) {
+        let Some(at) = self.mixed_until else {
+            return;
+        };
+        let rate = self.out_rate().max(1) as f64;
+        let frames = ((now - at) * rate).floor();
+        if frames < 1.0 {
+            return;
+        }
+        let mut left = frames as usize;
+        let mut scratch = vec![0f32; VIRTUAL_CHUNK.min(left) * 2];
+        while left > 0 {
+            let n = left.min(VIRTUAL_CHUNK);
+            mix(&self.shared, &mut scratch[..n * 2], 2);
+            left -= n;
+        }
+        self.mixed_until = Some(at + frames / rate);
     }
 }
 
 impl Default for Mixer {
     fn default() -> Self {
         let shared = Arc::new(Mutex::new(Shared { out_rate: 44100, ..Default::default() }));
+        if crate::clock::is_virtual() {
+            return Mixer { shared, _stream: None, next: 1, mixed_until: Some(crate::clock::now()) };
+        }
         let stream = open_stream(shared.clone());
-        Mixer { shared, _stream: stream, next: 1 }
+        Mixer { shared, _stream: stream, next: 1, mixed_until: None }
     }
 }
 

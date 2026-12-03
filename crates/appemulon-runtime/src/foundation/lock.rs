@@ -2,7 +2,6 @@ use crate::objc::{self, free_object, ClassTemplate, Id, Sel, NIL};
 use crate::thread;
 use crate::Machine;
 use std::collections::HashMap;
-use std::time::Duration;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct LockData {
@@ -52,11 +51,9 @@ fn acquire(m: &mut Machine, this: Id, cond: Option<i32>, deadline: Option<f64>) 
     if !recursive && cond.is_none() && m.objc.host::<LockData>(this).is_some_and(|d| d.owner == Some(me)) && deadline.is_none() {
         m.crash("-[NSLock lock]: deadlock (the lock is already held by the current thread)");
     }
-    let start = std::time::Instant::now();
-    let limit = deadline.map(|d| (d - m.now_seconds()).max(0.0));
-    let ready = |m: &Machine| free_for(m, this, me, recursive, cond) || limit.is_some_and(|l| start.elapsed().as_secs_f64() >= l);
-    let waited = match limit {
-        Some(l) => thread::wait_until_deadline(m, "an NSLock", ready, Duration::try_from_secs_f64(l).ok().and_then(|d| start.checked_add(d))),
+    let ready = |m: &Machine| free_for(m, this, me, recursive, cond) || deadline.is_some_and(|d| m.now_seconds() >= d);
+    let waited = match deadline {
+        Some(d) => thread::wait_until_deadline(m, "an NSLock", ready, Some(d)),
         None => thread::wait_until_held(m, "an NSLock", ready, |m: &Machine| m.objc.host::<LockData>(this).and_then(|d| d.owner)),
     };
     if !waited {

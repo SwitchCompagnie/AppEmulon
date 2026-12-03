@@ -96,6 +96,11 @@ impl Gfx {
         let _ = self.surface.swap_buffers(&self.context);
     }
 
+    pub fn set_vsync(&self, on: bool) {
+        let interval = if on { SwapInterval::Wait(NonZeroU32::new(1).expect("one")) } else { SwapInterval::DontWait };
+        let _ = self.surface.set_swap_interval(&self.context, interval);
+    }
+
     pub fn resize(&self, size: PhysicalSize<u32>) {
         self.surface.resize(&self.context, NonZeroU32::new(size.width.max(1)).expect("width"), NonZeroU32::new(size.height.max(1)).expect("height"));
     }

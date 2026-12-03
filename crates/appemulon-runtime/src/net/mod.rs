@@ -55,7 +55,7 @@ pub fn wait(m: &mut Machine, what: &str, timeout: Option<Duration>, ready: impl 
             }
             let nap = deadline.map(|d| d.saturating_duration_since(Instant::now())).unwrap_or(Duration::from_millis(2)).min(Duration::from_millis(2));
             if main {
-                crate::foundation::runloop::wait_host(m, nap);
+                crate::foundation::runloop::wait_host_real(m, nap);
             } else {
                 thread::pause_nested(m, nap);
             }
@@ -89,7 +89,7 @@ pub fn restore_args(m: &mut Machine, a: &Args) {
 
 pub fn retry_later(m: &mut Machine, what: &str) -> bool {
     if thread::is_main(m) {
-        crate::foundation::runloop::wait_host(m, Duration::from_millis(2));
+        crate::foundation::runloop::wait_host_real(m, Duration::from_millis(2));
         return true;
     }
     if thread::in_nested_call(m) {

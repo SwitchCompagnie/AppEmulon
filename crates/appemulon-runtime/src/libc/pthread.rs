@@ -124,12 +124,13 @@ fn pthread_cancel(m: &mut Machine) {
         m.ret_i32(3);
         return;
     };
+    let now = m.now_seconds();
     let Some(t) = m.threads.list.iter_mut().find(|t| t.id == tid && !t.finished) else {
         m.ret_i32(3);
         return;
     };
     if t.wake_at.is_some() {
-        t.wake_at = Some(std::time::Instant::now());
+        t.wake_at = Some(now);
     }
     m.fw.libc.pthread.cancel_pending.insert(tid);
     m.ret_i32(0);
@@ -163,7 +164,7 @@ fn pthread_join(m: &mut Machine) {
     if thread::is_main(m) {
         while m.threads.list.iter().any(|t| t.id == tid && !t.finished) {
             thread::run_ready_threads(m);
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            crate::clock::sleep(std::time::Duration::from_millis(1));
         }
         pthread_join(m);
         return;

@@ -321,15 +321,10 @@ fn cond_wait_common(m: &mut Machine, c: GuestPtr, mx: GuestPtr, deadline: Option
         cond.waiting.insert(me, (t, mx, s.depth));
         s_release(m, mx);
     }
-    let now = m.now_seconds();
-    let start = Instant::now();
-    let limit = deadline.map(|d| (d - now).max(0.0));
-    let timed_out = |s: Instant| limit.is_some_and(|l| s.elapsed().as_secs_f64() >= l);
     let ready = move |m: &Machine| {
         let sig = m.fw.libc.sync.conds.get(&c).is_some_and(|x| x.signaled.contains(&me));
-        (sig || timed_out(start) || super::pthread::cancel_requested(m)) && mutex_free(m, mx)
+        (sig || deadline.is_some_and(|d| m.now_seconds() >= d) || super::pthread::cancel_requested(m)) && mutex_free(m, mx)
     };
-    let deadline = limit.map(|l| start + std::time::Duration::from_secs_f64(l));
     if !thread::wait_until_deadline(m, "a pthread condition variable", ready, deadline) {
         return;
     }
@@ -356,8 +351,7 @@ fn cond_wait(m: &mut Machine) {
 fn cond_timedwait(m: &mut Machine) {
     let (c, mx, ts): (GuestPtr, GuestPtr, GuestPtr) = m.args();
     let secs = m.mem().read_u32(ts) as f64 + m.mem().read_u32(ts + 4) as f64 / 1e9;
-    let unix_now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-    let deadline = m.now_seconds() + (secs - unix_now);
+    let deadline = m.now_seconds() + (secs - crate::clock::unix_now());
     cond_wait_common(m, c, mx, Some(deadline));
 }
 

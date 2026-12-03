@@ -2,7 +2,9 @@ pub mod phone;
 pub mod abi;
 mod alloc;
 mod bundle;
+pub mod clock;
 mod cxx;
+mod diag;
 mod dyld;
 mod foundation;
 mod frameworks;
@@ -76,7 +78,6 @@ pub struct Machine {
     pub fw: frameworks::State,
     pub bundle: Bundle,
     pub fs: fs::Fs,
-    pub start_time: Instant,
     data_bump: GuestPtr,
     host_frames: Vec<String>,
     current_host_fn: Option<u32>,
@@ -120,7 +121,10 @@ pub struct Options {
     pub states_dir: Option<std::path::PathBuf>,
     pub state_script: Vec<(f64, appemulon_host::StateRequest)>,
     pub shots: Vec<(f64, std::path::PathBuf)>,
-    pub clock: Option<Instant>,
+    pub clock: Option<f64>,
+    pub exit_after: Option<f64>,
+    pub recent_calls: usize,
+    pub recent: std::collections::VecDeque<(u32, u32, u32)>,
 }
 
 pub struct GuestUnwind {
@@ -169,6 +173,7 @@ impl Machine {
             )));
         }
         let mut cpu = Cpu::new()?;
+        clock::restart();
         let heap_base = image
             .segments
             .iter()
@@ -188,7 +193,6 @@ impl Machine {
             fw: frameworks::State::default(),
             bundle,
             fs,
-            start_time: Instant::now(),
             data_bump: DATA_BASE,
             host_frames: Vec::new(),
             current_host_fn: None,
@@ -286,12 +290,28 @@ impl Machine {
     }
 
     pub fn now_seconds(&self) -> f64 {
-        self.start_time.elapsed().as_secs_f64()
+        clock::now()
+    }
+
+    pub fn set_turbo(&mut self, on: bool) {
+        clock::set_mode(if on { clock::Mode::Virtual } else { clock::Mode::Real });
+        if let Some(h) = self.fw.uikit.host.as_mut() {
+            h.set_turbo(on);
+        }
+    }
+
+    pub fn script_time(&self) -> Option<f64> {
+        self.options.clock.map(|c| self.now_seconds() - c)
     }
 
     pub fn report_end(&self) {
         if self.options.stats {
             println!("[stats] end t={:.1}s frames={}", self.now_seconds(), self.options.frames_presented);
+        }
+        if self.options.recent_calls > 0 {
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            libc::write_stderr(diag::report(self).as_bytes());
         }
     }
 
@@ -407,6 +427,13 @@ impl Machine {
             self.crash(&format!("svc #{n} has no host function"));
         };
         let f = entry.f;
+        if self.options.recent_calls > 0 {
+            let tid = self.threads.current.map(|i| self.threads.list[i].id).unwrap_or(0);
+            if self.options.recent.len() >= self.options.recent_calls {
+                self.options.recent.pop_front();
+            }
+            self.options.recent.push_back((n, self.cpu.lr(), tid));
+        }
         if self.options.trace {
             let line = format!(
                 "[trace{}] {} <- {}

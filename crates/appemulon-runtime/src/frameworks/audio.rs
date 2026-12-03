@@ -19,10 +19,10 @@ pub struct State {
 }
 
 pub fn mixer(m: &mut Machine) -> &mut Mixer {
-    if m.fw.audio.mixer.is_none() {
-        m.fw.audio.mixer = Some(Mixer::default());
-    }
-    m.fw.audio.mixer.as_mut().expect("mixer")
+    let now = m.now_seconds();
+    let mx = m.fw.audio.mixer.get_or_insert_with(Mixer::default);
+    mx.advance(now);
+    mx
 }
 
 fn fourcc(s: &[u8; 4]) -> u32 {

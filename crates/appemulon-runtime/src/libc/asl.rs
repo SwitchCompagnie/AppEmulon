@@ -54,7 +54,7 @@ fn record_entry(m: &mut Machine, message: &str, level: u32, sender: String, faci
 }
 
 fn build_entry(m: &mut Machine, message: &str, level: u32, sender: String, facility: String) -> Vec<(String, String)> {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let now = crate::clock::unix_now().max(0.0) as u64;
     let id = m.fw.libc.asl.log.len() + 1;
     let entry = vec![
         ("ASLMessageID".to_string(), id.to_string()),

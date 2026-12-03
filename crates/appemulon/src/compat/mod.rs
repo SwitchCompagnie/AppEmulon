@@ -81,6 +81,8 @@ pub struct RunArgs {
     #[arg(long)]
     pub keep_work: bool,
     #[arg(long)]
+    pub real_time: bool,
+    #[arg(long)]
     pub baseline: Option<PathBuf>,
     #[command(flatten)]
     pub tolerances: ToleranceArgs,
@@ -122,7 +124,7 @@ fn do_games_md(games: &Path, output: &Path, check: bool) -> Result<bool, String>
     Ok(true)
 }
 
-fn default_ipa_dir() -> Option<PathBuf> {
+pub(crate) fn default_ipa_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(|h| PathBuf::from(h).join("Downloads"))
 }
 
@@ -202,6 +204,7 @@ fn do_run(a: RunArgs) -> Result<bool, String> {
         timeout: Duration::from_secs(a.timeout),
         settle: Duration::from_secs(a.settle),
         keep_work: a.keep_work,
+        turbo: !a.real_time,
     });
     println!("running {total} games with {} jobs ({} skipped), output in {}", a.jobs.max(1), skipped.len(), a.out.display());
     let queue = Arc::new(Mutex::new(jobs));
