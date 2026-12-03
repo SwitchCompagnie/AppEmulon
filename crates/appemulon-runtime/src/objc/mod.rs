@@ -339,6 +339,10 @@ fn register_template(m: &mut Machine, t: &ClassTemplate, by_name: &HashMap<&str,
 pub fn allocate_class_pair(m: &mut Machine, superclass: Class, name: &str) -> Class {
     let cls = m.alloc_static(CLASS_T_SIZE);
     let meta = m.alloc_static(CLASS_T_SIZE);
+    initialize_class_pair(m, superclass, name, cls, meta)
+}
+
+pub fn initialize_class_pair(m: &mut Machine, superclass: Class, name: &str, cls: Class, meta: Class) -> Class {
     let (super_meta, root_meta) = if superclass == 0 {
         (cls, meta)
     } else {

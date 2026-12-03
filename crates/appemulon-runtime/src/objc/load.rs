@@ -293,6 +293,25 @@ pub fn load_image(m: &mut Machine) {
     crate::objc::invalidate_caches(m);
 }
 
+pub fn read_class_pair(m: &mut Machine, cls: Class) -> Class {
+    if m.objc.classes.contains_key(&cls) {
+        return cls;
+    }
+    let superclass = m.mem().read_u32(cls + 4);
+    if superclass != 0 && !m.objc.classes.contains_key(&superclass) {
+        return 0;
+    }
+    let ro = m.mem().read_u32(cls + 16) & !3;
+    let name = m.mem().cstr(m.mem().read_u32(ro + 16));
+    if m.objc.class_by_name.get(&name).is_some_and(|c| !m.objc.classes.get(c).is_some_and(|i| i.host)) {
+        return 0;
+    }
+    let guest = HashSet::from([cls]);
+    realize_class(m, cls, &guest, &mut HashSet::new());
+    crate::objc::invalidate_caches(m);
+    cls
+}
+
 fn attach_category(m: &mut Machine, cat: GuestPtr) {
     let cls = m.mem().read_u32(cat + 4);
     if cls == 0 || !m.objc.classes.contains_key(&cls) {

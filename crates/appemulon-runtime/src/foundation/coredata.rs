@@ -1149,6 +1149,10 @@ fn k_infer_mapping(m: &mut Machine) -> GuestPtr {
     string_const(m, "NSInferMappingModelAutomaticallyOption")
 }
 
+fn k_sqlite_pragmas(m: &mut Machine) -> GuestPtr {
+    string_const(m, "NSSQLitePragmasOption")
+}
+
 fn k_sqlite(m: &mut Machine) -> GuestPtr {
     string_const(m, "SQLite")
 }
@@ -1259,6 +1263,7 @@ fn ctx_set_merge_policy(m: &mut Machine) {
 
 pub const DATA: &[(&str, DataFn)] = &[
     ("_NSSQLiteStoreType", k_sqlite),
+    ("_NSSQLitePragmasOption", k_sqlite_pragmas),
     ("_NSSQLiteErrorDomain", k_sqlite_error_domain),
     ("_NSMigratePersistentStoresAutomaticallyOption", k_migrate),
     ("_NSInferMappingModelAutomaticallyOption", k_infer_mapping),

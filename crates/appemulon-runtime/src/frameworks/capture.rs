@@ -1319,6 +1319,18 @@ fn pb_pixel_format(m: &mut Machine) {
     m.ret_u32(BGRA);
 }
 
+fn pb_plane_zero(m: &mut Machine) {
+    let (pb, _plane): (Id, u32) = m.args();
+    pixel_buffer(m, pb);
+    m.ret_u32(0);
+}
+
+fn pb_plane_count(m: &mut Machine) {
+    let (pb,): (Id,) = m.args();
+    pixel_buffer(m, pb);
+    m.ret_u32(0);
+}
+
 fn pb_is_planar(m: &mut Machine) {
     let (pb,): (Id,) = m.args();
     pixel_buffer(m, pb);
@@ -1339,6 +1351,11 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CVPixelBufferGetDataSize", pb_data_size),
     ("_CVPixelBufferGetPixelFormatType", pb_pixel_format),
     ("_CVPixelBufferIsPlanar", pb_is_planar),
+    ("_CVPixelBufferGetPlaneCount", pb_plane_count),
+    ("_CVPixelBufferGetBaseAddressOfPlane", pb_plane_zero),
+    ("_CVPixelBufferGetBytesPerRowOfPlane", pb_plane_zero),
+    ("_CVPixelBufferGetWidthOfPlane", pb_plane_zero),
+    ("_CVPixelBufferGetHeightOfPlane", pb_plane_zero),
     ("_CVPixelBufferLockBaseAddress", pb_lock),
     ("_CVPixelBufferUnlockBaseAddress", pb_lock),
 ];

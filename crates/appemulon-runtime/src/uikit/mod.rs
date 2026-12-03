@@ -337,6 +337,13 @@ notification_symbols! {
     transition_from_vc => "UITransitionContextFromViewControllerKey",
     transition_to_vc => "UITransitionContextToViewControllerKey",
     launch_location => "UIApplicationLaunchOptionsLocationKey",
+    launch_annotation => "UIApplicationLaunchOptionsAnnotationKey",
+    open_url_annotation => "UIApplicationOpenURLOptionsAnnotationKey",
+    open_url_source_app => "UIApplicationOpenURLOptionsSourceApplicationKey",
+    pasteboard_general => "com.apple.UIKit.pboard.general",
+    pasteboard_find => "com.apple.UIKit.pboard.find",
+    font_style_body => "UICTFontTextStyleBody",
+    font_style_headline => "UICTFontTextStyleHeadline",
     document_state_changed => "UIDocumentStateChangedNotification",
     collection_section_footer => "UICollectionElementKindSectionFooter",
     ca_transition => "transition",
@@ -425,7 +432,21 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_UIScrollViewDecelerationRateFast", scroll_deceleration_fast),
     ("_UIWindowLevelAlert", window_level_alert),
     ("_UILayoutFittingCompressedSize", layout_fitting_compressed),
+    ("_UIViewNoIntrinsicMetric", no_intrinsic_metric),
+    ("_UIApplicationLaunchOptionsAnnotationKey", launch_annotation),
+    ("_UIApplicationOpenURLOptionsAnnotationKey", open_url_annotation),
+    ("_UIApplicationOpenURLOptionsSourceApplicationKey", open_url_source_app),
+    ("_UIPasteboardNameGeneral", pasteboard_general),
+    ("_UIPasteboardNameFind", pasteboard_find),
+    ("_UIFontTextStyleBody", font_style_body),
+    ("_UIFontTextStyleHeadline", font_style_headline),
 ];
+
+fn no_intrinsic_metric(m: &mut Machine) -> GuestPtr {
+    let cell = m.alloc_static(4);
+    m.mem_mut().write_f32(cell, -1.0);
+    cell
+}
 
 fn pasteboard_type_list_string(m: &mut Machine) -> GuestPtr {
     let items: Vec<Id> = ["public.utf8-plain-text", "public.text", "public.plain-text", "public.utf16-plain-text", "public.utf16-external-plain-text", "public.utf8-tab-separated-values-text"]

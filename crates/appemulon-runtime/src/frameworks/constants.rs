@@ -66,6 +66,11 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSURLFileResourceTypeRegular", s_url_type_regular),
     ("_SKStoreProductParameterITunesItemIdentifier", s_sk_item_id),
     ("_SKStoreProductParameterAffiliateToken", s_sk_affiliate_token),
+    ("_SKStoreProductParameterCampaignToken", s_sk_campaign_token),
+    ("_SKStoreProductParameterProviderToken", s_sk_provider_token),
+    ("_AVPlayerItemFailedToPlayToEndTimeErrorKey", s_av_failed_to_end_error),
+    ("_UIAccessibilityTraitNotEnabled", trait_not_enabled),
+    ("_UIAccessibilityTraitUpdatesFrequently", trait_updates_frequently),
     ("_UIApplicationDidChangeStatusBarFrameNotification", s_app_status_frame_changed),
     ("_UITrackingRunLoopMode", s_ui_tracking_mode),
     ("_UIApplicationDidChangeStatusBarOrientationNotification", s_app_status_orientation_changed),
@@ -738,6 +743,30 @@ fn s_ui_tracking_mode(m: &mut Machine) -> GuestPtr {
 
 fn s_av_playback_stalled(m: &mut Machine) -> GuestPtr {
     string_cell(m, "AVPlayerItemPlaybackStalledNotification")
+}
+
+fn s_sk_campaign_token(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "ct")
+}
+
+fn s_sk_provider_token(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "pt")
+}
+
+fn s_av_failed_to_end_error(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVPlayerItemFailedToPlayToEndTimeErrorKey")
+}
+
+fn trait_not_enabled(m: &mut Machine) -> GuestPtr {
+    let p = zero_block(m, 8);
+    m.mem_mut().write_bytes(p, &(1u64 << 8).to_le_bytes());
+    p
+}
+
+fn trait_updates_frequently(m: &mut Machine) -> GuestPtr {
+    let p = zero_block(m, 8);
+    m.mem_mut().write_bytes(p, &(1u64 << 9).to_le_bytes());
+    p
 }
 
 fn s_sk_affiliate_token(m: &mut Machine) -> GuestPtr {

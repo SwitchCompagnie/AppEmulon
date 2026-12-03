@@ -1604,30 +1604,50 @@ fn time_rank(value: i64, timescale: i32, flags: u32) -> (i32, f64) {
     }
 }
 
-fn time_compare(m: &mut Machine) {
-    let (v1, t1, f1, _e1, v2, t2, f2, _e2): (i64, i32, u32, i64, i64, i32, u32, i64) = m.args();
+fn compare_times(v1: i64, t1: i32, f1: u32, v2: i64, t2: i32, f2: u32) -> std::cmp::Ordering {
     let a = time_rank(v1, t1, f1);
     let b = time_rank(v2, t2, f2);
-    let r = match a.0.cmp(&b.0) {
-        std::cmp::Ordering::Equal if a.0 == 1 => {
-            let lhs = v1 as i128 * t2 as i128;
-            let rhs = v2 as i128 * t1 as i128;
-            lhs.cmp(&rhs) as i32
-        }
-        o => o as i32,
-    };
-    m.ret_i32(r);
+    match a.0.cmp(&b.0) {
+        std::cmp::Ordering::Equal if a.0 == 1 => (v1 as i128 * t2 as i128).cmp(&(v2 as i128 * t1 as i128)),
+        o => o,
+    }
 }
 
-fn time_multiply_float(m: &mut Machine) {
-    let (dest, (value, timescale, flags, epoch, k)): (GuestPtr, (i64, i32, u32, i64, f64)) = m.args_stret();
+fn time_compare(m: &mut Machine) {
+    let (v1, t1, f1, _e1, v2, t2, f2, _e2): (i64, i32, u32, i64, i64, i32, u32, i64) = m.args();
+    m.ret_i32(compare_times(v1, t1, f1, v2, t2, f2) as i32);
+}
+
+fn write_cmtime(m: &mut Machine, dest: GuestPtr, value: i64, timescale: i32, flags: u32, epoch: i64) {
     let mut b = [0u8; 24];
-    let v = if flags & 0x1d == 1 { (value as f64 * k).round() as i64 } else { value };
-    b[0..8].copy_from_slice(&v.to_le_bytes());
+    b[0..8].copy_from_slice(&value.to_le_bytes());
     b[8..12].copy_from_slice(&timescale.to_le_bytes());
     b[12..16].copy_from_slice(&flags.to_le_bytes());
     b[16..24].copy_from_slice(&epoch.to_le_bytes());
     m.mem_mut().write_bytes(dest, &b);
+}
+
+fn pick_time(m: &mut Machine, keep: std::cmp::Ordering) {
+    let (dest, (v1, t1, f1, e1, v2, t2, f2, e2)): (GuestPtr, (i64, i32, u32, i64, i64, i32, u32, i64)) = m.args_stret();
+    if compare_times(v1, t1, f1, v2, t2, f2) == keep.reverse() {
+        write_cmtime(m, dest, v2, t2, f2, e2);
+    } else {
+        write_cmtime(m, dest, v1, t1, f1, e1);
+    }
+}
+
+fn time_maximum(m: &mut Machine) {
+    pick_time(m, std::cmp::Ordering::Greater);
+}
+
+fn time_minimum(m: &mut Machine) {
+    pick_time(m, std::cmp::Ordering::Less);
+}
+
+fn time_multiply_float(m: &mut Machine) {
+    let (dest, (value, timescale, flags, epoch, k)): (GuestPtr, (i64, i32, u32, i64, f64)) = m.args_stret();
+    let v = if flags & 0x1d == 1 { (value as f64 * k).round() as i64 } else { value };
+    write_cmtime(m, dest, v, timescale, flags, epoch);
 }
 
 pub fn aspect_fit(aspect: crate::uikit::geometry::Size, bounds: crate::uikit::geometry::Rect) -> crate::uikit::geometry::Rect {
@@ -1671,6 +1691,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CVPixelBufferRetain", buffer_retain),
     ("_CMTimeMakeWithSeconds", time_make_with_seconds),
     ("_CMTimeCompare", time_compare),
+    ("_CMTimeMaximum", time_maximum),
+    ("_CMTimeMinimum", time_minimum),
     ("_CMTimeMultiplyByFloat64", time_multiply_float),
     ("_CMTimeRangeMake", time_range_make),
     ("_AVMakeRectWithAspectRatioInsideRect", make_rect_with_aspect_ratio),

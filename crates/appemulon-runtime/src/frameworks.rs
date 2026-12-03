@@ -80,6 +80,7 @@ pub mod recorder;
 pub mod mixer;
 pub mod openal;
 pub mod social;
+pub mod telephony;
 pub mod sqlite;
 pub mod zlib;
 pub mod watchconnectivity;
@@ -279,6 +280,7 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     gamekit_turn::DATA,
     uikit::glkit::DATA,
     social::DATA,
+    telephony::DATA,
     gamecontroller::DATA,
     localnet::DATA,
     iad::DATA,
@@ -342,6 +344,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(mediaplayer::CLASSES);
     v.push(movieplayer::CLASSES);
     v.push(social::CLASSES);
+    v.push(telephony::CLASSES);
     v.push(devices::CLASSES);
     v.push(localnet::CLASSES);
     v.push(cfheap::CLASSES);

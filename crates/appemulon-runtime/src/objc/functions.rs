@@ -1100,6 +1100,27 @@ fn objc_allocate_class_pair(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn objc_initialize_class_pair(m: &mut Machine) {
+    let (superclass, name_ptr, cls, meta): (Class, GuestPtr, Class, Class) = m.args();
+    if superclass != 0 && !m.objc.classes.contains_key(&superclass) {
+        m.crash(&format!("objc_initializeClassPair with invalid superclass {superclass:#x}"));
+    }
+    let name = m.mem().cstr(name_ptr);
+    let taken = m.objc.class_by_name.contains_key(&name) || m.objc.classes.contains_key(&cls) || m.objc.classes.contains_key(&meta);
+    if taken {
+        m.ret_u32(0);
+        return;
+    }
+    let r = super::initialize_class_pair(m, superclass, &name, cls, meta);
+    m.ret_u32(r);
+}
+
+fn objc_read_class_pair(m: &mut Machine) {
+    let (cls, _info): (Class, GuestPtr) = m.args();
+    let r = super::load::read_class_pair(m, cls);
+    m.ret_u32(r);
+}
+
 fn objc_register_class_pair(m: &mut Machine) {
     let (cls,): (Class,) = m.args();
     if !super::register_class_pair(m, cls) {
@@ -1229,6 +1250,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_class_addMethod", class_add_method),
     ("_objc_allocateClassPair", objc_allocate_class_pair),
     ("_objc_registerClassPair", objc_register_class_pair),
+    ("_objc_initializeClassPair", objc_initialize_class_pair),
+    ("_objc_readClassPair", objc_read_class_pair),
     ("_class_getInstanceMethod", class_get_instance_method),
     ("_class_getInstanceSize", class_get_instance_size),
     ("_class_getInstanceVariable", class_get_instance_variable),
@@ -1294,6 +1317,37 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 #[cfg(test)]
 mod tests {
     use crate::testbench::Bench;
+
+    #[test]
+    fn initialize_and_read_class_pairs() {
+        let mut b = Bench::new();
+        let base = b.cstr("NSObject");
+        let base = b.call_u32("_objc_getClass", &[base]);
+        let base_meta = b.call_u32("_object_getClass", &[base]);
+        let cls = b.alloc(20);
+        let meta = b.alloc(20);
+        let cname = b.cstr("BenchInitializedPair");
+        assert_eq!(b.call_u32("_objc_initializeClassPair", &[base, cname, cls, meta]), cls);
+        b.call_u32("_objc_registerClassPair", &[cls]);
+        assert_eq!(b.call_u32("_objc_getClass", &[cname]), cls);
+        assert_eq!(b.call_u32("_class_getSuperclass", &[cls]), base);
+        let (again, again_meta) = (b.alloc(20), b.alloc(20));
+        assert_eq!(b.call_u32("_objc_initializeClassPair", &[base, cname, again, again_meta]), 0);
+
+        let rname = b.cstr("BenchReadPair");
+        let (rcls, rmeta, ro, mro) = (b.alloc(20), b.alloc(20), b.alloc(40), b.alloc(40));
+        let words = |cls_isa: u32, sup: u32, ro: u32| [cls_isa, sup, 0, 0, ro].iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+        b.write(rcls, &words(rmeta, base, ro));
+        b.write(rmeta, &words(base_meta, base_meta, mro));
+        let ro_words = |flags: u32, size: u32| [flags, size, size, 0, rname, 0, 0, 0, 0, 0].iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+        b.write(ro, &ro_words(0, 4));
+        b.write(mro, &ro_words(1, 20));
+        assert_eq!(b.call_u32("_objc_readClassPair", &[rcls, 0]), rcls);
+        assert_eq!(b.call_u32("_objc_getClass", &[rname]), rcls);
+        assert_eq!(b.call_u32("_class_getSuperclass", &[rcls]), base);
+        let obj = b.call_u32("_class_createInstance", &[rcls, 0]);
+        assert_eq!(b.call_u32("_object_getClass", &[obj]), rcls);
+    }
 
     #[test]
     fn class_add_property_and_attribute_lists() {

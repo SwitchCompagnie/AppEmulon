@@ -12,7 +12,7 @@
 [![Latest release](https://img.shields.io/github/v/release/SwitchCompagnie/AppEmulon?style=for-the-badge&color=9a5fd6&label=release)](https://github.com/SwitchCompagnie/AppEmulon/releases)
 [![Downloads](https://img.shields.io/github/downloads/SwitchCompagnie/AppEmulon/total?style=for-the-badge&color=c79bf2)](https://github.com/SwitchCompagnie/AppEmulon/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-a97ff5?style=for-the-badge)](#what-you-need)
-[![Apps](https://img.shields.io/badge/apps-iPhone%20OS%202%20to%20iOS%206%20(32--bit)-d3b4f7?style=for-the-badge)](#what-you-need)
+[![Apps](https://img.shields.io/badge/apps-iPhone%20OS%202%20to%20iOS%2010%20(32--bit)-d3b4f7?style=for-the-badge)](#what-you-need)
 <br>
 [![Made with Rust](https://img.shields.io/badge/made%20with-Rust-ce422b?style=for-the-badge&logo=rust&logoColor=white)](#building-it-yourself)
 [![License](https://img.shields.io/badge/license-MIT%20%2B%20GPL--2.0-ff006a?style=for-the-badge)](#licenses)
@@ -35,7 +35,9 @@
 ---
 
 AppEmulon is a free, open-source program that opens games and apps made for the first generations of iPhone
-(the 32-bit era, iPhone OS 2 to iOS 6, roughly 2008–2014) and runs them in a window on your computer.
+(the 32-bit era, iPhone OS 2 to iOS 10, roughly 2008–2017) and runs them in a window on your computer.
+It works best with apps made for iPhone OS 2 to iOS 6: apps that need iOS 7 or later often open but use more
+features AppEmulon doesn't have yet.
 It is developed and tested on **Windows** and also runs on **Linux** (tested on Ubuntu 24.04). macOS builds are
 made automatically but have not been tested on a Mac yet. Some video formats and PC cameras currently work on
 Windows only; elsewhere AppEmulon says so when a game needs them.
@@ -51,7 +53,7 @@ Windows only; elsewhere AppEmulon says so when a game needs them.
 <td width="50%">
 
 **🎮 The original games**<br>
-Opens the real `.ipa` files of iPhone games and apps from 2008 to 2014, as they were released.
+Opens the real `.ipa` files of 32-bit iPhone games and apps, as they were released.
 
 </td>
 <td width="50%">
@@ -80,7 +82,7 @@ When a game needs something AppEmulon doesn't have yet, it stops and tells you e
 <td>
 
 **🔊 Graphics and sound**<br>
-OpenGL ES 1 and 2 games, Core Graphics drawing, music, sound effects and video.
+OpenGL ES 1, 2 and 3 games, Core Graphics drawing, music, sound effects and video.
 
 </td>
 <td>
@@ -252,7 +254,7 @@ Each `v*` release tag builds the Windows installer, the Linux AppImage and the m
 be started by hand from the Actions tab.
 
 To make the Windows installer, install [NSIS](https://nsis.sourceforge.io) and run
-`makensis /DVERSION=1.0.1 installer\appemulon.nsi` after building. The installer lands in `dist\`.
+`makensis /DVERSION=<version> installer\appemulon.nsi` after building. The installer lands in `dist\`.
 
 <details>
 <summary><b>For developers</b></summary>
@@ -269,7 +271,7 @@ To test save states, `--state-save 1@30 --state-load 1@50 --shot 29:before.png -
 30 s after launch, loads it at 50 s and captures the game screen at those wall-clock times (`--state-dir DIR`
 stores the states elsewhere).
 
-**To investigate a game:** `cargo fast` then `targetastppemulon.exe diagnose <game>` (an `.ipa` path or a name
+**To investigate a game:** `cargo fast` then `target\fast\appemulon.exe diagnose <game>` (an `.ipa` path or a name
 from `compat/games.toml`). One run of 60 emulated seconds (`--seconds`) prints a short report: whether it loaded,
 crashed (with the guest backtrace and registers) or survived, the unimplemented functions and methods it actually
 hit, the last 30 host calls, every thread and what it waits on, frames and fps, whether the screen is blank or
@@ -306,7 +308,7 @@ AppEmulon does not implement. [GAMES.md](GAMES.md) is generated from it. Both ar
 ```
 appemulon compat scan                 # static analysis of every .ipa in Downloads + the reference games run (pre-push)
 appemulon compat scan --run           # also runs new IPAs and those whose missing features changed since their last run
-appemulon compat scan --run-all       # runs every game (the old full scan, about 50 min)
+appemulon compat scan --run-all       # runs every game, the longest ones first
 appemulon compat scan --static-only   # static analysis only, nothing is started
 appemulon compat scan --only "temple run"
 ```
@@ -322,7 +324,8 @@ implemented, 1 when core UIKit/Foundation/CoreFoundation/GL functions are missin
 runtime result (the source of truth for 1-3 and for regressions); the scan flags it when its missing-feature list
 shrank (worth re-running) or grew (regression risk). The 10 games marked `reference = true` in `games.toml` are
 run on every scan, so the default scan takes a few minutes; the scan prints how long `--run` would take. Games are
-started (`--jobs 3` at a time, `--timeout 60` seconds each) in a temporary folder that is deleted right after. It records
+started as many at a time as the free memory allows (each one takes about 1.5 GB; `--jobs` sets the number),
+`--timeout 60` seconds each, in a temporary folder that is deleted right after. It records
 what the app imports or calls that AppEmulon lacks, crashes, frames and fps, alert boxes, and three screenshots
 (at 25%, 60% and 97% of the run), and turns them into a score: 0 encrypted, 64-bit only, missing classes or a
 crash before the first frame · 1 stops after drawing, or ends on an online/update alert · 2 blank, frozen or
