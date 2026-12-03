@@ -277,6 +277,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFStringGetCharacters", string_get_characters),
     ("_CFStringGetCharactersPtr", string_get_characters_ptr),
     ("_CFStringGetFastestEncoding", string_get_fastest_encoding),
+    ("_CFStringGetSystemEncoding", get_system_encoding),
     ("_CFStringLowercase", string_lowercase),
     ("_CFStringUppercase", string_uppercase),
     ("_CFStringTrimWhitespace", string_trim_whitespace),
@@ -577,6 +578,10 @@ fn string_get_characters(m: &mut Machine) {
 }
 
 fn string_get_characters_ptr(m: &mut Machine) {
+    m.ret_u32(0);
+}
+
+fn get_system_encoding(m: &mut Machine) {
     m.ret_u32(0);
 }
 

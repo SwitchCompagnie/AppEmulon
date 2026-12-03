@@ -530,15 +530,17 @@ fn uncompress(m: &mut Machine) {
     let input = m.mem().bytes(src, src_len).to_vec();
     let cap = m.mem().read_u32(dest_len) as usize;
     let mut d = Decompress::new(true);
-    let mut out = vec![0u8; cap];
-    match d.decompress(&input, &mut out, FlushDecompress::Finish) {
-        Ok(Status::StreamEnd) => {
-            let n = d.total_out() as usize;
+    let mut out = vec![0u8; cap + 1];
+    let status = d.decompress(&input, &mut out, FlushDecompress::Finish);
+    let n = d.total_out() as usize;
+    match status {
+        Ok(Status::StreamEnd) if n <= cap => {
             m.mem_mut().write_bytes(dest, &out[..n]);
             m.mem_mut().write_u32(dest_len, n as u32);
             m.ret_i32(Z_OK);
         }
-        Ok(_) => m.ret_i32(Z_BUF_ERROR),
+        Ok(_) if n > cap => m.ret_i32(Z_BUF_ERROR),
+        Ok(_) => m.ret_i32(Z_DATA_ERROR),
         Err(_) => m.ret_i32(Z_DATA_ERROR),
     }
 }
@@ -754,3 +756,31 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 
 crate::unsaveable!(Inflate, "a zlib inflate stream is open");
 crate::unsaveable!(Deflate, "a zlib deflate stream is open");
+
+#[cfg(test)]
+mod uncompress_tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn uncompress_fills_an_exactly_sized_buffer() {
+        let mut b = Bench::new();
+        let data: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let src = b.bytes(&data);
+        let bound = b.call_u32("_compressBound", &[data.len() as u32]);
+        let packed = b.alloc(bound);
+        let packed_len = b.alloc(4);
+        b.write(packed_len, &bound.to_le_bytes());
+        assert_eq!(b.call_u32("_compress", &[packed, packed_len, src, data.len() as u32]), 0);
+        let plen = b.read_u32(packed_len);
+        let out = b.alloc(data.len() as u32);
+        let out_len = b.alloc(4);
+        b.write(out_len, &(data.len() as u32).to_le_bytes());
+        assert_eq!(b.call_u32("_uncompress", &[out, out_len, packed, plen]), 0);
+        assert_eq!(b.read_u32(out_len), data.len() as u32);
+        assert_eq!(b.read(out, data.len() as u32), data);
+        b.write(out_len, &((data.len() - 1) as u32).to_le_bytes());
+        assert_eq!(b.call_u32("_uncompress", &[out, out_len, packed, plen]) as i32, -5);
+        b.write(out_len, &(data.len() as u32).to_le_bytes());
+        assert_eq!(b.call_u32("_uncompress", &[out, out_len, packed, plen / 2]) as i32, -3);
+    }
+}

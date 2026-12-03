@@ -29,6 +29,35 @@ pub fn caps(text: &str, size: f32) -> RichText {
     RichText::new(text.to_uppercase()).family(label()).size(size).extra_letter_spacing(size * 0.12)
 }
 
+const CJK_FONTS: &[&str] = &[
+    "C:/Windows/Fonts/YuGothM.ttc",
+    "C:/Windows/Fonts/meiryo.ttc",
+    "C:/Windows/Fonts/msgothic.ttc",
+    "C:/Windows/Fonts/msyh.ttc",
+    "C:/Windows/Fonts/malgun.ttf",
+    "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+    "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    "/System/Library/Fonts/PingFang.ttc",
+    "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+];
+
+fn system_cjk_fonts() -> Vec<Vec<u8>> {
+    let mut found: Vec<Vec<u8>> = Vec::new();
+    for path in CJK_FONTS {
+        if found.len() >= 3 {
+            break;
+        }
+        if let Ok(bytes) = std::fs::read(path) {
+            found.push(bytes);
+        }
+    }
+    found
+}
+
 pub fn install(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert("inter".into(), Arc::new(FontData::from_static(appemulon_host::fonts::INTER)));
@@ -40,6 +69,20 @@ pub fn install(ctx: &egui::Context) {
     }
     if let Some(f) = fonts.families.get_mut(&FontFamily::Monospace) {
         f.insert(0, "space-mono".into());
+    }
+    let cjk: Vec<String> = system_cjk_fonts()
+        .into_iter()
+        .enumerate()
+        .map(|(i, bytes)| {
+            let name = format!("cjk-{i}");
+            fonts.font_data.insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
+            name
+        })
+        .collect();
+    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        if let Some(f) = fonts.families.get_mut(&family) {
+            f.extend(cjk.iter().cloned());
+        }
     }
     let fallback: Vec<String> = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     fonts.families.insert(title(), [vec!["orbitron".to_string()], fallback.clone()].concat());

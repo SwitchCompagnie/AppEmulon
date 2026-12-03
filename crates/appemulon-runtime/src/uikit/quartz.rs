@@ -1930,6 +1930,19 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
     ClassTemplate {
+        name: "CATiledLayer",
+        superclass: Some("CALayer"),
+        class_methods: &[("fadeDuration", tiled_fade_duration)],
+        instance_methods: &[
+            ("tileSize", tiled_tile_size),
+            ("setTileSize:", tiled_set_tile_size),
+            ("levelsOfDetail", tiled_levels),
+            ("setLevelsOfDetail:", tiled_set_levels),
+            ("levelsOfDetailBias", tiled_bias),
+            ("setLevelsOfDetailBias:", tiled_set_bias),
+        ],
+    },
+    ClassTemplate {
         name: "CAShapeLayer",
         superclass: Some("CALayer"),
         class_methods: &[],
@@ -2019,3 +2032,53 @@ pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate {
         ("removeAllAnimations", l_remove_all),
     ],
 }];
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Tiling {
+    tile: Size,
+    levels: u32,
+    bias: u32,
+}
+
+impl Default for Tiling {
+    fn default() -> Self {
+        Tiling { tile: Size { w: 256.0, h: 256.0 }, levels: 1, bias: 0 }
+    }
+}
+
+fn tiled_fade_duration(m: &mut Machine) {
+    m.ret_f64(0.25);
+}
+
+fn tiled_tile_size(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let s = ext::<Tiling>(m, this).tile;
+    m.ret_struct(dest, s);
+}
+
+fn tiled_set_tile_size(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, Size) = m.args();
+    ext::<Tiling>(m, this).tile = s;
+}
+
+fn tiled_levels(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<Tiling>(m, this).levels;
+    m.ret_u32(r);
+}
+
+fn tiled_set_levels(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, u32) = m.args();
+    ext::<Tiling>(m, this).levels = v;
+}
+
+fn tiled_bias(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<Tiling>(m, this).bias;
+    m.ret_u32(r);
+}
+
+fn tiled_set_bias(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, u32) = m.args();
+    ext::<Tiling>(m, this).bias = v;
+}
