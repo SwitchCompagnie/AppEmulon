@@ -25,17 +25,26 @@ fn fire_animation_stops(m: &mut Machine) {
 }
 
 pub fn pump_host(m: &mut Machine) {
+    let p = m.phase_start();
     fire_animation_stops(m);
     super::notifications::deliver_due(m);
+    m.phase_end(3, p);
+    let p = m.phase_start();
     let windows = m.fw.uikit.windows.clone();
     for w in windows {
         super::view::layout_tree(m, w);
     }
+    m.phase_end(1, p);
+    let p = m.phase_start();
     crate::frameworks::audio::deliver_finished(m);
     crate::frameworks::audiounit::pump_audio_threads(m);
     crate::frameworks::capture::tick(m);
+    m.phase_end(3, p);
+    let p = m.phase_start();
     super::misc::fire_display_links(m);
     super::glkit::tick(m);
+    m.phase_end(2, p);
+    let p = m.phase_start();
     super::misc::deliver_accelerometer(m);
     super::scroll::animate_scroll_views(m);
     crate::frameworks::movieplayer::tick_movies(m);
@@ -44,7 +53,16 @@ pub fn pump_host(m: &mut Machine) {
     super::gesture::tick(m);
     super::animation::tick(m);
     super::quartz::tick(m);
+    m.phase_end(3, p);
+    let p = m.phase_start();
     super::compositor::tick(m);
+    m.phase_end(4, p);
+    let p = m.phase_start();
+    pump_events(m);
+    m.phase_end(5, p);
+}
+
+fn pump_events(m: &mut Machine) {
     let now = m.now_seconds();
     let typing = super::textinput::is_text_input(m, m.fw.uikit.first_responder);
     let Some(host) = m.fw.uikit.host.as_mut() else {
