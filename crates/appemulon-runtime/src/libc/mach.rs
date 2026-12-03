@@ -793,6 +793,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_vm_read_overwrite", vm_read_overwrite),
     ("_NXGetLocalArchInfo", nx_local_arch_info),
     ("_host_page_size", host_page_size),
+    ("_host_get_clock_service", host_get_clock_service),
+    ("_clock_get_time", clock_get_time),
     ("_mach_error_string", mach_error_string),
     ("_pthread_from_mach_thread_np", pthread_from_mach_thread),
     ("_task_info", task_info),
@@ -802,6 +804,20 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 #[cfg(test)]
 mod tests {
     use crate::testbench::Bench;
+
+    #[test]
+    fn calendar_clock_service_reads_the_time() {
+        let mut b = Bench::new();
+        let out = b.alloc(4);
+        assert_eq!(b.call_u32("_host_get_clock_service", &[0x103, 1, out]), 0);
+        let clock = b.read_u32(out);
+        let ts = b.alloc(8);
+        assert_eq!(b.call_u32("_clock_get_time", &[clock, ts]), 0);
+        assert!(b.read_u32(ts) > 1_600_000_000);
+        assert!(b.read_u32(ts + 4) < 1_000_000_000);
+        assert_eq!(b.call_u32("_mach_port_deallocate", &[0, clock]), 0);
+        assert_eq!(b.call_u32("_host_get_clock_service", &[0x103, 9, out]), 4);
+    }
 
     fn port(b: &mut Bench) -> u32 {
         let out = b.alloc(4);
@@ -875,6 +891,43 @@ fn nx_local_arch_info(m: &mut Machine) {
     }
     let r = m.fw.libc.extra2.arch_info;
     m.ret_u32(r);
+}
+
+pub(crate) const SYSTEM_CLOCK_PORT: u32 = 0x203;
+pub(crate) const CALENDAR_CLOCK_PORT: u32 = 0x207;
+
+fn host_get_clock_service(m: &mut Machine) {
+    let (_host, id, out): (u32, i32, GuestPtr) = m.args();
+    let port = match id {
+        0 | 2 => SYSTEM_CLOCK_PORT,
+        1 => CALENDAR_CLOCK_PORT,
+        _ => {
+            m.ret_i32(KERN_INVALID_ARGUMENT);
+            return;
+        }
+    };
+    if out != 0 {
+        m.mem_mut().write_u32(out, port);
+    }
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn clock_get_time(m: &mut Machine) {
+    let (clock, out): (u32, GuestPtr) = m.args();
+    let secs = match clock {
+        SYSTEM_CLOCK_PORT => m.now_seconds(),
+        CALENDAR_CLOCK_PORT => crate::clock::unix_now(),
+        _ => {
+            m.ret_i32(KERN_INVALID_ARGUMENT);
+            return;
+        }
+    };
+    if out != 0 {
+        let whole = secs.floor();
+        m.mem_mut().write_u32(out, whole as u32);
+        m.mem_mut().write_u32(out + 4, ((secs - whole) * 1e9) as u32);
+    }
+    m.ret_i32(KERN_SUCCESS);
 }
 
 fn host_page_size(m: &mut Machine) {
