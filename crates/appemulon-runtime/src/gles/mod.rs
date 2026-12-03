@@ -735,7 +735,11 @@ fn renderbuffer_storage_multisample(m: &mut Machine) {
     }
     let mut max = 0;
     unsafe { host_gl(m).GetIntegerv(gl::MAX_SAMPLES, &mut max) };
-    unsafe { host_gl(m).RenderbufferStorageMultisample(target, samples.min(max).min(4), fmt, w * render_scale(), h * render_scale()) };
+    let host_fmt = match fmt {
+        0x8056 | 0x8057 | 0x8D62 | 0x8051 => gl::RGBA8,
+        other => other,
+    };
+    unsafe { host_gl(m).RenderbufferStorageMultisample(target, samples.min(max).min(4), host_fmt, w * render_scale(), h * render_scale()) };
     let rb = current_binding(m, gl::RENDERBUFFER_BINDING) as u32;
     m.fw.gles.rb_size.insert(rb, (w, h));
 }

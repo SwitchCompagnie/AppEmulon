@@ -279,8 +279,21 @@ fn seek(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn tell(m: &mut Machine) {
+    let (f, out): (GuestPtr, GuestPtr) = m.args();
+    let Some(pos) = m.fw.extaudiofile.files.get(&f).map(|x| x.pos) else {
+        m.ret_i32(ERR_PARAM);
+        return;
+    };
+    if out != 0 {
+        m.mem_mut().write_u64(out, pos as u64);
+    }
+    m.ret_i32(0);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_ExtAudioFileSeek", seek),
+    ("_ExtAudioFileTell", tell),
     ("_ExtAudioFileOpenURL", open_url),
     ("_ExtAudioFileDispose", dispose),
     ("_ExtAudioFileGetProperty", get_property),
