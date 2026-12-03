@@ -553,6 +553,14 @@ fn objc_copy_class_list(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn objc_copy_image_names(m: &mut Machine) {
+    let (out,): (GuestPtr,) = m.args();
+    let exe = m.fs.guest_executable_path();
+    let p = m.alloc_static_cstr(&exe);
+    let r = guest_array(m, &[p], out);
+    m.ret_u32(r);
+}
+
 fn objc_copy_class_names_for_image(m: &mut Machine) {
     let (image, out): (GuestPtr, GuestPtr) = m.args();
     let exe = m.fs.guest_executable_path();
@@ -1221,6 +1229,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_objc_getClassList", objc_get_class_list),
     ("_objc_copyClassList", objc_copy_class_list),
     ("_objc_copyClassNamesForImage", objc_copy_class_names_for_image),
+    ("_objc_copyImageNames", objc_copy_image_names),
     ("_object_getClassName", object_get_class_name),
     ("_class_copyMethodList", class_copy_method_list),
     ("_class_copyProtocolList", class_copy_protocol_list),

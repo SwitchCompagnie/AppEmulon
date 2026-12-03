@@ -40,6 +40,8 @@ struct SessionData {
     next_task: u32,
     invalidated: bool,
     tasks: Vec<Id>,
+    #[serde(default)]
+    description: Id,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -255,7 +257,7 @@ fn new_session(m: &mut Machine, cls: Class, cfg: Id, delegate: Id, queue: Id) ->
     let delegate = objc::retain(m, delegate);
     let queue = objc::retain(m, queue);
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, SessionData { config: cfg, delegate, queue, next_task: 1, invalidated: false, tasks: Vec::new() });
+    m.objc.set_host(o, SessionData { config: cfg, delegate, queue, next_task: 1, invalidated: false, tasks: Vec::new(), description: NIL });
     o
 }
 
@@ -355,12 +357,30 @@ fn session_invalidate(m: &mut Machine) {
     }
 }
 
+fn session_description(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = session(m, this).description;
+    m.ret_u32(r);
+}
+
+fn session_set_description(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    session(m, this);
+    let copy = if v == NIL { NIL } else { msg(m, v, "copy", &[]) };
+    let old = match m.objc.host_mut::<SessionData>(this) {
+        Some(s) => std::mem::replace(&mut s.description, copy),
+        None => NIL,
+    };
+    objc::release(m, old);
+}
+
 fn session_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some((c, d, q)) = m.objc.host::<SessionData>(this).map(|s| (s.config, s.delegate, s.queue)) {
+    if let Some((c, d, q, s)) = m.objc.host::<SessionData>(this).map(|s| (s.config, s.delegate, s.queue, s.description)) {
         objc::release(m, c);
         objc::release(m, d);
         objc::release(m, q);
+        objc::release(m, s);
     }
     free_object(m, this);
 }
@@ -844,6 +864,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("configuration", session_configuration),
             ("delegate", session_delegate),
             ("delegateQueue", session_queue),
+            ("sessionDescription", session_description),
+            ("setSessionDescription:", session_set_description),
             ("dataTaskWithRequest:", data_task_request),
             ("dataTaskWithRequest:completionHandler:", data_task_request_handler),
             ("dataTaskWithURL:", data_task_url),
