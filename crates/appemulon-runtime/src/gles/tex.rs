@@ -437,7 +437,15 @@ pub fn compressed_tex_image_2d(m: &mut Machine) {
     if !require_context(m) {
         return;
     }
-    let bytes = m.mem().bytes(data, size).to_vec();
+    if is_etc2(internal) {
+        let ptr = if data == 0 { std::ptr::null() } else { m.mem().bytes(data, size).as_ptr() as *const c_void };
+        unsafe { host_gl(m).CompressedTexImage2D(target, level, internal, w, h, 0, size as i32, ptr) };
+        let base = if matches!(internal, 0x9276..=0x9279) { gl::RGBA } else { gl::RGB };
+        record_level(m, target, level, base, w, h);
+        after_level0_change(m, target, level);
+        return;
+    }
+    let bytes = if data == 0 { vec![0u8; size as usize] } else { m.mem().bytes(data, size).to_vec() };
     match internal {
         0x8C00..=0x8C03 => {
             let two = internal & 1 != 0;
@@ -464,12 +472,21 @@ pub fn compressed_tex_image_2d(m: &mut Machine) {
     }
 }
 
+fn is_etc2(internal: u32) -> bool {
+    (0x9270..=0x9279).contains(&internal)
+}
+
 pub fn compressed_tex_sub_image_2d(m: &mut Machine) {
-    let _: (u32, i32, i32, i32, i32, i32, u32, u32, GuestPtr) = m.args();
+    let (target, level, x, y, w, h, format, size, data): (u32, i32, i32, i32, i32, i32, u32, u32, GuestPtr) = m.args();
     if !require_context(m) {
         return;
     }
-    set_error(m, gl::INVALID_OPERATION);
+    if !is_etc2(format) || data == 0 {
+        set_error(m, gl::INVALID_OPERATION);
+        return;
+    }
+    let ptr = m.mem().bytes(data, size).as_ptr() as *const c_void;
+    unsafe { host_gl(m).CompressedTexSubImage2D(target, level, x, y, w, h, format, size as i32, ptr) };
 }
 
 pub fn copy_tex_image_2d(m: &mut Machine) {

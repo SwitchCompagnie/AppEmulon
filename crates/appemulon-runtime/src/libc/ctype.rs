@@ -1,17 +1,17 @@
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 
-const CTYPE_A: u32 = 0x0000_0100;
-const CTYPE_C: u32 = 0x0000_0200;
-const CTYPE_D: u32 = 0x0000_0400;
-const CTYPE_G: u32 = 0x0000_0800;
-const CTYPE_L: u32 = 0x0000_1000;
-const CTYPE_P: u32 = 0x0000_2000;
-const CTYPE_S: u32 = 0x0000_4000;
-const CTYPE_U: u32 = 0x0000_8000;
-const CTYPE_X: u32 = 0x0001_0000;
-const CTYPE_B: u32 = 0x0002_0000;
-const CTYPE_R: u32 = 0x0004_0000;
+pub(crate) const CTYPE_A: u32 = 0x0000_0100;
+pub(crate) const CTYPE_C: u32 = 0x0000_0200;
+pub(crate) const CTYPE_D: u32 = 0x0000_0400;
+pub(crate) const CTYPE_G: u32 = 0x0000_0800;
+pub(crate) const CTYPE_L: u32 = 0x0000_1000;
+pub(crate) const CTYPE_P: u32 = 0x0000_2000;
+pub(crate) const CTYPE_S: u32 = 0x0000_4000;
+pub(crate) const CTYPE_U: u32 = 0x0000_8000;
+pub(crate) const CTYPE_X: u32 = 0x0001_0000;
+pub(crate) const CTYPE_B: u32 = 0x0002_0000;
+pub(crate) const CTYPE_R: u32 = 0x0004_0000;
 
 pub fn class_bits(c: u32) -> u32 {
     if c > 0x7f {

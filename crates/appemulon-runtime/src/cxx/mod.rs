@@ -2,6 +2,7 @@ pub mod algorithm;
 pub mod except;
 pub mod libcxx;
 pub mod libcxx_io;
+pub mod regex;
 pub mod stream;
 pub mod string;
 pub mod thread;
