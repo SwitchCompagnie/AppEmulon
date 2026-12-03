@@ -1,5 +1,5 @@
 use super::audio::mixer;
-use super::audiofile::{pcm_to_stereo, Asbd, AAC, LPCM, MP3};
+use super::audiofile::{decode_ima4, pcm_to_stereo, Asbd, AAC, IMA4, LPCM, MP3};
 use super::mixer::Chunk;
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
@@ -61,7 +61,7 @@ pub struct State {
 fn new_output(m: &mut Machine) {
     let (fmt, callback, user, _runloop, _mode, _flags, out): (GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr, u32, GuestPtr) = m.args();
     let format = Asbd::read(m, fmt);
-    if format.format != LPCM && format.format != MP3 && format.format != AAC {
+    if format.format != LPCM && format.format != MP3 && format.format != AAC && format.format != IMA4 {
         m.crash(&format!(
             "AudioQueueNewOutput: data format '{}' is not implemented yet",
             String::from_utf8_lossy(&format.format.to_be_bytes())
@@ -286,6 +286,10 @@ fn enqueue_impl(m: &mut Machine, q: GuestPtr, b: GuestPtr, ndesc: u32, descs: Gu
     let rate = queue.format.rate as u32;
     let frames = if queue.format.format == LPCM {
         Ok(pcm_to_stereo(&queue.format, &bytes))
+    } else if queue.format.format == IMA4 {
+        let channels = queue.format.channels.max(1);
+        let pcm = decode_ima4(&bytes, channels as usize);
+        Ok(pcm_to_stereo(&Asbd::lpcm(rate, channels, 16, false, false), &pcm))
     } else {
         let packets: Vec<&[u8]> = if ranges.is_empty() {
             vec![&bytes[..]]

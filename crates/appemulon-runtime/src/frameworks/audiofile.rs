@@ -351,11 +351,10 @@ fn parse_caf(b: Vec<u8>) -> Result<AudioFile, String> {
         return Ok(AudioFile { file_type: u32::from_be_bytes(*b"caff"), format, bytes: b, data_offset: doff, data_len: dlen, packets, max_packet, frames, cookie: kuki, packet_table: Some(table) });
     }
     if desc.format == IMA4 {
-        let pcm = decode_ima4(&b[doff..doff + dlen], desc.channels as usize);
-        let format = Asbd::lpcm(desc.rate as u32, desc.channels, 16, false, false);
-        let frames = pcm.len() as u64 / format.bytes_per_frame.max(1) as u64;
-        let len = pcm.len();
-        return Ok(AudioFile { file_type: u32::from_be_bytes(*b"caff"), format, bytes: pcm, data_offset: 0, data_len: len, packets: Vec::new(), max_packet: format.bytes_per_packet, frames, cookie: Vec::new(), packet_table: None });
+        let bpp = desc.bytes_per_packet.max(1) as usize;
+        let len = dlen / bpp * bpp;
+        let frames = (len / bpp) as u64 * desc.frames_per_packet as u64;
+        return Ok(AudioFile { file_type: u32::from_be_bytes(*b"caff"), format: desc, bytes: b, data_offset: doff, data_len: len, packets: Vec::new(), max_packet: desc.bytes_per_packet, frames, cookie: Vec::new(), packet_table: None });
     }
     if desc.format != LPCM {
         return Err(format!("AudioFile: CAF data format {} is not implemented yet", String::from_utf8_lossy(&desc.format.to_be_bytes())));
@@ -393,7 +392,7 @@ fn ima_nibble(pred: &mut i32, idx: &mut i32, n: u8) -> i16 {
     *pred as i16
 }
 
-fn decode_ima4(data: &[u8], channels: usize) -> Vec<u8> {
+pub(crate) fn decode_ima4(data: &[u8], channels: usize) -> Vec<u8> {
     let block = 34 * channels;
     let mut out = Vec::with_capacity(data.len() / block * 64 * channels * 2);
     for packet in data.chunks_exact(block) {

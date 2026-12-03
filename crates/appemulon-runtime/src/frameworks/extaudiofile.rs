@@ -76,6 +76,12 @@ fn decode_file(bytes: Vec<u8>, ext: &str) -> Result<(Asbd, Vec<f32>, u32, f64), 
             let frames = super::audiofile::pcm_to_stereo(&f.format, f.data());
             return Ok((f.format, frames, f.format.channels.max(1), f.format.rate));
         }
+        if f.format.format == super::audiofile::IMA4 {
+            let channels = f.format.channels.max(1);
+            let pcm = super::audiofile::decode_ima4(f.data(), channels as usize);
+            let frames = super::audiofile::pcm_to_stereo(&Asbd::lpcm(f.format.rate as u32, channels, 16, false, false), &pcm);
+            return Ok((f.format, frames, channels, f.format.rate));
+        }
     }
     let sound = super::mixer::decode(bytes, ext).map_err(|_| ERR_UNSUPPORTED_TYPE)?;
     let channels = if sound.mono { 1 } else { 2 };
