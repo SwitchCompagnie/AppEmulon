@@ -502,6 +502,55 @@ fn description(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn strings_file_quote(s: &str) -> String {
+    let mut q = String::with_capacity(s.len() + 2);
+    q.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => q.push_str("\\\""),
+            '\\' => q.push_str("\\\\"),
+            '\n' => q.push_str("\\n"),
+            '\t' => q.push_str("\\t"),
+            _ => q.push(c),
+        }
+    }
+    q.push('"');
+    q
+}
+
+fn description_in_strings_file_format(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let pairs = entries(m, this);
+    let mut s = String::new();
+    for (k, v) in pairs {
+        let ks = describe(m, k);
+        let vs = describe(m, v);
+        s.push_str(&format!("{} = {};\n", strings_file_quote(&ks), strings_file_quote(&vs)));
+    }
+    let r = super::string::new_autoreleased(m, &s);
+    m.ret_u32(r);
+}
+
+fn dictionary_of_variable_bindings(m: &mut Machine) {
+    let (names, first, mut va): (Id, Id, VaList) = m.args();
+    let list = super::string::to_rust(m, names);
+    let mut pairs = Vec::new();
+    let mut v = first;
+    for (i, name) in list.split(',').map(str::trim).filter(|n| !n.is_empty()).enumerate() {
+        if i > 0 {
+            v = va.next(m);
+        }
+        if v == NIL {
+            continue;
+        }
+        let k = super::string::new_autoreleased(m, name);
+        pairs.push((k, v));
+    }
+    let d = new_dict(m, &pairs);
+    let r = autorelease(m, d);
+    m.ret_u32(r);
+}
+
 fn is_equal_to_dictionary(m: &mut Machine) {
     let (this, _sel, other): (Id, Sel, Id) = m.args();
     if other == NIL || !objc::is_kind_of(m, other, "NSDictionary") {
@@ -659,6 +708,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("enumerateKeysAndObjectsUsingBlock:", enumerate_keys_and_objects),
             ("enumerateKeysAndObjectsWithOptions:usingBlock:", enumerate_keys_and_objects_with_options),
             ("description", description),
+            ("descriptionInStringsFileFormat", description_in_strings_file_format),
             ("isEqualToDictionary:", is_equal_to_dictionary),
             ("isEqual:", is_equal_to_dictionary),
             ("copyWithZone:", copy_with_zone),
@@ -817,4 +867,26 @@ fn dictionary_with_url(m: &mut Machine) {
         NIL
     };
     m.ret_u32(r);
+}
+
+pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[("__NSDictionaryOfVariableBindings", dictionary_of_variable_bindings)];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn strings_file_format_and_variable_bindings() {
+        let mut b = Bench::new();
+        let d = b.dict(&[("greeting", "say \"hi\"\n")]);
+        let s = b.msg(d, "descriptionInStringsFileFormat", &[]);
+        assert_eq!(b.to_string(s).unwrap(), "\"greeting\" = \"say \\\"hi\\\"\\n\";\n");
+        let names = b.string("first, second");
+        let x = b.string("x");
+        let y = b.string("y");
+        let r = b.call_u32("__NSDictionaryOfVariableBindings", &[names, x, y, 0]);
+        let got = b.dict_strings(r);
+        assert_eq!(got.get("first").map(String::as_str), Some("x"));
+        assert_eq!(got.get("second").map(String::as_str), Some("y"));
+    }
 }

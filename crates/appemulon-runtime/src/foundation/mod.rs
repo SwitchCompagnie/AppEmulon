@@ -1,6 +1,7 @@
 pub mod array;
 pub mod bundle;
 pub mod cache;
+pub mod metadata;
 pub mod archiver;
 pub mod charset;
 pub mod coredata;

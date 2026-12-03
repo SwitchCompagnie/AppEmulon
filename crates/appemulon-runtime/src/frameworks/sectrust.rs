@@ -1,4 +1,5 @@
 use crate::objc::{self, alloc_object, ClassTemplate, Id, Sel, NIL};
+use crate::foundation::string::to_rust;
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 use md5::Digest;
@@ -571,6 +572,8 @@ pub struct CertificateData {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct PolicyData {
     ssl: bool,
+    #[serde(default)]
+    host: Option<String>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -623,7 +626,16 @@ fn certificate_copy_data(m: &mut Machine) {
 fn policy_create_basic_x509(m: &mut Machine) {
     let cls = objc::class_named(m, "SecPolicy");
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, PolicyData { ssl: false });
+    m.objc.set_host(o, PolicyData { ssl: false, host: None });
+    m.ret_u32(o);
+}
+
+fn policy_create_ssl(m: &mut Machine) {
+    let (_server, hostname): (bool, Id) = m.args();
+    let host = if hostname == NIL { None } else { Some(to_rust(m, hostname)) };
+    let cls = objc::class_named(m, "SecPolicy");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, PolicyData { ssl: true, host });
     m.ret_u32(o);
 }
 
@@ -645,17 +657,13 @@ fn trust_create(m: &mut Machine) {
         return;
     }
     let policies = objects_of(m, policies);
-    for p in &policies {
-        if m.objc.host::<PolicyData>(*p).is_some_and(|d| d.ssl) {
-            m.crash("SecTrustCreateWithCertificates with an SSL policy is not implemented yet");
-        }
-    }
+    let ssl_host = policies.iter().find_map(|p| m.objc.host::<PolicyData>(*p).filter(|d| d.ssl).and_then(|d| d.host.clone()));
     for o in certs.iter().chain(policies.iter()) {
         objc::retain(m, *o);
     }
     let cls = objc::class_named(m, "SecTrust");
     let t = alloc_object(m, cls);
-    m.objc.set_host(t, TrustData { certs, policies, ..TrustData::default() });
+    m.objc.set_host(t, TrustData { certs, policies, ssl_host, ..TrustData::default() });
     m.mem_mut().write_u32(out, t);
     m.ret_i32(ERR_SUCCESS);
 }
@@ -825,6 +833,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_SecCertificateCreateWithData", certificate_create_with_data),
     ("_SecCertificateCopyData", certificate_copy_data),
     ("_SecPolicyCreateBasicX509", policy_create_basic_x509),
+    ("_SecPolicyCreateSSL", policy_create_ssl),
     ("_SecTrustCreateWithCertificates", trust_create),
     ("_SecTrustSetAnchorCertificates", trust_set_anchors),
     ("_SecTrustSetAnchorCertificatesOnly", trust_set_anchors_only),
@@ -844,6 +853,16 @@ pub const CLASSES: &[ClassTemplate] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ssl_policy_keeps_its_host() {
+        let mut b = crate::testbench::Bench::new();
+        let host = b.string("example.com");
+        let p = b.call_u32("_SecPolicyCreateSSL", &[1, host]);
+        let d = b.m.objc.host::<PolicyData>(p).expect("policy");
+        assert!(d.ssl);
+        assert_eq!(d.host.as_deref(), Some("example.com"));
+    }
 
     #[test]
     fn rsa_round_trip() {

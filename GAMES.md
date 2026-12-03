@@ -42,7 +42,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Cooking Mama | 2.0.0 | 8/10 | Playable | by hand |  |
 | Bejeweled Blitz | 1.11.0 | 7/10 | Playable, a bit slow | by hand |  |
 | Michael Jackson: The Experience HD | 1.0.3 | 5/10 | Reaches the dance gameplay; controls not tested | by hand | 5: `_AudioConverterConvertBuffer`, `_copyfile`, … |
-| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 136: `_NSFileHandleDataAvailableNotification`, `_NSFileHandleNotificationDataItem`, … |
+| Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand | 135: `_NSFileHandleDataAvailableNotification`, `_NSFileHandleNotificationDataItem`, … |
 | Tekken Bowl | 1.0.2 | 4/10 | Reaches gameplay | by hand | 9: `__ZNSs6insertEmmc`, `@selector(expectedPlayerCount)`, … |
 | Alert Meteor 2 | 1.3 | 4/10 | Reaches gameplay (use the turn button on the left to hold it upright) | by hand |  |
 | The Simpsons Arcade | 1.1.43 | 4/10 | Reaches gameplay | by hand |  |
@@ -52,7 +52,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Minecraft – Pocket Edition Lite | 0.1.2 | 3/10 | Reaches the main menu | by hand |  |
 | Beyond: Touch | 1.04 | 3/10 | Reaches the main menu | by hand | 19: `_CCKeyDerivationPBKDF`, `_SecPolicyCreateSSL`, … |
 | Tentacles: Enter the Dolphin | 1.1 | 3/10 | Reaches the main menu | by hand | 24: `@selector(adCreative)`, `@selector(adSpace)`, … |
-| Geometry Dash Lite | 1.0 | 3/10 | Reaches the main menu | by hand | 23: `_CC_MD4`, `_xmlSaveFile`, … |
+| Geometry Dash Lite | 1.0 | 3/10 | Reaches the main menu | by hand | 22: `_CC_MD4`, `_xmlSaveFile`, … |
 | Alpine Racer | 1.0.0 | 3/10 | Reaches the character selection (use the turn button on the left to hold it upright) | by hand |  |
 | Sky Gamblers: Air Supremacy | 1.0.1 | 3/10 | Reaches the main menu | by hand | 18: `_glBeginQueryEXT`, `_glDeleteQueriesEXT`, … |
 | SpongeBob Kart | 1.0 | 3/10 | Reaches the main menu | by hand | 3: `@selector(fileSystemAttributesAtPath:)`, `@selector(italicSystemFontOfSize:)`, … |

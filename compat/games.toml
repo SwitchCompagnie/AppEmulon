@@ -253,7 +253,7 @@ frames = 600
 verified = true
 reference = true
 missing = ["_NSFileHandleDataAvailableNotification", "_NSFileHandleNotificationDataItem", "_NSStrokeColorAttributeName", "_NSStrokeWidthAttributeName", "__ZNKSt3__123__match_any_but_newlineIcE6__execERNS_7__stateIcEE", "__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", "__ZNSt3__111regex_errorD1Ev", "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", "__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", "__ZNSt3__115__get_classnameEPKcb", "__ZNSt3__115__thread_structC1Ev", "__ZNSt3__115__thread_structD1Ev", "__ZNSt3__119__thread_local_dataEv", "__ZNSt3__120__get_collation_nameEPKc", "__ZNSt3__120__throw_system_errorEiPKc", "__ZNSt3__16thread4joinEv", "__ZNSt3__16threadD1Ev", "__ZTINSt3__111regex_errorE", "_deflateParams", "_getattrlist", "_inflateSync", "_kCFStreamNetworkServiceType", "_kCFStreamNetworkServiceTypeVoIP", "_kCFStreamSSLAllowsExpiredRoots", "_kCFStreamSSLIsServer", "@selector(adContentSize)", "@selector(adMobInfo)", "@selector(animateWithDuration:delay:usingSpringWithDamping:initialSpringVelocity:options:animations:completion:)", "@selector(appearance)", "@selector(attributedText)"]
-missing_total = 136
+missing_total = 135
 
 [[game]]
 name = "Zombie Carnaval"
@@ -451,7 +451,7 @@ ipa = "Geometry Lite-(com.robtop.geometryjumplite)-1.0-(iOS_4.3)-1fc07ece299bff5
 frames = 600
 verified = true
 reference = true
-missing = ["_CC_MD4", "_xmlSaveFile", "@selector(descriptionInStringsFileFormat)", "@selector(familyNames)", "@selector(fontNamesForFamilyName:)", "@selector(onAchievementsDescLoaded:)", "@selector(onAchievementsLoaded:)", "@selector(onAchievementsViewDismissed)", "@selector(onFriendListReceived:)", "@selector(onLeaderboardScoresRecieved:)", "@selector(onLeaderboardViewDismissed)", "@selector(onPlayerInfoReceived:)", "@selector(onResetAchievements:)", "@selector(onScoresReceived:Success:ScoreType:)", "@selector(onScoresSubmitted:Score:)", "@selector(productFetchComplete)", "@selector(productFetchFailed)", "@selector(productPurchased:)", "@selector(products)", "@selector(replaceObjectsInRange:withObjectsFromArray:)", "@selector(transactionCanceled)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
+missing = ["_CC_MD4", "_xmlSaveFile", "@selector(familyNames)", "@selector(fontNamesForFamilyName:)", "@selector(onAchievementsDescLoaded:)", "@selector(onAchievementsLoaded:)", "@selector(onAchievementsViewDismissed)", "@selector(onFriendListReceived:)", "@selector(onLeaderboardScoresRecieved:)", "@selector(onLeaderboardViewDismissed)", "@selector(onPlayerInfoReceived:)", "@selector(onResetAchievements:)", "@selector(onScoresReceived:Success:ScoreType:)", "@selector(onScoresSubmitted:Score:)", "@selector(productFetchComplete)", "@selector(productFetchFailed)", "@selector(productPurchased:)", "@selector(products)", "@selector(replaceObjectsInRange:withObjectsFromArray:)", "@selector(transactionCanceled)", "@selector(useCredential:forAuthenticationChallenge:)", "@selector(visibleRect)"]
 
 [[game]]
 name = "Theme Park"

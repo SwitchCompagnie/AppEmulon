@@ -553,6 +553,22 @@ fn objc_copy_class_list(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn objc_copy_class_names_for_image(m: &mut Machine) {
+    let (image, out): (GuestPtr, GuestPtr) = m.args();
+    let exe = m.fs.guest_executable_path();
+    let wanted = if image == 0 { String::new() } else { m.mem().cstr(image) };
+    let same_file = |a: &str, b: &str| a.rsplit('/').next() == b.rsplit('/').next();
+    let mut classes: Vec<Class> = if !wanted.is_empty() && (wanted == exe || same_file(&wanted, &exe)) {
+        m.objc.classes.iter().filter(|(_, c)| !c.is_meta && !c.host).map(|(k, _)| *k).collect()
+    } else {
+        Vec::new()
+    };
+    classes.sort_unstable();
+    let names: Vec<GuestPtr> = classes.into_iter().map(|c| class_name_cstr(m, c)).collect();
+    let r = guest_array(m, &names, out);
+    m.ret_u32(r);
+}
+
 fn object_get_class_name(m: &mut Machine) {
     let (obj,): (Id,) = m.args();
     if obj == NIL {
@@ -1204,6 +1220,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_objc_lookUpClass", objc_get_class),
     ("_objc_getClassList", objc_get_class_list),
     ("_objc_copyClassList", objc_copy_class_list),
+    ("_objc_copyClassNamesForImage", objc_copy_class_names_for_image),
     ("_object_getClassName", object_get_class_name),
     ("_class_copyMethodList", class_copy_method_list),
     ("_class_copyProtocolList", class_copy_protocol_list),

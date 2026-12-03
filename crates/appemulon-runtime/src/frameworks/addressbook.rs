@@ -252,7 +252,37 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_ABMultiValueCopyLabelAtIndex", multi_copy_label),
 ];
 
+fn label_work(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "_$!<Work>!$_")
+}
+
+fn label_home(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "_$!<Home>!$_")
+}
+
+fn label_other(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "_$!<Other>!$_")
+}
+
+fn label_mobile(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "_$!<Mobile>!$_")
+}
+
+fn label_iphone(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "iPhone")
+}
+
+fn label_main(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "_$!<Main>!$_")
+}
+
 pub const DATA: &[(&str, DataFn)] = &[
+    ("_kABWorkLabel", label_work),
+    ("_kABHomeLabel", label_home),
+    ("_kABOtherLabel", label_other),
+    ("_kABPersonPhoneMobileLabel", label_mobile),
+    ("_kABPersonPhoneIPhoneLabel", label_iphone),
+    ("_kABPersonPhoneMainLabel", label_main),
     ("_kABPersonFirstNameProperty", k_first),
     ("_kABPersonLastNameProperty", k_last),
     ("_kABPersonMiddleNameProperty", k_middle),

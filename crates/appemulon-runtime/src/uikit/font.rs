@@ -48,6 +48,12 @@ fn bold_system_font(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn italic_system_font(m: &mut Machine) {
+    let (cls, _sel, size): (Class, Sel, f32) = m.args();
+    let r = make_font(m, cls, size, false, "Helvetica-Oblique");
+    m.ret_u32(r);
+}
+
 fn font_with_name(m: &mut Machine) {
     let (cls, _sel, name, size): (Class, Sel, Id, f32) = m.args();
     let n = to_rust(m, name);
@@ -94,6 +100,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[
             ("systemFontOfSize:", system_font),
             ("boldSystemFontOfSize:", bold_system_font),
+            ("italicSystemFontOfSize:", italic_system_font),
             ("fontWithName:size:", font_with_name),
         ],
         instance_methods: &[
@@ -135,4 +142,15 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     },
 ];
 
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
 
+    #[test]
+    fn italic_system_font_has_an_oblique_name() {
+        let mut b = Bench::new();
+        let f = b.class_msg("UIFont", "italicSystemFontOfSize:", &[14f32.to_bits()]);
+        let n = b.msg(f, "fontName", &[]);
+        assert_eq!(b.to_string(n).as_deref(), Some("Helvetica-Oblique"));
+    }
+}
