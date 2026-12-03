@@ -67,6 +67,8 @@ pub struct Streams {
     vtables: HashMap<&'static str, GuestPtr>,
     pub cout: GuestPtr,
     pub cerr: GuestPtr,
+    #[serde(default)]
+    pub cin: GuestPtr,
     locale_impl: GuestPtr,
     #[serde(default)]
     classic_locale: GuestPtr,
@@ -1099,6 +1101,50 @@ fn istream_thunk_d0(m: &mut Machine) {
     }
 }
 
+fn iostream_thunk8_d1(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let full = this - 8;
+    let ios = ios_of(m, full);
+    unregister_ios(m, ios);
+    m.ret_u32(full);
+}
+
+fn iostream_thunk8_d0(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let full = this - 8;
+    let ios = ios_of(m, full);
+    unregister_ios(m, ios);
+    if !m.heap.free(full) {
+        m.crash(&format!("deleting std::iostream {full:#x} that was not allocated with operator new"));
+    }
+}
+
+fn is_sentry_ctor(m: &mut Machine) {
+    let (this, is, noskip): (GuestPtr, GuestPtr, u32) = m.args();
+    let ios = ios_of(m, is);
+    if state(m, ios) & (BADBIT | FAILBIT | EOFBIT) == 0 && noskip & 0xff == 0 && m.mem().read_u32(ios + IOS_FLAGS) & F_SKIPWS != 0 {
+        loop {
+            match read_byte(m, ios) {
+                None => {
+                    add_state(m, ios, EOFBIT);
+                    break;
+                }
+                Some(c) if c.is_ascii_whitespace() => continue,
+                Some(_) => {
+                    unread(m, ios);
+                    break;
+                }
+            }
+        }
+    }
+    let ok = state(m, ios) & (BADBIT | FAILBIT | EOFBIT) == 0;
+    if !ok {
+        add_state(m, ios, FAILBIT);
+    }
+    m.mem_mut().write_u8(this, ok as u8);
+    m.ret_u32(this);
+}
+
 fn is_get_int(m: &mut Machine) {
     let (is,): (GuestPtr,) = m.args();
     let ios = ios_of(m, is);
@@ -1471,6 +1517,22 @@ fn ensure_std(m: &mut Machine) {
 fn cout_sym(m: &mut Machine) -> GuestPtr {
     ensure_std(m);
     m.fw.cxx.streams.cout
+}
+
+fn cin_sym(m: &mut Machine) -> GuestPtr {
+    if m.fw.cxx.streams.cin == 0 {
+        let obj = m.alloc_static(8 + IOS_SIZE + 4 + 32);
+        let ios = obj + 8;
+        let buf = obj + 8 + IOS_SIZE + 4;
+        init_streambuf(m, buf, 32);
+        let vt = vtable(m, "cin", 8, 0);
+        m.mem_mut().write_u32(obj, vt);
+        m.mem_mut().write_u32(obj + 4, 0);
+        init_ios(m, ios, -8, buf);
+        register(m, obj, ios, buf, Backing::Text { data: Vec::new(), read: 0, write: 0 });
+        m.fw.cxx.streams.cin = obj;
+    }
+    m.fw.cxx.streams.cin
 }
 
 fn cerr_sym(m: &mut Machine) -> GuestPtr {
@@ -2387,9 +2449,18 @@ fn osstream_str(m: &mut Machine) {
 
 fn sstream_set_str(m: &mut Machine) {
     let (this, s): (GuestPtr, GuestPtr) = m.args();
+    set_stream_text(m, this, s, &SSTREAM);
+}
+
+fn osstream_set_str(m: &mut Machine) {
+    let (this, s): (GuestPtr, GuestPtr) = m.args();
+    set_stream_text(m, this, s, &OSSTREAM);
+}
+
+fn set_stream_text(m: &mut Machine, this: GuestPtr, s: GuestPtr, layout: &Layout) {
     let bytes = cxxstr::contents(m, s);
-    let mode = m.mem().read_u32(this + SSTREAM.buf + 32);
-    let ios = this + SSTREAM.ios;
+    let mode = m.mem().read_u32(this + layout.buf + 32);
+    let ios = this + layout.ios;
     if let Some(Backing::Text { data, read, write }) = m.fw.cxx.streams.by_ios.get_mut(&ios).map(|s| &mut s.backing) {
         *write = if mode & (MODE_APP | MODE_ATE) != 0 { bytes.len() } else { 0 };
         *data = bytes;
@@ -2582,6 +2653,24 @@ fn is_extract_uint(m: &mut Machine) {
         let v = t.parse::<i64>().ok().filter(|v| *v >= -(u32::MAX as i64) && *v <= u32::MAX as i64);
         match v {
             Some(v) => m.mem_mut().write_u32(out, v as u32),
+            None => {
+                let ios = ios_of(m, is);
+                add_state(m, ios, FAILBIT);
+            }
+        }
+    }
+    m.ret_u32(is);
+}
+
+fn is_extract_ulonglong(m: &mut Machine) {
+    let (is, out): (GuestPtr, GuestPtr) = m.args();
+    if let Some(t) = extract_token(m, is, |t, c| number_char(t, c, false)) {
+        let v = match t.strip_prefix('-') {
+            Some(rest) => rest.parse::<u64>().ok().map(|v| v.wrapping_neg()),
+            None => t.trim_start_matches('+').parse::<u64>().ok(),
+        };
+        match v {
+            Some(v) => m.mem_mut().write_u64(out, v),
             None => {
                 let ios = ios_of(m, is);
                 add_state(m, ios, FAILBIT);
@@ -2822,6 +2911,15 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSi4readEPci", is_read),
     ("__ZStrsIcSt11char_traitsIcEERSt13basic_istreamIT_T0_ES6_RS3_", is_extract_char),
     ("__ZNSi10_M_extractIjEERSiRT_", is_extract_uint),
+    ("__ZNSi10_M_extractIyEERSiRT_", is_extract_ulonglong),
+    ("__ZNSi6sentryC1ERSib", is_sentry_ctor),
+    ("__ZNSdD1Ev", istream_d1),
+    ("__ZNSdD0Ev", istream_d0),
+    ("__ZThn8_NSdD1Ev", iostream_thunk8_d1),
+    ("__ZThn8_NSdD0Ev", iostream_thunk8_d0),
+    ("__ZTv0_n12_NSdD1Ev", istream_thunk_d1),
+    ("__ZTv0_n12_NSdD0Ev", istream_thunk_d0),
+    ("__ZNSt19basic_ostringstreamIcSt11char_traitsIcESaIcEE3strERKSs", osstream_set_str),
     ("__ZNSi3getEv", is_get_int),
     ("__ZNSi3getERSt15basic_streambufIcSt11char_traitsIcEEc", is_get_streambuf_delim),
     ("__ZNSi3getERSt15basic_streambufIcSt11char_traitsIcEE", is_get_streambuf),
@@ -2892,7 +2990,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 ];
 
 pub const DATA: &[(&str, crate::frameworks::DataFn)] =
-    &[("__ZSt4cout", cout_sym), ("__ZSt4cerr", cerr_sym), ("__ZNSt8ios_base5fixedE", ios_fixed), ("__ZNSt8ios_base10scientificE", ios_scientific), ("__ZTTSt14basic_ifstreamIcSt11char_traitsIcEE", ifstream_vtt),
+    &[("__ZSt4cout", cout_sym), ("__ZSt3cin", cin_sym), ("__ZSt4cerr", cerr_sym), ("__ZNSt8ios_base5fixedE", ios_fixed), ("__ZNSt8ios_base10scientificE", ios_scientific), ("__ZTTSt14basic_ifstreamIcSt11char_traitsIcEE", ifstream_vtt),
     ("__ZTTSt19basic_ostringstreamIcSt11char_traitsIcESaIcEE", osstream_vtt),
     ("__ZTTSt19basic_istringstreamIcSt11char_traitsIcESaIcEE", isstream_vtt),
     ("__ZTTSt18basic_stringstreamIcSt11char_traitsIcESaIcEE", sstream_vtt),
@@ -3370,5 +3468,90 @@ mod filebuf_tests {
         b.call_u32("__ZNSiD1Ev", &[is]);
         assert_eq!(b.call_u32("__ZNSt13basic_filebufIcSt11char_traitsIcEED1Ev", &[buf]), buf);
         assert!(!b.m.fw.cxx.streams.buf_to_ios.contains_key(&buf));
+    }
+}
+
+#[cfg(test)]
+mod iostream_tests {
+    use super::*;
+    use crate::testbench::Bench;
+
+    #[test]
+    fn ostringstream_str_assignment_round_trips() {
+        let mut b = Bench::new();
+        let os = b.alloc(OSSTREAM.ios + IOS_SIZE);
+        b.call_u32("__ZNSt19basic_ostringstreamIcSt11char_traitsIcESaIcEEC1ESt13_Ios_Openmode", &[os, MODE_OUT]);
+        let src = b.alloc(4);
+        cxxstr::construct(&mut b.m, src, b"seeded");
+        b.call_u32("__ZNSt19basic_ostringstreamIcSt11char_traitsIcESaIcEE3strERKSs", &[os, src]);
+        let dest = b.alloc(4);
+        b.call_u32("__ZNKSt19basic_ostringstreamIcSt11char_traitsIcESaIcEE3strEv", &[dest, os]);
+        assert_eq!(cxxstr::contents(&b.m, dest), b"seeded".to_vec());
+    }
+
+    #[test]
+    fn istream_sentry_and_unsigned_long_long_extraction() {
+        let mut b = Bench::new();
+        let src = b.alloc(4);
+        cxxstr::construct(&mut b.m, src, b"   18446744073709551615 x");
+        let is = b.alloc(ISSTREAM.ios + IOS_SIZE);
+        b.call_u32("__ZNSt19basic_istringstreamIcSt11char_traitsIcESaIcEEC1ERKSsSt13_Ios_Openmode", &[is, src, MODE_IN]);
+        let sentry = b.alloc(4);
+        assert_eq!(b.call_u32("__ZNSi6sentryC1ERSib", &[sentry, is, 0]), sentry);
+        assert_eq!(b.read(sentry, 1)[0], 1);
+        let out = b.alloc(8);
+        assert_eq!(b.call_u32("__ZNSi10_M_extractIyEERSiRT_", &[is, out]), is);
+        assert_eq!(b.read(out, 8), u64::MAX.to_le_bytes().to_vec());
+        b.call_u32("__ZNSi10_M_extractIyEERSiRT_", &[is, out]);
+        let ios = ios_of(&b.m, is);
+        assert_ne!(b.read_u32(ios + IOS_STATE) & FAILBIT, 0);
+        b.call_u32("__ZNSi6sentryC1ERSib", &[sentry, is, 0]);
+        assert_eq!(b.read(sentry, 1)[0], 0);
+    }
+
+    #[test]
+    fn cin_reads_end_of_file() {
+        let mut b = Bench::new();
+        let cin = crate::dyld::resolve_symbol(&mut b.m, "__ZSt3cin").unwrap_or_else(|e| panic!("cin: {e}"));
+        let out = b.alloc(4);
+        b.call_u32("__ZNSirsERi", &[cin, out]);
+        let ios = ios_of(&b.m, cin);
+        assert_eq!(ios, cin + 8);
+        assert_eq!(b.read_u32(ios + IOS_STATE) & (FAILBIT | EOFBIT), FAILBIT | EOFBIT);
+    }
+
+    #[test]
+    fn iostream_destructors_unregister_through_every_entry() {
+        let mut b = Bench::new();
+        for (sym, offset, deleting) in [
+            ("__ZNSdD1Ev", 0, false),
+            ("__ZNSdD0Ev", 0, true),
+            ("__ZThn8_NSdD1Ev", 8, false),
+            ("__ZThn8_NSdD0Ev", 8, true),
+            ("__ZTv0_n12_NSdD1Ev", SSTREAM.ios, false),
+            ("__ZTv0_n12_NSdD0Ev", SSTREAM.ios, true),
+        ] {
+            let s = b.alloc(SSTREAM.ios + IOS_SIZE);
+            b.call_u32("__ZNSt18basic_stringstreamIcSt11char_traitsIcESaIcEEC1ESt13_Ios_Openmode", &[s, MODE_IN | MODE_OUT]);
+            assert!(b.m.fw.cxx.streams.by_ios.contains_key(&(s + SSTREAM.ios)), "{sym}");
+            if offset == SSTREAM.ios {
+                let vt = b.alloc(16);
+                b.m.mem_mut().write_u32(vt, (SSTREAM.ios as i32).wrapping_neg() as u32);
+                b.m.mem_mut().write_u32(s + offset, vt + 12);
+            }
+            let r = b.call_u32(sym, &[s + offset]);
+            if !deleting {
+                assert_eq!(r, s, "{sym}");
+            }
+            assert!(!b.m.fw.cxx.streams.by_ios.contains_key(&(s + SSTREAM.ios)), "{sym}");
+        }
+        let w = b.alloc(16);
+        let text = b.alloc(12);
+        for (i, c) in [b'h', b'i', 0].iter().enumerate() {
+            b.m.mem_mut().write_u32(text + i as u32 * 4, *c as u32);
+        }
+        b.call_u32("__ZNSbIwSt11char_traitsIwESaIwEEC1EPKwRKS1_", &[w, text, 0]);
+        let p = b.call_u32("__ZNKSbIwSt11char_traitsIwESaIwEE5c_strEv", &[w]);
+        assert_eq!(b.read(p, 12), vec![b'h', 0, 0, 0, b'i', 0, 0, 0, 0, 0, 0, 0]);
     }
 }

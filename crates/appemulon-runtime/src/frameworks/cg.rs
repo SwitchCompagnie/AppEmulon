@@ -2922,6 +2922,23 @@ fn font_copy_table(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn table_tags(bytes: &[u8]) -> Option<Vec<u32>> {
+    let be32 = |o: usize| bytes.get(o..o + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    let base = if be32(0)? == u32::from_be_bytes(*b"ttcf") { be32(12)? as usize } else { 0 };
+    let count = bytes.get(base + 4..base + 6).map(|b| u16::from_be_bytes([b[0], b[1]]))? as usize;
+    (0..count).map(|i| be32(base + 12 + i * 16)).collect()
+}
+
+fn font_copy_table_tags(m: &mut Machine) {
+    let (f,): (Id,) = m.args();
+    let tags = m.objc.host::<FontFile>(f).and_then(|x| table_tags(&x.bytes));
+    let r = match tags {
+        Some(t) => crate::foundation::array::new_array_with_callbacks(m, false, &t, crate::foundation::array::ItemCallbacks { retain: 0, release: 0, equal: 0 }),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
 fn set_font(m: &mut Machine) {
     let (c, f): (Id, Id) = m.args();
     let f = objc::retain(m, f);
@@ -3993,6 +4010,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGFontGetGlyphAdvances", font_glyph_advances),
     ("_CGFontGetGlyphBBoxes", font_glyph_bboxes),
     ("_CGFontCopyTableForTag", font_copy_table),
+    ("_CGFontCopyTableTags", font_copy_table_tags),
     ("_CGContextSetFont", set_font),
     ("_CGContextSetFontSize", set_font_size),
     ("_CGContextSelectFont", select_font),
@@ -4168,6 +4186,30 @@ fn path_add_lines(m: &mut Machine) {
 #[cfg(test)]
 mod tests {
     use crate::testbench::Bench;
+
+    #[test]
+    fn font_copy_table_tags_lists_the_table_directory() {
+        let mut b = Bench::new();
+        let name = b.string("Helvetica");
+        let f = b.call_u32("_CGFontCreateWithFontName", &[name]);
+        if f == 0 {
+            return;
+        }
+        let bytes = super::font_bytes(&b.m, f).expect("font bytes");
+        let expected = super::table_tags(&bytes).expect("table directory");
+        let tags = b.call_u32("_CGFontCopyTableTags", &[f]);
+        assert_ne!(tags, 0);
+        let n = b.call_u32("_CFArrayGetCount", &[tags]);
+        assert_eq!(n as usize, expected.len());
+        let got: Vec<u32> = (0..n).map(|i| b.call_u32("_CFArrayGetValueAtIndex", &[tags, i])).collect();
+        assert_eq!(got, expected);
+        assert!(got.contains(&u32::from_be_bytes(*b"head")));
+        assert!(got.contains(&u32::from_be_bytes(*b"cmap")));
+        let head = b.call_u32("_CGFontCopyTableForTag", &[f, u32::from_be_bytes(*b"head")]);
+        assert_ne!(head, 0);
+        b.call_u32("_CFRelease", &[tags]);
+        b.call_u32("_CGFontRelease", &[f]);
+    }
 
     #[test]
     fn image_create_copy_duplicates_pixels() {

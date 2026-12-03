@@ -267,15 +267,7 @@ fn pull_input(m: &mut Machine, c: GuestPtr, proc_: GuestPtr, user: GuestPtr) -> 
                 let size = m.mem().read_u32(abl + 8);
                 let data = m.mem().read_u32(abl + 12);
                 let bytes = if data == 0 { Vec::new() } else { m.mem().bytes(data, size).to_vec() };
-                let ch = src.channels.max(1) as usize;
-                let frame = (w * ch).max(1);
-                let frames = (bytes.len() / frame).min(got as usize);
-                for fr in 0..frames {
-                    let vals: Vec<f32> = (0..ch).map(|k| read_sample(&bytes[fr * frame + k * w..fr * frame + k * w + w], &src)).collect();
-                    let (l, r) = to_stereo(&vals, ch);
-                    fresh.push(l);
-                    fresh.push(r);
-                }
+                fresh = interleaved_frames(&bytes, &src, got as usize);
             }
         } else {
             let size = m.mem().read_u32(abl + 8);
@@ -349,8 +341,6 @@ fn fill_complex(m: &mut Machine) {
         x.pos -= k as f64;
     }
     let frames = out.len() / 2;
-    let w = dst.bits.div_ceil(8).max(1) as usize;
-    let ch = dst.channels.max(1) as usize;
     let nbuf = m.mem().read_u32(out_abl);
     let non_interleaved = dst.flags & FLAG_NON_INTERLEAVED != 0;
     for b in 0..nbuf {
@@ -359,18 +349,7 @@ fn fill_complex(m: &mut Machine) {
         if data == 0 {
             continue;
         }
-        let mut bytes = Vec::with_capacity(frames * w * ch);
-        for fr in 0..frames {
-            let (l, r) = (out[fr * 2], out[fr * 2 + 1]);
-            if non_interleaved {
-                bytes.extend(write_sample(if b == 0 { l } else { r }, &dst));
-            } else if ch == 1 {
-                bytes.extend(write_sample((l + r) * 0.5, &dst));
-            } else {
-                bytes.extend(write_sample(l, &dst));
-                bytes.extend(write_sample(r, &dst));
-            }
-        }
+        let bytes = encode_frames(&out, &dst, b, non_interleaved);
         let cap = m.mem().read_u32(entry + 4) as usize;
         let n = bytes.len().min(cap.max(bytes.len()));
         m.mem_mut().write_bytes(data, &bytes[..n]);
@@ -380,6 +359,86 @@ fn fill_complex(m: &mut Machine) {
     m.ret_i32(if frames == 0 { last_status } else { 0 });
 }
 
+fn interleaved_frames(bytes: &[u8], src: &Asbd, limit: usize) -> Vec<f32> {
+    let w = src.bits.div_ceil(8).max(1) as usize;
+    let ch = src.channels.max(1) as usize;
+    let frame = w * ch;
+    let frames = (bytes.len() / frame).min(limit);
+    let mut out = Vec::with_capacity(frames * 2);
+    for fr in 0..frames {
+        let vals: Vec<f32> = (0..ch).map(|k| read_sample(&bytes[fr * frame + k * w..fr * frame + k * w + w], src)).collect();
+        let (l, r) = to_stereo(&vals, ch);
+        out.push(l);
+        out.push(r);
+    }
+    out
+}
+
+fn encode_frames(out: &[f32], dst: &Asbd, b: u32, non_interleaved: bool) -> Vec<u8> {
+    let frames = out.len() / 2;
+    let w = dst.bits.div_ceil(8).max(1) as usize;
+    let ch = dst.channels.max(1) as usize;
+    let mut bytes = Vec::with_capacity(frames * w * ch);
+    for fr in 0..frames {
+        let (l, r) = (out[fr * 2], out[fr * 2 + 1]);
+        if non_interleaved {
+            bytes.extend(write_sample(if b == 0 { l } else { r }, dst));
+        } else if ch == 1 {
+            bytes.extend(write_sample((l + r) * 0.5, dst));
+        } else {
+            bytes.extend(write_sample(l, dst));
+            bytes.extend(write_sample(r, dst));
+        }
+    }
+    bytes
+}
+
+fn resample(input: &[f32], step: f64) -> Vec<f32> {
+    let have = input.len() / 2;
+    if have == 0 || step == 1.0 {
+        return input.to_vec();
+    }
+    let n = (have as f64 / step).floor() as usize;
+    let mut out = Vec::with_capacity(n * 2);
+    for k in 0..n {
+        let pos = k as f64 * step;
+        let i = (pos as usize).min(have - 1);
+        let t = (pos - pos.floor()) as f32;
+        for ch in 0..2 {
+            let a = input[i * 2 + ch];
+            let b = if i + 1 < have { input[(i + 1) * 2 + ch] } else { a };
+            out.push(a + (b - a) * t);
+        }
+    }
+    out
+}
+
+fn convert_buffer(m: &mut Machine) {
+    let (c, in_size, input, io_out_size, output): (GuestPtr, u32, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let Some((src, dst)) = m.fw.audioconverter.converters.get(&c).map(|x| (x.src, x.dst)) else {
+        m.ret_i32(ERR_BAD_PARAM);
+        return;
+    };
+    if io_out_size == 0 || (in_size > 0 && input == 0) || output == 0 {
+        m.ret_i32(ERR_BAD_PARAM);
+        return;
+    }
+    if src.format != LPCM || ((src.flags | dst.flags) & FLAG_NON_INTERLEAVED != 0 && (src.channels > 1 || dst.channels > 1)) {
+        m.ret_i32(ERR_FORMAT_NOT_SUPPORTED);
+        return;
+    }
+    let bytes = if in_size == 0 { Vec::new() } else { m.mem().bytes(input, in_size).to_vec() };
+    let frames = interleaved_frames(&bytes, &src, usize::MAX);
+    let out = resample(&frames, src.rate.max(1.0) / dst.rate.max(1.0));
+    let encoded = encode_frames(&out, &dst, 0, false);
+    let out_frame = (dst.bits.div_ceil(8).max(1) * dst.channels.max(1)) as usize;
+    let cap = m.mem().read_u32(io_out_size) as usize;
+    let n = encoded.len().min(cap / out_frame * out_frame);
+    m.mem_mut().write_bytes(output, &encoded[..n]);
+    m.mem_mut().write_u32(io_out_size, n as u32);
+    m.ret_i32(0);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_AudioConverterNew", new),
     ("_AudioConverterDispose", dispose),
@@ -387,4 +446,45 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_AudioConverterSetProperty", set_property),
     ("_AudioConverterGetProperty", get_property),
     ("_AudioConverterFillComplexBuffer", fill_complex),
+    ("_AudioConverterConvertBuffer", convert_buffer),
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    fn asbd(b: &mut Bench, rate: f64, flags: u32, channels: u32, bits: u32) -> u32 {
+        let p = b.alloc(40);
+        let frame = channels * bits / 8;
+        let mut v = rate.to_le_bytes().to_vec();
+        for x in [super::LPCM, flags, frame, 1, frame, channels, bits, 0] {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        b.write(p, &v);
+        p
+    }
+
+    #[test]
+    fn convert_buffer_turns_stereo_float_into_mono_int16() {
+        let mut b = Bench::new();
+        let src = asbd(&mut b, 44100.0, super::FLAG_FLOAT, 2, 32);
+        let dst = asbd(&mut b, 44100.0, super::FLAG_SIGNED, 1, 16);
+        let out = b.alloc(4);
+        assert_eq!(b.call_u32("_AudioConverterNew", &[src, dst, out]), 0);
+        let c = b.read_u32(out);
+        let samples: [f32; 8] = [0.5, 0.5, -0.5, -0.5, 1.0, 0.0, 0.0, 0.0];
+        let bytes: Vec<u8> = samples.iter().flat_map(|x| x.to_le_bytes()).collect();
+        let input = b.bytes(&bytes);
+        let output = b.alloc(64);
+        let size = b.alloc(4);
+        b.write(size, &64u32.to_le_bytes());
+        assert_eq!(b.call_u32("_AudioConverterConvertBuffer", &[c, bytes.len() as u32, input, size, output]), 0);
+        assert_eq!(b.read_u32(size), 8);
+        let got: Vec<i16> = b.read(output, 8).chunks(2).map(|x| i16::from_le_bytes([x[0], x[1]])).collect();
+        assert_eq!(got, vec![16383, -16383, 16383, 0]);
+        b.write(size, &4u32.to_le_bytes());
+        assert_eq!(b.call_u32("_AudioConverterConvertBuffer", &[c, bytes.len() as u32, input, size, output]), 0);
+        assert_eq!(b.read_u32(size), 4);
+        assert_eq!(b.call_u32("_AudioConverterDispose", &[c]), 0);
+    }
+}

@@ -1317,6 +1317,33 @@ fn graph_set_input_callback(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn graph_clear_connections(m: &mut Machine) {
+    let (g,): (GuestPtr,) = m.args();
+    let Some(graph) = m.fw.audiounit.graphs.get_mut(&g) else {
+        m.ret_i32(ERR_PARAM);
+        return;
+    };
+    let conns = std::mem::take(&mut graph.connections);
+    let cbs = std::mem::take(&mut graph.callbacks);
+    for (src, src_bus, dst, dst_bus) in conns {
+        let (Some(s), Some(d)) = (graph_unit(m, g, src), graph_unit(m, g, dst)) else { continue };
+        if let Some(unit) = m.fw.audiounit.units.get_mut(&d) {
+            if unit.connections.get(&dst_bus) == Some(&(s, src_bus)) {
+                unit.connections.remove(&dst_bus);
+            }
+        }
+    }
+    for (node, bus, proc_, refcon) in cbs {
+        let Some(u) = graph_unit(m, g, node) else { continue };
+        if let Some(unit) = m.fw.audiounit.units.get_mut(&u) {
+            if unit.callbacks.get(&bus) == Some(&(proc_, refcon)) {
+                unit.callbacks.remove(&bus);
+            }
+        }
+    }
+    m.ret_i32(0);
+}
+
 fn graph_node_count(m: &mut Machine) {
     let (g, out): (GuestPtr, GuestPtr) = m.args();
     let Some(n) = m.fw.audiounit.graphs.get(&g).map(|x| x.nodes.len() as u32) else {
@@ -1481,6 +1508,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_AUGraphAddNode", graph_add_node),
     ("_AUGraphOpen", graph_open),
     ("_AUGraphNodeInfo", graph_node_info),
+    ("_AUGraphClearConnections", graph_clear_connections),
     ("_AUGraphConnectNodeInput", graph_connect),
     ("_AUGraphSetNodeInputCallback", graph_set_input_callback),
     ("_AUGraphInitialize", graph_initialize),

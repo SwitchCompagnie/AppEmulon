@@ -1686,6 +1686,79 @@ fn os_longlong(m: &mut Machine) {
     insert_formatted(m, os, |f, _| (format_int(f, Some(v), v as u64), true));
 }
 
+fn os_float(m: &mut Machine) {
+    let (os, v): (GuestPtr, f32) = m.args();
+    insert_formatted(m, os, |f, p| (format_float(f, p, v as f64), true));
+}
+
+fn os_short(m: &mut Machine) {
+    let (os, v): (GuestPtr, u32) = m.args();
+    let n = v as u16 as i16;
+    insert_formatted(m, os, |f, _| {
+        if f & (F_OCT | F_HEX) != 0 {
+            (format_int(f, None, n as u16 as u64), true)
+        } else {
+            (format_int(f, Some(n as i64), n as i32 as u32 as u64), true)
+        }
+    });
+}
+
+fn os_ushort(m: &mut Machine) {
+    let (os, v): (GuestPtr, u32) = m.args();
+    insert_formatted(m, os, |f, _| (format_int(f, None, v as u16 as u64), true));
+}
+
+fn os_streambuf(m: &mut Machine) {
+    let (this, src): (GuestPtr, GuestPtr) = m.args();
+    let ios = ios_of(m, this);
+    if os_sentry_enter(m, ios) {
+        if src == 0 {
+            setstate(m, ios, BADBIT);
+        } else {
+            let dst = m.mem().read_u32(ios + IOS_RDBUF);
+            let mut copied = 0u32;
+            loop {
+                let c = sgetc(m, src);
+                if c == EOF || sputc(m, dst, c as u8) == EOF {
+                    break;
+                }
+                sbumpc(m, src);
+                copied += 1;
+            }
+            if copied == 0 {
+                setstate(m, ios, FAILBIT);
+            }
+        }
+    }
+    os_sentry_leave(m, ios);
+    m.ret_u32(this);
+}
+
+fn is_float(m: &mut Machine) {
+    let (this, out): (GuestPtr, GuestPtr) = m.args();
+    let ios = ios_of(m, this);
+    if !is_sentry(m, this, false) {
+        m.ret_u32(this);
+        return;
+    }
+    let mut sb = m.mem().read_u32(ios + IOS_RDBUF);
+    let a = scan_float(m, &mut sb);
+    let mut err = 0;
+    let wide = parse_float_atoms(&a, &mut err);
+    let value = wide as f32;
+    if wide.is_finite() && !value.is_finite() {
+        err |= FAILBIT;
+    }
+    if sb == 0 {
+        err |= EOFBIT;
+    }
+    m.mem_mut().write_u32(out, value.to_bits());
+    if err != 0 {
+        setstate(m, ios, err);
+    }
+    m.ret_u32(this);
+}
+
 fn is_sentry(m: &mut Machine, is: GuestPtr, noskipws: bool) -> bool {
     let ios = ios_of(m, is);
     if !good(m, ios) {
@@ -1926,6 +1999,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED1Ev", is_d1),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED2Ev", stream_d2),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERi", is_int),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", is_float),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE3putEc", os_put),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE5writeEPKci", os_write),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE5flushEv", os_flush),
@@ -1938,6 +2012,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED2Ev", stream_d2),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEb", os_bool),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEd", os_double),
+    ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", os_float),
+    ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEs", os_short),
+    ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEt", os_ushort),
+    ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPNS_15basic_streambufIcS2_EE", os_streambuf),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEi", os_int),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEj", os_uint),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEl", os_int),
@@ -2065,5 +2143,51 @@ mod num_facet_tests {
         let end = b.read_u32(sb + SB_PPTR);
         assert_eq!(b.read(buf, end - buf), b"***-422.50xfftrue".to_vec());
         assert_eq!(b.read_u32(ios + IOS_WIDTH), 0);
+    }
+
+    fn stream_object(b: &mut Bench, ios: GuestPtr) -> GuestPtr {
+        let vt = b.alloc(16);
+        let obj = ios - 8;
+        b.m.mem_mut().write_u32(vt, 8);
+        b.m.mem_mut().write_u32(obj, vt + 12);
+        obj
+    }
+
+    #[test]
+    fn libcxx_stream_operators_for_float_short_and_streambuf() {
+        let mut b = Bench::new();
+        let block = b.alloc(8 + IOS_SIZE);
+        let sb = b.alloc(SB_SIZE);
+        b.call_u32("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEEC2Ev", &[sb]);
+        b.call_u32("__ZNSt3__18ios_base4initEPv", &[block + 8, sb]);
+        let os = stream_object(&mut b, block + 8);
+        let ios = block + 8;
+        let buf = b.alloc(64);
+        b.m.mem_mut().write_u32(sb + 20, buf);
+        b.m.mem_mut().write_u32(sb + SB_PPTR, buf);
+        b.m.mem_mut().write_u32(sb + SB_EPPTR, buf + 64);
+        assert_eq!(b.call_u32("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEf", &[os, 2.5f32.to_bits()]), os);
+        b.call_u32("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEs", &[os, (-5i32) as u32]);
+        b.call_u32("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEt", &[os, 65535]);
+        let src = b.alloc(SB_SIZE);
+        b.call_u32("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEEC2Ev", &[src]);
+        feed(&mut b, src, "xyz");
+        b.call_u32("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPNS_15basic_streambufIcS2_EE", &[os, src]);
+        b.m.mem_mut().write_u32(ios + IOS_FLAGS, F_HEX);
+        b.call_u32("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEs", &[os, 0xffff]);
+        let end = b.read_u32(sb + SB_PPTR);
+        assert_eq!(b.read(buf, end - buf), b"2.5-565535xyzffff".to_vec());
+        assert_eq!(b.read_u32(ios + IOS_STATE), 0);
+        b.call_u32("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPNS_15basic_streambufIcS2_EE", &[os, src]);
+        assert_eq!(b.read_u32(ios + IOS_STATE), FAILBIT);
+        b.m.mem_mut().write_u32(ios + IOS_STATE, 0);
+        b.m.mem_mut().write_u32(ios + IOS_FLAGS, F_SKIPWS | F_DEC);
+        feed(&mut b, sb, "  -3.75 next");
+        let out = b.alloc(4);
+        assert_eq!(b.call_u32("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", &[os, out]), os);
+        assert_eq!(f32::from_bits(b.read_u32(out)), -3.75);
+        assert_eq!(b.read_u32(ios + IOS_STATE), 0);
+        b.call_u32("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", &[os, out]);
+        assert_eq!(b.read_u32(ios + IOS_STATE) & FAILBIT, FAILBIT);
     }
 }

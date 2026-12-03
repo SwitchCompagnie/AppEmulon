@@ -43,6 +43,14 @@ pub struct Mapped {
     pub size: u32,
 }
 
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct RangeMap {
+    pub ptr: GuestPtr,
+    pub offset: u32,
+    pub length: u32,
+    pub access: u32,
+}
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub last_vsync: f64,
@@ -77,6 +85,8 @@ pub struct State {
     pub program: u32,
     #[serde(default)]
     pub sso: sso::Sso,
+    #[serde(default)]
+    pub ranges: HashMap<u32, RangeMap>,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
@@ -89,6 +99,8 @@ pub enum Kind {
     VertexArray,
     Program,
     Shader,
+    Query,
+    TransformFeedback,
 }
 
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -608,6 +620,100 @@ fn gen_buffers(m: &mut Machine) {
 fn gen_vertex_arrays(m: &mut Machine) {
     gen_names(m, gl_gen_vertex_arrays, Kind::VertexArray)
 }
+unsafe fn gl_gen_queries(g: &gl::Gles2, n: GLsizei, p: *mut GLuint) {
+    g.GenQueries(n, p)
+}
+unsafe fn gl_gen_transform_feedbacks(g: &gl::Gles2, n: GLsizei, p: *mut GLuint) {
+    g.GenTransformFeedbacks(n, p)
+}
+fn gen_queries(m: &mut Machine) {
+    gen_names(m, gl_gen_queries, Kind::Query)
+}
+fn gen_transform_feedbacks(m: &mut Machine) {
+    gen_names(m, gl_gen_transform_feedbacks, Kind::TransformFeedback)
+}
+
+fn delete_queries(m: &mut Machine) {
+    let v = read_names(m);
+    if v.is_empty() {
+        return;
+    }
+    unsafe { host_gl(m).DeleteQueries(v.len() as i32, v.as_ptr()) };
+    for q in v {
+        untrack(m, Kind::Query, q);
+    }
+}
+
+fn delete_transform_feedbacks(m: &mut Machine) {
+    let v = read_names(m);
+    if v.is_empty() {
+        return;
+    }
+    unsafe { host_gl(m).DeleteTransformFeedbacks(v.len() as i32, v.as_ptr()) };
+    for t in v {
+        untrack(m, Kind::TransformFeedback, t);
+    }
+}
+
+fn begin_query(m: &mut Machine) {
+    let (target, q): (u32, u32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    unsafe { host_gl(m).BeginQuery(target, q) };
+    track(m, Kind::Query, q);
+}
+gl_fn!(end_query, (target: u32), EndQuery);
+
+fn get_query_objectuiv(m: &mut Machine) {
+    let (q, pname, out): (u32, u32, GuestPtr) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let mut v = 0u32;
+    unsafe { host_gl(m).GetQueryObjectuiv(q, pname, &mut v) };
+    if out != 0 {
+        m.mem_mut().write_u32(out, v);
+    }
+}
+
+fn get_queryiv(m: &mut Machine) {
+    let (target, pname, out): (u32, u32, GuestPtr) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let mut v = 0i32;
+    unsafe { host_gl(m).GetQueryiv(target, pname, &mut v) };
+    if out != 0 {
+        m.mem_mut().write_u32(out, v as u32);
+    }
+}
+
+gl_fn!(begin_transform_feedback, (mode: u32), BeginTransformFeedback);
+gl_fn!(end_transform_feedback, (), EndTransformFeedback);
+
+fn bind_transform_feedback(m: &mut Machine) {
+    let (target, t): (u32, u32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    unsafe { host_gl(m).BindTransformFeedback(target, t) };
+    track(m, Kind::TransformFeedback, t);
+}
+
+fn bind_buffer_base(m: &mut Machine) {
+    let (target, index, b): (u32, u32, u32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    unsafe { host_gl(m).BindBufferBase(target, index, b) };
+    track(m, Kind::Buffer, b);
+}
+
+fn draw_buffers(m: &mut Machine) {
+    let v = read_names(m);
+    unsafe { host_gl(m).DrawBuffers(v.len() as i32, v.as_ptr()) };
+}
 
 fn delete_framebuffers(m: &mut Machine) {
     let v = read_names(m);
@@ -647,6 +753,9 @@ fn delete_buffers(m: &mut Machine) {
             if a.buffer == b {
                 a.buffer = 0;
             }
+        }
+        if let Some(r) = g.ranges.remove(&b) {
+            m.heap.free(r.ptr);
         }
         let mapped = g.mapped.remove(&b);
         let shadow = g.shadows.remove(&b);
@@ -848,11 +957,87 @@ fn get_buffer_parameteriv(m: &mut Machine) {
 }
 
 fn bound_buffer(m: &Machine, target: u32) -> u32 {
-    match target {
-        gl::ARRAY_BUFFER => m.fw.gles.array_buffer,
-        gl::ELEMENT_ARRAY_BUFFER => m.fw.gles.element_buffer(),
-        _ => 0,
+    let pname = match target {
+        gl::ARRAY_BUFFER => return m.fw.gles.array_buffer,
+        gl::ELEMENT_ARRAY_BUFFER => return m.fw.gles.element_buffer(),
+        gl::COPY_READ_BUFFER => gl::COPY_READ_BUFFER_BINDING,
+        gl::COPY_WRITE_BUFFER => gl::COPY_WRITE_BUFFER_BINDING,
+        gl::PIXEL_PACK_BUFFER => gl::PIXEL_PACK_BUFFER_BINDING,
+        gl::PIXEL_UNPACK_BUFFER => gl::PIXEL_UNPACK_BUFFER_BINDING,
+        gl::TRANSFORM_FEEDBACK_BUFFER => gl::TRANSFORM_FEEDBACK_BUFFER_BINDING,
+        gl::UNIFORM_BUFFER => gl::UNIFORM_BUFFER_BINDING,
+        _ => return 0,
+    };
+    current_binding(m, pname) as u32
+}
+
+fn map_range_error(m: &Machine, b: u32, size: i32, offset: i32, length: i32, access: u32) -> Option<u32> {
+    let read = access & gl::MAP_READ_BIT != 0;
+    let write = access & gl::MAP_WRITE_BIT != 0;
+    let invalidate = access & (gl::MAP_INVALIDATE_RANGE_BIT | gl::MAP_INVALIDATE_BUFFER_BIT) != 0;
+    if b == 0 || m.fw.gles.mapped.contains_key(&b) || m.fw.gles.ranges.contains_key(&b) {
+        return Some(gl::INVALID_OPERATION);
     }
+    if offset < 0 || length <= 0 || offset as i64 + length as i64 > size as i64 {
+        return Some(gl::INVALID_VALUE);
+    }
+    let bad_read = read && (invalidate || access & gl::MAP_UNSYNCHRONIZED_BIT != 0);
+    let bad_flush = !write && access & gl::MAP_FLUSH_EXPLICIT_BIT != 0;
+    if !(read || write) || bad_read || bad_flush {
+        return Some(gl::INVALID_OPERATION);
+    }
+    None
+}
+
+fn map_buffer_range(m: &mut Machine) {
+    let (target, offset, length, access): (u32, i32, i32, u32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let b = bound_buffer(m, target);
+    let mut size = 0i32;
+    if b != 0 {
+        unsafe { host_gl(m).GetBufferParameteriv(target, gl::BUFFER_SIZE, &mut size) };
+    }
+    if let Some(e) = map_range_error(m, b, size, offset, length, access) {
+        set_error(m, e);
+        m.ret_u32(0);
+        return;
+    }
+    if access & gl::MAP_INVALIDATE_BUFFER_BIT != 0 {
+        let mut usage = 0i32;
+        unsafe {
+            host_gl(m).GetBufferParameteriv(target, gl::BUFFER_USAGE, &mut usage);
+            host_gl(m).BufferData(target, size as isize, std::ptr::null(), usage as u32);
+        }
+    }
+    let invalidate = access & (gl::MAP_INVALIDATE_RANGE_BIT | gl::MAP_INVALIDATE_BUFFER_BIT) != 0;
+    let mut data = vec![0u8; length as usize];
+    if !invalidate {
+        let src = unsafe { host_gl(m).MapBufferRange(target, offset as isize, length as isize, gl::MAP_READ_BIT) };
+        if !src.is_null() {
+            data.copy_from_slice(unsafe { std::slice::from_raw_parts(src as *const u8, length as usize) });
+            unsafe { host_gl(m).UnmapBuffer(target) };
+        }
+    }
+    let ptr = m.heap.alloc(length as u32);
+    m.mem_mut().write_bytes(ptr, &data);
+    m.fw.gles.ranges.insert(b, RangeMap { ptr, offset: offset as u32, length: length as u32, access });
+    m.ret_u32(ptr);
+}
+
+fn unmap_range(m: &mut Machine, target: u32, b: u32, r: RangeMap) {
+    if r.access & gl::MAP_WRITE_BIT != 0 {
+        let data = m.mem().bytes(r.ptr, r.length).to_vec();
+        unsafe { host_gl(m).BufferSubData(target, r.offset as isize, r.length as isize, data.as_ptr().cast()) };
+        if let Some(sh) = m.fw.gles.shadows.get(&b).copied() {
+            if r.offset + r.length <= sh.size {
+                m.mem_mut().write_bytes(sh.ptr + r.offset, &data);
+            }
+        }
+    }
+    m.heap.free(r.ptr);
+    m.ret_bool(true);
 }
 
 fn map_buffer(m: &mut Machine) {
@@ -861,7 +1046,7 @@ fn map_buffer(m: &mut Machine) {
         return;
     }
     let b = bound_buffer(m, target);
-    if b == 0 || access != 0x88B9 || m.fw.gles.mapped.contains_key(&b) {
+    if b == 0 || access != 0x88B9 || m.fw.gles.mapped.contains_key(&b) || m.fw.gles.ranges.contains_key(&b) {
         set_error(m, if access != 0x88B9 { gl::INVALID_ENUM } else { gl::INVALID_OPERATION });
         m.ret_u32(0);
         return;
@@ -896,6 +1081,10 @@ fn unmap_buffer(m: &mut Machine) {
         return;
     }
     let b = bound_buffer(m, target);
+    if let Some(r) = m.fw.gles.ranges.remove(&b) {
+        unmap_range(m, target, b, r);
+        return;
+    }
     let Some(mp) = m.fw.gles.mapped.remove(&b) else {
         set_error(m, gl::INVALID_OPERATION);
         m.ret_bool(false);
@@ -915,7 +1104,7 @@ fn get_buffer_pointerv(m: &mut Machine) {
         return;
     }
     let b = bound_buffer(m, target);
-    let p = m.fw.gles.mapped.get(&b).map(|x| x.ptr).unwrap_or(0);
+    let p = m.fw.gles.mapped.get(&b).map(|x| x.ptr).or_else(|| m.fw.gles.ranges.get(&b).map(|r| r.ptr)).unwrap_or(0);
     m.mem_mut().write_u32(out, p);
 }
 
@@ -1666,6 +1855,33 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_glProgramUniformMatrix2fvEXT", program_uniform_matrix2fv),
     ("_glProgramUniformMatrix3fvEXT", program_uniform_matrix3fv),
     ("_glProgramUniformMatrix4fvEXT", program_uniform_matrix4fv),
+    ("_glBeginQuery", begin_query),
+    ("_glBeginQueryEXT", begin_query),
+    ("_glBeginTransformFeedback", begin_transform_feedback),
+    ("_glBindBufferBase", bind_buffer_base),
+    ("_glBindTransformFeedback", bind_transform_feedback),
+    ("_glBindVertexArray", bind_vertex_array),
+    ("_glDeleteQueries", delete_queries),
+    ("_glDeleteQueriesEXT", delete_queries),
+    ("_glDeleteTransformFeedbacks", delete_transform_feedbacks),
+    ("_glDeleteVertexArrays", delete_vertex_arrays),
+    ("_glDrawBuffers", draw_buffers),
+    ("_glEndQuery", end_query),
+    ("_glEndQueryEXT", end_query),
+    ("_glEndTransformFeedback", end_transform_feedback),
+    ("_glGenQueries", gen_queries),
+    ("_glGenQueriesEXT", gen_queries),
+    ("_glGenTransformFeedbacks", gen_transform_feedbacks),
+    ("_glGenVertexArrays", gen_vertex_arrays),
+    ("_glGetBufferPointerv", get_buffer_pointerv),
+    ("_glGetQueryObjectuiv", get_query_objectuiv),
+    ("_glGetQueryObjectuivEXT", get_query_objectuiv),
+    ("_glGetQueryiv", get_queryiv),
+    ("_glGetQueryivEXT", get_queryiv),
+    ("_glIsVertexArray", is_vertex_array),
+    ("_glMapBufferRange", map_buffer_range),
+    ("_glMapBufferRangeEXT", map_buffer_range),
+    ("_glUnmapBuffer", unmap_buffer),
 ];
 
 pub const DATA: &[(&str, DataFn)] = eagl::DATA;

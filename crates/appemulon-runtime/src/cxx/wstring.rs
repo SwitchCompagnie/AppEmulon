@@ -502,6 +502,7 @@ fn s_terminal(m: &mut Machine) -> GuestPtr {
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE5c_strEv", const_begin),
     ("__ZNKSbIwSt11char_traitsIwESaIwEE4findEPKwmm", find_ptr_n),
     ("__ZNKSbIwSt11char_traitsIwESaIwEE4findEwm", find_char),
     ("__ZNKSbIwSt11char_traitsIwESaIwEE5rfindEwm", rfind_char),
