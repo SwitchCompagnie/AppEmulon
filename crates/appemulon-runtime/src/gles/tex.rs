@@ -441,7 +441,7 @@ pub fn compressed_tex_image_2d(m: &mut Machine) {
     match internal {
         0x8C00..=0x8C03 => {
             let two = internal & 1 != 0;
-            if level < 0 || bytes.len() < pvrtc_size(w, h, two) as usize || w != h || (w & (w - 1)) != 0 {
+            if level < 0 || bytes.len() < pvrtc_size(w, h, two) as usize || w <= 0 || h <= 0 || (w & (w - 1)) != 0 || (h & (h - 1)) != 0 {
                 set_error(m, gl::INVALID_VALUE);
                 return;
             }
