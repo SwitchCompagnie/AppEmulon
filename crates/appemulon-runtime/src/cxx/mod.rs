@@ -150,65 +150,101 @@ fn same_type(m: &Machine, a: GuestPtr, b: GuestPtr) -> bool {
     a == b || type_name(m, a) == type_name(m, b)
 }
 
-fn find_base(
-    m: &mut Machine,
+struct Subobject {
     ti: GuestPtr,
-    obj: GuestPtr,
-    target: GuestPtr,
-    out: &mut Vec<GuestPtr>,
-    depth: u32,
-) {
-    if depth > 64 {
-        return;
-    }
-    if same_type(m, ti, target) {
-        if !out.contains(&obj) {
-            out.push(obj);
-        }
-        return;
-    }
+    addr: GuestPtr,
+    public: bool,
+}
+
+fn direct_bases(m: &mut Machine, ti: GuestPtr, addr: GuestPtr) -> Vec<(GuestPtr, GuestPtr, bool)> {
     let vp = m.mem().read_u32(ti);
     let si = ti_vtable(m, 1);
     let vmi = ti_vtable(m, 2);
     if vp == si + 8 {
-        let base = m.mem().read_u32(ti + 8);
-        find_base(m, base, obj, target, out, depth + 1);
-    } else if vp == vmi + 8 {
-        let count = m.mem().read_u32(ti + 12);
-        for i in 0..count {
-            let base = m.mem().read_u32(ti + 16 + i * 8);
-            let off_flags = m.mem().read_i32(ti + 20 + i * 8);
-            let is_virtual = off_flags & 1 != 0;
-            let is_public = off_flags & 2 != 0;
-            if !is_public {
+        return vec![(m.mem().read_u32(ti + 8), addr, true)];
+    }
+    if vp != vmi + 8 {
+        return Vec::new();
+    }
+    let count = m.mem().read_u32(ti + 12);
+    let mut out = Vec::new();
+    for i in 0..count {
+        let base = m.mem().read_u32(ti + 16 + i * 8);
+        let off_flags = m.mem().read_i32(ti + 20 + i * 8);
+        let off = off_flags >> 8;
+        let sub = if off_flags & 1 != 0 {
+            let vptr = m.mem().read_u32(addr);
+            let vbo = m.mem().read_i32(vptr.wrapping_add(off as u32));
+            addr.wrapping_add(vbo as u32)
+        } else {
+            addr.wrapping_add(off as u32)
+        };
+        out.push((base, sub, off_flags & 2 != 0));
+    }
+    out
+}
+
+fn collect_subobjects(m: &mut Machine, ti: GuestPtr, addr: GuestPtr, public_only: bool) -> Vec<Subobject> {
+    let mut out: Vec<Subobject> = Vec::new();
+    let mut stack = vec![(ti, addr, true, 0u32)];
+    while let Some((ti, addr, public, depth)) = stack.pop() {
+        if let Some(seen) = out.iter_mut().find(|s| s.addr == addr && s.ti == ti) {
+            if seen.public || !public {
                 continue;
             }
-            let off = off_flags >> 8;
-            let sub = if is_virtual {
-                let vptr = m.mem().read_u32(obj);
-                let vbo = m.mem().read_i32((vptr as i32 + off) as u32);
-                (obj as i32 + vbo) as u32
-            } else {
-                (obj as i32 + off) as u32
-            };
-            find_base(m, base, sub, target, out, depth + 1);
+            seen.public = true;
+        } else {
+            out.push(Subobject { ti, addr, public });
         }
+        if depth >= 64 {
+            continue;
+        }
+        for (base, sub, base_public) in direct_bases(m, ti, addr) {
+            if public_only && !base_public {
+                continue;
+            }
+            stack.push((base, sub, public && base_public, depth + 1));
+        }
+    }
+    out
+}
+
+fn dynamic_cast_target(m: &mut Machine, src: GuestPtr, src_ti: GuestPtr, dst_ti: GuestPtr) -> GuestPtr {
+    let vptr = m.mem().read_u32(src);
+    let top = m.mem().read_i32(vptr.wrapping_sub(8));
+    let whole_ti = m.mem().read_u32(vptr.wrapping_sub(4));
+    let whole = src.wrapping_add(top as u32);
+    let subs = collect_subobjects(m, whole_ti, whole, false);
+    let mut dsts: Vec<(GuestPtr, bool)> = Vec::new();
+    for s in &subs {
+        if !same_type(m, s.ti, dst_ti) {
+            continue;
+        }
+        match dsts.iter_mut().find(|d| d.0 == s.addr) {
+            Some(d) => d.1 |= s.public,
+            None => dsts.push((s.addr, s.public)),
+        }
+    }
+    let mut down = Vec::new();
+    for &(d, _) in &dsts {
+        let inner = collect_subobjects(m, dst_ti, d, true);
+        if inner.iter().any(|s| s.addr == src && same_type(m, s.ti, src_ti)) {
+            down.push(d);
+        }
+    }
+    if down.len() == 1 {
+        return down[0];
+    }
+    let src_public = subs.iter().any(|s| s.public && s.addr == src && same_type(m, s.ti, src_ti));
+    match dsts.as_slice() {
+        [(d, true)] if src_public => *d,
+        _ => 0,
     }
 }
 
 fn dynamic_cast(m: &mut Machine) {
-    let (src, _src_ti, dst_ti, _hint): (GuestPtr, GuestPtr, GuestPtr, i32) = m.args();
-    if src == 0 {
-        m.ret_u32(0);
-        return;
-    }
-    let vptr = m.mem().read_u32(src);
-    let top = m.mem().read_i32(vptr - 8);
-    let whole_ti = m.mem().read_u32(vptr - 4);
-    let whole = (src as i32 + top) as u32;
-    let mut found = Vec::new();
-    find_base(m, whole_ti, whole, dst_ti, &mut found, 0);
-    let r = if found.len() == 1 { found[0] } else { 0 };
+    let (src, src_ti, dst_ti, _hint): (GuestPtr, GuestPtr, GuestPtr, i32) = m.args();
+    let r = if src == 0 { 0 } else { dynamic_cast_target(m, src, src_ti, dst_ti) };
     m.ret_u32(r);
 }
 
@@ -365,3 +401,106 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__ZTVN10__cxxabiv120__si_class_type_infoE", si_ti),
     ("__ZTVN10__cxxabiv121__vmi_class_type_infoE", vmi_ti),
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+    use appemulon_cpu::GuestPtr;
+
+    const PUBLIC: i32 = 2;
+    const VIRTUAL: i32 = 1;
+
+    fn words(b: &mut Bench, ws: &[i32]) -> GuestPtr {
+        let bytes: Vec<u8> = ws.iter().flat_map(|w| w.to_le_bytes()).collect();
+        b.bytes(&bytes)
+    }
+
+    fn class_ti(b: &mut Bench, name: &str) -> GuestPtr {
+        let n = b.cstr(name);
+        let vt = super::class_ti_vtable(&mut b.m) + 8;
+        words(b, &[vt as i32, n as i32])
+    }
+
+    fn vmi_ti(b: &mut Bench, name: &str, bases: &[(GuestPtr, i32, i32)]) -> GuestPtr {
+        let n = b.cstr(name);
+        let vt = super::vmi_ti_vtable(&mut b.m) + 8;
+        let mut ws = vec![vt as i32, n as i32, 0, bases.len() as i32];
+        for &(ti, off, flags) in bases {
+            ws.push(ti as i32);
+            ws.push((off << 8) | flags);
+        }
+        words(b, &ws)
+    }
+
+    fn vtable(b: &mut Bench, vbase_offsets: &[i32], top: i32, ti: GuestPtr) -> GuestPtr {
+        let mut ws: Vec<i32> = vbase_offsets.iter().rev().copied().collect();
+        ws.push(top);
+        ws.push(ti as i32);
+        ws.push(0);
+        let p = words(b, &ws);
+        p + 4 * (vbase_offsets.len() as u32 + 2)
+    }
+
+    fn cast(b: &mut Bench, src: GuestPtr, src_ti: GuestPtr, dst_ti: GuestPtr) -> GuestPtr {
+        b.call_u32("___dynamic_cast", &[src, src_ti, dst_ti, u32::MAX])
+    }
+
+    struct Diamond {
+        object: GuestPtr,
+        a: GuestPtr,
+        b: GuestPtr,
+        iface: GuestPtr,
+        whole_ti: GuestPtr,
+        whole: GuestPtr,
+    }
+
+    fn diamond(b: &mut Bench, iface_flags: i32) -> Diamond {
+        let object = class_ti(b, "6Object");
+        let a = vmi_ti(b, "1A", &[(object, -12, VIRTUAL | PUBLIC)]);
+        let bb = vmi_ti(b, "1B", &[(object, -12, VIRTUAL | PUBLIC)]);
+        let iface = vmi_ti(b, "5Iface", &[(object, -12, VIRTUAL | PUBLIC)]);
+        let whole_ti = vmi_ti(b, "1D", &[(a, 0, PUBLIC), (bb, 4, PUBLIC), (iface, -16, iface_flags)]);
+        let v0 = vtable(b, &[12, 8], 0, whole_ti);
+        let v1 = vtable(b, &[8], -4, whole_ti);
+        let v2 = vtable(b, &[4], -8, whole_ti);
+        let v3 = vtable(b, &[], -12, whole_ti);
+        let whole = words(b, &[v0 as i32, v1 as i32, v2 as i32, v3 as i32]);
+        Diamond { object, a, b: bb, iface, whole_ti, whole }
+    }
+
+    #[test]
+    fn dynamic_cast_crosscasts_from_a_virtual_base_to_an_interface() {
+        let mut b = Bench::new();
+        let d = diamond(&mut b, VIRTUAL | PUBLIC);
+        let w = d.whole;
+        assert_eq!(cast(&mut b, w + 12, d.object, d.iface), w + 8);
+        assert_eq!(cast(&mut b, w + 12, d.object, d.whole_ti), w);
+        assert_eq!(cast(&mut b, w + 12, d.object, d.a), w);
+        assert_eq!(cast(&mut b, w + 12, d.object, d.b), w + 4);
+        assert_eq!(cast(&mut b, w + 4, d.b, d.iface), w + 8);
+        assert_eq!(cast(&mut b, w + 8, d.iface, d.object), w + 12);
+        assert_eq!(cast(&mut b, w, d.a, d.b), w + 4);
+        assert_eq!(cast(&mut b, 0, d.a, d.b), 0);
+    }
+
+    #[test]
+    fn dynamic_cast_rejects_non_public_and_ambiguous_targets() {
+        let mut b = Bench::new();
+        let d = diamond(&mut b, VIRTUAL);
+        let w = d.whole;
+        assert_eq!(cast(&mut b, w + 12, d.object, d.iface), w + 8);
+        assert_eq!(cast(&mut b, w, d.a, d.iface), 0);
+        assert_eq!(cast(&mut b, w + 4, d.b, d.iface), 0);
+        let x = class_ti(&mut b, "1X");
+        let p = vmi_ti(&mut b, "1P", &[(x, 0, PUBLIC)]);
+        let q = vmi_ti(&mut b, "1Q", &[(x, 0, PUBLIC)]);
+        let r = vmi_ti(&mut b, "1R", &[(p, 0, PUBLIC), (q, 4, PUBLIC)]);
+        let v0 = vtable(&mut b, &[], 0, r);
+        let v1 = vtable(&mut b, &[], -4, r);
+        let obj = words(&mut b, &[v0 as i32, v1 as i32]);
+        assert_eq!(cast(&mut b, obj, p, x), 0);
+        assert_eq!(cast(&mut b, obj + 4, x, p), obj);
+        assert_eq!(cast(&mut b, obj + 4, x, q), obj + 4);
+        assert_eq!(cast(&mut b, obj, p, q), obj + 4);
+    }
+}
