@@ -16,6 +16,11 @@ const NICKNAME: i32 = 19;
 const PREFIX: i32 = 20;
 const SUFFIX: i32 = 21;
 const URL: i32 = 22;
+const DEPARTMENT: i32 = 11;
+const INSTANT_MESSAGE: i32 = 13;
+const NOTE: i32 = 14;
+const BIRTHDAY: i32 = 17;
+const JOB_TITLE: i32 = 18;
 
 const STRING_TYPE: u32 = 1;
 const INTEGER_TYPE: u32 = 2;
@@ -456,6 +461,34 @@ fn k_phone(m: &mut Machine) -> GuestPtr {
     int_cell(m, PHONE)
 }
 
+fn k_department(m: &mut Machine) -> GuestPtr {
+    int_cell(m, DEPARTMENT)
+}
+
+fn k_instant_message(m: &mut Machine) -> GuestPtr {
+    int_cell(m, INSTANT_MESSAGE)
+}
+
+fn k_note(m: &mut Machine) -> GuestPtr {
+    int_cell(m, NOTE)
+}
+
+fn k_birthday(m: &mut Machine) -> GuestPtr {
+    int_cell(m, BIRTHDAY)
+}
+
+fn k_job_title(m: &mut Machine) -> GuestPtr {
+    int_cell(m, JOB_TITLE)
+}
+
+fn k_im_service(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "service")
+}
+
+fn k_im_username(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "username")
+}
+
 fn k_url(m: &mut Machine) -> GuestPtr {
     int_cell(m, URL)
 }
@@ -605,6 +638,13 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kABPersonPhoneProperty", k_phone),
     ("_kABPersonEmailProperty", k_email),
     ("_kABPersonURLProperty", k_url),
+    ("_kABPersonDepartmentProperty", k_department),
+    ("_kABPersonInstantMessageProperty", k_instant_message),
+    ("_kABPersonNoteProperty", k_note),
+    ("_kABPersonBirthdayProperty", k_birthday),
+    ("_kABPersonJobTitleProperty", k_job_title),
+    ("_kABPersonInstantMessageServiceKey", k_im_service),
+    ("_kABPersonInstantMessageUsernameKey", k_im_username),
     ("_kABPersonAddressProperty", k_address),
     ("_kABPersonNicknameProperty", k_nickname),
     ("_kABPersonOrganizationProperty", k_organization),

@@ -772,6 +772,12 @@ fn dict_file_size(m: &mut Machine) {
     m.ret_u64(r);
 }
 
+fn dict_file_creation_date(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = dict_value(m, this, "NSFileCreationDate");
+    m.ret_u32(r);
+}
+
 fn dict_file_mod_date(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = dict_value(m, this, "NSFileModificationDate");
@@ -788,6 +794,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("fileType", dict_file_type),
             ("fileSize", dict_file_size),
             ("fileModificationDate", dict_file_mod_date),
+            ("fileCreationDate", dict_file_creation_date),
         ],
     },
     CategoryTemplate { class: "NSDictionary", class_methods: &[], instance_methods: &[("descriptionWithLocale:", description_with_locale)] },

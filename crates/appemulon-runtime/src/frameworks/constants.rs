@@ -148,6 +148,8 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_MPMediaPlaylistPropertyName", s_playlist_name),
     ("_MPMediaPlaylistPropertyPersistentID", s_playlist_id),
     ("_UIImagePickerControllerOriginalImage", s_picker_original),
+    ("_UIImagePickerControllerMediaType", s_picker_media_type),
+    ("_UIImagePickerControllerMediaURL", s_picker_media_url),
     ("_UIImagePickerControllerEditedImage", s_picker_edited),
     ("_OBJC_IVAR_$_NSObject.isa", d_nsobject_isa_offset),
     ("_kCAMediaTimingFunctionEaseInEaseOut", s_timing_ease_in_out),
@@ -684,6 +686,14 @@ fn s_playlist_name(m: &mut Machine) -> GuestPtr {
 
 fn s_playlist_id(m: &mut Machine) -> GuestPtr {
     string_cell(m, "playlistPersistentID")
+}
+
+fn s_picker_media_type(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIImagePickerControllerMediaType")
+}
+
+fn s_picker_media_url(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIImagePickerControllerMediaURL")
 }
 
 fn s_picker_original(m: &mut Machine) -> GuestPtr {

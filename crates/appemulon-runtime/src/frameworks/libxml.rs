@@ -1951,6 +1951,7 @@ pub fn set_xml_error(m: &mut Machine, code: i32, msg: &str) {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_xmlInitParser", init_parser),
+    ("_xmlCleanupParser", init_parser),
     ("_xmlReadMemory", read_memory),
     ("_xmlReadFile", read_file),
     ("_xmlGetProp", get_prop),

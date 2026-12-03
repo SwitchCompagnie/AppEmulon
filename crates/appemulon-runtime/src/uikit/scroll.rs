@@ -531,6 +531,8 @@ pub const METHODS: &[(&str, crate::HostFn)] = &[
     ("setShowsHorizontalScrollIndicator:", set_shows_h),
     ("showsVerticalScrollIndicator", shows_v),
     ("setShowsVerticalScrollIndicator:", set_shows_v),
+    ("indicatorStyle", indicator_style),
+    ("setIndicatorStyle:", set_indicator_style),
     ("isDirectionalLockEnabled", direction_lock),
     ("setDirectionalLockEnabled:", set_direction_lock),
     ("scrollsToTop", scrolls_to_top),
@@ -583,4 +585,18 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         class_methods: &[],
         instance_methods: &[("setScrollIndicatorInsets:", set_indicator_insets), ("scrollIndicatorInsets", indicator_insets)],
     },
-];
+];
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct IndicatorStyle(i32);
+
+fn indicator_style(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<IndicatorStyle>(m, this).map(|s| s.0).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn set_indicator_style(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    ext::<IndicatorStyle>(m, this).0 = v;
+}

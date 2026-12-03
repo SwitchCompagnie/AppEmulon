@@ -2661,7 +2661,24 @@ fn wstringbuf_str(m: &mut Machine) {
     m.ret_u32(dest);
 }
 
+fn os_setw(m: &mut Machine) {
+    let (os, w): (GuestPtr, i32) = m.args();
+    let ios = ios_of(m, os);
+    m.mem_mut().write_u32(ios + IOS_WIDTH, w as u32);
+    m.ret_u32(os);
+}
+
+fn os_setfill(m: &mut Machine) {
+    let (os, c): (GuestPtr, u32) = m.args();
+    let ios = ios_of(m, os);
+    m.mem_mut().write_u8(ios + IOS_FILL, c as u8);
+    m.mem_mut().write_u8(ios + IOS_FILL_INIT, 1);
+    m.ret_u32(os);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("__ZStlsIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_St5_Setw", os_setw),
+    ("__ZStlsIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_St8_SetfillIS3_E", os_setfill),
     ("__ZNSt18basic_stringstreamIwSt11char_traitsIwESaIwEEC1ESt13_Ios_Openmode", wsstream_ctor_mode),
     ("__ZNSt18basic_stringstreamIwSt11char_traitsIwESaIwEED1Ev", fstream_dtor),
     ("__ZNKSt15basic_stringbufIwSt11char_traitsIwESaIwEE3strEv", wstringbuf_str),

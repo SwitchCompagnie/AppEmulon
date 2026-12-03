@@ -785,6 +785,12 @@ const_str!(k_ssl_validates, "kCFStreamSSLValidatesCertificateChain", "kCFStreamS
 
 const_str!(k_ssl_expired_roots, "kCFStreamSSLAllowsExpiredRoots", "kCFStreamSSLAllowsExpiredRoots");
 
+const_str!(k_ssl_is_server, "kCFStreamSSLIsServer", "kCFStreamSSLIsServer");
+
+const_str!(k_network_service_type, "kCFStreamNetworkServiceType", "kCFStreamNetworkServiceType");
+
+const_str!(k_network_service_voip, "kCFStreamNetworkServiceTypeVoIP", "kCFStreamNetworkServiceTypeVoIP");
+
 const_str!(k_stream_security_level, "kCFStreamPropertySocketSecurityLevel", "kCFStreamPropertySocketSecurityLevel");
 
 const_str!(k_level_none, "kCFStreamSocketSecurityLevelNone", "kCFStreamSocketSecurityLevelNone");
@@ -874,6 +880,9 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCFStreamSSLAllowsAnyRoot", k_ssl_any_root),
     ("_kCFStreamSSLAllowsExpiredCertificates", k_ssl_expired),
     ("_kCFStreamSSLAllowsExpiredRoots", k_ssl_expired_roots),
+    ("_kCFStreamSSLIsServer", k_ssl_is_server),
+    ("_kCFStreamNetworkServiceType", k_network_service_type),
+    ("_kCFStreamNetworkServiceTypeVoIP", k_network_service_voip),
     ("_kCFStreamSSLCertificates", k_ssl_certs),
     ("_kCFStreamSSLPeerName", k_ssl_peer),
     ("_kCFStreamSSLValidatesCertificateChain", k_ssl_validates),

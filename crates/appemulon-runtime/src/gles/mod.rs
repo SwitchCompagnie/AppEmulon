@@ -1583,6 +1583,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_glReleaseShaderCompiler", release_shader_compiler),
     ("_glRenderbufferStorage", renderbuffer_storage),
     ("_glRenderbufferStorageMultisampleAPPLE", renderbuffer_storage_multisample),
+    ("_glRenderbufferStorageMultisample", renderbuffer_storage_multisample),
     ("_glRenderbufferStorageOES", renderbuffer_storage),
     ("_glResolveMultisampleFramebufferAPPLE", resolve_multisample_framebuffer),
     ("_glSampleCoverage", sample_coverage),

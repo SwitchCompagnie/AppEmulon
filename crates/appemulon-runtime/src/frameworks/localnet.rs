@@ -654,6 +654,8 @@ struct CfNetService {
     kind: Id,
     domain: Id,
     client: CfClient,
+    #[serde(default)]
+    txt: Id,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -705,7 +707,7 @@ fn cf_service_create(m: &mut Machine) {
     let (domain, kind, name) = (copy_or_nil(m, domain), copy_or_nil(m, kind), copy_or_nil(m, name));
     let cls = objc::class_named(m, "__CFNetService");
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, CfNetService { name, kind, domain, client: CfClient::default() });
+    m.objc.set_host(o, CfNetService { name, kind, domain, client: CfClient::default(), txt: NIL });
     m.ret_u32(o);
 }
 
@@ -760,6 +762,81 @@ fn cf_service_cancel(m: &mut Machine) {
     cf_service(m, s);
 }
 
+fn cf_service_get_domain(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let r = cf_service(m, s).domain;
+    m.ret_u32(r);
+}
+
+fn cf_service_get_port(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    cf_service(m, s);
+    m.ret_i32(-1);
+}
+
+fn cf_service_get_txt(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let r = cf_service(m, s).txt;
+    m.ret_u32(r);
+}
+
+fn cf_service_set_txt(m: &mut Machine) {
+    let (s, data): (Id, Id) = m.args();
+    let copy = if data == NIL { NIL } else { msg(m, data, "copy", &[]) };
+    let old = std::mem::replace(&mut cf_service(m, s).txt, copy);
+    objc::release(m, old);
+    m.ret_bool(true);
+}
+
+fn txt_entries(m: &Machine, len: u32, bytes: GuestPtr) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < len {
+        let n = m.mem().read_u8(bytes + i) as u32;
+        if i + 1 + n > len {
+            break;
+        }
+        out.push((bytes + i + 1, n));
+        i += 1 + n;
+    }
+    out
+}
+
+fn txt_record_get_count(m: &mut Machine) {
+    let (len, bytes): (u32, GuestPtr) = m.args();
+    let n = if bytes == 0 { 0 } else { txt_entries(m, len & 0xffff, bytes).len() };
+    m.ret_u32(n as u32);
+}
+
+fn txt_record_get_item_at_index(m: &mut Machine) {
+    let (len, bytes, index, key_len, key, value_len, value): (u32, GuestPtr, u32, u32, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let entries = if bytes == 0 { Vec::new() } else { txt_entries(m, len & 0xffff, bytes) };
+    let Some(&(start, n)) = entries.get(index as usize) else {
+        m.ret_i32(-65555);
+        return;
+    };
+    let item = m.mem().bytes(start, n).to_vec();
+    let eq = item.iter().position(|b| *b == b'=');
+    let k = &item[..eq.unwrap_or(item.len())];
+    if k.len() as u32 + 1 > key_len {
+        m.ret_i32(-65555);
+        return;
+    }
+    m.mem_mut().write_bytes(key, k);
+    m.mem_mut().write_u8(key + k.len() as u32, 0);
+    let (vptr, vlen) = match eq {
+        Some(p) => (start + p as u32 + 1, n - p as u32 - 1),
+        None => (0, 0),
+    };
+    if value_len != 0 {
+        m.mem_mut().write_u8(value_len, vlen as u8);
+    }
+    if value != 0 {
+        m.mem_mut().write_u32(value, vptr);
+    }
+    m.ret_i32(0);
+}
+
 fn cf_service_get_name(m: &mut Machine) {
     let (s,): (Id,) = m.args();
     let r = cf_service(m, s).name;
@@ -792,7 +869,7 @@ fn cf_service_schedule(m: &mut Machine) {
 fn cf_service_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.objc.host_mut::<CfNetService>(this) {
-        let objs = [d.name, d.kind, d.domain];
+        let objs = [d.name, d.kind, d.domain, d.txt];
         let c = std::mem::take(&mut d.client);
         drop_client(m, c);
         crate::foundation::util::release_all(m, &objs);
@@ -853,6 +930,12 @@ pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[
     ("_CFNetServiceCancel", cf_service_cancel),
     ("_CFNetServiceGetName", cf_service_get_name),
     ("_CFNetServiceGetType", cf_service_get_type),
+    ("_CFNetServiceGetDomain", cf_service_get_domain),
+    ("_CFNetServiceGetPortNumber", cf_service_get_port),
+    ("_CFNetServiceGetTXTData", cf_service_get_txt),
+    ("_CFNetServiceSetTXTData", cf_service_set_txt),
+    ("_TXTRecordGetCount", txt_record_get_count),
+    ("_TXTRecordGetItemAtIndex", txt_record_get_item_at_index),
     ("_CFNetServiceGetTargetHost", cf_service_get_target_host),
     ("_CFNetServiceGetAddressing", cf_service_get_addressing),
     ("_CFNetServiceScheduleWithRunLoop", cf_service_schedule),
@@ -864,3 +947,27 @@ pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[
     ("_CFNetServiceBrowserScheduleWithRunLoop", cf_browser_schedule),
     ("_CFNetServiceBrowserUnscheduleFromRunLoop", cf_browser_schedule),
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn txt_record_items_are_split_into_keys_and_values() {
+        let mut b = Bench::new();
+        let rec = b.bytes(b"\x07txtvers\x0bpath=/games");
+        assert_eq!(b.call_u32("_TXTRecordGetCount", &[20, rec]), 2);
+        let key = b.alloc(32);
+        let vlen = b.alloc(4);
+        let vptr = b.alloc(4);
+        assert_eq!(b.call_u32("_TXTRecordGetItemAtIndex", &[20, rec, 1, 32, key, vlen, vptr]), 0);
+        assert_eq!(b.read_cstr(key), "path");
+        let v = b.read_u32(vptr);
+        let n = b.read(vlen, 1)[0] as u32;
+        assert_eq!(b.read(v, n), b"/games".to_vec());
+        assert_eq!(b.call_u32("_TXTRecordGetItemAtIndex", &[20, rec, 0, 32, key, vlen, vptr]), 0);
+        assert_eq!(b.read_cstr(key), "txtvers");
+        assert_eq!(b.read_u32(vptr), 0);
+        assert_eq!(b.call_u32("_TXTRecordGetItemAtIndex", &[20, rec, 2, 32, key, vlen, vptr]) as i32, -65555);
+    }
+}
