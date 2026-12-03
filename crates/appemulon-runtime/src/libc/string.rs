@@ -154,6 +154,16 @@ fn stpcpy(m: &mut Machine) {
     m.ret_u32(dst + n);
 }
 
+fn stpcpy_chk(m: &mut Machine) {
+    let (dst, src, size): (GuestPtr, GuestPtr, u32) = m.args();
+    let n = m.mem().cstr_len(src);
+    if n >= size {
+        m.crash("__stpcpy_chk: buffer overflow");
+    }
+    m.mem_mut().copy_within(src, dst, n + 1);
+    m.ret_u32(dst + n);
+}
+
 fn stpncpy(m: &mut Machine) {
     let (dst, src, n): (GuestPtr, GuestPtr, u32) = m.args();
     let s = bounded(m, src, n);
@@ -421,6 +431,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_strncasecmp", strncasecmp),
     ("_strcpy", strcpy),
     ("_stpcpy", stpcpy),
+    ("___stpcpy_chk", stpcpy_chk),
     ("_stpncpy", stpncpy),
     ("_strsignal", strsignal),
     ("_strncpy", strncpy),

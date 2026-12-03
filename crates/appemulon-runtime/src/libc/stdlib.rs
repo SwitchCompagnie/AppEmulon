@@ -415,6 +415,13 @@ fn strtol(m: &mut Machine) {
     m.ret_i32(clamped as i32);
 }
 
+fn gcvt(m: &mut Machine) {
+    let (v, digits, buf): (f64, i32, GuestPtr) = m.args();
+    let s = crate::foundation::number::format_g(v, digits.clamp(1, 17) as usize);
+    m.mem_mut().write_cstr(buf, s.as_bytes());
+    m.ret_u32(buf);
+}
+
 fn strtoul(m: &mut Machine) {
     let (s, end, base): (GuestPtr, GuestPtr, u32) = m.args();
     let (v, n, _) = parse_int_prefix(&string_at(m, s), base);
@@ -783,6 +790,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_strtof", strtof),
     ("_strtol", strtol),
     ("_strtoul", strtoul),
+    ("_gcvt", gcvt),
     ("_strtoll", strtoll),
     ("_strtoull", strtoull),
     ("_strtoq", strtoll),

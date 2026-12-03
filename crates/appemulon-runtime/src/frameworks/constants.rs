@@ -31,6 +31,14 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSFilePosixPermissions", s_file_posix),
     ("_NSFontAttributeName", s_font_attr),
     ("_NSForegroundColorAttributeName", s_fg_color_attr),
+    ("_MPMediaItemPropertyAlbumTrackCount", c_mpmediaitempropertyalbumtrackcount),
+    ("_MPMediaItemPropertyAlbumTrackNumber", c_mpmediaitempropertyalbumtracknumber),
+    ("_MPMediaItemPropertyDiscCount", c_mpmediaitempropertydisccount),
+    ("_MPMediaItemPropertyDiscNumber", c_mpmediaitempropertydiscnumber),
+    ("_MPMediaItemPropertyIsCompilation", c_mpmediaitempropertyiscompilation),
+    ("_MPMediaItemPropertyLyrics", c_mpmediaitempropertylyrics),
+    ("_NSStrikethroughStyleAttributeName", c_nsstrikethroughstyleattributename),
+    ("_NSXMLParserErrorDomain", c_nsxmlparsererrordomain),
     ("___NSArray0__", empty_array_singleton),
     ("_WKWebsiteDataTypeCookies", s_wk_cookies),
     ("_WKWebsiteDataTypeDiskCache", s_wk_disk_cache),
@@ -349,6 +357,38 @@ fn s_wk_session_storage(m: &mut Machine) -> GuestPtr {
 
 fn s_cm_extension_depth(m: &mut Machine) -> GuestPtr {
     string_cell(m, "Depth")
+}
+
+fn c_mpmediaitempropertyalbumtrackcount(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "albumTrackCount")
+}
+
+fn c_mpmediaitempropertyalbumtracknumber(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "albumTrackNumber")
+}
+
+fn c_mpmediaitempropertydisccount(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "discCount")
+}
+
+fn c_mpmediaitempropertydiscnumber(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "discNumber")
+}
+
+fn c_mpmediaitempropertyiscompilation(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "isCompilation")
+}
+
+fn c_mpmediaitempropertylyrics(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "lyrics")
+}
+
+fn c_nsstrikethroughstyleattributename(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSStrikethrough")
+}
+
+fn c_nsxmlparsererrordomain(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSXMLParserErrorDomain")
 }
 
 fn s_fg_color_attr(m: &mut Machine) -> GuestPtr {

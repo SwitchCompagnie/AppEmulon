@@ -68,6 +68,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_wmemchr", wmemchr),
     ("_wcstof", wcstof),
     ("_wcstol", wcstol),
+    ("_wcstoul", wcstoul),
     ("_swscanf", swscanf),
     ("_wcschr", wcschr),
     ("_wcsrchr", wcsrchr),
@@ -203,6 +204,26 @@ fn wcstof(m: &mut Machine) {
 
 fn wcstol(m: &mut Machine) {
     let (p, end, base): (GuestPtr, GuestPtr, i32) = m.args();
+    let (neg, v) = wide_integer(m, p, end, base);
+    let v = if neg { -v } else { v };
+    m.ret_i32(v.clamp(i32::MIN as i64, i32::MAX as i64) as i32);
+}
+
+fn wcstoul(m: &mut Machine) {
+    let (p, end, base): (GuestPtr, GuestPtr, i32) = m.args();
+    let (neg, v) = wide_integer(m, p, end, base);
+    let r = if v > u32::MAX as i64 {
+        super::set_errno(m, 34);
+        u32::MAX
+    } else if neg {
+        (v as u32).wrapping_neg()
+    } else {
+        v as u32
+    };
+    m.ret_u32(r);
+}
+
+fn wide_integer(m: &mut Machine, p: GuestPtr, end: GuestPtr, base: i32) -> (bool, i64) {
     let (s, lead) = wide_number_prefix(m, p);
     let chars: Vec<char> = s.chars().skip(lead as usize).collect();
     let mut i = 0;
@@ -227,8 +248,7 @@ fn wcstol(m: &mut Machine) {
         let used = if i == start { 0 } else { lead + i as u32 };
         m.mem_mut().write_u32(end, p + used * 4);
     }
-    let v = if neg { -v } else { v };
-    m.ret_i32(v.clamp(i32::MIN as i64, i32::MAX as i64) as i32);
+    (neg, v)
 }
 
 fn wchars(m: &Machine, p: GuestPtr) -> Vec<u32> {
