@@ -55,6 +55,30 @@ pub const DATA_BASE: GuestPtr = 0x0f10_0000;
 pub const DATA_END: GuestPtr = 0x1000_0000;
 pub const HEAP_BASE: GuestPtr = 0x1000_0000;
 pub const HEAP_END: GuestPtr = 0x3000_0000;
+
+pub fn heap_range(taken: &[(u64, u64)]) -> (GuestPtr, GuestPtr) {
+    const MB: u64 = 0x10_0000;
+    let (lo, hi) = (HEAP_BASE as u64, HEAP_END as u64);
+    let mut cuts: Vec<(u64, u64)> = taken.iter().filter(|(s, e)| *e > lo && *s < hi).map(|(s, e)| ((*s).max(lo), (*e).min(hi))).collect();
+    cuts.sort_unstable();
+    let mut gaps = Vec::new();
+    let mut at = lo;
+    for (s, e) in cuts {
+        if s > at {
+            gaps.push((at, s));
+        }
+        at = at.max(e);
+    }
+    if at < hi {
+        gaps.push((at, hi));
+    }
+    gaps.into_iter()
+        .map(|(s, e)| (s.div_ceil(MB) * MB, e / MB * MB))
+        .filter(|(s, e)| e > s)
+        .max_by_key(|(s, e)| e - s)
+        .map(|(s, e)| (s as GuestPtr, e as GuestPtr))
+        .unwrap_or((HEAP_BASE, HEAP_END))
+}
 pub const STACK_REGION_BASE: GuestPtr = 0x3000_0000;
 pub const MAIN_STACK_SIZE: u32 = 0x0010_0000;
 pub const THREAD_STACK_SIZE: u32 = 0x0008_0000;
@@ -180,16 +204,9 @@ impl Machine {
         }
         let mut cpu = Cpu::new()?;
         clock::restart();
-        let heap_base = image
-            .segments
-            .iter()
-            .filter(|s| s.vmsize > 0)
-            .map(|s| s.vmaddr + s.vmsize)
-            .filter(|end| *end > HEAP_BASE as u64 && *end < HEAP_END as u64)
-            .max()
-            .map(|end| (end as u32).div_ceil(0x10_0000) * 0x10_0000)
-            .unwrap_or(HEAP_BASE);
-        let heap = Allocator::new(heap_base, HEAP_END, cpu.mem_mut());
+        let taken: Vec<(u64, u64)> = image.segments.iter().filter(|s| s.vmsize > 0).map(|s| (s.vmaddr, s.vmaddr + s.vmsize)).collect();
+        let (heap_base, heap_end) = heap_range(&taken);
+        let heap = Allocator::new(heap_base, heap_end, cpu.mem_mut());
         let fs = fs::Fs::new(&bundle);
         let mut m = Machine {
             cpu,
@@ -831,4 +848,16 @@ pub trait GuestStruct: Sized + Copy {
 pub fn arg<T: GuestArg>(m: &Machine, index: u32) -> T {
     let mut c = ArgCursor::new(m, index);
     T::read(&mut c, m)
+}
+
+#[cfg(test)]
+mod heap_range_tests {
+    use super::{heap_range, HEAP_BASE, HEAP_END};
+
+    #[test]
+    fn heap_takes_the_largest_free_gap() {
+        assert_eq!(heap_range(&[(0x1000, 0x43f000)]), (HEAP_BASE, HEAP_END));
+        assert_eq!(heap_range(&[(0x2eff_0000, 0x2f00_0000)]), (HEAP_BASE, 0x2ef0_0000));
+        assert_eq!(heap_range(&[(0x1000, 0x1080_0000)]), (0x1080_0000, HEAP_END));
+    }
 }
