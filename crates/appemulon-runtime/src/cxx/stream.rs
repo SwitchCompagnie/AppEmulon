@@ -2738,6 +2738,84 @@ fn wos_insert_cstr(m: &mut Machine) {
     m.ret_u32(os);
 }
 
+fn wos_insert(m: &mut Machine) {
+    let (os, p, n): (GuestPtr, GuestPtr, i32) = m.args();
+    let ios = ios_of(m, os);
+    let n = n.max(0) as usize;
+    let mut chars: Vec<u32> = (0..n as u32).map(|i| m.mem().read_u32(p + i * 4)).collect();
+    let width = m.mem().read_i32(ios + IOS_WIDTH);
+    m.mem_mut().write_u32(ios + IOS_WIDTH, 0);
+    if width > 0 && (width as usize) > n {
+        let fill = if m.mem().read_u8(ios + IOS_FILL + 4) != 0 { m.mem().read_u32(ios + IOS_FILL) } else { b' ' as u32 };
+        let pad = vec![fill; width as usize - n];
+        let flags = m.mem().read_u32(ios + IOS_FLAGS);
+        chars = if flags & F_LEFT != 0 { [chars, pad].concat() } else { [pad, chars].concat() };
+    }
+    let bytes: Vec<u8> = chars.iter().flat_map(|c| c.to_le_bytes()).collect();
+    write_out(m, ios, &bytes);
+    m.ret_u32(os);
+}
+
+fn wos_write_narrow(m: &mut Machine, os: GuestPtr, body: Vec<u8>) {
+    let ios = ios_of(m, os);
+    let mut chars: Vec<u32> = body.iter().map(|b| *b as u32).collect();
+    let width = m.mem().read_i32(ios + IOS_WIDTH);
+    m.mem_mut().write_u32(ios + IOS_WIDTH, 0);
+    if width > 0 && (width as usize) > chars.len() {
+        let fill = if m.mem().read_u8(ios + IOS_FILL + 4) != 0 { m.mem().read_u32(ios + IOS_FILL) } else { b' ' as u32 };
+        let pad = vec![fill; width as usize - chars.len()];
+        let flags = m.mem().read_u32(ios + IOS_FLAGS);
+        chars = if flags & F_LEFT != 0 { [chars, pad].concat() } else { [pad, chars].concat() };
+    }
+    let bytes: Vec<u8> = chars.iter().flat_map(|c| c.to_le_bytes()).collect();
+    write_out(m, ios, &bytes);
+    m.ret_u32(os);
+}
+
+fn wos_insert_int(m: &mut Machine) {
+    let (os, v): (GuestPtr, i32) = m.args();
+    let ios = ios_of(m, os);
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let unsigned = if flags & (F_HEX | F_OCT) != 0 { Some(v as u32 as u64) } else { None };
+    let body = format_integer(m, ios, v as i128, unsigned);
+    wos_write_narrow(m, os, body);
+}
+
+fn wos_insert_uint(m: &mut Machine) {
+    let (os, v): (GuestPtr, u32) = m.args();
+    let ios = ios_of(m, os);
+    let body = format_integer(m, ios, v as i128, Some(v as u64));
+    wos_write_narrow(m, os, body);
+}
+
+fn wos_insert_longlong(m: &mut Machine) {
+    let (os, v): (GuestPtr, i64) = m.args();
+    let ios = ios_of(m, os);
+    let body = format_integer(m, ios, v as i128, Some(v as u64));
+    wos_write_narrow(m, os, body);
+}
+
+fn wos_insert_ulonglong(m: &mut Machine) {
+    let (os, v): (GuestPtr, u64) = m.args();
+    let ios = ios_of(m, os);
+    let body = format_integer(m, ios, v as i128, Some(v));
+    wos_write_narrow(m, os, body);
+}
+
+fn wos_insert_double(m: &mut Machine) {
+    let (os, v): (GuestPtr, f64) = m.args();
+    let ios = ios_of(m, os);
+    let body = format_float_for(m, ios, v);
+    wos_write_narrow(m, os, body);
+}
+
+fn wos_insert_float(m: &mut Machine) {
+    let (os, v): (GuestPtr, f32) = m.args();
+    let ios = ios_of(m, os);
+    let body = format_float_for(m, ios, v as f64);
+    wos_write_narrow(m, os, body);
+}
+
 fn wstringbuf_str(m: &mut Machine) {
     let (dest, buf): (GuestPtr, GuestPtr) = m.args();
     let ios = m.fw.cxx.streams.buf_to_ios.get(&buf).copied().unwrap_or(0);
@@ -2772,6 +2850,20 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt18basic_stringstreamIwSt11char_traitsIwESaIwEED1Ev", fstream_dtor),
     ("__ZNKSt15basic_stringbufIwSt11char_traitsIwESaIwEE3strEv", wstringbuf_str),
     ("__ZStlsIwSt11char_traitsIwEERSt13basic_ostreamIT_T0_ES6_PKc", wos_insert_cstr),
+    ("__ZSt16__ostream_insertIwSt11char_traitsIwEERSt13basic_ostreamIT_T0_ES6_PKS3_i", wos_insert),
+    ("__ZNSt13basic_ostreamIwSt11char_traitsIwEElsEi", wos_insert_int),
+    ("__ZNSt13basic_ostreamIwSt11char_traitsIwEElsEl", wos_insert_int),
+    ("__ZNSt13basic_ostreamIwSt11char_traitsIwEElsEj", wos_insert_uint),
+    ("__ZNSt13basic_ostreamIwSt11char_traitsIwEElsEm", wos_insert_uint),
+    ("__ZNSt13basic_ostreamIwSt11char_traitsIwEElsEx", wos_insert_longlong),
+    ("__ZNSt13basic_ostreamIwSt11char_traitsIwEElsEy", wos_insert_ulonglong),
+    ("__ZNSt13basic_ostreamIwSt11char_traitsIwEElsEd", wos_insert_double),
+    ("__ZNSt13basic_ostreamIwSt11char_traitsIwEElsEf", wos_insert_float),
+    ("__ZNSt13basic_ostreamIwSt11char_traitsIwEE9_M_insertIlEERS2_T_", wos_insert_int),
+    ("__ZNSt13basic_ostreamIwSt11char_traitsIwEE9_M_insertImEERS2_T_", wos_insert_uint),
+    ("__ZNSt13basic_ostreamIwSt11char_traitsIwEE9_M_insertIxEERS2_T_", wos_insert_longlong),
+    ("__ZNSt13basic_ostreamIwSt11char_traitsIwEE9_M_insertIyEERS2_T_", wos_insert_ulonglong),
+    ("__ZNSt13basic_ostreamIwSt11char_traitsIwEE9_M_insertIdEERS2_T_", wos_insert_double),
     ("__ZNSt8ios_base4InitC1Ev", ios_init_ctor),
     ("__ZNSt8ios_base4InitD1Ev", ios_init_dtor),
     ("__ZNSo3putEc", os_put),
