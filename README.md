@@ -68,7 +68,7 @@ Drag your files onto the launcher, then start any game with one click. Each one 
 
 **🖱️ Mouse, keyboard and controllers**<br>
 Clicks become touches, the button on the left turns the phone, the arrow keys tilt it, and typing works in text fields.
-A game controller tilts the phone and presses the spots you choose ([Controls](#controls)).
+A game controller tilts the phone and presses the spots you choose (press **F3** in the game window to map buttons).
 
 </td>
 <td>
@@ -138,65 +138,6 @@ Each game or app keeps its own save data. Everything AppEmulon stores lives in o
 | Windows | `%APPDATA%\AppEmulon` |
 | macOS | `~/Library/Application Support/AppEmulon` |
 | Linux | `~/.local/share/AppEmulon` |
-
-## 🎛️ Controls
-
-| On the phone | With mouse and keyboard | With a controller (Xbox, PlayStation, most USB/Bluetooth pads) |
-| --- | --- | --- |
-| Touch | Click and drag | A button you mapped (see below) |
-| Tilt left/right | Left/right arrow keys | Left stick or d-pad, left/right |
-| Tilt forward/back | | Left stick or d-pad, up/down |
-| Drag a finger | | Right stick moves a cursor, hold RT (or click the right stick) to touch |
-| Turn the phone | Button on the left or F2 | |
-
-Plug in a controller at any time; a short message appears when it connects.
-Buttons do nothing until you map them, and each game keeps its own mapping:
-
-1. In the game window, press **F3**.
-2. Press a controller button (or push the left stick), then click the spot on the screen it should touch.
-   Right-click instead removes that button's mapping, **Esc** cancels.
-3. Repeat for other buttons, then press **F3** again to play.
-
-A mapped d-pad direction touches its spot instead of tilting. A mapped left stick becomes an on-screen
-joystick: it moves a finger around the spot you clicked instead of tilting. Mappings are saved in
-`controllers\<app id>.txt` inside the AppEmulon folder. Buttons are named after the Xbox layout
-(A = Cross, B = Circle, X = Square, Y = Triangle on PlayStation pads).
-
-## 💾 Save states
-
-A save state freezes the whole running game and lets you jump back to that exact moment later.
-
-| To… | In the game window, press |
-| --- | --- |
-| Save to slot 1 | **F5** |
-| Load slot 1 | **F9** |
-| Save to slot 1, 2, 3 or 4 | **Shift+F5**, **Shift+F6**, **Shift+F7**, **Shift+F8** |
-| Load slot 1, 2, 3 or 4 | **Shift+F9**, **Shift+F10**, **Shift+F11**, **Shift+F12** |
-
-A message at the top of the game confirms each save and load, or says why it could not be done.
-States are stored in `states\<app id>\slotN.state` inside the AppEmulon folder.
-
-How it works:
-
-- **What is saved**: the emulated memory, every CPU and thread register, the memory allocator, the
-  Objective-C runtime and the state of every emulated framework (UIKit, Foundation, Core Foundation,
-  OpenGL ES, audio, timers, run loops…), plus a copy of the game's own files (`Documents`, `Library`,
-  `tmp`), so files on disk always match the game's memory. The file is compressed and starts with
-  the AppEmulon version and a fingerprint of the exact emulator build.
-- **What is rebuilt on load**: AppEmulon starts a fresh machine, puts the saved files and memory back,
-  then rebuilds what lives outside the emulator: OpenGL ES textures, buffers, renderbuffers,
-  framebuffers, shaders and programs are read back from the GPU when saving and re-created under their
-  original names in a new OpenGL context; sound restarts from the saved playback positions; open files
-  and SQLite databases are reopened at the same place; network connections come back closed (the game
-  sees a lost connection).
-- **When saving waits**: the game is saved between two turns of its main loop, so a save happens a few
-  milliseconds after the key press. A game stuck in a nested loop or a long loading step cannot be
-  saved; the message says so.
-- **What refuses to save**, with a message naming the reason: a running camera or microphone, a video
-  being decoded, an open zlib stream, a CommonCrypto digest in progress, an SQLite query in the middle
-  of its results, an in-memory SQLite database, 3D or integer textures, more than 512 MB of game files.
-- **Compatibility**: a state only loads in the same AppEmulon build that made it, and only for the
-  same game. Loading a state also puts the game's files back as they were when it was saved.
 
 ## 🧩 When a game or app does not work
 
