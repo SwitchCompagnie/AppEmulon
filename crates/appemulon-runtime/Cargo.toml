@@ -10,7 +10,7 @@ appemulon-macho.workspace = true
 appemulon-host.workspace = true
 flate2 = "1"
 ttf-parser = "0.25"
-jpeg-encoder = "0.6"
+jpeg-encoder = "0.7"
 jpeg-decoder = { version = "0.3.2", default-features = false }
 cpal = "0.18"
 symphonia = { version = "0.5.5", default-features = false, features = ["mp3", "wav", "pcm", "aac", "adpcm"] }
