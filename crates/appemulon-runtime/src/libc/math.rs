@@ -542,6 +542,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_exp2f", exp2f),
     ("_modff", modff),
     ("_rint", rint),
+    ("_nearbyint", rint),
     ("_rintf", rintf),
     ("___exp10", exp10),
     ("___exp10f", exp10f),

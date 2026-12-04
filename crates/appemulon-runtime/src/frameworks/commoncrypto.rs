@@ -11,6 +11,8 @@ pub struct State {
     #[serde(with = "crate::savestate::idle_digest")]
     sha256: HashMap<GuestPtr, sha2::Sha256>,
     #[serde(with = "crate::savestate::idle_digest")]
+    sha512: HashMap<GuestPtr, sha2::Sha512>,
+    #[serde(with = "crate::savestate::idle_digest")]
     md5: HashMap<GuestPtr, md5::Md5>,
     hmac: HashMap<GuestPtr, (u32, Vec<u8>, Vec<u8>)>,
     cryptors: HashMap<GuestPtr, Cryptor>,
@@ -156,6 +158,32 @@ fn sha256_final(m: &mut Machine) {
     let (out, ctx): (GuestPtr, GuestPtr) = m.args();
     let Some(h) = m.fw.crypto.sha256.remove(&ctx) else {
         m.crash("CC_SHA256_Final on a context that was not initialised with CC_SHA256_Init");
+    };
+    let d = h.finalize();
+    m.mem_mut().write_bytes(out, &d);
+    m.ret_i32(1);
+}
+
+fn sha512_init(m: &mut Machine) {
+    let (ctx,): (GuestPtr,) = m.args();
+    m.fw.crypto.sha512.insert(ctx, sha2::Sha512::new());
+    m.ret_i32(1);
+}
+
+fn sha512_update(m: &mut Machine) {
+    let (ctx, data, len): (GuestPtr, GuestPtr, u32) = m.args();
+    let bytes = if len == 0 { Vec::new() } else { m.mem().bytes(data, len).to_vec() };
+    match m.fw.crypto.sha512.get_mut(&ctx) {
+        Some(h) => h.update(&bytes),
+        None => m.crash("CC_SHA512_Update on a context that was not initialised with CC_SHA512_Init"),
+    }
+    m.ret_i32(1);
+}
+
+fn sha512_final(m: &mut Machine) {
+    let (out, ctx): (GuestPtr, GuestPtr) = m.args();
+    let Some(h) = m.fw.crypto.sha512.remove(&ctx) else {
+        m.crash("CC_SHA512_Final on a context that was not initialised with CC_SHA512_Init");
     };
     let d = h.finalize();
     m.mem_mut().write_bytes(out, &d);
@@ -517,6 +545,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CC_SHA1_Final", sha1_final),
     ("_CC_SHA256", cc_sha256),
     ("_CC_SHA256_Init", sha256_init),
+    ("_CC_SHA512_Init", sha512_init),
+    ("_CC_SHA512_Update", sha512_update),
+    ("_CC_SHA512_Final", sha512_final),
     ("_CC_SHA256_Update", sha256_update),
     ("_CC_SHA256_Final", sha256_final),
     ("_CCCrypt", crypt),

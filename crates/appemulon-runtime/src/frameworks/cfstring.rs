@@ -234,7 +234,15 @@ fn string_normalize(m: &mut Machine) {
     objc::release(m, n);
 }
 
+fn string_create_by_combining(m: &mut Machine) {
+    let (_alloc, array, sep): (u32, Id, Id) = m.args();
+    let r = msg(m, array, "componentsJoinedByString:", &[sep]);
+    let r = objc::retain(m, r);
+    m.ret_u32(r);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_CFStringCreateByCombiningStrings", string_create_by_combining),
     ("_CFStringAppend", string_append),
     ("_CFStringAppendCString", string_append_cstring),
     ("_CFStringAppendFormat", string_append_format),

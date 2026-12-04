@@ -517,6 +517,7 @@ pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[
     ("_UIGraphicsGetImageFromCurrentImageContext", ui_image_from_context),
     ("_UIGraphicsEndImageContext", ui_end_image_context),
     ("_UIAccessibilityIsVoiceOverRunning", voice_over_running),
+    ("_UIAccessibilityPostNotification", accessibility_post_notification),
     ("_CGColorCreateWithPattern", color_create_with_pattern),
 ];
 
@@ -654,6 +655,10 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("dealloc", dealloc),
     ],
 }];
+
+fn accessibility_post_notification(m: &mut Machine) {
+    let (_notification, _argument): (u32, u32) = m.args();
+}
 
 fn voice_over_running(m: &mut Machine) {
     m.ret_bool(false);

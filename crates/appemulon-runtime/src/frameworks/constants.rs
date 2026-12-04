@@ -31,6 +31,50 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSFilePosixPermissions", s_file_posix),
     ("_NSFontAttributeName", s_font_attr),
     ("_NSForegroundColorAttributeName", s_fg_color_attr),
+    ("_kUTTypeUTF8PlainText", c_kuttypeutf8plaintext),
+    ("_kUTTypeVideo", c_kuttypevideo),
+    ("_UIContentSizeCategoryMedium", c_uicontentsizecategorymedium),
+    ("_UIContentSizeCategorySmall", c_uicontentsizecategorysmall),
+    ("_UIPasteboardChangedNotification", c_uipasteboardchangednotification),
+    ("_UIPasteboardChangedTypesAddedKey", c_uipasteboardchangedtypesaddedkey),
+    ("_AVMediaTypeText", c_avmediatypetext),
+    ("_AVMediaTypeSubtitle", c_avmediatypesubtitle),
+    ("_NSThreadWillExitNotification", c_nsthreadwillexitnotification),
+    ("_kCFNumberFormatterCurrencyCode", c_kcfnumberformattercurrencycode),
+    ("_kCFNumberFormatterCurrencyDecimalSeparator", c_kcfnumberformattercurrencydecimalseparator),
+    ("_kCFDateFormatterStandaloneMonthSymbols", c_kcfdateformatterstandalonemonthsymbols),
+    ("_kCFDateFormatterVeryShortStandaloneWeekdaySymbols", c_kcfdateformatterveryshortstandaloneweekdaysymbols),
+    ("_NSURLPathKey", c_nsurlpathkey),
+    ("_NSURLSessionDownloadTaskResumeData", c_nsurlsessiondownloadtaskresumedata),
+    ("_kCAFillModeBackwards", c_kcafillmodebackwards),
+    ("_AVFoundationErrorDomain", c_avfoundationerrordomain),
+    ("_NSLocaleVariantCode", c_nslocalevariantcode),
+    ("_UIApplicationOpenSettingsURLString", c_uiapplicationopensettingsurlstring),
+    ("_NSKeyValueChangeIndexesKey", c_nskeyvaluechangeindexeskey),
+    ("_NSManagedObjectContextObjectsDidChangeNotification", c_nsmanagedobjectcontextobjectsdidchangenotification),
+    ("_NSManagedObjectContextWillSaveNotification", c_nsmanagedobjectcontextwillsavenotification),
+    ("_UIImagePickerControllerReferenceURL", c_uiimagepickercontrollerreferenceurl),
+    ("_MPMediaItemPropertyPlayCount", c_mpmediaitempropertyplaycount),
+    ("_MPMediaItemPropertyLastPlayedDate", c_mpmediaitempropertylastplayeddate),
+    ("_UIApplicationLaunchOptionsNewsstandDownloadsKey", c_uiapplicationlaunchoptionsnewsstanddownloadskey),
+    ("_NSDocumentTypeDocumentAttribute", c_nsdocumenttypedocumentattribute),
+    ("_NSHTMLTextDocumentType", c_nshtmltextdocumenttype),
+    ("_UIApplicationBackgroundRefreshStatusDidChangeNotification", c_uiapplicationbackgroundrefreshstatusdidchangenotification),
+    ("_kCVImageBufferYCbCrMatrixKey", c_kcvimagebufferycbcrmatrixkey),
+    ("_kCVImageBufferYCbCrMatrix_ITU_R_601_4", c_kcvimagebufferycbcrmatrix_itu_r_601_4),
+    ("_kCMSampleAttachmentKey_DisplayImmediately", c_kcmsampleattachmentkey_displayimmediately),
+    ("_kCMSampleAttachmentKey_DoNotDisplay", c_kcmsampleattachmentkey_donotdisplay),
+    ("_UIActivityTypeAddToReadingList", c_uiactivitytypeaddtoreadinglist),
+    ("_UIActivityTypePostToFlickr", c_uiactivitytypeposttoflickr),
+    ("_UIActivityTypePostToVimeo", c_uiactivitytypeposttovimeo),
+    ("_UIActivityTypePostToTencentWeibo", c_uiactivitytypeposttotencentweibo),
+    ("_UIAccessibilityTraitNone", c_uiaccessibilitytraitnone),
+    ("_UIAccessibilityTraitImage", c_uiaccessibilitytraitimage),
+    ("_UIAccessibilityTraitSelected", c_uiaccessibilitytraitselected),
+    ("_UIAccessibilityTraitStaticText", c_uiaccessibilitytraitstatictext),
+    ("_UIAccessibilityTraitStartsMediaSession", c_uiaccessibilitytraitstartsmediasession),
+    ("_UIAccessibilityScreenChangedNotification", c_uiaccessibilityscreenchangednotification),
+    ("_UIAccessibilityLayoutChangedNotification", c_uiaccessibilitylayoutchangednotification),
     ("_UIContentSizeCategoryExtraSmall", c_uicontentsizecategoryextrasmall),
     ("_UIContentSizeCategoryLarge", c_uicontentsizecategorylarge),
     ("_UIContentSizeCategoryExtraLarge", c_uicontentsizecategoryextralarge),
@@ -509,6 +553,192 @@ fn c_kcalinecapround(m: &mut Machine) -> GuestPtr {
 
 fn c_kcalinejoinmiter(m: &mut Machine) -> GuestPtr {
     string_cell(m, "miter")
+}
+
+fn c_kuttypeutf8plaintext(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "public.utf8-plain-text")
+}
+
+fn c_kuttypevideo(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "public.video")
+}
+
+fn c_uicontentsizecategorymedium(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UICTContentSizeCategoryM")
+}
+
+fn c_uicontentsizecategorysmall(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UICTContentSizeCategoryS")
+}
+
+fn c_uipasteboardchangednotification(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIPasteboardChangedNotification")
+}
+
+fn c_uipasteboardchangedtypesaddedkey(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIPasteboardChangedTypesAddedKey")
+}
+
+fn c_avmediatypetext(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "text")
+}
+
+fn c_avmediatypesubtitle(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "sbtl")
+}
+
+fn c_nsthreadwillexitnotification(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSThreadWillExitNotification")
+}
+
+fn c_kcfnumberformattercurrencycode(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterCurrencyCodeKey")
+}
+
+fn c_kcfnumberformattercurrencydecimalseparator(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterCurrencyDecimalSeparatorKey")
+}
+
+fn c_kcfdateformatterstandalonemonthsymbols(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFDateFormatterStandaloneMonthSymbolsKey")
+}
+
+fn c_kcfdateformatterveryshortstandaloneweekdaysymbols(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFDateFormatterVeryShortStandaloneWeekdaySymbolsKey")
+}
+
+fn c_nsurlpathkey(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "_NSURLPathKey")
+}
+
+fn c_nsurlsessiondownloadtaskresumedata(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLSessionDownloadTaskResumeData")
+}
+
+fn c_kcafillmodebackwards(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "backwards")
+}
+
+fn c_avfoundationerrordomain(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVFoundationErrorDomain")
+}
+
+fn c_nslocalevariantcode(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFLocaleVariantCodeKey")
+}
+
+fn c_uiapplicationopensettingsurlstring(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "app-settings:")
+}
+
+fn c_nskeyvaluechangeindexeskey(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "indexes")
+}
+
+fn c_nsmanagedobjectcontextobjectsdidchangenotification(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSObjectsChangedInManagingContextNotification")
+}
+
+fn c_nsmanagedobjectcontextwillsavenotification(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSManagingContextWillSaveChangesNotification")
+}
+
+fn c_uiimagepickercontrollerreferenceurl(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIImagePickerControllerReferenceURL")
+}
+
+fn c_mpmediaitempropertyplaycount(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "playCount")
+}
+
+fn c_mpmediaitempropertylastplayeddate(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "lastPlayedDate")
+}
+
+fn c_uiapplicationlaunchoptionsnewsstanddownloadskey(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationLaunchOptionsNewsstandDownloadsKey")
+}
+
+fn c_nsdocumenttypedocumentattribute(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "DocumentType")
+}
+
+fn c_nshtmltextdocumenttype(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSHTML")
+}
+
+fn c_uiapplicationbackgroundrefreshstatusdidchangenotification(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIApplicationBackgroundRefreshStatusDidChangeNotification")
+}
+
+fn c_kcvimagebufferycbcrmatrixkey(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "CVImageBufferYCbCrMatrix")
+}
+
+fn c_kcvimagebufferycbcrmatrix_itu_r_601_4(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "ITU_R_601_4")
+}
+
+fn c_kcmsampleattachmentkey_displayimmediately(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "DisplayImmediately")
+}
+
+fn c_kcmsampleattachmentkey_donotdisplay(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "DoNotDisplay")
+}
+
+fn c_uiactivitytypeaddtoreadinglist(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "com.apple.UIKit.activity.AddToReadingList")
+}
+
+fn c_uiactivitytypeposttoflickr(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "com.apple.UIKit.activity.PostToFlickr")
+}
+
+fn c_uiactivitytypeposttovimeo(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "com.apple.UIKit.activity.PostToVimeo")
+}
+
+fn c_uiactivitytypeposttotencentweibo(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "com.apple.UIKit.activity.TencentWeibo")
+}
+
+fn c_uiaccessibilitytraitnone(m: &mut Machine) -> GuestPtr {
+    let p = zero_block(m, 8);
+    m.mem_mut().write_bytes(p, &(0u64).to_le_bytes());
+    p
+}
+
+fn c_uiaccessibilitytraitimage(m: &mut Machine) -> GuestPtr {
+    let p = zero_block(m, 8);
+    m.mem_mut().write_bytes(p, &(4u64).to_le_bytes());
+    p
+}
+
+fn c_uiaccessibilitytraitselected(m: &mut Machine) -> GuestPtr {
+    let p = zero_block(m, 8);
+    m.mem_mut().write_bytes(p, &(8u64).to_le_bytes());
+    p
+}
+
+fn c_uiaccessibilitytraitstatictext(m: &mut Machine) -> GuestPtr {
+    let p = zero_block(m, 8);
+    m.mem_mut().write_bytes(p, &(64u64).to_le_bytes());
+    p
+}
+
+fn c_uiaccessibilitytraitstartsmediasession(m: &mut Machine) -> GuestPtr {
+    let p = zero_block(m, 8);
+    m.mem_mut().write_bytes(p, &(2048u64).to_le_bytes());
+    p
+}
+
+fn c_uiaccessibilityscreenchangednotification(m: &mut Machine) -> GuestPtr {
+    int_cell(m, 1000)
+}
+
+fn c_uiaccessibilitylayoutchangednotification(m: &mut Machine) -> GuestPtr {
+    int_cell(m, 1001)
 }
 
 fn s_fg_color_attr(m: &mut Machine) -> GuestPtr {

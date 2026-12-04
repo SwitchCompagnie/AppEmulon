@@ -34,6 +34,7 @@ fn data_get_bytes(m: &mut Machine) {
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_CFDataDeleteBytes", data_delete_bytes),
     ("_CFDataCreate", data_create),
     ("_CFDataGetBytePtr", data_get_byte_ptr),
     ("_CFDataGetLength", data_get_length),
@@ -51,6 +52,11 @@ fn data_create_mutable(m: &mut Machine) {
     let o = msg(m, cls, "alloc", &[]);
     let r = msg(m, o, "initWithCapacity:", &[cap]);
     m.ret_u32(r);
+}
+
+fn data_delete_bytes(m: &mut Machine) {
+    let (d, loc, len): (Id, u32, u32) = m.args();
+    msg(m, d, "replaceBytesInRange:withBytes:length:", &[loc, len, 0, 0]);
 }
 
 fn data_append_bytes(m: &mut Machine) {

@@ -687,6 +687,13 @@ fn atomic_or32(m: &mut Machine) {
     m.ret_u32(v);
 }
 
+fn atomic_or32_orig(m: &mut Machine) {
+    let (mask, p): (u32, GuestPtr) = m.args();
+    let old = m.mem().read_u32(p);
+    m.mem_mut().write_u32(p, old | mask);
+    m.ret_u32(old);
+}
+
 fn atomic_and32(m: &mut Machine) {
     let (mask, p): (u32, GuestPtr) = m.args();
     let v = m.mem().read_u32(p) & mask;
@@ -795,6 +802,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_OSAtomicCompareAndSwapPtrBarrier", atomic_cas32),
     ("_OSAtomicOr32", atomic_or32),
     ("_OSAtomicOr32Barrier", atomic_or32),
+    ("_OSAtomicOr32Orig", atomic_or32_orig),
+    ("_OSAtomicOr32OrigBarrier", atomic_or32_orig),
     ("_OSAtomicAnd32", atomic_and32),
     ("_OSAtomicAnd32Barrier", atomic_and32),
     ("_OSMemoryBarrier", memory_barrier),

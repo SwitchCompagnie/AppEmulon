@@ -217,7 +217,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFBundleGetValueForInfoDictionaryKey", bundle_get_value_for_key),
 ];
 
-pub const DATA: &[(&str, DataFn)] = &[("_kCFAllocatorDefault", allocator_default), ("_kCFAllocatorSystemDefault", allocator_default)];
+pub const DATA: &[(&str, DataFn)] = &[("_kCFAllocatorDefault", allocator_default), ("_kCFAllocatorSystemDefault", allocator_default), ("_kCFAllocatorMalloc", allocator_default)];
 
 pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[&[ClassTemplate {
     name: "__NSCFUUID",

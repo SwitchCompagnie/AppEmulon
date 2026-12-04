@@ -124,6 +124,8 @@ is_fn!(isxdigit, CTYPE_X);
 is_fn!(isalnum, CTYPE_A | CTYPE_D);
 is_fn!(ispunct, CTYPE_P);
 is_fn!(isprint, CTYPE_R);
+is_fn!(iscntrl, CTYPE_C);
+is_fn!(isgraph, CTYPE_G);
 
 fn digittoint(m: &mut Machine) {
     let (c,): (u32,) = m.args();
@@ -147,4 +149,6 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_isalnum", isalnum),
     ("_ispunct", ispunct),
     ("_isprint", isprint),
+    ("_iscntrl", iscntrl),
+    ("_isgraph", isgraph),
 ];

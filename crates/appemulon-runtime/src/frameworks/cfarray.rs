@@ -47,6 +47,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFArrayCreateMutable", array_create_mutable),
     ("_CFArrayCreateMutableCopy", array_create_mutable_copy),
     ("_CFArrayAppendValue", array_append),
+    ("_CFArrayAppendArray", array_append_array),
     ("_CFArrayRemoveAllValues", array_remove_all),
     ("_CFArrayRemoveValueAtIndex", array_remove_at),
     ("_CFArrayInsertValueAtIndex", array_insert_at),
@@ -165,6 +166,14 @@ fn array_create_mutable(m: &mut Machine) {
 fn array_append(m: &mut Machine) {
     let (a, v): (Id, u32) = m.args();
     msg(m, a, "addObject:", &[v]);
+}
+
+fn array_append_array(m: &mut Machine) {
+    let (a, other, loc, len): (Id, Id, u32, u32) = m.args();
+    for i in loc..loc + len {
+        let v = msg(m, other, "objectAtIndex:", &[i]);
+        msg(m, a, "addObject:", &[v]);
+    }
 }
 
 fn array_remove_all(m: &mut Machine) {
