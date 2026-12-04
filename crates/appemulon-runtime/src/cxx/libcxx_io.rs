@@ -22,6 +22,7 @@ const IOS_FILL: u32 = 76;
 const IOS_SIZE: u32 = 80;
 
 const SB_LOC: u32 = 4;
+const SB_EBACK: u32 = 8;
 const SB_GPTR: u32 = 12;
 const SB_EGPTR: u32 = 16;
 const SB_PPTR: u32 = 24;
@@ -32,6 +33,7 @@ const SLOT_SYNC: u32 = 6;
 const SLOT_XSGETN: u32 = 8;
 const SLOT_UNDERFLOW: u32 = 9;
 const SLOT_UFLOW: u32 = 10;
+const SLOT_PBACKFAIL: u32 = 11;
 const SLOT_XSPUTN: u32 = 12;
 const SLOT_OVERFLOW: u32 = 13;
 
@@ -1896,6 +1898,128 @@ fn parse_integral(a: &[u8], base: u32) -> Option<(bool, u128)> {
     Some((neg, v))
 }
 
+fn is_scan_integral(m: &mut Machine, this: GuestPtr, bits: u32, signed: bool) -> Option<u64> {
+    let ios = ios_of(m, this);
+    if !is_sentry(m, this, false) {
+        return None;
+    }
+    let flags = m.mem().read_u32(ios + IOS_FLAGS);
+    let base = int_base(flags);
+    let mut sb = m.mem().read_u32(ios + IOS_RDBUF);
+    let a = scan_integral(m, &mut sb, base);
+    let mut err = 0;
+    let value = if signed { to_signed(&a, base, bits, &mut err) as u64 } else { to_unsigned(&a, base, bits, &mut err) as u64 };
+    if sb == 0 {
+        err |= EOFBIT;
+    }
+    if err != 0 {
+        setstate(m, ios, err);
+    }
+    Some(value)
+}
+
+fn is_uint(m: &mut Machine) {
+    let (this, out): (GuestPtr, GuestPtr) = m.args();
+    if let Some(v) = is_scan_integral(m, this, 32, false) {
+        m.mem_mut().write_u32(out, v as u32);
+    }
+    m.ret_u32(this);
+}
+
+fn is_long_long(m: &mut Machine) {
+    let (this, out): (GuestPtr, GuestPtr) = m.args();
+    if let Some(v) = is_scan_integral(m, this, 64, true) {
+        m.mem_mut().write_bytes(out, &v.to_le_bytes());
+    }
+    m.ret_u32(this);
+}
+
+fn is_get_char(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    m.mem_mut().write_u32(this + 4, 0);
+    let ios = ios_of(m, this);
+    if !is_sentry(m, this, true) {
+        setstate(m, ios, FAILBIT);
+        m.ret_u32(EOF);
+        return;
+    }
+    let sb = m.mem().read_u32(ios + IOS_RDBUF);
+    let c = sbumpc(m, sb);
+    if c == EOF {
+        setstate(m, ios, FAILBIT | EOFBIT);
+    } else {
+        m.mem_mut().write_u32(this + 4, 1);
+    }
+    m.ret_u32(c);
+}
+
+fn is_peek(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    m.mem_mut().write_u32(this + 4, 0);
+    let ios = ios_of(m, this);
+    if !is_sentry(m, this, true) {
+        m.ret_u32(EOF);
+        return;
+    }
+    let sb = m.mem().read_u32(ios + IOS_RDBUF);
+    let c = sgetc(m, sb);
+    if c == EOF {
+        setstate(m, ios, EOFBIT);
+    }
+    m.ret_u32(c);
+}
+
+fn is_putback(m: &mut Machine) {
+    let (this, c): (GuestPtr, u32) = m.args();
+    m.mem_mut().write_u32(this + 4, 0);
+    let ios = ios_of(m, this);
+    let st = m.mem().read_u32(ios + IOS_STATE);
+    ios_clear_to(m, ios, st & !EOFBIT);
+    if !is_sentry(m, this, true) {
+        setstate(m, ios, FAILBIT);
+        m.ret_u32(this);
+        return;
+    }
+    let sb = m.mem().read_u32(ios + IOS_RDBUF);
+    let g = m.mem().read_u32(sb + SB_GPTR);
+    let back = m.mem().read_u32(sb + SB_EBACK);
+    let ok = if g > back && m.mem().read_u8(g - 1) == c as u8 {
+        m.mem_mut().write_u32(sb + SB_GPTR, g - 1);
+        true
+    } else {
+        vcall(m, sb, SLOT_PBACKFAIL, &[c & 0xff]) != EOF
+    };
+    if !ok {
+        setstate(m, ios, BADBIT);
+    }
+    m.ret_u32(this);
+}
+
+fn is_ignore(m: &mut Machine) {
+    let (this, n, delim): (GuestPtr, i32, i32) = m.args();
+    m.mem_mut().write_u32(this + 4, 0);
+    let ios = ios_of(m, this);
+    if !is_sentry(m, this, true) {
+        m.ret_u32(this);
+        return;
+    }
+    let sb = m.mem().read_u32(ios + IOS_RDBUF);
+    let mut count = 0u32;
+    while n == i32::MAX || (count as i32) < n {
+        let c = sbumpc(m, sb);
+        if c == EOF {
+            setstate(m, ios, EOFBIT);
+            break;
+        }
+        count += 1;
+        if delim as u32 != EOF && c == delim as u32 & 0xff {
+            break;
+        }
+    }
+    m.mem_mut().write_u32(this + 4, count);
+    m.ret_u32(this);
+}
+
 fn is_int(m: &mut Machine) {
     let (this, out): (GuestPtr, GuestPtr) = m.args();
     let ios = ios_of(m, this);
@@ -2003,6 +2127,12 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED1Ev", is_d1),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED2Ev", stream_d2),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERi", is_int),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERj", is_uint),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERx", is_long_long),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE3getEv", is_get_char),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE4peekEv", is_peek),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE7putbackEc", is_putback),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE6ignoreEii", is_ignore),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", is_float),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE3putEc", os_put),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE5writeEPKci", os_write),
@@ -2194,5 +2324,33 @@ mod num_facet_tests {
         assert_eq!(b.read_u32(ios + IOS_STATE), 0);
         b.call_u32("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", &[os, out]);
         assert_eq!(b.read_u32(ios + IOS_STATE) & FAILBIT, FAILBIT);
+    }
+
+    #[test]
+    fn libcxx_istream_get_peek_putback_ignore_and_integers() {
+        let mut b = Bench::new();
+        let block = b.alloc(8 + IOS_SIZE);
+        let sb = b.alloc(SB_SIZE);
+        b.call_u32("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEEC2Ev", &[sb]);
+        b.call_u32("__ZNSt3__18ios_base4initEPv", &[block + 8, sb]);
+        let is = stream_object(&mut b, block + 8);
+        let ios = block + 8;
+        b.m.mem_mut().write_u32(ios + IOS_FLAGS, F_SKIPWS | F_DEC);
+        feed(&mut b, sb, "ab;cd 4000000000 -9000000000");
+        let p = "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE";
+        assert_eq!(b.call_u32(&format!("{p}3getEv"), &[is]), b'a' as u32);
+        assert_eq!(b.call_u32(&format!("{p}4peekEv"), &[is]), b'b' as u32);
+        b.call_u32(&format!("{p}7putbackEc"), &[is, b'a' as u32]);
+        assert_eq!(b.call_u32(&format!("{p}3getEv"), &[is]), b'a' as u32);
+        b.call_u32(&format!("{p}6ignoreEii"), &[is, 100, b';' as u32]);
+        assert_eq!(b.read_u32(is + 4), 2);
+        assert_eq!(b.call_u32(&format!("{p}3getEv"), &[is]), b'c' as u32);
+        b.call_u32(&format!("{p}6ignoreEii"), &[is, 1, b'x' as u32]);
+        let out = b.alloc(8);
+        b.call_u32(&format!("{p}rsERj"), &[is, out]);
+        assert_eq!(b.read_u32(out), 4_000_000_000);
+        b.call_u32(&format!("{p}rsERx"), &[is, out]);
+        assert_eq!(i64::from_le_bytes(b.read(out, 8).try_into().unwrap()), -9_000_000_000);
+        assert_eq!(b.read_u32(ios + IOS_STATE) & FAILBIT, 0);
     }
 }
