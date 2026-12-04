@@ -18,6 +18,13 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_NSVersionOfLinkTimeLibrary", version_of_link_time_library),
     ("_NSVersionOfRunTimeLibrary", version_of_link_time_library),
     ("_getsectdatafromheader_64", getsectdatafromheader_64),
+    ("_getsectbynamefromheader_64", getsectbynamefromheader_64),
+    ("_swap_fat_header", swap_fat_header),
+    ("_swap_fat_arch", swap_fat_arch),
+    ("_swap_mach_header", swap_mach_header),
+    ("_swap_load_command", swap_load_command),
+    ("_swap_segment_command", swap_segment_command),
+    ("_swap_section", swap_section),
     ("__NSGetExecutablePath", ns_get_executable_path),
     ("_getsectbynamefromheader", getsectbynamefromheader),
     ("_getsectdatafromheader", getsectdatafromheader),
@@ -169,6 +176,53 @@ fn getsectdatafromheader_64(m: &mut Machine) {
         m.mem_mut().write_bytes(size, &(len as u64).to_le_bytes());
     }
     m.ret_u32(addr);
+}
+
+fn getsectbynamefromheader_64(m: &mut Machine) {
+    let (mh, seg, sect): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let r = find_section_64(m, mh, seg, sect).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn swap_words(m: &mut Machine, p: GuestPtr, offsets: &[u32]) {
+    for o in offsets {
+        let v = m.mem().read_u32(p + o);
+        m.mem_mut().write_u32(p + o, v.swap_bytes());
+    }
+}
+
+fn swap_fat_header(m: &mut Machine) {
+    let (p, _order): (GuestPtr, u32) = m.args();
+    swap_words(m, p, &[0, 4]);
+}
+
+fn swap_fat_arch(m: &mut Machine) {
+    let (p, n, _order): (GuestPtr, u32, u32) = m.args();
+    for i in 0..n {
+        swap_words(m, p + i * 20, &[0, 4, 8, 12, 16]);
+    }
+}
+
+fn swap_mach_header(m: &mut Machine) {
+    let (p, _order): (GuestPtr, u32) = m.args();
+    swap_words(m, p, &[0, 4, 8, 12, 16, 20, 24]);
+}
+
+fn swap_load_command(m: &mut Machine) {
+    let (p, _order): (GuestPtr, u32) = m.args();
+    swap_words(m, p, &[0, 4]);
+}
+
+fn swap_segment_command(m: &mut Machine) {
+    let (p, _order): (GuestPtr, u32) = m.args();
+    swap_words(m, p, &[0, 4, 24, 28, 32, 36, 40, 44, 48, 52]);
+}
+
+fn swap_section(m: &mut Machine) {
+    let (p, n, _order): (GuestPtr, u32, u32) = m.args();
+    for i in 0..n {
+        swap_words(m, p + i * 68, &[32, 36, 40, 44, 48, 52, 56, 60, 64]);
+    }
 }
 
 fn find_section_64(m: &Machine, mh: GuestPtr, seg: GuestPtr, sect: GuestPtr) -> Option<GuestPtr> {

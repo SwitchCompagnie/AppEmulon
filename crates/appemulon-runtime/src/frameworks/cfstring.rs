@@ -241,7 +241,45 @@ fn string_create_by_combining(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+const WINDOWS_CODEPAGES: &[(u32, u32)] = &[
+    (0x0000_0000, 10000),
+    (0x0000_0600, 20127),
+    (0x0000_0201, 28591),
+    (0x0000_0202, 28592),
+    (0x0000_0500, 1252),
+    (0x0000_0501, 1250),
+    (0x0000_0502, 1251),
+    (0x0000_0503, 1253),
+    (0x0000_0504, 1254),
+    (0x0000_0505, 1255),
+    (0x0000_0506, 1256),
+    (0x0000_0507, 1257),
+    (0x0000_0508, 1258),
+    (0x0000_0A01, 932),
+    (0x0000_0A03, 950),
+    (0x0000_0422, 936),
+    (0x0000_0632, 54936),
+    (0x0000_0940, 51949),
+    (0x0800_0100, 65001),
+    (0x1400_0100, 1200),
+    (0x1000_0100, 1201),
+];
+
+fn encoding_to_windows_codepage(m: &mut Machine) {
+    let (e,): (u32,) = m.args();
+    let r = WINDOWS_CODEPAGES.iter().find(|(enc, _)| *enc == e).map(|(_, cp)| *cp).unwrap_or(u32::MAX);
+    m.ret_u32(r);
+}
+
+fn windows_codepage_to_encoding(m: &mut Machine) {
+    let (cp,): (u32,) = m.args();
+    let r = WINDOWS_CODEPAGES.iter().find(|(_, c)| *c == cp).map(|(enc, _)| *enc).unwrap_or(u32::MAX);
+    m.ret_u32(r);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_CFStringConvertEncodingToWindowsCodepage", encoding_to_windows_codepage),
+    ("_CFStringConvertWindowsCodepageToEncoding", windows_codepage_to_encoding),
     ("_CFStringCreateByCombiningStrings", string_create_by_combining),
     ("_CFStringAppend", string_append),
     ("_CFStringAppendCString", string_append_cstring),

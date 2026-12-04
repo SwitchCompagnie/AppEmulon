@@ -520,22 +520,7 @@ fn method_get_number_of_arguments(m: &mut Machine) {
 }
 
 fn encoded_argument_count(t: &[u8]) -> u32 {
-    let mut i = 0;
-    let mut items = 0u32;
-    while i < t.len() {
-        while i < t.len() && b"rnNoORV".contains(&t[i]) {
-            i += 1;
-        }
-        if i >= t.len() {
-            break;
-        }
-        i = skip_type(t, i);
-        while i < t.len() && (t[i].is_ascii_digit() || t[i] == b'-' || t[i] == b'+') {
-            i += 1;
-        }
-        items += 1;
-    }
-    items.saturating_sub(1)
+    (encoded_types(t).len() as u32).saturating_sub(1)
 }
 
 fn skip_type(t: &[u8], i: usize) -> usize {
@@ -582,6 +567,49 @@ fn ns_copy_object(m: &mut Machine) {
         m.mem_mut().write_bytes(copy + 4, &bytes);
     }
     m.ret_u32(copy);
+}
+
+fn copy_type_to(m: &mut Machine, t: &[u8], out: GuestPtr, len: u32) {
+    if out == 0 || len == 0 {
+        return;
+    }
+    let n = t.len().min(len as usize - 1);
+    m.mem_mut().write_bytes(out, &t[..n]);
+    m.mem_mut().fill(out + n as u32, 0, len - n as u32);
+}
+
+fn encoded_types(t: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < t.len() {
+        let start = i;
+        while i < t.len() && b"rnNoORV".contains(&t[i]) {
+            i += 1;
+        }
+        if i >= t.len() {
+            break;
+        }
+        i = skip_type(t, i);
+        out.push(t[start..i].to_vec());
+        while i < t.len() && (t[i].is_ascii_digit() || t[i] == b'-' || t[i] == b'+') {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn method_get_return_type(m: &mut Machine) {
+    let (h, out, len): (GuestPtr, GuestPtr, u32) = m.args();
+    let types = if h == 0 { Vec::new() } else { m.mem().cstr_bytes(m.mem().read_u32(h + 4)).to_vec() };
+    let t = encoded_types(&types).into_iter().next().unwrap_or_default();
+    copy_type_to(m, &t, out, len);
+}
+
+fn method_get_argument_type(m: &mut Machine) {
+    let (h, index, out, len): (GuestPtr, u32, GuestPtr, u32) = m.args();
+    let types = if h == 0 { Vec::new() } else { m.mem().cstr_bytes(m.mem().read_u32(h + 4)).to_vec() };
+    let t = encoded_types(&types).into_iter().nth(index as usize + 1).unwrap_or_default();
+    copy_type_to(m, &t, out, len);
 }
 
 fn method_get_implementation(m: &mut Machine) {
@@ -1358,6 +1386,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_method_getName", method_get_name),
     ("_method_getDescription", method_get_description),
     ("_method_getTypeEncoding", method_get_type_encoding),
+    ("_method_getReturnType", method_get_return_type),
+    ("_method_getArgumentType", method_get_argument_type),
     ("_NSCopyObject", ns_copy_object),
     ("_method_getNumberOfArguments", method_get_number_of_arguments),
     ("_method_getImplementation", method_get_implementation),
@@ -1402,6 +1432,9 @@ mod tests {
         assert_eq!(super::encoded_argument_count(b"v8@0:4"), 2);
         assert_eq!(super::encoded_argument_count(b"v24@0:4{CGRect={CGPoint=ff}{CGSize=ff}}8"), 3);
         assert_eq!(super::encoded_argument_count(b"@16@0:4r^v8@\"NSString\"12"), 4);
+        let t = super::encoded_types(b"v24@0:4{CGRect={CGPoint=ff}{CGSize=ff}}8");
+        assert_eq!(t[0], b"v".to_vec());
+        assert_eq!(t[3], b"{CGRect={CGPoint=ff}{CGSize=ff}}".to_vec());
     }
 
     #[test]

@@ -594,6 +594,14 @@ fn sqlite3_libversion(m: &mut Machine) {
     m.ret_u32(p);
 }
 
+fn sqlite3_complete(m: &mut Machine) {
+    let (sql,): (GuestPtr,) = m.args();
+    let mut s = m.mem().cstr_bytes(sql).to_vec();
+    s.push(0);
+    let r = unsafe { ffi::sqlite3_complete(s.as_ptr().cast()) };
+    m.ret_i32(r);
+}
+
 fn sqlite3_bind_int(m: &mut Machine) {
     let (h, i, v): (GuestPtr, i32, i32) = m.args();
     let rc = match stmt_raw(m, h) {
@@ -1115,6 +1123,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_sqlite3_column_name", sqlite3_column_name),
     ("_sqlite3_column_decltype", sqlite3_column_decltype),
     ("_sqlite3_libversion", sqlite3_libversion),
+    ("_sqlite3_complete", sqlite3_complete),
     ("_sqlite3_open_v2", sqlite3_open_v2),
     ("_sqlite3_open", sqlite3_open),
     ("_sqlite3_busy_timeout", sqlite3_busy_timeout),

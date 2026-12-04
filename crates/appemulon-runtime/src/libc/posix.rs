@@ -739,6 +739,24 @@ fn memory_notification_level(m: &mut Machine) {
     m.ret_u32(0);
 }
 
+fn pid_for_task(m: &mut Machine) {
+    let (_task, out): (u32, GuestPtr) = m.args();
+    if out != 0 {
+        m.mem_mut().write_u32(out, 4242);
+    }
+    m.ret_i32(0);
+}
+
+fn setiopolicy_np(m: &mut Machine) {
+    let (iotype, scope, _policy): (i32, i32, i32) = m.args();
+    if iotype != 0 || !(0..=2).contains(&scope) {
+        super::set_errno(m, 22);
+        m.ret_i32(-1);
+        return;
+    }
+    m.ret_i32(0);
+}
+
 fn mlock(m: &mut Machine) {
     let (_addr, _len): (GuestPtr, u32) = m.args();
     m.ret_i32(0);
@@ -1179,6 +1197,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_getppid", getppid),
     ("_mprotect", mprotect),
     ("_mlock", mlock),
+    ("_pid_for_task", pid_for_task),
+    ("_setiopolicy_np", setiopolicy_np),
     ("_confstr", confstr),
     ("_OSMemoryNotificationCurrentLevel", memory_notification_level),
     ("_munlock", mlock),

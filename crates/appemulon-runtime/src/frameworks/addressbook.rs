@@ -553,6 +553,31 @@ fn multi_copy_value(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn multi_copy_all_values(m: &mut Machine) {
+    let (mv,): (Id,) = m.args();
+    let vals: Vec<Id> = multi(m, mv).entries.iter().map(|e| e.1).collect();
+    if vals.is_empty() {
+        m.ret_u32(0);
+        return;
+    }
+    let a = crate::foundation::array::new_array(m, &vals);
+    m.ret_u32(a);
+}
+
+fn multi_identifier_at(m: &mut Machine) {
+    let (mv, i): (Id, u32) = m.args();
+    let d = multi(m, mv);
+    let r = if (i as usize) < d.entries.len() { d.identifier(i as usize) } else { -1 };
+    m.ret_i32(r);
+}
+
+fn person_remove_image(m: &mut Machine) {
+    let (p, _err): (Id, GuestPtr) = m.args();
+    let old = std::mem::replace(&mut person(m, p).image, 0);
+    objc::release(m, old);
+    m.ret_bool(true);
+}
+
 fn multi_copy_label(m: &mut Machine) {
     let (mv, i): (Id, u32) = m.args();
     let v = multi(m, mv).entries.get(i as usize).map(|e| e.0);
@@ -763,6 +788,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_ABMultiValueCreateMutable", multi_create),
     ("_ABMultiValueAddValueAndLabel", multi_add),
     ("_ABMultiValueGetCount", multi_count),
+    ("_ABMultiValueCopyArrayOfAllValues", multi_copy_all_values),
+    ("_ABMultiValueGetIdentifierAtIndex", multi_identifier_at),
+    ("_ABPersonRemoveImageData", person_remove_image),
     ("_ABMultiValueGetIndexForIdentifier", multi_index_for_identifier),
     ("_ABRecordGetRecordID", record_get_id),
     ("_ABMultiValueCopyValueAtIndex", multi_copy_value),

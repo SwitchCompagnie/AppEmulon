@@ -12,6 +12,12 @@ fn locale_get_system(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn locale_create_copy(m: &mut Machine) {
+    let (_alloc, l): (u32, Id) = m.args();
+    let r = if l == 0 { 0 } else { objc::retain(m, l) };
+    m.ret_u32(r);
+}
+
 fn locale_copy_current(m: &mut Machine) {
     let cls = objc::class_named(m, "NSLocale");
     let l = msg(m, cls, "currentLocale", &[]);
@@ -70,6 +76,7 @@ fn locale_create(m: &mut Machine) {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFLocaleGetSystem", locale_get_system),
     ("_CFLocaleCopyCurrent", locale_copy_current),
+    ("_CFLocaleCreateCopy", locale_create_copy),
     ("_CFLocaleGetValue", locale_get_value),
     ("_CFLocaleGetIdentifier", locale_get_identifier),
     ("_CFLocaleCopyPreferredLanguages", locale_copy_preferred_languages),
