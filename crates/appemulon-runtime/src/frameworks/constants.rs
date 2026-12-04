@@ -31,6 +31,26 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSFilePosixPermissions", s_file_posix),
     ("_NSFontAttributeName", s_font_attr),
     ("_NSForegroundColorAttributeName", s_fg_color_attr),
+    ("_UIContentSizeCategoryExtraSmall", c_uicontentsizecategoryextrasmall),
+    ("_UIContentSizeCategoryLarge", c_uicontentsizecategorylarge),
+    ("_UIContentSizeCategoryExtraLarge", c_uicontentsizecategoryextralarge),
+    ("_UIContentSizeCategoryExtraExtraLarge", c_uicontentsizecategoryextraextralarge),
+    ("_UIContentSizeCategoryExtraExtraExtraLarge", c_uicontentsizecategoryextraextraextralarge),
+    ("_UIContentSizeCategoryAccessibilityMedium", c_uicontentsizecategoryaccessibilitymedium),
+    ("_UIContentSizeCategoryAccessibilityLarge", c_uicontentsizecategoryaccessibilitylarge),
+    ("_UIContentSizeCategoryAccessibilityExtraLarge", c_uicontentsizecategoryaccessibilityextralarge),
+    ("_UIContentSizeCategoryAccessibilityExtraExtraLarge", c_uicontentsizecategoryaccessibilityextraextralarge),
+    ("_UIContentSizeCategoryAccessibilityExtraExtraExtraLarge", c_uicontentsizecategoryaccessibilityextraextraextralarge),
+    ("_UIContentSizeCategoryDidChangeNotification", c_uicontentsizecategorydidchangenotification),
+    ("_NSMetadataUbiquitousItemDownloadingStatusCurrent", c_nsmetadataubiquitousitemdownloadingstatuscurrent),
+    ("_NSMetadataUbiquitousItemDownloadingStatusKey", c_nsmetadataubiquitousitemdownloadingstatuskey),
+    ("_NSMetadataUbiquitousItemIsDownloadingKey", c_nsmetadataubiquitousitemisdownloadingkey),
+    ("_NSMetadataUbiquitousItemIsUploadedKey", c_nsmetadataubiquitousitemisuploadedkey),
+    ("_NSMetadataUbiquitousItemIsUploadingKey", c_nsmetadataubiquitousitemisuploadingkey),
+    ("_NSSystemClockDidChangeNotification", c_nssystemclockdidchangenotification),
+    ("_UICollectionElementKindSectionHeader", c_uicollectionelementkindsectionheader),
+    ("_kCALineCapRound", c_kcalinecapround),
+    ("_kCALineJoinMiter", c_kcalinejoinmiter),
     ("_UIActivityTypeAirDrop", c_uiactivitytypeairdrop),
     ("_NSURLIsUbiquitousItemKey", c_nsurlisubiquitousitemkey),
     ("_NSMetadataUbiquitousItemIsDownloadedKey", c_nsmetadataubiquitousitemisdownloadedkey),
@@ -409,6 +429,86 @@ fn c_nsmetadataubiquitousitemisdownloadedkey(m: &mut Machine) -> GuestPtr {
 
 fn c_avplayeritemnewerrorlogentrynotification(m: &mut Machine) -> GuestPtr {
     string_cell(m, "AVPlayerItemNewErrorLogEntryNotification")
+}
+
+fn c_uicontentsizecategoryextrasmall(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UICTContentSizeCategoryXS")
+}
+
+fn c_uicontentsizecategorylarge(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UICTContentSizeCategoryL")
+}
+
+fn c_uicontentsizecategoryextralarge(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UICTContentSizeCategoryXL")
+}
+
+fn c_uicontentsizecategoryextraextralarge(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UICTContentSizeCategoryXXL")
+}
+
+fn c_uicontentsizecategoryextraextraextralarge(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UICTContentSizeCategoryXXXL")
+}
+
+fn c_uicontentsizecategoryaccessibilitymedium(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UICTContentSizeCategoryAccessibilityM")
+}
+
+fn c_uicontentsizecategoryaccessibilitylarge(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UICTContentSizeCategoryAccessibilityL")
+}
+
+fn c_uicontentsizecategoryaccessibilityextralarge(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UICTContentSizeCategoryAccessibilityXL")
+}
+
+fn c_uicontentsizecategoryaccessibilityextraextralarge(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UICTContentSizeCategoryAccessibilityXXL")
+}
+
+fn c_uicontentsizecategoryaccessibilityextraextraextralarge(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UICTContentSizeCategoryAccessibilityXXXL")
+}
+
+fn c_uicontentsizecategorydidchangenotification(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UIContentSizeCategoryDidChangeNotification")
+}
+
+fn c_nsmetadataubiquitousitemdownloadingstatuscurrent(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSMetadataUbiquitousItemDownloadingStatusCurrent")
+}
+
+fn c_nsmetadataubiquitousitemdownloadingstatuskey(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSMetadataUbiquitousItemDownloadingStatusKey")
+}
+
+fn c_nsmetadataubiquitousitemisdownloadingkey(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSMetadataUbiquitousItemIsDownloadingKey")
+}
+
+fn c_nsmetadataubiquitousitemisuploadedkey(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSMetadataUbiquitousItemIsUploadedKey")
+}
+
+fn c_nsmetadataubiquitousitemisuploadingkey(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSMetadataUbiquitousItemIsUploadingKey")
+}
+
+fn c_nssystemclockdidchangenotification(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSSystemClockDidChangeNotification")
+}
+
+fn c_uicollectionelementkindsectionheader(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UICollectionElementKindSectionHeader")
+}
+
+fn c_kcalinecapround(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "round")
+}
+
+fn c_kcalinejoinmiter(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "miter")
 }
 
 fn s_fg_color_attr(m: &mut Machine) -> GuestPtr {

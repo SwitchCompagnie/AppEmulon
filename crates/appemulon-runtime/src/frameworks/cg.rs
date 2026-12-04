@@ -4083,6 +4083,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGPathAddRect", cg_path_add_rect),
     ("_CGPathAddEllipseInRect", cg_path_add_ellipse),
     ("_CGPathGetBoundingBox", cg_path_bounding_box),
+    ("_CGPathGetPathBoundingBox", cg_path_bounding_box),
     ("_CGPathContainsPoint", cg_path_contains),
     ("_CGPathCreateCopy", cg_path_copy),
     ("_CGPathCreateMutableCopy", cg_path_copy),

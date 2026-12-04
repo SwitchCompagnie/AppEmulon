@@ -916,7 +916,13 @@ fn coordinate_is_valid(m: &mut Machine) {
     m.ret_bool(ok);
 }
 
-pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[("_CLLocationCoordinate2DIsValid", coordinate_is_valid)];
+fn coordinate_make(m: &mut Machine) {
+    let (dest, (lat, lon)): (GuestPtr, (f64, f64)) = m.args_stret();
+    m.mem_mut().write_bytes(dest, &lat.to_le_bytes());
+    m.mem_mut().write_bytes(dest + 8, &lon.to_le_bytes());
+}
+
+pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[("_CLLocationCoordinate2DIsValid", coordinate_is_valid), ("_CLLocationCoordinate2DMake", coordinate_make)];
 
 pub const DATA: &[(&str, DataFn)] = &[
     ("_kCLLocationAccuracyBestForNavigation", acc_best_nav),

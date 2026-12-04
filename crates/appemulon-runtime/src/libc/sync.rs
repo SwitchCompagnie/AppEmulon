@@ -382,6 +382,15 @@ fn cond_broadcast(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn condattr_setpshared(m: &mut Machine) {
+    let (_a, shared): (GuestPtr, i32) = m.args();
+    m.ret_i32(match shared {
+        2 => 0,
+        1 => 45,
+        _ => EINVAL,
+    });
+}
+
 fn condattr_noop(m: &mut Machine) {
     let (_a,): (GuestPtr,) = m.args();
     m.ret_i32(0);
@@ -745,6 +754,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_pthread_cond_signal", cond_signal),
     ("_pthread_cond_broadcast", cond_broadcast),
     ("_pthread_condattr_init", condattr_noop),
+    ("_pthread_condattr_setpshared", condattr_setpshared),
     ("_pthread_condattr_destroy", condattr_noop),
     ("_pthread_once", once),
     ("_pthread_attr_init", attr_init),
