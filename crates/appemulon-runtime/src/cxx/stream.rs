@@ -1145,8 +1145,17 @@ fn is_sentry_ctor(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn is_ignore_n(m: &mut Machine) {
+    let (is, n): (GuestPtr, i32) = m.args();
+    ignore_until(m, is, n, EOF);
+}
+
 fn is_ignore(m: &mut Machine) {
     let (is, n, delim): (GuestPtr, i32, i32) = m.args();
+    ignore_until(m, is, n, delim);
+}
+
+fn ignore_until(m: &mut Machine, is: GuestPtr, n: i32, delim: i32) {
     let ios = ios_of(m, is);
     set_gcount(m, is, 0);
     if state(m, ios) & (BADBIT | FAILBIT | EOFBIT) != 0 {
@@ -1271,6 +1280,20 @@ fn is_extract_int(m: &mut Machine) {
     if let Some(t) = extract_token(m, is, |t, c| number_char(t, c, false)) {
         match t.parse::<i32>() {
             Ok(v) => m.mem_mut().write_u32(out, v as u32),
+            Err(_) => {
+                let ios = ios_of(m, is);
+                add_state(m, ios, FAILBIT);
+            }
+        }
+    }
+    m.ret_u32(is);
+}
+
+fn is_extract_short(m: &mut Machine) {
+    let (is, out): (GuestPtr, GuestPtr) = m.args();
+    if let Some(t) = extract_token(m, is, |t, c| number_char(t, c, false)) {
+        match t.parse::<i16>() {
+            Ok(v) => m.mem_mut().write_u16(out, v as u16),
             Err(_) => {
                 let ios = ios_of(m, is);
                 add_state(m, ios, FAILBIT);
@@ -3058,6 +3081,11 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSirsERj", is_extract_uint),
     ("__ZNSirsERx", is_extract_longlong),
     ("__ZNSirsERi", is_extract_int),
+    ("__ZNSirsERs", is_extract_short),
+    ("__ZNSi10_M_extractIlEERSiRT_", is_extract_int),
+    ("__ZNSi6ignoreEi", is_ignore_n),
+    ("__ZNSolsEPKv", os_insert_pointer),
+    ("__ZNSt9basic_iosIwSt11char_traitsIwEE5clearESt12_Ios_Iostate", ios_clear),
     ("__ZNSi10_M_extractIdEERSiRT_", is_extract_double),
     ("__ZNSi10_M_extractIfEERSiRT_", is_extract_float),
     ("__ZNSi10_M_extractIbEERSiRT_", is_extract_bool),

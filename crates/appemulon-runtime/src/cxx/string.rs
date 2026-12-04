@@ -702,6 +702,58 @@ fn replace_str(m: &mut Machine) {
     m.ret_u32(s);
 }
 
+fn scan_set(hay: &[u8], set: &[u8], pos: u32, member: bool, last: bool) -> u32 {
+    if hay.is_empty() {
+        return NPOS;
+    }
+    let hit = |c: &u8| set.contains(c) == member;
+    let r = if last {
+        let start = (pos as usize).min(hay.len() - 1);
+        (0..=start).rev().find(|&i| hit(&hay[i]))
+    } else {
+        (pos as usize..hay.len()).find(|&i| hit(&hay[i]))
+    };
+    r.map(|i| i as u32).unwrap_or(NPOS)
+}
+
+fn find_first_of_cstr(m: &mut Machine) {
+    let (s, c, pos): (GuestPtr, GuestPtr, u32) = m.args();
+    let hay = contents(m, s);
+    let set = m.mem().cstr_bytes(c).to_vec();
+    m.ret_u32(scan_set(&hay, &set, pos, true, false));
+}
+
+fn find_first_not_of_cstr(m: &mut Machine) {
+    let (s, c, pos): (GuestPtr, GuestPtr, u32) = m.args();
+    let hay = contents(m, s);
+    let set = m.mem().cstr_bytes(c).to_vec();
+    m.ret_u32(scan_set(&hay, &set, pos, false, false));
+}
+
+fn find_last_not_of_cstr(m: &mut Machine) {
+    let (s, c, pos): (GuestPtr, GuestPtr, u32) = m.args();
+    let hay = contents(m, s);
+    let set = m.mem().cstr_bytes(c).to_vec();
+    m.ret_u32(scan_set(&hay, &set, pos, false, true));
+}
+
+fn find_last_not_of_str(m: &mut Machine) {
+    let (s, o, pos): (GuestPtr, GuestPtr, u32) = m.args();
+    let hay = contents(m, s);
+    let set = contents(m, o);
+    m.ret_u32(scan_set(&hay, &set, pos, false, true));
+}
+
+fn insert_str(m: &mut Machine) {
+    let (s, pos, o): (GuestPtr, u32, GuestPtr) = m.args();
+    if pos > length(m, s) {
+        super::except::throw_std(m, "St12out_of_range", "basic_string::insert");
+    }
+    let bytes = contents(m, o);
+    replace_bytes(m, s, pos, 0, &bytes);
+    m.ret_u32(s);
+}
+
 fn set_bytes(m: &Machine, p: GuestPtr, n: u32) -> Vec<u8> {
     m.mem().bytes(p, n).to_vec()
 }
@@ -921,6 +973,11 @@ fn ctor_default(m: &mut Machine) {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSs12find_last_ofEPKcm", find_last_of_cstr),
+    ("__ZNKSs13find_first_ofEPKcm", find_first_of_cstr),
+    ("__ZNKSs17find_first_not_ofEPKcm", find_first_not_of_cstr),
+    ("__ZNKSs16find_last_not_ofEPKcm", find_last_not_of_cstr),
+    ("__ZNKSs16find_last_not_ofERKSsm", find_last_not_of_str),
+    ("__ZNSs6insertEmRKSs", insert_str),
     ("__ZNKSs12find_last_ofEPKcmm", find_last_of_n),
     ("__ZNKSs13find_first_ofEPKcmm", find_first_of_n),
     ("__ZNKSs17find_first_not_ofEPKcmm", find_first_not_of_n),

@@ -2020,6 +2020,78 @@ fn is_ignore(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn is_long(m: &mut Machine) {
+    let (this, out): (GuestPtr, GuestPtr) = m.args();
+    if let Some(v) = is_scan_integral(m, this, 32, true) {
+        m.mem_mut().write_u32(out, v as u32);
+    }
+    m.ret_u32(this);
+}
+
+fn is_ushort(m: &mut Machine) {
+    let (this, out): (GuestPtr, GuestPtr) = m.args();
+    if let Some(v) = is_scan_integral(m, this, 16, false) {
+        m.mem_mut().write_u16(out, v as u16);
+    }
+    m.ret_u32(this);
+}
+
+fn is_ulonglong(m: &mut Machine) {
+    let (this, out): (GuestPtr, GuestPtr) = m.args();
+    if let Some(v) = is_scan_integral(m, this, 64, false) {
+        m.mem_mut().write_bytes(out, &v.to_le_bytes());
+    }
+    m.ret_u32(this);
+}
+
+fn is_bool(m: &mut Machine) {
+    let (this, out): (GuestPtr, GuestPtr) = m.args();
+    let ios = ios_of(m, this);
+    if m.mem().read_u32(ios + IOS_FLAGS) & F_BOOLALPHA != 0 {
+        m.crash("reading a bool with std::boolalpha from a libc++ istream is not implemented yet");
+    }
+    if let Some(v) = is_scan_integral(m, this, 32, true) {
+        if v as i64 == 0 || v as i64 == 1 {
+            m.mem_mut().write_u8(out, v as u8);
+        } else {
+            m.mem_mut().write_u8(out, 1);
+            setstate(m, ios, FAILBIT);
+        }
+    }
+    m.ret_u32(this);
+}
+
+fn is_double(m: &mut Machine) {
+    let (this, out): (GuestPtr, GuestPtr) = m.args();
+    let ios = ios_of(m, this);
+    if !is_sentry(m, this, false) {
+        m.ret_u32(this);
+        return;
+    }
+    let mut sb = m.mem().read_u32(ios + IOS_RDBUF);
+    let a = scan_float(m, &mut sb);
+    let mut err = 0;
+    let value = parse_float_atoms(&a, &mut err);
+    if sb == 0 {
+        err |= EOFBIT;
+    }
+    m.mem_mut().write_bytes(out, &value.to_le_bytes());
+    if err != 0 {
+        setstate(m, ios, err);
+    }
+    m.ret_u32(this);
+}
+
+fn os_ulonglong(m: &mut Machine) {
+    let (os, v): (GuestPtr, u64) = m.args();
+    insert_formatted(m, os, |f, _| (format_int(f, None, v), true));
+}
+
+fn os_pointer(m: &mut Machine) {
+    let (os, v): (GuestPtr, u32) = m.args();
+    insert_formatted(m, os, |_, _| (format!("{v:#x}").into_bytes(), true));
+}
+
 fn is_int(m: &mut Machine) {
     let (this, out): (GuestPtr, GuestPtr) = m.args();
     let ios = ios_of(m, this);
@@ -2127,6 +2199,13 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED1Ev", is_d1),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED2Ev", stream_d2),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERi", is_int),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERl", is_long),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERt", is_ushort),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERy", is_ulonglong),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERb", is_bool),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERd", is_double),
+    ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEy", os_ulonglong),
+    ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEElsEPKv", os_pointer),
     ("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE7seekoffExNS_8ios_base7seekdirEj", sb_seek_fail),
     ("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE7seekposENS_4fposI11__mbstate_tEEj", sb_seek_fail),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERj", is_uint),
