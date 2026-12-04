@@ -93,12 +93,12 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Call of Duty | 1.4.1 | 3/10 | Reaches its title or menus | auto | 253: `_ACFacebookAppIdKey`, `_ACFacebookPermissionsKey`, … |
 | Circus Atari | 1.4.0 | 3/10 | Reaches its title or menus | auto | 46: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Victory Day | 1.2.7 | 3/10 | Reaches its title or menus | auto |  |
-| Men in Black 3 | 1.0.0 | 3/10 | Reaches its title or menus | auto | 41: `_CFReadStreamCreateWithFile`, `_UIPasteboardChangedNotification`, … |
+| Men in Black 3 | 1.0.0 | 3/10 | Reaches its title or menus | auto | 38: `_CFReadStreamCreateWithFile`, `@selector(ErrorMessage)`, … |
 | James Bond: World of Espionage | 0.1.0 | 3/10 | Reaches its title or menus | auto | 352: `_CFStringTokenizerAdvanceToNextToken`, `_CFStringTokenizerCopyBestStringLanguage`, … |
 | Transformers: Alliance 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Transformers: Alliance 3 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Transformers: Defiance 1 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
-| StormBorn | 4.39.109 | 3/10 | Reaches its title or menus | auto | 421: `_CMAudioFormatDescriptionGetRichestDecodableFormat`, `_CVMetalTextureCacheCreate`, … |
+| StormBorn | 4.39.109 | 3/10 | Reaches its title or menus | auto | 420: `_CMAudioFormatDescriptionGetRichestDecodableFormat`, `_CVMetalTextureCacheCreate`, … |
 | Ava's Quest | 1.2 | 3/10 | Reaches its title or menus | auto | 97: `@selector(adType)`, `@selector(addPlayersToMatch:)`, … |
 | Playhouse | 1.2.0 | 3/10 | Reaches its title or menus | auto | 282: `_CMAudioFormatDescriptionGetRichestDecodableFormat`, `_CVMetalTextureCacheCreate`, … |
 | FINAL FANTASY AGITO | 15.0.0 | 3/10 | Reaches its title or menus | auto | 43: `_kSecMatchItemList`, `@selector(adType)`, … |
@@ -106,24 +106,26 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Hunter Sam 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Mafia Wars 1.4 | 1.4 | 3/10 | Reaches its title or menus | auto | 14: `@selector(contentRectForBounds:)`, `@selector(convertTime:fromLayer:)`, … |
 | DRAGON QUEST II | 1.0.5 | 3/10 | Reaches its title or menus | auto | 5: `@selector(allocBatch:withEntity:count:)`, `@selector(allocWithEntity:)`, … |
-| FINAL FANTASY DIMENSIONS II | 1.0.1 | 3/10 | Reaches its title or menus | auto | 8: `_iscntrl`, `_isgraph`, … |
-| Gameloft Action Pack | 1.0.0 | 3/10 | Reaches its title or menus | auto | 25: `__ZNKSbIwSt11char_traitsIwESaIwEE12find_last_ofEwm`, `__ZNKSbIwSt11char_traitsIwESaIwEE13find_first_ofEwm`, … |
-| Guitar Hero | 1.0.0 | 3/10 | Reaches its title or menus | auto | 330: `_MPMediaItemPropertyLastPlayedDate`, `_MPMediaItemPropertyPlayCount`, … |
-| Micro Battles 3 | 1.00.0 | 3/10 | Reaches its title or menus | auto | 28: `_CFAbsoluteTimeGetDayOfWeek`, `@selector(allocBatch:withEntity:count:)`, … |
+| FINAL FANTASY DIMENSIONS II | 1.0.1 | 3/10 | Reaches its title or menus | auto | 6: `@selector(allocBatch:withEntity:count:)`, `@selector(allocWithEntity:)`, … |
+| Gameloft Action Pack | 1.0.0 | 3/10 | Reaches its title or menus | auto | 1: `__ZStrsIwSt11char_traitsIwESaIwEERSt13basic_istreamIT_T0_ES7_RSbIS4_S5_T1_E` |
+| Guitar Hero | 1.0.0 | 3/10 | Reaches its title or menus | auto | 328: `@selector(accountInfo)`, `@selector(anonymousDemonWareAccount)`, … |
+| Halo Waypoint | 1.2 | 3/10 | Reaches its title or menus | auto | 11: `_kABPersonCreationDateProperty`, `_kABPersonModificationDateProperty`, … |
+| Micro Battles 3 | 1.00.0 | 3/10 | Reaches its title or menus | auto | 27: `@selector(allocBatch:withEntity:count:)`, `@selector(allocWithEntity:)`, … |
 | MAPPY by NAMCO | 1.0.0 | 3/10 | Reaches its title or menus | auto | 16: `@selector(TWconnectionFinished:)`, `@selector(TWimageReceived:forRequest:)`, … |
 | NOVA | 1.1.0 | 3/10 | Reaches its title or menus | auto | 5: `@selector(GetWindow)`, `@selector(hideOpenGLView)`, … |
 | SAS 4 | 1.6.1 | 3/10 | Reaches its title or menus | auto | 203: `_SecIdentityCopyCertificate`, `_SecPKCS12Import`, … |
-| SAS 4 1.9 | 1.9 | 3/10 | Reaches its title or menus | auto | 194: `_SecIdentityCopyCertificate`, `_SecPKCS12Import`, … |
-| SpongeBob: Sponge on the Run | 77 | 3/10 | Reaches its title or menus | auto | 317: `_CGPathCreateCopyByStrokingPath`, `_CVMetalTextureCacheCreate`, … |
+| SAS 4 1.9 | 1.9 | 3/10 | Reaches its title or menus | auto | 193: `_SecIdentityCopyCertificate`, `_SecPKCS12Import`, … |
+| SpongeBob: Sponge on the Run | 77 | 3/10 | Reaches its title or menus | auto | 315: `_CGPathCreateCopyByStrokingPath`, `_CVMetalTextureCacheCreate`, … |
 | Stick Hero | 1.5 | 3/10 | Reaches its title or menus | auto | 98: `_SecTrustSetPolicies`, `@selector(accessLog)`, … |
 | Streaker Run | 1.7.3 | 3/10 | Reaches its title or menus | auto | 98: `_kSecClassCertificate`, `_kSecMatchCaseInsensitive`, … |
 | 太鼓の達人 | 1.1.0 | 3/10 | Reaches its title or menus | auto | 1: `@selector(useCredential:forAuthenticationChallenge:)` |
-| Terraria | 1.0 | 3/10 | Reaches its title or menus | auto | 26: `__ZNKSbIwSt11char_traitsIwESaIwEE16find_last_not_ofEPKwmm`, `__ZNKSbIwSt11char_traitsIwESaIwEE17find_first_not_ofEPKwmm`, … |
-| Tony Hawk | 1.0.0 | 3/10 | Reaches its title or menus | auto | 120: `_CFArrayAppendArray`, `_CFDataDeleteBytes`, … |
+| Terraria | 1.0 | 3/10 | Reaches its title or menus | auto | 23: `__ZNSbIwSt11char_traitsIwESaIwEE4_Rep9_S_createEmmRKS1_`, `@selector(facebookViewControllerCancelWasPressed:)`, … |
+| Tony Hawk | 1.0.0 | 3/10 | Reaches its title or menus | auto | 116: `_CFReadStreamCreateWithFile`, `_CFWriteStreamCreateWithFile`, … |
 | Trials Frontier | 1.1.0 | 3/10 | Reaches its title or menus | auto | 33: `_ACFacebookAppIdKey`, `_ACFacebookPermissionsKey`, … |
-| Watch_Dogs Companion: ctOS Mobile | 1.3 | 3/10 | Reaches its title or menus | auto | 24: `__ZNSi6ignoreEi`, `@selector(acceptConnectionInBackgroundAndNotify)`, … |
+| Watch_Dogs Companion: ctOS Mobile | 1.3 | 3/10 | Reaches its title or menus | auto | 23: `@selector(acceptConnectionInBackgroundAndNotify)`, `@selector(beginningOfDocument)`, … |
 | Zombie Lane 1.4.4 | 1.4.4 | 3/10 | Reaches its title or menus | auto | 68: `_getattrlist`, `_xmlSAXUserParseMemory`, … |
 | Wipeout 2 | 1.0.2 | 3/10 | Reaches its title or menus | auto | 86: `_DNSServiceProcessResult`, `_DNSServiceQueryRecord`, … |
+| RoboCop™ | 1.0.2 | 3/10 | Reaches its title or menus | auto | 107: `_DNSServiceProcessResult`, `_DNSServiceQueryRecord`, … |
 | SwordAndPoker | 1.1 | 3/10 | Reaches its title or menus | auto |  |
 | Asphalt 7: Heat | 1.0.0 | 2/10 | Reaches the title screen (first start takes about a minute) | by hand | 11: `_crypt`, `@selector(base64EncodingWithLineLength:)`, … |
 | Iron Man 2 HD (iPad) | 1.0.0 | 2/10 | Reaches the title screen (use the turn button on the left to hold it upright) | by hand |  |
@@ -163,12 +165,12 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | The Idolm@ster Mobile i | 1.4.1 | 2/10 | Title screen | by hand | 17: `@selector(availableImageDataCVPixelFormatTypes)`, `@selector(continueWithoutCredentialForAuthenticationChallenge:)`, … |
 | Bravoman: Binja Bash! | 1.01 | 2/10 | Plays its intro comic | by hand | 56: `@selector(allowsAirPlayVideo)`, `@selector(allowsExternalPlayback)`, … |
 | Final Fantasy VI | 1.0.1 | 2/10 | Title screen | by hand | 8: `@selector(boundingRectWithSize:options:attributes:context:)`, `@selector(drawInRect:withAttributes:)`, … |
-| Jump Fever | 1.6.1 | 2/10 | Age entry screen | by hand | 288: `_CGPathCreateWithRoundedRect`, `_CMAudioClockCreate`, … |
+| Jump Fever | 1.6.1 | 2/10 | Age entry screen | by hand | 279: `_CGPathCreateWithRoundedRect`, `_CMAudioClockCreate`, … |
 | Time Crisis 2nd Strike HD (iPad) | 1.4.0 | 2/10 | Upgrade notice, then plays its intro movie | by hand | 11: `_DNSServiceBrowse`, `_DNSServiceProcessResult`, … |
 | Death Dome | 0.3.0 | 2/10 | Black screen | auto | 32: `@selector(GetDeviceToken)`, `@selector(adMarvelObfuscateUDID)`, … |
 | 007 Pack | 1.0 | 2/10 | Stays on its first screen | auto |  |
 | 1 vs 100 | 1.1.1 | 2/10 | Black screen | auto |  |
-| Asphalt 9: Legends | 0.2.9 | 2/10 | Black screen | auto | 457: `_CGContextEOClip`, `__ZNKSt3__110error_code7messageEv`, … |
+| Asphalt 9: Legends | 0.2.9 | 2/10 | Black screen | auto | 446: `_CGContextEOClip`, `__ZNKSt3__110error_code7messageEv`, … |
 | Assassin's Creed 2 Experience | 1.0 | 2/10 | Stays on its first screen | auto | 4: `@selector(continueWithoutCredentialForAuthenticationChallenge:)`, `@selector(dateWithNaturalLanguageString:)`, … |
 | Theme Park 1.7.2 | 1.7.2 | 2/10 | Stays on its first screen | auto | 60: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Galaxy Squad | 1.0 | 2/10 | Stays on its first screen | auto | 5: `@selector(magneticHeading)`, `@selector(maxRange)`, … |
@@ -176,39 +178,37 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | MicroDJ | 1.2 | 2/10 | Stays on its first screen | auto | 25: `@selector(JSONDataRepresentation)`, `@selector(adUnitID)`, … |
 | Call of Mini™ Zombies 2 | 1.0 | 2/10 | Black screen | auto | 6: `__ZNSoC2Ev`, `@selector(magneticHeading)`, … |
 | TheBotSquad | 1.1.0 | 2/10 | Stays on its first screen | auto | 22: `@selector(allowsAirPlayVideo)`, `@selector(allowsExternalPlayback)`, … |
-| ZombiU | 1.1.1 | 2/10 | Stays on its first screen | auto | 24: `_CATransform3DGetAffineTransform`, `@selector(acceptConnectionInBackgroundAndNotify)`, … |
-| Ice Age | 1.13.911 | 2/10 | Freezes after its first screens | auto | 345: `_CVMetalTextureCacheCreate`, `_CVMetalTextureCacheCreateTextureFromImage`, … |
-| Darkness Reborn | 1.3.7 | 2/10 | Stays on its first screen | auto | 343: `_CGImageSourceCopyPropertiesAtIndex`, `_CGImageSourceCreateThumbnailAtIndex`, … |
+| ZombiU | 1.1.1 | 2/10 | Stays on its first screen | auto | 23: `@selector(acceptConnectionInBackgroundAndNotify)`, `@selector(cancelAuthenticationChallenge:)`, … |
+| Ice Age | 1.13.911 | 2/10 | Freezes after its first screens | auto | 342: `_CVMetalTextureCacheCreate`, `_CVMetalTextureCacheCreateTextureFromImage`, … |
+| Darkness Reborn | 1.3.7 | 2/10 | Stays on its first screen | auto | 335: `_CGImageSourceCopyPropertiesAtIndex`, `_CGImageSourceCreateThumbnailAtIndex`, … |
 | Fruit Ninja HD | 1.3 | 2/10 | Stays on its first screen | auto | 28: `@selector(automaticallyRequestAuthenticationWithToken:)`, `@selector(bragAboutAchievement:overridePrepopulatedText:overrideOriginalMessage:)`, … |
-| Galaga Wars | 2.2.3 | 2/10 | Black screen | auto | 369: `_CFNetServiceCreateCopy`, `_CFRunLoopTimerCreateWithHandler`, … |
+| Galaga Wars | 2.2.3 | 2/10 | Black screen | auto | 360: `_CFNetServiceCreateCopy`, `_CFRunLoopTimerCreateWithHandler`, … |
 | Garfield's Wild Ride | 1.0.0 | 2/10 | Black screen | auto | 11: `@selector(currencyCode)`, `@selector(dialogCompleteWithUrl:)`, … |
-| Gun Bros. | 1.0.0 | 2/10 | Black screen | auto | 25: `_kCAFillModeBackwards`, `@selector(ErrorMessage)`, … |
-| Halo Waypoint | 1.2 | 2/10 | Stays on its first screen | auto | 26: `_ABMultiValueCopyArrayOfAllValues`, `_ABMultiValueGetIdentifierAtIndex`, … |
+| Gun Bros. | 1.0.0 | 2/10 | Black screen | auto | 24: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Indestructible | 0.1.0 | 2/10 | Stays on its first screen | auto | 15: `@selector(HandleUpdate:)`, `@selector(adCreative)`, … |
 | Island Tribe 2 | 1.055 | 2/10 | Freezes after its first screens | auto | 22: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
-| Jurassic Park | 4.9.0 | 2/10 | Stays on its first screen | auto | 202: `_AVFoundationErrorDomain`, `_CC_SHA512_Final`, … |
+| Jurassic Park | 4.9.0 | 2/10 | Stays on its first screen | auto | 179: `_CFReadStreamCreateWithFile`, `_CGColorGetTypeID`, … |
 | Epic Run | 1.0.0 | 2/10 | Freezes after its first screens | auto | 299: `_CFNetworkExecuteProxyAutoConfigurationURL`, `_DNSServiceProcessResult`, … |
-| Micro Machines | 1.0.0 | 2/10 | Stays on its first screen | auto | 289: `_CFReadStreamCreateWithFile`, `_CTFontCreateUIFontForLanguage`, … |
-| MicroPool | 1.0 | 2/10 | Stays on its first screen | auto | 1: `_NSCopyObject` |
+| Micro Machines | 1.0.0 | 2/10 | Stays on its first screen | auto | 284: `_CFReadStreamCreateWithFile`, `_CTFontCreateUIFontForLanguage`, … |
+| MicroPool | 1.0 | 2/10 | Stays on its first screen | auto |  |
 | SAS 3 | 1.3.5 | 2/10 | Stays on its first screen | auto | 15: `@selector(aDate)`, `@selector(editButtonItem)`, … |
-| RoboCop™ | 1.0.2 | 2/10 | Stays on its first screen | auto | 107: `_DNSServiceProcessResult`, `_DNSServiceQueryRecord`, … |
-| ４２８ ～封鎖された渋谷で～ | 1.0.1 | 2/10 | Stays on its first screen | auto | 9: `_OSMemoryNotificationCurrentLevel`, `@selector(TransWipeAlphaMovie)`, … |
+| ４２８ ～封鎖された渋谷で～ | 1.0.1 | 2/10 | Stays on its first screen | auto | 8: `@selector(TransWipeAlphaMovie)`, `@selector(TransWipeReduce)`, … |
 | Galaxy Life: Pocket Adventures | 35.1 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
 | FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 174: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Mafia Wars | 1.73 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 14: `@selector(addObserver:toObjectsAtIndexes:forKeyPath:options:context:)`, `@selector(contentRectForBounds:)`, … |
 | CityVille Hometown | 1.035.14141 | 1/10 | Starts, then stops at its "connection lost" screen (online-only game) | by hand | 46: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
-| The Sims FreePlay | 1.0.1 | 1/10 | Starts, then stops at its "unable to connect" screen (online-only game) | by hand | 42: `__ZNSolsEPKv`, `@selector(ErrorMessage)`, … |
-| Minion Rush | 1.0.0 | 1/10 | Starts, then stops at its "no internet connection" screen (downloads its content online) | by hand | 86: `_CAST_ecb_encrypt`, `__ZNSi10_M_extractIlEERSiRT_`, … |
+| The Sims FreePlay | 1.0.1 | 1/10 | Starts, then stops at its "unable to connect" screen (online-only game) | by hand | 41: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
+| Minion Rush | 1.0.0 | 1/10 | Starts, then stops at its "no internet connection" screen (downloads its content online) | by hand | 85: `_CAST_ecb_encrypt`, `__ZNSt14basic_ofstreamIcSt11char_traitsIcEED2Ev`, … |
 | Assassin's Creed Memories | 1.0 | 1/10 | Starts, then stops at its "unable to connect to server" alert (online-only game) | by hand | 60: `_ACFacebookAppIdKey`, `_ACFacebookPermissionsKey`, … |
 | RollerCoaster Tycoon 4 Mobile | 1.1.1 | 1/10 | Starts, then stops at its "connection error" screen (online-only game) | by hand | 103: `_DNSServiceNATPortMappingCreate`, `_DNSServiceProcessResult`, … |
-| Kingdoms | 1.0.4 | 1/10 | Stops: message retain sent to invalid object 0x1067dde0 (isa 0x131509e0) | auto | 108: `__ZNKSt3__18time_putIcNS_19ostreambuf_iteratorIcNS_11char_traitsIcEEEEE3putES4_RNS_8ios_baseEcPK2tmPKcSC_`, `__ZNSt11logic_errorC2ERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE`, … |
+| Kingdoms | 1.0.4 | 1/10 | Stops: message retain sent to invalid object 0x1067dde0 (isa 0x105dc460) | auto | 101: `__ZNKSt3__18time_putIcNS_19ostreambuf_iteratorIcNS_11char_traitsIcEEEEE3putES4_RNS_8ios_baseEcPK2tmPKcSC_`, `__ZNSt11logic_errorC2ERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE`, … |
 | Spooky Pop | 0.2.10 | 1/10 | Needs its online service | auto | 92: `_ACFacebookAppIdKey`, `_ACFacebookAudienceEveryone`, … |
-| Geometry Dash Meltdown | 1.00 | 1/10 | Stops: uncaught exception 'NSInvalidArgumentException', reason: '*** -[AVAssetWriter addInput:]… | auto | 170: `_CVMetalTextureGetTexture`, `__ZNSirsERs`, … |
+| Geometry Dash Meltdown | 1.00 | 1/10 | Stops: uncaught exception 'NSInvalidArgumentException', reason: '*** -[AVAssetWriter addInput:]… | auto | 168: `_CVMetalTextureGetTexture`, `__ZSt21__copy_streambufs_eofIcSt11char_traitsIcEEiPSt15basic_streambufIT_T0_ES6_Rb`, … |
 | BMW Motorsport Magazine | 1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Bloons TD Battles | 1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Bubble Birds HD 2.0 | 1.0 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Real Racing GTI | 1.0 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Beatbox | 1.0.1 | 0/10 | Crashes at start: READ_UNMAPPED | auto | 81: `_AVMediaTypeText`, `_CFBundleGetBundleWithIdentifier`, … |
+| Beatbox | 1.0.1 | 0/10 | Crashes at start: READ_UNMAPPED | auto | 66: `_CFCalendarCreateWithIdentifier`, `_CFCalendarGetFirstWeekday`, … |
 | WATCH_DOGS Live | 1.0.4 | 0/10 | Encrypted (FairPlay) | auto |  |
 | FarmVille 2: Country Escape | 1.5.46 | 0/10 | Encrypted (FairPlay) | auto |  |
 | FF1 | 1.0.4 | 0/10 | 64-bit only | auto |  |
@@ -219,7 +219,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | McDonald's | 5.5.0 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Minecraft: Pocket Edition | 0.16.1 | 0/10 | Missing: TCUILaunchDelegate, TCUIManager, XBLCll and 5 more | auto |  |
 | Monster Life - Collect and battle cute mini monsters! | 1.1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Mr. Robot:1.51exfiltrati0n.ipa | 1.0.6 | 0/10 | Draws nothing in 65 s | auto | 249: `_AVMediaTypeSubtitle`, `_CGPathCreateCopyByStrokingPath`, … |
+| Mr. Robot:1.51exfiltrati0n.ipa | 1.0.6 | 0/10 | Draws nothing in 65 s | auto | 248: `_CGPathCreateCopyByStrokingPath`, `_CVMetalTextureCacheCreate`, … |
 | NCIS: Hidden Crimes | 2.0.6 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Snoopy's Town | 4.3.8 | 0/10 | 64-bit only | auto |  |
 | Pinball Arcade | 3.2.0 | 0/10 | Encrypted (FairPlay) | auto |  |
@@ -230,7 +230,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Geometry Dash SubZero | 1.0 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Talking Tom & Ben News for iPad | 1.0.1 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Talking Tom Cat 2 for iPad | 4.7 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Valiant Hearts: The Great War | 1.0.2 | 0/10 | Crashes at start: WRITE_UNMAPPED | auto | 128: `_AudioFileCreateWithURL`, `_AudioFileSetProperty`, … |
+| Valiant Hearts: The Great War | 1.0.2 | 0/10 | Crashes at start: WRITE_UNMAPPED | auto | 126: `_AudioFileCreateWithURL`, `_AudioFileSetProperty`, … |
 | スパロボDD | 4.10.1 | 0/10 | 64-bit only | auto |  |
 | Akinator | 4.8 | 0/10 | Missing: CAEmitterCell, CAEmitterLayer, NSMappingModel and 2 more | auto |  |
 
