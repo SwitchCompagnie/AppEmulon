@@ -3776,6 +3776,72 @@ fn cg_path_copy_transformed(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn geometry_dictionary(m: &mut Machine, pairs: &[(&str, f32)]) -> Id {
+    let d = objc::msg_class(m, "NSMutableDictionary", "new", &[]);
+    for (k, v) in pairs {
+        let key = crate::foundation::string::get_or_constant(m, k);
+        let n = crate::foundation::number::new_number(m, crate::foundation::number::NumberData::Double(*v as f64));
+        objc::msg(m, d, "setObject:forKey:", &[n, key]);
+        objc::release(m, n);
+    }
+    d
+}
+
+fn geometry_from_dictionary(m: &mut Machine, d: Id, keys: &[&str], out: GuestPtr) -> bool {
+    if d == NIL || out == 0 {
+        return false;
+    }
+    let mut vals = Vec::new();
+    for k in keys {
+        let key = crate::foundation::string::get_or_constant(m, k);
+        let o = objc::msg(m, d, "objectForKey:", &[key]);
+        let Some(n) = crate::foundation::number::number_of(m, o).filter(|_| o != NIL) else {
+            return false;
+        };
+        vals.push(n.as_f64() as f32);
+    }
+    for (i, v) in vals.iter().enumerate() {
+        m.mem_mut().write_f32(out + i as u32 * 4, *v);
+    }
+    true
+}
+
+fn point_create_dictionary(m: &mut Machine) {
+    let (p,): (Point,) = m.args();
+    let r = geometry_dictionary(m, &[("X", p.x), ("Y", p.y)]);
+    m.ret_u32(r);
+}
+
+fn size_create_dictionary(m: &mut Machine) {
+    let (w, h): (f32, f32) = m.args();
+    let r = geometry_dictionary(m, &[("Width", w), ("Height", h)]);
+    m.ret_u32(r);
+}
+
+fn rect_create_dictionary(m: &mut Machine) {
+    let (r,): (Rect,) = m.args();
+    let d = geometry_dictionary(m, &[("X", r.x), ("Y", r.y), ("Width", r.w), ("Height", r.h)]);
+    m.ret_u32(d);
+}
+
+fn point_from_dictionary(m: &mut Machine) {
+    let (d, out): (Id, GuestPtr) = m.args();
+    let r = geometry_from_dictionary(m, d, &["X", "Y"], out);
+    m.ret_bool(r);
+}
+
+fn size_from_dictionary(m: &mut Machine) {
+    let (d, out): (Id, GuestPtr) = m.args();
+    let r = geometry_from_dictionary(m, d, &["Width", "Height"], out);
+    m.ret_bool(r);
+}
+
+fn rect_from_dictionary(m: &mut Machine) {
+    let (d, out): (Id, GuestPtr) = m.args();
+    let r = geometry_from_dictionary(m, d, &["X", "Y", "Width", "Height"], out);
+    m.ret_bool(r);
+}
+
 fn cg_path_is_empty(m: &mut Machine) {
     let (p,): (Id,) = m.args();
     let r = p == NIL || path_of(m, p).subpaths.is_empty();
@@ -4104,6 +4170,12 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGPathGetPathBoundingBox", cg_path_bounding_box),
     ("_CGPathContainsPoint", cg_path_contains),
     ("_CGPathCreateCopy", cg_path_copy),
+    ("_CGPointCreateDictionaryRepresentation", point_create_dictionary),
+    ("_CGSizeCreateDictionaryRepresentation", size_create_dictionary),
+    ("_CGRectCreateDictionaryRepresentation", rect_create_dictionary),
+    ("_CGPointMakeWithDictionaryRepresentation", point_from_dictionary),
+    ("_CGSizeMakeWithDictionaryRepresentation", size_from_dictionary),
+    ("_CGRectMakeWithDictionaryRepresentation", rect_from_dictionary),
     ("_CGPathCreateCopyByTransformingPath", cg_path_copy_transformed),
     ("_CGPathCreateMutableCopy", cg_path_copy),
     ("_CGPathIsEmpty", cg_path_is_empty),
@@ -4329,5 +4401,19 @@ mod tests {
         assert_eq!(b.read_u32(info), 0);
         b.call("_CGShadingRelease", &[rad]);
         assert_eq!(b.read_u32(info), 1);
+    }
+
+    #[test]
+    fn rect_dictionary_round_trip_and_day_of_week() {
+        let mut b = crate::testbench::Bench::new();
+        let d = b.call_u32("_CGRectCreateDictionaryRepresentation", &[1.5f32.to_bits(), 2.0f32.to_bits(), 30.0f32.to_bits(), 40.0f32.to_bits()]);
+        let out = b.alloc(16);
+        assert_eq!(b.call_u32("_CGRectMakeWithDictionaryRepresentation", &[d, out]) & 0xff, 1);
+        let v: Vec<f32> = (0..4).map(|i| f32::from_bits(b.read_u32(out + i * 4))).collect();
+        assert_eq!(v, vec![1.5, 2.0, 30.0, 40.0]);
+        let p = b.call_u32("_CGPointCreateDictionaryRepresentation", &[3.0f32.to_bits(), 4.0f32.to_bits()]);
+        assert_eq!(b.call_u32("_CGSizeMakeWithDictionaryRepresentation", &[p, out]) & 0xff, 0);
+        let day = 86400.0f64.to_bits();
+        assert_eq!(b.call_u32("_CFAbsoluteTimeGetDayOfWeek", &[day as u32, (day >> 32) as u32, 0]), 2);
     }
 }

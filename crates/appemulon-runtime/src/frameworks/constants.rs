@@ -31,6 +31,20 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSFilePosixPermissions", s_file_posix),
     ("_NSFontAttributeName", s_font_attr),
     ("_NSForegroundColorAttributeName", s_fg_color_attr),
+    ("_kABPersonInstantMessageServiceAIM", c_kabpersoninstantmessageserviceaim),
+    ("_kABPersonInstantMessageServiceICQ", c_kabpersoninstantmessageserviceicq),
+    ("_kABPersonInstantMessageServiceJabber", c_kabpersoninstantmessageservicejabber),
+    ("_kABPersonInstantMessageServiceMSN", c_kabpersoninstantmessageservicemsn),
+    ("_kABPersonInstantMessageServiceYahoo", c_kabpersoninstantmessageserviceyahoo),
+    ("_NSURLUbiquitousItemDownloadingStatusKey", c_nsurlubiquitousitemdownloadingstatuskey),
+    ("_NSURLUbiquitousItemDownloadingStatusNotDownloaded", c_nsurlubiquitousitemdownloadingstatusnotdownloaded),
+    ("_kCGImagePropertyPixelWidth", c_kcgimagepropertypixelwidth),
+    ("_kCGImagePropertyPixelHeight", c_kcgimagepropertypixelheight),
+    ("_kCGImageSourceThumbnailMaxPixelSize", c_kcgimagesourcethumbnailmaxpixelsize),
+    ("_kCGImageSourceCreateThumbnailFromImageAlways", c_kcgimagesourcecreatethumbnailfromimagealways),
+    ("_kCGImageSourceCreateThumbnailWithTransform", c_kcgimagesourcecreatethumbnailwithtransform),
+    ("_kCFStreamPropertyAppendToFile", c_kcfstreampropertyappendtofile),
+    ("_kCFStreamPropertySSLPeerTrust", c_kcfstreampropertysslpeertrust),
     ("_kUTTypeUTF8PlainText", c_kuttypeutf8plaintext),
     ("_kUTTypeVideo", c_kuttypevideo),
     ("_UIContentSizeCategoryMedium", c_uicontentsizecategorymedium),
@@ -739,6 +753,62 @@ fn c_uiaccessibilityscreenchangednotification(m: &mut Machine) -> GuestPtr {
 
 fn c_uiaccessibilitylayoutchangednotification(m: &mut Machine) -> GuestPtr {
     int_cell(m, 1001)
+}
+
+fn c_kabpersoninstantmessageserviceaim(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AIM")
+}
+
+fn c_kabpersoninstantmessageserviceicq(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "ICQ")
+}
+
+fn c_kabpersoninstantmessageservicejabber(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "Jabber")
+}
+
+fn c_kabpersoninstantmessageservicemsn(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "MSN")
+}
+
+fn c_kabpersoninstantmessageserviceyahoo(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "Yahoo")
+}
+
+fn c_nsurlubiquitousitemdownloadingstatuskey(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLUbiquitousItemDownloadingStatusKey")
+}
+
+fn c_nsurlubiquitousitemdownloadingstatusnotdownloaded(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLUbiquitousItemDownloadingStatusNotDownloaded")
+}
+
+fn c_kcgimagepropertypixelwidth(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "PixelWidth")
+}
+
+fn c_kcgimagepropertypixelheight(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "PixelHeight")
+}
+
+fn c_kcgimagesourcethumbnailmaxpixelsize(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCGImageSourceThumbnailMaxPixelSize")
+}
+
+fn c_kcgimagesourcecreatethumbnailfromimagealways(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCGImageSourceCreateThumbnailFromImageAlways")
+}
+
+fn c_kcgimagesourcecreatethumbnailwithtransform(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCGImageSourceCreateThumbnailWithTransform")
+}
+
+fn c_kcfstreampropertyappendtofile(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFStreamPropertyAppendToFile")
+}
+
+fn c_kcfstreampropertysslpeertrust(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFStreamPropertySSLPeerTrust")
 }
 
 fn s_fg_color_attr(m: &mut Machine) -> GuestPtr {

@@ -48,6 +48,34 @@ fn absolute_time_get_gregorian_date(m: &mut Machine) {
     m.mem_mut().write_f64(dest + 8, dt.second() as f64 + (local - whole));
 }
 
+fn absolute_time_get_day_of_week(m: &mut Machine) {
+    let (at, tz): (f64, Id) = m.args();
+    let offset = if tz == NIL { 0 } else { crate::foundation::timezone::data_of(m, tz).offset_at(at) };
+    let days = ((at + offset as f64) / 86400.0).floor() as i64;
+    m.ret_i32(days.rem_euclid(7) as i32 + 1);
+}
+
+fn time_zone_get_seconds_from_gmt(m: &mut Machine) {
+    let (tz, at): (Id, f64) = m.args();
+    let r = if tz == NIL { 0 } else { crate::foundation::timezone::data_of(m, tz).offset_at(at) };
+    m.ret_f64(r as f64);
+}
+
+fn time_zone_is_dst(m: &mut Machine) {
+    let (tz, at): (Id, f64) = m.args();
+    let date = crate::foundation::date::new_date(m, at);
+    let r = tz != NIL && objc::msg(m, tz, "isDaylightSavingTimeForDate:", &[date]) & 0xff != 0;
+    objc::release(m, date);
+    m.ret_bool(r);
+}
+
+fn time_zone_create_from_gmt(m: &mut Machine) {
+    let (_alloc, ti): (GuestPtr, f64) = m.args();
+    let tz = objc::msg_class(m, "NSTimeZone", "timeZoneForSecondsFromGMT:", &[ti as i32 as u32]);
+    let r = if tz == NIL { NIL } else { objc::retain(m, tz) };
+    m.ret_u32(r);
+}
+
 fn cf_release(m: &mut Machine) {
     let (o,): (Id,) = m.args();
     if o == NIL {
@@ -199,6 +227,10 @@ fn bundle_symbol_for_name(m: &mut Machine) {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFAbsoluteTimeGetCurrent", absolute_time_get_current),
     ("_CFAbsoluteTimeGetGregorianDate", absolute_time_get_gregorian_date),
+    ("_CFAbsoluteTimeGetDayOfWeek", absolute_time_get_day_of_week),
+    ("_CFTimeZoneGetSecondsFromGMT", time_zone_get_seconds_from_gmt),
+    ("_CFTimeZoneIsDaylightSavingTime", time_zone_is_dst),
+    ("_CFTimeZoneCreateWithTimeIntervalFromGMT", time_zone_create_from_gmt),
     ("_CFTimeZoneCopySystem", time_zone_copy_system),
     ("_CFTimeZoneCopyDefault", time_zone_copy_default),
     ("_CFRelease", cf_release),

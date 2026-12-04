@@ -387,6 +387,21 @@ fn parse_floats(s: &str) -> Vec<f32> {
         .collect()
 }
 
+fn ns_string_from_edge_insets(m: &mut Machine) {
+    let (t, l, b, r): (f32, f32, f32, f32) = m.args();
+    let s = string::new_autoreleased(m, &format!("{{{}, {}, {}, {}}}", fmt_f(t), fmt_f(l), fmt_f(b), fmt_f(r)));
+    m.ret_u32(s);
+}
+
+fn edge_insets_from_string(m: &mut Machine) {
+    let (dest, (s,)): (GuestPtr, (Id,)) = m.args_stret();
+    let t = if s == NIL { String::new() } else { string::to_rust(m, s) };
+    let v = parse_floats(&t);
+    for i in 0..4 {
+        m.mem_mut().write_f32(dest + i * 4, v.get(i as usize).copied().unwrap_or(0.0));
+    }
+}
+
 fn cgpoint_from_string(m: &mut Machine) {
     let (dest, (s,)): (GuestPtr, (Id,)) = m.args_stret();
     let t = string::to_rust(m, s);
@@ -442,6 +457,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_NSDecimalString", ns_decimal_string),
     ("_NSIntersectionRange", ns_intersection_range),
     ("_CGPointFromString", cgpoint_from_string),
+    ("_NSStringFromUIEdgeInsets", ns_string_from_edge_insets),
+    ("_UIEdgeInsetsFromString", edge_insets_from_string),
     ("_CGSizeFromString", cgpoint_from_string),
     ("_CGRectFromString", cgrect_from_string),
     ("_NSGetSizeAndAlignment", ns_get_size_and_alignment),

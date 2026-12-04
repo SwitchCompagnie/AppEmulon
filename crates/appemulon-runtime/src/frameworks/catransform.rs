@@ -70,6 +70,13 @@ fn t3d_make_affine(m: &mut Machine) {
     write_t3d(m, dest, &t);
 }
 
+fn t3d_get_affine(m: &mut Machine) {
+    let (dest, t, _) = read_t3d_args(m, 0);
+    for (i, v) in [t[0], t[1], t[4], t[5], t[12], t[13]].iter().enumerate() {
+        m.mem_mut().write_f32(dest + i as u32 * 4, *v);
+    }
+}
+
 fn t3d_make_scale(m: &mut Machine) {
     let (dest, (sx, sy, sz)): (GuestPtr, (f32, f32, f32)) = m.args_stret();
     let mut t = IDENTITY4;
@@ -178,6 +185,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CATransform3DConcat", t3d_concat),
     ("_CATransform3DInvert", t3d_invert),
     ("_CATransform3DMakeScale", t3d_make_scale),
+    ("_CATransform3DGetAffineTransform", t3d_get_affine),
     ("_CATransform3DMakeAffineTransform", t3d_make_affine),
     ("_CATransform3DMakeTranslation", t3d_make_translation),
     ("_CATransform3DMakeRotation", t3d_make_rotation),

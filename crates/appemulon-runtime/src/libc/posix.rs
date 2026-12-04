@@ -712,6 +712,33 @@ fn setuid(m: &mut Machine) {
     }
 }
 
+fn confstr(m: &mut Machine) {
+    let (name, buf, len): (i32, GuestPtr, u32) = m.args();
+    let home = m.fs.guest_home().to_string();
+    let value = match name {
+        1 => "/usr/bin:/bin:/usr/sbin:/sbin".to_string(),
+        65536 => format!("{home}/"),
+        65537 => format!("{home}/tmp/"),
+        65538 => format!("{home}/Library/Caches/"),
+        _ => {
+            super::set_errno(m, 22);
+            m.ret_u32(0);
+            return;
+        }
+    };
+    let bytes = value.as_bytes();
+    if buf != 0 && len > 0 {
+        let n = (bytes.len() as u32).min(len - 1) as usize;
+        m.mem_mut().write_bytes(buf, &bytes[..n]);
+        m.mem_mut().write_u8(buf + n as u32, 0);
+    }
+    m.ret_u32(bytes.len() as u32 + 1);
+}
+
+fn memory_notification_level(m: &mut Machine) {
+    m.ret_u32(0);
+}
+
 fn mlock(m: &mut Machine) {
     let (_addr, _len): (GuestPtr, u32) = m.args();
     m.ret_i32(0);
@@ -1152,6 +1179,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_getppid", getppid),
     ("_mprotect", mprotect),
     ("_mlock", mlock),
+    ("_confstr", confstr),
+    ("_OSMemoryNotificationCurrentLevel", memory_notification_level),
     ("_munlock", mlock),
     ("_setuid", setuid),
     ("_readlink", readlink),

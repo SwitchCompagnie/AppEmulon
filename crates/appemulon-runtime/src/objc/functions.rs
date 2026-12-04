@@ -568,6 +568,22 @@ fn skip_type(t: &[u8], i: usize) -> usize {
     }
 }
 
+fn ns_copy_object(m: &mut Machine) {
+    let (obj, extra, _zone): (Id, u32, u32) = m.args();
+    if obj == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let cls = isa(m, obj);
+    let size = m.objc.classes.get(&cls).map(|c| c.instance_size).unwrap_or(4);
+    let copy = super::alloc_object_extra(m, cls, extra);
+    if size > 4 {
+        let bytes = m.mem().bytes(obj + 4, size - 4).to_vec();
+        m.mem_mut().write_bytes(copy + 4, &bytes);
+    }
+    m.ret_u32(copy);
+}
+
 fn method_get_implementation(m: &mut Machine) {
     let (h,): (GuestPtr,) = m.args();
     let r = if h == 0 { 0 } else { m.mem().read_u32(h + 8) };
@@ -1342,6 +1358,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_method_getName", method_get_name),
     ("_method_getDescription", method_get_description),
     ("_method_getTypeEncoding", method_get_type_encoding),
+    ("_NSCopyObject", ns_copy_object),
     ("_method_getNumberOfArguments", method_get_number_of_arguments),
     ("_method_getImplementation", method_get_implementation),
     ("_method_setImplementation", method_set_implementation),
