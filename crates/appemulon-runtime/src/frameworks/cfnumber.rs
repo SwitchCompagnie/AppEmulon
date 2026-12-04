@@ -68,6 +68,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFBooleanGetValue", boolean_get_value),
     ("_CFNumberCreate", number_create),
     ("_CFNumberFormatterCreate", number_formatter_create),
+    ("_CFNumberFormatterCreateStringWithValue", number_formatter_create_string_with_value),
     ("_CFNumberFormatterGetValueFromString", number_formatter_value),
     ("_CFNumberCompare", number_compare),
 ];
@@ -178,6 +179,25 @@ fn number_create(m: &mut Machine) {
     let (_alloc, ty, p): (GuestPtr, u32, GuestPtr) = m.args();
     let v = read_number(m, ty, p);
     let r = new_number(m, v);
+    m.ret_u32(r);
+}
+
+fn number_formatter_create_string_with_value(m: &mut Machine) {
+    let (_alloc, f, ty, p): (GuestPtr, Id, u32, GuestPtr) = m.args();
+    use crate::foundation::number::NumberData;
+    let n = match ty {
+        1 | 7 => NumberData::Int(m.mem().read_u8(p) as i8 as i64),
+        2 | 8 => NumberData::Int(m.mem().read_u16(p) as i16 as i64),
+        3 | 9 | 10 | 14 | 15 => NumberData::Int(m.mem().read_i32(p) as i64),
+        4 | 11 => NumberData::Int(m.mem().read_u64(p) as i64),
+        5 | 12 | 16 => NumberData::Float(m.mem().read_f32(p)),
+        6 | 13 => NumberData::Double(m.mem().read_f64(p)),
+        t => m.crash(&format!("CFNumberFormatterCreateStringWithValue with number type {t} does not exist")),
+    };
+    let num = crate::foundation::number::new_number(m, n);
+    let s = msg(m, f, "stringFromNumber:", &[num]);
+    objc::release(m, num);
+    let r = if s == NIL { NIL } else { objc::retain(m, s) };
     m.ret_u32(r);
 }
 

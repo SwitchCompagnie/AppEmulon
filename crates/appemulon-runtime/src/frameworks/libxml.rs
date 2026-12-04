@@ -1339,6 +1339,83 @@ fn new_text_fn(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn new_comment(m: &mut Machine) {
+    let (content,): (GuestPtr,) = m.args();
+    let c = rstr(m, content);
+    let name = static_name(m, "comment");
+    let r = new_node(m, COMMENT, name, c.as_deref());
+    m.ret_u32(r);
+}
+
+fn new_text_len(m: &mut Machine) {
+    let (content, len): (GuestPtr, i32) = m.args();
+    let s = if content == 0 { None } else { Some(String::from_utf8_lossy(m.mem().bytes(content, len.max(0) as u32)).into_owned()) };
+    let name = static_name(m, "text");
+    let r = new_node(m, TEXT, name, s.as_deref());
+    m.ret_u32(r);
+}
+
+fn new_doc_node(m: &mut Machine) {
+    let (doc, ns, name, content): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let Some(n) = rstr(m, name) else {
+        m.ret_u32(0);
+        return;
+    };
+    let nm = gstr(m, &n);
+    let node = new_node(m, ELEMENT, nm, None);
+    wr(m, node, N_NS, ns);
+    wr(m, node, N_DOC, doc);
+    if let Some(c) = rstr(m, content) {
+        let t = new_text(m, &c);
+        wr(m, t, N_DOC, doc);
+        append_child_raw(m, node, t);
+    }
+    m.ret_u32(node);
+}
+
+fn parse_memory(m: &mut Machine) {
+    let (buf, size): (GuestPtr, i32) = m.args();
+    let bytes = m.mem().bytes(buf, size.max(0) as u32).to_vec();
+    let r = parse_to_doc(m, &bytes, None, 0);
+    m.ret_u32(r);
+}
+
+fn str_qequal(m: &mut Machine) {
+    let (pref, name, s): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if s == 0 || name == 0 {
+        m.ret_i32(0);
+        return;
+    }
+    let mut want = Vec::new();
+    if pref != 0 {
+        want.extend_from_slice(m.mem().cstr_bytes(pref));
+        want.push(b':');
+    }
+    want.extend_from_slice(m.mem().cstr_bytes(name));
+    let r = m.mem().cstr_bytes(s) == want.as_slice();
+    m.ret_i32(r as i32);
+}
+
+fn copy_namespace(m: &mut Machine) {
+    let (ns,): (GuestPtr,) = m.args();
+    if ns == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let href_p = rd(m, ns, NS_HREF);
+    let prefix_p = rd(m, ns, NS_PREFIX);
+    let href = rstr(m, href_p);
+    let prefix = rstr(m, prefix_p);
+    let r = new_ns_struct(m, href.as_deref(), prefix.as_deref());
+    m.ret_u32(r);
+}
+
+fn ctxt_get_last_error(m: &mut Machine) {
+    let (_ctxt,): (GuestPtr,) = m.args();
+    let r = if m.fw.libxml.has_error { m.fw.libxml.error } else { 0 };
+    m.ret_u32(r);
+}
+
 fn new_pi(m: &mut Machine) {
     let (name, content): (GuestPtr, GuestPtr) = m.args();
     let Some(n) = rstr(m, name) else {
@@ -2757,6 +2834,14 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_xmlStrsub", str_sub),
     ("_xmlResetLastError", reset_last_error),
     ("_xmlGetLastError", get_last_error),
+    ("_xmlCtxtGetLastError", ctxt_get_last_error),
+    ("_xmlNewComment", new_comment),
+    ("_xmlNewTextLen", new_text_len),
+    ("_xmlNewDocNode", new_doc_node),
+    ("_xmlParseMemory", parse_memory),
+    ("_xmlStrQEqual", str_qequal),
+    ("_xmlCopyNamespace", copy_namespace),
+    ("_xmlFreeDtd", free_node_fn),
 ];
 
 pub const DATA: &[(&str, DataFn)] = &[("_xmlFree", free_cell), ("_xmlIndentTreeOutput", indent_tree_output_cell), ("_xmlGenericErrorContext", generic_error_context_cell)];

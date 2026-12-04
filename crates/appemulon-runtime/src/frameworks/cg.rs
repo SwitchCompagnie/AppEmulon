@@ -3842,6 +3842,33 @@ fn rect_from_dictionary(m: &mut Machine) {
     m.ret_bool(r);
 }
 
+fn cg_path_create_with_rounded_rect(m: &mut Machine) {
+    let (r, cw, ch, t): (Rect, f32, f32, GuestPtr) = m.args();
+    if cw < 0.0 || ch < 0.0 || cw * 2.0 > r.w || ch * 2.0 > r.h {
+        m.crash("CGPathCreateWithRoundedRect with corner sizes that do not fit the rectangle");
+    }
+    let tr = path_transform(m, t);
+    let o = path_new(m);
+    let mut pts = Vec::new();
+    let corners = [
+        (r.max_x() - cw, r.min_y() + ch, -90.0f32),
+        (r.max_x() - cw, r.max_y() - ch, 0.0),
+        (r.min_x() + cw, r.max_y() - ch, 90.0),
+        (r.min_x() + cw, r.min_y() + ch, 180.0),
+    ];
+    for (cx, cy, start) in corners {
+        for i in 0..=8 {
+            let a = (start + i as f32 * 90.0 / 8.0).to_radians();
+            pts.push(tr.apply(cx + cw * a.cos(), cy + ch * a.sin()));
+        }
+    }
+    if let Some(first) = pts.first().copied() {
+        pts.push(first);
+    }
+    path_push_subpath(m, o, pts);
+    m.ret_u32(o);
+}
+
 fn cg_path_is_empty(m: &mut Machine) {
     let (p,): (Id,) = m.args();
     let r = p == NIL || path_of(m, p).subpaths.is_empty();
@@ -4170,6 +4197,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGPathGetPathBoundingBox", cg_path_bounding_box),
     ("_CGPathContainsPoint", cg_path_contains),
     ("_CGPathCreateCopy", cg_path_copy),
+    ("_CGPathCreateWithRoundedRect", cg_path_create_with_rounded_rect),
     ("_CGPointCreateDictionaryRepresentation", point_create_dictionary),
     ("_CGSizeCreateDictionaryRepresentation", size_create_dictionary),
     ("_CGRectCreateDictionaryRepresentation", rect_create_dictionary),

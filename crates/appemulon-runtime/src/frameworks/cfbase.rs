@@ -38,6 +38,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFEqual", cf_equal),
     ("_CFHash", cf_hash),
     ("_CFGetTypeID", get_type_id),
+    ("_CGColorGetTypeID", cgcolor_type_id),
+    ("_CGImageGetTypeID", cgimage_type_id),
     ("_CFBooleanGetTypeID", boolean_type_id),
     ("_CFDateFormatterGetTypeID", date_formatter_type_id),
     ("_CFDataGetTypeID", data_type_id),
@@ -99,6 +101,10 @@ const T_HTTP_MESSAGE: u32 = 266;
 
 const T_DATE_FORMATTER: u32 = 56;
 
+const T_CGCOLOR: u32 = 270;
+
+const T_CGIMAGE: u32 = 271;
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub(crate) null_allocator: GuestPtr,
@@ -130,6 +136,8 @@ fn type_id_of(m: &mut Machine, o: Id) -> u32 {
         ("NSTimer", T_TIMER),
         ("__CFHTTPMessage", T_HTTP_MESSAGE),
         ("NSDateFormatter", T_DATE_FORMATTER),
+        ("UIColor", T_CGCOLOR),
+        ("CGImage", T_CGIMAGE),
     ];
     for (cls, id) in table {
         if objc::is_kind_of(m, o, cls) {
@@ -145,6 +153,14 @@ fn get_type_id(m: &mut Machine) {
     let (o,): (Id,) = m.args();
     let r = type_id_of(m, o);
     m.ret_u32(r);
+}
+
+fn cgcolor_type_id(m: &mut Machine) {
+    m.ret_u32(T_CGCOLOR);
+}
+
+fn cgimage_type_id(m: &mut Machine) {
+    m.ret_u32(T_CGIMAGE);
 }
 
 fn boolean_type_id(m: &mut Machine) {

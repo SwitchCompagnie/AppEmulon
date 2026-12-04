@@ -47,7 +47,7 @@ pub fn type_info(m: &mut Machine, key: &'static str) -> GuestPtr {
         return *p;
     }
     let (kind, extra): (&'static str, Vec<u32>) = match key {
-        "St9exception" | "St8bad_cast" | "St10bad_typeid" | "St9bad_alloc" => {
+        "St9exception" | "St8bad_cast" | "St10bad_typeid" | "St9bad_alloc" | "St13bad_exception" => {
             if key == "St9exception" {
                 ("class", vec![])
             } else {
@@ -504,6 +504,13 @@ macro_rules! copy_ctor {
 }
 
 ctor_from_cstr!(logic_error_ctor_cstr, "St11logic_error");
+
+fn logic_error_ctor_libcxx(m: &mut Machine) {
+    let (this, s): (GuestPtr, GuestPtr) = m.args();
+    let text = super::libcxx::contents(m, s);
+    construct_with_message(m, this, "St11logic_error", &text);
+    m.ret_u32(this);
+}
 ctor_from_cstr!(runtime_error_ctor_cstr, "St13runtime_error");
 copy_ctor!(logic_error_copy, "St11logic_error");
 copy_ctor!(runtime_error_copy, "St13runtime_error");
@@ -616,6 +623,8 @@ ti_data!(ti_b, "b");
 ti_data!(ti_a, "a");
 ti_data!(ti_c, "c");
 ti_data!(ti_d, "d");
+ti_data!(ti_e, "e");
+ti_data!(ti_bad_exception, "St13bad_exception");
 ti_data!(ti_f, "f");
 ti_data!(ti_i, "i");
 ti_data!(ti_j, "j");
@@ -704,6 +713,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSt13runtime_error4whatEv", message_what),
     ("__ZNKSt11logic_error4whatEv", message_what),
     ("__ZNSt11logic_errorC1EPKc", logic_error_ctor_cstr),
+    ("__ZNSt11logic_errorC2ERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE", logic_error_ctor_libcxx),
+    ("__ZNSt11logic_errorC1ERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE", logic_error_ctor_libcxx),
     ("__ZNSt11logic_errorC2EPKc", logic_error_ctor_cstr),
     ("__ZNSt11logic_errorC1ERKS_", logic_error_copy),
     ("__ZNSt11logic_errorC2ERKS_", logic_error_copy),
@@ -765,6 +776,8 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__ZTIa", ti_a),
     ("__ZTIc", ti_c),
     ("__ZTId", ti_d),
+    ("__ZTIe", ti_e),
+    ("__ZTISt13bad_exception", ti_bad_exception),
     ("__ZTIf", ti_f),
     ("__ZTIi", ti_i),
     ("__ZTIj", ti_j),

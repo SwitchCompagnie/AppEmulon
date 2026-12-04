@@ -293,6 +293,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFCharacterSetIsCharacterMember", character_set_is_character_member),
     ("_CFStringCompare", string_compare),
     ("_CFStringCompareWithOptions", string_compare_with_options),
+    ("_CFStringCompareWithOptionsAndLocale", string_compare_with_options),
     ("_CFStringGetCharacterAtIndex", string_get_character_at_index),
     ("_CFStringGetIntValue", string_get_int_value),
     ("_CFStringFind", string_find),

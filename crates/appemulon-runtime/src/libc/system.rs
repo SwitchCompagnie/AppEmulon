@@ -103,30 +103,58 @@ fn by_name(m: &Machine, name: &str) -> Option<Value> {
     })
 }
 
+const MIB_NAMES: &[([i32; 2], &str)] = &[
+    ([6, 1], "hw.machine"),
+    ([6, 2], "hw.model"),
+    ([6, 3], "hw.ncpu"),
+    ([6, 4], "hw.byteorder"),
+    ([6, 5], "hw.physmem"),
+    ([6, 6], "hw.usermem"),
+    ([6, 7], "hw.pagesize"),
+    ([6, 14], "hw.busfrequency"),
+    ([6, 15], "hw.cpufrequency"),
+    ([6, 24], "hw.memsize"),
+    ([6, 25], "hw.availcpu"),
+    ([1, 1], "kern.ostype"),
+    ([1, 2], "kern.osrelease"),
+    ([1, 4], "kern.version"),
+    ([1, 6], "kern.maxproc"),
+    ([1, 7], "kern.maxfiles"),
+    ([1, 8], "kern.argmax"),
+    ([1, 10], "kern.hostname"),
+    ([1, 21], "kern.boottime"),
+    ([1, 65], "kern.osversion"),
+];
+
+fn sysctlnametomib(m: &mut Machine) {
+    let (name, mibp, sizep): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let n = m.mem().cstr(name);
+    let Some((mib, _)) = MIB_NAMES.iter().find(|(_, s)| *s == n) else {
+        set_errno(m, ENOENT);
+        m.ret_i32(-1);
+        return;
+    };
+    let room = if sizep == 0 { 0 } else { m.mem().read_u32(sizep) };
+    if room < mib.len() as u32 {
+        set_errno(m, 12);
+        m.ret_i32(-1);
+        return;
+    }
+    for (i, v) in mib.iter().enumerate() {
+        m.mem_mut().write_u32(mibp + i as u32 * 4, *v as u32);
+    }
+    m.mem_mut().write_u32(sizep, mib.len() as u32);
+    m.ret_i32(0);
+}
+
 fn by_mib(m: &Machine, mib: &[i32]) -> Option<Value> {
     let name = match mib {
-        [6, 1] => "hw.machine",
-        [6, 2] => "hw.model",
-        [6, 3] => "hw.ncpu",
-        [6, 4] => "hw.byteorder",
-        [6, 5] => "hw.physmem",
-        [6, 6] => "hw.usermem",
-        [6, 7] => "hw.pagesize",
-        [6, 14] => "hw.busfrequency",
-        [6, 15] => "hw.cpufrequency",
-        [6, 24] => "hw.memsize",
-        [6, 25] => "hw.availcpu",
-        [1, 1] => "kern.ostype",
-        [1, 2] => "kern.osrelease",
-        [1, 4] => "kern.version",
-        [1, 6] => "kern.maxproc",
-        [1, 7] => "kern.maxfiles",
-        [1, 8] => "kern.argmax",
-        [1, 10] => "kern.hostname",
-        [1, 21] => "kern.boottime",
-        [1, 65] => "kern.osversion",
         [1, 14, 1, _] => return Some(Value::Bytes(vec![0; 492])),
         [4, 17, 0, 18, 3, idx] => return net_iflist(*idx),
+        [a, b] => match MIB_NAMES.iter().find(|(k, _)| k == &[*a, *b]) {
+            Some((_, n)) => *n,
+            None => return None,
+        },
         _ => return None,
     };
     if name == "hw.availcpu" {
@@ -717,6 +745,7 @@ fn cxa_pure_virtual(m: &mut Machine) {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_sysctl", sysctl),
     ("_sysctlbyname", sysctlbyname),
+    ("_sysctlnametomib", sysctlnametomib),
     ("_uname", uname),
     ("_mach_host_self", mach_host_self),
     ("_host_statistics", host_statistics),

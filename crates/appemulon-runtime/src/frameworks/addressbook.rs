@@ -666,6 +666,14 @@ fn k_note(m: &mut Machine) -> GuestPtr {
     int_cell(m, NOTE)
 }
 
+fn k_creation_date(m: &mut Machine) -> GuestPtr {
+    int_cell(m, 27)
+}
+
+fn k_modification_date(m: &mut Machine) -> GuestPtr {
+    int_cell(m, 28)
+}
+
 fn k_birthday(m: &mut Machine) -> GuestPtr {
     int_cell(m, BIRTHDAY)
 }
@@ -868,6 +876,8 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kABPersonInstantMessageProperty", k_instant_message),
     ("_kABPersonNoteProperty", k_note),
     ("_kABPersonBirthdayProperty", k_birthday),
+    ("_kABPersonCreationDateProperty", k_creation_date),
+    ("_kABPersonModificationDateProperty", k_modification_date),
     ("_kABPersonJobTitleProperty", k_job_title),
     ("_kABPersonInstantMessageServiceKey", k_im_service),
     ("_kABPersonInstantMessageUsernameKey", k_im_username),

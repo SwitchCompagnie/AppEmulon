@@ -240,6 +240,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFURLGetFileSystemRepresentation", url_get_file_system_representation),
     ("_CFURLCopyFileSystemPath", url_copy_file_system_path),
     ("_CFURLCopyPath", url_copy_path),
+    ("_CFURLCreateAbsoluteURLWithBytes", url_create_absolute_with_bytes),
     ("_CFURLCopyQueryString", url_copy_query_string),
     ("_CFURLCopyHostName", url_copy_host_name),
     ("_CFURLCopyNetLocation", url_copy_net_location),
@@ -279,6 +280,21 @@ fn url_create_with_bytes(m: &mut Machine) {
     let cls = objc::class_named(m, "NSURL");
     let u = if base == NIL { msg(m, cls, "URLWithString:", &[s]) } else { msg(m, cls, "URLWithString:relativeToURL:", &[s, base]) };
     let r = objc::retain(m, u);
+    m.ret_u32(r);
+}
+
+fn url_create_absolute_with_bytes(m: &mut Machine) {
+    let (_alloc, bytes, len, enc, base, _compat): (GuestPtr, GuestPtr, u32, u32, Id, u32) = m.args();
+    let raw = m.mem().bytes(bytes, len).to_vec();
+    let text = match enc {
+        0x0600 | 0x0201 | 0x0500 | 0x08000100 => String::from_utf8_lossy(&raw).into_owned(),
+        _ => m.crash(&format!("CFURLCreateAbsoluteURLWithBytes with string encoding {enc:#x} is not implemented")),
+    };
+    let s = crate::foundation::string::new_autoreleased(m, &text);
+    let cls = objc::class_named(m, "NSURL");
+    let u = if base == NIL { msg(m, cls, "URLWithString:", &[s]) } else { msg(m, cls, "URLWithString:relativeToURL:", &[s, base]) };
+    let abs = if u == NIL { NIL } else { msg(m, u, "absoluteURL", &[]) };
+    let r = if abs == NIL { NIL } else { objc::retain(m, abs) };
     m.ret_u32(r);
 }
 
