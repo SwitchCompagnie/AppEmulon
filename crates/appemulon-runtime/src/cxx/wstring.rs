@@ -238,6 +238,143 @@ fn rfind_char(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn find_of(hay: &[u32], set: &[u32], pos: u32, member: bool, last: bool) -> u32 {
+    if hay.is_empty() {
+        return NPOS;
+    }
+    let hit = |c: &u32| set.contains(c) == member;
+    let r = if last {
+        let start = (pos as usize).min(hay.len() - 1);
+        (0..=start).rev().find(|&i| hit(&hay[i]))
+    } else {
+        (pos as usize..hay.len()).find(|&i| hit(&hay[i]))
+    };
+    r.map(|i| i as u32).unwrap_or(NPOS)
+}
+
+fn find_first_of_char(m: &mut Machine) {
+    let (s, c, pos): (GuestPtr, u32, u32) = m.args();
+    let hay = contents(m, s);
+    m.ret_u32(find_of(&hay, &[c], pos, true, false));
+}
+
+fn find_last_of_char(m: &mut Machine) {
+    let (s, c, pos): (GuestPtr, u32, u32) = m.args();
+    let hay = contents(m, s);
+    m.ret_u32(find_of(&hay, &[c], pos, true, true));
+}
+
+fn find_first_not_of_cstr(m: &mut Machine) {
+    let (s, p, pos): (GuestPtr, GuestPtr, u32) = m.args();
+    let hay = contents(m, s);
+    let set = cstr_chars(m, p);
+    m.ret_u32(find_of(&hay, &set, pos, false, false));
+}
+
+fn find_last_not_of_cstr(m: &mut Machine) {
+    let (s, p, pos): (GuestPtr, GuestPtr, u32) = m.args();
+    let hay = contents(m, s);
+    let set = cstr_chars(m, p);
+    m.ret_u32(find_of(&hay, &set, pos, false, true));
+}
+
+fn find_first_not_of_ptr_n(m: &mut Machine) {
+    let (s, p, pos, n): (GuestPtr, GuestPtr, u32, u32) = m.args();
+    let hay = contents(m, s);
+    let set = read_chars(m, p, n);
+    m.ret_u32(find_of(&hay, &set, pos, false, false));
+}
+
+fn find_last_not_of_ptr_n(m: &mut Machine) {
+    let (s, p, pos, n): (GuestPtr, GuestPtr, u32, u32) = m.args();
+    let hay = contents(m, s);
+    let set = read_chars(m, p, n);
+    m.ret_u32(find_of(&hay, &set, pos, false, true));
+}
+
+fn find_cstr(m: &mut Machine) {
+    let (s, p, pos): (GuestPtr, GuestPtr, u32) = m.args();
+    let hay = contents(m, s);
+    let nd = cstr_chars(m, p);
+    m.ret_u32(find_chars(&hay, &nd, pos));
+}
+
+fn find_str(m: &mut Machine) {
+    let (s, o, pos): (GuestPtr, GuestPtr, u32) = m.args();
+    let hay = contents(m, s);
+    let nd = contents(m, o);
+    m.ret_u32(find_chars(&hay, &nd, pos));
+}
+
+fn size(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let r = length(m, s);
+    m.ret_u32(r);
+}
+
+fn empty(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let r = length(m, s) == 0;
+    m.ret_bool(r);
+}
+
+fn const_index(m: &mut Machine) {
+    let (s, i): (GuestPtr, u32) = m.args();
+    let r = data_ptr(m, s) + i * W;
+    m.ret_u32(r);
+}
+
+fn mut_index(m: &mut Machine) {
+    let (s, i): (GuestPtr, u32) = m.args();
+    leak(m, s);
+    let r = data_ptr(m, s) + i * W;
+    m.ret_u32(r);
+}
+
+fn append_cstr(m: &mut Machine) {
+    let (s, p): (GuestPtr, GuestPtr) = m.args();
+    let chars = cstr_chars(m, p);
+    append_chars(m, s, &chars);
+    m.ret_u32(s);
+}
+
+fn append_fill(m: &mut Machine) {
+    let (s, n, c): (GuestPtr, u32, u32) = m.args();
+    append_chars(m, s, &vec![c; n as usize]);
+    m.ret_u32(s);
+}
+
+fn append_one(m: &mut Machine) {
+    let (s, c): (GuestPtr, u32) = m.args();
+    append_chars(m, s, &[c]);
+    m.ret_u32(s);
+}
+
+fn insert_iter_fill(m: &mut Machine) {
+    let (s, it, n, c): (GuestPtr, GuestPtr, u32, u32) = m.args();
+    let pos = (it - data_ptr(m, s)) / W;
+    replace_chars(m, s, pos, 0, &vec![c; n as usize]);
+}
+
+fn insert_substr(m: &mut Machine) {
+    let (s, pos, o, pos2, n): (GuestPtr, u32, GuestPtr, u32, u32) = m.args();
+    let src = contents(m, o);
+    if pos2 as usize > src.len() {
+        super::except::throw_std(m, "St12out_of_range", "basic_string::insert");
+    }
+    let end = (pos2 as usize).saturating_add(n as usize).min(src.len());
+    let part = src[pos2 as usize..end].to_vec();
+    replace_chars(m, s, pos, 0, &part);
+    m.ret_u32(s);
+}
+
+fn replace_cstr(m: &mut Machine) {
+    let (s, pos, n1, p): (GuestPtr, u32, u32, GuestPtr) = m.args();
+    let chars = cstr_chars(m, p);
+    replace_chars(m, s, pos, n1, &chars);
+    m.ret_u32(s);
+}
+
 fn compare_ptr(m: &mut Machine) {
     let (s, p): (GuestPtr, GuestPtr) = m.args();
     let a = contents(m, s);
@@ -547,9 +684,77 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSbIwSt11char_traitsIwESaIwEEC2EmwRKS1_", ctor_fill),
     ("__ZNSbIwSt11char_traitsIwESaIwEED1Ev", dtor),
     ("__ZNSbIwSt11char_traitsIwESaIwEED2Ev", dtor),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE12find_last_ofEwm", find_last_of_char),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE13find_first_ofEwm", find_first_of_char),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE16find_last_not_ofEPKwm", find_last_not_of_cstr),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE17find_first_not_ofEPKwm", find_first_not_of_cstr),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE16find_last_not_ofEPKwmm", find_last_not_of_ptr_n),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE17find_first_not_ofEPKwmm", find_first_not_of_ptr_n),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE4findEPKwm", find_cstr),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE4findERKS2_m", find_str),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE4sizeEv", size),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE6lengthEv", size),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEE5emptyEv", empty),
+    ("__ZNKSbIwSt11char_traitsIwESaIwEEixEm", const_index),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEixEm", mut_index),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE6appendEPKw", append_cstr),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEpLEPKw", append_cstr),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE6appendEmw", append_fill),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEpLEw", append_one),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEpLERKS2_", append_str),
+    ("__ZNSbIwSt11char_traitsIwESaIwEEaSERKS2_", assign_str),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE6insertEN9__gnu_cxx17__normal_iteratorIPwS2_EEmw", insert_iter_fill),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE6insertEmRKS2_mm", insert_substr),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKw", replace_cstr),
 ];
 
 pub const DATA: &[(&str, crate::frameworks::DataFn)] = &[
     ("__ZNSbIwSt11char_traitsIwESaIwEE4_Rep20_S_empty_rep_storageE", empty_rep_data),
     ("__ZNSbIwSt11char_traitsIwESaIwEE4_Rep11_S_terminalE", s_terminal),
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    const P: &str = "__ZNSbIwSt11char_traitsIwESaIwEE";
+    const K: &str = "__ZNKSbIwSt11char_traitsIwESaIwEE";
+
+    fn wide(b: &mut Bench, s: &str) -> u32 {
+        let p = b.alloc((s.len() as u32 + 1) * 4);
+        for (i, c) in s.chars().enumerate() {
+            b.m.mem_mut().write_u32(p + i as u32 * 4, c as u32);
+        }
+        p
+    }
+
+    fn text(b: &mut Bench, w: u32) -> String {
+        let p = b.call_u32(&format!("{K}5c_strEv"), &[w]);
+        let n = b.call_u32(&format!("{K}4sizeEv"), &[w]);
+        (0..n).map(|i| char::from_u32(b.read_u32(p + i * 4)).unwrap()).collect()
+    }
+
+    #[test]
+    fn gnu_wstring_append_insert_replace_and_search() {
+        let mut b = Bench::new();
+        let w = b.alloc(16);
+        let s = wide(&mut b, "hello");
+        b.call_u32(&format!("{P}C1EPKwRKS1_"), &[w, s, 0]);
+        let tail = wide(&mut b, " world");
+        b.call_u32(&format!("{P}pLEPKw"), &[w, tail]);
+        b.call_u32(&format!("{P}pLEw"), &[w, '!' as u32]);
+        b.call_u32(&format!("{P}6appendEmw"), &[w, 2, '?' as u32]);
+        assert_eq!(text(&mut b, w), "hello world!??");
+        let world = wide(&mut b, "world");
+        assert_eq!(b.call_u32(&format!("{K}4findEPKwm"), &[w, world, 0]), 6);
+        let lo = wide(&mut b, "hel");
+        assert_eq!(b.call_u32(&format!("{K}17find_first_not_ofEPKwm"), &[w, lo, 0]), 4);
+        assert_eq!(b.call_u32(&format!("{K}12find_last_ofEwm"), &[w, 'o' as u32, u32::MAX]), 7);
+        let big = wide(&mut b, "WORLD");
+        b.call_u32(&format!("{P}7replaceEmmPKw"), &[w, 6, 5, big]);
+        let begin = b.call_u32(&format!("{P}5beginEv"), &[w]);
+        b.call_u32(&format!("{P}6insertEN9__gnu_cxx17__normal_iteratorIPwS2_EEmw"), &[w, begin, 2, '>' as u32]);
+        assert_eq!(text(&mut b, w), ">>hello WORLD!??");
+        assert_eq!(b.call_u32(&format!("{K}5emptyEv"), &[w]) & 0xff, 0);
+    }
+}
