@@ -4415,5 +4415,10 @@ mod tests {
         assert_eq!(b.call_u32("_CGSizeMakeWithDictionaryRepresentation", &[p, out]) & 0xff, 0);
         let day = 86400.0f64.to_bits();
         assert_eq!(b.call_u32("_CFAbsoluteTimeGetDayOfWeek", &[day as u32, (day >> 32) as u32, 0]), 2);
+        let packed = u32::from_le_bytes([1, 2, 0, 0]);
+        let sec = 0f64.to_bits();
+        let lo = b.call_u32("_CFGregorianDateGetAbsoluteTime", &[2001, packed, sec as u32, (sec >> 32) as u32, 0]);
+        let hi = b.m.cpu.reg(1);
+        assert_eq!(f64::from_bits(((hi as u64) << 32) | lo as u64), 86400.0);
     }
 }

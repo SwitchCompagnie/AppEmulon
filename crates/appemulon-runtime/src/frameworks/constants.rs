@@ -31,6 +31,23 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSFilePosixPermissions", s_file_posix),
     ("_NSFontAttributeName", s_font_attr),
     ("_NSForegroundColorAttributeName", s_fg_color_attr),
+    ("_kCFNumberFormatterCurrencyGroupingSeparator", c_kcfnumberformattercurrencygroupingseparator),
+    ("_kCFNumberFormatterCurrencySymbol", c_kcfnumberformattercurrencysymbol),
+    ("_kCFNumberFormatterDecimalSeparator", c_kcfnumberformatterdecimalseparator),
+    ("_kCFNumberFormatterGroupingSeparator", c_kcfnumberformattergroupingseparator),
+    ("_kCFNumberFormatterGroupingSize", c_kcfnumberformattergroupingsize),
+    ("_kCFNumberFormatterMaxFractionDigits", c_kcfnumberformattermaxfractiondigits),
+    ("_kCFNumberFormatterMinFractionDigits", c_kcfnumberformatterminfractiondigits),
+    ("_kCFNumberFormatterMinIntegerDigits", c_kcfnumberformatterminintegerdigits),
+    ("_kCFNumberFormatterMinusSign", c_kcfnumberformatterminussign),
+    ("_kCFNumberFormatterNegativePrefix", c_kcfnumberformatternegativeprefix),
+    ("_kCFNumberFormatterNegativeSuffix", c_kcfnumberformatternegativesuffix),
+    ("_kCFNumberFormatterPositivePrefix", c_kcfnumberformatterpositiveprefix),
+    ("_kCFNumberFormatterPositiveSuffix", c_kcfnumberformatterpositivesuffix),
+    ("_kCFNumberFormatterRoundingIncrement", c_kcfnumberformatterroundingincrement),
+    ("_kCFNumberFormatterSecondaryGroupingSize", c_kcfnumberformattersecondarygroupingsize),
+    ("_PHImageResultRequestIDKey", c_phimageresultrequestidkey),
+    ("_PHImageManagerMaximumSize", c_phimagemanagermaximumsize),
     ("_kABPersonInstantMessageServiceAIM", c_kabpersoninstantmessageserviceaim),
     ("_kABPersonInstantMessageServiceICQ", c_kabpersoninstantmessageserviceicq),
     ("_kABPersonInstantMessageServiceJabber", c_kabpersoninstantmessageservicejabber),
@@ -809,6 +826,77 @@ fn c_kcfstreampropertyappendtofile(m: &mut Machine) -> GuestPtr {
 
 fn c_kcfstreampropertysslpeertrust(m: &mut Machine) -> GuestPtr {
     string_cell(m, "kCFStreamPropertySSLPeerTrust")
+}
+
+fn c_kcfnumberformattercurrencygroupingseparator(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterCurrencyGroupingSeparatorKey")
+}
+
+fn c_kcfnumberformattercurrencysymbol(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterCurrencySymbolKey")
+}
+
+fn c_kcfnumberformatterdecimalseparator(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterDecimalSeparatorKey")
+}
+
+fn c_kcfnumberformattergroupingseparator(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterGroupingSeparatorKey")
+}
+
+fn c_kcfnumberformattergroupingsize(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterGroupingSizeKey")
+}
+
+fn c_kcfnumberformattermaxfractiondigits(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterMaxFractionDigitsKey")
+}
+
+fn c_kcfnumberformatterminfractiondigits(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterMinFractionDigitsKey")
+}
+
+fn c_kcfnumberformatterminintegerdigits(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterMinIntegerDigitsKey")
+}
+
+fn c_kcfnumberformatterminussign(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterMinusSignKey")
+}
+
+fn c_kcfnumberformatternegativeprefix(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterNegativePrefixKey")
+}
+
+fn c_kcfnumberformatternegativesuffix(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterNegativeSuffixKey")
+}
+
+fn c_kcfnumberformatterpositiveprefix(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterPositivePrefixKey")
+}
+
+fn c_kcfnumberformatterpositivesuffix(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterPositiveSuffixKey")
+}
+
+fn c_kcfnumberformatterroundingincrement(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterRoundingIncrementKey")
+}
+
+fn c_kcfnumberformattersecondarygroupingsize(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterSecondaryGroupingSizeKey")
+}
+
+fn c_phimageresultrequestidkey(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "PHImageResultRequestIDKey")
+}
+
+fn c_phimagemanagermaximumsize(m: &mut Machine) -> GuestPtr {
+    let p = zero_block(m, 8);
+    m.mem_mut().write_f32(p, -1.0);
+    m.mem_mut().write_f32(p + 4, -1.0);
+    p
 }
 
 fn s_fg_color_attr(m: &mut Machine) -> GuestPtr {

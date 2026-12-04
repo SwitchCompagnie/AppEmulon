@@ -21,6 +21,17 @@ fn statfs(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn fstatfs(m: &mut Machine) {
+    let (fd, buf): (i32, GuestPtr) = m.args();
+    if fd < 0 {
+        set_errno(m, 9);
+        m.ret_i32(-1);
+        return;
+    }
+    write_statfs(m, buf, "hfs", "/private/var", "/dev/disk0s2s1", 0x0000_1000);
+    m.ret_i32(0);
+}
+
 const STATFS_SIZE: u32 = 2168;
 
 fn write_statfs(m: &mut Machine, buf: GuestPtr, kind: &str, on: &str, from: &str, flags: u32) {
@@ -119,6 +130,7 @@ fn removexattr(m: &mut Machine) {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_statfs", statfs),
+    ("_fstatfs", fstatfs),
     ("_getfsstat", getfsstat),
     ("_setxattr", setxattr),
     ("_getxattr", getxattr),

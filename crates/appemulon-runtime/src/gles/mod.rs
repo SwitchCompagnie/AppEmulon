@@ -58,6 +58,10 @@ pub struct State {
     pub vao: u32,
     pub vaos: HashMap<u32, Vao>,
     #[serde(skip)]
+    pub syncs: HashMap<u32, usize>,
+    #[serde(skip)]
+    pub next_sync: u32,
+    #[serde(skip)]
     pub stream_vbo: u32,
     #[serde(skip)]
     pub stream_ibo: u32,
@@ -1341,6 +1345,101 @@ fn vertex_attrib_i_pointer(m: &mut Machine) {
     unsafe { host_gl(m).VertexAttribIPointer(i, size, ty, stride, ptr as usize as *const std::ffi::c_void) };
 }
 
+fn fence_sync(m: &mut Machine) {
+    let (condition, flags): (u32, u32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let s = unsafe { host_gl(m).FenceSync(condition, flags) };
+    if s.is_null() {
+        m.ret_u32(0);
+        return;
+    }
+    m.fw.gles.next_sync += 1;
+    let id = m.fw.gles.next_sync;
+    m.fw.gles.syncs.insert(id, s as usize);
+    m.ret_u32(id);
+}
+
+fn client_wait_sync(m: &mut Machine) {
+    let (id, flags, timeout): (u32, u32, u64) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let Some(s) = m.fw.gles.syncs.get(&id).copied() else {
+        set_error(m, gl::INVALID_VALUE);
+        m.ret_u32(gl::WAIT_FAILED);
+        return;
+    };
+    let r = unsafe { host_gl(m).ClientWaitSync(s as gl::types::GLsync, flags, timeout) };
+    m.ret_u32(r);
+}
+
+fn delete_sync(m: &mut Machine) {
+    let (id,): (u32,) = m.args();
+    if !require_context(m) || id == 0 {
+        return;
+    }
+    match m.fw.gles.syncs.remove(&id) {
+        Some(s) => unsafe { host_gl(m).DeleteSync(s as gl::types::GLsync) },
+        None => set_error(m, gl::INVALID_VALUE),
+    }
+}
+
+fn bind_buffer_range(m: &mut Machine) {
+    let (target, index, b, offset, size): (u32, u32, u32, i32, i32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    unsafe { host_gl(m).BindBufferRange(target, index, b, offset as isize, size as isize) };
+    track(m, Kind::Buffer, b);
+}
+
+fn get_transform_feedback_varying(m: &mut Machine) {
+    let (p, index, size, len_out, size_out, type_out, name_out): (u32, u32, i32, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let mut buf = vec![0u8; size.max(1) as usize];
+    let (mut len, mut n, mut ty) = (0i32, 0i32, 0u32);
+    unsafe { host_gl(m).GetTransformFeedbackVarying(p, index, size.max(1), &mut len, &mut n, &mut ty, buf.as_mut_ptr().cast()) };
+    let len = len.clamp(0, size.max(1) - 1) as usize;
+    if name_out != 0 && size > 0 {
+        m.mem_mut().write_bytes(name_out, &buf[..len]);
+        m.mem_mut().write_u8(name_out + len as u32, 0);
+    }
+    for (out, v) in [(len_out, len as u32), (size_out, n as u32), (type_out, ty)] {
+        if out != 0 {
+            m.mem_mut().write_u32(out, v);
+        }
+    }
+}
+
+gl_fn!(tex_storage_2d, (target: u32, levels: i32, internal: u32, w: i32, h: i32), TexStorage2D);
+gl_fn!(tex_storage_3d, (target: u32, levels: i32, internal: u32, w: i32, h: i32, d: i32), TexStorage3D);
+
+fn compressed_tex_image_3d(m: &mut Machine) {
+    let (target, level, internal, w, h, d, _border, size, data): (u32, i32, u32, i32, i32, i32, i32, u32, GuestPtr) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let ptr = if data == 0 { std::ptr::null() } else { m.mem().bytes(data, size).as_ptr() as *const std::ffi::c_void };
+    unsafe { host_gl(m).CompressedTexImage3D(target, level, internal, w, h, d, 0, size as i32, ptr) };
+}
+
+fn compressed_tex_sub_image_3d(m: &mut Machine) {
+    let (target, level, x, y, z, w, h, d, format, size, data): (u32, i32, i32, i32, i32, i32, i32, i32, u32, u32, GuestPtr) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    if data == 0 {
+        set_error(m, gl::INVALID_OPERATION);
+        return;
+    }
+    let ptr = m.mem().bytes(data, size).as_ptr() as *const std::ffi::c_void;
+    unsafe { host_gl(m).CompressedTexSubImage3D(target, level, x, y, z, w, h, d, format, size as i32, ptr) };
+}
+
 fn bind_attrib_location(m: &mut Machine) {
     let (p, i, name): (u32, u32, GuestPtr) = m.args();
     if !require_context(m) {
@@ -1991,6 +2090,23 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_glGetActiveUniformBlockName", get_active_uniform_block_name),
     ("_glGetActiveUniformsiv", get_active_uniformsiv),
     ("_glReadBuffer", read_buffer),
+    ("_glFenceSync", fence_sync),
+    ("_glFenceSyncAPPLE", fence_sync),
+    ("_glClientWaitSync", client_wait_sync),
+    ("_glClientWaitSyncAPPLE", client_wait_sync),
+    ("_glDeleteSync", delete_sync),
+    ("_glDeleteSyncAPPLE", delete_sync),
+    ("_glBindBufferRange", bind_buffer_range),
+    ("_glGetTransformFeedbackVarying", get_transform_feedback_varying),
+    ("_glTexStorage2D", tex_storage_2d),
+    ("_glTexStorage2DEXT", tex_storage_2d),
+    ("_glTexStorage3D", tex_storage_3d),
+    ("_glCompressedTexImage3D", compressed_tex_image_3d),
+    ("_glCompressedTexSubImage3D", compressed_tex_sub_image_3d),
+    ("_glDrawArraysInstanced", draw::draw_arrays_instanced),
+    ("_glDrawArraysInstancedEXT", draw::draw_arrays_instanced),
+    ("_glDrawElementsInstanced", draw::draw_elements_instanced),
+    ("_glDrawElementsInstancedEXT", draw::draw_elements_instanced),
     ("_glTexImage3D", tex::tex_image_3d),
     ("_glTexSubImage3D", tex::tex_sub_image_3d),
     ("_glTransformFeedbackVaryings", transform_feedback_varyings),

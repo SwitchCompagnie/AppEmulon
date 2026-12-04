@@ -365,6 +365,45 @@ fn pipeline_draw(m: &mut Machine, mode: u32, call: Call) {
     }
 }
 
+fn instanced_ready(m: &mut Machine, elements: bool) -> bool {
+    if !matches!(super::sso::prepare_draw(m), super::sso::Draw::Program) {
+        m.crash(&format!("{} with a separable program pipeline is not implemented yet", m.current_fn_name()));
+    }
+    let client = m.fw.gles.vao_mut().attribs.iter().any(|a| a.enabled && a.buffer == 0);
+    if client || (elements && m.fw.gles.element_buffer() == 0) {
+        m.crash(&format!("{} with client-side arrays (no buffer bound) is not implemented yet", m.current_fn_name()));
+    }
+    true
+}
+
+pub fn draw_arrays_instanced(m: &mut Machine) {
+    let (mode, first, count, instances): (u32, i32, i32, i32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    if count < 0 || first < 0 || instances < 0 {
+        set_error(m, gl::INVALID_VALUE);
+        return;
+    }
+    if instanced_ready(m, false) {
+        unsafe { host_gl(m).DrawArraysInstanced(mode, first, count, instances) };
+    }
+}
+
+pub fn draw_elements_instanced(m: &mut Machine) {
+    let (mode, count, ty, indices, instances): (u32, i32, u32, GuestPtr, i32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    if count < 0 || instances < 0 {
+        set_error(m, gl::INVALID_VALUE);
+        return;
+    }
+    if instanced_ready(m, true) {
+        unsafe { host_gl(m).DrawElementsInstanced(mode, count, ty, indices as usize as *const c_void, instances) };
+    }
+}
+
 pub fn draw_arrays(m: &mut Machine) {
     let (mode, first, count): (u32, i32, i32) = m.args();
     if !require_context(m) {

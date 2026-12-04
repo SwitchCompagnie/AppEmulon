@@ -321,6 +321,8 @@ const ABSENT_ON_IOS5: &[(&str, u32)] = &[
     ("_CTRadioAccessTechnologyDidChangeNotification", 7),
     ("_CTRadioAccessTechnologyEdge", 7),
     ("_CTRadioAccessTechnologyLTE", 7),
+    ("_PHImageResultRequestIDKey", 8),
+    ("_PHImageManagerMaximumSize", 8),
     ("_NSURLUbiquitousItemDownloadingStatusKey", 7),
     ("_NSURLUbiquitousItemDownloadingStatusNotDownloaded", 7),
     ("_UIContentSizeCategoryMedium", 7),

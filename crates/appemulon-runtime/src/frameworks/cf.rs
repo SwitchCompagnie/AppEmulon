@@ -76,6 +76,31 @@ fn time_zone_create_from_gmt(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn calendar_create_with_identifier(m: &mut Machine) {
+    let (_alloc, ident): (GuestPtr, Id) = m.args();
+    let c = objc::msg_class(m, "NSCalendar", "alloc", &[]);
+    let r = objc::msg(m, c, "initWithCalendarIdentifier:", &[ident]);
+    m.ret_u32(r);
+}
+
+fn calendar_get_first_weekday(m: &mut Machine) {
+    let (_cal,): (Id,) = m.args();
+    m.ret_u32(1);
+}
+
+fn gregorian_date_get_absolute_time(m: &mut Machine) {
+    let (year, packed, second, tz): (i32, u32, f64, Id) = m.args();
+    let [month, day, hour, minute] = packed.to_le_bytes();
+    let Some(date) = chrono::NaiveDate::from_ymd_opt(year, month.max(1) as u32, day.max(1) as u32) else {
+        m.ret_f64(f64::NAN);
+        return;
+    };
+    let base = date.and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp()).unwrap_or(0) as f64;
+    let local = base + hour as i8 as f64 * 3600.0 + minute as i8 as f64 * 60.0 + second - crate::foundation::date::REFERENCE_EPOCH;
+    let offset = if tz == NIL { 0 } else { crate::foundation::timezone::data_of(m, tz).offset_at(local) };
+    m.ret_f64(local - offset as f64);
+}
+
 fn cf_release(m: &mut Machine) {
     let (o,): (Id,) = m.args();
     if o == NIL {
@@ -228,6 +253,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFAbsoluteTimeGetCurrent", absolute_time_get_current),
     ("_CFAbsoluteTimeGetGregorianDate", absolute_time_get_gregorian_date),
     ("_CFAbsoluteTimeGetDayOfWeek", absolute_time_get_day_of_week),
+    ("_CFCalendarCreateWithIdentifier", calendar_create_with_identifier),
+    ("_CFCalendarGetFirstWeekday", calendar_get_first_weekday),
+    ("_CFGregorianDateGetAbsoluteTime", gregorian_date_get_absolute_time),
     ("_CFTimeZoneGetSecondsFromGMT", time_zone_get_seconds_from_gmt),
     ("_CFTimeZoneIsDaylightSavingTime", time_zone_is_dst),
     ("_CFTimeZoneCreateWithTimeIntervalFromGMT", time_zone_create_from_gmt),
