@@ -364,6 +364,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_UIImageJPEGRepresentation", image::jpeg_representation),
     ("_CGColorGetComponents", color::color_components),
     ("_UIRectFill", ui_rect_fill),
+    ("_UIRectFrame", ui_rect_frame),
+    ("_UIRectClip", ui_rect_clip),
     ("_UIRectFillUsingBlendMode", ui_rect_fill_using_blend_mode),
     ("_CGColorEqualToColor", color::color_equal),
     ("_UIGraphicsPushContext", graphics_push),
@@ -545,6 +547,33 @@ fn ui_rect_fill(m: &mut Machine) {
     let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
     if ctx != NIL {
         crate::frameworks::cg::fill_rect_current(m, ctx, r);
+    }
+}
+
+fn ui_rect_frame(m: &mut Machine) {
+    let (r,): (geometry::Rect,) = m.args();
+    let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
+    if ctx == NIL || r.w <= 0.0 || r.h <= 0.0 {
+        return;
+    }
+    let side = (r.h - 2.0).max(0.0);
+    for edge in [
+        Rect::new(r.x, r.y, r.w, 1.0f32.min(r.h)),
+        Rect::new(r.x, r.y + r.h - 1.0, r.w, 1.0f32.min(r.h)),
+        Rect::new(r.x, r.y + 1.0, 1.0f32.min(r.w), side),
+        Rect::new(r.x + r.w - 1.0, r.y + 1.0, 1.0f32.min(r.w), side),
+    ] {
+        if edge.w > 0.0 && edge.h > 0.0 {
+            crate::frameworks::cg::fill_rect_current(m, ctx, edge);
+        }
+    }
+}
+
+fn ui_rect_clip(m: &mut Machine) {
+    let (r,): (geometry::Rect,) = m.args();
+    let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
+    if ctx != NIL {
+        crate::frameworks::cg::clip_context_to_rect(m, ctx, r);
     }
 }
 

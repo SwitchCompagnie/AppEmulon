@@ -433,6 +433,15 @@ fn attr_getdetachstate(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn attr_setscope(m: &mut Machine) {
+    let (_a, scope): (GuestPtr, i32) = m.args();
+    m.ret_i32(match scope {
+        1 => 0,
+        2 => 45,
+        _ => EINVAL,
+    });
+}
+
 fn attr_setstacksize(m: &mut Machine) {
     let (a, n): (GuestPtr, u32) = m.args();
     if n < 0x4000 || n % 0x1000 != 0 {
@@ -743,6 +752,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_pthread_attr_setdetachstate", attr_setdetachstate),
     ("_pthread_attr_getdetachstate", attr_getdetachstate),
     ("_pthread_attr_setstacksize", attr_setstacksize),
+    ("_pthread_attr_setscope", attr_setscope),
     ("_pthread_attr_setstackaddr", attr_setstackaddr),
     ("_pthread_attr_getstackaddr", attr_getstackaddr),
     ("_pthread_attr_getstacksize", attr_getstacksize),
