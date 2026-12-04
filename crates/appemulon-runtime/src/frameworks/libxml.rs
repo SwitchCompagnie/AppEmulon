@@ -1766,6 +1766,38 @@ fn node_get_content(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn encode_special_chars(m: &mut Machine) {
+    let (_doc, input): (GuestPtr, GuestPtr) = m.args();
+    if input == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let src = m.mem().cstr_bytes(input).to_vec();
+    let mut out = String::new();
+    for c in String::from_utf8_lossy(&src).chars() {
+        match c {
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '\r' => out.push_str("&#13;"),
+            c => out.push(c),
+        }
+    }
+    let r = gstr(m, &out);
+    m.ret_u32(r);
+}
+
+fn indent_tree_output_cell(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(4);
+    m.mem_mut().write_u32(p, 1);
+    p
+}
+
+fn generic_error_context_cell(m: &mut Machine) -> GuestPtr {
+    m.alloc_static(4)
+}
+
 fn node_list_get_string(m: &mut Machine) {
     let (_doc, list, in_line): (GuestPtr, GuestPtr, i32) = m.args();
     if list == 0 {
@@ -2691,6 +2723,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_xmlDocSetRootElement", doc_set_root),
     ("_xmlFreeDoc", free_doc),
     ("_xmlFreeNode", free_node_fn),
+    ("_xmlFreeProp", free_node_fn),
+    ("_xmlEncodeSpecialChars", encode_special_chars),
+    ("_xmlFreeParserCtxt", html_free_ctxt),
     ("_xmlFreeNs", free_ns_fn),
     ("_xmlFreeNsList", free_ns_list),
     ("_xmlHasProp", has_prop),
@@ -2724,7 +2759,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_xmlGetLastError", get_last_error),
 ];
 
-pub const DATA: &[(&str, DataFn)] = &[("_xmlFree", free_cell)];
+pub const DATA: &[(&str, DataFn)] = &[("_xmlFree", free_cell), ("_xmlIndentTreeOutput", indent_tree_output_cell), ("_xmlGenericErrorContext", generic_error_context_cell)];
 
 #[cfg(test)]
 mod tests {

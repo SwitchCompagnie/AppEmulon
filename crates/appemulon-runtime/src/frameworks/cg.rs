@@ -3758,6 +3758,24 @@ fn cg_path_copy(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn cg_path_copy_transformed(m: &mut Machine) {
+    let (p, t): (Id, GuestPtr) = m.args();
+    if p == NIL {
+        m.ret_u32(NIL);
+        return;
+    }
+    let tr = path_transform(m, t);
+    let r = path_copy(m, p);
+    let d = path_of(m, r);
+    for sp in d.subpaths.iter_mut() {
+        for q in sp.iter_mut() {
+            *q = tr.apply(q.0, q.1);
+        }
+    }
+    d.current = d.current.map(|c| tr.apply(c.0, c.1));
+    m.ret_u32(r);
+}
+
 fn cg_path_is_empty(m: &mut Machine) {
     let (p,): (Id,) = m.args();
     let r = p == NIL || path_of(m, p).subpaths.is_empty();
@@ -4086,6 +4104,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGPathGetPathBoundingBox", cg_path_bounding_box),
     ("_CGPathContainsPoint", cg_path_contains),
     ("_CGPathCreateCopy", cg_path_copy),
+    ("_CGPathCreateCopyByTransformingPath", cg_path_copy_transformed),
     ("_CGPathCreateMutableCopy", cg_path_copy),
     ("_CGPathIsEmpty", cg_path_is_empty),
     ("_CGPathCreateWithRect", cg_path_create_with_rect),
