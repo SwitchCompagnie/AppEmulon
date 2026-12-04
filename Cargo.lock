@@ -338,7 +338,7 @@ dependencies = [
  "num-traits",
  "openh264",
  "plist",
- "quick-xml 0.37.5",
+ "quick-xml 0.42.0",
  "rcgen",
  "regex",
  "ring",
@@ -3478,15 +3478,6 @@ checksum = "eff6510e86862b57b210fd8cbe8ed3f0d7d600b9c2863cd4549a2e033c66e956"
 dependencies = [
  "memchr",
  "serde",
-]
-
-[[package]]
-name = "quick-xml"
-version = "0.37.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "331e97a1af0bf59823e6eadffe373d7b27f485be8748f71471c662c1f269b7fb"
-dependencies = [
- "memchr",
 ]
 
 [[package]]
