@@ -391,6 +391,28 @@ fn s_compare_sub_buf(m: &mut Machine, w: u32) {
     m.ret_i32(r);
 }
 
+fn c_at(m: &mut Machine) {
+    let (s, n): (GuestPtr, u32) = m.args();
+    let i = info(m, s, 1);
+    if n >= i.size {
+        out_of_range(m);
+    }
+    m.ret_u32(i.data + n);
+}
+
+fn c_compare_sub_sub(m: &mut Machine) {
+    let (s, pos, n1, o, pos2, n2): (GuestPtr, u32, u32, GuestPtr, u32, u32) = m.args();
+    let a = info(m, s, 1);
+    let b = info(m, o, 1);
+    if pos > a.size || pos2 > b.size {
+        out_of_range(m);
+    }
+    let n1 = n1.min(a.size - pos);
+    let n2 = n2.min(b.size - pos2);
+    let r = compare_units(m, a.data + pos, n1, b.data + pos2, n2, 1);
+    m.ret_i32(r);
+}
+
 fn s_erase(m: &mut Machine, w: u32) {
     let (s, pos, n): (GuestPtr, u32, u32) = m.args();
     let i = info(m, s, w);
@@ -982,6 +1004,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEPKc", c_compare_cstr),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEmmPKc", c_compare_sub_cstr),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEmmPKcm", c_compare_sub_buf),
+    ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEmmRKS5_mm", c_compare_sub_sub),
+    ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE2atEm", c_at),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE5eraseEmm", c_erase),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6__initEPKcm", c_init_ptr_len),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6__initEPKcmm", c_init_ptr_len_reserve),

@@ -1842,6 +1842,32 @@ fn is_putback(m: &mut Machine) {
     m.ret_u32(is);
 }
 
+fn sb_sgetc(m: &mut Machine) {
+    let (buf,): (GuestPtr,) = m.args();
+    let g = m.mem().read_u32(buf + SB_GPTR);
+    let e = m.mem().read_u32(buf + SB_EGPTR);
+    let c = if g < e { m.mem().read_u8(g) as i32 } else { vcall(m, buf, SLOT_UNDERFLOW, &[]) as i32 };
+    m.ret_i32(c);
+}
+
+fn sb_snextc(m: &mut Machine) {
+    let (buf,): (GuestPtr,) = m.args();
+    if sb_bump(m, buf) == -1 {
+        m.ret_i32(-1);
+        return;
+    }
+    let g = m.mem().read_u32(buf + SB_GPTR);
+    let e = m.mem().read_u32(buf + SB_EGPTR);
+    let c = if g < e { m.mem().read_u8(g) as i32 } else { vcall(m, buf, SLOT_UNDERFLOW, &[]) as i32 };
+    m.ret_i32(c);
+}
+
+fn sentry_ok(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let r = m.mem().read_u8(this) != 0;
+    m.ret_bool(r);
+}
+
 fn sb_sbumpc(m: &mut Machine) {
     let (buf,): (GuestPtr,) = m.args();
     let c = sb_bump(m, buf);
@@ -2927,6 +2953,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSi6gcountEv", is_gcount),
     ("__ZNSi7putbackEc", is_putback),
     ("__ZNSt15basic_streambufIcSt11char_traitsIcEE6sbumpcEv", sb_sbumpc),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE5sgetcEv", sb_sgetc),
+    ("__ZNSt15basic_streambufIcSt11char_traitsIcEE6snextcEv", sb_snextc),
+    ("__ZNKSi6sentrycvbEv", sentry_ok),
     ("__ZNSt15basic_streambufIcSt11char_traitsIcEE5sputcEc", sb_sputc),
     ("__ZNSt15basic_streambufIcSt11char_traitsIcEE7pubsyncEv", sb_pubsync),
     ("__ZNSolsEPFRSt8ios_baseS0_E", os_insert_ios_manip),

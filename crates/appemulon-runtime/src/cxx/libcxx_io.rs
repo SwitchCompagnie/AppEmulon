@@ -2127,6 +2127,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED1Ev", is_d1),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED2Ev", stream_d2),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERi", is_int),
+    ("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE7seekoffExNS_8ios_base7seekdirEj", sb_seek_fail),
+    ("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEE7seekposENS_4fposI11__mbstate_tEEj", sb_seek_fail),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERj", is_uint),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERx", is_long_long),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE3getEv", is_get_char),
