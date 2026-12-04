@@ -23,7 +23,7 @@ appemulon-runtime = { path = "crates/appemulon-runtime" }
 appemulon-host = { path = "crates/appemulon-host" }
 thiserror = "2"
 plist = "1"
-zip = "2"
+zip = "9"
 serde = { version = "1", features = ["derive", "rc"] }
 bincode = { version = "2", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
