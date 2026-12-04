@@ -702,6 +702,21 @@ fn getuid(m: &mut Machine) {
     m.ret_u32(501);
 }
 
+fn setuid(m: &mut Machine) {
+    let (uid,): (u32,) = m.args();
+    if uid == 501 {
+        m.ret_i32(0);
+    } else {
+        super::set_errno(m, 1);
+        m.ret_i32(-1);
+    }
+}
+
+fn mlock(m: &mut Machine) {
+    let (_addr, _len): (GuestPtr, u32) = m.args();
+    m.ret_i32(0);
+}
+
 fn socket(m: &mut Machine) {
     let (domain, kind, proto): (i32, i32, i32) = m.args();
     if domain != 2 && domain != 30 && domain != 1 {
@@ -1136,6 +1151,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_aio_return", aio_return),
     ("_getppid", getppid),
     ("_mprotect", mprotect),
+    ("_mlock", mlock),
+    ("_munlock", mlock),
+    ("_setuid", setuid),
     ("_readlink", readlink),
     ("_gethostname", gethostname),
     ("_getdomainname", getdomainname),

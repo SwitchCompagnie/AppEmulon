@@ -31,6 +31,10 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSFilePosixPermissions", s_file_posix),
     ("_NSFontAttributeName", s_font_attr),
     ("_NSForegroundColorAttributeName", s_fg_color_attr),
+    ("_UIActivityTypeAirDrop", c_uiactivitytypeairdrop),
+    ("_NSURLIsUbiquitousItemKey", c_nsurlisubiquitousitemkey),
+    ("_NSMetadataUbiquitousItemIsDownloadedKey", c_nsmetadataubiquitousitemisdownloadedkey),
+    ("_AVPlayerItemNewErrorLogEntryNotification", c_avplayeritemnewerrorlogentrynotification),
     ("_MPMediaItemPropertyAlbumTrackCount", c_mpmediaitempropertyalbumtrackcount),
     ("_MPMediaItemPropertyAlbumTrackNumber", c_mpmediaitempropertyalbumtracknumber),
     ("_MPMediaItemPropertyDiscCount", c_mpmediaitempropertydisccount),
@@ -389,6 +393,22 @@ fn c_nsstrikethroughstyleattributename(m: &mut Machine) -> GuestPtr {
 
 fn c_nsxmlparsererrordomain(m: &mut Machine) -> GuestPtr {
     string_cell(m, "NSXMLParserErrorDomain")
+}
+
+fn c_uiactivitytypeairdrop(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "com.apple.UIKit.activity.AirDrop")
+}
+
+fn c_nsurlisubiquitousitemkey(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSURLIsUbiquitousItemKey")
+}
+
+fn c_nsmetadataubiquitousitemisdownloadedkey(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSMetadataUbiquitousItemIsDownloadedKey")
+}
+
+fn c_avplayeritemnewerrorlogentrynotification(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "AVPlayerItemNewErrorLogEntryNotification")
 }
 
 fn s_fg_color_attr(m: &mut Machine) -> GuestPtr {

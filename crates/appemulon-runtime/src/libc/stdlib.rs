@@ -195,13 +195,22 @@ fn build_zone(m: &mut Machine, name: &str) -> GuestPtr {
     z
 }
 
-fn malloc_default_zone(m: &mut Machine) {
+fn default_zone(m: &mut Machine) -> GuestPtr {
     if m.fw.libc.default_zone == 0 {
         let z = build_zone(m, "DefaultMallocZone");
         m.fw.libc.default_zone = z;
     }
-    let r = m.fw.libc.default_zone;
+    m.fw.libc.default_zone
+}
+
+fn malloc_default_zone(m: &mut Machine) {
+    let r = default_zone(m);
     m.ret_u32(r);
+}
+
+fn ns_zone_malloc(m: &mut Machine) {
+    let (_zone, size): (GuestPtr, u32) = m.args();
+    crate::dyld::tail_call(m, "_malloc", &[size]);
 }
 
 fn malloc_zone_statistics(m: &mut Machine) {
@@ -767,6 +776,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_free", free),
     ("_malloc_size", malloc_size),
     ("_malloc_default_zone", malloc_default_zone),
+    ("_NSDefaultMallocZone", malloc_default_zone),
+    ("_NSZoneMalloc", ns_zone_malloc),
     ("_malloc_create_zone", malloc_create_zone),
     ("_malloc_zone_malloc", zone_call_malloc),
     ("_malloc_zone_calloc", zone_call_calloc),
