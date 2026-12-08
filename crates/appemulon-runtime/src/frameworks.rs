@@ -144,6 +144,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     objc::FUNCTIONS,
     libc::FUNCTIONS,
     libc::fenv::FUNCTIONS,
+    libc::crypt::FUNCTIONS,
     libc::signals::FUNCTIONS,
     libc::rwlock::FUNCTIONS,
     libc::string::FUNCTIONS,

@@ -18,6 +18,7 @@ pub mod time;
 pub mod softfloat;
 pub mod fenv;
 pub mod compilerrt;
+pub mod crypt;
 pub mod dir;
 pub mod dl;
 pub mod fsinfo;
@@ -55,6 +56,8 @@ pub struct Caught {
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
+    #[serde(default)]
+    pub crypt_buf: GuestPtr,
     pub regex: regex::State,
     pub uregex: uregex::State,
     pub block_imps: std::collections::HashMap<GuestPtr, GuestPtr>,
