@@ -60,6 +60,12 @@ pub struct State {
     schema_valids: HashMap<GuestPtr, GuestPtr>,
     #[serde(default)]
     line_numbers: i32,
+    #[serde(default)]
+    generic_handler: (GuestPtr, GuestPtr),
+    #[serde(default)]
+    structured_handler: (GuestPtr, GuestPtr),
+    #[serde(default)]
+    format_cell: GuestPtr,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -969,7 +975,38 @@ fn set_error(m: &mut Machine, code: i32, msg: &str) {
     wr(m, e, 12, 3);
     wr(m, e, 20, 1);
     m.fw.libxml.has_error = true;
+    let (sh, sctx) = m.fw.libxml.structured_handler;
+    if sh != 0 {
+        m.call_guest(sh, &[sctx, e]);
+        return;
+    }
+    let (gh, gctx) = m.fw.libxml.generic_handler;
+    if gh != 0 {
+        if m.fw.libxml.format_cell == 0 {
+            m.fw.libxml.format_cell = m.alloc_static_cstr("%s");
+        }
+        let fmt = m.fw.libxml.format_cell;
+        m.call_guest(gh, &[gctx, fmt, p]);
+        return;
+    }
     crate::libc::write_stderr(format!("Entity: line 1: parser error : {msg}\n").as_bytes());
+}
+
+fn set_generic_error_func(m: &mut Machine) {
+    let (ctx, handler): (GuestPtr, GuestPtr) = m.args();
+    m.fw.libxml.generic_handler = (handler, ctx);
+}
+
+fn init_generic_error_default_func(m: &mut Machine) {
+    let (handler,): (GuestPtr,) = m.args();
+    let h = if handler == 0 { 0 } else { m.mem().read_u32(handler) };
+    let ctx = m.fw.libxml.generic_handler.1;
+    m.fw.libxml.generic_handler = (h, ctx);
+}
+
+fn set_structured_error_func(m: &mut Machine) {
+    let (ctx, handler): (GuestPtr, GuestPtr) = m.args();
+    m.fw.libxml.structured_handler = (handler, ctx);
 }
 
 fn parse_to_doc(m: &mut Machine, bytes: &[u8], url: Option<String>, options: u32) -> GuestPtr {
@@ -2834,6 +2871,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_xmlStrsub", str_sub),
     ("_xmlResetLastError", reset_last_error),
     ("_xmlGetLastError", get_last_error),
+    ("_xmlSetGenericErrorFunc", set_generic_error_func),
+    ("_initGenericErrorDefaultFunc", init_generic_error_default_func),
+    ("_xmlSetStructuredErrorFunc", set_structured_error_func),
     ("_xmlCtxtGetLastError", ctxt_get_last_error),
     ("_xmlNewComment", new_comment),
     ("_xmlNewTextLen", new_text_len),
@@ -2848,6 +2888,28 @@ pub const DATA: &[(&str, DataFn)] = &[("_xmlFree", free_cell), ("_xmlIndentTreeO
 
 #[cfg(test)]
 mod tests {
+    fn record_error(m: &mut crate::Machine) {
+        let (ctx, err): (u32, u32) = m.args();
+        m.mem_mut().write_u32(ctx, err);
+    }
+
+    #[test]
+    fn structured_error_handler_receives_parse_errors() {
+        let mut b = crate::testbench::Bench::new();
+        let slot = b.alloc(4);
+        b.write(slot, &[0; 4]);
+        let f = crate::dyld::host_fn_trampoline(&mut b.m, "test.record_xml_error", record_error);
+        b.call("_xmlSetStructuredErrorFunc", &[slot, f]);
+        let bad = b"<a><b></a>";
+        let buf = b.alloc(bad.len() as u32);
+        b.write(buf, bad);
+        assert_eq!(b.call_u32("_xmlReadMemory", &[buf, bad.len() as u32, 0, 0, 0]), 0);
+        let err = b.read_u32(slot);
+        assert_ne!(err, 0);
+        assert_eq!(err, b.call_u32("_xmlGetLastError", &[]));
+        b.call("_xmlSetStructuredErrorFunc", &[0, 0]);
+    }
+
     use super::*;
     use crate::testbench::Bench;
 

@@ -355,6 +355,20 @@ fn font_create_with_name(m: &mut Machine) {
     m.ret_u32(o);
 }
 
+fn font_create_ui_font_for_language(m: &mut Machine) {
+    let (kind, size, _language): (i32, f32, Id) = m.args();
+    let name = match kind {
+        1 => "Courier",
+        3 | 5 | 7 => "Helvetica-Bold",
+        _ => "Helvetica",
+    };
+    let n = entry_for_name(m, name).map(|e| e.ps).unwrap_or_else(|| name.to_string());
+    let size = if size <= 0.0 { 12.0 } else { size };
+    let bytes = font_for_name(m, &n);
+    let o = new_ct_font(m, bytes, size, n);
+    m.ret_u32(o);
+}
+
 fn font_manager_register_graphics_font(m: &mut Machine) {
     let (font, err): (Id, GuestPtr) = m.args();
     let ok = match cg::font_bytes(m, font) {
@@ -1233,6 +1247,7 @@ fn descriptor_dealloc(m: &mut Machine) {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CTFontCreateWithName", font_create_with_name),
+    ("_CTFontCreateUIFontForLanguage", font_create_ui_font_for_language),
     ("_CTFontCreateWithGraphicsFont", font_create_with_graphics_font),
     ("_CTFontCreateCopyWithAttributes", font_create_copy_with_attributes),
     ("_CTFontCreateCopyWithSymbolicTraits", font_create_copy_with_symbolic_traits),

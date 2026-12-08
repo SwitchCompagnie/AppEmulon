@@ -382,6 +382,8 @@ struct CtTypesetter {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct CtFrame {
+    #[serde(default)]
+    path: Id,
     lines: Id,
     origins: Vec<(f32, f32)>,
     rect: Rect,
@@ -1354,7 +1356,8 @@ fn framesetter_create_frame(m: &mut Machine) {
     }
     let cls = objc::class_named(m, "CTFrame");
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, CtFrame { lines: arr, origins, rect, start, len: end.saturating_sub(start) });
+    let path = objc::retain(m, path);
+    m.objc.set_host(o, CtFrame { path, lines: arr, origins, rect, start, len: end.saturating_sub(start) });
     m.ret_u32(o);
 }
 
@@ -1429,10 +1432,19 @@ fn frame_draw(m: &mut Machine) {
     }
 }
 
+fn frame_get_path(m: &mut Machine) {
+    let (f,): (Id,) = m.args();
+    let r = m.objc.host::<CtFrame>(f).map(|x| x.path).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
 fn frame_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some(l) = m.objc.host::<CtFrame>(this).map(|f| f.lines) {
+    if let Some((l, p)) = m.objc.host::<CtFrame>(this).map(|f| (f.lines, f.path)) {
         objc::release(m, l);
+        if p != NIL {
+            objc::release(m, p);
+        }
     }
     free_object(m, this);
 }
@@ -1456,6 +1468,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CTFramesetterCreateFrame", framesetter_create_frame),
     ("_CTFramesetterSuggestFrameSizeWithConstraints", framesetter_suggest_size),
     ("_CTFrameGetLines", frame_get_lines),
+    ("_CTFrameGetPath", frame_get_path),
     ("_CTFrameGetLineOrigins", frame_get_line_origins),
     ("_CTFrameGetVisibleStringRange", frame_get_visible_range),
     ("_CTFrameDraw", frame_draw),

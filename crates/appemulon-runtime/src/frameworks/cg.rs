@@ -3183,6 +3183,35 @@ impl ttf_parser::OutlineBuilder for GlyphOutline {
     }
 }
 
+fn show_glyphs_at_positions(m: &mut Machine) {
+    let (c, glyphs, positions, count): (Id, GuestPtr, GuestPtr, u32) = m.args();
+    let ids: Vec<u16> = (0..count).map(|i| m.mem().read_u16(glyphs + i * 2)).collect();
+    let pos: Vec<(f32, f32)> = (0..count).map(|i| (m.mem().read_f32(positions + i * 8), m.mem().read_f32(positions + i * 8 + 4))).collect();
+    let tm = ctx_mut(m, c).g().text_matrix;
+    for (g, (x, y)) in ids.iter().zip(pos) {
+        let mut t = tm;
+        t.tx = tm.tx + x * tm.a + y * tm.c;
+        t.ty = tm.ty + x * tm.b + y * tm.d;
+        ctx_mut(m, c).g_mut().text_matrix = t;
+        draw_glyphs(m, c, &[*g]);
+    }
+    ctx_mut(m, c).g_mut().text_matrix = tm;
+}
+
+fn show_glyphs_with_advances(m: &mut Machine) {
+    let (c, glyphs, advances, count): (Id, GuestPtr, GuestPtr, u32) = m.args();
+    let ids: Vec<u16> = (0..count).map(|i| m.mem().read_u16(glyphs + i * 2)).collect();
+    let adv: Vec<(f32, f32)> = (0..count).map(|i| (m.mem().read_f32(advances + i * 8), m.mem().read_f32(advances + i * 8 + 4))).collect();
+    let mut tm = ctx_mut(m, c).g().text_matrix;
+    for (g, (dx, dy)) in ids.iter().zip(adv) {
+        ctx_mut(m, c).g_mut().text_matrix = tm;
+        draw_glyphs(m, c, &[*g]);
+        tm.tx += dx * tm.a + dy * tm.c;
+        tm.ty += dx * tm.b + dy * tm.d;
+    }
+    ctx_mut(m, c).g_mut().text_matrix = tm;
+}
+
 fn draw_glyphs(m: &mut Machine, c: Id, glyphs: &[u16]) {
     let (font, size, tm, spacing, mode, ctm, fill, galpha) = {
         let ctx = ctx_mut(m, c);
@@ -4264,6 +4293,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGContextSetTextDrawingMode", set_text_mode),
     ("_CGContextShowGlyphs", show_glyphs),
     ("_CGContextShowGlyphsAtPoint", show_glyphs_at_point),
+    ("_CGContextShowGlyphsAtPositions", show_glyphs_at_positions),
+    ("_CGContextShowGlyphsWithAdvances", show_glyphs_with_advances),
     ("_CGPathCreateMutable", path_create_mutable),
     ("_CGPathMoveToPoint", path_move_to),
     ("_CGPathAddLineToPoint", path_add_line_to),
