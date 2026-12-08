@@ -3944,6 +3944,26 @@ fn cg_path_create_with_rounded_rect(m: &mut Machine) {
     m.ret_u32(o);
 }
 
+fn cg_path_copy_by_stroking(m: &mut Machine) {
+    let (p, t, width, _cap, join, _miter): (Id, GuestPtr, f32, u32, u32, f32) = m.args();
+    if p == NIL {
+        m.ret_u32(NIL);
+        return;
+    }
+    let tr = path_transform(m, t);
+    let lines: Vec<Vec<(f32, f32)>> = path_of(m, p).subpaths.clone();
+    let polys = stroke_polys(&lines, width, join);
+    let o = path_new(m);
+    for poly in polys {
+        let mut pts: Vec<(f32, f32)> = poly.iter().map(|q| tr.apply(q.0, q.1)).collect();
+        if let Some(first) = pts.first().copied() {
+            pts.push(first);
+        }
+        path_push_subpath(m, o, pts);
+    }
+    m.ret_u32(o);
+}
+
 fn cg_path_is_empty(m: &mut Machine) {
     let (p,): (Id,) = m.args();
     let r = p == NIL || path_of(m, p).subpaths.is_empty();
@@ -4279,6 +4299,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGPathGetPathBoundingBox", cg_path_bounding_box),
     ("_CGPathContainsPoint", cg_path_contains),
     ("_CGPathCreateCopy", cg_path_copy),
+    ("_CGPathCreateCopyByStrokingPath", cg_path_copy_by_stroking),
     ("_CGPathCreateWithRoundedRect", cg_path_create_with_rounded_rect),
     ("_CGPointCreateDictionaryRepresentation", point_create_dictionary),
     ("_CGSizeCreateDictionaryRepresentation", size_create_dictionary),
@@ -4471,6 +4492,20 @@ mod tests {
     fn release_info(m: &mut crate::Machine) {
         let (info,): (u32,) = m.args();
         m.mem_mut().write_u32(info, 1);
+    }
+
+    #[test]
+    fn stroked_path_copy_covers_the_line_width() {
+        let mut b = Bench::new();
+        let f = |v: f32| v.to_bits();
+        let p = b.call_u32("_CGPathCreateMutable", &[]);
+        b.call("_CGPathMoveToPoint", &[p, 0, f(0.0), f(5.0)]);
+        b.call("_CGPathAddLineToPoint", &[p, 0, f(10.0), f(5.0)]);
+        let s = b.call_u32("_CGPathCreateCopyByStrokingPath", &[p, 0, f(2.0), 0, 0, f(10.0)]);
+        let out = b.alloc(16);
+        b.call("_CGPathGetBoundingBox", &[out, s]);
+        let v: Vec<f32> = (0..4).map(|i| f32::from_bits(b.read_u32(out + i * 4))).collect();
+        assert_eq!(v, vec![0.0, 4.0, 10.0, 2.0]);
     }
 
     #[test]
