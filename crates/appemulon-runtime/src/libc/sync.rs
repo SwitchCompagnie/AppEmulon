@@ -355,6 +355,11 @@ fn cond_timedwait(m: &mut Machine) {
     cond_wait_common(m, c, mx, Some(deadline));
 }
 
+pub(crate) fn cond_wait_until_unix(m: &mut Machine, c: GuestPtr, mx: GuestPtr, unix_secs: f64) {
+    let deadline = m.now_seconds() + (unix_secs - crate::clock::unix_now());
+    cond_wait_common(m, c, mx, Some(deadline));
+}
+
 fn cond_timedwait_relative(m: &mut Machine) {
     let (c, mx, ts): (GuestPtr, GuestPtr, GuestPtr) = m.args();
     let secs = m.mem().read_u32(ts) as f64 + m.mem().read_u32(ts + 4) as f64 / 1e9;

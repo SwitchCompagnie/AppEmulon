@@ -72,8 +72,6 @@ pub const CLASSES: &[ClassTemplate] = &[
     },
     ClassTemplate { name: "NSPipe", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "NSDataDetector", superclass: Some("NSRegularExpression"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "NSMetadataQuery", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "NSPointerArray", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "NSProgress", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "NSFileVersion", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
 ];

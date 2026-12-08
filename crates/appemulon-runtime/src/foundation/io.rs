@@ -164,6 +164,29 @@ fn out_init_file(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn out_with_url(m: &mut Machine) {
+    let (cls, _sel, url, append): (Class, Sel, Id, bool) = m.args();
+    let Some(path) = url_path(m, url) else {
+        m.ret_u32(NIL);
+        return;
+    };
+    let o = alloc_object(m, cls);
+    set_stream(m, o, file_source(path, true, append), false);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn out_init_url(m: &mut Machine) {
+    let (this, _sel, url, append): (Id, Sel, Id, bool) = m.args();
+    let Some(path) = url_path(m, url) else {
+        objc::release(m, this);
+        m.ret_u32(NIL);
+        return;
+    };
+    set_stream(m, this, file_source(path, true, append), false);
+    m.ret_u32(this);
+}
+
 fn out_to_buffer(m: &mut Machine) {
     let (cls, _sel, ptr, cap): (Class, Sel, GuestPtr, u32) = m.args();
     let o = alloc_object(m, cls);
@@ -699,6 +722,49 @@ fn fh_available(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+const ENOTSOCK: i64 = 38;
+
+fn fh_open_or_raise(m: &mut Machine, this: Id, what: &str) {
+    let d = fh_data(m, this);
+    if d.std < 0 && d.file.is_none() {
+        objc::raise_exception(m, "NSFileHandleOperationException", &format!("*** -[NSConcreteFileHandle {what}]: Bad file descriptor"));
+    }
+}
+
+fn fh_wait_for_data(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    fh_open_or_raise(m, this, "waitForDataInBackgroundAndNotify");
+    let s = objc::sel(m, "_appemulonDataAvailable");
+    super::runloop::schedule_perform_current(m, this, s, NIL, 0.0);
+}
+
+fn fh_accept_connection(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    fh_open_or_raise(m, this, "acceptConnectionInBackgroundAndNotify");
+    let s = objc::sel(m, "_appemulonAcceptFailed");
+    super::runloop::schedule_perform_current(m, this, s, NIL, 0.0);
+}
+
+fn fh_post(m: &mut Machine, this: Id, name: &str, info: Id) {
+    let center = objc::msg_class(m, "NSNotificationCenter", "defaultCenter", &[]);
+    let n = new_autoreleased(m, name);
+    msg(m, center, "postNotificationName:object:userInfo:", &[n, this, info]);
+}
+
+fn fh_data_available(m: &mut Machine) {
+    let (this, _sel, _arg): (Id, Sel, Id) = m.args();
+    fh_post(m, this, "NSFileHandleDataAvailableNotification", NIL);
+}
+
+fn fh_accept_failed(m: &mut Machine) {
+    let (this, _sel, _arg): (Id, Sel, Id) = m.args();
+    let key = new_autoreleased(m, "NSFileHandleError");
+    let code = super::number::new_number_autoreleased(m, super::number::NumberData::Int(ENOTSOCK));
+    let info = super::dictionary::new_dict(m, &[(key, code)]);
+    let info = autorelease(m, info);
+    fh_post(m, this, "NSFileHandleConnectionAcceptedNotification", info);
+}
+
 fn fh_fd(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = fh_data(m, this).fd;
@@ -831,6 +897,55 @@ fn pi_uptime(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     let r = 3600.0 + m.now_seconds();
     m.ret_f64(r);
+}
+
+fn os_version() -> [u32; 3] {
+    let mut v = [0u32; 3];
+    for (i, p) in crate::uikit::SYSTEM_VERSION.split('.').take(3).enumerate() {
+        v[i] = p.parse().unwrap_or(0);
+    }
+    v
+}
+
+fn pi_os_version(m: &mut Machine) {
+    let (dest, (_this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    for (i, x) in os_version().iter().enumerate() {
+        m.mem_mut().write_u32(dest + i as u32 * 4, *x);
+    }
+}
+
+fn pi_at_least(m: &mut Machine) {
+    let (_this, _sel, major, minor, patch): (Id, Sel, i32, i32, i32) = m.args();
+    let v = os_version().map(|x| x as i32);
+    m.ret_bool(v >= [major, minor, patch]);
+}
+
+fn pi_begin_activity(m: &mut Machine) {
+    let (_this, _sel, _options_lo, _options_hi, reason): (Id, Sel, u32, u32, Id) = m.args();
+    if reason == NIL {
+        objc::raise_exception(m, "NSInvalidArgumentException", "*** -[NSProcessInfo beginActivityWithOptions:reason:] The reason string is required");
+    }
+    let cls = objc::class_named(m, "_NSActivityAssertion");
+    let o = alloc_object(m, cls);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn pi_end_activity(m: &mut Machine) {
+    let (_this, _sel, activity): (Id, Sel, Id) = m.args();
+    if activity != NIL && !objc::is_kind_of(m, activity, "_NSActivityAssertion") {
+        objc::raise_exception(m, "NSInvalidArgumentException", "*** -[NSProcessInfo endActivity:] The activity object was not created by beginActivityWithOptions:reason:");
+    }
+}
+
+fn pi_perform_activity(m: &mut Machine) {
+    let (_this, _sel, _options_lo, _options_hi, reason, block): (Id, Sel, u32, u32, Id, GuestPtr) = m.args();
+    if reason == NIL {
+        objc::raise_exception(m, "NSInvalidArgumentException", "*** -[NSProcessInfo performActivityWithOptions:reason:usingBlock:] The reason string is required");
+    }
+    if block != 0 {
+        super::util::call_block(m, block, &[]);
+    }
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -1086,10 +1201,12 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("outputStreamToMemory", out_to_memory),
             ("outputStreamToFileAtPath:append:", out_to_file),
             ("outputStreamToBuffer:capacity:", out_to_buffer),
+            ("outputStreamWithURL:append:", out_with_url),
         ],
         instance_methods: &[
             ("initToMemory", out_init_memory),
             ("initToFileAtPath:append:", out_init_file),
+            ("initWithURL:append:", out_init_url),
             ("initToBuffer:capacity:", out_init_buffer),
             ("write:maxLength:", out_write),
             ("hasSpaceAvailable", out_has_space),
@@ -1124,6 +1241,10 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("truncateFileAtOffset:", fh_truncate),
             ("synchronizeFile", fh_sync),
             ("closeFile", fh_close),
+            ("waitForDataInBackgroundAndNotify", fh_wait_for_data),
+            ("acceptConnectionInBackgroundAndNotify", fh_accept_connection),
+            ("_appemulonDataAvailable", fh_data_available),
+            ("_appemulonAcceptFailed", fh_accept_failed),
         ],
     },
     ClassTemplate {
@@ -1145,8 +1266,14 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("processorCount", pi_cpus),
             ("activeProcessorCount", pi_cpus),
             ("systemUptime", pi_uptime),
+            ("operatingSystemVersion", pi_os_version),
+            ("isOperatingSystemAtLeastVersion:", pi_at_least),
+            ("beginActivityWithOptions:reason:", pi_begin_activity),
+            ("endActivity:", pi_end_activity),
+            ("performActivityWithOptions:reason:usingBlock:", pi_perform_activity),
         ],
     },
+    ClassTemplate { name: "_NSActivityAssertion", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate {
         name: "NSCondition",
         superclass: Some("NSObject"),

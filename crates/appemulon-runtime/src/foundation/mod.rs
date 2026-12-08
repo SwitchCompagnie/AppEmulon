@@ -27,6 +27,7 @@ pub mod invocation;
 pub mod scanner;
 pub mod urlcache;
 pub mod urlsession;
+pub mod urlauth;
 pub mod formatter;
 pub mod kvo;
 pub mod locale;
@@ -694,6 +695,8 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     predicate::CLASSES,
     ops::CLASSES,
     netobj::CLASSES,
+    urlauth::CLASSES,
+    metadata::CLASSES,
     io::CLASSES,
     indexset::CLASSES,
     orderedset::CLASSES,

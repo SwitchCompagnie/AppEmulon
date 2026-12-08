@@ -41,6 +41,8 @@ pub struct CoderData {
     extra: Vec<Id>,
     buffers: Vec<GuestPtr>,
     delegate: Id,
+    #[serde(default)]
+    generic: std::collections::HashMap<usize, u32>,
 }
 
 fn varint(b: &[u8], o: &mut usize) -> Result<u64, String> {
@@ -213,7 +215,7 @@ pub fn new_coder(m: &mut Machine, class: &str, archive: Archive, owner: Id, exte
     let o = objc::alloc_object(m, cls);
     m.objc.set_host(
         o,
-        CoderData { archive, decoded: vec![None; n], stack: vec![root], owner, externals, extra: Vec::new(), buffers: Vec::new(), delegate: NIL },
+        CoderData { archive, decoded: vec![None; n], stack: vec![root], owner, externals, extra: Vec::new(), buffers: Vec::new(), delegate: NIL, generic: Default::default() },
     );
     o
 }
@@ -586,6 +588,71 @@ fn unkeyed(m: &mut Machine) {
     m.crash(&format!("{} on a keyed decoder: unkeyed coding is not available on this coder", m.current_fn_name()));
 }
 
+fn next_generic_key(m: &mut Machine, c: Id) -> Option<String> {
+    let d = data(m, c);
+    if d.archive.nib {
+        return None;
+    }
+    let idx = *d.stack.last()?;
+    let n = d.generic.entry(idx).or_insert(0);
+    let k = format!("${n}");
+    *n += 1;
+    Some(k)
+}
+
+fn decode_object_unkeyed(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let Some(k) = next_generic_key(m, this) else { return unkeyed(m) };
+    let r = decode_object(m, this, &k);
+    m.ret_u32(r);
+}
+
+fn decode_data_object(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let Some(k) = next_generic_key(m, this) else { return unkeyed(m) };
+    let r = decode_object(m, this, &k);
+    if r != NIL && !objc::is_kind_of(m, r, "NSData") {
+        objc::raise_exception(m, "NSInvalidUnarchiveOperationException", "*** -[NSKeyedUnarchiver decodeDataObject]: value is not a data object");
+    }
+    m.ret_u32(r);
+}
+
+fn decode_value_of_type(m: &mut Machine) {
+    let (this, _sel, ty, addr): (Id, Sel, GuestPtr, GuestPtr) = m.args();
+    let Some(k) = next_generic_key(m, this) else { return unkeyed(m) };
+    let t = m.mem().cstr(ty);
+    let code = t.trim_start_matches(['r', 'n', 'N', 'o', 'O', 'R', 'V']).as_bytes().first().copied().unwrap_or(0);
+    if code == b'@' {
+        let o = decode_object(m, this, &k);
+        let o = objc::retain(m, o);
+        m.mem_mut().write_u32(addr, o);
+        return;
+    }
+    let v = value(m, this, &k);
+    let int = match &v {
+        Some(Val::Int(i)) => *i,
+        Some(Val::Bool(b)) => *b as i64,
+        Some(Val::Float(f)) => *f as i64,
+        _ => 0,
+    };
+    let real = match &v {
+        Some(Val::Float(f)) => *f,
+        Some(Val::Int(i)) => *i as f64,
+        _ => 0.0,
+    };
+    let mem = m.mem_mut();
+    match code {
+        b'c' | b'C' | b'B' => mem.write_u8(addr, int as u8),
+        b's' | b'S' => mem.write_u16(addr, int as u16),
+        b'i' | b'l' | b'I' | b'L' => mem.write_u32(addr, int as u32),
+        b'q' | b'Q' => mem.write_u64(addr, int as u64),
+        b'f' => mem.write_u32(addr, (real as f32).to_bits()),
+        b'd' => mem.write_u64(addr, real.to_bits()),
+        b'{' => objc::raise_exception(m, "NSInvalidArgumentException", "*** -[NSKeyedUnarchiver decodeValueOfObjCType:at:]: this unarchiver cannot decode structs"),
+        _ => objc::raise_exception(m, "NSInvalidArgumentException", &format!("*** -[NSKeyedUnarchiver decodeValueOfObjCType:at:]: unsupported type \"{t}\" for this unarchiver")),
+    }
+}
+
 fn coder_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.objc.host_data.remove(&this) {
@@ -666,7 +733,7 @@ fn init_for_reading(m: &mut Machine) {
             let root = archive.root;
             m.objc.set_host(
                 this,
-                CoderData { archive, decoded: vec![None; n], stack: vec![root], owner: NIL, externals: Vec::new(), extra: Vec::new(), buffers: Vec::new(), delegate: NIL },
+                CoderData { archive, decoded: vec![None; n], stack: vec![root], owner: NIL, externals: Vec::new(), extra: Vec::new(), buffers: Vec::new(), delegate: NIL, generic: Default::default() },
             );
             m.ret_u32(this);
         }
@@ -789,8 +856,9 @@ const CODER_METHODS: &[(&str, crate::HostFn)] = &[
     ("decodeUIEdgeInsetsForKey:", decode_edge_insets_for_key),
     ("allowsKeyedCoding", allows_keyed),
     ("requiresSecureCoding", bool_no),
-    ("decodeObject", unkeyed),
-    ("decodeValueOfObjCType:at:", unkeyed),
+    ("decodeObject", decode_object_unkeyed),
+    ("decodeDataObject", decode_data_object),
+    ("decodeValueOfObjCType:at:", decode_value_of_type),
     ("dealloc", coder_dealloc),
 ];
 

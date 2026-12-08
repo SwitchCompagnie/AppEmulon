@@ -211,6 +211,65 @@ fn read_plist_file(m: &mut Machine, path: Id) -> Option<Id> {
     Some(super::plist::from_plist(m, &v, false))
 }
 
+enum UrlPlist {
+    Blocked,
+    Read(Option<Id>),
+}
+
+fn read_plist_url(m: &mut Machine, url: Id) -> UrlPlist {
+    match crate::net::urlconn::contents_of_url(m, url) {
+        crate::net::urlconn::Contents::Blocked => UrlPlist::Blocked,
+        crate::net::urlconn::Contents::Done(Ok(bytes)) => {
+            let v = plist::Value::from_reader(std::io::Cursor::new(bytes)).ok();
+            UrlPlist::Read(v.map(|v| super::plist::from_plist(m, &v, false)))
+        }
+        crate::net::urlconn::Contents::Done(Err(_)) => UrlPlist::Read(None),
+        crate::net::urlconn::Contents::NotRemote => {
+            let v = super::util::url_path_on_disk(m, url).and_then(|p| plist::Value::from_file(p).ok());
+            UrlPlist::Read(v.map(|v| super::plist::from_plist(m, &v, false)))
+        }
+    }
+}
+
+fn array_with_contents_of_url(m: &mut Machine) {
+    let (cls, _sel, url): (Class, Sel, Id) = m.args();
+    let UrlPlist::Read(o) = read_plist_url(m, url) else { return };
+    let r = match o {
+        Some(o) if objc::is_kind_of(m, o, "NSArray") => {
+            let items = items_of(m, o);
+            let r = result_of_class(m, cls, &items);
+            objc::release(m, o);
+            r
+        }
+        Some(o) => {
+            objc::release(m, o);
+            0
+        }
+        None => 0,
+    };
+    m.ret_u32(r);
+}
+
+fn init_with_contents_of_url(m: &mut Machine) {
+    let (this, _sel, url): (Id, Sel, Id) = m.args();
+    let UrlPlist::Read(o) = read_plist_url(m, url) else { return };
+    match o {
+        Some(o) if objc::is_kind_of(m, o, "NSArray") => {
+            let items = items_of(m, o);
+            let r = init_in_place(m, this, items);
+            objc::release(m, o);
+            m.ret_u32(r);
+        }
+        other => {
+            if let Some(o) = other {
+                objc::release(m, o);
+            }
+            free_object(m, this);
+            m.ret_u32(0);
+        }
+    }
+}
+
 fn array_with_contents_of_file(m: &mut Machine) {
     let (cls, _sel, path): (Class, Sel, Id) = m.args();
     let r = match read_plist_file(m, path) {
@@ -781,6 +840,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("arrayWithObjects:count:", array_with_objects_count),
             ("arrayWithArray:", array_with_array),
             ("arrayWithContentsOfFile:", array_with_contents_of_file),
+            ("arrayWithContentsOfURL:", array_with_contents_of_url),
         ],
         instance_methods: &[
             ("filteredArrayUsingPredicate:", super::predicate::array_filtered),
@@ -790,6 +850,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initWithObjects:count:", init_with_objects_count),
             ("initWithArray:", init_with_array),
             ("initWithContentsOfFile:", init_with_contents_of_file),
+            ("initWithContentsOfURL:", init_with_contents_of_url),
             ("dealloc", dealloc),
             ("count", count),
             ("objectAtIndex:", object_at_index),

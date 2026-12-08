@@ -286,7 +286,7 @@ pub fn refresh(m: &mut Machine, s: Id) {
     let Some(job) = job_of(m, s) else { return };
     while let Some(ev) = job.take() {
         match ev {
-            Event::Redirect { .. } => {}
+            Event::Redirect { .. } | Event::Challenge(_) => {}
             Event::Response(head) => {
                 let resp = super::cfhttp::new_response_message(m, &head);
                 let old = match net(m, s).map(|n| &mut n.source) {
@@ -588,7 +588,7 @@ fn build_request(m: &mut Machine, s: Id) -> Result<(http::Request, u64), Failure
     let verify = if ssl == NIL { true } else { ssl_settings(m, ssl).verify };
     let len = body.len() as u64;
     let method = if method.is_empty() { "GET".to_string() } else { method };
-    Ok((http::Request { url, method, headers, body, timeout: 60.0, user_agent: http::user_agent(m), follow_redirects: follow, verify }, len))
+    Ok((http::Request { url, method, headers, body, timeout: 60.0, user_agent: http::user_agent(m), follow_redirects: follow, verify, ask_trust: false, ask_auth: false }, len))
 }
 
 pub fn open(m: &mut Machine, s: Id) -> bool {

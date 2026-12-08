@@ -473,6 +473,22 @@ fn replace_bytes_in_range(m: &mut Machine) {
     m.mem_mut().copy_within(src, p + loc, len);
 }
 
+fn reset_bytes_in_range(m: &mut Machine) {
+    let (this, _sel, loc, len): (Id, Sel, u32, u32) = m.args();
+    let (_, l) = ptr_len(m, this);
+    if loc > l {
+        objc::raise_exception(m, "NSRangeException", &format!("-[NSMutableData resetBytesInRange:]: range {{{loc}, {len}}} exceeds data length {l}"));
+    }
+    if loc + len > l {
+        ensure_cap(m, this, loc + len);
+        if let Some(x) = m.objc.host_mut::<DataData>(this) {
+            x.len = loc + len;
+        }
+    }
+    let (p, _) = ptr_len(m, this);
+    m.mem_mut().fill(p + loc, 0, len);
+}
+
 fn replace_bytes_with_length(m: &mut Machine) {
     let (this, _sel, loc, len, src, n): (Id, Sel, u32, u32, GuestPtr, u32) = m.args();
     let mut b = bytes_of(m, this);
@@ -542,6 +558,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("increaseLengthBy:", increase_length),
             ("setData:", set_data),
             ("replaceBytesInRange:withBytes:", replace_bytes_in_range),
+            ("resetBytesInRange:", reset_bytes_in_range),
             ("replaceBytesInRange:withBytes:length:", replace_bytes_with_length),
         ],
     },

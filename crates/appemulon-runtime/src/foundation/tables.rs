@@ -370,6 +370,180 @@ fn i_hash_dealloc(m: &mut Machine) {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+struct PointerArray {
+    opts: u32,
+    items: Vec<Ref>,
+    mutations: u32,
+}
+
+fn pa_setup(m: &mut Machine, this: Id, opts: u32) {
+    validate_options(m, opts, "NSPointerArray");
+    m.objc.set_host(this, PointerArray { opts, items: Vec::new(), mutations: 0 });
+}
+
+fn pa<'a>(m: &'a mut Machine, this: Id) -> &'a mut PointerArray {
+    if m.objc.host::<PointerArray>(this).is_none() {
+        pa_setup(m, this, MEM_STRONG);
+    }
+    m.objc.host_mut::<PointerArray>(this).expect("pointer array")
+}
+
+fn pa_values(m: &mut Machine, this: Id) -> Vec<u32> {
+    let items = pa(m, this).items.clone();
+    items.iter().map(|r| ref_get(m, *r)).collect()
+}
+
+fn pa_check(m: &mut Machine, this: Id, index: u32, limit: usize, what: &str) {
+    if index as usize >= limit {
+        let n = pa(m, this).items.len();
+        objc::raise_exception(m, "NSRangeException", &format!("*** -[NSConcretePointerArray {what}]: attempt to access pointer at index {index} beyond bounds {n}"));
+    }
+}
+
+fn c_pa_with_options(m: &mut Machine, opts: u32) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let o = alloc_object(m, cls);
+    pa_setup(m, o, opts);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn c_pa_strong(m: &mut Machine) {
+    c_pa_with_options(m, MEM_STRONG)
+}
+
+fn c_pa_weak(m: &mut Machine) {
+    c_pa_with_options(m, MEM_WEAK)
+}
+
+fn c_pa_options(m: &mut Machine) {
+    let (_cls, _sel, opts): (Class, Sel, u32) = m.args();
+    c_pa_with_options(m, opts)
+}
+
+fn i_pa_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    pa_setup(m, this, MEM_STRONG);
+    m.ret_u32(this);
+}
+
+fn i_pa_init_options(m: &mut Machine) {
+    let (this, _sel, opts): (Id, Sel, u32) = m.args();
+    pa_setup(m, this, opts);
+    m.ret_u32(this);
+}
+
+fn i_pa_add(m: &mut Machine) {
+    let (this, _sel, p): (Id, Sel, u32) = m.args();
+    let opts = pa(m, this).opts;
+    let r = make_ref(m, p, opts);
+    let a = pa(m, this);
+    a.items.push(r);
+    a.mutations += 1;
+}
+
+fn i_pa_insert(m: &mut Machine) {
+    let (this, _sel, p, index): (Id, Sel, u32, u32) = m.args();
+    let n = pa(m, this).items.len();
+    pa_check(m, this, index, n + 1, "insertPointer:atIndex:");
+    let opts = pa(m, this).opts;
+    let r = make_ref(m, p, opts);
+    let a = pa(m, this);
+    a.items.insert(index as usize, r);
+    a.mutations += 1;
+}
+
+fn i_pa_remove(m: &mut Machine) {
+    let (this, _sel, index): (Id, Sel, u32) = m.args();
+    let n = pa(m, this).items.len();
+    pa_check(m, this, index, n, "removePointerAtIndex:");
+    let a = pa(m, this);
+    let r = a.items.remove(index as usize);
+    a.mutations += 1;
+    drop_ref(m, r);
+}
+
+fn i_pa_replace(m: &mut Machine) {
+    let (this, _sel, index, p): (Id, Sel, u32, u32) = m.args();
+    let n = pa(m, this).items.len();
+    pa_check(m, this, index, n, "replacePointerAtIndex:withPointer:");
+    let opts = pa(m, this).opts;
+    let r = make_ref(m, p, opts);
+    let a = pa(m, this);
+    let old = std::mem::replace(&mut a.items[index as usize], r);
+    a.mutations += 1;
+    drop_ref(m, old);
+}
+
+fn i_pa_at(m: &mut Machine) {
+    let (this, _sel, index): (Id, Sel, u32) = m.args();
+    let n = pa(m, this).items.len();
+    pa_check(m, this, index, n, "pointerAtIndex:");
+    let r = pa(m, this).items[index as usize];
+    let v = ref_get(m, r);
+    m.ret_u32(v);
+}
+
+fn i_pa_count(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let n = pa(m, this).items.len() as u32;
+    m.ret_u32(n);
+}
+
+fn i_pa_set_count(m: &mut Machine) {
+    let (this, _sel, n): (Id, Sel, u32) = m.args();
+    let a = pa(m, this);
+    a.mutations += 1;
+    if (n as usize) < a.items.len() {
+        let gone: Vec<Ref> = a.items.drain(n as usize..).collect();
+        for r in gone {
+            drop_ref(m, r);
+        }
+    } else {
+        a.items.resize(n as usize, Ref::Raw(0));
+    }
+}
+
+fn i_pa_compact(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let items = std::mem::take(&mut pa(m, this).items);
+    let mut kept = Vec::new();
+    for r in items {
+        if ref_get(m, r) == 0 {
+            drop_ref(m, r);
+        } else {
+            kept.push(r);
+        }
+    }
+    let a = pa(m, this);
+    a.items = kept;
+    a.mutations += 1;
+}
+
+fn i_pa_all(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let live: Vec<u32> = pa_values(m, this).into_iter().filter(|v| *v != 0).collect();
+    let r = super::array::new_array_autoreleased(m, &live);
+    m.ret_u32(r);
+}
+
+fn i_pa_fast(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let values = pa_values(m, this);
+    let muts = pa(m, this).mutations;
+    super::array::fast_enumerate(m, this, &values, muts);
+}
+
+fn i_pa_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let items = m.objc.host_mut::<PointerArray>(this).map(|t| std::mem::take(&mut t.items)).unwrap_or_default();
+    for r in items {
+        drop_ref(m, r);
+    }
+    free_object(m, this);
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 struct MapTable {
     key_opts: u32,
     value_opts: u32,
@@ -587,6 +761,32 @@ fn i_hash_hash(m: &mut Machine) {
 
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
+        name: "NSPointerArray",
+        superclass: Some("NSObject"),
+        class_methods: &[
+            ("strongObjectsPointerArray", c_pa_strong),
+            ("pointerArrayWithStrongObjects", c_pa_strong),
+            ("weakObjectsPointerArray", c_pa_weak),
+            ("pointerArrayWithWeakObjects", c_pa_weak),
+            ("pointerArrayWithOptions:", c_pa_options),
+        ],
+        instance_methods: &[
+            ("init", i_pa_init),
+            ("initWithOptions:", i_pa_init_options),
+            ("addPointer:", i_pa_add),
+            ("insertPointer:atIndex:", i_pa_insert),
+            ("removePointerAtIndex:", i_pa_remove),
+            ("replacePointerAtIndex:withPointer:", i_pa_replace),
+            ("pointerAtIndex:", i_pa_at),
+            ("count", i_pa_count),
+            ("setCount:", i_pa_set_count),
+            ("compact", i_pa_compact),
+            ("allObjects", i_pa_all),
+            ("countByEnumeratingWithState:objects:count:", i_pa_fast),
+            ("dealloc", i_pa_dealloc),
+        ],
+    },
+    ClassTemplate {
         name: "NSUUID",
         superclass: Some("NSObject"),
         class_methods: &[("UUID", c_uuid)],
@@ -658,3 +858,64 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn pointer_array_keeps_order_nulls_and_drops_weak_entries() {
+        let mut b = Bench::new();
+        let pa = b.class_msg("NSPointerArray", "strongObjectsPointerArray", &[]);
+        let one = b.string("one");
+        let two = b.string("two");
+        b.msg(pa, "addPointer:", &[one]);
+        b.msg(pa, "addPointer:", &[0]);
+        b.msg(pa, "insertPointer:atIndex:", &[two, 0]);
+        assert_eq!(b.msg(pa, "count", &[]), 3);
+        assert_eq!(b.msg(pa, "pointerAtIndex:", &[0]), two);
+        assert_eq!(b.msg(pa, "pointerAtIndex:", &[1]), one);
+        assert_eq!(b.msg(pa, "pointerAtIndex:", &[2]), 0);
+        let all = b.msg(pa, "allObjects", &[]);
+        assert_eq!(b.msg(all, "count", &[]), 2);
+        b.msg(pa, "compact", &[]);
+        assert_eq!(b.msg(pa, "count", &[]), 2);
+        b.msg(pa, "setCount:", &[4]);
+        assert_eq!(b.msg(pa, "pointerAtIndex:", &[3]), 0);
+        b.msg(pa, "removePointerAtIndex:", &[0]);
+        assert_eq!(b.msg(pa, "pointerAtIndex:", &[0]), one);
+
+        let weak = b.class_msg("NSPointerArray", "weakObjectsPointerArray", &[]);
+        let obj = b.class_msg("NSObject", "new", &[]);
+        b.msg(weak, "addPointer:", &[obj]);
+        assert_eq!(b.msg(weak, "pointerAtIndex:", &[0]), obj);
+        b.msg(obj, "release", &[]);
+        assert_eq!(b.msg(weak, "pointerAtIndex:", &[0]), 0);
+        assert_eq!(b.msg(weak, "count", &[]), 1);
+    }
+
+    #[test]
+    fn set_from_c_array_reset_bytes_and_normalization() {
+        let mut b = Bench::new();
+        let x = b.string("x");
+        let y = b.string("y");
+        let buf = b.alloc(12);
+        b.write(buf, &[x.to_le_bytes(), y.to_le_bytes(), x.to_le_bytes()].concat());
+        let set = b.class_msg("NSSet", "setWithObjects:count:", &[buf, 3]);
+        assert_eq!(b.msg(set, "count", &[]), 2);
+
+        let d = b.data(&[1, 2, 3, 4]);
+        let md = b.msg(d, "mutableCopy", &[]);
+        b.msg(md, "resetBytesInRange:", &[2, 4]);
+        assert_eq!(b.data_bytes(md).unwrap(), vec![1, 2, 0, 0, 0, 0]);
+
+        let s = b.string("e\u{301}");
+        let pre = b.msg(s, "precomposedStringWithCanonicalMapping", &[]);
+        assert_eq!(b.to_string(pre).unwrap(), "\u{e9}");
+        let de = b.msg(pre, "decomposedStringWithCanonicalMapping", &[]);
+        assert_eq!(b.to_string(de).unwrap(), "e\u{301}");
+        let fi = b.string("\u{fb01}");
+        let k = b.msg(fi, "precomposedStringWithCompatibilityMapping", &[]);
+        assert_eq!(b.to_string(k).unwrap(), "fi");
+    }
+}

@@ -298,6 +298,7 @@ pub const VALUE_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
     ("CMTimeValue", cmtime_value),
     ("CMTimeRangeValue", cmtime_range_value),
     ("isEqual:", is_equal),
+    ("isEqualToValue:", is_equal),
     ("hash", hash),
     ("copyWithZone:", copy_with_zone),
 ];

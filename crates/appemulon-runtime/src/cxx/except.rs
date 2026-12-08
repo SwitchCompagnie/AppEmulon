@@ -18,6 +18,8 @@ pub struct State {
     infos: HashMap<&'static str, GuestPtr>,
     nothrow: GuestPtr,
     new_handler: GuestPtr,
+    #[serde(default)]
+    held: HashMap<GuestPtr, Held>,
 }
 
 fn cstr_static(m: &mut Machine, s: &str) -> GuestPtr {
@@ -61,6 +63,10 @@ pub fn type_info(m: &mut Machine, key: &'static str) -> GuestPtr {
         }
         "St12out_of_range" | "St12length_error" | "St16invalid_argument" | "St12domain_error" => {
             let b = type_info(m, "St11logic_error");
+            ("si", vec![b])
+        }
+        "NSt3__111regex_errorE" => {
+            let b = type_info(m, "St13runtime_error");
             ("si", vec![b])
         }
         "PKc" => {
@@ -260,7 +266,104 @@ fn cxa_throw(m: &mut Machine) {
     throw_object(m, obj, ti, dtor);
 }
 
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct Held {
+    block: GuestPtr,
+    refs: u32,
+    finished: bool,
+}
+
+fn hold(m: &mut Machine, obj: GuestPtr) {
+    if let Some(h) = m.fw.cxx.except.held.get_mut(&obj) {
+        h.refs += 1;
+    }
+}
+
+fn in_flight(m: &Machine, block: GuestPtr) -> bool {
+    m.fw.libc.unwinding == block || m.fw.libc.caught.iter().any(|c| c.block == block)
+}
+
+fn unhold(m: &mut Machine, obj: GuestPtr) {
+    let Some(h) = m.fw.cxx.except.held.get_mut(&obj) else { return };
+    h.refs = h.refs.saturating_sub(1);
+    let h = *h;
+    if h.refs == 0 {
+        m.fw.cxx.except.held.remove(&obj);
+        if h.finished && !in_flight(m, h.block) {
+            free_block(m, h.block);
+        }
+    }
+}
+
+fn current_exception(m: &mut Machine) {
+    let (dest,): (GuestPtr,) = m.args();
+    let obj = match m.fw.libc.caught.last().map(|c| c.block) {
+        Some(block) => match crate::objc::exceptions::thrown_of(m, block) {
+            Thrown::Cxx(obj) => {
+                let h = m.fw.cxx.except.held.entry(obj).or_insert(Held { block, refs: 0, finished: false });
+                h.refs += 1;
+                obj
+            }
+            Thrown::Objc(_) => 0,
+        },
+        None => 0,
+    };
+    m.mem_mut().write_u32(dest, obj);
+    m.ret_u32(dest);
+}
+
+fn exception_ptr_copy(m: &mut Machine) {
+    let (this, other): (GuestPtr, GuestPtr) = m.args();
+    let obj = m.mem().read_u32(other);
+    hold(m, obj);
+    m.mem_mut().write_u32(this, obj);
+    m.ret_u32(this);
+}
+
+fn exception_ptr_assign(m: &mut Machine) {
+    let (this, other): (GuestPtr, GuestPtr) = m.args();
+    let new = m.mem().read_u32(other);
+    let old = m.mem().read_u32(this);
+    if new != old {
+        hold(m, new);
+        m.mem_mut().write_u32(this, new);
+        unhold(m, old);
+    }
+    m.ret_u32(this);
+}
+
+fn exception_ptr_dtor(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let obj = m.mem().read_u32(this);
+    m.mem_mut().write_u32(this, 0);
+    unhold(m, obj);
+    m.ret_u32(this);
+}
+
+fn rethrow_exception(m: &mut Machine) {
+    let (p,): (GuestPtr,) = m.args();
+    let obj = m.mem().read_u32(p);
+    let Some(h) = m.fw.cxx.except.held.get(&obj).copied() else {
+        m.crash("std::rethrow_exception called with a null exception_ptr (std::terminate)");
+    };
+    let block = h.block;
+    if let Some(h) = m.fw.cxx.except.held.get_mut(&obj) {
+        h.finished = false;
+    }
+    m.mem_mut().write_u32(block + BLOCK_ADJUSTED, obj);
+    crate::objc::exceptions::unwind(m, block)
+}
+
 pub fn destroy(m: &mut Machine, block: GuestPtr) {
+    let obj = m.mem().read_u32(block + 32);
+    if let Some(h) = m.fw.cxx.except.held.get_mut(&obj) {
+        h.finished = true;
+        return;
+    }
+    free_block(m, block);
+}
+
+fn free_block(m: &mut Machine, block: GuestPtr) {
     let obj = m.mem().read_u32(block + 32);
     let dtor = m.mem().read_u32(block + BLOCK_DTOR);
     if dtor != 0 {
@@ -351,6 +454,7 @@ fn std_vtable(m: &mut Machine, ti_key: &'static str) -> GuestPtr {
         "St12length_error" => "vt.length_error",
         "St16invalid_argument" => "vt.invalid_argument",
         "St14overflow_error" => "vt.overflow_error",
+        "NSt3__111regex_errorE" => "vt.regex_error",
         _ => "vt.domain_error",
     };
     if let Some(v) = m.fw.cxx.except.vtables.get(key) {
@@ -611,6 +715,35 @@ macro_rules! ti_data {
 ti_data!(ti_exception, "St9exception");
 ti_data!(ti_logic_error, "St11logic_error");
 ti_data!(ti_runtime_error, "St13runtime_error");
+ti_data!(ti_regex_error, "NSt3__111regex_errorE");
+
+fn regex_error_text(code: u32) -> &'static str {
+    match code {
+        1 => "The expression contained an invalid collating element name.",
+        2 => "The expression contained an invalid character class name.",
+        3 => "The expression contained an invalid escaped character, or a trailing escape.",
+        4 => "The expression contained an invalid back reference.",
+        5 => "The expression contained mismatched [ and ].",
+        6 => "The expression contained mismatched ( and ).",
+        7 => "The expression contained mismatched { and }.",
+        8 => "The expression contained an invalid range in a {} expression.",
+        9 => "The expression contained an invalid character range, such as [b-a] in most encodings.",
+        10 => "There was insufficient memory to convert the expression into a finite state machine.",
+        11 => "One of *?+{ was not preceded by a valid regular expression.",
+        12 => "The complexity of an attempted match against a regular expression exceeded a pre-set level.",
+        13 => "There was insufficient memory to determine whether the regular expression could match the specified character sequence.",
+        14 => "An invalid regex grammar has been requested.",
+        15 => "An empty regex is not allowed in the POSIX grammar.",
+        _ => "Unknown error type",
+    }
+}
+
+fn regex_error_ctor(m: &mut Machine) {
+    let (this, code): (GuestPtr, u32) = m.args();
+    construct_with_message(m, this, "NSt3__111regex_errorE", regex_error_text(code).as_bytes());
+    m.mem_mut().write_u32(this + 8, code);
+    m.ret_u32(this);
+}
 ti_data!(ti_bad_cast, "St8bad_cast");
 ti_data!(ti_bad_typeid, "St10bad_typeid");
 ti_data!(ti_pkc, "PKc");
@@ -691,6 +824,17 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("___cxa_allocate_exception", allocate_exception),
     ("___cxa_free_exception", free_exception),
     ("___cxa_throw", cxa_throw),
+    ("__ZNSt3__111regex_errorC1ENS_15regex_constants10error_typeE", regex_error_ctor),
+    ("__ZNSt3__111regex_errorC2ENS_15regex_constants10error_typeE", regex_error_ctor),
+    ("__ZNSt3__111regex_errorD1Ev", message_error_dtor),
+    ("__ZNSt3__111regex_errorD2Ev", message_error_dtor),
+    ("__ZSt17current_exceptionv", current_exception),
+    ("__ZSt17rethrow_exceptionSt13exception_ptr", rethrow_exception),
+    ("__ZNSt13exception_ptrC1ERKS_", exception_ptr_copy),
+    ("__ZNSt13exception_ptrC2ERKS_", exception_ptr_copy),
+    ("__ZNSt13exception_ptraSERKS_", exception_ptr_assign),
+    ("__ZNSt13exception_ptrD1Ev", exception_ptr_dtor),
+    ("__ZNSt13exception_ptrD2Ev", exception_ptr_dtor),
     ("___cxa_guard_acquire", guard_acquire),
     ("___cxa_guard_release", guard_release),
     ("___cxa_guard_abort", guard_abort),
@@ -762,6 +906,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__ZTISt9exception", ti_exception),
     ("__ZTISt11logic_error", ti_logic_error),
     ("__ZTISt13runtime_error", ti_runtime_error),
+    ("__ZTINSt3__111regex_errorE", ti_regex_error),
     ("__ZTISt8bad_cast", ti_bad_cast),
     ("__ZTISt10bad_typeid", ti_bad_typeid),
     ("__ZTISt9bad_alloc", ti_bad_alloc),

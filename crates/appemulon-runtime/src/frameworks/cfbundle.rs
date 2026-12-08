@@ -71,10 +71,8 @@ fn bundle_copy_executable_url(m: &mut Machine) {
 
 fn bundle_with_identifier(m: &mut Machine) {
     let (id,): (Id,) = m.args();
-    let main = crate::objc::msg_class(m, "NSBundle", "mainBundle", &[]);
-    let own = msg(m, main, "bundleIdentifier", &[]);
-    let same = id != 0 && own != 0 && msg(m, own, "isEqualToString:", &[id]) & 0xff != 0;
-    m.ret_u32(if same { main } else { 0 });
+    let r = crate::objc::msg_class(m, "NSBundle", "bundleWithIdentifier:", &[id]);
+    m.ret_u32(r);
 }
 
 fn bundle_identifier(m: &mut Machine) {

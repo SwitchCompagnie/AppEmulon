@@ -81,7 +81,7 @@ pub fn build_request(m: &mut Machine, req: Id) -> Result<http::Request, Failure>
     if !body.is_empty() && method.eq_ignore_ascii_case("POST") && !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("Content-Type")) {
         headers.push(("Content-Type".into(), "application/x-www-form-urlencoded".into()));
     }
-    Ok(http::Request { url, method: if method.is_empty() { "GET".into() } else { method }, headers, body, timeout, user_agent: http::user_agent(m), follow_redirects: true, verify: true })
+    Ok(http::Request { url, method: if method.is_empty() { "GET".into() } else { method }, headers, body, timeout, user_agent: http::user_agent(m), follow_redirects: true, verify: true, ask_trust: false, ask_auth: false })
 }
 
 fn cookie_header(m: &mut Machine, req: Id) -> Option<String> {
@@ -182,12 +182,16 @@ fn register(m: &mut Machine, owner: Id, job: Job, kind: Kind) {
 }
 
 pub fn start_connection(m: &mut Machine, conn: Id) {
-    let req = m.objc.host::<ConnectionData>(conn).map(|d| d.request).unwrap_or(NIL);
+    let (req, delegate) = m.objc.host::<ConnectionData>(conn).map(|d| (d.request, d.delegate)).unwrap_or((NIL, NIL));
     if m.fw.net.conns.iter().any(|a| a.owner == conn) {
         return;
     }
     let job = match build_request(m, req) {
-        Ok(r) => Job::start(r),
+        Ok(mut r) => {
+            r.ask_auth = true;
+            r.ask_trust = crate::foundation::urlauth::wants_trust_challenges(m, delegate);
+            Job::start(r)
+        }
         Err(f) => failed_job(f),
     };
     register(m, conn, job, Kind::Connection);
@@ -354,6 +358,7 @@ pub fn deliver_connection(m: &mut Machine) {
         };
         let Some(ev) = take_event(m, conn) else { break };
         match ev {
+            Event::Challenge(auth) => crate::foundation::urlauth::present(m, conn, delegate, auth),
             Event::Redirect { head, to } => {
                 if handle_cookies {
                     store_cookies(m, &head);
@@ -439,7 +444,7 @@ pub fn send_sync(m: &mut Machine, saved: super::Args, req: Id, response: GuestPt
             }
         }
     };
-    let placeholder = http::Request { url: String::new(), method: String::new(), headers: Vec::new(), body: Vec::new(), timeout: 60.0, user_agent: String::new(), follow_redirects: true, verify: true };
+    let placeholder = http::Request { url: String::new(), method: String::new(), headers: Vec::new(), body: Vec::new(), timeout: 60.0, user_agent: String::new(), follow_redirects: true, verify: true, ask_trust: false, ask_auth: false };
     let Some(got) = http::fetch(m, request.unwrap_or(placeholder)) else {
         super::restore_args(m, &saved);
         return;

@@ -1003,6 +1003,15 @@ fn cond_wait(m: &mut Machine) {
     crate::dyld::tail_call(m, "_pthread_cond_wait", &[this, mutex]);
 }
 
+fn cond_do_timed_wait(m: &mut Machine) {
+    let (this, lock, nanos): (GuestPtr, GuestPtr, i64) = m.args();
+    let mutex = m.mem().read_u32(lock);
+    if mutex == 0 || m.mem().read_u8(lock + 4) == 0 {
+        m.crash("std::condition_variable::wait_until with a unique_lock that does not own its mutex");
+    }
+    crate::libc::sync::cond_wait_until_unix(m, this, mutex, nanos as f64 / 1e9);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__15mutexD1Ev", mutex_dtor),
     ("__ZNSt3__15mutexD2Ev", mutex_dtor),
@@ -1021,6 +1030,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__118condition_variable10notify_oneEv", cond_notify_one),
     ("__ZNSt3__118condition_variable10notify_allEv", cond_notify_all),
     ("__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE", cond_wait),
+    ("__ZNSt3__118condition_variable15__do_timed_waitERNS_11unique_lockINS_5mutexEEENS_6chrono10time_pointINS5_12system_clockENS5_8durationIxNS_5ratioILx1ELx1000000000EEEEEEE", cond_do_timed_wait),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE4findEcm", c_find),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE4findEPKcmm", c_find_n),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE13find_first_ofEPKcmm", c_find_first_of_n),

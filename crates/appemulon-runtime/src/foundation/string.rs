@@ -1714,8 +1714,18 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate { class: "NSString", class_methods: &[("pathWithComponents:", string_path_with_components)], instance_methods: &[] },
     CategoryTemplate {
         class: "NSString",
-        class_methods: &[("stringWithContentsOfURL:encoding:error:", string_with_url_encoding), ("stringWithContentsOfURL:usedEncoding:error:", string_with_url_used_encoding)],
+        class_methods: &[
+            ("stringWithContentsOfURL:encoding:error:", string_with_url_encoding),
+            ("stringWithContentsOfURL:usedEncoding:error:", string_with_url_used_encoding),
+            ("stringWithContentsOfURL:", string_with_url),
+            ("stringWithContentsOfFile:usedEncoding:error:", string_with_file_used_encoding),
+        ],
         instance_methods: &[
+            ("initWithContentsOfURL:", init_with_url),
+            ("precomposedStringWithCanonicalMapping", precomposed_canonical),
+            ("decomposedStringWithCanonicalMapping", decomposed_canonical),
+            ("precomposedStringWithCompatibilityMapping", precomposed_compatibility),
+            ("decomposedStringWithCompatibilityMapping", decomposed_compatibility),
             ("cString", c_string),
             ("compare:options:range:", compare_options_range),
             ("compare:options:range:locale:", compare_options_range_locale),
@@ -1783,6 +1793,37 @@ fn read_with_detected_encoding(m: &mut Machine, this: Id, path: Id, used: GuestP
         m.mem_mut().write_u32(used, enc);
     }
     r
+}
+
+fn string_with_file_used_encoding(m: &mut Machine) {
+    let (cls, _sel, path, used, err): (Class, Sel, Id, GuestPtr, GuestPtr) = m.args();
+    let o = msg(m, cls, "alloc", &[]);
+    let r = read_with_detected_encoding(m, o, path, used, err);
+    let r = if r == NIL { NIL } else { objc::autorelease(m, r) };
+    m.ret_u32(r);
+}
+
+fn normalized(m: &mut Machine, form: fn(&str) -> String) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = to_rust(m, this);
+    let r = new_autoreleased(m, &form(&s));
+    m.ret_u32(r);
+}
+
+fn precomposed_canonical(m: &mut Machine) {
+    normalized(m, |s| unicode_normalization::UnicodeNormalization::nfc(s).collect())
+}
+
+fn decomposed_canonical(m: &mut Machine) {
+    normalized(m, |s| unicode_normalization::UnicodeNormalization::nfd(s).collect())
+}
+
+fn precomposed_compatibility(m: &mut Machine) {
+    normalized(m, |s| unicode_normalization::UnicodeNormalization::nfkc(s).collect())
+}
+
+fn decomposed_compatibility(m: &mut Machine) {
+    normalized(m, |s| unicode_normalization::UnicodeNormalization::nfkd(s).collect())
 }
 
 fn init_with_file_used_encoding(m: &mut Machine) {
@@ -1855,8 +1896,30 @@ fn string_with_url_encoding(m: &mut Machine) {
 
 fn string_with_url_used_encoding(m: &mut Machine) {
     let (cls, _sel, url, used, err): (Class, Sel, Id, GuestPtr, GuestPtr) = m.args();
+    if let Some(r) = url_used_encoding(m, cls, url, used, err) {
+        m.ret_u32(r);
+    }
+}
+
+fn string_with_url(m: &mut Machine) {
+    let (cls, _sel, url): (Class, Sel, Id) = m.args();
+    if let Some(r) = url_used_encoding(m, cls, url, 0, 0) {
+        m.ret_u32(r);
+    }
+}
+
+fn init_with_url(m: &mut Machine) {
+    let (this, _sel, url): (Id, Sel, Id) = m.args();
+    let cls = objc::isa(m, this);
+    let Some(r) = url_used_encoding(m, cls, url, 0, 0) else { return };
+    objc::release(m, this);
+    let r = objc::retain(m, r);
+    m.ret_u32(r);
+}
+
+fn url_used_encoding(m: &mut Machine, cls: Class, url: Id, used: GuestPtr, err: GuestPtr) -> Option<Id> {
     let source = match url_source(m, url, err) {
-        UrlSource::Blocked => return,
+        UrlSource::Blocked => return None,
         UrlSource::File(p) => Some(p),
         UrlSource::Bytes(b) => {
             let enc = if std::str::from_utf8(&b).is_ok() { 4 } else { 5 };
@@ -1865,21 +1928,18 @@ fn string_with_url_used_encoding(m: &mut Machine) {
             if r != NIL && used != 0 {
                 m.mem_mut().write_u32(used, enc);
             }
-            let r = if r == NIL { NIL } else { objc::autorelease(m, r) };
-            m.ret_u32(r);
-            return;
+            return Some(if r == NIL { NIL } else { objc::autorelease(m, r) });
         }
         UrlSource::Failed => None,
     };
-    let r = match source {
+    Some(match source {
         Some(p) => {
             let o = msg(m, cls, "alloc", &[]);
             let r = read_with_detected_encoding(m, o, p, used, err);
             if r == NIL { NIL } else { objc::autorelease(m, r) }
         }
         None => NIL,
-    };
-    m.ret_u32(r);
+    })
 }
 
 fn init_with_url_encoding(m: &mut Machine) {

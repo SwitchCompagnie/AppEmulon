@@ -26,13 +26,17 @@ pub struct Space {
     realm: Option<String>,
     method: String,
     proxy: Option<String>,
+    #[serde(default)]
+    trust: Id,
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Credential {
     user: String,
     password: Option<String>,
     persistence: u32,
+    #[serde(default)]
+    trust: Id,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -43,6 +47,8 @@ pub struct State {
     credential_storage: Id,
     credentials: Vec<(Id, Vec<Id>, Id)>,
 }
+
+pub const PERSISTENCE_FOR_SESSION: u32 = 1;
 
 const KEYS: &[(&str, &str)] = &[
     ("_NSHTTPCookieName", "Name"),
@@ -444,15 +450,40 @@ fn storage_set_policy(m: &mut Machine) {
 }
 
 fn credential(m: &Machine, this: Id) -> Credential {
-    m.objc.host::<Credential>(this).cloned().unwrap_or(Credential { user: String::new(), password: None, persistence: 0 })
+    m.objc.host::<Credential>(this).cloned().unwrap_or_default()
+}
+
+pub struct CredentialInfo {
+    pub user: String,
+    pub password: Option<String>,
+    pub persistence: u32,
+    pub trust: Id,
+}
+
+pub fn credential_info(m: &Machine, cred: Id) -> Option<CredentialInfo> {
+    m.objc.host::<Credential>(cred).map(|c| CredentialInfo { user: c.user.clone(), password: c.password.clone(), persistence: c.persistence, trust: c.trust })
 }
 
 fn cred_init(m: &mut Machine) {
     let (this, _sel, user, pass, persistence): (Id, Sel, Id, Id, u32) = m.args();
     let user = if user == NIL { String::new() } else { to_rust(m, user) };
     let password = if pass == NIL { None } else { Some(to_rust(m, pass)) };
-    m.objc.set_host(this, Credential { user, password, persistence });
+    m.objc.set_host(this, Credential { user, password, persistence, trust: NIL });
     m.ret_u32(this);
+}
+
+fn cred_init_trust(m: &mut Machine) {
+    let (this, _sel, trust): (Id, Sel, Id) = m.args();
+    let trust = objc::retain(m, trust);
+    m.objc.set_host(this, Credential { user: String::new(), password: None, persistence: PERSISTENCE_FOR_SESSION, trust });
+    m.ret_u32(this);
+}
+
+fn cred_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let t = m.objc.host::<Credential>(this).map(|c| c.trust).unwrap_or(NIL);
+    objc::release(m, t);
+    free_object(m, this);
 }
 
 fn cred_with(m: &mut Machine) {
@@ -460,7 +491,7 @@ fn cred_with(m: &mut Machine) {
     let o = alloc_object(m, cls);
     let user = if user == NIL { String::new() } else { to_rust(m, user) };
     let password = if pass == NIL { None } else { Some(to_rust(m, pass)) };
-    m.objc.set_host(o, Credential { user, password, persistence });
+    m.objc.set_host(o, Credential { user, password, persistence, trust: NIL });
     let r = autorelease(m, o);
     m.ret_u32(r);
 }
@@ -492,8 +523,26 @@ fn cred_persistence(m: &mut Machine) {
 }
 
 fn cred_for_trust(m: &mut Machine) {
-    let (_cls, _sel, _trust): (Class, Sel, GuestPtr) = m.args();
-    m.crash("+[NSURLCredential credentialForTrust:] is not implemented yet (server trust evaluation)");
+    let (cls, _sel, trust): (Class, Sel, Id) = m.args();
+    let o = alloc_object(m, cls);
+    let trust = objc::retain(m, trust);
+    m.objc.set_host(o, Credential { user: String::new(), password: None, persistence: PERSISTENCE_FOR_SESSION, trust });
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+pub fn new_space(m: &mut Machine, host: &str, port: i32, protocol: &str, realm: Option<String>, method: &str, trust: Id) -> Id {
+    let cls = objc::class_named(m, "NSURLProtectionSpace");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, Space { host: host.to_string(), port, protocol: protocol.to_string(), realm, method: method.to_string(), proxy: None, trust });
+    o
+}
+
+fn space_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let t = m.objc.host::<Space>(this).map(|s| s.trust).unwrap_or(NIL);
+    objc::release(m, t);
+    free_object(m, this);
 }
 
 fn space(m: &Machine, this: Id) -> Space {
@@ -517,6 +566,7 @@ fn space_init(m: &mut Machine) {
         realm: opt_str(m, realm),
         method: opt_str(m, method).unwrap_or_else(|| "NSURLAuthenticationMethodDefault".into()),
         proxy: None,
+        trust: NIL,
     };
     m.objc.set_host(this, s);
     m.ret_u32(this);
@@ -531,6 +581,7 @@ fn space_init_proxy(m: &mut Machine) {
         realm: opt_str(m, realm),
         method: opt_str(m, method).unwrap_or_else(|| "NSURLAuthenticationMethodDefault".into()),
         proxy: Some(opt_str(m, kind).unwrap_or_default()),
+        trust: NIL,
     };
     m.objc.set_host(this, s);
     m.ret_u32(this);
@@ -572,8 +623,9 @@ fn space_method(m: &mut Machine) {
 }
 
 fn space_server_trust(m: &mut Machine) {
-    let (_this, _sel): (Id, Sel) = m.args();
-    m.ret_u32(0);
+    let (this, _sel): (Id, Sel) = m.args();
+    let t = space(m, this).trust;
+    m.ret_u32(t);
 }
 
 fn space_is_proxy(m: &mut Machine) {
@@ -840,6 +892,20 @@ fn challenge_init(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+pub fn new_challenge(m: &mut Machine, space: Id, credential: Id, failures: u32, response: Id, error: Id, sender: Id) -> Id {
+    let cls = objc::class_named(m, "NSURLAuthenticationChallenge");
+    let o = alloc_object(m, cls);
+    for x in [space, credential, response, error, sender] {
+        objc::retain(m, x);
+    }
+    m.objc.set_host(o, Challenge { space, credential, failures, response, error, sender });
+    o
+}
+
+pub fn challenge_parts(m: &Machine, challenge: Id) -> Option<(Id, Id, u32)> {
+    m.objc.host::<Challenge>(challenge).map(|c| (c.space, c.credential, c.failures))
+}
+
 fn challenge_init_copy(m: &mut Machine) {
     let (this, _sel, other, sender): (Id, Sel, Id, Id) = m.args();
     let Some((s, c, f, r, e)) = m.objc.host::<Challenge>(other).map(|d| (d.space, d.credential, d.failures, d.response, d.error)) else {
@@ -957,6 +1023,8 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[("credentialWithUser:password:persistence:", cred_with), ("credentialForTrust:", cred_for_trust)],
         instance_methods: &[
             ("initWithUser:password:persistence:", cred_init),
+            ("initWithTrust:", cred_init_trust),
+            ("dealloc", cred_dealloc),
             ("user", cred_user),
             ("password", cred_password),
             ("hasPassword", cred_has_password),
@@ -982,6 +1050,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isEqual:", space_equal),
             ("hash", space_hash),
             ("copyWithZone:", space_copy),
+            ("dealloc", space_dealloc),
         ],
     },
     ClassTemplate {

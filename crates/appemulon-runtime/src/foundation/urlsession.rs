@@ -693,6 +693,7 @@ fn task_net_events(m: &mut Machine) {
         let Some(ev) = crate::net::urlconn::next_event(m, this) else { break };
         match ev {
             Event::Redirect { head, .. } => crate::net::urlconn::store_cookies(m, &head),
+            Event::Challenge(_) => {}
             Event::Response(head) => {
                 crate::net::urlconn::store_cookies(m, &head);
                 let resp = crate::net::urlconn::response_object(m, &head);

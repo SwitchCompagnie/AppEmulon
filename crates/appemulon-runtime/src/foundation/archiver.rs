@@ -308,6 +308,57 @@ fn encode_object(m: &mut Machine) {
     put(m, this, key, Value::Uid(uid));
 }
 
+fn generic_key(m: &mut Machine, this: Id) -> String {
+    let n = data(m, this).stack.last().map(|d| d.keys().filter(|k| k.starts_with('$')).count()).unwrap_or(0);
+    format!("${n}")
+}
+
+fn put_generic(m: &mut Machine, this: Id, v: Value) {
+    let k = generic_key(m, this);
+    if let Some(top) = data(m, this).stack.last_mut() {
+        top.insert(k, v);
+    }
+}
+
+fn encode_object_unkeyed(m: &mut Machine) {
+    let (this, _sel, obj): (Id, Sel, Id) = m.args();
+    let uid = encode(m, this, obj);
+    put_generic(m, this, Value::Uid(uid));
+}
+
+fn encode_value_of_type(m: &mut Machine) {
+    let (this, _sel, ty, addr): (Id, Sel, GuestPtr, GuestPtr) = m.args();
+    let t = m.mem().cstr(ty);
+    let mem = m.mem();
+    let v = match t.trim_start_matches(['r', 'n', 'N', 'o', 'O', 'R', 'V']).as_bytes().first().copied().unwrap_or(0) {
+        b'@' => {
+            let obj = mem.read_u32(addr);
+            let uid = encode(m, this, obj);
+            Value::Uid(uid)
+        }
+        b'c' => Value::Integer((mem.read_u8(addr) as i8 as i64).into()),
+        b'C' => Value::Integer((mem.read_u8(addr) as i64).into()),
+        b's' => Value::Integer((mem.read_u16(addr) as i16 as i64).into()),
+        b'S' => Value::Integer((mem.read_u16(addr) as i64).into()),
+        b'i' | b'l' => Value::Integer((mem.read_i32(addr) as i64).into()),
+        b'I' | b'L' => Value::Integer((mem.read_u32(addr) as i64).into()),
+        b'q' => Value::Integer((mem.read_u64(addr) as i64).into()),
+        b'Q' => Value::Integer(mem.read_u64(addr).into()),
+        b'f' => Value::Real(f32::from_bits(mem.read_u32(addr)) as f64),
+        b'd' => Value::Real(f64::from_bits(mem.read_u64(addr))),
+        b'B' => Value::Boolean(mem.read_u8(addr) != 0),
+        b'{' => objc::raise_exception(m, "NSInvalidArgumentException", "*** -[NSKeyedArchiver encodeValueOfObjCType:at:]: this archiver cannot encode structs"),
+        _ => objc::raise_exception(m, "NSInvalidArgumentException", &format!("*** -[NSKeyedArchiver encodeValueOfObjCType:at:]: unsupported type \"{t}\" for this archiver")),
+    };
+    put_generic(m, this, v);
+}
+
+fn encode_data_object(m: &mut Machine) {
+    let (this, _sel, d): (Id, Sel, Id) = m.args();
+    let uid = encode(m, this, d);
+    put_generic(m, this, Value::Uid(uid));
+}
+
 fn encode_conditional(m: &mut Machine) {
     let (this, _sel, obj, key): (Id, Sel, Id, Id) = m.args();
     let known = data(m, this).ids.get(&obj).copied();
@@ -397,6 +448,10 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("finishEncoding", finish_encoding),
         ("encodeObject:forKey:", encode_object),
         ("encodeConditionalObject:forKey:", encode_conditional),
+        ("encodeObject:", encode_object_unkeyed),
+        ("encodeRootObject:", encode_object_unkeyed),
+        ("encodeValueOfObjCType:at:", encode_value_of_type),
+        ("encodeDataObject:", encode_data_object),
         ("encodeBool:forKey:", encode_bool),
         ("encodeInt:forKey:", encode_int),
         ("encodeInteger:forKey:", encode_int),
@@ -412,3 +467,38 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("dealloc", dealloc),
     ],
 }];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn unkeyed_values_round_trip_through_generic_keys() {
+        let mut b = Bench::new();
+        let out = b.class_msg("NSMutableData", "data", &[]);
+        let a = b.class_msg("NSKeyedArchiver", "alloc", &[]);
+        let a = b.msg(a, "initForWritingWithMutableData:", &[out]);
+        let s = b.string("hello");
+        b.msg(a, "encodeObject:", &[s]);
+        let int_type = b.cstr("i");
+        let dbl_type = b.cstr("d");
+        let v = b.bytes(&(-42i32).to_le_bytes());
+        b.msg(a, "encodeValueOfObjCType:at:", &[int_type, v]);
+        let d = b.bytes(&2.5f64.to_le_bytes());
+        b.msg(a, "encodeValueOfObjCType:at:", &[dbl_type, d]);
+        let blob = b.data(&[1, 2, 3]);
+        b.msg(a, "encodeDataObject:", &[blob]);
+        b.msg(a, "finishEncoding", &[]);
+        let u = b.class_msg("NSKeyedUnarchiver", "alloc", &[]);
+        let u = b.msg(u, "initForReadingWithData:", &[out]);
+        let back = b.msg(u, "decodeObject", &[]);
+        assert_eq!(b.to_string(back).as_deref(), Some("hello"));
+        let slot = b.alloc(8);
+        b.msg(u, "decodeValueOfObjCType:at:", &[int_type, slot]);
+        assert_eq!(b.read_u32(slot) as i32, -42);
+        b.msg(u, "decodeValueOfObjCType:at:", &[dbl_type, slot]);
+        assert_eq!(f64::from_le_bytes(b.read(slot, 8).try_into().unwrap()), 2.5);
+        let got = b.msg(u, "decodeDataObject", &[]);
+        assert_eq!(b.data_bytes(got), Some(vec![1, 2, 3]));
+    }
+}

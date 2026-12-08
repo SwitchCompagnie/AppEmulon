@@ -45,6 +45,7 @@ struct Inflate {
     crc: crc32fast::Hasher,
     pending: Vec<u8>,
     ended: bool,
+    sync_have: u8,
 }
 
 struct Deflate {
@@ -56,6 +57,42 @@ struct Deflate {
     crc: crc32fast::Hasher,
     size: u32,
     adler: u32,
+    level: i32,
+    strategy: i32,
+    window: u8,
+}
+
+const Z_HUFFMAN_ONLY: i32 = 2;
+const Z_FIXED: i32 = 4;
+
+fn zlib_header(window: u8, level: i32, strategy: i32) -> [u8; 2] {
+    let flags = if strategy >= Z_HUFFMAN_ONLY || level < 2 {
+        0
+    } else if level < 6 {
+        1
+    } else if level == 6 {
+        2
+    } else {
+        3
+    };
+    let mut h = (((window as u16 - 8) << 4 | 8) << 8) | (flags << 6);
+    h += 31 - h % 31;
+    h.to_be_bytes()
+}
+
+fn sync_search(mut got: u8, buf: &[u8]) -> (u8, usize) {
+    let mut next = 0;
+    while next < buf.len() && got < 4 {
+        if buf[next] == if got < 2 { 0 } else { 0xff } {
+            got += 1;
+        } else if buf[next] != 0 {
+            got = 0;
+        } else {
+            got = 4 - got;
+        }
+        next += 1;
+    }
+    (got, next)
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -119,7 +156,7 @@ fn new_inflate(wrap: Wrap, window: u8) -> Inflate {
         Wrap::Zlib => Decompress::new(true),
         _ => Decompress::new(false),
     };
-    Inflate { dec, wrap, window, gz: Gz::Header(Vec::new()), crc: crc32fast::Hasher::new(), pending: Vec::new(), ended: false }
+    Inflate { dec, wrap, window, gz: Gz::Header(Vec::new()), crc: crc32fast::Hasher::new(), pending: Vec::new(), ended: false, sync_have: 0 }
 }
 
 fn inflate_init_with(m: &mut Machine, strm: GuestPtr, bits: i32) {
@@ -355,17 +392,29 @@ fn inflate_reset2(m: &mut Machine) {
     m.ret_i32(Z_OK);
 }
 
-fn deflate_init_with(m: &mut Machine, strm: GuestPtr, level: i32, bits: i32) {
-    let (wrap, _) = wrap_for(bits);
+fn deflate_init_with(m: &mut Machine, strm: GuestPtr, level: i32, bits: i32, strategy: i32) {
+    let (wrap, window) = wrap_for(bits);
     if wrap == Wrap::Auto {
         m.ret_i32(Z_STREAM_ERROR);
         return;
     }
-    let lvl = if level < 0 { Compression::default() } else { Compression::new(level.clamp(0, 9) as u32) };
-    let comp = Compress::new(lvl, wrap == Wrap::Zlib);
+    let level = if level < 0 { 6 } else { level.clamp(0, 9) };
+    let comp = Compress::new(Compression::new(level as u32), false);
     m.fw.zlib.streams.insert(
         strm,
-        Z::Out(Box::new(Deflate { comp, wrap, header_sent: false, trailer: Vec::new(), finished: false, crc: crc32fast::Hasher::new(), size: 0, adler: 1 })),
+        Z::Out(Box::new(Deflate {
+            comp,
+            wrap,
+            header_sent: false,
+            trailer: Vec::new(),
+            finished: false,
+            crc: crc32fast::Hasher::new(),
+            size: 0,
+            adler: 1,
+            level,
+            strategy: strategy.clamp(0, Z_FIXED),
+            window,
+        })),
     );
     let mem = m.mem_mut();
     mem.write_u32(strm + STATE, strm);
@@ -378,35 +427,77 @@ fn deflate_init_with(m: &mut Machine, strm: GuestPtr, level: i32, bits: i32) {
 
 fn deflate_init(m: &mut Machine) {
     let (strm, level, _v, _size): (GuestPtr, i32, GuestPtr, i32) = m.args();
-    deflate_init_with(m, strm, level, 15);
+    deflate_init_with(m, strm, level, 15, 0);
 }
 
 fn deflate_init2(m: &mut Machine) {
-    let (strm, level, _method, bits, _mem, _strategy, _v, _size): (GuestPtr, i32, i32, i32, i32, i32, GuestPtr, i32) = m.args();
-    deflate_init_with(m, strm, level, bits);
+    let (strm, level, _method, bits, _mem, strategy, _v, _size): (GuestPtr, i32, i32, i32, i32, i32, GuestPtr, i32) = m.args();
+    deflate_init_with(m, strm, level, bits, strategy);
 }
 
 fn deflate(m: &mut Machine) {
     let (strm, flush): (GuestPtr, i32) = m.args();
+    let r = deflate_run(m, strm, flush);
+    m.ret_i32(r);
+}
+
+fn deflate_params(m: &mut Machine) {
+    let (strm, level, strategy): (GuestPtr, i32, i32) = m.args();
+    let level = if level == -1 { 6 } else { level };
+    let total_in = m.mem().read_u32(strm + TOTAL_IN);
+    let Some(Z::Out(st)) = m.fw.zlib.streams.get_mut(&strm) else {
+        m.ret_i32(Z_STREAM_ERROR);
+        return;
+    };
+    if !(0..=9).contains(&level) || !(0..=Z_FIXED).contains(&strategy) {
+        m.ret_i32(Z_STREAM_ERROR);
+        return;
+    }
+    if st.level == level && st.strategy == strategy {
+        m.ret_i32(Z_OK);
+        return;
+    }
+    if total_in != 0 && !st.finished {
+        let r = deflate_run(m, strm, 1);
+        if r == Z_STREAM_ERROR {
+            m.ret_i32(r);
+            return;
+        }
+        if m.mem().read_u32(strm + AVAIL_IN) != 0 || m.mem().read_u32(strm + AVAIL_OUT) == 0 {
+            m.ret_i32(Z_BUF_ERROR);
+            return;
+        }
+    }
+    let Some(Z::Out(st)) = m.fw.zlib.streams.get_mut(&strm) else {
+        m.ret_i32(Z_STREAM_ERROR);
+        return;
+    };
+    if !st.finished {
+        st.comp = Compress::new(Compression::new(level as u32), false);
+    }
+    st.level = level;
+    st.strategy = strategy;
+    m.ret_i32(Z_OK);
+}
+
+fn deflate_run(m: &mut Machine, strm: GuestPtr, flush: i32) -> i32 {
     let next_in = m.mem().read_u32(strm + NEXT_IN);
     let avail_in = m.mem().read_u32(strm + AVAIL_IN);
     let next_out = m.mem().read_u32(strm + NEXT_OUT);
     let avail_out = m.mem().read_u32(strm + AVAIL_OUT);
     let input = m.mem().bytes(next_in, avail_in).to_vec();
     let Some(Z::Out(st)) = m.fw.zlib.streams.get_mut(&strm) else {
-        m.ret_i32(Z_STREAM_ERROR);
-        return;
+        return Z_STREAM_ERROR;
     };
     let mut out = vec![0u8; avail_out as usize];
     let mut produced = 0usize;
-    if st.wrap == Wrap::Gzip && !st.header_sent {
-        let h = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3];
+    if !st.header_sent && st.wrap != Wrap::Raw {
+        let h = if st.wrap == Wrap::Gzip { vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3] } else { zlib_header(st.window, st.level, st.strategy).to_vec() };
         if out.len() < h.len() {
-            m.ret_i32(Z_BUF_ERROR);
-            return;
+            return Z_BUF_ERROR;
         }
-        out[..10].copy_from_slice(&h);
-        produced = 10;
+        out[..h.len()].copy_from_slice(&h);
+        produced = h.len();
         st.header_sent = true;
     }
     let mode = match flush {
@@ -432,6 +523,8 @@ fn deflate(m: &mut Machine) {
                 if st.wrap == Wrap::Gzip {
                     let crc = st.crc.clone().finalize();
                     st.trailer = [crc.to_le_bytes(), st.size.to_le_bytes()].concat();
+                } else if st.wrap == Wrap::Zlib {
+                    st.trailer = st.adler.to_be_bytes().to_vec();
                 }
             }
             Ok(Status::BufError) => result = Z_BUF_ERROR,
@@ -460,7 +553,40 @@ fn deflate(m: &mut Machine) {
     mem.write_u32(strm + TOTAL_IN, ti + consumed as u32);
     mem.write_u32(strm + TOTAL_OUT, to + produced as u32);
     mem.write_u32(strm + ADLER, adler);
-    m.ret_i32(result);
+    result
+}
+
+fn inflate_sync(m: &mut Machine) {
+    let (strm,): (GuestPtr,) = m.args();
+    let next_in = m.mem().read_u32(strm + NEXT_IN);
+    let avail_in = m.mem().read_u32(strm + AVAIL_IN);
+    if !matches!(m.fw.zlib.streams.get(&strm), Some(Z::In(_))) {
+        m.ret_i32(Z_STREAM_ERROR);
+        return;
+    }
+    if avail_in == 0 {
+        m.ret_i32(Z_BUF_ERROR);
+        return;
+    }
+    let input = m.mem().bytes(next_in, avail_in).to_vec();
+    let Some(Z::In(st)) = m.fw.zlib.streams.get_mut(&strm) else {
+        m.ret_i32(Z_STREAM_ERROR);
+        return;
+    };
+    let (got, used) = sync_search(st.sync_have, &input);
+    st.sync_have = got;
+    let found = got == 4;
+    if found {
+        let window = st.window;
+        **st = new_inflate(Wrap::Raw, window);
+        st.gz = Gz::Body;
+    }
+    let mem = m.mem_mut();
+    mem.write_u32(strm + NEXT_IN, next_in + used as u32);
+    mem.write_u32(strm + AVAIL_IN, avail_in - used as u32);
+    let ti = mem.read_u32(strm + TOTAL_IN);
+    mem.write_u32(strm + TOTAL_IN, ti + used as u32);
+    m.ret_i32(if found { Z_OK } else { Z_DATA_ERROR });
 }
 
 fn deflate_reset(m: &mut Machine) {
@@ -738,6 +864,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_deflateInit2_", deflate_init2),
     ("_deflate", deflate),
     ("_deflateReset", deflate_reset),
+    ("_deflateParams", deflate_params),
+    ("_inflateSync", inflate_sync),
     ("_deflateEnd", deflate_end),
     ("_compress", compress),
     ("_compress2", compress2),
@@ -782,5 +910,82 @@ mod uncompress_tests {
         assert_eq!(b.call_u32("_uncompress", &[out, out_len, packed, plen]) as i32, -5);
         b.write(out_len, &(data.len() as u32).to_le_bytes());
         assert_eq!(b.call_u32("_uncompress", &[out, out_len, packed, plen / 2]) as i32, -3);
+    }
+
+    fn stream(b: &mut Bench) -> u32 {
+        let s = b.alloc(56);
+        b.write(s, &[0u8; 56]);
+        s
+    }
+
+    fn set(b: &mut Bench, s: u32, off: u32, v: u32) {
+        b.write(s + off, &v.to_le_bytes());
+    }
+
+    fn sample() -> Vec<u8> {
+        (0..20000u32).map(|i| ((i % 97) as u8) ^ ((i / 300) as u8)).collect()
+    }
+
+    fn pack_in_two(b: &mut Bench, data: &[u8], middle_flush: u32, new_level: Option<u32>) -> (Vec<u8>, u32) {
+        let src = b.bytes(data);
+        let out = b.alloc(60000);
+        let s = stream(b);
+        assert_eq!(b.call_u32("_deflateInit_", &[s, 1, 0, 56]), 0);
+        set(b, s, 0, src);
+        set(b, s, 4, 10000);
+        set(b, s, 12, out);
+        set(b, s, 16, 60000);
+        assert_eq!(b.call_u32("_deflate", &[s, middle_flush]), 0);
+        let first = b.read_u32(s + 20);
+        if let Some(l) = new_level {
+            assert_eq!(b.call_u32("_deflateParams", &[s, l, 0]), 0);
+            assert_eq!(b.call_u32("_deflateParams", &[s, 12, 0]) as i32, -2);
+        }
+        set(b, s, 4, data.len() as u32 - 10000);
+        assert_eq!(b.call_u32("_deflate", &[s, 4]), 1);
+        let n = b.read_u32(s + 20);
+        assert_eq!(b.read_u32(s + 8), data.len() as u32);
+        assert_eq!(b.call_u32("_deflateEnd", &[s]), 0);
+        (b.read(out, n), first)
+    }
+
+    #[test]
+    fn deflate_params_keeps_one_valid_zlib_stream() {
+        use std::io::Read;
+        let mut b = Bench::new();
+        let data = sample();
+        let (packed, _) = pack_in_two(&mut b, &data, 0, Some(9));
+        assert_eq!(&packed[..2], &[0x78, 0x01]);
+        let mut back = Vec::new();
+        flate2::read::ZlibDecoder::new(&packed[..]).read_to_end(&mut back).expect("valid zlib stream");
+        assert_eq!(back, data);
+    }
+
+    #[test]
+    fn inflate_sync_resumes_after_a_full_flush_point() {
+        let mut b = Bench::new();
+        let data = sample();
+        let (packed, first) = pack_in_two(&mut b, &data, 3, None);
+        assert_eq!(&packed[first as usize - 4..first as usize], &[0, 0, 0xff, 0xff]);
+        let s = stream(&mut b);
+        assert_eq!(b.call_u32("_inflateInit_", &[s, 0, 56]), 0);
+        let junk = b.bytes(&[1, 2, 3]);
+        set(&mut b, s, 0, junk);
+        set(&mut b, s, 4, 3);
+        assert_eq!(b.call_u32("_inflateSync", &[s]) as i32, -3);
+        assert_eq!(b.read_u32(s + 4), 0);
+        assert_eq!(b.call_u32("_inflateSync", &[s]) as i32, -5);
+        let tail = b.bytes(&packed[first as usize - 6..]);
+        set(&mut b, s, 0, tail);
+        set(&mut b, s, 4, packed.len() as u32 - first + 6);
+        assert_eq!(b.call_u32("_inflateSync", &[s]), 0);
+        assert_eq!(b.read_u32(s + 4), packed.len() as u32 - first);
+        let out = b.alloc(20000);
+        set(&mut b, s, 12, out);
+        set(&mut b, s, 16, 20000);
+        assert_eq!(b.call_u32("_inflate", &[s, 4]), 1);
+        let n = b.read_u32(s + 20);
+        assert_eq!(b.read(out, n), data[10000..].to_vec());
+        assert_eq!(b.call_u32("_inflateEnd", &[s]), 0);
     }
 }

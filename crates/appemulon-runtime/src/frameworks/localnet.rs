@@ -410,6 +410,58 @@ fn ns_resolve(m: &mut Machine) {
     }
 }
 
+fn txt_record(entries: &[(String, Option<Vec<u8>>)]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    for (key, value) in entries {
+        if key.is_empty() || key.contains('=') {
+            return None;
+        }
+        let mut item = key.as_bytes().to_vec();
+        if let Some(v) = value {
+            item.push(b'=');
+            item.extend_from_slice(v);
+        }
+        if item.len() > 255 {
+            return None;
+        }
+        out.push(item.len() as u8);
+        out.extend(item);
+    }
+    Some(out)
+}
+
+fn ns_data_from_txt(m: &mut Machine) {
+    let (_cls, _sel, dict): (Class, Sel, Id) = m.args();
+    if dict == NIL {
+        m.ret_u32(NIL);
+        return;
+    }
+    let mut entries = Vec::new();
+    for (k, v) in crate::foundation::dictionary::entries(m, dict) {
+        if !objc::is_kind_of(m, k, "NSString") {
+            m.ret_u32(NIL);
+            return;
+        }
+        let key = crate::foundation::string::to_rust(m, k);
+        let value = if objc::is_kind_of(m, v, "NSData") {
+            Some(crate::foundation::data::bytes_of(m, v))
+        } else if objc::is_kind_of(m, v, "NSString") {
+            Some(crate::foundation::string::to_rust(m, v).into_bytes())
+        } else if objc::is_kind_of(m, v, "NSNull") {
+            None
+        } else {
+            m.ret_u32(NIL);
+            return;
+        };
+        entries.push((key, value));
+    }
+    let r = match txt_record(&entries) {
+        Some(b) => crate::foundation::data::new_data_autoreleased(m, &b),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
 fn ns_stop(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let d = ns(m, this).delegate;
@@ -590,7 +642,7 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "NSNetService",
         superclass: Some("NSObject"),
-        class_methods: &[],
+        class_methods: &[("dataFromTXTRecordDictionary:", ns_data_from_txt)],
         instance_methods: &[
             ("initWithDomain:type:name:port:", ns_init_port),
             ("initWithDomain:type:name:", ns_init),
@@ -922,7 +974,78 @@ fn cf_browser_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
+const DNS_SD_BAD_PARAM: i32 = -65540;
+const DNS_SD_SERVICE_NOT_RUNNING: i32 = -65563;
+
+fn dns_sd_connect(m: &mut Machine, sd_ref: GuestPtr, required: &[u32]) {
+    if sd_ref == 0 || required.contains(&0) {
+        m.ret_i32(DNS_SD_BAD_PARAM);
+        return;
+    }
+    m.mem_mut().write_u32(sd_ref, 0);
+    m.ret_i32(DNS_SD_SERVICE_NOT_RUNNING);
+}
+
+fn dns_sd_create_connection(m: &mut Machine) {
+    let (sd_ref,): (GuestPtr,) = m.args();
+    dns_sd_connect(m, sd_ref, &[]);
+}
+
+fn dns_sd_browse(m: &mut Machine) {
+    let (sd_ref, _flags, _iface, regtype, _domain, callback, _ctx): (GuestPtr, u32, u32, GuestPtr, GuestPtr, GuestPtr, u32) = m.args();
+    dns_sd_connect(m, sd_ref, &[regtype, callback]);
+}
+
+fn dns_sd_resolve(m: &mut Machine) {
+    let (sd_ref, _flags, _iface, name, regtype, domain, callback, _ctx): (GuestPtr, u32, u32, GuestPtr, GuestPtr, GuestPtr, GuestPtr, u32) = m.args();
+    dns_sd_connect(m, sd_ref, &[name, regtype, domain, callback]);
+}
+
+fn dns_sd_query_record(m: &mut Machine) {
+    let (sd_ref, _flags, _iface, fullname, _rrtype, _rrclass, callback, _ctx): (GuestPtr, u32, u32, GuestPtr, u32, u32, GuestPtr, u32) = m.args();
+    dns_sd_connect(m, sd_ref, &[fullname, callback]);
+}
+
+fn dns_sd_register(m: &mut Machine) {
+    let (sd_ref, _flags, _iface, _name, regtype): (GuestPtr, u32, u32, GuestPtr, GuestPtr) = m.args();
+    dns_sd_connect(m, sd_ref, &[regtype]);
+}
+
+fn dns_sd_get_addr_info(m: &mut Machine) {
+    let (sd_ref, _flags, _iface, _protocol, hostname, callback, _ctx): (GuestPtr, u32, u32, u32, GuestPtr, GuestPtr, u32) = m.args();
+    dns_sd_connect(m, sd_ref, &[hostname, callback]);
+}
+
+fn dns_sd_nat_port_mapping_create(m: &mut Machine) {
+    let (sd_ref, _flags, _iface, _protocol, _internal, _external, _ttl, callback, _ctx): (GuestPtr, u32, u32, u32, u32, u32, u32, GuestPtr, u32) = m.args();
+    dns_sd_connect(m, sd_ref, &[callback]);
+}
+
+fn dns_sd_ref_sock_fd(m: &mut Machine) {
+    let (_sd,): (GuestPtr,) = m.args();
+    m.ret_i32(-1);
+}
+
+fn dns_sd_process_result(m: &mut Machine) {
+    let (_sd,): (GuestPtr,) = m.args();
+    m.ret_i32(DNS_SD_BAD_PARAM);
+}
+
+fn dns_sd_ref_deallocate(m: &mut Machine) {
+    let (_sd,): (GuestPtr,) = m.args();
+}
+
 pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[
+    ("_DNSServiceCreateConnection", dns_sd_create_connection),
+    ("_DNSServiceBrowse", dns_sd_browse),
+    ("_DNSServiceResolve", dns_sd_resolve),
+    ("_DNSServiceQueryRecord", dns_sd_query_record),
+    ("_DNSServiceRegister", dns_sd_register),
+    ("_DNSServiceGetAddrInfo", dns_sd_get_addr_info),
+    ("_DNSServiceNATPortMappingCreate", dns_sd_nat_port_mapping_create),
+    ("_DNSServiceRefSockFD", dns_sd_ref_sock_fd),
+    ("_DNSServiceProcessResult", dns_sd_process_result),
+    ("_DNSServiceRefDeallocate", dns_sd_ref_deallocate),
     ("_CFNetServiceCreate", cf_service_create),
     ("_CFNetServiceSetClient", cf_service_set_client),
     ("_CFNetServiceRegisterWithOptions", cf_service_register),
@@ -951,6 +1074,29 @@ pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[
 #[cfg(test)]
 mod tests {
     use crate::testbench::Bench;
+
+    #[test]
+    fn dns_service_calls_report_the_daemon_as_unreachable() {
+        let mut b = Bench::new();
+        let slot = b.alloc(4);
+        b.write(slot, &0xdead_beefu32.to_le_bytes());
+        let name = b.cstr("_xmpp-client._tcp.example.com");
+        let r = b.call_u32("_DNSServiceQueryRecord", &[slot, 0, 0, name, 33, 1, 0x1000, 0]) as i32;
+        assert_eq!(r, super::DNS_SD_SERVICE_NOT_RUNNING);
+        assert_eq!(b.read_u32(slot), 0);
+        let r = b.call_u32("_DNSServiceQueryRecord", &[slot, 0, 0, name, 33, 1, 0, 0]) as i32;
+        assert_eq!(r, super::DNS_SD_BAD_PARAM);
+        assert_eq!(b.call_u32("_DNSServiceRefSockFD", &[0]) as i32, -1);
+        assert_eq!(b.call_u32("_DNSServiceProcessResult", &[0]) as i32, super::DNS_SD_BAD_PARAM);
+    }
+
+    #[test]
+    fn txt_dictionaries_encode_as_length_prefixed_pairs() {
+        let entries = vec![("txtvers".to_string(), Some(b"1".to_vec())), ("flag".to_string(), None)];
+        assert_eq!(super::txt_record(&entries).unwrap(), b"\x09txtvers=1\x04flag".to_vec());
+        assert!(super::txt_record(&[("a=b".to_string(), None)]).is_none());
+        assert!(super::txt_record(&[("k".to_string(), Some(vec![0; 300]))]).is_none());
+    }
 
     #[test]
     fn txt_record_items_are_split_into_keys_and_values() {

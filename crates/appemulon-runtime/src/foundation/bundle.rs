@@ -70,6 +70,68 @@ fn bundle_with_url(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn bundle_with_identifier(m: &mut Machine) {
+    let (cls, _sel, ident): (Class, Sel, Id) = m.args();
+    if ident == NIL {
+        m.ret_u32(NIL);
+        return;
+    }
+    let wanted = to_rust(m, ident);
+    if m.bundle.identifier() == wanted {
+        let r = main_bundle_object(m, cls);
+        m.ret_u32(r);
+        return;
+    }
+    let mut known: Vec<(String, Id)> = m.fw.foundation.bundles.iter().map(|(k, v)| (k.clone(), *v)).collect();
+    known.sort();
+    for (_, b) in known {
+        let own = msg(m, b, "bundleIdentifier", &[]);
+        if own != NIL && to_rust(m, own) == wanted {
+            m.ret_u32(b);
+            return;
+        }
+    }
+    m.ret_u32(NIL);
+}
+
+fn sub_path(m: &mut Machine, name: &str) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let p = path_append(&root_of(m, this), name);
+    let r = new_autoreleased(m, &p);
+    m.ret_u32(r);
+}
+
+fn sub_url(m: &mut Machine, name: &str) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let p = path_append(&root_of(m, this), name);
+    let r = super::url::new_file_url(m, &format!("{p}/"));
+    m.ret_u32(r);
+}
+
+fn plugins_path(m: &mut Machine) {
+    sub_path(m, "PlugIns")
+}
+
+fn plugins_url(m: &mut Machine) {
+    sub_url(m, "PlugIns")
+}
+
+fn private_frameworks_path(m: &mut Machine) {
+    sub_path(m, "Frameworks")
+}
+
+fn private_frameworks_url(m: &mut Machine) {
+    sub_url(m, "Frameworks")
+}
+
+fn shared_frameworks_path(m: &mut Machine) {
+    sub_path(m, "SharedFrameworks")
+}
+
+fn shared_support_path(m: &mut Machine) {
+    sub_path(m, "SharedSupport")
+}
+
 fn init_with_path(m: &mut Machine) {
     let (this, _sel, path): (Id, Sel, Id) = m.args();
     let p = to_rust(m, path);
@@ -597,6 +659,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("mainBundle", class_main_bundle),
         ("bundleWithPath:", bundle_with_path),
         ("bundleWithURL:", bundle_with_url),
+        ("bundleWithIdentifier:", bundle_with_identifier),
     ],
     instance_methods: &[
             ("loadNibNamed:owner:options:", crate::uikit::nib::bundle_load_nib),
@@ -606,6 +669,12 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("appStoreReceiptURL", app_store_receipt_url),
         ("resourcePath", bundle_path),
         ("executablePath", executable_path),
+        ("builtInPlugInsPath", plugins_path),
+        ("builtInPlugInsURL", plugins_url),
+        ("privateFrameworksPath", private_frameworks_path),
+        ("privateFrameworksURL", private_frameworks_url),
+        ("sharedFrameworksPath", shared_frameworks_path),
+        ("sharedSupportPath", shared_support_path),
         ("pathForResource:ofType:", path_for_resource),
         ("pathForResource:ofType:inDirectory:", path_for_resource_in_directory),
         ("pathForResource:ofType:inDirectory:forLocalization:", path_for_resource_for_localization),

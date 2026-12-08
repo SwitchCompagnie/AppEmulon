@@ -144,6 +144,28 @@ fn set_with_objects(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn c_items(m: &mut Machine, ptr: appemulon_cpu::GuestPtr, n: u32) -> Vec<Id> {
+    let items: Vec<Id> = (0..n).map(|i| m.mem().read_u32(ptr + i * 4)).collect();
+    if let Some(i) = items.iter().position(|o| *o == NIL) {
+        objc::raise_exception(m, "NSInvalidArgumentException", &format!("*** -[NSSet initWithObjects:count:]: attempt to insert nil object from objects[{i}]"));
+    }
+    items
+}
+
+fn set_with_objects_count(m: &mut Machine) {
+    let (cls, _sel, ptr, n): (Class, Sel, appemulon_cpu::GuestPtr, u32) = m.args();
+    let items = c_items(m, ptr, n);
+    let r = make(m, cls, &items);
+    m.ret_u32(r);
+}
+
+fn init_with_objects_count(m: &mut Machine) {
+    let (this, _sel, ptr, n): (Id, Sel, appemulon_cpu::GuestPtr, u32) = m.args();
+    let items = c_items(m, ptr, n);
+    let r = reinit(m, this, &items);
+    m.ret_u32(r);
+}
+
 fn set_with_array(m: &mut Machine) {
     let (cls, _sel, arr): (Class, Sel, Id) = m.args();
     let items = super::array::items_of(m, arr);
@@ -352,6 +374,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("set", set),
             ("setWithObject:", set_with_object),
             ("setWithObjects:", set_with_objects),
+            ("setWithObjects:count:", set_with_objects_count),
             ("setWithArray:", set_with_array),
             ("setWithSet:", set_with_set),
         ],
@@ -362,6 +385,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initWithArray:", init_with_array),
             ("initWithSet:", init_with_set),
             ("initWithObjects:", init_with_objects),
+            ("initWithObjects:count:", init_with_objects_count),
             ("dealloc", dealloc),
             ("count", count),
             ("member:", member),
