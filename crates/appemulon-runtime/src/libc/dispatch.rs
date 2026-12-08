@@ -93,6 +93,10 @@ pub struct DispatchState {
     pub serial_qos_attr: GuestPtr,
     pub contexts: HashMap<GuestPtr, GuestPtr>,
     pub finalizers: HashMap<GuestPtr, GuestPtr>,
+    #[serde(default)]
+    pub datas: HashMap<GuestPtr, super::dispatch_data::DispatchData>,
+    #[serde(default)]
+    pub data_symbols: HashMap<String, GuestPtr>,
 }
 
 fn tag(m: &mut Machine, p: GuestPtr, class: &str) {
@@ -484,6 +488,14 @@ fn start_worker(m: &mut Machine, q: GuestPtr, w: Work) {
     }
 }
 
+pub fn enqueue_function(m: &mut Machine, q: GuestPtr, f: GuestPtr, ctx: GuestPtr) {
+    enqueue(m, q, Work::Function(f, ctx));
+}
+
+pub fn enqueue_block(m: &mut Machine, q: GuestPtr, b: GuestPtr) {
+    enqueue(m, q, Work::Block(b));
+}
+
 fn enqueue(m: &mut Machine, q: GuestPtr, w: Work) {
     let Some(queue) = m.fw.libc.dispatch.queues.get(&q) else {
         m.crash(&format!("dispatch to invalid queue {q:#x}"));
@@ -677,6 +689,9 @@ pub fn retain_obj(m: &mut Machine, q: GuestPtr) {
     if let Some(x) = m.fw.libc.dispatch.groups.get_mut(&q) {
         x.refcount += 1;
     }
+    if let Some(x) = m.fw.libc.dispatch.datas.get_mut(&q) {
+        x.refcount += 1;
+    }
 }
 
 fn dispatch_release(m: &mut Machine) {
@@ -710,6 +725,14 @@ fn dispatch_set_finalizer_f(m: &mut Machine) {
 }
 
 pub fn release_obj(m: &mut Machine, q: GuestPtr) {
+    if let Some(x) = m.fw.libc.dispatch.datas.get_mut(&q) {
+        x.refcount = x.refcount.saturating_sub(1);
+        if x.refcount == 0 {
+            super::dispatch_data::free_data(m, q);
+            object_freed(m, q);
+        }
+        return;
+    }
     if let Some(x) = m.fw.libc.dispatch.semaphores.get_mut(&q) {
         x.refcount = x.refcount.saturating_sub(1);
         if x.refcount == 0 {
@@ -1144,6 +1167,7 @@ pub const CLASSES: &[crate::objc::ClassTemplate] = &[
     crate::objc::ClassTemplate { name: "OS_dispatch_group", superclass: Some("OS_dispatch_object"), class_methods: &[], instance_methods: &[] },
     crate::objc::ClassTemplate { name: "OS_dispatch_source", superclass: Some("OS_dispatch_object"), class_methods: &[], instance_methods: &[] },
     crate::objc::ClassTemplate { name: "OS_dispatch_semaphore", superclass: Some("OS_dispatch_object"), class_methods: &[], instance_methods: &[] },
+    crate::objc::ClassTemplate { name: "OS_dispatch_data", superclass: Some("OS_dispatch_object"), class_methods: &[], instance_methods: &[] },
 ];
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
