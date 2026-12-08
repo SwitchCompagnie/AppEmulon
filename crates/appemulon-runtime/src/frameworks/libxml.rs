@@ -1433,6 +1433,42 @@ fn str_qequal(m: &mut Machine) {
     m.ret_i32(r as i32);
 }
 
+fn copy_doc(m: &mut Machine) {
+    let (doc, recursive): (GuestPtr, i32) = m.args();
+    if doc == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let version = rstr(m, rd(m, doc, D_VERSION));
+    let d = new_doc(m, version.as_deref());
+    if recursive != 0 {
+        for c in children(m, doc) {
+            let k = copy_node_rec(m, c, d, d, 1);
+            append_child_raw(m, d, k);
+        }
+    }
+    m.ret_u32(d);
+}
+
+fn copy_prop(m: &mut Machine) {
+    let (target, attr): (GuestPtr, GuestPtr) = m.args();
+    if attr == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let doc = if target != 0 { rd(m, target, N_DOC) } else { rd(m, attr, N_DOC) };
+    let r = copy_node_rec(m, attr, doc, target, 1);
+    m.ret_u32(r);
+}
+
+fn copy_dtd(m: &mut Machine) {
+    let (dtd,): (GuestPtr,) = m.args();
+    if dtd != 0 {
+        m.crash("xmlCopyDtd on a document type declaration is not implemented yet");
+    }
+    m.ret_u32(0);
+}
+
 fn copy_namespace(m: &mut Machine) {
     let (ns,): (GuestPtr,) = m.args();
     if ns == 0 {
@@ -2881,6 +2917,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_xmlParseMemory", parse_memory),
     ("_xmlStrQEqual", str_qequal),
     ("_xmlCopyNamespace", copy_namespace),
+    ("_xmlCopyDoc", copy_doc),
+    ("_xmlCopyProp", copy_prop),
+    ("_xmlCopyDtd", copy_dtd),
     ("_xmlFreeDtd", free_node_fn),
 ];
 
@@ -2891,6 +2930,25 @@ mod tests {
     fn record_error(m: &mut crate::Machine) {
         let (ctx, err): (u32, u32) = m.args();
         m.mem_mut().write_u32(ctx, err);
+    }
+
+    #[test]
+    fn copy_doc_keeps_the_tree_and_attributes() {
+        let mut b = crate::testbench::Bench::new();
+        let xml = b"<r a='1'><b>x</b></r>";
+        let buf = b.alloc(xml.len() as u32);
+        b.write(buf, xml);
+        let doc = b.call_u32("_xmlReadMemory", &[buf, xml.len() as u32, 0, 0, 0]);
+        let copy = b.call_u32("_xmlCopyDoc", &[doc, 1]);
+        assert_ne!(copy, doc);
+        let root = b.call_u32("_xmlDocGetRootElement", &[copy]);
+        let a = b.cstr("a");
+        let v = b.call_u32("_xmlGetProp", &[root, a]);
+        assert_eq!(b.read_cstr(v), "1");
+        let text = b.call_u32("_xmlNodeGetContent", &[root]);
+        assert_eq!(b.read_cstr(text), "x");
+        b.call("_xmlFreeDoc", &[doc]);
+        b.call("_xmlFreeDoc", &[copy]);
     }
 
     #[test]
