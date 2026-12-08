@@ -260,8 +260,251 @@ fn text_changed(m: &mut Machine) {
     tell(m, this, "searchBar:textDidChange:", &[t]);
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ScopeOptions {
+    shows_scope: bool,
+    shows_bookmark: bool,
+    shows_results: bool,
+    results_selected: bool,
+    titles: Id,
+    selected: i32,
+}
+
+fn scope(m: &mut Machine, this: Id) -> &mut ScopeOptions {
+    ext::<ScopeOptions>(m, this)
+}
+
+macro_rules! scope_bool {
+    ($get:ident, $set:ident, $animated:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = scope(m, this).$field;
+            m.ret_bool(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, bool) = m.args();
+            scope(m, this).$field = v;
+            super::view::set_needs_display(m, this);
+        }
+        fn $animated(m: &mut Machine) {
+            let (this, _sel, v, _animated): (Id, Sel, bool, bool) = m.args();
+            scope(m, this).$field = v;
+            super::view::set_needs_display(m, this);
+        }
+    };
+}
+
+scope_bool!(shows_scope, set_shows_scope, set_shows_scope_animated, shows_scope);
+scope_bool!(shows_bookmark, set_shows_bookmark, set_shows_bookmark_animated, shows_bookmark);
+scope_bool!(shows_results, set_shows_results, set_shows_results_animated, shows_results);
+scope_bool!(results_selected, set_results_selected, set_results_selected_animated, results_selected);
+
+fn scope_titles(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = scope(m, this).titles;
+    m.ret_u32(r);
+}
+
+fn set_scope_titles(m: &mut Machine) {
+    let (this, _sel, titles): (Id, Sel, Id) = m.args();
+    let titles = if titles == NIL { NIL } else { msg(m, titles, "copy", &[]) };
+    let old = std::mem::replace(&mut scope(m, this).titles, titles);
+    objc::release(m, old);
+}
+
+fn selected_scope(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = scope(m, this).selected;
+    m.ret_i32(r);
+}
+
+fn set_selected_scope(m: &mut Machine) {
+    let (this, _sel, i): (Id, Sel, i32) = m.args();
+    let changed = scope(m, this).selected != i;
+    scope(m, this).selected = i;
+    if changed {
+        tell(m, this, "searchBar:selectedScopeButtonIndexDidChange:", &[i as u32]);
+    }
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct DisplayController {
+    bar: Id,
+    contents: Id,
+    delegate: Id,
+    data_source: Id,
+    results_delegate: Id,
+    table: Id,
+    active: bool,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct OwnedDisplay(Id);
+
+fn sdc(m: &mut Machine, this: Id) -> &mut DisplayController {
+    ext::<DisplayController>(m, this)
+}
+
+fn sdc_init(m: &mut Machine) {
+    let (this, _sel, bar, contents): (Id, Sel, Id, Id) = m.args();
+    let bar = objc::retain(m, bar);
+    let d = sdc(m, this);
+    d.bar = bar;
+    d.contents = contents;
+    if contents != NIL {
+        ext::<OwnedDisplay>(m, contents).0 = this;
+    }
+    m.ret_u32(this);
+}
+
+fn sdc_bar(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = sdc(m, this).bar;
+    m.ret_u32(r);
+}
+
+fn sdc_contents(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = sdc(m, this).contents;
+    m.ret_u32(r);
+}
+
+macro_rules! sdc_weak {
+    ($get:ident, $set:ident, $field:ident, $table_sel:expr) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = sdc(m, this).$field;
+            m.ret_u32(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, Id) = m.args();
+            sdc(m, this).$field = v;
+            let table = sdc(m, this).table;
+            if table != NIL && !$table_sel.is_empty() {
+                msg(m, table, $table_sel, &[v]);
+            }
+        }
+    };
+}
+
+sdc_weak!(sdc_delegate, sdc_set_delegate, delegate, "");
+sdc_weak!(sdc_data_source, sdc_set_data_source, data_source, "setDataSource:");
+sdc_weak!(sdc_results_delegate, sdc_set_results_delegate, results_delegate, "setDelegate:");
+
+fn results_table(m: &mut Machine, this: Id) -> Id {
+    let existing = sdc(m, this).table;
+    if existing != NIL {
+        return existing;
+    }
+    let contents = sdc(m, this).contents;
+    let frame = if contents != NIL {
+        let v = super::controller::view_of(m, contents);
+        super::view::bounds_of(m, v)
+    } else {
+        super::screen_bounds()
+    };
+    let cls = objc::class_named(m, "UITableView");
+    let t = msg(m, cls, "alloc", &[]);
+    let t = msg(m, t, "initWithFrame:style:", &[frame.x.to_bits(), frame.y.to_bits(), frame.w.to_bits(), frame.h.to_bits(), 0]);
+    let (ds, dl, delegate) = {
+        let d = sdc(m, this);
+        (d.data_source, d.results_delegate, d.delegate)
+    };
+    msg(m, t, "setDataSource:", &[ds]);
+    msg(m, t, "setDelegate:", &[dl]);
+    sdc(m, this).table = t;
+    if delegate != NIL && objc::responds_to(m, delegate, "searchDisplayController:didLoadSearchResultsTableView:") {
+        msg(m, delegate, "searchDisplayController:didLoadSearchResultsTableView:", &[this, t]);
+    }
+    t
+}
+
+fn sdc_table(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = results_table(m, this);
+    m.ret_u32(r);
+}
+
+fn sdc_is_active(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = sdc(m, this).active;
+    m.ret_bool(r);
+}
+
+fn sdc_tell(m: &mut Machine, this: Id, sel: &str) {
+    let delegate = sdc(m, this).delegate;
+    if delegate != NIL && objc::responds_to(m, delegate, sel) {
+        msg(m, delegate, sel, &[this]);
+    }
+}
+
+fn set_active(m: &mut Machine, this: Id, on: bool) {
+    if sdc(m, this).active == on {
+        return;
+    }
+    let bar = sdc(m, this).bar;
+    if on {
+        sdc_tell(m, this, "searchDisplayControllerWillBeginSearch:");
+        sdc(m, this).active = true;
+        if bar != NIL {
+            msg(m, bar, "setShowsCancelButton:", &[1]);
+        }
+        sdc_tell(m, this, "searchDisplayControllerDidBeginSearch:");
+    } else {
+        sdc_tell(m, this, "searchDisplayControllerWillEndSearch:");
+        sdc(m, this).active = false;
+        let table = sdc(m, this).table;
+        if table != NIL {
+            super::view::remove_from_superview(m, table);
+        }
+        if bar != NIL {
+            msg(m, bar, "setShowsCancelButton:", &[0]);
+            msg(m, bar, "resignFirstResponder", &[]);
+        }
+        sdc_tell(m, this, "searchDisplayControllerDidEndSearch:");
+    }
+}
+
+fn sdc_set_active(m: &mut Machine) {
+    let (this, _sel, on): (Id, Sel, bool) = m.args();
+    set_active(m, this, on);
+}
+
+fn sdc_set_active_animated(m: &mut Machine) {
+    let (this, _sel, on, _animated): (Id, Sel, bool, bool) = m.args();
+    set_active(m, this, on);
+}
+
+fn sdc_dealloc(m: &mut Machine) {
+    let (this, sel): (Id, Sel) = m.args();
+    if let Some(d) = super::ext_take::<DisplayController>(m, this) {
+        if d.contents != NIL && ext_get::<OwnedDisplay>(m, d.contents).is_some_and(|o| o.0 == this) {
+            super::ext_take::<OwnedDisplay>(m, d.contents);
+        }
+        crate::foundation::util::release_all(m, &[d.bar, d.table]);
+    }
+    let cls = objc::class_named(m, "NSObject");
+    let imp = objc::lookup_from_class(m, this, cls, sel);
+    m.call_guest(imp, &[this, sel]);
+}
+
+fn vc_search_display_controller(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<OwnedDisplay>(m, this).map(|o| o.0).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[crate::objc::CategoryTemplate] = &[crate::objc::CategoryTemplate {
+    class: "UIViewController",
+    class_methods: &[],
+    instance_methods: &[("searchDisplayController", vc_search_display_controller)],
+}];
+
 fn dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
+    if let Some(s) = super::ext_take::<ScopeOptions>(m, this) {
+        objc::release(m, s.titles);
+    }
     if let Some(d) = super::ext_take::<SearchBar>(m, this) {
         if d.field != NIL {
             msg(m, d.field, "setDelegate:", &[NIL]);
@@ -312,10 +555,46 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("textFieldShouldReturn:", tf_should_return),
         ("textField:shouldChangeCharactersInRange:replacementString:", tf_should_change),
         ("_appemulonSearchTextChanged:", text_changed),
+        ("showsScopeBar", shows_scope),
+        ("setShowsScopeBar:", set_shows_scope),
+        ("setShowsScopeBar:animated:", set_shows_scope_animated),
+        ("showsBookmarkButton", shows_bookmark),
+        ("setShowsBookmarkButton:", set_shows_bookmark),
+        ("setShowsBookmarkButton:animated:", set_shows_bookmark_animated),
+        ("showsSearchResultsButton", shows_results),
+        ("setShowsSearchResultsButton:", set_shows_results),
+        ("setShowsSearchResultsButton:animated:", set_shows_results_animated),
+        ("isSearchResultsButtonSelected", results_selected),
+        ("setSearchResultsButtonSelected:", set_results_selected),
+        ("setSearchResultsButtonSelected:animated:", set_results_selected_animated),
+        ("scopeButtonTitles", scope_titles),
+        ("setScopeButtonTitles:", set_scope_titles),
+        ("selectedScopeButtonIndex", selected_scope),
+        ("setSelectedScopeButtonIndex:", set_selected_scope),
         ("dealloc", dealloc),
     ],
 },
-    ClassTemplate { name: "UISearchDisplayController", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate {
+        name: "UISearchDisplayController",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithSearchBar:contentsController:", sdc_init),
+            ("searchBar", sdc_bar),
+            ("searchContentsController", sdc_contents),
+            ("delegate", sdc_delegate),
+            ("setDelegate:", sdc_set_delegate),
+            ("searchResultsDataSource", sdc_data_source),
+            ("setSearchResultsDataSource:", sdc_set_data_source),
+            ("searchResultsDelegate", sdc_results_delegate),
+            ("setSearchResultsDelegate:", sdc_set_results_delegate),
+            ("searchResultsTableView", sdc_table),
+            ("isActive", sdc_is_active),
+            ("setActive:", sdc_set_active),
+            ("setActive:animated:", sdc_set_active_animated),
+            ("dealloc", sdc_dealloc),
+        ],
+    },
 ];
 
 

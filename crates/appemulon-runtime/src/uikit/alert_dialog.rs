@@ -11,6 +11,8 @@ pub struct Pending {
     pub sheet: bool,
     pub cancel: Option<usize>,
     pub destructive: Option<usize>,
+    #[serde(default)]
+    pub fields: Vec<Id>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -18,6 +20,8 @@ pub struct Overlay {
     pub queue: Vec<Pending>,
     pub buttons: Vec<(f32, f32, f32, f32)>,
     pub pressed: Option<usize>,
+    #[serde(default)]
+    pub field_rects: Vec<(f32, f32, f32, f32)>,
     #[serde(skip)]
     pub program: u32,
     #[serde(skip)]
@@ -74,8 +78,20 @@ pub fn show_styled(m: &mut Machine, alert: Id, title: &str, message: &str, butto
         sheet: false,
         cancel: emphasized,
         destructive,
+        fields: Vec::new(),
     });
     m.fw.uikit.overlay.dirty = true;
+}
+
+pub fn attach_fields(m: &mut Machine, alert: Id, fields: &[Id]) {
+    if let Some(p) = m.fw.uikit.overlay.queue.iter_mut().find(|p| p.alert == alert) {
+        p.fields = fields.to_vec();
+    }
+    m.fw.uikit.overlay.dirty = true;
+}
+
+pub fn wants_keyboard(m: &Machine) -> bool {
+    m.fw.uikit.overlay.queue.first().is_some_and(|p| !p.fields.is_empty())
 }
 
 pub fn show_sheet(m: &mut Machine, sheet: Id, title: &str, buttons: &[String], cancel: Option<usize>, destructive: Option<usize>) {
@@ -88,6 +104,7 @@ pub fn show_sheet(m: &mut Machine, sheet: Id, title: &str, buttons: &[String], c
         sheet: true,
         cancel,
         destructive,
+        fields: Vec::new(),
     });
     m.fw.uikit.overlay.dirty = true;
 }
@@ -99,6 +116,7 @@ pub fn remove(m: &mut Machine, id: Id) {
         log_dismissed(id);
         m.fw.uikit.overlay.dirty = true;
         m.fw.uikit.overlay.buttons.clear();
+        m.fw.uikit.overlay.field_rects.clear();
     }
 }
 
@@ -116,6 +134,15 @@ pub fn touch(m: &mut Machine, phase: appemulon_host::TouchPhase, nx: f32, ny: f3
         .buttons
         .iter()
         .position(|(bx, by, bw, bh)| x >= *bx && x < bx + bw && y >= *by && y < by + bh);
+    if matches!(phase, appemulon_host::TouchPhase::Began) {
+        let field = m.fw.uikit.overlay.field_rects.iter().position(|(fx, fy, fw, fh)| x >= *fx && x < fx + fw && y >= *fy && y < fy + fh);
+        let target = field.and_then(|i| m.fw.uikit.overlay.queue.first().and_then(|p| p.fields.get(i).copied()));
+        if let Some(f) = target {
+            super::textinput::begin_editing(m, f);
+            m.fw.uikit.overlay.dirty = true;
+            return;
+        }
+    }
     match phase {
         appemulon_host::TouchPhase::Began => m.fw.uikit.overlay.pressed = hit,
         appemulon_host::TouchPhase::Moved => {}
@@ -127,6 +154,7 @@ pub fn touch(m: &mut Machine, phase: appemulon_host::TouchPhase, nx: f32, ny: f3
                     log_dismissed(cur.alert);
                     m.fw.uikit.overlay.dirty = true;
                     m.fw.uikit.overlay.buttons.clear();
+                    m.fw.uikit.overlay.field_rects.clear();
                     if crate::objc::is_kind_of(m, cur.alert, "UIAlertController") {
                         super::alertcontroller::clicked(m, cur.alert, h as i32);
                     } else if cur.sheet {
@@ -263,12 +291,23 @@ impl Canvas {
 fn compose(m: &mut Machine, w: usize, h: usize) -> Vec<u8> {
     let s = super::screen_scale();
     let mut c = Canvas { w, h, px: vec![0; w * h * 4] };
-    if m.fw.uikit.keyboard.visible {
+    let keyboard_on_top = wants_keyboard(m);
+    if m.fw.uikit.keyboard.visible && !keyboard_on_top {
         draw_keyboard(m, &mut c, s);
     }
     if m.fw.uikit.overlay.queue.is_empty() {
         return c.px;
     }
+    let px = compose_alert(m, c, s);
+    let mut c = Canvas { w, h, px };
+    if m.fw.uikit.keyboard.visible && keyboard_on_top {
+        draw_keyboard(m, &mut c, s);
+    }
+    c.px
+}
+
+fn compose_alert(m: &mut Machine, mut c: Canvas, s: f32) -> Vec<u8> {
+    let (w, h) = (c.w, c.h);
     c.fill(0.0, 0.0, w as f32, h as f32, [0, 0, 0, 110]);
     let Some(cur) = m.fw.uikit.overlay.queue.first() else {
         return c.px;
@@ -290,10 +329,21 @@ fn compose(m: &mut Machine, w: usize, h: usize) -> Vec<u8> {
     let btn_h = 44.0 * s;
     let side = cur.buttons.len() == 2;
     let rows = if side { 1 } else { cur.buttons.len().max(1) };
-    let body_h = 20.0 * s + title_lines.len() as f32 * line_t + msg_lines.len() as f32 * line_m + 16.0 * s;
+    let fields = cur.fields.clone();
+    let labels = cur.buttons.clone();
+    let (emphasized, destructive) = (cur.cancel, cur.destructive);
+    let field_h = 30.0 * s;
+    let fields_h = if fields.is_empty() { 0.0 } else { fields.len() as f32 * field_h + 8.0 * s };
+    let body_h = 20.0 * s + title_lines.len() as f32 * line_t + msg_lines.len() as f32 * line_m + fields_h + 16.0 * s;
     let box_h = body_h + rows as f32 * btn_h;
     let bx = (w as f32 - box_w) / 2.0;
-    let by = (h as f32 - box_h) / 2.0;
+    let centred = (h as f32 - box_h) / 2.0;
+    let by = if !fields.is_empty() && m.fw.uikit.keyboard.visible {
+        let top = super::textinput::keyboard_display_rect(m).y * s;
+        centred.min(top - box_h - 8.0 * s).max(0.0)
+    } else {
+        centred
+    };
     c.fill(bx, by, box_w, box_h, [242, 242, 242, 250]);
     let cx = bx + box_w / 2.0;
     let mut y = by + 20.0 * s;
@@ -306,11 +356,27 @@ fn compose(m: &mut Machine, w: usize, h: usize) -> Vec<u8> {
         c.text(l, 14.0 * s, false, cx, y, [0, 0, 0]);
         y += line_m;
     }
+    let mut field_rects = Vec::new();
+    if !fields.is_empty() {
+        y += 8.0 * s;
+    }
+    for f in &fields {
+        let (fx, fw) = (bx + 16.0 * s, box_w - 32.0 * s);
+        let (text, placeholder, editing) = super::textinput::shown_line(m, *f);
+        let border = if editing { [0, 122, 255, 255] } else { [180, 180, 180, 255] };
+        c.fill(fx, y, fw, field_h - 4.0 * s, border);
+        c.fill(fx + 1.0 * s, y + 1.0 * s, fw - 2.0 * s, field_h - 6.0 * s, [255, 255, 255, 255]);
+        let color = if placeholder { [160, 160, 160] } else { [0, 0, 0] };
+        let shown = fit_tail(&text, 14.0 * s, fw - 12.0 * s);
+        let tw = super::text::measure(&shown, 14.0 * s, false).map_or(0.0, |x| x.0);
+        c.text(&shown, 14.0 * s, false, fx + 6.0 * s + tw / 2.0, y + 6.0 * s, color);
+        field_rects.push((fx / s, y / s, fw / s, (field_h - 4.0 * s) / s));
+        y += field_h;
+    }
+    m.fw.uikit.overlay.field_rects = field_rects;
     let mut rects = Vec::new();
     let top = by + body_h;
     c.fill(bx, top - 1.0, box_w, 1.0 * s, [200, 200, 200, 255]);
-    let labels = cur.buttons.clone();
-    let (emphasized, destructive) = (cur.cancel, cur.destructive);
     for (i, label) in labels.iter().enumerate() {
         let (rx, ry, rw) = if side {
             (bx + i as f32 * box_w / 2.0, top, box_w / 2.0)
@@ -334,6 +400,19 @@ fn compose(m: &mut Machine, w: usize, h: usize) -> Vec<u8> {
     }
     m.fw.uikit.overlay.buttons = rects;
     c.px
+}
+
+fn fit_tail(text: &str, size: f32, max_w: f32) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut start = 0;
+    while start < chars.len() {
+        let s: String = chars[start..].iter().collect();
+        if super::text::measure(&s, size, false).map_or(0.0, |x| x.0) <= max_w {
+            return s;
+        }
+        start += 1;
+    }
+    String::new()
 }
 
 fn draw_keyboard(m: &mut Machine, c: &mut Canvas, s: f32) {
@@ -467,6 +546,9 @@ pub fn draw(m: &mut Machine) {
     ensure_gl(m);
     let (w, h) = m.fw.uikit.host.as_ref().map(|h| h.size()).unwrap_or((0, 0));
     let (fw, fh) = m.fw.uikit.host.as_ref().map(|h| h.framebuffer_size()).unwrap_or((0, 0));
+    if wants_keyboard(m) {
+        m.fw.uikit.overlay.dirty = true;
+    }
     let pixels = if m.fw.uikit.overlay.dirty {
         m.fw.uikit.overlay.dirty = false;
         Some(compose(m, w as usize, h as usize))

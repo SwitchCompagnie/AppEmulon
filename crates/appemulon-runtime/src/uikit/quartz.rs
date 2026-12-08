@@ -1327,6 +1327,16 @@ fn shape(m: &mut Machine, layer: Id) -> &mut ShapeData {
     ext::<ShapeData>(m, layer)
 }
 
+pub fn copy_shape(m: &mut Machine, from: Id, to: Id) {
+    let Some(s) = ext_get::<ShapeData>(m, from) else { return };
+    let copy = ShapeData { path: s.path, fill: s.fill, stroke: s.stroke, line_width: s.line_width, stroke_start: s.stroke_start, stroke_end: s.stroke_end, miter: s.miter, dash: s.dash, cap: s.cap, join: s.join, rule: s.rule };
+    for id in [copy.path, copy.fill, copy.stroke, copy.dash, copy.cap, copy.join, copy.rule] {
+        objc::retain(m, id);
+    }
+    let old = std::mem::replace(shape(m, to), copy);
+    crate::foundation::util::release_all(m, &[old.path, old.fill, old.stroke, old.dash, old.cap, old.join, old.rule]);
+}
+
 fn s_init(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let sup = objc::class_named(m, "CALayer");

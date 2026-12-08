@@ -134,13 +134,20 @@ fn present(m: &mut Machine, this: Id, vc: Id, animated: bool, completion: GuestP
     let mine = loaded_view(m, this);
     let win = if mine != NIL { window_of(m, mine) } else { NIL };
     let win = if win == NIL { m.fw.uikit.key_window } else { win };
+    let (animator, interactor) = super::transition::animator_for(m, vc, this, true);
+    if animator != NIL {
+        super::transition::present_custom(m, this, vc, win, animator, interactor, animated, completion);
+        return;
+    }
     let v = view_of(m, vc);
+    let coordinator = super::transition::begin(m, this, vc, win, &[], false, Rect::default());
     appear(m, vc, true, animated);
     disappear(m, this, true, animated);
     if win != NIL && v != NIL {
         fit_to_window(m, vc, win);
         add_subview(m, win, v);
     }
+    super::transition::finish(m, coordinator, false);
     disappear(m, this, false, animated);
     appear(m, vc, false, animated);
     crate::foundation::runloop::call_block_later(m, completion, &[]);
@@ -170,12 +177,20 @@ fn dismiss(m: &mut Machine, this: Id, animated: bool, completion: GuestPtr) {
         crate::foundation::runloop::call_block_later(m, completion, &[]);
         return;
     }
+    let (animator, interactor) = super::transition::animator_for(m, p, target, false);
+    if animator != NIL {
+        super::transition::dismiss_custom(m, target, p, animator, interactor, animated, completion);
+        return;
+    }
+    let v = loaded_view(m, p);
+    let container = if v != NIL { m.objc.host::<super::view::ViewData>(v).map(|d| d.superview).unwrap_or(NIL) } else { NIL };
+    let coordinator = super::transition::begin(m, p, target, container, &[], false, Rect::default());
     disappear(m, p, true, animated);
     appear(m, target, true, animated);
-    let v = loaded_view(m, p);
     if v != NIL {
         remove_from_superview(m, v);
     }
+    super::transition::finish(m, coordinator, false);
     links(m, p).presenting = NIL;
     links(m, target).presented = NIL;
     disappear(m, p, false, animated);
@@ -396,6 +411,7 @@ pub fn title_changed(m: &mut Machine, vc: Id, title: Id) {
 }
 
 pub fn release_links(m: &mut Machine, vc: Id) {
+    super::layout_guide::release(m, vc);
     if let Some(l) = ext_take::<VcLinks>(m, vc) {
         for c in &l.children {
             if let Some(cl) = m.fw.uikit.ext.get_mut(&(*c, std::any::TypeId::of::<VcLinks>())).and_then(|b| b.downcast_mut::<VcLinks>()) {
@@ -425,8 +441,24 @@ fn next_responder(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ModalInPopover(bool);
+
+fn modal_in_popover(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<ModalInPopover>(m, this).is_some_and(|x| x.0);
+    m.ret_bool(r);
+}
+
+fn set_modal_in_popover(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    super::ext::<ModalInPopover>(m, this).0 = v;
+}
+
 pub const METHODS: &[(&str, crate::HostFn)] = &[
     ("nextResponder", next_responder),
+    ("isModalInPopover", modal_in_popover),
+    ("setModalInPopover:", set_modal_in_popover),
     ("presentModalViewController:animated:", present_modal),
     ("presentViewController:animated:completion:", present_with_completion),
     ("dismissModalViewControllerAnimated:", dismiss_modal),

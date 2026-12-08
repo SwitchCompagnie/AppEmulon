@@ -33,6 +33,10 @@ pub struct NavItemData {
     pub prompt: Id,
     pub hides_back: bool,
     pub bar: Id,
+    #[serde(default)]
+    pub left_more: Vec<Id>,
+    #[serde(default)]
+    pub right_more: Vec<Id>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -45,6 +49,8 @@ pub struct BarData {
     pub controls: Vec<Id>,
     pub selected: Id,
     pub owner: Id,
+    #[serde(default)]
+    pub bar_tint: Id,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -85,7 +91,7 @@ fn bar_item(m: &mut Machine, this: Id) -> &mut BarItemData {
     ext::<BarItemData>(m, this)
 }
 
-fn item_changed(m: &mut Machine, item: Id) {
+pub fn item_changed(m: &mut Machine, item: Id) {
     let owner = ext_get::<BarItemData>(m, item).map(|d| d.owner).unwrap_or(NIL);
     if owner != NIL {
         relayout_bar(m, owner);
@@ -332,6 +338,7 @@ fn item_dealloc(m: &mut Machine) {
     if let Some(d) = ext_take::<BarItemData>(m, this) {
         crate::foundation::util::release_all(m, &[d.title, d.image, d.custom_view, d.badge]);
     }
+    super::text_attributes::release(m, this);
     objc::free_object(m, this);
 }
 
@@ -363,6 +370,8 @@ fn system_title(system: i32) -> &'static str {
 }
 
 fn button_for_item(m: &mut Machine, item: Id, frame_h: f32) -> Option<(Id, f32)> {
+    let owner = bar_item(m, item).owner;
+    super::appearance::apply_to(m, item, &[owner]);
     let (title, image, custom, system, width, disabled) = {
         let d = bar_item(m, item);
         (d.title, d.image, d.custom_view, d.system, d.width, d.disabled)
@@ -390,7 +399,16 @@ fn button_for_item(m: &mut Machine, item: Id, frame_h: f32) -> Option<(Id, f32)>
         msg(m, b, "setTitle:forState:", &[t, 0]);
     }
     let label = msg(m, b, "titleLabel", &[]);
-    msg(m, label, "setFont:", &[font]);
+    let normal = super::text_attributes::exact(m, item, 0);
+    let custom_font = super::text_attributes::font_of(m, normal);
+    msg(m, label, "setFont:", &[if custom_font != NIL { custom_font } else { font }]);
+    for state in [0u32, 1, 2] {
+        let attrs = super::text_attributes::exact(m, item, state);
+        let color = super::text_attributes::color_of(m, attrs);
+        if color != NIL {
+            msg(m, b, "setTitleColor:forState:", &[color, state]);
+        }
+    }
     msg(m, b, "setFrame:", &rect(Rect::new(0.0, 0.0, w, frame_h)));
     msg(m, b, "setEnabled:", &[!disabled as u32]);
     let s = objc::sel(m, "_appemulonFire:");
@@ -431,8 +449,15 @@ fn draw_bar_background(m: &mut Machine, this: Id, base: [f32; 3]) {
     if ctx == NIL {
         return;
     }
-    let style = bar(m, this).style;
-    let base = if style == 1 || style == 2 { [0.08, 0.08, 0.08] } else { tint_or(m, this, base) };
+    let (style, bar_tint) = (bar(m, this).style, bar(m, this).bar_tint);
+    let base = if bar_tint != NIL {
+        let c = super::color::color_of(m, bar_tint);
+        [c.r, c.g, c.b]
+    } else if style == 1 || style == 2 {
+        [0.08, 0.08, 0.08]
+    } else {
+        tint_or(m, this, base)
+    };
     let b = bounds_of(m, this);
     let steps = 16;
     for i in 0..steps {
@@ -496,25 +521,136 @@ macro_rules! nav_object {
 
 nav_object!(nav_title, nav_set_title, title, true, false);
 nav_object!(nav_title_view, nav_set_title_view, title_view, false, false);
-nav_object!(nav_left, nav_set_left, left, false, true);
-nav_object!(nav_right, nav_set_right, right, false, true);
+fn side_items(m: &mut Machine, this: Id, left: bool) -> Vec<Id> {
+    let d = nav_item(m, this);
+    let (first, more) = if left { (d.left, d.left_more.clone()) } else { (d.right, d.right_more.clone()) };
+    if first == NIL {
+        return Vec::new();
+    }
+    let mut all = vec![first];
+    all.extend(more);
+    all
+}
+
+fn set_side_items(m: &mut Machine, this: Id, left: bool, items: &[Id]) {
+    let items: Vec<Id> = items.iter().filter(|i| **i != NIL).map(|i| objc::retain(m, *i)).collect();
+    let b = nav_item(m, this).bar;
+    for i in &items {
+        adopt_item(m, *i, b);
+    }
+    let first = items.first().copied().unwrap_or(NIL);
+    let more = items.iter().skip(1).copied().collect();
+    let d = nav_item(m, this);
+    let (old_first, old_more) = if left {
+        (std::mem::replace(&mut d.left, first), std::mem::replace(&mut d.left_more, more))
+    } else {
+        (std::mem::replace(&mut d.right, first), std::mem::replace(&mut d.right_more, more))
+    };
+    objc::release(m, old_first);
+    crate::foundation::util::release_all(m, &old_more);
+    nav_item_changed(m, this);
+}
+
+fn nav_left(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = nav_item(m, this).left;
+    m.ret_u32(r);
+}
+
+fn nav_right(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = nav_item(m, this).right;
+    m.ret_u32(r);
+}
+
+fn nav_set_left(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    set_side_items(m, this, true, &[v]);
+}
+
+fn nav_set_right(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    set_side_items(m, this, false, &[v]);
+}
+
+fn side_items_array(m: &mut Machine, this: Id, left: bool) -> Id {
+    let items = side_items(m, this, left);
+    if items.is_empty() {
+        NIL
+    } else {
+        crate::foundation::array::new_array_autoreleased(m, &items)
+    }
+}
+
+fn nav_left_items(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = side_items_array(m, this, true);
+    m.ret_u32(r);
+}
+
+fn nav_right_items(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = side_items_array(m, this, false);
+    m.ret_u32(r);
+}
+
+fn items_or_empty(m: &mut Machine, arr: Id) -> Vec<Id> {
+    if arr == NIL {
+        Vec::new()
+    } else {
+        crate::foundation::array::items_of(m, arr)
+    }
+}
+
+fn nav_set_left_items(m: &mut Machine) {
+    let (this, _sel, arr): (Id, Sel, Id) = m.args();
+    let items = items_or_empty(m, arr);
+    set_side_items(m, this, true, &items);
+}
+
+fn nav_set_right_items(m: &mut Machine) {
+    let (this, _sel, arr): (Id, Sel, Id) = m.args();
+    let items = items_or_empty(m, arr);
+    set_side_items(m, this, false, &items);
+}
+
+fn nav_set_left_items_animated(m: &mut Machine) {
+    let (this, _sel, arr, _animated): (Id, Sel, Id, bool) = m.args();
+    let items = items_or_empty(m, arr);
+    set_side_items(m, this, true, &items);
+}
+
+fn nav_set_right_items_animated(m: &mut Machine) {
+    let (this, _sel, arr, _animated): (Id, Sel, Id, bool) = m.args();
+    let items = items_or_empty(m, arr);
+    set_side_items(m, this, false, &items);
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct BackWithLeft(bool);
+
+fn nav_supplements_back(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<BackWithLeft>(m, this).is_some_and(|b| b.0);
+    m.ret_bool(r);
+}
+
+fn nav_set_supplements_back(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    ext::<BackWithLeft>(m, this).0 = v;
+    nav_item_changed(m, this);
+}
 nav_object!(nav_back, nav_set_back, back, false, true);
 nav_object!(nav_prompt, nav_set_prompt, prompt, true, false);
 
 fn nav_set_left_animated(m: &mut Machine) {
     let (this, _sel, v, _a): (Id, Sel, Id, bool) = m.args();
-    let v2 = objc::retain(m, v);
-    let old = std::mem::replace(&mut nav_item(m, this).left, v2);
-    objc::release(m, old);
-    nav_item_changed(m, this);
+    set_side_items(m, this, true, &[v]);
 }
 
 fn nav_set_right_animated(m: &mut Machine) {
     let (this, _sel, v, _a): (Id, Sel, Id, bool) = m.args();
-    let v2 = objc::retain(m, v);
-    let old = std::mem::replace(&mut nav_item(m, this).right, v2);
-    objc::release(m, old);
-    nav_item_changed(m, this);
+    set_side_items(m, this, false, &[v]);
 }
 
 fn nav_hides_back(m: &mut Machine) {
@@ -548,20 +684,13 @@ fn nav_item_init(m: &mut Machine) {
     m.ret_u32(this);
 }
 
-fn decode_bar_button(m: &mut Machine, c: Id, single: &str, many: &str) -> Id {
+fn decode_bar_buttons(m: &mut Machine, c: Id, single: &str, many: &str) -> Vec<Id> {
     let o = coder::decode_object(m, c, single);
     if o != NIL {
-        return objc::retain(m, o);
+        return vec![o];
     }
     let arr = coder::decode_object(m, c, many);
-    if arr == NIL {
-        return NIL;
-    }
-    let items = crate::foundation::array::items_of(m, arr);
-    if items.len() > 1 {
-        m.crash(&format!("a nib navigation item with {} {many} is not implemented yet (only one item per side is)", items.len()));
-    }
-    objc::retain(m, items.first().copied().unwrap_or(NIL))
+    items_or_empty(m, arr)
 }
 
 fn nav_item_init_with_coder(m: &mut Machine) {
@@ -572,16 +701,18 @@ fn nav_item_init_with_coder(m: &mut Machine) {
     let prompt = nil_or_copy(m, prompt);
     let view = coder::decode_object(m, c, "UITitleView");
     let back = coder::decode_object(m, c, "UIBackBarButtonItem");
-    let objs = [objc::retain(m, view), decode_bar_button(m, c, "UILeftBarButtonItem", "UILeftBarButtonItems"), decode_bar_button(m, c, "UIRightBarButtonItem", "UIRightBarButtonItems"), objc::retain(m, back)];
+    let lefts = decode_bar_buttons(m, c, "UILeftBarButtonItem", "UILeftBarButtonItems");
+    let rights = decode_bar_buttons(m, c, "UIRightBarButtonItem", "UIRightBarButtonItems");
+    let objs = [objc::retain(m, view), objc::retain(m, back)];
     let hides = coder::decode_bool(m, c, "UIHidesBackButton");
     let d = nav_item(m, this);
     d.title = title;
     d.prompt = prompt;
     d.title_view = objs[0];
-    d.left = objs[1];
-    d.right = objs[2];
-    d.back = objs[3];
+    d.back = objs[1];
     d.hides_back = hides;
+    set_side_items(m, this, true, &lefts);
+    set_side_items(m, this, false, &rights);
     m.ret_u32(this);
 }
 
@@ -589,6 +720,8 @@ fn nav_item_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = ext_take::<NavItemData>(m, this) {
         crate::foundation::util::release_all(m, &[d.title, d.title_view, d.left, d.right, d.back, d.prompt]);
+        crate::foundation::util::release_all(m, &d.left_more);
+        crate::foundation::util::release_all(m, &d.right_more);
     }
     objc::free_object(m, this);
 }
@@ -609,21 +742,18 @@ fn layout_navigation_bar(m: &mut Machine, this: Id) {
         return;
     };
     let back_item = if items.len() >= 2 { items[items.len() - 2] } else { NIL };
-    let (title, title_view, left, right, hides_back) = {
+    let (title, title_view, hides_back) = {
         let d = nav_item(m, top);
-        (d.title, d.title_view, d.left, d.right, d.hides_back)
+        (d.title, d.title_view, d.hides_back)
     };
+    let lefts = side_items(m, top, true);
+    let rights = side_items(m, top, false);
+    let with_back = ext_get::<BackWithLeft>(m, top).is_some_and(|b| b.0);
     let bh = (b.h - 14.0).max(24.0).min(30.0);
     let by = b.y + (b.h - bh) / 2.0;
     let mut left_edge = b.x + 5.0;
     let mut right_edge = b.x + b.w - 5.0;
-    if left != NIL {
-        adopt_item(m, left, this);
-        if let Some((c, w)) = button_for_item(m, left, bh) {
-            add_control(m, this, c, Rect::new(left_edge, by, w, bh));
-            left_edge += w + 5.0;
-        }
-    } else if back_item != NIL && !hides_back {
+    if (lefts.is_empty() || with_back) && back_item != NIL && !hides_back {
         let (back_title, back_custom) = {
             let d = nav_item(m, back_item);
             (d.back, d.title)
@@ -648,7 +778,14 @@ fn layout_navigation_bar(m: &mut Machine, this: Id) {
         add_control(m, this, btn, Rect::new(left_edge, by, w, bh));
         left_edge += w + 5.0;
     }
-    if right != NIL {
+    for left in lefts {
+        adopt_item(m, left, this);
+        if let Some((c, w)) = button_for_item(m, left, bh) {
+            add_control(m, this, c, Rect::new(left_edge, by, w, bh));
+            left_edge += w + 5.0;
+        }
+    }
+    for right in rights {
         adopt_item(m, right, this);
         if let Some((c, w)) = button_for_item(m, right, bh) {
             right_edge -= w;
@@ -956,6 +1093,7 @@ macro_rules! bar_prop {
 
 bar_prop!(bar_style, bar_set_style, style, int);
 bar_prop!(bar_tint, bar_set_tint, tint, obj);
+bar_prop!(bar_bar_tint, bar_set_bar_tint, bar_tint, obj);
 
 fn bar_delegate(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
@@ -1006,6 +1144,7 @@ fn bar_dealloc(m: &mut Machine) {
     if let Some(d) = ext_take::<BarData>(m, this) {
         crate::foundation::util::release_all(m, &d.items);
         objc::release(m, d.tint);
+        objc::release(m, d.bar_tint);
     }
     if let Some(t) = ext_take::<BarAppearance>(m, this) {
         objc::release(m, t.attributes);
@@ -1109,6 +1248,12 @@ fn tab_bar_draw(m: &mut Machine) {
         return;
     }
     let b = bounds_of(m, this);
+    let bar_tint = bar(m, this).bar_tint;
+    if bar_tint != NIL {
+        let c = super::color::color_of(m, bar_tint);
+        crate::frameworks::cg::fill_rect_rgba(m, ctx, b, [c.r, c.g, c.b, 1.0]);
+        return;
+    }
     crate::frameworks::cg::fill_rect_rgba(m, ctx, b, [0.1, 0.1, 0.1, 1.0]);
     crate::frameworks::cg::fill_rect_rgba(m, ctx, Rect::new(b.x, b.y, b.w, b.h / 2.0), [0.2, 0.2, 0.2, 1.0]);
 }
@@ -1326,6 +1471,12 @@ fn push(m: &mut Machine, this: Id, vc: Id, animated: bool) {
     nav_item(m, item).bar = bar_obj;
     bar(m, bar_obj).items.push(item);
     relayout_bar(m, bar_obj);
+    let coordinator = if visible {
+        let container = controller::loaded_view(m, this);
+        super::transition::begin(m, prev, vc, container, &[this], false, Rect::default())
+    } else {
+        NIL
+    };
     if visible {
         delegate_show(m, this, vc, true, animated);
         if prev != NIL {
@@ -1334,6 +1485,7 @@ fn push(m: &mut Machine, this: Id, vc: Id, animated: bool) {
         msg(m, vc, "viewWillAppear:", &[animated as u32]);
     }
     nav_layout(m, this);
+    super::transition::finish(m, coordinator, false);
     if visible {
         if prev != NIL {
             msg(m, prev, "viewDidDisappear:", &[animated as u32]);
@@ -1361,12 +1513,19 @@ fn pop_to(m: &mut Machine, this: Id, keep: usize, animated: bool) -> Vec<Id> {
     };
     crate::foundation::util::release_all(m, &removed);
     relayout_bar(m, bar_obj);
+    let coordinator = if visible {
+        let container = controller::loaded_view(m, this);
+        super::transition::begin(m, old_top, new_top, container, &[this], false, Rect::default())
+    } else {
+        NIL
+    };
     if visible {
         delegate_show(m, this, new_top, true, animated);
         msg(m, old_top, "viewWillDisappear:", &[animated as u32]);
         msg(m, new_top, "viewWillAppear:", &[animated as u32]);
     }
     nav_layout(m, this);
+    super::transition::finish(m, coordinator, false);
     for p in &popped {
         let pv = controller::loaded_view(m, *p);
         if pv != NIL {
@@ -1855,6 +2014,14 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("rightBarButtonItem", nav_right),
             ("setRightBarButtonItem:", nav_set_right),
             ("setRightBarButtonItem:animated:", nav_set_right_animated),
+            ("leftBarButtonItems", nav_left_items),
+            ("setLeftBarButtonItems:", nav_set_left_items),
+            ("setLeftBarButtonItems:animated:", nav_set_left_items_animated),
+            ("rightBarButtonItems", nav_right_items),
+            ("setRightBarButtonItems:", nav_set_right_items),
+            ("setRightBarButtonItems:animated:", nav_set_right_items_animated),
+            ("leftItemsSupplementBackButton", nav_supplements_back),
+            ("setLeftItemsSupplementBackButton:", nav_set_supplements_back),
             ("backBarButtonItem", nav_back),
             ("setBackBarButtonItem:", nav_set_back),
             ("prompt", nav_prompt),
@@ -1883,6 +2050,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setBarStyle:", bar_set_style),
             ("tintColor", bar_tint),
             ("setTintColor:", bar_set_tint),
+            ("barTintColor", bar_bar_tint),
+            ("setBarTintColor:", bar_set_bar_tint),
             ("isTranslucent", bar_translucent),
             ("setTranslucent:", bar_set_translucent),
             ("delegate", bar_delegate),
@@ -1911,6 +2080,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setBarStyle:", bar_set_style),
             ("tintColor", bar_tint),
             ("setTintColor:", bar_set_tint),
+            ("barTintColor", bar_bar_tint),
+            ("setBarTintColor:", bar_set_bar_tint),
             ("isTranslucent", bar_translucent),
             ("setTranslucent:", bar_set_translucent),
             ("drawRect:", toolbar_draw),
@@ -1928,6 +2099,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setItems:animated:", bar_set_items_animated),
             ("selectedItem", tab_bar_selected),
             ("setSelectedItem:", tab_bar_set_selected),
+            ("barTintColor", bar_bar_tint),
+            ("setBarTintColor:", bar_set_bar_tint),
             ("delegate", bar_delegate),
             ("setDelegate:", bar_set_delegate),
             ("drawRect:", tab_bar_draw),

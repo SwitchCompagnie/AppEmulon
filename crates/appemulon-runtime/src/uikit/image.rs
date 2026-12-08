@@ -366,8 +366,64 @@ fn image_with_cgimage(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct CiSource(Id);
+
+fn ci_backed(m: &mut Machine, this: Id, ci: Id, scale: f32, orientation: u32) -> Id {
+    let rendered = if ci == NIL { NIL } else { crate::frameworks::coreimage::rendered_cgimage(m, ci) };
+    let shown = if rendered != NIL && orientation != 0 {
+        let o = oriented_cg(m, rendered, orientation);
+        objc::release(m, rendered);
+        o
+    } else {
+        rendered
+    };
+    m.objc.set_host(this, UIImageData { cg: shown, scale: if scale > 0.0 { scale } else { 1.0 } });
+    let ci = objc::retain(m, ci);
+    super::ext::<CiSource>(m, this).0 = ci;
+    this
+}
+
+fn image_with_ci(m: &mut Machine) {
+    let (cls, _sel, ci): (Class, Sel, Id) = m.args();
+    let o = alloc_object(m, cls);
+    let o = ci_backed(m, o, ci, 1.0, 0);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn image_with_ci_scale(m: &mut Machine) {
+    let (cls, _sel, ci, scale, orientation): (Class, Sel, Id, f32, u32) = m.args();
+    let o = alloc_object(m, cls);
+    let o = ci_backed(m, o, ci, scale, orientation);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn init_with_ci(m: &mut Machine) {
+    let (this, _sel, ci): (Id, Sel, Id) = m.args();
+    let r = ci_backed(m, this, ci, 1.0, 0);
+    m.ret_u32(r);
+}
+
+fn init_with_ci_scale(m: &mut Machine) {
+    let (this, _sel, ci, scale, orientation): (Id, Sel, Id, f32, u32) = m.args();
+    let r = ci_backed(m, this, ci, scale, orientation);
+    m.ret_u32(r);
+}
+
+fn ci_image(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<CiSource>(m, this).map(|c| c.0).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
 fn cg_image(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
+    if super::ext_get::<CiSource>(m, this).is_some() {
+        m.ret_u32(NIL);
+        return;
+    }
     let r = match super::image::orientation_of(m, this) {
         Some((original, _)) => original,
         None => m.objc.host::<UIImageData>(this).map(|d| d.cg).unwrap_or(NIL),
@@ -395,6 +451,9 @@ fn dealloc(m: &mut Machine) {
     }
     super::image::forget_orientation(m, this);
     super::ext_take::<ImageCaps>(m, this);
+    if let Some(c) = super::ext_take::<CiSource>(m, this) {
+        objc::release(m, c.0);
+    }
     free_object(m, this);
 }
 
@@ -817,6 +876,11 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         instance_methods: &[("initWithCGImage:", init_with_cg), ("initWithCGImage:scale:orientation:", init_with_cg_scale), ("imageOrientation", image_orientation)],
     },
     CategoryTemplate { class: "UIImage", class_methods: &[("imageWithData:scale:", image_with_data_scale)], instance_methods: &[("initWithData:scale:", image_init_with_data_scale)] },
+    CategoryTemplate {
+        class: "UIImage",
+        class_methods: &[("imageWithCIImage:", image_with_ci), ("imageWithCIImage:scale:orientation:", image_with_ci_scale)],
+        instance_methods: &[("initWithCIImage:", init_with_ci), ("initWithCIImage:scale:orientation:", init_with_ci_scale), ("CIImage", ci_image)],
+    },
 ];
 
 fn image_with_data_scale(m: &mut Machine) {

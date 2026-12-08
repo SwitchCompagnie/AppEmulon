@@ -36,6 +36,12 @@ fn value_with_cgrect(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn value_with_edge_insets(m: &mut Machine) {
+    let (cls, _sel, a, b, c, d): (Class, Sel, u32, u32, u32, u32) = m.args();
+    let r = make(m, cls, words_bytes(&[a, b, c, d]), "{UIEdgeInsets=ffff}");
+    m.ret_u32(r);
+}
+
 fn struct_arg_words(m: &Machine, n: usize) -> Vec<u32> {
     let sp = m.cpu.sp();
     (0..n).map(|i| if i < 2 { m.cpu.reg(2 + i) } else { m.mem().read_u32(sp + (i as u32 - 2) * 4) }).collect()
@@ -275,6 +281,7 @@ pub const VALUE_CLASS_METHODS: &[(&str, crate::HostFn)] = &[
     ("valueWithCGPoint:", value_with_cgpoint),
     ("valueWithCGSize:", value_with_cgsize),
     ("valueWithCGRect:", value_with_cgrect),
+    ("valueWithUIEdgeInsets:", value_with_edge_insets),
     ("valueWithCATransform3D:", value_with_transform3d),
     ("valueWithCGAffineTransform:", value_with_affine),
     ("valueWithRange:", value_with_range),
@@ -289,6 +296,7 @@ pub const VALUE_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
     ("CGPointValue", cgpoint_value),
     ("CGSizeValue", cgpoint_value),
     ("CGRectValue", cgrect_value),
+    ("UIEdgeInsetsValue", cgrect_value),
     ("CATransform3DValue", transform3d_value),
     ("CGAffineTransformValue", affine_value),
     ("rangeValue", cgpoint_value),

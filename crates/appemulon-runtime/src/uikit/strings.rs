@@ -255,6 +255,39 @@ pub fn bounding_rect_with_size(m: &mut Machine) {
     m.ret_struct(dest, Rect::new(0.0, 0.0, r.w.ceil(), r.h.ceil()));
 }
 
+pub fn attributed_bounding_rect(m: &mut Machine) {
+    let (dest, (this, _sel, size, options, _context)): (GuestPtr, (Id, Sel, Size, u32, Id)) = m.args_stret();
+    let (text, attrs) = crate::foundation::attributed::contents(m, this).unwrap_or_default();
+    let mut runs: Vec<(String, Id)> = Vec::new();
+    let mut start = 0;
+    for i in 1..=text.len() {
+        if i == text.len() || attrs[i] != attrs[start] {
+            let font = text_attributes(m, attrs[start]).font;
+            runs.push((String::from_utf16_lossy(&text[start..i]), font));
+            start = i;
+        }
+    }
+    let limit = |v: f32| if v <= 0.0 { f32::MAX } else { v };
+    let r = if runs.is_empty() {
+        Size { w: 0.0, h: 0.0 }
+    } else if options & 1 != 0 {
+        let largest = runs.iter().map(|(_, f)| *f).max_by(|a, b| font_metrics(m, *a).0.total_cmp(&font_metrics(m, *b).0)).unwrap_or(NIL);
+        let all: String = runs.iter().map(|(s, _)| s.as_str()).collect();
+        measure_block(&all, largest, m, limit(size.w), f32::MAX)
+    } else {
+        let mut w = 0.0;
+        let mut h: f32 = 0.0;
+        for (s, f) in &runs {
+            let one: String = s.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
+            let t = text_size(m, &one, *f);
+            w += t.w;
+            h = h.max(t.h);
+        }
+        Size { w, h }
+    };
+    m.ret_struct(dest, Rect::new(0.0, 0.0, r.w.ceil(), r.h.ceil()));
+}
+
 pub fn draw_at_point_with_attributes(m: &mut Machine) {
     let (this, _sel, p, attrs): (Id, Sel, Point, Id) = m.args();
     let s = to_rust(m, this);

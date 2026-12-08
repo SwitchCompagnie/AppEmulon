@@ -532,9 +532,21 @@ fn seg_draw(m: &mut Machine) {
         } else if s.title != NIL {
             let t = crate::foundation::string::to_rust(m, s.title);
             let white = on || style == 2;
-            let c = if white { [1.0, 1.0, 1.0, alpha] } else { [0.3, 0.32, 0.36, alpha] };
+            let state = if !s.enabled { 2 } else if down { 1 } else if on { 4 } else { 0 };
+            let attrs = super::text_attributes::resolved(m, this, state);
+            let custom_font = super::text_attributes::font_of(m, attrs);
+            let custom_color = super::text_attributes::color_of(m, attrs);
+            let c = if custom_color != NIL {
+                let k = super::color::color_of(m, custom_color);
+                [k.r, k.g, k.b, k.a * alpha]
+            } else if white {
+                [1.0, 1.0, 1.0, alpha]
+            } else {
+                [0.3, 0.32, 0.36, alpha]
+            };
             crate::frameworks::cg::set_fill_rgba(m, ctx, c);
-            super::strings::draw_text_block(m, ctx, &t, font, inner, 1, 1, true);
+            let f = if custom_font != NIL { custom_font } else { font };
+            super::strings::draw_text_block(m, ctx, &t, f, inner, 1, 1, true);
         }
     }
 }
@@ -546,6 +558,7 @@ fn seg_dealloc(m: &mut Machine) {
         all.push(d.tint);
         crate::foundation::util::release_all(m, &all);
     }
+    super::text_attributes::release(m, this);
     super_call(m, "UIControl", this, "dealloc", &[]);
 }
 
@@ -662,10 +675,11 @@ fn tvc_dealloc(m: &mut Machine) {
     if let Some(d) = ext_take::<TableVcData>(m, this) {
         objc::release(m, d.table);
     }
+    super::refresh::release_owned(m, this);
     super_call(m, "UIViewController", this, "dealloc", &[]);
 }
 
-pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate { class: "UIControl", class_methods: &[], instance_methods: &[("sendActionsForControlEvents:", send_actions_for)] },
+pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate { class: "UIControl", class_methods: &[], instance_methods: &[("sendActionsForControlEvents:", send_actions_for), ("actionsForTarget:forControlEvent:", actions_for_target)] },
     CategoryTemplate {
         class: "UIButton",
         class_methods: &[],
@@ -680,6 +694,8 @@ pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate { class: "UIContr
             ("setTitleShadowOffset:", set_title_shadow_offset),
             ("titleShadowOffset", title_shadow_offset),
             ("titleShadowColorForState:", title_shadow_color),
+            ("currentTitleShadowColor", current_title_shadow_color),
+            ("contentRectForBounds:", content_rect_for_bounds),
         ],
     },
     CategoryTemplate {
@@ -1538,7 +1554,6 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setShowsTouchWhenHighlighted:", button_set_shows_touch),
         ],
     },
-    ClassTemplate { name: "UIRefreshControl", superclass: Some("UIControl"), class_methods: &[], instance_methods: &[] },
 ];
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -2136,6 +2151,38 @@ fn set_title_shadow_color(m: &mut Machine) {
     if let Some(o) = old {
         objc::release(m, o);
     }
+}
+
+fn current_title_shadow_color(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let state = control_state(m, this);
+    let picked = state_pick(&button_layout(m, this).shadow_colors, state);
+    let r = if picked != NIL { picked } else { msg_class(m, "UIColor", "colorWithWhite:alpha:", &[0f32.to_bits(), 0.5f32.to_bits()]) };
+    m.ret_u32(r);
+}
+
+fn content_rect_for_bounds(m: &mut Machine) {
+    let (dest, (this, _sel, b)): (GuestPtr, (Id, Sel, Rect)) = m.args_stret();
+    let [t, l, bo, r] = button_layout(m, this).insets;
+    m.ret_struct(dest, Rect::new(b.x + l, b.y + t, (b.w - l - r).max(0.0), (b.h - t - bo).max(0.0)));
+}
+
+fn actions_for_target(m: &mut Machine) {
+    let (this, _sel, target, event): (Id, Sel, Id, u32) = m.args();
+    let actions: Vec<Sel> = control_data(m, this).targets.iter().filter(|(t, _, e)| *t == target && e & event != 0).map(|(_, a, _)| *a).collect();
+    if actions.is_empty() {
+        m.ret_u32(NIL);
+        return;
+    }
+    let names: Vec<Id> = actions
+        .iter()
+        .map(|a| {
+            let n = objc::sel_name(m, *a);
+            crate::foundation::string::new_autoreleased(m, &n)
+        })
+        .collect();
+    let r = crate::foundation::array::new_array_autoreleased(m, &names);
+    m.ret_u32(r);
 }
 
 fn title_shadow_color(m: &mut Machine) {

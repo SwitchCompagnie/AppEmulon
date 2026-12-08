@@ -560,6 +560,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("description", i_description),
             ("enumerateAttributesInRange:options:usingBlock:", i_enumerate_attributes),
             ("enumerateAttribute:inRange:options:usingBlock:", i_enumerate_attribute),
+            ("boundingRectWithSize:options:context:", crate::uikit::strings::attributed_bounding_rect),
         ],
     },
     ClassTemplate {

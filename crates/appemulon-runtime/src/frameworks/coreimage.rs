@@ -869,6 +869,18 @@ fn render_rect(m: &mut Machine, img: Id, r: Rect) -> Option<(IRect, Vec<Px>)> {
     Some((ir, px))
 }
 
+pub fn rendered_cgimage(m: &mut Machine, img: Id) -> Id {
+    let r = extent(&node_of(m, img)).to_rect();
+    match render_rect(m, img, r) {
+        Some((ir, px)) => {
+            let rgba = to_straight_rgba(&px, ir.w, ir.h);
+            let d = crate::uikit::png::Decoded { width: ir.w as u32, height: ir.h as u32, rgba, has_alpha: true, gray: false };
+            crate::frameworks::cg::new_image(m, d)
+        }
+        None => NIL,
+    }
+}
+
 fn context_create_cgimage(m: &mut Machine) {
     let (_this, _sel, img, r): (Id, Sel, Id, Rect) = m.args();
     let out = if img == NIL {

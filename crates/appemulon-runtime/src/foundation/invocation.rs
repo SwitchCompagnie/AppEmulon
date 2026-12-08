@@ -263,6 +263,17 @@ fn sig_is_equal(m: &mut Machine) {
     m.ret_bool(r);
 }
 
+pub fn arguments_of(m: &Machine, this: Id) -> Vec<Vec<u8>> {
+    m.objc.host::<InvocationData>(this).map(|d| d.args.clone()).unwrap_or_default()
+}
+
+pub fn set_return_bytes(m: &mut Machine, this: Id, bytes: &[u8]) {
+    if let Some(d) = m.objc.host_mut::<InvocationData>(this) {
+        let n = d.ret.len().min(bytes.len());
+        d.ret[..n].copy_from_slice(&bytes[..n]);
+    }
+}
+
 fn inv(m: &mut Machine, this: Id) -> &mut InvocationData {
     if m.objc.host::<InvocationData>(this).is_none() {
         m.crash("NSInvocation method on an invocation without a method signature");

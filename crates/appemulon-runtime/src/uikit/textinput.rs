@@ -39,6 +39,8 @@ pub struct TextData {
     right_view: Id,
     left_mode: i32,
     right_mode: i32,
+    #[serde(default)]
+    selection: u32,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -323,8 +325,35 @@ pub fn end_editing(m: &mut Machine, v: Id, force: bool) -> bool {
     true
 }
 
-fn utf16_len(s: &str) -> u32 {
+pub fn utf16_len(s: &str) -> u32 {
     s.encode_utf16().count() as u32
+}
+
+pub fn text_of(m: &mut Machine, v: Id) -> String {
+    data(m, v).text.clone()
+}
+
+pub fn shown_line(m: &mut Machine, v: Id) -> (String, bool, bool) {
+    let d = data(m, v);
+    if d.text.is_empty() {
+        return (d.placeholder.clone().unwrap_or_default(), true, d.editing);
+    }
+    let s = if d.secure { "\u{2022}".repeat(d.text.chars().count()) } else { d.text.clone() };
+    (s, false, d.editing)
+}
+
+pub fn selection(m: &mut Machine, v: Id) -> (u32, u32) {
+    let at = caret_of(m, v);
+    (at, data(m, v).selection)
+}
+
+pub fn set_selection(m: &mut Machine, v: Id, start: u32, len: u32) {
+    let total = utf16_len(&data(m, v).text);
+    let start = start.min(total);
+    let d = data(m, v);
+    d.caret = start;
+    d.selection = len.min(total - start);
+    set_needs_display(m, v);
 }
 
 fn replace(m: &mut Machine, v: Id, start: u32, len: u32, with: &str) {
@@ -338,6 +367,11 @@ fn replace(m: &mut Machine, v: Id, start: u32, len: u32, with: &str) {
     if !ok {
         return;
     }
+    replace_text(m, v, start, len, with);
+}
+
+pub fn replace_text(m: &mut Machine, v: Id, start: u32, len: u32, with: &str) {
+    let p = prefix(m, v);
     let units: Vec<u16> = data(m, v).text.encode_utf16().collect();
     let s = (start as usize).min(units.len());
     let e = (s + len as usize).min(units.len());
@@ -346,6 +380,7 @@ fn replace(m: &mut Machine, v: Id, start: u32, len: u32, with: &str) {
     out.extend_from_slice(&units[e..]);
     data(m, v).text = String::from_utf16_lossy(&out);
     data(m, v).caret = (s + with.encode_utf16().count()) as u32;
+    data(m, v).selection = 0;
     set_needs_display(m, v);
     if p == "textField" {
         super::controls::send_actions(m, v, 1 << 17, NIL);
@@ -362,14 +397,15 @@ pub fn insert_text(m: &mut Machine, s: &str) {
     if !is_text_input(m, v) || !data(m, v).editing {
         return;
     }
-    let at = caret_of(m, v);
-    replace(m, v, at, 0, s);
+    let (at, sel) = selection(m, v);
+    replace(m, v, at, sel, s);
 }
 
 fn caret_of(m: &mut Machine, v: Id) -> u32 {
     let len = utf16_len(&data(m, v).text);
     let d = data(m, v);
     d.caret = d.caret.min(len);
+    d.selection = d.selection.min(len - d.caret);
     d.caret
 }
 
@@ -379,6 +415,17 @@ pub fn key(m: &mut Machine, k: HostKey) {
         return;
     }
     let is_view = data(m, v).is_view;
+    let (sel_start, sel_len) = selection(m, v);
+    if sel_len > 0 && matches!(k, HostKey::Backspace | HostKey::Delete) {
+        replace(m, v, sel_start, sel_len, "");
+        return;
+    }
+    if sel_len > 0 && matches!(k, HostKey::Left | HostKey::Right) {
+        let at = if k == HostKey::Left { sel_start } else { sel_start + sel_len };
+        set_selection(m, v, at, 0);
+        return;
+    }
+    data(m, v).selection = 0;
     match k {
         HostKey::Backspace => {
             let at = caret_of(m, v) as usize;
@@ -660,6 +707,7 @@ fn set_text(m: &mut Machine) {
     let len = utf16_len(&s);
     data(m, this).text = s;
     data(m, this).caret = len;
+    data(m, this).selection = 0;
     if data(m, this).is_view {
         update_content_size(m, this);
     }
@@ -776,15 +824,13 @@ fn set_min_font(m: &mut Machine) {
 
 fn selected_range(m: &mut Machine) {
     let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
-    let at = caret_of(m, this);
-    m.ret_words(dest, &[at, 0]);
+    let (at, len) = selection(m, this);
+    m.ret_words(dest, &[at, len]);
 }
 
 fn set_selected_range(m: &mut Machine) {
-    let (this, _sel, loc, _len): (Id, Sel, u32, u32) = m.args();
-    data(m, this).caret = loc;
-    caret_of(m, this);
-    set_needs_display(m, this);
+    let (this, _sel, loc, len): (Id, Sel, u32, u32) = m.args();
+    set_selection(m, this, loc, len);
 }
 
 fn has_text(m: &mut Machine) {
@@ -797,8 +843,8 @@ fn insert_text_method(m: &mut Machine) {
     let (this, _sel, t): (Id, Sel, Id) = m.args();
     let s = to_rust(m, t);
     if data(m, this).editing {
-        let len = utf16_len(&data(m, this).text);
-        replace(m, this, len, 0, &s);
+        let (at, len) = selection(m, this);
+        replace(m, this, at, len, &s);
     }
 }
 
@@ -1187,14 +1233,14 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[("primaryLanguage", input_mode_primary_language)],
     },
     ClassTemplate { name: "UITextPosition", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "UITextRange", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "UITextInputStringTokenizer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("initWithTextInput:", tokenizer_init)] },
-    ClassTemplate { name: "UIMenuController", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
 ];
 
 pub const CATEGORIES: &[objc::CategoryTemplate] = &[
     objc::CategoryTemplate { class: "UITextField", class_methods: &[], instance_methods: COMMON },
     objc::CategoryTemplate { class: "UITextView", class_methods: &[], instance_methods: COMMON },
+    objc::CategoryTemplate { class: "UITextField", class_methods: &[], instance_methods: super::textrange::TEXT_INPUT },
+    objc::CategoryTemplate { class: "UITextView", class_methods: &[], instance_methods: super::textrange::TEXT_INPUT },
 ];
 
 fn tokenizer_init(m: &mut Machine) {

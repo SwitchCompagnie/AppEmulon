@@ -96,6 +96,16 @@ impl Affine {
     pub fn is_identity(&self) -> bool {
         *self == Affine::IDENTITY
     }
+
+    pub fn apply_rect(&self, r: Rect) -> Rect {
+        let s = r.standardized();
+        let pts = [(s.x, s.y), (s.x + s.w, s.y), (s.x, s.y + s.h), (s.x + s.w, s.y + s.h)].map(|(x, y)| self.apply(x, y));
+        let minx = pts.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+        let maxx = pts.iter().map(|p| p.0).fold(f32::MIN, f32::max);
+        let miny = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+        let maxy = pts.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+        Rect::new(minx, miny, maxx - minx, maxy - miny)
+    }
 }
 
 impl Rect {
@@ -107,6 +117,15 @@ impl Rect {
         let (x, w) = if self.w < 0.0 { (self.x + self.w, -self.w) } else { (self.x, self.w) };
         let (y, h) = if self.h < 0.0 { (self.y + self.h, -self.h) } else { (self.y, self.h) };
         Rect { x, y, w, h }
+    }
+
+    pub fn intersection(&self, o: &Rect) -> Option<Rect> {
+        let (a, b) = (self.standardized(), o.standardized());
+        let x0 = a.min_x().max(b.min_x());
+        let y0 = a.min_y().max(b.min_y());
+        let x1 = a.max_x().min(b.max_x());
+        let y1 = a.max_y().min(b.max_y());
+        (x1 >= x0 && y1 >= y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
     }
 
     pub fn contains(&self, p: Point) -> bool {

@@ -161,6 +161,10 @@ fn view_busy(m: &Machine, view: Id) -> bool {
 
 pub fn handle_host_touch(m: &mut Machine, finger: u32, phase: appemulon_host::TouchPhase, nx: f32, ny: f32) {
     if super::alert_dialog::active(m) {
+        let (dw, dh) = super::display_size(m);
+        if super::alert_dialog::wants_keyboard(m) && super::textinput::keyboard_touch(m, phase, nx * dw, ny * dh) {
+            return;
+        }
         super::alert_dialog::touch(m, phase, nx, ny);
         return;
     }

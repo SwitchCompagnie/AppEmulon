@@ -562,8 +562,15 @@ fn draw_view(m: &mut Machine, v: Id, parent: &Affine, alpha: f32, clip: Option<[
         let opaque = m.objc.host::<LayerData>(s.layer).map(|l| l.opaque).unwrap_or(false);
         quad(m, &mx, b, gl_layer, [a, a, a, a], [0.0, 1.0, 1.0, 0.0], opaque);
     } else if is_gl_layer(m, s.layer) {
-    } else if let Some((tex, r)) = content(m, v, &s) {
-        quad(m, &mx, r, tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], false);
+    } else if let Some((tex, r, natural)) = content(m, v, &s) {
+        let stretch = super::view::content_stretch(m, v);
+        if s.content_mode == 0 && natural != (r.w, r.h) && stretch != super::view::FULL_STRETCH {
+            for (piece, uv) in stretch_slices(r, natural, stretch) {
+                quad(m, &mx, piece, tex, [a, a, a, a], uv, false);
+            }
+        } else {
+            quad(m, &mx, r, tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], false);
+        }
     }
     let geom = super::layer::geom(m, s.layer).cloned();
     if let Some(g) = &geom {
@@ -845,6 +852,31 @@ fn gravity_rect(m: &mut Machine, layer: Id, img: Id, b: Rect) -> Rect {
     content_rect(mode, b, iw, ih)
 }
 
+fn stretch_axis(start: f32, len: f32, natural: f32, s0: f32, slen: f32) -> Vec<(f32, f32, f32, f32)> {
+    let s0 = s0.clamp(0.0, 1.0);
+    let s1 = (s0 + slen.max(0.0)).min(1.0);
+    let (mut lead, mut trail) = (s0 * natural, (1.0 - s1) * natural);
+    let fixed = lead + trail;
+    if fixed > len && fixed > 0.0 {
+        lead *= len / fixed;
+        trail *= len / fixed;
+    }
+    let mid = (len - lead - trail).max(0.0);
+    [(start, lead, 0.0, s0), (start + lead, mid, s0, s1), (start + lead + mid, trail, s1, 1.0)].into_iter().filter(|p| p.1 > 0.0).collect()
+}
+
+pub fn stretch_slices(dest: Rect, natural: (f32, f32), stretch: Rect) -> Vec<(Rect, [f32; 4])> {
+    let cols = stretch_axis(dest.x, dest.w, natural.0, stretch.x, stretch.w);
+    let rows = stretch_axis(dest.y, dest.h, natural.1, stretch.y, stretch.h);
+    let mut out = Vec::new();
+    for (y, h, v0, v1) in &rows {
+        for (x, w, u0, u1) in &cols {
+            out.push((Rect::new(*x, *y, *w, *h), [*u0, *v0, *u1, *v1]));
+        }
+    }
+    out
+}
+
 fn content_rect(mode: i32, b: Rect, iw: f32, ih: f32) -> Rect {
     let cx = b.x + (b.w - iw) / 2.0;
     let cy = b.y + (b.h - ih) / 2.0;
@@ -923,13 +955,13 @@ fn draws(m: &mut Machine, v: Id) -> bool {
     imp != 0 && imp != m.fw.uikit.compositor.view_draw_imp
 }
 
-fn content(m: &mut Machine, v: Id, s: &Snapshot) -> Option<(u32, Rect)> {
+fn content(m: &mut Machine, v: Id, s: &Snapshot) -> Option<(u32, Rect, (f32, f32))> {
     let b = s.bounds;
     if s.content_mode == 0 {
         if let Some(ui) = super::imageview::displayed_image(m, v).filter(|i| super::image::caps_of(m, *i).is_some()) {
             let cached = m.fw.uikit.compositor.views.get(&v).filter(|c| c.source == ui && c.size == (b.w, b.h)).map(|c| c.tex);
             if let Some(t) = cached {
-                return Some((t, b));
+                return Some((t, b, (b.w, b.h)));
             }
             let px = super::raster_scale(b.w, b.h);
             let d = super::image::stretched(m, ui, (b.w * px).round().max(1.0) as u32, (b.h * px).round().max(1.0) as u32)?;
@@ -943,7 +975,7 @@ fn content(m: &mut Machine, v: Id, s: &Snapshot) -> Option<(u32, Rect)> {
                 })
                 .collect();
             let tex = upload(m, v, &rgba, d.width, d.height, ui, (b.w, b.h));
-            return Some((tex, b));
+            return Some((tex, b, (b.w, b.h)));
         }
     }
     if let Some((img, scale)) = displayed_image(m, v, s.layer) {
@@ -970,7 +1002,8 @@ fn content(m: &mut Machine, v: Id, s: &Snapshot) -> Option<(u32, Rect)> {
                 upload(m, v, &rgba, iw, ih, img, (b.w, b.h))
             }
         };
-        return Some((tex, content_rect(s.content_mode, b, iw as f32 / scale, ih as f32 / scale)));
+        let natural = (iw as f32 / scale, ih as f32 / scale);
+        return Some((tex, content_rect(s.content_mode, b, natural.0, natural.1), natural));
     }
     if !draws(m, v) {
         return None;
@@ -978,14 +1011,14 @@ fn content(m: &mut Machine, v: Id, s: &Snapshot) -> Option<(u32, Rect)> {
     let needs = m.objc.host::<ViewData>(v).map(|d| d.needs_display).unwrap_or(false);
     let cached = m.fw.uikit.compositor.views.get(&v).filter(|c| c.source == NIL).map(|c| (c.tex, c.size));
     let resized = cached.is_some_and(|(_, sz)| s.content_mode == 3 && (sz.0 != b.w || sz.1 != b.h));
-    let tex = match cached {
-        Some((t, _)) if !needs && !resized => t,
+    let (tex, natural) = match cached {
+        Some((t, size)) if !needs && !resized => (t, size),
         _ => {
             let (rgba, w, h) = render_drawn(m, v, b)?;
-            upload(m, v, &rgba, w, h, NIL, (b.w, b.h))
+            (upload(m, v, &rgba, w, h, NIL, (b.w, b.h)), (b.w, b.h))
         }
     };
-    Some((tex, b))
+    Some((tex, b, natural))
 }
 
 fn render_drawn(m: &mut Machine, v: Id, b: Rect) -> Option<(Vec<u8>, u32, u32)> {
@@ -1123,5 +1156,33 @@ pub fn forget_layer(m: &mut Machine, layer: Id) {
                 g.DeleteFramebuffers(1, &l.fbo);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_stretch_is_one_slice() {
+        let s = stretch_slices(Rect::new(0.0, 0.0, 200.0, 50.0), (20.0, 10.0), Rect::new(0.0, 0.0, 1.0, 1.0));
+        assert_eq!(s, vec![(Rect::new(0.0, 0.0, 200.0, 50.0), [0.0, 0.0, 1.0, 1.0])]);
+    }
+
+    #[test]
+    fn centre_stretch_keeps_the_edges() {
+        let s = stretch_slices(Rect::new(0.0, 0.0, 100.0, 10.0), (20.0, 10.0), Rect::new(0.5, 0.0, 0.0, 1.0));
+        assert_eq!(s.len(), 3);
+        assert_eq!(s[0], (Rect::new(0.0, 0.0, 10.0, 10.0), [0.0, 0.0, 0.5, 1.0]));
+        assert_eq!(s[1], (Rect::new(10.0, 0.0, 80.0, 10.0), [0.5, 0.0, 0.5, 1.0]));
+        assert_eq!(s[2], (Rect::new(90.0, 0.0, 10.0, 10.0), [0.5, 0.0, 1.0, 1.0]));
+    }
+
+    #[test]
+    fn edges_shrink_when_the_view_is_smaller() {
+        let s = stretch_slices(Rect::new(0.0, 0.0, 10.0, 10.0), (20.0, 10.0), Rect::new(0.5, 0.0, 0.0, 1.0));
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].0, Rect::new(0.0, 0.0, 5.0, 10.0));
+        assert_eq!(s[1].0, Rect::new(5.0, 0.0, 5.0, 10.0));
     }
 }

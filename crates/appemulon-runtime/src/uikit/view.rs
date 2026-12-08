@@ -328,6 +328,7 @@ pub fn add_subview(m: &mut Machine, this: Id, sub: Id) {
     view_mut(m, this).needs_layout = true;
     let win = window_of(m, this);
     if win != NIL {
+        super::appearance::apply_to_tree(m, sub);
         msg(m, sub, "didMoveToWindow", &[]);
     }
     msg(m, sub, "didMoveToSuperview", &[]);
@@ -1144,6 +1145,7 @@ fn layer_dealloc(m: &mut Machine) {
         objc::release(m, c);
     }
     super::layer::release_geom(m, this);
+    super::layer_space::release_extras(m, this);
     crate::uikit::compositor::forget_layer(m, this);
     free_object(m, this);
 }
@@ -1494,7 +1496,38 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     ],
 },
     CategoryTemplate { class: "UIView", class_methods: &[], instance_methods: &[("isDescendantOfView:", view_is_descendant)] },
+    CategoryTemplate { class: "UIView", class_methods: &[], instance_methods: &[("contentStretch", view_content_stretch), ("setContentStretch:", view_set_content_stretch)] },
 ];
+
+pub const FULL_STRETCH: Rect = Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ContentStretch(Rect);
+
+impl Default for ContentStretch {
+    fn default() -> Self {
+        ContentStretch(FULL_STRETCH)
+    }
+}
+
+pub fn content_stretch(m: &Machine, v: Id) -> Rect {
+    ext_get::<ContentStretch>(m, v).map(|c| c.0).unwrap_or(FULL_STRETCH)
+}
+
+fn view_content_stretch(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let r = content_stretch(m, this);
+    m.ret_struct(dest, r);
+}
+
+fn view_set_content_stretch(m: &mut Machine) {
+    let (this, _sel, r): (Id, Sel, Rect) = m.args();
+    let unit = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let x = unit(r.x);
+    let y = unit(r.y);
+    let clamped = Rect::new(x, y, unit(r.w).min(1.0 - x), unit(r.h).min(1.0 - y));
+    ext::<ContentStretch>(m, this).0 = clamped;
+}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct ViewExtras {

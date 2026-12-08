@@ -237,6 +237,14 @@ fn begin_block(m: &mut Machine, duration: f64, delay: f64, options: u32) {
     });
 }
 
+pub fn begin_transaction(m: &mut Machine, duration: f64) {
+    begin_block(m, duration, 0.0, 0);
+}
+
+pub fn end_transaction(m: &mut Machine) {
+    m.fw.uikit.animation_stack.pop();
+}
+
 fn run_animations(m: &mut Machine, duration: f64, delay: f64, options: u32, animations: GuestPtr, completion: GuestPtr) {
     begin_block(m, duration, delay, options);
     if animations != 0 {

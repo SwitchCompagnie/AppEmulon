@@ -13,6 +13,51 @@ use crate::Machine;
 pub struct PasteboardData {
     pub name: Id,
     pub items: Vec<(Id, Id)>,
+    #[serde(default)]
+    pub change_count: i32,
+}
+
+fn replace_items(m: &mut Machine, this: Id, items: Vec<(Id, Id)>) {
+    let before = pasteboard_type_names(m, this);
+    let old = m.objc.host_mut::<PasteboardData>(this).map(|p| {
+        p.change_count += 1;
+        std::mem::replace(&mut p.items, items)
+    });
+    for (a, b) in old.unwrap_or_default() {
+        objc::release(m, a);
+        objc::release(m, b);
+    }
+    let after = pasteboard_type_names(m, this);
+    let added: Vec<Id> = after.iter().filter(|t| !before.contains(t)).map(|t| new_autoreleased(m, t)).collect();
+    let removed: Vec<Id> = before.iter().filter(|t| !after.contains(t)).map(|t| new_autoreleased(m, t)).collect();
+    let added = crate::foundation::array::new_array_autoreleased(m, &added);
+    let removed = crate::foundation::array::new_array_autoreleased(m, &removed);
+    let pairs = [
+        (crate::foundation::string::get_or_constant(m, "UIPasteboardChangedTypesAddedKey"), added),
+        (crate::foundation::string::get_or_constant(m, "UIPasteboardChangedTypesRemovedKey"), removed),
+    ];
+    let info = crate::foundation::dictionary::new_dict(m, &pairs);
+    let info = objc::autorelease(m, info);
+    let n = crate::foundation::string::get_or_constant(m, "UIPasteboardChangedNotification");
+    let note = crate::foundation::notification::new_notification(m, n, this, info);
+    crate::foundation::notification::post(m, note);
+}
+
+pub fn general(m: &mut Machine) -> Id {
+    let cls = objc::class_named(m, "UIPasteboard");
+    objc::msg(m, cls, "generalPasteboard", &[])
+}
+
+pub fn copy_string(m: &mut Machine, board: Id, text: &str) {
+    let ty = crate::foundation::string::new_string(m, "public.utf8-plain-text");
+    let s = crate::foundation::string::new_string(m, text);
+    replace_items(m, board, vec![(ty, s)]);
+}
+
+fn change_count(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<PasteboardData>(this).map(|p| p.change_count).unwrap_or(0);
+    m.ret_i32(r);
 }
 
 fn remove_pasteboard_with_name(m: &mut Machine) {
@@ -36,7 +81,7 @@ fn pasteboard_with_name(m: &mut Machine) {
     let o = alloc_object(m, cls);
     m.objc.refcounts.remove(&o);
     let name = objc::msg(m, name, "copy", &[]);
-    m.objc.set_host(o, PasteboardData { name, items: Vec::new() });
+    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0 });
     m.fw.uikit.pasteboards.insert(n, o);
     m.ret_u32(o);
 }
@@ -52,7 +97,7 @@ fn general_pasteboard(m: &mut Machine) {
     }
     let o = alloc_object(m, cls);
     m.objc.refcounts.remove(&o);
-    m.objc.set_host(o, PasteboardData { name, items: Vec::new() });
+    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0 });
     m.fw.uikit.pasteboards.insert(n, o);
     m.ret_u32(o);
 }
@@ -61,11 +106,7 @@ fn pasteboard_set_data(m: &mut Machine) {
     let (this, _sel, data, ty): (Id, Sel, Id, Id) = m.args();
     let data = objc::msg(m, data, "copy", &[]);
     let ty = objc::msg(m, ty, "copy", &[]);
-    let old = m.objc.host_mut::<PasteboardData>(this).map(|p| std::mem::replace(&mut p.items, vec![(ty, data)]));
-    for (a, b) in old.unwrap_or_default() {
-        objc::release(m, a);
-        objc::release(m, b);
-    }
+    replace_items(m, this, vec![(ty, data)]);
 }
 
 fn pasteboard_data_for_type(m: &mut Machine) {
@@ -101,12 +142,9 @@ fn pasteboard_string(m: &mut Machine) {
 
 fn pasteboard_set_string(m: &mut Machine) {
     let (this, _sel, s): (Id, Sel, Id) = m.args();
-    let ty = crate::foundation::string::get_or_constant(m, "public.utf8-plain-text");
+    let ty = crate::foundation::string::new_string(m, "public.utf8-plain-text");
     let s = objc::msg(m, s, "copy", &[]);
-    let old = m.objc.host_mut::<PasteboardData>(this).map(|p| std::mem::replace(&mut p.items, vec![(ty, s)]));
-    for (_a, b) in old.unwrap_or_default() {
-        objc::release(m, b);
-    }
+    replace_items(m, this, vec![(ty, s)]);
 }
 
 fn pasteboard_set_items(m: &mut Machine) {
@@ -119,11 +157,7 @@ fn pasteboard_set_items(m: &mut Machine) {
             items.push((k, v));
         }
     }
-    let old = m.objc.host_mut::<PasteboardData>(this).map(|p| std::mem::replace(&mut p.items, items));
-    for (a, b) in old.unwrap_or_default() {
-        objc::release(m, a);
-        objc::release(m, b);
-    }
+    replace_items(m, this, items);
 }
 
 fn pasteboard_items(m: &mut Machine) {
@@ -196,6 +230,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("name", pasteboard_name),
             ("pasteboardTypes", pasteboard_types),
             ("containsPasteboardTypes:", pasteboard_contains_types),
+            ("changeCount", change_count),
         ],
     },
 ];

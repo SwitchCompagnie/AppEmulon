@@ -326,6 +326,57 @@ fn row_rect(m: &mut Machine, this: Id, sec: u32, row: u32) -> Option<Rect> {
     None
 }
 
+pub fn section_rects(header_top: f32, secs: &[(f32, &[f32], f32)], sec: usize) -> Option<(Rect, Rect, Rect)> {
+    let mut y = header_top;
+    for (si, (header, heights, footer)) in secs.iter().enumerate() {
+        let rows: f32 = heights.iter().sum();
+        if si == sec {
+            let head = Rect::new(0.0, y, 0.0, *header);
+            let foot = Rect::new(0.0, y + header + rows, 0.0, *footer);
+            let whole = Rect::new(0.0, y, 0.0, header + rows + footer);
+            return Some((whole, head, foot));
+        }
+        y += header + rows + footer;
+    }
+    None
+}
+
+fn section_rect(m: &mut Machine, this: Id, sec: u32, part: usize) -> Rect {
+    let w = bounds_of(m, this).w;
+    let (th, secs) = {
+        let t = table(m, this);
+        (t.table_header, t.sections.clone())
+    };
+    let top = header_height_of(m, th);
+    let parts: Vec<(f32, &[f32], f32)> = secs.iter().map(|s| (s.header, s.heights.as_slice(), s.footer)).collect();
+    match section_rects(top, &parts, sec as usize) {
+        Some(r) => {
+            let mut x = [r.0, r.1, r.2][part];
+            x.w = w;
+            x
+        }
+        None => Rect::default(),
+    }
+}
+
+fn rect_for_section(m: &mut Machine) {
+    let (dest, (this, _sel, sec)): (GuestPtr, (Id, Sel, u32)) = m.args_stret();
+    let r = section_rect(m, this, sec, 0);
+    m.ret_struct(dest, r);
+}
+
+fn rect_for_header(m: &mut Machine) {
+    let (dest, (this, _sel, sec)): (GuestPtr, (Id, Sel, u32)) = m.args_stret();
+    let r = section_rect(m, this, sec, 1);
+    m.ret_struct(dest, r);
+}
+
+fn rect_for_footer(m: &mut Machine) {
+    let (dest, (this, _sel, sec)): (GuestPtr, (Id, Sel, u32)) = m.args_stret();
+    let r = section_rect(m, this, sec, 2);
+    m.ret_struct(dest, r);
+}
+
 fn row_at(m: &mut Machine, this: Id, p: Point) -> Option<(u32, u32)> {
     let (th, secs) = {
         let t = table(m, this);
@@ -719,6 +770,13 @@ fn scroll_to_row(m: &mut Machine) {
     let (this, _sel, ip, position, _animated): (Id, Sel, Id, i32, bool) = m.args();
     let key = path_of(m, ip);
     scroll_to(m, this, key, position);
+}
+
+fn scroll_to_selected(m: &mut Machine) {
+    let (this, _sel, position, _animated): (Id, Sel, i32, bool) = m.args();
+    if let Some(key) = table(m, this).selected {
+        scroll_to(m, this, key, position);
+    }
 }
 
 fn visible_cells(m: &mut Machine) {
@@ -1326,6 +1384,10 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("numberOfSections", number_of_sections),
             ("numberOfRowsInSection:", number_of_rows),
             ("rectForRowAtIndexPath:", rect_for_row),
+            ("rectForSection:", rect_for_section),
+            ("rectForHeaderInSection:", rect_for_header),
+            ("rectForFooterInSection:", rect_for_footer),
+            ("scrollToNearestSelectedRowAtScrollPosition:animated:", scroll_to_selected),
             ("tableHeaderView", table_header),
             ("setTableHeaderView:", set_table_header),
             ("tableFooterView", table_footer),
@@ -1611,3 +1673,20 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         instance_methods: &[("setAccessoryAction:", cell_set_accessory_action), ("accessoryAction", cell_accessory_action)],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn section_rects_stack_headers_rows_and_footers() {
+        let first = [44.0, 44.0];
+        let second = [30.0];
+        let secs: Vec<(f32, &[f32], f32)> = vec![(22.0, &first, 10.0), (22.0, &second, 0.0)];
+        let (whole, head, foot) = section_rects(50.0, &secs, 1).expect("section");
+        assert_eq!((whole.y, whole.h), (50.0 + 22.0 + 88.0 + 10.0, 52.0));
+        assert_eq!((head.y, head.h), (170.0, 22.0));
+        assert_eq!((foot.y, foot.h), (222.0, 0.0));
+        assert!(section_rects(0.0, &secs, 2).is_none());
+    }
+}

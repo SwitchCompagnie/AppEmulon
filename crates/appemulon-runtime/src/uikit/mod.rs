@@ -35,10 +35,12 @@ pub mod launch;
 pub mod image;
 pub mod imageview;
 pub mod layer;
+pub mod layer_space;
 pub mod navigation;
 pub mod orientation;
 pub mod nib;
 pub mod picker;
+pub mod datepicker;
 pub mod scroll;
 pub mod notifications;
 pub mod png;
@@ -49,6 +51,12 @@ pub mod searchbar;
 pub mod strings;
 pub mod table;
 pub mod textinput;
+pub mod textrange;
+pub mod transition;
+pub mod layout_guide;
+pub mod text_attributes;
+pub mod refresh;
+pub mod menu;
 pub mod text;
 pub mod touch;
 pub mod view;
@@ -234,6 +242,8 @@ pub struct State {
     pub screen_mode: Id,
     pub brightness: f32,
     pub overscan: u32,
+    #[serde(default)]
+    pub appearance: appearance::Proxies,
 }
 
 pub fn schedule_animation_stop(m: &mut Machine, delegate: Id, s: Sel, anim_id: Id, finished: Id, context: GuestPtr, delay: f64) {
@@ -339,6 +349,12 @@ notification_symbols! {
     text_attribute_shadow_offset => "UITextAttributeTextShadowOffset",
     transition_from_vc => "UITransitionContextFromViewControllerKey",
     transition_to_vc => "UITransitionContextToViewControllerKey",
+    transition_from_view => "UITransitionContextFromViewKey",
+    transition_to_view => "UITransitionContextToViewKey",
+    menu_will_show => "UIMenuControllerWillShowMenuNotification",
+    menu_did_show => "UIMenuControllerDidShowMenuNotification",
+    menu_will_hide => "UIMenuControllerWillHideMenuNotification",
+    menu_did_hide => "UIMenuControllerDidHideMenuNotification",
     launch_location => "UIApplicationLaunchOptionsLocationKey",
     launch_annotation => "UIApplicationLaunchOptionsAnnotationKey",
     open_url_annotation => "UIApplicationOpenURLOptionsAnnotationKey",
@@ -429,6 +445,12 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCAGradientLayerAxial", ca_gradient_axial),
     ("_UITransitionContextFromViewControllerKey", transition_from_vc),
     ("_UITransitionContextToViewControllerKey", transition_to_vc),
+    ("_UITransitionContextFromViewKey", transition_from_view),
+    ("_UITransitionContextToViewKey", transition_to_view),
+    ("_UIMenuControllerWillShowMenuNotification", menu_will_show),
+    ("_UIMenuControllerDidShowMenuNotification", menu_did_show),
+    ("_UIMenuControllerWillHideMenuNotification", menu_will_hide),
+    ("_UIMenuControllerDidHideMenuNotification", menu_did_hide),
     ("_UIApplicationLaunchOptionsLocationKey", launch_location),
     ("_UIDocumentStateChangedNotification", document_state_changed),
     ("_UICollectionElementKindSectionFooter", collection_section_footer),
@@ -534,12 +556,20 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     table::CLASSES,
     navigation::CLASSES,
     picker::CLASSES,
+    datepicker::CLASSES,
     textinput::CLASSES,
+    textrange::CLASSES,
+    appearance::CLASSES,
+    transition::CLASSES,
+    layout_guide::CLASSES,
+    refresh::CLASSES,
+    menu::CLASSES,
     notifications::CLASSES,
     gesture::CLASSES,
     controls::CLASSES,
     popover::CLASSES,
     layer::CLASSES,
+    layer_space::CLASSES,
     storyboard::CLASSES,
     glkit::CLASSES,
     alertcontroller::CLASSES,

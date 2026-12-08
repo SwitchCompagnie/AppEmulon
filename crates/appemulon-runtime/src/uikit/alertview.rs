@@ -16,13 +16,84 @@ pub struct AlertData {
     pub buttons: Vec<Id>,
     pub cancel_index: i32,
     pub visible: bool,
+    #[serde(default)]
+    pub style: i32,
+    #[serde(default)]
+    pub fields: Vec<Id>,
 }
 
 fn alert(m: &mut Machine, this: Id) -> &mut AlertData {
     if !m.fw.uikit.alert_data.contains_key(&this) {
-        m.fw.uikit.alert_data.insert(this, AlertData { title: NIL, message: NIL, delegate: NIL, buttons: Vec::new(), cancel_index: -1, visible: false });
+        m.fw.uikit.alert_data.insert(this, AlertData { title: NIL, message: NIL, delegate: NIL, buttons: Vec::new(), cancel_index: -1, visible: false, style: 0, fields: Vec::new() });
     }
     m.fw.uikit.alert_data.get_mut(&this).expect("alert")
+}
+
+pub fn field_kinds(style: i32) -> &'static [(bool, Option<&'static str>)] {
+    match style {
+        1 => &[(true, None)],
+        2 => &[(false, None)],
+        3 => &[(false, Some("Login")), (true, Some("Password"))],
+        _ => &[],
+    }
+}
+
+fn new_field(m: &mut Machine, secure: bool, placeholder: Option<&str>) -> Id {
+    let cls = objc::class_named(m, "UITextField");
+    let f = msg(m, cls, "alloc", &[]);
+    let f = msg(m, f, "initWithFrame:", &[0, 0, 260f32.to_bits(), 29f32.to_bits()]);
+    msg(m, f, "setBorderStyle:", &[1]);
+    msg(m, f, "setAutocapitalizationType:", &[0]);
+    msg(m, f, "setAutocorrectionType:", &[1]);
+    if secure {
+        msg(m, f, "setSecureTextEntry:", &[1]);
+    }
+    if let Some(p) = placeholder {
+        let s = crate::foundation::string::new_autoreleased(m, p);
+        msg(m, f, "setPlaceholder:", &[s]);
+    }
+    f
+}
+
+pub fn fields_of(m: &Machine, this: Id) -> Vec<Id> {
+    m.fw.uikit.alert_data.get(&this).map(|d| d.fields.clone()).unwrap_or_default()
+}
+
+fn resign_fields(m: &mut Machine, this: Id) {
+    for f in fields_of(m, this) {
+        super::textinput::end_editing(m, f, true);
+    }
+}
+
+fn alert_style(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = alert(m, this).style;
+    m.ret_i32(r);
+}
+
+fn alert_set_style(m: &mut Machine) {
+    let (this, _sel, style): (Id, Sel, i32) = m.args();
+    if alert(m, this).style == style {
+        return;
+    }
+    resign_fields(m, this);
+    let fields: Vec<Id> = field_kinds(style).iter().map(|(secure, placeholder)| new_field(m, *secure, *placeholder)).collect();
+    let d = alert(m, this);
+    d.style = style;
+    let old = std::mem::replace(&mut d.fields, fields);
+    crate::foundation::util::release_all(m, &old);
+}
+
+fn alert_text_field(m: &mut Machine) {
+    let (this, _sel, i): (Id, Sel, i32) = m.args();
+    let r = alert(m, this).fields.get(i as usize).copied();
+    match r {
+        Some(f) if i >= 0 => m.ret_u32(f),
+        _ => {
+            let reason = format!("textFieldIndex ({i}) is outside of the bounds of the array of text fields");
+            objc::raise_exception(m, "NSRangeException", &reason);
+        }
+    }
 }
 
 fn alert_init(m: &mut Machine) {
@@ -142,6 +213,11 @@ fn alert_show(m: &mut Machine) {
     let msgtxt = to_rust(m, message);
     let labels: Vec<String> = buttons.iter().map(|b| to_rust(m, *b)).collect();
     super::alert_dialog::show(m, this, &t, &msgtxt, &labels);
+    let fields = fields_of(m, this);
+    if let Some(first) = fields.first() {
+        super::alert_dialog::attach_fields(m, this, &fields);
+        super::textinput::begin_editing(m, *first);
+    }
     if objc::responds_to(m, delegate, "didPresentAlertView:") {
         msg(m, delegate, "didPresentAlertView:", &[this]);
     }
@@ -158,6 +234,7 @@ pub fn dismiss_alert(m: &mut Machine, this: Id, index: i32) {
     if objc::responds_to(m, delegate, "alertView:willDismissWithButtonIndex:") {
         msg(m, delegate, "alertView:willDismissWithButtonIndex:", &[this, index as u32]);
     }
+    resign_fields(m, this);
     alert(m, this).visible = false;
     if objc::responds_to(m, delegate, "alertView:didDismissWithButtonIndex:") {
         msg(m, delegate, "alertView:didDismissWithButtonIndex:", &[this, index as u32]);
@@ -172,6 +249,7 @@ fn alert_dismiss(m: &mut Machine) {
         msg(m, delegate, "alertView:willDismissWithButtonIndex:", &[this, index as u32]);
     }
     if alert(m, this).visible {
+        resign_fields(m, this);
         alert(m, this).visible = false;
         super::alert_dialog::remove(m, this);
         if objc::responds_to(m, delegate, "alertView:didDismissWithButtonIndex:") {
@@ -191,6 +269,7 @@ fn alert_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.fw.uikit.alert_data.remove(&this) {
         let mut all = d.buttons.clone();
+        all.extend_from_slice(&d.fields);
         all.push(d.title);
         all.push(d.message);
         crate::foundation::util::release_all(m, &all);
@@ -225,6 +304,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("show", alert_show),
             ("dismissWithClickedButtonIndex:animated:", alert_dismiss),
             ("isVisible", alert_is_visible),
+            ("alertViewStyle", alert_style),
+            ("setAlertViewStyle:", alert_set_style),
+            ("textFieldAtIndex:", alert_text_field),
             ("dealloc", alert_dealloc),
         ],
     },

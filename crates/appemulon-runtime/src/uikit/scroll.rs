@@ -34,6 +34,29 @@ pub struct ScrollData {
     pub delays: bool,
     pub cancels: bool,
     pub animating_to: Option<(Point, f64, Point, f64)>,
+    #[serde(default = "normal_rate")]
+    pub rate: f32,
+}
+
+pub const NORMAL_RATE: f32 = 0.998;
+
+fn normal_rate() -> f32 {
+    NORMAL_RATE
+}
+
+pub fn glide_distance(rate: f32, velocity: f32) -> f32 {
+    let r = rate.clamp(0.0, 0.9999);
+    velocity / 1000.0 * r / (1.0 - r)
+}
+
+pub fn glide_duration(rate: f32, speed: f32) -> f64 {
+    let r = rate.clamp(0.0, 0.9999) as f64;
+    let per_ms = (speed.abs() as f64) / 1000.0;
+    if per_ms <= 0.01 || r <= 0.0 {
+        return 0.2;
+    }
+    let ms = (0.01 / per_ms).ln() / r.ln();
+    (ms / 1000.0).clamp(0.2, 3.0)
 }
 
 impl Default for ScrollData {
@@ -64,6 +87,7 @@ impl Default for ScrollData {
             delays: true,
             cancels: true,
             animating_to: None,
+            rate: NORMAL_RATE,
         }
     }
 }
@@ -183,15 +207,16 @@ pub fn drag_to(m: &mut Machine, v: Id, p: Point) -> bool {
 }
 
 pub fn end_drag(m: &mut Machine, v: Id) -> bool {
-    let (dragging, paging, vel) = {
+    let (dragging, paging, vel, rate) = {
         let d = data(m, v);
         d.tracking = false;
-        (d.dragging, d.paging, d.velocity)
+        (d.dragging, d.paging, d.velocity, d.rate)
     };
     if !dragging {
         return false;
     }
     data(m, v).dragging = false;
+    super::refresh::released_drag(m, v);
     let (min, max) = limits(m, v);
     let off = offset(m, v);
     let b = bounds_of(m, v);
@@ -200,7 +225,7 @@ pub fn end_drag(m: &mut Machine, v: Id) -> bool {
         let py = if b.h > 0.0 { ((off.y + vel.y * 0.1) / b.h).round() * b.h } else { off.y };
         Some(clamp(Point { x: px, y: py }, min, max))
     } else {
-        let projected = Point { x: off.x + vel.x * 0.35, y: off.y + vel.y * 0.35 };
+        let projected = Point { x: off.x + glide_distance(rate, vel.x), y: off.y + glide_distance(rate, vel.y) };
         let c = clamp(projected, min, max);
         if (c.x - off.x).abs() > 0.5 || (c.y - off.y).abs() > 0.5 {
             Some(c)
@@ -215,7 +240,8 @@ pub fn end_drag(m: &mut Machine, v: Id) -> bool {
             let now = m.now_seconds();
             let d = data(m, v);
             d.decelerating = true;
-            d.animating_to = Some((off, now, t, if paging { 0.3 } else { 0.6 }));
+            let glide = glide_duration(rate, vel.x.hypot(vel.y));
+            d.animating_to = Some((off, now, t, if paging { 0.3 } else { glide }));
             delegate_call(m, v, "scrollViewWillBeginDecelerating:", &[]);
             if !m.fw.uikit.scrolling.contains(&v) {
                 objc::retain(m, v);
@@ -396,6 +422,17 @@ macro_rules! scroll_bool {
 scroll_bool!(scroll_enabled, set_scroll_enabled, enabled);
 scroll_bool!(paging_enabled, set_paging_enabled, paging);
 scroll_bool!(bounces, set_bounces, bounces);
+
+fn deceleration_rate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = data(m, this).rate;
+    m.ret_f32(r);
+}
+
+fn set_deceleration_rate(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    data(m, this).rate = v;
+}
 scroll_bool!(shows_h, set_shows_h, shows_h);
 scroll_bool!(shows_v, set_shows_v, shows_v);
 scroll_bool!(direction_lock, set_direction_lock, direction_lock);
@@ -525,6 +562,8 @@ pub const METHODS: &[(&str, crate::HostFn)] = &[
     ("setPagingEnabled:", set_paging_enabled),
     ("bounces", bounces),
     ("setBounces:", set_bounces),
+    ("decelerationRate", deceleration_rate),
+    ("setDecelerationRate:", set_deceleration_rate),
     ("setAlwaysBounceVertical:", always_bounce),
     ("setAlwaysBounceHorizontal:", always_bounce),
     ("showsHorizontalScrollIndicator", shows_h),
@@ -585,8 +624,10 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         class_methods: &[],
         instance_methods: &[("setScrollIndicatorInsets:", set_indicator_insets), ("scrollIndicatorInsets", indicator_insets)],
     },
-];
-
+];
+
+
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct IndicatorStyle(i32);
 
@@ -599,4 +640,19 @@ fn indicator_style(m: &mut Machine) {
 fn set_indicator_style(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, i32) = m.args();
     ext::<IndicatorStyle>(m, this).0 = v;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fast_rate_glides_shorter_and_quicker() {
+        let normal = glide_distance(NORMAL_RATE, 1000.0);
+        let fast = glide_distance(0.99, 1000.0);
+        assert!((normal - 499.0).abs() < 0.5);
+        assert!((fast - 99.0).abs() < 0.5);
+        assert!(glide_duration(0.99, 1000.0) < glide_duration(NORMAL_RATE, 1000.0));
+        assert_eq!(glide_distance(NORMAL_RATE, -1000.0), -normal);
+    }
 }
