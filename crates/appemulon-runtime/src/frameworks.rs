@@ -17,6 +17,7 @@ pub mod cfnotification;
 pub mod cfnumber;
 pub mod cfpreferences;
 pub mod cfrunloop;
+pub mod cffilestream;
 pub mod cfsocket;
 pub mod cfstring;
 pub mod cfurl;
@@ -225,6 +226,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     gles::FUNCTIONS,
     gles::ES1_FUNCTIONS,
     cf::FUNCTIONS,
+    cffilestream::FUNCTIONS,
     cg::FUNCTIONS,
     vimage::FUNCTIONS,
     coretext::FUNCTIONS,

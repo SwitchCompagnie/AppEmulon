@@ -26,7 +26,6 @@ use super::cfstream::ns_stream_set_property;
 use super::cfstream::ns_stream_status;
 use super::cfstream::ns_stream_unschedule;
 use super::cfstream::stream_dealloc;
-use super::cfstream::stream_has_bytes;
 use super::cfbase::int_cell;
 use super::cfbase::string_cell;
 
@@ -539,7 +538,7 @@ fn stream_pair_with_socket(m: &mut Machine) {
     socket_pair(m, read, write, target);
 }
 
-fn write_stream_can_accept(m: &mut Machine) {
+pub(crate) fn write_stream_can_accept(m: &mut Machine) {
     let (s,): (Id,) = m.args();
     if super::cfstream::is_net(m, s) {
         let r = super::cfstream::can_accept(m, s);
@@ -549,7 +548,7 @@ fn write_stream_can_accept(m: &mut Machine) {
     m.ret_u32(0);
 }
 
-fn write_stream_write(m: &mut Machine) {
+pub(crate) fn write_stream_write(m: &mut Machine) {
     let saved = crate::net::save_args(m);
     let (s, buf, len): (Id, GuestPtr, i32) = m.args();
     if super::cfstream::is_net(m, s) {
@@ -586,7 +585,7 @@ fn ns_stream_write(m: &mut Machine) {
     bridge(m, write_stream_write, &[this, buf, len]);
 }
 
-fn stream_set_client(m: &mut Machine) {
+pub(crate) fn stream_set_client(m: &mut Machine) {
     let (s, flags, cb, ctx): (Id, u32, GuestPtr, GuestPtr) = m.args();
     let (mut info, retain, release) = if ctx != 0 { (m.mem().read_u32(ctx + 4), m.mem().read_u32(ctx + 8), m.mem().read_u32(ctx + 12)) } else { (0, 0, 0) };
     if cb != 0 && retain != 0 {
@@ -688,7 +687,7 @@ pub(crate) fn stream_status(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-fn stream_copy_error(m: &mut Machine) {
+pub(crate) fn stream_copy_error(m: &mut Machine) {
     let (s,): (Id,) = m.args();
     if super::cfstream::is_net(m, s) {
         super::cfstream::refresh(m, s);
@@ -698,7 +697,7 @@ fn stream_copy_error(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-fn stream_get_error(m: &mut Machine) {
+pub(crate) fn stream_get_error(m: &mut Machine) {
     let (dest, s): (GuestPtr, Id) = m.args();
     if super::cfstream::is_net(m, s) {
         super::cfstream::refresh(m, s);
@@ -826,18 +825,6 @@ fn k_stream_error_http(m: &mut Machine) -> GuestPtr {
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
-    ("_CFReadStreamSetClient", stream_set_client),
-    ("_CFReadStreamScheduleWithRunLoop", stream_schedule),
-    ("_CFReadStreamUnscheduleFromRunLoop", stream_unschedule),
-    ("_CFReadStreamOpen", stream_open),
-    ("_CFReadStreamClose", stream_close),
-    ("_CFReadStreamGetStatus", stream_status),
-    ("_CFReadStreamCopyError", stream_copy_error),
-    ("_CFReadStreamGetError", stream_get_error),
-    ("_CFReadStreamHasBytesAvailable", stream_has_bytes),
-    ("_CFReadStreamRead", stream_read),
-    ("_CFReadStreamSetProperty", stream_set_property),
-    ("_CFReadStreamCopyProperty", stream_copy_property),
     ("_CFStreamCreatePairWithSocketToCFHost", stream_pair_to_cfhost),
     ("_CFSocketCreate", socket_create),
     ("_CFSocketCreateWithNative", socket_create_with_native),
@@ -857,18 +844,6 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFStreamCreatePairWithSocketToHost", stream_pair_to_host),
     ("_CFStreamCreatePairWithSocket", stream_pair_with_socket),
     ("_CFStreamCreateBoundPair", super::cfstream::create_bound_pair),
-    ("_CFWriteStreamSetClient", stream_set_client),
-    ("_CFWriteStreamScheduleWithRunLoop", stream_schedule),
-    ("_CFWriteStreamUnscheduleFromRunLoop", stream_unschedule),
-    ("_CFWriteStreamOpen", stream_open),
-    ("_CFWriteStreamClose", stream_close),
-    ("_CFWriteStreamGetStatus", stream_status),
-    ("_CFWriteStreamCopyError", stream_copy_error),
-    ("_CFWriteStreamGetError", stream_get_error),
-    ("_CFWriteStreamCanAcceptBytes", write_stream_can_accept),
-    ("_CFWriteStreamWrite", write_stream_write),
-    ("_CFWriteStreamSetProperty", stream_set_property),
-    ("_CFWriteStreamCopyProperty", stream_copy_property),
 ];
 
 pub const DATA: &[(&str, DataFn)] = &[
