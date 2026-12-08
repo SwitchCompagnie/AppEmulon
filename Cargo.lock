@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "appemulon"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "appemulon-host",
  "appemulon-macho",
@@ -293,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "appemulon-cpu"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -303,7 +303,7 @@ dependencies = [
 
 [[package]]
 name = "appemulon-host"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "ab_glyph",
  "gilrs",
@@ -319,14 +319,14 @@ dependencies = [
 
 [[package]]
 name = "appemulon-macho"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "appemulon-runtime"
-version = "1.3.2"
+version = "1.3.3"
 dependencies = [
  "aes 0.8.4",
  "appemulon-cpu",
