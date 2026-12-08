@@ -672,6 +672,10 @@ pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate { class: "UIContr
         instance_methods: &[
             ("setContentEdgeInsets:", set_content_insets),
             ("contentEdgeInsets", content_insets),
+            ("setTitleEdgeInsets:", set_title_insets),
+            ("titleEdgeInsets", title_insets),
+            ("setImageEdgeInsets:", set_image_insets),
+            ("imageEdgeInsets", image_insets),
             ("setTitleShadowColor:forState:", set_title_shadow_color),
             ("setTitleShadowOffset:", set_title_shadow_offset),
             ("titleShadowOffset", title_shadow_offset),
@@ -1849,14 +1853,17 @@ fn button_draw_rect(m: &mut Machine) {
         2 => cb.y + cb.h - h,
         _ => cb.y + (cb.h - h) / 2.0,
     };
+    let (ix, iy) = super::controls::inset_shift(lay.image_insets, lay.halign, lay.valign);
+    let (title_dx, title_dy) = super::controls::inset_shift(lay.title_insets, lay.halign, lay.valign);
     if img != NIL {
         let s = objc::sel(m, "drawInRect:blendMode:alpha:");
-        let y = place(ih);
-        msg_send(m, img, s, &[x0.to_bits(), y.to_bits(), iw.to_bits(), ih.to_bits(), 0, fade.to_bits()]);
+        let y = place(ih) + iy;
+        let x = x0 + ix;
+        msg_send(m, img, s, &[x.to_bits(), y.to_bits(), iw.to_bits(), ih.to_bits(), 0, fade.to_bits()]);
     }
     if !text.is_empty() {
         let c = if tcolor != NIL { color_of(m, tcolor) } else { default_title_color(ty, highlighted) };
-        let r = Rect::new(x0 + iw, place(ts.h), ts.w + 1.0, ts.h);
+        let r = Rect::new(x0 + iw + title_dx, place(ts.h) + title_dy, ts.w + 1.0, ts.h);
         let shadow = state_pick(&lay.shadow_colors, state);
         if shadow != NIL {
             let off = if label != NIL { super::controls::label_shadow_offset(m, label) } else { (0.0, 0.0) };
@@ -2009,6 +2016,10 @@ pub fn label_font_of(m: &mut Machine, l: Id) -> Id {
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ButtonLayout {
     pub insets: [f32; 4],
+    #[serde(default)]
+    pub title_insets: [f32; 4],
+    #[serde(default)]
+    pub image_insets: [f32; 4],
     pub halign: i32,
     pub valign: i32,
     pub shadow_colors: Vec<(u32, Id)>,
@@ -2021,6 +2032,50 @@ pub fn button_layout(m: &Machine, b: Id) -> ButtonLayout {
 fn set_content_insets(m: &mut Machine) {
     let (this, _sel, t, l, b, r): (Id, Sel, f32, f32, f32, f32) = m.args();
     super::ext::<ButtonLayout>(m, this).insets = [t, l, b, r];
+}
+
+fn set_title_insets(m: &mut Machine) {
+    let (this, _sel, t, l, b, r): (Id, Sel, f32, f32, f32, f32) = m.args();
+    super::ext::<ButtonLayout>(m, this).title_insets = [t, l, b, r];
+    super::view::set_needs_display(m, this);
+}
+
+fn set_image_insets(m: &mut Machine) {
+    let (this, _sel, t, l, b, r): (Id, Sel, f32, f32, f32, f32) = m.args();
+    super::ext::<ButtonLayout>(m, this).image_insets = [t, l, b, r];
+    super::view::set_needs_display(m, this);
+}
+
+fn write_insets(m: &mut Machine, dest: GuestPtr, v: [f32; 4]) {
+    for (i, f) in v.iter().enumerate() {
+        m.mem_mut().write_f32(dest + 4 * i as u32, *f);
+    }
+}
+
+fn title_insets(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let v = button_layout(m, this).title_insets;
+    write_insets(m, dest, v);
+}
+
+fn image_insets(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let v = button_layout(m, this).image_insets;
+    write_insets(m, dest, v);
+}
+
+pub fn inset_shift(ins: [f32; 4], halign: i32, valign: i32) -> (f32, f32) {
+    let dx = match halign {
+        1 => ins[1],
+        2 => -ins[3],
+        _ => (ins[1] - ins[3]) / 2.0,
+    };
+    let dy = match valign {
+        1 => ins[0],
+        2 => -ins[2],
+        _ => (ins[0] - ins[2]) / 2.0,
+    };
+    (dx, dy)
 }
 
 fn content_insets(m: &mut Machine) {

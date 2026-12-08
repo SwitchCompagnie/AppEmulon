@@ -475,6 +475,10 @@ pub fn set_fill_rgba(m: &mut Machine, c: Id, rgba: [f32; 4]) {
     }
 }
 
+pub fn fill_rgba(m: &Machine, c: Id) -> Option<[f32; 4]> {
+    m.objc.host::<ContextData>(c).map(|x| x.g().fill)
+}
+
 pub fn set_stroke_rgba(m: &mut Machine, c: Id, rgba: [f32; 4]) {
     if let Some(ctx) = m.objc.host_mut::<ContextData>(c) {
         ctx.g_mut().stroke = rgba;

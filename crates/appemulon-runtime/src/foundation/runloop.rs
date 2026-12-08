@@ -839,6 +839,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("runUntilDate:", run_until_date),
             ("performSelector:target:argument:order:modes:", perform_selector_target_argument),
             ("runMode:beforeDate:", run_mode_before_date),
+            ("acceptInputForMode:beforeDate:", run_mode_before_date),
             ("currentMode", current_mode),
         ],
     },

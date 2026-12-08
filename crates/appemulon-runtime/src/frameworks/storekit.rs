@@ -261,6 +261,41 @@ fn products_request_cancel(m: &mut Machine) {
     }
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ProductsResponseData {
+    products: Id,
+    invalid: Id,
+}
+
+fn response_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let products = crate::foundation::array::new_array(m, &[]);
+    let invalid = crate::foundation::array::new_array(m, &[]);
+    m.objc.set_host(this, ProductsResponseData { products, invalid });
+    m.ret_u32(this);
+}
+
+fn response_products(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ProductsResponseData>(this).map(|d| d.products).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn response_invalid(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ProductsResponseData>(this).map(|d| d.invalid).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn response_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((p, i)) = m.objc.host::<ProductsResponseData>(this).map(|d| (d.products, d.invalid)) {
+        objc::release(m, p);
+        objc::release(m, i);
+    }
+    free_object(m, this);
+}
+
 fn products_request_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(ids) = m.objc.host::<ProductsRequestData>(this).map(|r| r.ids) {
@@ -401,6 +436,17 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("initWithProductIdentifiers:", products_request_init),
             ("dealloc", products_request_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "SKProductsResponse",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", response_init),
+            ("products", response_products),
+            ("invalidProductIdentifiers", response_invalid),
+            ("dealloc", response_dealloc),
         ],
     },
     ClassTemplate {

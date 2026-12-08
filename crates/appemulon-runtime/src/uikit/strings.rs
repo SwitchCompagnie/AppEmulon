@@ -197,6 +197,76 @@ pub fn text_size(m: &Machine, text: &str, font: Id) -> Size {
     Size { w: width_of(text, size, bold), h: line_height(size, bold) }
 }
 
+struct TextAttributes {
+    font: Id,
+    color: Option<[f32; 4]>,
+    align: i32,
+}
+
+fn text_attributes(m: &mut Machine, attrs: Id) -> TextAttributes {
+    let get = |m: &mut Machine, key: &str| if attrs == NIL { NIL } else { crate::foundation::dictionary::get_str(m, attrs, key) };
+    let font = get(m, "NSFont");
+    let font = if font == NIL {
+        let cls = crate::objc::class_named(m, "UIFont");
+        super::font::make_font(m, cls, 12.0, false, "Helvetica")
+    } else {
+        font
+    };
+    let color = get(m, "NSColor");
+    let color = if color == NIL { None } else {
+        let c = super::color::color_of(m, color);
+        Some([c.r, c.g, c.b, c.a])
+    };
+    let para = get(m, "NSParagraphStyle");
+    let align = if para == NIL { 0 } else { crate::objc::msg(m, para, "alignment", &[]) as i32 };
+    TextAttributes { font, color, align }
+}
+
+fn draw_with_attributes(m: &mut Machine, text: &str, attrs: Id, rect: Rect) {
+    let a = text_attributes(m, attrs);
+    let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
+    let saved = crate::frameworks::cg::fill_rgba(m, ctx);
+    crate::frameworks::cg::set_fill_rgba(m, ctx, a.color.unwrap_or([0.0, 0.0, 0.0, 1.0]));
+    draw_lines(m, text, a.font, rect, a.align);
+    if let Some(f) = saved {
+        crate::frameworks::cg::set_fill_rgba(m, ctx, f);
+    }
+}
+
+pub fn size_with_attributes(m: &mut Machine) {
+    let (dest, (this, _sel, attrs)): (GuestPtr, (Id, Sel, Id)) = m.args_stret();
+    let s = to_rust(m, this);
+    let a = text_attributes(m, attrs);
+    let r = measure_block(&s, a.font, m, f32::MAX, f32::MAX);
+    m.ret_struct(dest, r);
+}
+
+pub fn bounding_rect_with_size(m: &mut Machine) {
+    let (dest, (this, _sel, size, options, attrs, _context)): (GuestPtr, (Id, Sel, Size, u32, Id, Id)) = m.args_stret();
+    let s = to_rust(m, this);
+    let a = text_attributes(m, attrs);
+    let limit = |v: f32| if v <= 0.0 { f32::MAX } else { v };
+    let r = if options & 1 != 0 {
+        measure_block(&s, a.font, m, limit(size.w), f32::MAX)
+    } else {
+        let one: String = s.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
+        text_size(m, &one, a.font)
+    };
+    m.ret_struct(dest, Rect::new(0.0, 0.0, r.w.ceil(), r.h.ceil()));
+}
+
+pub fn draw_at_point_with_attributes(m: &mut Machine) {
+    let (this, _sel, p, attrs): (Id, Sel, Point, Id) = m.args();
+    let s = to_rust(m, this);
+    draw_with_attributes(m, &s, attrs, Rect::new(p.x, p.y, f32::MAX, f32::MAX));
+}
+
+pub fn draw_in_rect_with_attributes(m: &mut Machine) {
+    let (this, _sel, rect, attrs): (Id, Sel, Rect, Id) = m.args();
+    let s = to_rust(m, this);
+    draw_with_attributes(m, &s, attrs, rect);
+}
+
 pub fn draw_at_point_with_font(m: &mut Machine) {
     let (dest, (this, _sel, p, font)): (GuestPtr, (Id, Sel, Point, Id)) = m.args_stret();
     let s = to_rust(m, this);

@@ -1360,11 +1360,29 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CVPixelBufferUnlockBaseAddress", pb_lock),
 ];
 
+fn authorization_status(m: &mut Machine) {
+    let (_cls, _sel, _media): (Class, Sel, Id) = m.args();
+    m.ret_u32(3);
+}
+
+fn request_access(m: &mut Machine) {
+    let (_cls, _sel, _media, handler): (Class, Sel, Id, GuestPtr) = m.args();
+    if handler != 0 {
+        crate::foundation::runloop::call_block_later(m, handler, &[1]);
+    }
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "AVCaptureDevice",
         superclass: Some("NSObject"),
-        class_methods: &[("devices", device_list), ("devicesWithMediaType:", devices_with_media), ("defaultDeviceWithMediaType:", default_device)],
+        class_methods: &[
+            ("devices", device_list),
+            ("devicesWithMediaType:", devices_with_media),
+            ("defaultDeviceWithMediaType:", default_device),
+            ("authorizationStatusForMediaType:", authorization_status),
+            ("requestAccessForMediaType:completionHandler:", request_access),
+        ],
         instance_methods: &[
             ("uniqueID", device_unique_id),
             ("localizedName", device_name),

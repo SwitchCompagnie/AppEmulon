@@ -361,6 +361,11 @@ fn board_set_range(m: &mut Machine) {
     board(m, this).range = (loc, len);
 }
 
+fn board_max_range(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(0);
+}
+
 fn board_load_scores(m: &mut Machine) {
     let (_this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
     let e = gk_error(m, NOT_AUTHENTICATED);
@@ -741,6 +746,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("playerScope", board_player_scope),
             ("setPlayerScope:", board_set_player_scope),
             ("range", board_range),
+            ("maxRange", board_max_range),
             ("setRange:", board_set_range),
             ("scores", nil_getter),
             ("localPlayerScore", nil_getter),

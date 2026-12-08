@@ -361,6 +361,11 @@ fn view_insert_subview_at(m: &mut Machine) {
     }
 }
 
+fn layer_convert_time(m: &mut Machine) {
+    let (_this, _sel, t, _other): (Id, Sel, f64, Id) = m.args();
+    m.ret_f64(t);
+}
+
 fn view_bring_to_front(m: &mut Machine) {
     let (this, _sel, sub): (Id, Sel, Id) = m.args();
     let d = view_mut(m, this);
@@ -368,6 +373,18 @@ fn view_bring_to_front(m: &mut Machine) {
         d.subviews.remove(p);
         d.subviews.push(sub);
     }
+}
+
+fn view_exchange_subviews(m: &mut Machine) {
+    let (this, _sel, a, b): (Id, Sel, u32, u32) = m.args();
+    let d = view_mut(m, this);
+    let n = d.subviews.len();
+    if a as usize >= n || b as usize >= n {
+        let msg = format!("-[UIView exchangeSubviewAtIndex:withSubviewAtIndex:]: index {} beyond bounds [0 .. {}]", a.max(b), n.saturating_sub(1));
+        objc::raise_exception(m, "NSRangeException", &msg);
+    }
+    d.subviews.swap(a as usize, b as usize);
+    set_needs_display(m, this);
 }
 
 fn view_send_to_back(m: &mut Machine) {
@@ -1222,6 +1239,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("addSubview:", view_add_subview),
             ("insertSubview:atIndex:", view_insert_subview_at),
             ("bringSubviewToFront:", view_bring_to_front),
+            ("exchangeSubviewAtIndex:withSubviewAtIndex:", view_exchange_subviews),
             ("sendSubviewToBack:", view_send_to_back),
             ("removeFromSuperview", view_remove_from_superview),
             ("superview", view_superview),
@@ -1329,6 +1347,8 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[],
         instance_methods: &[
             ("init", layer_init),
+            ("convertTime:fromLayer:", layer_convert_time),
+            ("convertTime:toLayer:", layer_convert_time),
             ("bounds", super::layer::bounds),
             ("frame", super::layer::frame),
             ("isOpaque", layer_is_opaque),

@@ -49,11 +49,13 @@ pub struct LabelData {
     pub shadow_offset: (f32, f32),
     pub adjusts: bool,
     pub min_font: f32,
+    #[serde(default)]
+    pub attributed: Id,
 }
 
 pub(crate) fn label(m: &mut Machine, this: Id) -> &mut LabelData {
     if !m.fw.uikit.label_data.contains_key(&this) {
-        m.fw.uikit.label_data.insert(this, LabelData { text: NIL, font: NIL, color: NIL, alignment: 0, lines: 1, highlighted: false, highlighted_color: NIL, shadow_color: NIL, shadow_offset: (0.0, -1.0), adjusts: false, min_font: 0.0 });
+        m.fw.uikit.label_data.insert(this, LabelData { text: NIL, font: NIL, color: NIL, alignment: 0, lines: 1, highlighted: false, highlighted_color: NIL, shadow_color: NIL, shadow_offset: (0.0, -1.0), adjusts: false, min_font: 0.0, attributed: NIL });
     }
     m.fw.uikit.label_data.get_mut(&this).expect("label")
 }
@@ -78,6 +80,51 @@ fn label_color(m: &mut Machine) {
     }
     let r = label(m, this).color;
     m.ret_u32(r);
+}
+
+fn label_attributed_text(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let a = label(m, this).attributed;
+    let r = if a != NIL {
+        a
+    } else {
+        let text = label(m, this).text;
+        if text == NIL {
+            NIL
+        } else {
+            let cls = objc::class_named(m, "NSAttributedString");
+            let o = objc::msg(m, cls, "alloc", &[]);
+            let o = objc::msg(m, o, "initWithString:", &[text]);
+            objc::autorelease(m, o)
+        }
+    };
+    m.ret_u32(r);
+}
+
+fn label_set_attributed_text(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let copy = if v == NIL { NIL } else { objc::msg(m, v, "copy", &[]) };
+    let text = if copy == NIL { NIL } else {
+        let s = objc::msg(m, copy, "string", &[]);
+        objc::msg(m, s, "copy", &[])
+    };
+    let attrs = if copy != NIL && objc::msg(m, copy, "length", &[]) > 0 { objc::msg(m, copy, "attributesAtIndex:effectiveRange:", &[0, 0]) } else { NIL };
+    let font = if attrs == NIL { NIL } else { crate::foundation::dictionary::get_str(m, attrs, "NSFont") };
+    let color = if attrs == NIL { NIL } else { crate::foundation::dictionary::get_str(m, attrs, "NSColor") };
+    let para = if attrs == NIL { NIL } else { crate::foundation::dictionary::get_str(m, attrs, "NSParagraphStyle") };
+    let align = if para == NIL { None } else { Some(objc::msg(m, para, "alignment", &[]) as i32) };
+    let font = objc::retain(m, font);
+    let color = objc::retain(m, color);
+    let d = label(m, this);
+    let old_attr = std::mem::replace(&mut d.attributed, copy);
+    let old_text = std::mem::replace(&mut d.text, text);
+    let old_font = if font != NIL { std::mem::replace(&mut d.font, font) } else { NIL };
+    let old_color = if color != NIL { std::mem::replace(&mut d.color, color) } else { NIL };
+    if let Some(a) = align {
+        d.alignment = a;
+    }
+    crate::foundation::util::release_all(m, &[old_attr, old_text, old_font, old_color]);
+    super::view::set_needs_display(m, this);
 }
 
 fn label_set_alignment(m: &mut Machine) {
@@ -247,7 +294,7 @@ fn label_text_rect(m: &mut Machine) {
 fn label_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.fw.uikit.label_data.remove(&this) {
-        crate::foundation::util::release_all(m, &[d.text, d.font, d.color, d.highlighted_color, d.shadow_color]);
+        crate::foundation::util::release_all(m, &[d.text, d.font, d.color, d.highlighted_color, d.shadow_color, d.attributed]);
     }
     let s = objc::sel(m, "dealloc");
     let view_cls = objc::class_named(m, "UIView");
@@ -307,6 +354,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initWithCoder:", super::nib::label_init_with_coder),
             ("text", label_text),
             ("setText:", label_set_text),
+            ("attributedText", label_attributed_text),
+            ("setAttributedText:", label_set_attributed_text),
             ("font", label_font),
             ("setFont:", label_set_font),
             ("textColor", label_color),

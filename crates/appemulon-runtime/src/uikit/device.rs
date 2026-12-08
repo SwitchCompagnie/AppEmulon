@@ -114,6 +114,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("batteryState", device_battery_state),
             ("setBatteryMonitoringEnabled:", device_noop1),
             ("isProximityMonitoringEnabled", device_bool_no),
+            ("proximityState", device_bool_no),
             ("setProximityMonitoringEnabled:", device_noop1),
         ],
     },

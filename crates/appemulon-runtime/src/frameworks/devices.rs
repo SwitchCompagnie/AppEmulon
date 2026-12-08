@@ -1025,7 +1025,85 @@ fn geocoder_is_geocoding(m: &mut Machine) {
     m.ret_bool(r);
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct HeadingData {
+    pub magnetic: f64,
+    pub true_heading: f64,
+    pub accuracy: f64,
+    pub raw: [f64; 3],
+    pub timestamp: f64,
+}
+
+fn heading(m: &Machine, this: Id) -> HeadingData {
+    m.objc.host::<HeadingData>(this).map(|h| HeadingData { raw: h.raw, ..*h }).unwrap_or(HeadingData { accuracy: -1.0, true_heading: -1.0, ..HeadingData::default() })
+}
+
+fn heading_magnetic(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = heading(m, this).magnetic;
+    m.ret_f64(r);
+}
+
+fn heading_true(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = heading(m, this).true_heading;
+    m.ret_f64(r);
+}
+
+fn heading_accuracy(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = heading(m, this).accuracy;
+    m.ret_f64(r);
+}
+
+fn heading_x(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = heading(m, this).raw[0];
+    m.ret_f64(r);
+}
+
+fn heading_y(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = heading(m, this).raw[1];
+    m.ret_f64(r);
+}
+
+fn heading_z(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = heading(m, this).raw[2];
+    m.ret_f64(r);
+}
+
+fn heading_timestamp(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let t = heading(m, this).timestamp;
+    let d = crate::foundation::date::new_date(m, t);
+    let r = autorelease(m, d);
+    m.ret_u32(r);
+}
+
+fn heading_copy(m: &mut Machine) {
+    let (this, _sel, _zone): (Id, Sel, u32) = m.args();
+    let r = objc::retain(m, this);
+    m.ret_u32(r);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "CLHeading",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("magneticHeading", heading_magnetic),
+            ("trueHeading", heading_true),
+            ("headingAccuracy", heading_accuracy),
+            ("x", heading_x),
+            ("y", heading_y),
+            ("z", heading_z),
+            ("timestamp", heading_timestamp),
+            ("copyWithZone:", heading_copy),
+        ],
+    },
     ClassTemplate {
         name: "CLGeocoder",
         superclass: Some("NSObject"),

@@ -123,6 +123,8 @@ struct TimeObserver {
     interval: f64,
     block: GuestPtr,
     last: f64,
+    #[serde(default)]
+    boundaries: Vec<f64>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1159,7 +1161,39 @@ fn player_add_periodic(m: &mut Machine) {
     let cls = objc::class_named(m, "NSObject");
     let token = alloc_object(m, cls);
     let last = f64::NEG_INFINITY;
-    player(m, this).observers.push(TimeObserver { token, interval, block: b, last });
+    player(m, this).observers.push(TimeObserver { token, interval, block: b, last, boundaries: Vec::new() });
+    let r = autorelease(m, token);
+    objc::retain(m, r);
+    m.ret_u32(r);
+}
+
+fn player_add_boundary(m: &mut Machine) {
+    let (this, _sel, times, queue, block): (Id, Sel, Id, GuestPtr, GuestPtr) = m.args();
+    let main = crate::libc::dispatch::main_queue(m);
+    if queue != 0 && queue != main {
+        m.crash("-[AVPlayer addBoundaryTimeObserverForTimes:queue:usingBlock:] on a queue other than the main queue is not implemented");
+    }
+    let items = crate::foundation::array::items_of(m, times);
+    let mut boundaries = Vec::new();
+    for v in items {
+        let bytes = m.objc.host::<crate::foundation::value::ValueData>(v).map(|d| d.bytes.clone()).unwrap_or_default();
+        if bytes.len() < 16 {
+            m.crash("-[AVPlayer addBoundaryTimeObserverForTimes:queue:usingBlock:] with a time that is not an NSValue holding a CMTime");
+        }
+        let value = i64::from_le_bytes(bytes[0..8].try_into().expect("cmtime value"));
+        let timescale = i32::from_le_bytes(bytes[8..12].try_into().expect("cmtime timescale"));
+        let flags = u32::from_le_bytes(bytes[12..16].try_into().expect("cmtime flags"));
+        let t = seconds_of(value, timescale, flags);
+        if t.is_finite() {
+            boundaries.push(t);
+        }
+    }
+    let it = player(m, this).item;
+    let last = if it == NIL { 0.0 } else { item_time(m, it) };
+    let b = crate::libc::blocks::copy_block(m, block);
+    let cls = objc::class_named(m, "NSObject");
+    let token = alloc_object(m, cls);
+    player(m, this).observers.push(TimeObserver { token, interval: f64::NAN, block: b, last, boundaries });
     let r = autorelease(m, token);
     objc::retain(m, r);
     m.ret_u32(r);
@@ -1331,7 +1365,16 @@ pub fn tick(m: &mut Machine) {
         }
         let t = item_time(m, it);
         let playing = player(m, obj).rate != 0.0;
-        let observers: Vec<(usize, f64, f64, GuestPtr)> = player(m, obj).observers.iter().enumerate().map(|(i, o)| (i, o.interval, o.last, o.block)).collect();
+        let crossings: Vec<(usize, bool, GuestPtr)> = player(m, obj).observers.iter().enumerate().filter(|(_, o)| !o.boundaries.is_empty()).map(|(i, o)| (i, playing && o.boundaries.iter().any(|b| *b > o.last && *b <= t), o.block)).collect();
+        for (i, crossed, block) in crossings {
+            if let Some(o) = player(m, obj).observers.get_mut(i) {
+                o.last = t;
+            }
+            if crossed {
+                crate::foundation::runloop::call_block_later(m, block, &[]);
+            }
+        }
+        let observers: Vec<(usize, f64, f64, GuestPtr)> = player(m, obj).observers.iter().enumerate().filter(|(_, o)| o.boundaries.is_empty()).map(|(i, o)| (i, o.interval, o.last, o.block)).collect();
         for (i, interval, last, block) in observers {
             if playing && (last == f64::NEG_INFINITY || (t - last).abs() >= interval.max(0.001)) {
                 if let Some(o) = player(m, obj).observers.get_mut(i) {
@@ -1791,6 +1834,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("actionAtItemEnd", player_action_at_end),
             ("setActionAtItemEnd:", player_set_action_at_end),
             ("addPeriodicTimeObserverForInterval:queue:usingBlock:", player_add_periodic),
+            ("addBoundaryTimeObserverForTimes:queue:usingBlock:", player_add_boundary),
             ("removeTimeObserver:", player_remove_observer),
             ("dealloc", player_dealloc),
         ],
