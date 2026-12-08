@@ -36,6 +36,7 @@ pub mod image;
 pub mod imageview;
 pub mod layer;
 pub mod navigation;
+pub mod orientation;
 pub mod nib;
 pub mod picker;
 pub mod scroll;
@@ -209,6 +210,8 @@ pub struct State {
     pub glk_pending: Vec<Id>,
     pub first_responder: Id,
     pub device_orientation: i32,
+    #[serde(default)]
+    pub user_orientation: Option<i32>,
     pub orientation_notifications: u32,
     pub identifier_manager: Id,
     pub value_transformers: std::collections::BTreeMap<String, Id>,
@@ -630,7 +633,7 @@ pub fn ext_forget(m: &mut Machine, id: Id) {
 }
 
 pub fn is_landscape(m: &Machine) -> bool {
-    matches!(m.fw.uikit.device_orientation, 3 | 4)
+    orientation::is_landscape(m.fw.uikit.device_orientation)
 }
 
 pub fn set_device_orientation(m: &mut Machine, o: i32) {
@@ -651,8 +654,12 @@ pub fn set_device_orientation(m: &mut Machine, o: i32) {
 }
 
 pub fn display_size(m: &Machine) -> (f32, f32) {
+    display_size_in(m.fw.uikit.device_orientation)
+}
+
+pub fn display_size_in(device_orientation: i32) -> (f32, f32) {
     let b = screen_bounds();
-    if is_landscape(m) {
+    if orientation::is_landscape(device_orientation) {
         (b.h, b.w)
     } else {
         (b.w, b.h)

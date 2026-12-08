@@ -909,7 +909,7 @@ fn window_add_subview(m: &mut Machine) {
     if first {
         m.fw.uikit.rotating_windows.insert(this, vc);
         let o = m.fw.uikit.status_bar_orientation;
-        if !super::app::adopt_supported_orientation(m, vc, this) && o != 1 && super::controller::supports(m, vc, o) {
+        if !super::orientation::adopt_supported(m, vc, this) && o != 1 && super::controller::supports(m, vc, o) {
             super::controller::fit_to_window(m, vc, this);
         }
         super::controller::appear(m, vc, true, false);

@@ -230,26 +230,7 @@ fn enabled_remote_types(m: &mut Machine) {
 
 fn set_status_bar_orientation(m: &mut Machine) {
     let (_this, _sel, o): (Id, Sel, i32) = m.args();
-    apply_status_bar_orientation(m, o);
-}
-
-pub fn apply_status_bar_orientation(m: &mut Machine, o: i32) {
-    m.fw.uikit.status_bar_orientation = o;
-    let device = m.fw.uikit.device_orientation;
-    if o != device && (1..=4).contains(&o) && super::app::saved_orientation(m).is_none() {
-        super::set_device_orientation(m, o);
-    }
-    if !(1..=4).contains(&o) {
-        return;
-    }
-    let mut pairs: Vec<(Id, Id)> = m.fw.uikit.root_controllers.iter().map(|(w, v)| (*w, *v)).collect();
-    pairs.extend(m.fw.uikit.rotating_windows.iter().map(|(w, v)| (*w, *v)));
-    for (win, vc) in pairs {
-        let from = super::controller::links(m, vc).orientation;
-        if from != 0 && from != o && super::controller::supports(m, vc, o) {
-            super::app::rotate_controller(m, vc, win, from, o);
-        }
-    }
+    super::orientation::set_interface(m, o);
 }
 
 fn status_bar_frame(m: &mut Machine) {

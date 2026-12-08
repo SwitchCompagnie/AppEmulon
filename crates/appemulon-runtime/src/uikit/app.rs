@@ -1,5 +1,5 @@
 use crate::foundation::{notification, string};
-use crate::objc::{self, alloc_object, msg, msg_class, responds_to, ClassTemplate, Class, Id, Sel, NIL};
+use crate::objc::{self, alloc_object, msg, responds_to, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
@@ -137,7 +137,7 @@ fn pump_events(m: &mut Machine) {
             }
             appemulon_host::HostEvent::Text(t) => super::textinput::insert_text(m, &t),
             appemulon_host::HostEvent::Key(k) => super::textinput::key(m, k),
-            appemulon_host::HostEvent::RotateDevice => rotate_device(m),
+            appemulon_host::HostEvent::RotateDevice => super::orientation::turn_by_hand(m),
             appemulon_host::HostEvent::Pad(input) => crate::frameworks::gamecontroller::handle_input(m, input),
             appemulon_host::HostEvent::Quit => terminate(m),
         }
@@ -164,32 +164,6 @@ fn pump_phone(m: &mut Machine, events: &mut Vec<appemulon_host::HostEvent>) {
     if let Some(host) = m.fw.uikit.host.as_mut() {
         host.set_touch_points(points);
     }
-}
-
-fn orientation_file(m: &Machine) -> std::path::PathBuf {
-    let mut name = m.bundle.sandbox.as_os_str().to_owned();
-    name.push(".orientation");
-    std::path::PathBuf::from(name)
-}
-
-pub fn saved_orientation(m: &Machine) -> Option<i32> {
-    let v: i32 = std::fs::read_to_string(orientation_file(m)).ok()?.trim().parse().ok()?;
-    (1..=4).contains(&v).then_some(v)
-}
-
-fn rotate_device(m: &mut Machine) {
-    let next = match m.fw.uikit.device_orientation {
-        1 => 4,
-        4 => 2,
-        2 => 3,
-        _ => 1,
-    };
-    super::set_device_orientation(m, next);
-    let _ = std::fs::write(orientation_file(m), next.to_string());
-    let device = msg_class(m, "UIDevice", "currentDevice", &[]);
-    let n = string::get_or_constant(m, "UIDeviceOrientationDidChangeNotification");
-    let note = notification::new_notification(m, n, device, NIL);
-    notification::post(m, note);
 }
 
 fn post(m: &mut Machine, name: &str) {
@@ -235,25 +209,6 @@ pub fn set_badge(m: &mut Machine, n: i32) {
     }
 }
 
-fn orientation_code(name: &str) -> i32 {
-    match name {
-        "UIInterfaceOrientationLandscapeRight" => 3,
-        "UIInterfaceOrientationLandscapeLeft" => 4,
-        "UIInterfaceOrientationPortraitUpsideDown" => 2,
-        _ => 1,
-    }
-}
-
-fn plist_orientations(m: &Machine) -> Vec<i32> {
-    m.bundle
-        .info
-        .get(device_key("UISupportedInterfaceOrientations"))
-        .or_else(|| m.bundle.info.get("UISupportedInterfaceOrientations"))
-        .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_string().map(orientation_code)).collect())
-        .unwrap_or_default()
-}
-
 fn app_supported_orientations_for_window(m: &mut Machine) {
     let (this, _sel, window): (Id, Sel, Id) = m.args();
     let delegate = m.fw.uikit.delegate;
@@ -262,88 +217,8 @@ fn app_supported_orientations_for_window(m: &mut Machine) {
         m.ret_u32(r);
         return;
     }
-    let listed = plist_orientations(m);
-    let r = if listed.is_empty() {
-        if super::device() == super::Device::IPad { 0x1e } else { 0x1a }
-    } else {
-        listed.iter().fold(0u32, |acc, o| acc | (1 << o))
-    };
+    let r = super::orientation::supported_mask(m);
     m.ret_u32(r);
-}
-
-fn settle_root_orientation(m: &mut Machine) {
-    let roots: Vec<(Id, Id)> = m.fw.uikit.root_controllers.iter().map(|(w, vc)| (*w, *vc)).collect();
-    let Some((win, vc)) = roots.into_iter().find(|(_, vc)| *vc != NIL) else {
-        return;
-    };
-    adopt_supported_orientation(m, vc, win);
-}
-
-pub fn adopt_supported_orientation(m: &mut Machine, vc: Id, win: Id) -> bool {
-    let current = m.fw.uikit.status_bar_orientation;
-    if super::controller::supports(m, vc, current) {
-        return false;
-    }
-    let mut candidates = plist_orientations(m);
-    if candidates.is_empty() {
-        candidates = vec![3, 4, 2];
-    }
-    let Some(o) = candidates.into_iter().find(|o| super::controller::supports(m, vc, *o)) else {
-        return false;
-    };
-    m.fw.uikit.status_bar_orientation = o;
-    if saved_orientation(m).is_none() {
-        super::set_device_orientation(m, o);
-    }
-    rotate_controller(m, vc, win, current, o);
-    true
-}
-
-pub fn reorient_root(m: &mut Machine, vc: Id) {
-    let win = m.fw.uikit.root_controllers.iter().chain(m.fw.uikit.rotating_windows.iter()).find(|(_, v)| **v == vc).map(|(w, _)| *w);
-    let Some(win) = win else { return };
-    let current = match super::controller::links(m, vc).orientation {
-        0 => 1,
-        o => o,
-    };
-    let o = m.fw.uikit.status_bar_orientation;
-    if super::controller::supports(m, vc, o) {
-        if current != o {
-            rotate_controller(m, vc, win, current, o);
-        }
-    } else {
-        adopt_supported_orientation(m, vc, win);
-    }
-}
-
-pub fn rotate_controller(m: &mut Machine, vc: Id, win: Id, from: i32, o: i32) {
-    msg(m, vc, "willRotateToInterfaceOrientation:duration:", &[o as u32, 0, 0]);
-    super::controller::fit_to_window(m, vc, win);
-    msg(m, vc, "willAnimateRotationToInterfaceOrientation:duration:", &[o as u32, 0, 0]);
-    let v = super::controller::view_of(m, vc);
-    if v != NIL {
-        super::view::layout_tree(m, v);
-    }
-    msg(m, vc, "didRotateFromInterfaceOrientation:", &[from as u32]);
-}
-
-fn initial_orientation(m: &Machine) -> i32 {
-    let list = m
-        .bundle
-        .info
-        .get(device_key("UISupportedInterfaceOrientations"))
-        .or_else(|| m.bundle.info.get("UISupportedInterfaceOrientations"))
-        .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_string().map(str::to_string)).collect::<Vec<_>>())
-        .unwrap_or_default();
-    let initial = m.bundle.string(device_key("UIInterfaceOrientation")).or_else(|| m.bundle.string("UIInterfaceOrientation")).map(str::to_string);
-    let pick = initial.or_else(|| if list.iter().any(|o| o == "UIInterfaceOrientationPortrait") { None } else { list.first().cloned() });
-    match pick.as_deref() {
-        Some("UIInterfaceOrientationLandscapeRight") => 3,
-        Some("UIInterfaceOrientationLandscapeLeft") => 4,
-        Some("UIInterfaceOrientationPortraitUpsideDown") => 2,
-        _ => 1,
-    }
 }
 
 fn app_handles_launch(m: &mut Machine, app: Id) -> bool {
@@ -359,7 +234,7 @@ fn app_handles_launch(m: &mut Machine, app: Id) -> bool {
     })
 }
 
-fn device_key(base: &str) -> &'static str {
+pub fn device_key(base: &str) -> &'static str {
     let ipad = super::device() == super::Device::IPad;
     match (base, ipad) {
         ("NSMainNibFile", true) => "NSMainNibFile~ipad",
@@ -376,13 +251,8 @@ fn main_nib_name(m: &Machine) -> Option<String> {
 }
 
 fn launch_display(m: &mut Machine) -> (i32, u32, u32) {
-    let saved = (m.fw.uikit.device_orientation, m.fw.uikit.status_bar_orientation);
-    let orientation = initial_orientation(m);
-    m.fw.uikit.device_orientation = saved_orientation(m).unwrap_or(orientation);
-    m.fw.uikit.status_bar_orientation = orientation;
-    let device = m.fw.uikit.device_orientation;
-    let (dw, dh) = super::display_size(m);
-    (m.fw.uikit.device_orientation, m.fw.uikit.status_bar_orientation) = saved;
+    let device = super::orientation::launch_device(m);
+    let (dw, dh) = super::display_size_in(device);
     (device, (dw * super::screen_scale()) as u32, (dh * super::screen_scale()) as u32)
 }
 
@@ -418,9 +288,7 @@ pub fn keep_alive(m: &mut Machine) {
 
 pub fn ui_application_main(m: &mut Machine) {
     let (_argc, _argv, principal, delegate_name): (i32, GuestPtr, Id, Id) = m.args();
-    let orientation = initial_orientation(m);
-    m.fw.uikit.device_orientation = saved_orientation(m).unwrap_or(orientation);
-    m.fw.uikit.status_bar_orientation = orientation;
+    super::orientation::start(m);
     open_host_window(m);
     let (dw, dh) = super::display_size(m);
     let (w, h) = ((dw * super::screen_scale()) as u32, (dh * super::screen_scale()) as u32);
@@ -497,7 +365,7 @@ pub fn ui_application_main(m: &mut Machine) {
     if storyboard_window != NIL && !m.fw.uikit.windows.contains(&storyboard_window) {
         msg(m, storyboard_window, "makeKeyAndVisible", &[]);
     }
-    settle_root_orientation(m);
+    super::orientation::settle_root(m);
     post(m, "UIApplicationDidFinishLaunchingNotification");
     if responds_to(m, delegate, "applicationDidBecomeActive:") {
         msg(m, delegate, "applicationDidBecomeActive:", &[app]);
@@ -551,7 +419,7 @@ fn app_status_bar_orientation(m: &mut Machine) {
 
 fn app_set_status_bar_orientation(m: &mut Machine) {
     let (_this, _sel, o, _animated): (Id, Sel, i32, bool) = m.args();
-    super::application::apply_status_bar_orientation(m, o);
+    super::orientation::set_interface(m, o);
 }
 
 fn app_status_bar_orientation_duration(m: &mut Machine) {

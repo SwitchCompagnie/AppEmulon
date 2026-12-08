@@ -57,7 +57,7 @@ pub fn landscape_turn(d: &Dictionary) -> Option<bool> {
     let initial = d.get("UIInterfaceOrientation").and_then(|v| v.as_string()).unwrap_or("");
     let pick = if initial.contains("Landscape") {
         initial.to_string()
-    } else if !listed.is_empty() && listed.iter().all(|o| o.contains("Landscape")) {
+    } else if initial.is_empty() && listed.first().is_some_and(|o| o.contains("Landscape")) {
         listed[0].clone()
     } else {
         return None;
@@ -199,6 +199,9 @@ mod tests {
         d.insert("UISupportedInterfaceOrientations".into(), Value::Array(vec![Value::String("UIInterfaceOrientationPortrait".into())]));
         d.remove("UIInterfaceOrientation");
         assert_eq!(landscape_turn(&d), None);
+        let mixed = ["UIInterfaceOrientationLandscapeRight", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationPortrait"];
+        d.insert("UISupportedInterfaceOrientations".into(), Value::Array(mixed.iter().map(|s| Value::String(s.to_string())).collect()));
+        assert_eq!(landscape_turn(&d), Some(false));
     }
 
     #[test]

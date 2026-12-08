@@ -1172,7 +1172,7 @@ fn active_input_modes(m: &mut Machine) {
 
 fn input_mode_primary_language(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
-    let tag = crate::foundation::locale::LOCALE_ID.replace('_', "-");
+    let tag = crate::foundation::locale::locale_id(m).replace('_', "-");
     let r = new_autoreleased(m, &tag);
     m.ret_u32(r);
 }
