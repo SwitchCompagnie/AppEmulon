@@ -212,6 +212,46 @@ fn class_add_method(m: &mut Machine) {
     m.ret_bool(true);
 }
 
+fn class_add_ivar(m: &mut Machine) {
+    let (cls, name, size, align_log2, types): (Class, GuestPtr, u32, u32, GuestPtr) = m.args();
+    let n = m.mem().cstr(name);
+    let ok = match m.objc.classes.get(&cls) {
+        Some(c) => !c.is_meta && m.objc.class_by_name.get(&c.name) != Some(&cls) && !c.ivars.iter().any(|i| i.name == n) && align_log2 < 16,
+        None => false,
+    };
+    if !ok {
+        m.ret_bool(false);
+        return;
+    }
+    let align = 1u32 << align_log2;
+    let (start, ro) = m.objc.classes.get(&cls).map(|c| (c.instance_size, c.ro)).unwrap_or((4, 0));
+    let offset = (start + align - 1) & !(align - 1);
+    let offset_ptr = m.alloc_static(4);
+    m.mem_mut().write_u32(offset_ptr, offset);
+    let name_ptr = m.alloc_static_cstr(&n);
+    let t = if types == 0 { String::new() } else { m.mem().cstr(types) };
+    let type_ptr = m.alloc_static_cstr(&t);
+    let handle = m.alloc_static(20);
+    for (i, v) in [offset_ptr, name_ptr, type_ptr, align_log2, size].iter().enumerate() {
+        m.mem_mut().write_u32(handle + i as u32 * 4, *v);
+    }
+    if let Some(c) = m.objc.classes.get_mut(&cls) {
+        c.ivars.push(super::Ivar { name: n, offset_ptr, handle });
+        c.instance_size = offset + size;
+    }
+    if ro != 0 {
+        m.mem_mut().write_u32(ro + 8, offset + size);
+    }
+    m.ret_bool(true);
+}
+
+fn dealloc_on_main_thread_helper(m: &mut Machine) {
+    let (obj,): (Id,) = m.args();
+    if obj != 0 {
+        super::msg(m, obj, "dealloc", &[]);
+    }
+}
+
 fn class_get_instance_method(m: &mut Machine) {
     let (cls, sel): (Class, Sel) = m.args();
     let r = m.objc.find_method(cls, sel).map(|x| x.handle).unwrap_or(0);
@@ -1341,6 +1381,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
         objc_retain_autoreleased_return_value,
     ),
     ("_objc_storeStrong", objc_store_strong),
+    ("_class_addIvar", class_add_ivar),
+    ("__objc_deallocOnMainThreadHelper", dealloc_on_main_thread_helper),
     ("_objc_unsafeClaimAutoreleasedReturnValue", objc_unsafe_claim_autoreleased_return_value),
     ("_objc_getProperty", objc_get_property),
     ("_objc_setProperty", objc_set_property),
@@ -1435,6 +1477,25 @@ mod tests {
         let t = super::encoded_types(b"v24@0:4{CGRect={CGPoint=ff}{CGSize=ff}}8");
         assert_eq!(t[0], b"v".to_vec());
         assert_eq!(t[3], b"{CGRect={CGPoint=ff}{CGSize=ff}}".to_vec());
+    }
+
+    #[test]
+    fn class_add_ivar_before_registration() {
+        let mut b = Bench::new();
+        let base = b.cstr("NSObject");
+        let base = b.call_u32("_objc_getClass", &[base]);
+        let name = b.cstr("BenchIvarHolder");
+        let cls = b.call_u32("_objc_allocateClassPair", &[base, name, 0]);
+        let iv = b.cstr("_score");
+        let ty = b.cstr("d");
+        assert_eq!(b.call_u32("_class_addIvar", &[cls, iv, 8, 3, ty]) & 0xff, 1);
+        assert_eq!(b.call_u32("_class_addIvar", &[cls, iv, 8, 3, ty]) & 0xff, 0);
+        b.call_u32("_objc_registerClassPair", &[cls]);
+        let other = b.cstr("_late");
+        assert_eq!(b.call_u32("_class_addIvar", &[cls, other, 4, 2, ty]) & 0xff, 0);
+        let h = b.call_u32("_class_getInstanceVariable", &[cls, iv]);
+        assert_eq!(b.call_u32("_ivar_getOffset", &[h]), 8);
+        assert_eq!(b.call_u32("_class_getInstanceSize", &[cls]), 16);
     }
 
     #[test]

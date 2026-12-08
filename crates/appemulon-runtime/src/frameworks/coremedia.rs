@@ -476,6 +476,10 @@ fn sample_dealloc(m: &mut Machine) {
         objc::release(m, b);
     }
     drop_attachments(m, this);
+    let arr = crate::uikit::ext_take::<SampleAttachments>(m, this).map(|a| a.array).unwrap_or(NIL);
+    if arr != NIL {
+        objc::release(m, arr);
+    }
     objc::free_object(m, this);
 }
 
@@ -739,6 +743,47 @@ fn timebase_get_rate(m: &mut Machine) {
     let (t,): (Id,) = m.args();
     let r = m.objc.host::<TimebaseData>(t).map(|d| d.rate).unwrap_or(0.0);
     m.ret_f64(r);
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct SampleAttachments {
+    array: Id,
+}
+
+fn get_sample_attachments_array(m: &mut Machine) {
+    let (sb, create): (Id, u32) = m.args();
+    if sb == NIL {
+        m.ret_u32(NIL);
+        return;
+    }
+    let existing = crate::uikit::ext_get::<SampleAttachments>(m, sb).map(|a| a.array).unwrap_or(NIL);
+    if existing != NIL || create & 0xff == 0 {
+        m.ret_u32(existing);
+        return;
+    }
+    let n = sample_mut(m, sb).timing.len().max(1);
+    let dicts: Vec<Id> = (0..n).map(|_| objc::msg_class(m, "NSMutableDictionary", "new", &[])).collect();
+    let a = crate::foundation::array::new_array(m, &dicts);
+    for d in dicts {
+        objc::release(m, d);
+    }
+    crate::uikit::ext::<SampleAttachments>(m, sb).array = a;
+    m.ret_u32(a);
+}
+
+fn get_audio_packet_descriptions_ptr(m: &mut Machine) {
+    let (sb, out, size): (Id, GuestPtr, GuestPtr) = m.args();
+    if sb == NIL {
+        m.ret_i32(-12731);
+        return;
+    }
+    if out != 0 {
+        m.mem_mut().write_u32(out, 0);
+    }
+    if size != 0 {
+        m.mem_mut().write_u32(size, 0);
+    }
+    m.ret_i32(0);
 }
 
 fn block_get_data_length(m: &mut Machine) {
@@ -1297,6 +1342,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CMSampleBufferGetDataBuffer", get_data_buffer),
     ("_CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer", get_audio_buffer_list),
     ("_CMBlockBufferGetDataLength", block_get_data_length),
+    ("_CMSampleBufferGetSampleAttachmentsArray", get_sample_attachments_array),
+    ("_CMSampleBufferGetAudioStreamPacketDescriptionsPtr", get_audio_packet_descriptions_ptr),
     ("_CMBlockBufferCreateEmpty", block_create_empty),
     ("_CMBlockBufferAppendMemoryBlock", block_append_memory_block),
     ("_CMClockGetHostTimeClock", clock_get_host_time_clock),

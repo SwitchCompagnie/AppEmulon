@@ -68,6 +68,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFRunLoopRemoveTimer", run_loop_remove_timer),
     ("_CFRunLoopContainsTimer", run_loop_contains_timer),
     ("_CFRunLoopTimerCreate", timer_create),
+    ("_CFRunLoopTimerCreateWithHandler", timer_create_with_handler),
     ("_CFRunLoopAddTimer", run_loop_add_timer),
     ("_CFRunLoopTimerInvalidate", timer_invalidate),
     ("_CFRunLoopTimerSetNextFireDate", timer_set_next_fire),
@@ -241,6 +242,8 @@ pub struct TimerCallout {
     callout: GuestPtr,
     info: GuestPtr,
     release: GuestPtr,
+    #[serde(default)]
+    block: bool,
 }
 
 fn absolute_now() -> f64 {
@@ -255,7 +258,23 @@ fn timer_create(m: &mut Machine) {
     }
     let tcls = objc::class_named(m, "__CFRunLoopTimerCallout");
     let target = alloc_object(m, tcls);
-    m.objc.set_host(target, TimerCallout { callout, info, release });
+    m.objc.set_host(target, TimerCallout { callout, info, release, block: false });
+    let t = new_cf_timer(m, target, fire, interval);
+    m.ret_u32(t);
+}
+
+fn timer_create_with_handler(m: &mut Machine) {
+    let (_alloc, fire, interval, _flags, _order, handler): (GuestPtr, f64, f64, u32, i32, GuestPtr) = m.args();
+    let b = crate::libc::blocks::copy_block(m, handler);
+    let invoke = m.mem().read_u32(b + 12);
+    let tcls = objc::class_named(m, "__CFRunLoopTimerCallout");
+    let target = alloc_object(m, tcls);
+    m.objc.set_host(target, TimerCallout { callout: invoke, info: b, release: 0, block: true });
+    let t = new_cf_timer(m, target, fire, interval);
+    m.ret_u32(t);
+}
+
+fn new_cf_timer(m: &mut Machine, target: Id, fire: f64, interval: f64) -> Id {
     let cls = objc::class_named(m, "NSTimer");
     let t = alloc_object(m, cls);
     let fire_at = m.now_seconds() + (fire - absolute_now()).max(0.0);
@@ -276,19 +295,25 @@ fn timer_create(m: &mut Machine) {
             tolerance: 0.0,
         },
     );
-    m.ret_u32(t);
+    t
 }
 
 fn callout_fire(m: &mut Machine) {
     let (this, _sel, timer): (Id, Sel, Id) = m.args();
-    let Some((f, info)) = m.objc.host::<TimerCallout>(this).map(|c| (c.callout, c.info)) else { return };
-    m.call_guest(f, &[timer, info]);
+    let Some((f, info, block)) = m.objc.host::<TimerCallout>(this).map(|c| (c.callout, c.info, c.block)) else { return };
+    if block {
+        m.call_guest(f, &[info, timer]);
+    } else {
+        m.call_guest(f, &[timer, info]);
+    }
 }
 
 fn callout_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some((info, release)) = m.objc.host::<TimerCallout>(this).map(|c| (c.info, c.release)) {
-        if release != 0 {
+    if let Some((info, release, block)) = m.objc.host::<TimerCallout>(this).map(|c| (c.info, c.release, c.block)) {
+        if block {
+            crate::libc::blocks::release_block(m, info);
+        } else if release != 0 {
             m.call_guest(release, &[info]);
         }
     }

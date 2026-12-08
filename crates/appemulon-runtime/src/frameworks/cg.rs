@@ -2628,6 +2628,7 @@ fn image_dealloc(m: &mut Machine) {
     if let Some(p) = m.fw.cg.image_providers.remove(&this) {
         objc::release(m, p);
     }
+    crate::uikit::ext_take::<ImageRendering>(m, this);
     free_object(m, this);
 }
 
