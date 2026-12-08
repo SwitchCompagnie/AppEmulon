@@ -84,11 +84,22 @@ impl Coverage {
     }
 
     pub fn finish(&self) -> Vec<u8> {
+        self.resolve(|w| w.abs().min(1.0))
+    }
+
+    pub fn finish_even_odd(&self) -> Vec<u8> {
+        self.resolve(|w| {
+            let a = w.abs() % 2.0;
+            if a > 1.0 { 2.0 - a } else { a }
+        })
+    }
+
+    fn resolve(&self, cover: impl Fn(f32) -> f32) -> Vec<u8> {
         let mut out = vec![0u8; self.w * self.h];
         let mut acc = 0.0f32;
         for (i, o) in out.iter_mut().enumerate() {
             acc += self.acc[i];
-            *o = (acc.abs().min(1.0) * 255.0 + 0.5) as u8;
+            *o = (cover(acc) * 255.0 + 0.5) as u8;
         }
         out
     }

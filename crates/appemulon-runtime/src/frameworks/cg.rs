@@ -36,6 +36,59 @@ pub struct ImageData {
     pub gray: bool,
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ImageRendering {
+    set: bool,
+    interpolate: bool,
+    intent: u32,
+}
+
+fn image_rendering(m: &Machine, i: Id) -> (bool, u32) {
+    match crate::uikit::ext_get::<ImageRendering>(m, i).filter(|r| r.set) {
+        Some(r) => (r.interpolate, r.intent),
+        None => (true, 0),
+    }
+}
+
+fn image_should_interpolate(m: &mut Machine) {
+    let (i,): (Id,) = m.args();
+    let r = image_rendering(m, i).0;
+    m.ret_bool(r);
+}
+
+fn image_rendering_intent(m: &mut Machine) {
+    let (i,): (Id,) = m.args();
+    let r = image_rendering(m, i).1;
+    m.ret_u32(r);
+}
+
+fn image_decode(m: &mut Machine) {
+    let (_i,): (Id,) = m.args();
+    m.ret_u32(0);
+}
+
+fn bitmap_context_bits_per_pixel(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let r = m.objc.host::<ContextData>(c).map(|d| match (d.components, d.alpha_info) {
+        (0, _) => 8,
+        (n, 0) => n * 8,
+        (n, _) => (n + 1) * 8,
+    });
+    m.ret_u32(r.unwrap_or(0));
+}
+
+fn bitmap_context_bits_per_component(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let r = if m.objc.host::<ContextData>(c).is_some() { 8 } else { 0 };
+    m.ret_u32(r);
+}
+
+fn bitmap_context_bitmap_info(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let r = m.objc.host::<ContextData>(c).map(|d| d.alpha_info | if d.little { 0x2000 } else { 0 });
+    m.ret_u32(r.unwrap_or(0));
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct ColorSpaceData {
     pub components: u32,
@@ -1098,12 +1151,16 @@ fn snapshot_ctx(m: &Machine, c: Id) -> ContextData {
 }
 
 fn fill_polys(m: &mut Machine, c: Id, polys: &[Vec<(f32, f32)>], color: [f32; 4]) {
-    if let Some((x0, y0, bw, bh, alpha)) = rasterize(m, c, polys) {
+    fill_polys_rule(m, c, polys, color, false);
+}
+
+fn fill_polys_rule(m: &mut Machine, c: Id, polys: &[Vec<(f32, f32)>], color: [f32; 4], even_odd: bool) {
+    if let Some((x0, y0, bw, bh, alpha)) = rasterize_rule(m, c, polys, even_odd) {
         paint_mask(m, c, x0, y0, bw, bh, &alpha, color);
     }
 }
 
-fn rasterize(m: &Machine, c: Id, polys: &[Vec<(f32, f32)>]) -> Option<(i32, i32, usize, usize, Vec<u8>)> {
+fn rasterize_rule(m: &Machine, c: Id, polys: &[Vec<(f32, f32)>], even_odd: bool) -> Option<(i32, i32, usize, usize, Vec<u8>)> {
     let snap = snapshot_ctx(m, c);
     let (w, h) = (snap.width as usize, snap.height as usize);
     let mut minx = f32::MAX;
@@ -1138,7 +1195,7 @@ fn rasterize(m: &Machine, c: Id, polys: &[Vec<(f32, f32)>]) -> Option<(i32, i32,
             cov.line(a.0 - x0 as f32, a.1 - y0 as f32, b.0 - x0 as f32, b.1 - y0 as f32);
         }
     }
-    let mut mask = cov.finish();
+    let mut mask = if even_odd { cov.finish_even_odd() } else { cov.finish() };
     let smooth = m.objc.host::<ContextData>(c).is_none_or(|d| d.allows_antialias && d.g().antialias);
     if !smooth {
         for v in mask.iter_mut() {
@@ -1357,6 +1414,15 @@ fn close_path(m: &mut Machine) {
 
 fn fill_path(m: &mut Machine) {
     let (c,): (Id,) = m.args();
+    fill_current_path(m, c, false);
+}
+
+fn eo_fill_path(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    fill_current_path(m, c, true);
+}
+
+fn fill_current_path(m: &mut Machine, c: Id, even_odd: bool) {
     let (polys, color) = {
         let ctx = ctx_mut(m, c);
         let polys = std::mem::take(&mut ctx.path);
@@ -1364,7 +1430,7 @@ fn fill_path(m: &mut Machine) {
         let f = ctx.g().fill;
         (polys, [f[0], f[1], f[2], f[3] * ctx.g().alpha])
     };
-    fill_polys(m, c, &polys, color);
+    fill_polys_rule(m, c, &polys, color, even_odd);
 }
 
 fn stroke_line_segments(m: &mut Machine) {
@@ -2000,29 +2066,30 @@ fn stroke_path(m: &mut Machine) {
 fn draw_path(m: &mut Machine) {
     let (c, mode): (Id, u32) = m.args();
     let lines = take_path(m, c);
-    if mode == 1 || mode == 4 {
-        m.crash("CGContextDrawPath with an even-odd fill mode is not implemented yet");
-    }
-    if mode == 0 || mode == 3 {
+    if matches!(mode, 0 | 1 | 3 | 4) {
         let color = {
             let ctx = ctx_mut(m, c);
             let f = ctx.g().fill;
             [f[0], f[1], f[2], f[3] * ctx.g().alpha]
         };
-        fill_polys(m, c, &lines, color);
+        fill_polys_rule(m, c, &lines, color, mode == 1 || mode == 4);
     }
-    if mode == 2 || mode == 3 {
+    if matches!(mode, 2 | 3 | 4) {
         stroke_device(m, c, &lines);
     }
 }
 
 fn clip_with(m: &mut Machine, c: Id, polys: &[Vec<(f32, f32)>]) {
+    clip_with_rule(m, c, polys, false);
+}
+
+fn clip_with_rule(m: &mut Machine, c: Id, polys: &[Vec<(f32, f32)>], even_odd: bool) {
     let (w, h) = {
         let ctx = ctx_mut(m, c);
         (ctx.width as usize, ctx.height as usize)
     };
     let mut mask = vec![0u8; w * h];
-    if let Some((x0, y0, bw, bh, a)) = rasterize(m, c, polys) {
+    if let Some((x0, y0, bw, bh, a)) = rasterize_rule(m, c, polys, even_odd) {
         for yy in 0..bh {
             for xx in 0..bw {
                 let (x, y) = (x0 as usize + xx, y0 as usize + yy);
@@ -2045,6 +2112,12 @@ fn clip_path(m: &mut Machine) {
     let (c,): (Id,) = m.args();
     let polys = take_path(m, c);
     clip_with(m, c, &polys);
+}
+
+fn eo_clip_path(m: &mut Machine) {
+    let (c,): (Id,) = m.args();
+    let polys = take_path(m, c);
+    clip_with_rule(m, c, &polys, true);
 }
 
 fn clip_to_rect(m: &mut Machine) {
@@ -2611,7 +2684,7 @@ fn convert_pixels(m: &mut Machine, bytes: &[u8], w: u32, h: u32, bpc: u32, bpp: 
 }
 
 fn image_create(m: &mut Machine) {
-    let (w, h, bpc, bpp, bpr, space, info, provider, decode, _interp, _intent): (u32, u32, u32, u32, u32, Id, u32, Id, GuestPtr, u32, u32) = m.args();
+    let (w, h, bpc, bpp, bpr, space, info, provider, decode, interp, intent): (u32, u32, u32, u32, u32, Id, u32, Id, GuestPtr, u32, u32) = m.args();
     if decode != 0 {
         m.crash("CGImageCreate with a decode array is not implemented yet");
     }
@@ -2622,6 +2695,7 @@ fn image_create(m: &mut Machine) {
     let comps = if space == NIL { 0 } else { space_comps(m, space) };
     let d = convert_pixels(m, &bytes, w, h, bpc, bpp, bpr, comps, info);
     let r = new_image(m, d);
+    *crate::uikit::ext::<ImageRendering>(m, r) = ImageRendering { set: true, interpolate: interp & 0xff != 0, intent };
     m.ret_u32(r);
 }
 
@@ -4093,7 +4167,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGContextStrokeRectWithWidth", stroke_rect_with_width),
     ("_CGContextStrokePath", stroke_path),
     ("_CGContextDrawPath", draw_path),
-    ("_CGContextEOFillPath", fill_path),
+    ("_CGContextEOFillPath", eo_fill_path),
+    ("_CGContextEOClip", eo_clip_path),
     ("_CGContextClip", clip_path),
     ("_CGContextClipToRect", clip_to_rect),
     ("_CGContextGetClipBoundingBox", clip_bounding_box),
@@ -4130,6 +4205,12 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGBitmapContextGetWidth", bitmap_context_get_width),
     ("_CGBitmapContextGetHeight", bitmap_context_get_height),
     ("_CGBitmapContextGetBytesPerRow", bitmap_context_get_bpr),
+    ("_CGBitmapContextGetBitsPerPixel", bitmap_context_bits_per_pixel),
+    ("_CGBitmapContextGetBitsPerComponent", bitmap_context_bits_per_component),
+    ("_CGBitmapContextGetBitmapInfo", bitmap_context_bitmap_info),
+    ("_CGImageGetShouldInterpolate", image_should_interpolate),
+    ("_CGImageGetRenderingIntent", image_rendering_intent),
+    ("_CGImageGetDecode", image_decode),
     ("_CGLayerCreateWithContext", layer_create),
     ("_CGLayerGetContext", layer_get_context),
     ("_CGLayerGetSize", layer_get_size),
@@ -4389,6 +4470,30 @@ mod tests {
     fn release_info(m: &mut crate::Machine) {
         let (info,): (u32,) = m.args();
         m.mem_mut().write_u32(info, 1);
+    }
+
+    #[test]
+    fn even_odd_fill_leaves_the_inner_square_empty() {
+        let mut b = Bench::new();
+        let space = b.call_u32("_CGColorSpaceCreateDeviceRGB", &[]);
+        let data = b.alloc(8 * 8 * 4);
+        b.m.mem_mut().fill(data, 0, 256);
+        let ctx = b.call_u32("_CGBitmapContextCreate", &[data, 8, 8, 8, 32, space, 1]);
+        assert_eq!(b.call_u32("_CGBitmapContextGetBitsPerPixel", &[ctx]), 32);
+        assert_eq!(b.call_u32("_CGBitmapContextGetBitmapInfo", &[ctx]), 1);
+        let f = |v: f32| v.to_bits();
+        b.call("_CGContextSetRGBFillColor", &[ctx, f(1.0), f(0.0), f(0.0), f(1.0)]);
+        b.call("_CGContextAddRect", &[ctx, f(0.0), f(0.0), f(8.0), f(8.0)]);
+        b.call("_CGContextAddRect", &[ctx, f(2.0), f(2.0), f(4.0), f(4.0)]);
+        b.call("_CGContextEOFillPath", &[ctx]);
+        let px = b.read(data, 256);
+        assert_eq!(px[0], 255);
+        assert_eq!(px[(4 * 8 + 4) * 4], 0);
+        b.call("_CGContextAddRect", &[ctx, f(0.0), f(0.0), f(8.0), f(8.0)]);
+        b.call("_CGContextAddRect", &[ctx, f(2.0), f(2.0), f(4.0), f(4.0)]);
+        b.call("_CGContextFillPath", &[ctx]);
+        let px = b.read(data, 256);
+        assert_eq!(px[(4 * 8 + 4) * 4], 255);
     }
 
     #[test]

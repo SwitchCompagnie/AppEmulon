@@ -81,6 +81,7 @@ pub mod mixer;
 pub mod openal;
 pub mod social;
 pub mod telephony;
+pub mod vimage;
 pub mod sqlite;
 pub mod zlib;
 pub mod watchconnectivity;
@@ -225,6 +226,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     gles::ES1_FUNCTIONS,
     cf::FUNCTIONS,
     cg::FUNCTIONS,
+    vimage::FUNCTIONS,
     coretext::FUNCTIONS,
     ctlayout::FUNCTIONS,
     cfattributed::FUNCTIONS,
