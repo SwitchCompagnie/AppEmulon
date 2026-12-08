@@ -472,7 +472,7 @@ fn file_identity(f: &File) -> Option<(u32, u64)> {
 }
 
 #[cfg(windows)]
-fn path_stat(path: &Path) -> Option<(std::fs::Metadata, Option<(u32, u64)>)> {
+pub(crate) fn path_stat(path: &Path) -> Option<(std::fs::Metadata, Option<(u32, u64)>)> {
     use std::os::windows::fs::OpenOptionsExt;
     let opened = std::fs::OpenOptions::new().access_mode(0).custom_flags(0x0200_0000).open(path);
     match opened.as_ref().map(|f| f.metadata()) {
@@ -489,7 +489,7 @@ fn file_identity(f: &File) -> Option<(u32, u64)> {
 }
 
 #[cfg(unix)]
-fn path_stat(path: &Path) -> Option<(std::fs::Metadata, Option<(u32, u64)>)> {
+pub(crate) fn path_stat(path: &Path) -> Option<(std::fs::Metadata, Option<(u32, u64)>)> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path).ok().map(|m| {
         let id = (m.dev() as u32, m.ino());
