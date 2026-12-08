@@ -383,6 +383,58 @@ pub struct FormatterData {
     padding: Option<(u32, char, usize)>,
 }
 
+pub fn cf_property(m: &mut Machine, f: Id, key: &str) -> Result<Id, String> {
+    let Some(d) = m.objc.host::<FormatterData>(f) else {
+        return Err(format!("CFNumberFormatterCopyProperty on {f:#x}, which is not a number formatter"));
+    };
+    let int = |m: &mut Machine, v: i64| super::number::new_number(m, NumberData::Int(v));
+    let text = |m: &mut Machine, s: &str| super::string::new_string(m, s);
+    let (min_f, max_f, min_i, code, symbol, grouping, pos, neg) = (d.min_fraction, d.max_fraction, d.min_integer, d.currency_code.clone(), d.currency_symbol.clone(), d.uses_grouping, d.positive.clone(), d.negative.clone());
+    Ok(match key {
+        "kCFNumberFormatterMinFractionDigitsKey" => int(m, min_f as i64),
+        "kCFNumberFormatterMaxFractionDigitsKey" => int(m, max_f as i64),
+        "kCFNumberFormatterMinIntegerDigitsKey" => int(m, min_i as i64),
+        "kCFNumberFormatterGroupingSizeKey" => int(m, 3),
+        "kCFNumberFormatterSecondaryGroupingSizeKey" => int(m, 0),
+        "kCFNumberFormatterDecimalSeparatorKey" | "kCFNumberFormatterCurrencyDecimalSeparatorKey" => text(m, "."),
+        "kCFNumberFormatterGroupingSeparatorKey" | "kCFNumberFormatterCurrencyGroupingSeparatorKey" => text(m, ","),
+        "kCFNumberFormatterMinusSignKey" => text(m, "-"),
+        "kCFNumberFormatterCurrencyCodeKey" => text(m, &code),
+        "kCFNumberFormatterCurrencySymbolKey" => text(m, symbol.as_deref().unwrap_or("$")),
+        "kCFNumberFormatterUseGroupingSeparatorKey" => super::number::new_number(m, NumberData::Bool(grouping)),
+        "kCFNumberFormatterPositivePrefixKey" => text(m, &pos.map(|p| p.0).unwrap_or_default()),
+        "kCFNumberFormatterPositiveSuffixKey" => text(m, &pos.map(|p| p.1).unwrap_or_default()),
+        "kCFNumberFormatterNegativePrefixKey" => text(m, &neg.map(|p| p.0).unwrap_or_else(|| "-".into())),
+        "kCFNumberFormatterNegativeSuffixKey" => text(m, &neg.map(|p| p.1).unwrap_or_default()),
+        k => return Err(format!("CFNumberFormatterCopyProperty({k}) is not implemented yet")),
+    })
+}
+
+pub fn cf_set_property(m: &mut Machine, f: Id, key: &str, value: Id) -> Result<(), String> {
+    let num = super::number::number_of(m, value).map(|n| n.as_f64());
+    let text = if value != NIL && objc::is_kind_of(m, value, "NSString") { Some(to_rust(m, value)) } else { None };
+    let Some(d) = m.objc.host_mut::<FormatterData>(f) else {
+        return Err(format!("CFNumberFormatterSetProperty on {f:#x}, which is not a number formatter"));
+    };
+    match (key, num, text) {
+        ("kCFNumberFormatterMinFractionDigitsKey", Some(v), _) => d.min_fraction = v as i32,
+        ("kCFNumberFormatterMaxFractionDigitsKey", Some(v), _) => d.max_fraction = v as i32,
+        ("kCFNumberFormatterMinIntegerDigitsKey", Some(v), _) => d.min_integer = v as usize,
+        ("kCFNumberFormatterUseGroupingSeparatorKey", Some(v), _) => d.uses_grouping = v != 0.0,
+        ("kCFNumberFormatterCurrencyCodeKey", _, Some(t)) => d.currency_code = t,
+        ("kCFNumberFormatterCurrencySymbolKey", _, Some(t)) => d.currency_symbol = Some(t),
+        ("kCFNumberFormatterPositivePrefixKey", _, Some(t)) => d.positive = Some((t, d.positive.clone().map(|p| p.1).unwrap_or_default())),
+        ("kCFNumberFormatterPositiveSuffixKey", _, Some(t)) => d.positive = Some((d.positive.clone().map(|p| p.0).unwrap_or_default(), t)),
+        ("kCFNumberFormatterNegativePrefixKey", _, Some(t)) => d.negative = Some((t, d.negative.clone().map(|p| p.1).unwrap_or_default())),
+        ("kCFNumberFormatterNegativeSuffixKey", _, Some(t)) => d.negative = Some((d.negative.clone().map(|p| p.0).unwrap_or_else(|| "-".into()), t)),
+        ("kCFNumberFormatterDecimalSeparatorKey" | "kCFNumberFormatterCurrencyDecimalSeparatorKey", _, Some(t)) if t == "." => {}
+        ("kCFNumberFormatterGroupingSeparatorKey" | "kCFNumberFormatterCurrencyGroupingSeparatorKey", _, Some(t)) if t == "," => {}
+        ("kCFNumberFormatterGroupingSizeKey", Some(v), _) if v == 3.0 => {}
+        (k, _, _) => return Err(format!("CFNumberFormatterSetProperty({k}) with this value is not implemented yet")),
+    }
+    Ok(())
+}
+
 fn formatter_init(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     m.objc.set_host(

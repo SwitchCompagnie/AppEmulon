@@ -839,6 +839,34 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path, recursive: bool) -> s
     }
 }
 
+fn fcopyfile(m: &mut Machine) {
+    let (from, to, _state, flags): (i32, i32, GuestPtr, u32) = m.args();
+    if flags & 8 == 0 {
+        m.ret_i32(0);
+        return;
+    }
+    let mut data = Vec::new();
+    let read = match m.fw.libc.fds.get_mut(&from) {
+        Some(super::posix::Fd::File(f)) => f.read_to_end(&mut data).is_ok(),
+        _ => false,
+    };
+    if !read {
+        super::set_errno(m, 9);
+        m.ret_i32(-1);
+        return;
+    }
+    let wrote = match m.fw.libc.fds.get_mut(&to) {
+        Some(super::posix::Fd::File(f)) => f.write_all(&data).is_ok(),
+        _ => false,
+    };
+    if !wrote {
+        super::set_errno(m, 9);
+        m.ret_i32(-1);
+        return;
+    }
+    m.ret_i32(0);
+}
+
 fn copyfile(m: &mut Machine) {
     let (a, b, _state, flags): (GuestPtr, GuestPtr, GuestPtr, u32) = m.args();
     let (Some(a), Some(b)) = (super::user_path(m, a), super::user_path(m, b)) else {
@@ -958,6 +986,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_unlink", remove),
     ("_rename", rename),
     ("_copyfile", copyfile),
+    ("_fcopyfile", fcopyfile),
     ("_tmpnam", tmpnam),
     ("_perror", perror),
     ("_freopen", freopen),

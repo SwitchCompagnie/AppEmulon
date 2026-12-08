@@ -506,6 +506,29 @@ fn msync(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn futimes(m: &mut Machine) {
+    let (fd, times): (i32, GuestPtr) = m.args();
+    let when = if times == 0 {
+        std::time::SystemTime::now()
+    } else {
+        let secs = m.mem().read_i32(times + 8) as i64;
+        let us = m.mem().read_i32(times + 12) as u64;
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs.max(0) as u64) + std::time::Duration::from_micros(us)
+    };
+    let r = match m.fw.libc.fds.get_mut(&fd) {
+        Some(super::posix::Fd::File(f)) => f.set_modified(when).map_err(|_| 1),
+        Some(_) => Err(45),
+        None => Err(9),
+    };
+    match r {
+        Ok(()) => m.ret_i32(0),
+        Err(e) => {
+            set_errno(m, e);
+            m.ret_i32(-1);
+        }
+    }
+}
+
 fn utimes(m: &mut Machine) {
     let (path, times): (GuestPtr, GuestPtr) = m.args();
     let Some(p) = super::user_path(m, path) else {
@@ -759,6 +782,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_munmap", munmap),
     ("_msync", msync),
     ("_utimes", utimes),
+    ("_futimes", futimes),
     ("_if_nametoindex", if_nametoindex),
     ("_if_indextoname", if_indextoname),
     ("_backtrace", backtrace),

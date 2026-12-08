@@ -69,6 +69,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFNumberCreate", number_create),
     ("_CFNumberFormatterCreate", number_formatter_create),
     ("_CFNumberFormatterCreateStringWithValue", number_formatter_create_string_with_value),
+    ("_CFNumberFormatterCopyProperty", number_formatter_copy_property),
+    ("_CFNumberFormatterSetProperty", number_formatter_set_property),
     ("_CFNumberFormatterGetValueFromString", number_formatter_value),
     ("_CFNumberCompare", number_compare),
 ];
@@ -201,6 +203,23 @@ fn number_formatter_create_string_with_value(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn number_formatter_copy_property(m: &mut Machine) {
+    let (f, key): (Id, Id) = m.args();
+    let k = crate::foundation::string::to_rust(m, key);
+    match crate::foundation::locale::cf_property(m, f, &k) {
+        Ok(v) => m.ret_u32(v),
+        Err(e) => m.crash(&e),
+    }
+}
+
+fn number_formatter_set_property(m: &mut Machine) {
+    let (f, key, value): (Id, Id, Id) = m.args();
+    let k = crate::foundation::string::to_rust(m, key);
+    if let Err(e) = crate::foundation::locale::cf_set_property(m, f, &k, value) {
+        m.crash(&e);
+    }
+}
+
 fn number_formatter_create(m: &mut Machine) {
     let (_alloc, locale, style): (GuestPtr, Id, u32) = m.args();
     let cls = objc::class_named(m, "NSNumberFormatter");
@@ -238,4 +257,28 @@ fn number_compare(m: &mut Machine) {
     let (a, b, _ctx): (Id, Id, GuestPtr) = m.args();
     let r = msg(m, a, "compare:", &[b]);
     m.ret_u32(r);
+}
+
+#[cfg(test)]
+mod formatter_property_tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn set_and_copy_fraction_digits_then_format() {
+        let mut b = Bench::new();
+        let f = b.call_u32("_CFNumberFormatterCreate", &[0, 0, 1]);
+        let key = b.string("kCFNumberFormatterMaxFractionDigitsKey");
+        let two = b.alloc(4);
+        b.write(two, &2i32.to_le_bytes());
+        let n = b.call_u32("_CFNumberCreate", &[0, 3, two]);
+        b.call("_CFNumberFormatterSetProperty", &[f, key, n]);
+        let got = b.call_u32("_CFNumberFormatterCopyProperty", &[f, key]);
+        let out = b.alloc(4);
+        b.call_u32("_CFNumberGetValue", &[got, 3, out]);
+        assert_eq!(b.read_u32(out), 2);
+        let v = b.alloc(8);
+        b.write(v, &3.14159f64.to_le_bytes());
+        let s = b.call_u32("_CFNumberFormatterCreateStringWithValue", &[0, f, 6, v]);
+        assert_eq!(crate::foundation::string::to_rust(&mut b.m, s), "3.14");
+    }
 }
