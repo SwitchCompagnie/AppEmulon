@@ -22,6 +22,8 @@ pub struct State {
     attachments: HashMap<Id, Vec<(Id, Id, u32)>>,
     #[serde(default)]
     blocks: HashMap<Id, Id>,
+    #[serde(default)]
+    host_clock: Id,
 }
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -615,6 +617,130 @@ fn get_audio_buffer_list(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn block_create_empty(m: &mut Machine) {
+    let (_alloc, _capacity, _flags, out): (GuestPtr, u32, u32, GuestPtr) = m.args();
+    if out == 0 {
+        m.ret_i32(-12702);
+        return;
+    }
+    let b = new_block(m, &[]);
+    m.mem_mut().write_u32(out, b);
+    m.ret_i32(0);
+}
+
+fn block_append_memory_block(m: &mut Machine) {
+    let (b, mem, block_len, allocator, _source, offset, data_len, _flags): (Id, GuestPtr, u32, GuestPtr, GuestPtr, u32, u32, u32) = m.args();
+    if b == NIL || offset.saturating_add(data_len) > block_len {
+        m.ret_i32(-12702);
+        return;
+    }
+    let added = if mem == 0 { vec![0u8; data_len as usize] } else { m.mem().bytes(mem + offset, data_len).to_vec() };
+    let (old, len) = block(m, b);
+    let mut bytes = m.mem().bytes(old, len).to_vec();
+    bytes.extend_from_slice(&added);
+    let data = m.heap.alloc((bytes.len() as u32).max(4));
+    m.mem_mut().write_bytes(data, &bytes);
+    m.heap.free(old);
+    m.objc.set_host(b, BlockData { data, len: bytes.len() as u32 });
+    let null_allocator = crate::dyld::lookup_existing(m, "_kCFAllocatorNull").map(|p| m.mem().read_u32(p)).unwrap_or(u32::MAX);
+    if mem != 0 && allocator != null_allocator {
+        crate::dyld::tail_call(m, "_free", &[mem]);
+        return;
+    }
+    m.ret_i32(0);
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct TimebaseData {
+    rate: f64,
+    anchor_time: f64,
+    anchor_clock: f64,
+}
+
+fn host_clock(m: &mut Machine) -> Id {
+    if m.fw.coremedia.host_clock == NIL {
+        let cls = objc::class_named(m, "CMClock");
+        let c = alloc_object(m, cls);
+        m.fw.coremedia.host_clock = c;
+    }
+    m.fw.coremedia.host_clock
+}
+
+fn clock_get_host_time_clock(m: &mut Machine) {
+    let r = host_clock(m);
+    m.ret_u32(r);
+}
+
+fn audio_clock_create(m: &mut Machine) {
+    let (_alloc, out): (GuestPtr, GuestPtr) = m.args();
+    if out == 0 {
+        m.ret_i32(-12745);
+        return;
+    }
+    let c = host_clock(m);
+    let c = objc::retain(m, c);
+    m.mem_mut().write_u32(out, c);
+    m.ret_i32(0);
+}
+
+fn timebase_create_with_master_clock(m: &mut Machine) {
+    let (_alloc, clock, out): (GuestPtr, Id, GuestPtr) = m.args();
+    if clock == NIL || out == 0 {
+        m.ret_i32(-12756);
+        return;
+    }
+    let cls = objc::class_named(m, "CMTimebase");
+    let t = alloc_object(m, cls);
+    let now = crate::clock::now();
+    m.objc.set_host(t, TimebaseData { rate: 0.0, anchor_time: 0.0, anchor_clock: now });
+    m.mem_mut().write_u32(out, t);
+    m.ret_i32(0);
+}
+
+fn timebase_seconds(m: &Machine, t: Id) -> Option<f64> {
+    let d = m.objc.host::<TimebaseData>(t)?;
+    Some(d.anchor_time + (crate::clock::now() - d.anchor_clock) * d.rate)
+}
+
+fn timebase_get_time(m: &mut Machine) {
+    let (dest, (t,)): (GuestPtr, (Id,)) = m.args_stret();
+    let time = match timebase_seconds(m, t) {
+        Some(s) => CmTime::new((s * 1e9).round() as i64, 1_000_000_000),
+        None => CmTime::INVALID,
+    };
+    time.write(m, dest);
+}
+
+fn timebase_set_time(m: &mut Machine) {
+    let (t, value, timescale, flags, epoch): (Id, i64, i32, u32, i64) = m.args();
+    let time = CmTime { value, timescale, flags, epoch };
+    if !time.is_numeric() || m.objc.host::<TimebaseData>(t).is_none() {
+        m.ret_i32(-12756);
+        return;
+    }
+    let now = crate::clock::now();
+    let rate = m.objc.host::<TimebaseData>(t).map(|d| d.rate).unwrap_or(0.0);
+    m.objc.set_host(t, TimebaseData { rate, anchor_time: time.seconds(), anchor_clock: now });
+    m.ret_i32(0);
+}
+
+fn timebase_set_rate(m: &mut Machine) {
+    let (t, rate): (Id, f64) = m.args();
+    let Some(current) = timebase_seconds(m, t) else {
+        m.ret_i32(-12756);
+        return;
+    };
+    let now = crate::clock::now();
+    m.objc.set_host(t, TimebaseData { rate, anchor_time: current, anchor_clock: now });
+    m.ret_i32(0);
+}
+
+fn timebase_get_rate(m: &mut Machine) {
+    let (t,): (Id,) = m.args();
+    let r = m.objc.host::<TimebaseData>(t).map(|d| d.rate).unwrap_or(0.0);
+    m.ret_f64(r);
+}
+
 fn block_get_data_length(m: &mut Machine) {
     let (b,): (Id,) = m.args();
     let r = if b == NIL { 0 } else { block(m, b).1 };
@@ -1159,6 +1285,8 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "CVPixelBufferPool", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", pool_dealloc)] },
     ClassTemplate { name: "CMSampleBuffer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", sample_dealloc)] },
     ClassTemplate { name: "CMBlockBuffer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", block_dealloc)] },
+    ClassTemplate { name: "CMClock", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "CMTimebase", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "CMFormatDescription", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", format_dealloc)] },
 ];
 
@@ -1169,6 +1297,15 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CMSampleBufferGetDataBuffer", get_data_buffer),
     ("_CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer", get_audio_buffer_list),
     ("_CMBlockBufferGetDataLength", block_get_data_length),
+    ("_CMBlockBufferCreateEmpty", block_create_empty),
+    ("_CMBlockBufferAppendMemoryBlock", block_append_memory_block),
+    ("_CMClockGetHostTimeClock", clock_get_host_time_clock),
+    ("_CMAudioClockCreate", audio_clock_create),
+    ("_CMTimebaseCreateWithMasterClock", timebase_create_with_master_clock),
+    ("_CMTimebaseGetTime", timebase_get_time),
+    ("_CMTimebaseSetTime", timebase_set_time),
+    ("_CMTimebaseSetRate", timebase_set_rate),
+    ("_CMTimebaseGetRate", timebase_get_rate),
     ("_CMBlockBufferIsEmpty", block_is_empty),
     ("_CMBlockBufferCopyDataBytes", block_copy_data_bytes),
     ("_CMBlockBufferGetDataPointer", block_get_data_pointer),
@@ -1245,6 +1382,31 @@ pub const DATA: &[(&str, DataFn)] = &[
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn block_buffer_append_and_timebase_time() {
+        let mut b = crate::testbench::Bench::new();
+        let out = b.alloc(4);
+        assert_eq!(b.call_u32("_CMBlockBufferCreateEmpty", &[0, 0, 0, out]), 0);
+        let bb = b.read_u32(out);
+        let src = b.alloc(4);
+        b.write(src, &[1, 2, 3, 4]);
+        let null = crate::dyld::lookup_existing(&mut b.m, "_kCFAllocatorNull").map(|p| b.m.mem().read_u32(p)).unwrap();
+        assert_eq!(b.call_u32("_CMBlockBufferAppendMemoryBlock", &[bb, src, 4, null, 0, 1, 3, 0]), 0);
+        assert_eq!(b.call_u32("_CMBlockBufferGetDataLength", &[bb]), 3);
+        let copy = b.alloc(3);
+        assert_eq!(b.call_u32("_CMBlockBufferCopyDataBytes", &[bb, 0, 3, copy]), 0);
+        assert_eq!(b.read(copy, 3), vec![2, 3, 4]);
+        let clock = b.call_u32("_CMClockGetHostTimeClock", &[]);
+        assert_eq!(b.call_u32("_CMTimebaseCreateWithMasterClock", &[0, clock, out]), 0);
+        let tb = b.read_u32(out);
+        assert_eq!(b.call_u32("_CMTimebaseSetTime", &[tb, 5, 0, 1, 1, 0, 0]), 0);
+        let dest = b.alloc(24);
+        b.call("_CMTimebaseGetTime", &[dest, tb]);
+        assert_eq!(b.read_u32(dest + 8), 1_000_000_000);
+        let v = u64::from_le_bytes(b.read(dest, 8).try_into().unwrap());
+        assert_eq!(v, 5_000_000_000);
+    }
+
     use super::*;
 
     #[test]
