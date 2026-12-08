@@ -469,6 +469,7 @@ pub enum PadInput {
     Connected(String),
     Disconnected(String),
     Button(PadButton, bool),
+    Pressure(PadButton, f32),
     Axis(PadAxis, f32),
 }
 
@@ -639,6 +640,10 @@ impl Controls {
         if aspect.is_finite() && aspect > 0.0 {
             self.aspect = aspect;
         }
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.mode == Mode::Play
     }
 
     pub fn is_mapping(&self) -> bool {
@@ -953,6 +958,7 @@ impl Controls {
                     }
                 }
             }
+            PadInput::Pressure(..) => {}
             PadInput::Axis(a, v) => {
                 let v = if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
                 match a {

@@ -139,6 +139,8 @@ pub struct State {
     pub net: crate::net::State,
     #[serde(default)]
     pub addressbook: addressbook::State,
+    #[serde(default)]
+    pub gamecontroller: gamecontroller::State,
 }
 
 pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[

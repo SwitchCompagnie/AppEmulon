@@ -87,6 +87,11 @@ impl Pads {
                         out.push(PadInput::Button(b, false));
                     }
                 }
+                EventType::ButtonChanged(b @ (Button::LeftTrigger2 | Button::RightTrigger2), v, _) => {
+                    if let Some(b) = button(b) {
+                        out.push(PadInput::Pressure(b, v));
+                    }
+                }
                 EventType::AxisChanged(a, v, _) => {
                     if let Some(a) = axis(a) {
                         out.push(PadInput::Axis(a, v));

@@ -72,6 +72,7 @@ pub enum HostEvent {
     Text(String),
     Key(HostKey),
     RotateDevice,
+    Pad(PadInput),
     Quit,
 }
 
@@ -299,6 +300,7 @@ struct App {
     render_scale: u32,
     shift: bool,
     typing: bool,
+    native_pad: bool,
     held_keys: std::collections::HashMap<winit::keyboard::PhysicalKey, String>,
     ui_scale: f32,
     sidebar_hover: Option<u32>,
@@ -669,6 +671,7 @@ impl Host {
             render_scale: 1,
             shift: false,
             typing: false,
+            native_pad: false,
             held_keys: std::collections::HashMap::new(),
             ui_scale: 1.0,
             sidebar_hover: None,
@@ -706,6 +709,10 @@ impl Host {
 
     pub fn set_typing(&mut self, typing: bool) {
         self.app.typing = typing;
+    }
+
+    pub fn set_native_pad(&mut self, native: bool) {
+        self.app.native_pad = native;
     }
 
     pub fn inject_key(&mut self, name: &str, down: bool) {
@@ -1003,14 +1010,26 @@ impl Host {
         self.pads.poll(&mut inputs);
         let now = self.start.elapsed().as_secs_f64();
         for input in inputs {
-            self.app.controls.input(input, now, &mut self.app.events);
+            self.route_pad(input, now);
         }
         self.app.controls.tick(now, &mut self.app.events);
     }
 
+    fn route_pad(&mut self, input: PadInput, now: f64) {
+        let playing = self.app.controls.is_playing();
+        let link = matches!(input, PadInput::Connected(_) | PadInput::Disconnected(_));
+        if playing || link {
+            self.app.events.push(HostEvent::Pad(input.clone()));
+        }
+        let own = link || matches!(input, PadInput::Button(PadButton::Back, _));
+        if !self.app.native_pad || own || !playing {
+            self.app.controls.input(input, now, &mut self.app.events);
+        }
+    }
+
     pub fn inject_pad(&mut self, input: PadInput) {
         let now = self.start.elapsed().as_secs_f64();
-        self.app.controls.input(input, now, &mut self.app.events);
+        self.route_pad(input, now);
     }
 
     pub fn set_controls_file(&mut self, path: &std::path::Path) {

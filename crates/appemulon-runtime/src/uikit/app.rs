@@ -138,6 +138,7 @@ fn pump_events(m: &mut Machine) {
             appemulon_host::HostEvent::Text(t) => super::textinput::insert_text(m, &t),
             appemulon_host::HostEvent::Key(k) => super::textinput::key(m, k),
             appemulon_host::HostEvent::RotateDevice => rotate_device(m),
+            appemulon_host::HostEvent::Pad(input) => crate::frameworks::gamecontroller::handle_input(m, input),
             appemulon_host::HostEvent::Quit => terminate(m),
         }
     }
