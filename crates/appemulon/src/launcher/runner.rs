@@ -94,13 +94,22 @@ pub fn check(app: &Path, work: &Path) -> (bool, String) {
     }
 }
 
-pub fn launch(index: usize, app: &Path, work: &Path, uses_phone: bool, tilt_angle: u32, render_scale: u32, network: bool) -> Result<Running, String> {
+pub struct LaunchOptions<'a> {
+    pub uses_phone: bool,
+    pub tilt_angle: u32,
+    pub render_scale: u32,
+    pub network: bool,
+    pub language: &'a str,
+}
+
+pub fn launch(index: usize, app: &Path, work: &Path, opts: &LaunchOptions) -> Result<Running, String> {
+    let LaunchOptions { uses_phone, tilt_angle, render_scale, network, language } = *opts;
     let exe = emulator_exe();
     if !exe.exists() {
         return Err(format!("the emulator executable was not found next to the launcher ({})", exe.display()));
     }
     let mut cmd = Command::new(&exe);
-    cmd.arg("run").arg(app).arg("--work").arg(work).arg("--tilt-angle").arg(tilt_angle.to_string()).arg("--render-scale").arg(render_scale.to_string());
+    cmd.arg("run").arg(app).arg("--work").arg(work).arg("--tilt-angle").arg(tilt_angle.to_string()).arg("--render-scale").arg(render_scale.to_string()).arg("--language").arg(language);
     if uses_phone {
         cmd.arg("--phone");
     }

@@ -69,6 +69,7 @@ Drag your files onto the launcher, then start any game with one click. Each one 
 **🖱️ Mouse, keyboard and controllers**<br>
 Clicks become touches, the button on the left turns the phone, the arrow keys tilt it, and typing works in text fields.
 A game controller tilts the phone and presses the spots you choose (press **F3** in the game window to map buttons).
+Games made for iOS game controllers get the controller itself, with its buttons, sticks and triggers.
 
 </td>
 <td>
@@ -130,6 +131,8 @@ Your library remembers every game and app you add. The ones you opened last appe
 | Remove it from the list | Click **Remove** (your file is not deleted) |
 | Back up a game's saves | **•••** → **Back up saves** writes its `Documents` and `Library` folders to a .zip |
 | Put saves back | **•••** → **Restore saves** replaces those folders with a backup (game closed) |
+| Play in another language | **Settings** → **Device language**. Games that include it show it, as on a phone set to it |
+| Turn a game that opens sideways | Click the button on the left of its window. The game remembers it |
 
 Each game or app keeps its own save data. Everything AppEmulon stores lives in one folder:
 

@@ -155,6 +155,7 @@ pub struct Options {
     pub exit_after: Option<f64>,
     pub recent_calls: usize,
     pub recent: std::collections::VecDeque<(u32, u32, u32)>,
+    pub language: String,
 }
 
 pub struct GuestUnwind {

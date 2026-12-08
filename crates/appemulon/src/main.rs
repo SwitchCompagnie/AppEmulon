@@ -53,6 +53,8 @@ enum Cmd {
         render_scale: u32,
         #[arg(long)]
         network: bool,
+        #[arg(long, default_value = "en", value_parser = parse_language)]
+        language: String,
         #[arg(long = "state-dir", hide = true)]
         state_dir: Option<PathBuf>,
         #[arg(long = "state-save", hide = true, value_parser = parse_state_save)]
@@ -118,6 +120,7 @@ fn main() -> ExitCode {
             controls,
             render_scale,
             network,
+            language,
             state_dir,
             state_saves,
             state_loads,
@@ -130,7 +133,7 @@ fn main() -> ExitCode {
         } => do_run(
             &input,
             &work,
-            RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls },
+            RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls, language },
             screenshot,
             screenshot_frame,
             Taps { at: taps, center: center_taps },
@@ -172,6 +175,15 @@ fn parse_shot(s: &str) -> Result<(f64, PathBuf), String> {
     let (at, path) = s.split_once(':').ok_or("expected SECONDS:PATH")?;
     let at: f64 = at.parse().map_err(|_| "the time must be a number of seconds")?;
     Ok((at, PathBuf::from(path)))
+}
+
+fn parse_language(s: &str) -> Result<String, String> {
+    let ok = !s.is_empty() && s.len() <= 16 && s.split('-').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric()));
+    if ok {
+        Ok(s.to_string())
+    } else {
+        Err(format!("{s:?} is not a language tag like en, ja or zh-Hans"))
+    }
 }
 
 fn parse_pad(s: &str) -> Result<Vec<(f64, appemulon_host::PadInput)>, String> {
@@ -247,6 +259,7 @@ struct RunFlags {
     turbo: bool,
     exit_after: Option<f64>,
     recent_calls: usize,
+    language: String,
 }
 
 struct Taps {
@@ -268,7 +281,7 @@ fn do_run(
     render_scale: u32,
     states: StateFlags,
 ) -> Result<(), String> {
-    let RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls } = flags;
+    let RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls, language } = flags;
     appemulon_runtime::set_render_scale(render_scale);
     let (bundle, image) = load(input, work)?;
     let controls = controls.unwrap_or_else(|| appemulon::controls_file(&bundle.identifier()));
@@ -312,6 +325,7 @@ fn do_run(
     machine.options.key_script = states.keys;
     machine.options.exit_after = exit_after;
     machine.options.recent_calls = recent_calls;
+    machine.options.language = language;
     machine.options.clock = Some(machine.now_seconds());
     machine.run()
 }

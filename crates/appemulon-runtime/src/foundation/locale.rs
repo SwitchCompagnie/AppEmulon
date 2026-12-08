@@ -6,7 +6,24 @@ use crate::Machine;
 use crate::objc::msg;
 use crate::objc::CategoryTemplate;
 
-pub const LOCALE_ID: &str = "en_US";
+pub const REGION: &str = "US";
+
+pub fn language(m: &Machine) -> &str {
+    if m.options.language.is_empty() {
+        "en"
+    } else {
+        &m.options.language
+    }
+}
+
+pub fn language_code(m: &Machine) -> &str {
+    let l = language(m);
+    l.split(['-', '_']).next().unwrap_or(l)
+}
+
+pub fn locale_id(m: &Machine) -> String {
+    format!("{}_{REGION}", language(m).replace('-', "_"))
+}
 
 fn singleton_locale(m: &mut Machine, cls: Class) -> Id {
     if m.fw.foundation.locale == 0 {
@@ -29,8 +46,9 @@ fn init_with_identifier(m: &mut Machine) {
 }
 
 fn preferred_languages(m: &mut Machine) {
-    let en = new_autoreleased(m, "en");
-    let r = super::array::new_array_autoreleased(m, &[en]);
+    let lang = language(m).to_string();
+    let l = new_autoreleased(m, &lang);
+    let r = super::array::new_array_autoreleased(m, &[l]);
     m.ret_u32(r);
 }
 
@@ -94,20 +112,21 @@ fn canonical_locale_identifier(m: &mut Machine) {
 }
 
 fn locale_identifier(m: &mut Machine) {
-    let r = new_autoreleased(m, LOCALE_ID);
+    let id = locale_id(m);
+    let r = new_autoreleased(m, &id);
     m.ret_u32(r);
 }
 
-pub fn locale_value(key: &str) -> Option<&'static str> {
+pub fn locale_value(m: &Machine, key: &str) -> Option<String> {
     Some(match key {
-        "locale:countryCode" | "NSLocaleCountryCode" | "kCFLocaleCountryCodeKey" => "US",
-        "locale:languageCode" | "NSLocaleLanguageCode" | "kCFLocaleLanguageCodeKey" => "en",
-        "locale:currencyCode" | "NSLocaleCurrencyCode" | "currency" => "USD",
-        "locale:currencySymbol" | "NSLocaleCurrencySymbol" | "currencySymbol" => "$",
-        "locale:decimalSeparator" | "NSLocaleDecimalSeparator" | "decimal" => ".",
-        "locale:groupingSeparator" | "NSLocaleGroupingSeparator" | "grouping" => ",",
-        "locale:identifier" | "NSLocaleIdentifier" | "kCFLocaleIdentifierKey" => LOCALE_ID,
-        "locale:usesMetricSystem" | "NSLocaleUsesMetricSystem" | "kCFLocaleUsesMetricSystemKey" => "0",
+        "locale:countryCode" | "NSLocaleCountryCode" | "kCFLocaleCountryCodeKey" => REGION.to_string(),
+        "locale:languageCode" | "NSLocaleLanguageCode" | "kCFLocaleLanguageCodeKey" => language_code(m).to_string(),
+        "locale:currencyCode" | "NSLocaleCurrencyCode" | "currency" => "USD".to_string(),
+        "locale:currencySymbol" | "NSLocaleCurrencySymbol" | "currencySymbol" => "$".to_string(),
+        "locale:decimalSeparator" | "NSLocaleDecimalSeparator" | "decimal" => ".".to_string(),
+        "locale:groupingSeparator" | "NSLocaleGroupingSeparator" | "grouping" => ",".to_string(),
+        "locale:identifier" | "NSLocaleIdentifier" | "kCFLocaleIdentifierKey" => locale_id(m),
+        "locale:usesMetricSystem" | "NSLocaleUsesMetricSystem" | "kCFLocaleUsesMetricSystemKey" => "0".to_string(),
         _ => return None,
     })
 }
@@ -115,7 +134,7 @@ pub fn locale_value(key: &str) -> Option<&'static str> {
 fn object_for_key(m: &mut Machine) {
     let (_this, _sel, key): (Id, Sel, Id) = m.args();
     let k = to_rust(m, key);
-    let r = match locale_value(&k) {
+    let r = match locale_value(m, &k).as_deref() {
         Some("0") => super::number::new_number_autoreleased(m, NumberData::Bool(false)),
         Some(v) => new_autoreleased(m, v),
         None => NIL,
@@ -124,8 +143,8 @@ fn object_for_key(m: &mut Machine) {
 }
 
 fn locale_property(m: &mut Machine, key: &str) {
-    let r = match locale_value(key) {
-        Some(v) => new_autoreleased(m, v),
+    let r = match locale_value(m, key) {
+        Some(v) => new_autoreleased(m, &v),
         None => NIL,
     };
     m.ret_u32(r);
@@ -151,7 +170,8 @@ locale_properties! {
 
 fn locale_uses_metric(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
-    m.ret_bool(locale_value("NSLocaleUsesMetricSystem") == Some("1"));
+    let metric = locale_value(m, "NSLocaleUsesMetricSystem").as_deref() == Some("1");
+    m.ret_bool(metric);
 }
 
 fn display_name(m: &mut Machine) {

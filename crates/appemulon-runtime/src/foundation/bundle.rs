@@ -146,16 +146,59 @@ fn localizations_in(m: &Machine, base: &str) -> Vec<String> {
     v
 }
 
-fn preferred_lproj_in(m: &Machine, base: &str) -> Vec<String> {
-    let locs = localizations_in(m, base);
+fn legacy_language(name: &str) -> &str {
+    match name {
+        "English" => "en",
+        "French" => "fr",
+        "German" => "de",
+        "Japanese" => "ja",
+        "Spanish" => "es",
+        "Italian" => "it",
+        "Dutch" => "nl",
+        _ => name,
+    }
+}
+
+fn traditional_chinese(tag: &str) -> bool {
+    tag.contains("hant") || tag.ends_with("-tw") || tag.ends_with("-hk") || tag.ends_with("-mo")
+}
+
+pub fn language_match(want: &str, name: &str) -> Option<u8> {
+    let norm = |s: &str| legacy_language(s).to_ascii_lowercase().replace('_', "-");
+    let (want, have) = (norm(want), norm(name));
+    if want == have {
+        return Some(0);
+    }
+    let base = |s: &str| s.split('-').next().unwrap_or("").to_string();
+    let (wb, hb) = (base(&want), base(&have));
+    if wb != hb {
+        return None;
+    }
+    if wb == "zh" && have != "zh" && traditional_chinese(&want) != traditional_chinese(&have) {
+        return None;
+    }
+    Some(if have == hb { 1 } else { 2 })
+}
+
+fn preferred_order(m: &Machine, names: &[String]) -> Vec<usize> {
+    let lang = super::locale::language(m).to_string();
+    let mut ranked: Vec<(u8, usize)> = names.iter().enumerate().filter_map(|(i, n)| language_match(&lang, n).map(|r| (r, i))).collect();
+    ranked.sort();
+    let mut order: Vec<usize> = ranked.into_iter().map(|(_, i)| i).collect();
     let dev = m.bundle.string("CFBundleDevelopmentRegion").unwrap_or("en").to_string();
-    let mut order = Vec::new();
-    for want in ["en", "English", dev.as_str(), "Base"] {
-        if locs.iter().any(|l| l == want) && !order.contains(&want.to_string()) {
-            order.push(want.to_string());
+    for want in ["en", "English", "en_US", dev.as_str(), "Base"] {
+        if let Some(i) = names.iter().position(|n| n == want) {
+            if !order.contains(&i) {
+                order.push(i);
+            }
         }
     }
     order
+}
+
+fn preferred_lproj_in(m: &Machine, base: &str) -> Vec<String> {
+    let locs = localizations_in(m, base);
+    preferred_order(m, &locs).into_iter().map(|i| locs[i].clone()).collect()
 }
 
 fn preferred_localizations_of(m: &Machine, base: &str) -> Vec<String> {
@@ -599,14 +642,7 @@ fn bundle_preferred_from_array(m: &mut Machine) {
     let (_cls, _sel, arr): (Class, Sel, Id) = m.args();
     let items = super::array::items_of(m, arr);
     let names: Vec<String> = items.iter().map(|i| to_rust(m, *i)).collect();
-    let dev = m.bundle.string("CFBundleDevelopmentRegion").unwrap_or("en").to_string();
-    let mut pick = None;
-    for want in ["en", "English", "en_US", dev.as_str(), "Base"] {
-        if let Some(i) = names.iter().position(|n| n == want) {
-            pick = Some(i);
-            break;
-        }
-    }
+    let pick = preferred_order(m, &names).first().copied();
     let chosen: Vec<Id> = pick.or(if items.is_empty() { None } else { Some(0) }).map(|i| vec![items[i]]).unwrap_or_default();
     let r = super::array::new_array_autoreleased(m, &chosen);
     m.ret_u32(r);
@@ -621,4 +657,23 @@ fn bundle_for_class(m: &mut Machine) {
     let (cls, _sel, _c): (Class, Sel, Class) = m.args();
     let r = msg(m, cls, "mainBundle", &[]);
     m.ret_u32(r);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::language_match;
+
+    #[test]
+    fn matches_localization_folders_to_the_language() {
+        assert_eq!(language_match("fr", "fr"), Some(0));
+        assert_eq!(language_match("fr", "French"), Some(0));
+        assert_eq!(language_match("fr", "fr_FR"), Some(2));
+        assert_eq!(language_match("ja", "Japanese"), Some(0));
+        assert_eq!(language_match("fr", "en"), None);
+        assert_eq!(language_match("zh-Hans", "zh_CN"), Some(2));
+        assert_eq!(language_match("zh-Hans", "zh-Hant"), None);
+        assert_eq!(language_match("zh-Hant", "zh_TW"), Some(2));
+        assert_eq!(language_match("zh-Hant", "zh"), Some(1));
+        assert_eq!(language_match("pt", "pt-BR"), Some(2));
+    }
 }

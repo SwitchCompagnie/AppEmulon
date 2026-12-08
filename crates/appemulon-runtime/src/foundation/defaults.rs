@@ -87,9 +87,11 @@ fn standard(m: &mut Machine) {
 
 fn global_domain(m: &mut Machine) -> Id {
     if m.fw.foundation.defaults_global == NIL {
-        let en = super::string::get_or_constant(m, "en");
-        let langs = super::array::new_array(m, &[en]);
-        let locale = super::string::get_or_constant(m, super::locale::LOCALE_ID);
+        let lang = super::locale::language(m).to_string();
+        let lang = super::string::get_or_constant(m, &lang);
+        let langs = super::array::new_array(m, &[lang]);
+        let id = super::locale::locale_id(m);
+        let locale = super::string::get_or_constant(m, &id);
         let k_langs = super::string::get_or_constant(m, "AppleLanguages");
         let k_ns_langs = super::string::get_or_constant(m, "NSLanguages");
         let k_locale = super::string::get_or_constant(m, "AppleLocale");

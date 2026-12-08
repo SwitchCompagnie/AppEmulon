@@ -46,11 +46,50 @@ pub struct App {
     phone_view: bool,
     tilt_angle: u32,
     render_scale: u32,
+    language: String,
+    settings_open: bool,
     network: crate::network::NetworkAccess,
     updater: crate::update::Updater,
 }
 
 const DEFAULT_TILT: u32 = 30;
+
+const LANGUAGES: &[(&str, &str)] = &[
+    ("en", "English"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("es", "Spanish"),
+    ("it", "Italian"),
+    ("pt", "Portuguese"),
+    ("nl", "Dutch"),
+    ("sv", "Swedish"),
+    ("da", "Danish"),
+    ("nb", "Norwegian"),
+    ("fi", "Finnish"),
+    ("pl", "Polish"),
+    ("tr", "Turkish"),
+    ("ru", "Russian"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("zh-Hans", "Chinese (Simplified)"),
+    ("zh-Hant", "Chinese (Traditional)"),
+];
+
+fn settings_file(data: &std::path::Path) -> PathBuf {
+    data.join("settings.txt")
+}
+
+fn load_language(data: &std::path::Path) -> String {
+    std::fs::read_to_string(settings_file(data))
+        .ok()
+        .and_then(|s| s.lines().find_map(|l| l.strip_prefix("language=").map(|v| v.trim().to_string())))
+        .filter(|v| LANGUAGES.iter().any(|(code, _)| code == v))
+        .unwrap_or_else(|| "en".to_string())
+}
+
+fn language_name(code: &str) -> &'static str {
+    LANGUAGES.iter().find(|(c, _)| *c == code).map(|(_, n)| *n).unwrap_or("English")
+}
 const RENDER_SCALES: [u32; 4] = [1, 2, 3, 4];
 
 fn display_file(data: &std::path::Path) -> PathBuf {
@@ -240,9 +279,10 @@ impl App {
         let browse = cards::Browse::new(&cc.egui_ctx, &data);
         let network = crate::network::NetworkAccess::load(&data);
         let updater = crate::update::Updater::new(&data);
-        let mut app = App { data, entries, browse, importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None, launch_choice: None, phone_view: false, tilt_angle: DEFAULT_TILT, render_scale: 1, network, updater };
+        let mut app = App { data, entries, browse, importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None, launch_choice: None, phone_view: false, tilt_angle: DEFAULT_TILT, render_scale: 1, language: String::new(), settings_open: false, network, updater };
         app.tilt_angle = load_tilt(&app.data);
         app.render_scale = load_render_scale(&app.data);
+        app.language = load_language(&app.data);
         app.start_checks(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         app.updater.check_on_start(move || ctx.request_repaint());
@@ -374,7 +414,8 @@ impl App {
         }
         let e = &self.entries[index];
         let network = self.network.allowed(&e.bundle_id);
-        match runner::launch(index, &e.path, &library::work_dir(&self.data), phone, self.tilt_angle, self.render_scale, network) {
+        let opts = runner::LaunchOptions { uses_phone: phone, tilt_angle: self.tilt_angle, render_scale: self.render_scale, network, language: &self.language };
+        match runner::launch(index, &e.path, &library::work_dir(&self.data), &opts) {
             Ok(r) => {
                 self.running = Some(r);
                 self.phone_view = phone;
@@ -419,7 +460,7 @@ impl App {
         egui::TopBottomPanel::top("header").exact_height(76.0).frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(22, 0))).show(ctx, |ui| {
             let full = ui.max_rect();
             let wide = full.width() > 900.0;
-            let search_w = if wide { 220.0 } else { (full.width() - 470.0).clamp(110.0, 220.0) };
+            let search_w = if wide { 220.0 } else { (full.width() - 590.0).clamp(110.0, 220.0) };
             ui.horizontal_centered(|ui| {
                 if let Some(logo) = &self.logo {
                     let size = logo.size_vec2();
@@ -437,6 +478,9 @@ impl App {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.add(theme::primary("+  Add apps").min_size(Vec2::new(150.0, 36.0))).clicked() {
                         self.pick_files(ui.ctx());
+                    }
+                    if ui.add(theme::secondary("Settings").min_size(Vec2::new(104.0, 36.0))).clicked() {
+                        self.settings_open = true;
                     }
                     ui.add_sized([search_w, 34.0], egui::TextEdit::singleline(&mut self.filter).hint_text("Search your library").margin(egui::Margin::symmetric(14, 8)));
                 });
@@ -684,6 +728,44 @@ impl App {
         }
     }
 
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        if !self.settings_open {
+            return;
+        }
+        let width = (ctx.screen_rect().width() - 64.0).clamp(300.0, 520.0);
+        let mut close = false;
+        let mut picked: Option<&'static str> = None;
+        let current = self.language.clone();
+        let modal = egui::Modal::new(egui::Id::new("settings")).backdrop_color(Color32::from_rgba_unmultiplied(3, 3, 8, 200)).frame(modal_frame()).show(ctx, |ui| {
+            ui.set_width(width);
+            close = modal_header(ui, "Settings", PURPLE);
+            ui.label(RichText::new("Device language").size(15.0).color(FG));
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new("The language the emulated iPhone reports to games. Games that include this language show it, like on a real device set to it; the others stay in their default language. It applies the next time a game starts.").size(13.0).color(MUTED)).wrap());
+            ui.add_space(10.0);
+            egui::ComboBox::from_id_salt("language").width(width.min(280.0)).selected_text(language_name(&current)).show_ui(ui, |ui| {
+                for (code, name) in LANGUAGES {
+                    if ui.selectable_label(current == *code, *name).clicked() {
+                        picked = Some(code);
+                    }
+                }
+            });
+            ui.add_space(18.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.add(theme::secondary("Close").min_size(Vec2::new(96.0, 36.0))).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if let Some(code) = picked {
+            self.language = code.to_string();
+            let _ = std::fs::write(settings_file(&self.data), format!("language={code}\n"));
+        }
+        if close || modal.should_close() {
+            self.settings_open = false;
+        }
+    }
+
     fn phone_window(&mut self, ctx: &egui::Context) {
         if !self.phone_view {
             return;
@@ -823,6 +905,7 @@ impl eframe::App for App {
         });
         self.report_window(ctx);
         self.launch_window(ctx);
+        self.settings_window(ctx);
         self.phone_window(ctx);
         self.drop_overlay(ctx);
         self.capture(ctx);
