@@ -18,6 +18,7 @@ pub mod cfnumber;
 pub mod cfpreferences;
 pub mod cfrunloop;
 pub mod cffilestream;
+pub mod imageio;
 pub mod cfsocket;
 pub mod cfstring;
 pub mod cfurl;
@@ -228,6 +229,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     gles::ES1_FUNCTIONS,
     cf::FUNCTIONS,
     cffilestream::FUNCTIONS,
+    imageio::FUNCTIONS,
     cg::FUNCTIONS,
     vimage::FUNCTIONS,
     coretext::FUNCTIONS,
@@ -351,6 +353,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(movieplayer::CLASSES);
     v.push(social::CLASSES);
     v.push(telephony::CLASSES);
+    v.push(imageio::CLASSES);
     v.push(devices::CLASSES);
     v.push(localnet::CLASSES);
     v.push(cfheap::CLASSES);
