@@ -90,8 +90,26 @@ fn matches(item: &Dictionary, query: &Dictionary) -> bool {
             return false;
         }
     }
-    query.iter().filter(|(k, _)| !is_control(k) && k.as_str() != "v_PersistentRef").all(|(k, v)| item.get(k) == Some(v))
+    if let Some(Value::Array(list)) = query.get("m_ItemList") {
+        let Some(own) = persistent_ref_bytes(item) else { return false };
+        if !list.iter().any(|v| matches!(v, Value::Data(d) if *d == own)) {
+            return false;
+        }
+    }
+    let fold = flag(query, "m_CaseInsensitive");
+    query.iter().filter(|(k, _)| !is_control(k) && k.as_str() != "v_PersistentRef").all(|(k, v)| match (item.get(k), v) {
+        (Some(Value::String(a)), Value::String(b)) if fold => a.to_lowercase() == b.to_lowercase(),
+        (got, _) => got == Some(v),
+    })
 }
+
+const CERTIFICATE_MATCHES: &[(&str, &str)] = &[
+    ("m_Issuers", "kSecMatchIssuers"),
+    ("m_EmailAddressIfPresent", "kSecMatchEmailAddressIfPresent"),
+    ("m_SubjectContains", "kSecMatchSubjectContains"),
+    ("m_TrustedOnly", "kSecMatchTrustedOnly"),
+    ("m_ValidOnDate", "kSecMatchValidOnDate"),
+];
 
 fn next_pref(m: &mut Machine) -> String {
     let used: Vec<u64> = items(m).iter().filter_map(|it| match it.get(PREF) {
@@ -163,6 +181,12 @@ fn item_result(m: &mut Machine, item: &Dictionary, data: bool, attrs: bool, want
 }
 
 fn find(m: &mut Machine, query: &Dictionary) -> Vec<usize> {
+    if let Some((_, name)) = CERTIFICATE_MATCHES.iter().find(|(k, _)| query.contains_key(*k)) {
+        m.crash(&format!("SecItem: matching certificates with {name} is not implemented yet"));
+    }
+    if matches!(query.get("m_ItemList"), Some(v) if !matches!(v, Value::Array(a) if a.iter().all(|x| matches!(x, Value::Data(_))))) {
+        m.crash("SecItem: kSecMatchItemList with item references is not implemented yet (persistent references are)");
+    }
     items(m).iter().enumerate().filter(|(_, it)| matches(it, query)).map(|(i, _)| i).collect()
 }
 
@@ -740,6 +764,26 @@ sec_constants! {
     k_value_persistent_ref => "v_PersistentRef",
     k_tag_extension => "public.filename-extension",
     k_tag_mime => "public.mime-type",
+    k_class_certificate => "cert",
+    k_match_item_list => "m_ItemList",
+    k_match_case_insensitive => "m_CaseInsensitive",
+    k_match_issuers => "m_Issuers",
+    k_match_email => "m_EmailAddressIfPresent",
+    k_match_subject_contains => "m_SubjectContains",
+    k_match_trusted_only => "m_TrustedOnly",
+    k_match_valid_on_date => "m_ValidOnDate",
+    k_accessible_passcode_device => "akpu",
+    k_auth_ntlm => "ntlm",
+    k_auth_msn => "msna",
+    k_auth_dpa => "dpaa",
+    k_auth_rpa => "rpaa",
+    k_auth_http_basic => "http",
+    k_auth_http_digest => "httd",
+    k_auth_html_form => "form",
+    k_protocol_afp => "afp ",
+    k_protocol_appletalk => "atlk",
+    k_import_passphrase => "passphrase",
+    k_import_identity => "identity",
 }
 
 fn random_copy_bytes(m: &mut Machine) {
@@ -1026,6 +1070,26 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kSecValuePersistentRef", k_value_persistent_ref),
     ("_kUTTagClassFilenameExtension", k_tag_extension),
     ("_kUTTagClassMIMEType", k_tag_mime),
+    ("_kSecClassCertificate", k_class_certificate),
+    ("_kSecMatchItemList", k_match_item_list),
+    ("_kSecMatchCaseInsensitive", k_match_case_insensitive),
+    ("_kSecMatchIssuers", k_match_issuers),
+    ("_kSecMatchEmailAddressIfPresent", k_match_email),
+    ("_kSecMatchSubjectContains", k_match_subject_contains),
+    ("_kSecMatchTrustedOnly", k_match_trusted_only),
+    ("_kSecMatchValidOnDate", k_match_valid_on_date),
+    ("_kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly", k_accessible_passcode_device),
+    ("_kSecAttrAuthenticationTypeNTLM", k_auth_ntlm),
+    ("_kSecAttrAuthenticationTypeMSN", k_auth_msn),
+    ("_kSecAttrAuthenticationTypeDPA", k_auth_dpa),
+    ("_kSecAttrAuthenticationTypeRPA", k_auth_rpa),
+    ("_kSecAttrAuthenticationTypeHTTPBasic", k_auth_http_basic),
+    ("_kSecAttrAuthenticationTypeHTTPDigest", k_auth_http_digest),
+    ("_kSecAttrAuthenticationTypeHTMLForm", k_auth_html_form),
+    ("_kSecAttrProtocolAFP", k_protocol_afp),
+    ("_kSecAttrProtocolAppleTalk", k_protocol_appletalk),
+    ("_kSecImportExportPassphrase", k_import_passphrase),
+    ("_kSecImportItemIdentity", k_import_identity),
 ];
 
 pub const CLASSES: &[ClassTemplate] = &[

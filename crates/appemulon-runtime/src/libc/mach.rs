@@ -796,6 +796,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_host_get_clock_service", host_get_clock_service),
     ("_clock_get_time", clock_get_time),
     ("_mach_error_string", mach_error_string),
+    ("_mach_error", mach_error),
     ("_pthread_from_mach_thread_np", pthread_from_mach_thread),
     ("_task_info", task_info),
     ("_NXGetArchInfoFromCpuType", arch_info_from_cputype),
@@ -942,7 +943,19 @@ fn host_page_size(m: &mut Machine) {
 
 fn mach_error_string(m: &mut Machine) {
     let (code,): (i32,) = m.args();
-    let s = match code {
+    let p = m.alloc_static_cstr(error_text(code));
+    m.ret_u32(p);
+}
+
+fn mach_error(m: &mut Machine) {
+    let (s, code): (GuestPtr, i32) = m.args();
+    let prefix = if s == 0 { String::new() } else { m.mem().cstr(s) };
+    let line = format!("{prefix} {} ({code:x})\n", error_text(code));
+    super::write_stderr(line.as_bytes());
+}
+
+fn error_text(code: i32) -> &'static str {
+    match code {
         0 => "(os/kern) successful",
         1 => "(os/kern) invalid address",
         2 => "(os/kern) protection failure",
@@ -956,9 +969,7 @@ fn mach_error_string(m: &mut Machine) {
         46 => "(os/kern) not supported",
         49 => "(os/kern) operation timed out",
         _ => "unknown error code",
-    };
-    let p = m.alloc_static_cstr(s);
-    m.ret_u32(p);
+    }
 }
 
 fn pthread_from_mach_thread(m: &mut Machine) {

@@ -2107,6 +2107,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_glDrawArraysInstancedEXT", draw::draw_arrays_instanced),
     ("_glDrawElementsInstanced", draw::draw_elements_instanced),
     ("_glDrawElementsInstancedEXT", draw::draw_elements_instanced),
+    ("_glVertexAttribDivisor", draw::vertex_attrib_divisor),
+    ("_glVertexAttribDivisorEXT", draw::vertex_attrib_divisor),
     ("_glTexImage3D", tex::tex_image_3d),
     ("_glTexSubImage3D", tex::tex_sub_image_3d),
     ("_glTransformFeedbackVaryings", transform_feedback_varyings),

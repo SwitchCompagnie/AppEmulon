@@ -342,6 +342,22 @@ pub fn dispatch_event(m: &mut Machine, event: Id) {
     }
 }
 
+fn touch_type(m: &mut Machine) {
+    m.ret_u32(0);
+}
+
+fn touch_force(m: &mut Machine) {
+    m.ret_f32(0.0);
+}
+
+fn touch_altitude(m: &mut Machine) {
+    m.ret_f32(std::f32::consts::FRAC_PI_2);
+}
+
+fn touch_azimuth(m: &mut Machine) {
+    m.ret_f32(0.0);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "UITouch",
@@ -356,6 +372,11 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("gestureRecognizers", gesture_recognizers),
             ("timestamp", timestamp),
             ("tapCount", tap_count),
+            ("type", touch_type),
+            ("force", touch_force),
+            ("maximumPossibleForce", touch_force),
+            ("altitudeAngle", touch_altitude),
+            ("azimuthAngleInView:", touch_azimuth),
             ("dealloc", touch_dealloc),
         ],
     },

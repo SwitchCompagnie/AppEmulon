@@ -643,6 +643,79 @@ fn predicate_with_block(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn compound(m: &mut Machine, kind: u32, subs: Id) -> Option<(Pred, Vec<Id>)> {
+    let items = super::array::items_of(m, subs);
+    let preds: Vec<Pred> = items.iter().map(|p| pred_of(m, *p)).collect();
+    let pred = match kind {
+        0 => match preds.as_slice() {
+            [one] => Pred::Not(Box::new(one.clone())),
+            _ => return None,
+        },
+        1 => Pred::And(preds),
+        2 => Pred::Or(preds),
+        _ => return None,
+    };
+    for p in &items {
+        objc::retain(m, *p);
+    }
+    Some((pred, items))
+}
+
+fn compound_with(m: &mut Machine, cls: Class, kind: u32, subs: Id) -> Id {
+    match compound(m, kind, subs) {
+        Some((pred, items)) => make(m, cls, pred, items),
+        None => m.crash(&format!("NSCompoundPredicate of type {kind} cannot be made from these subpredicates")),
+    }
+}
+
+fn and_predicate(m: &mut Machine) {
+    let (cls, _sel, subs): (Class, Sel, Id) = m.args();
+    let r = compound_with(m, cls, 1, subs);
+    m.ret_u32(r);
+}
+
+fn or_predicate(m: &mut Machine) {
+    let (cls, _sel, subs): (Class, Sel, Id) = m.args();
+    let r = compound_with(m, cls, 2, subs);
+    m.ret_u32(r);
+}
+
+fn not_predicate(m: &mut Machine) {
+    let (cls, _sel, sub): (Class, Sel, Id) = m.args();
+    let subs = super::array::new_array_autoreleased(m, &[sub]);
+    let r = compound_with(m, cls, 0, subs);
+    m.ret_u32(r);
+}
+
+fn compound_init(m: &mut Machine) {
+    let (this, _sel, kind, subs): (Id, Sel, u32, Id) = m.args();
+    match compound(m, kind, subs) {
+        Some((pred, retained)) => {
+            m.objc.set_host(this, PredicateData { pred, retained });
+            m.ret_u32(this);
+        }
+        None => m.crash(&format!("-[NSCompoundPredicate initWithType:{kind} subpredicates:] with these subpredicates is not valid")),
+    }
+}
+
+fn compound_type(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let t = match pred_of(m, this) {
+        Pred::Not(_) => 0,
+        Pred::And(_) => 1,
+        Pred::Or(_) => 2,
+        _ => m.crash("compoundPredicateType on a predicate that is not compound"),
+    };
+    m.ret_u32(t);
+}
+
+fn subpredicates(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let items = m.objc.host::<PredicateData>(this).map(|d| d.retained.clone()).unwrap_or_default();
+    let r = super::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
 fn pred_of(m: &mut Machine, p: Id) -> Pred {
     match m.objc.host::<PredicateData>(p) {
         Some(d) => d.pred.clone(),
@@ -736,5 +809,18 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
     ClassTemplate { name: "NSComparisonPredicate", superclass: Some("NSPredicate"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "NSCompoundPredicate", superclass: Some("NSPredicate"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate {
+        name: "NSCompoundPredicate",
+        superclass: Some("NSPredicate"),
+        class_methods: &[
+            ("andPredicateWithSubpredicates:", and_predicate),
+            ("orPredicateWithSubpredicates:", or_predicate),
+            ("notPredicateWithSubpredicate:", not_predicate),
+        ],
+        instance_methods: &[
+            ("initWithType:subpredicates:", compound_init),
+            ("compoundPredicateType", compound_type),
+            ("subpredicates", subpredicates),
+        ],
+    },
 ];

@@ -1272,6 +1272,25 @@ fn objc_register_class_pair(m: &mut Machine) {
     }
 }
 
+fn objc_dispose_class_pair(m: &mut Machine) {
+    let (cls,): (Class,) = m.args();
+    let Some(info) = m.objc.classes.get(&cls).filter(|c| !c.is_meta && !c.host) else {
+        m.crash(&format!("objc_disposeClassPair with a class that was not allocated by objc_allocateClassPair ({cls:#x})"));
+    };
+    let (name, meta) = (info.name.clone(), info.metaclass);
+    if m.objc.classes.iter().any(|(k, c)| *k != cls && *k != meta && (c.superclass == cls || c.superclass == meta)) {
+        crate::libc::write_stderr(format!("objc[{}]: objc_disposeClassPair: class '{name}' still has subclasses; not disposing\n", std::process::id()).as_bytes());
+        return;
+    }
+    m.objc.classes.remove(&cls);
+    m.objc.classes.remove(&meta);
+    m.objc.class_of_meta.remove(&meta);
+    if m.objc.class_by_name.get(&name) == Some(&cls) {
+        m.objc.class_by_name.remove(&name);
+    }
+    super::invalidate_caches(m);
+}
+
 fn object_set_class(m: &mut Machine) {
     let (obj, cls): (Id, Class) = m.args();
     if obj == NIL {
@@ -1397,6 +1416,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_class_addMethod", class_add_method),
     ("_objc_allocateClassPair", objc_allocate_class_pair),
     ("_objc_registerClassPair", objc_register_class_pair),
+    ("_objc_disposeClassPair", objc_dispose_class_pair),
     ("_objc_initializeClassPair", objc_initialize_class_pair),
     ("_objc_readClassPair", objc_read_class_pair),
     ("_class_getInstanceMethod", class_get_instance_method),

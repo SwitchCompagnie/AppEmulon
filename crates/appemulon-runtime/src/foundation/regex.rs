@@ -30,6 +30,19 @@ struct RegexData {
 struct ResultData {
     ranges: Vec<(u32, u32)>,
     regex: Id,
+    #[serde(default = "regex_kind")]
+    kind: u32,
+    #[serde(default)]
+    payload: Id,
+}
+
+const KIND_ADDRESS: u32 = 1 << 4;
+const KIND_LINK: u32 = 1 << 5;
+const KIND_PHONE: u32 = 1 << 11;
+const KIND_REGEX: u32 = 1 << 10;
+
+fn regex_kind() -> u32 {
+    KIND_REGEX
 }
 
 fn compile(pattern: &str, options: u32) -> Result<fancy_regex::Regex, String> {
@@ -191,7 +204,7 @@ fn new_result(m: &mut Machine, regex: Id, ranges: Vec<(u32, u32)>) -> Id {
     let cls = objc::class_named(m, "NSTextCheckingResult");
     let o = alloc_object(m, cls);
     let regex = objc::retain(m, regex);
-    m.objc.set_host(o, ResultData { ranges, regex });
+    m.objc.set_host(o, ResultData { ranges, regex, kind: KIND_REGEX, payload: NIL });
     autorelease(m, o)
 }
 
@@ -375,7 +388,52 @@ fn r_number_of_ranges(m: &mut Machine) {
 }
 
 fn r_type(m: &mut Machine) {
-    m.ret_u32(1 << 10);
+    let (this, _sel): (Id, Sel) = m.args();
+    let k = m.objc.host::<ResultData>(this).map(|d| d.kind).unwrap_or(KIND_REGEX);
+    m.ret_u32(k);
+}
+
+fn typed_result(m: &mut Machine, cls: Class, kind: u32, loc: u32, len: u32, payload: Id) -> Id {
+    let o = alloc_object(m, cls);
+    let copied = if payload == NIL { NIL } else { objc::msg(m, payload, "copy", &[]) };
+    m.objc.set_host(o, ResultData { ranges: vec![(loc, len)], regex: NIL, kind, payload: copied });
+    autorelease(m, o)
+}
+
+fn c_address_result(m: &mut Machine) {
+    let (cls, _sel, loc, len, components): (Class, Sel, u32, u32, Id) = m.args();
+    let r = typed_result(m, cls, KIND_ADDRESS, loc, len, components);
+    m.ret_u32(r);
+}
+
+fn c_link_result(m: &mut Machine) {
+    let (cls, _sel, loc, len, url): (Class, Sel, u32, u32, Id) = m.args();
+    let r = typed_result(m, cls, KIND_LINK, loc, len, url);
+    m.ret_u32(r);
+}
+
+fn c_phone_result(m: &mut Machine) {
+    let (cls, _sel, loc, len, number): (Class, Sel, u32, u32, Id) = m.args();
+    let r = typed_result(m, cls, KIND_PHONE, loc, len, number);
+    m.ret_u32(r);
+}
+
+fn payload_of(m: &mut Machine, kind: u32) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ResultData>(this).filter(|d| d.kind == kind).map(|d| d.payload).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn r_address_components(m: &mut Machine) {
+    payload_of(m, KIND_ADDRESS);
+}
+
+fn r_url(m: &mut Machine) {
+    payload_of(m, KIND_LINK);
+}
+
+fn r_phone_number(m: &mut Machine) {
+    payload_of(m, KIND_PHONE);
 }
 
 fn r_regex(m: &mut Machine) {
@@ -386,8 +444,9 @@ fn r_regex(m: &mut Machine) {
 
 fn r_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some(r) = m.objc.host::<ResultData>(this).map(|d| d.regex) {
+    if let Some((r, p)) = m.objc.host::<ResultData>(this).map(|d| (d.regex, d.payload)) {
         objc::release(m, r);
+        objc::release(m, p);
     }
     free_object(m, this);
 }
@@ -421,13 +480,20 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "NSTextCheckingResult",
         superclass: Some("NSObject"),
-        class_methods: &[],
+        class_methods: &[
+            ("addressCheckingResultWithRange:components:", c_address_result),
+            ("linkCheckingResultWithRange:URL:", c_link_result),
+            ("phoneNumberCheckingResultWithRange:phoneNumber:", c_phone_result),
+        ],
         instance_methods: &[
             ("range", r_range),
             ("rangeAtIndex:", r_range_at),
             ("numberOfRanges", r_number_of_ranges),
             ("resultType", r_type),
             ("regularExpression", r_regex),
+            ("addressComponents", r_address_components),
+            ("URL", r_url),
+            ("phoneNumber", r_phone_number),
             ("copyWithZone:", copy_retain),
             ("dealloc", r_dealloc),
         ],

@@ -80,6 +80,18 @@ predefined!(uppercase, CharSet::Uppercase);
 predefined!(lowercase, CharSet::Lowercase);
 predefined!(non_base, CharSet::NonBase);
 
+fn url_set(extra: &str) -> CharSet {
+    let ascii = ('0'..='9').chain('A'..='Z').chain('a'..='z').chain(extra.chars());
+    CharSet::Explicit(ascii.map(|c| c as u32).collect())
+}
+
+predefined!(url_query, url_set("!$&'()*+,-./:;=?@_~"));
+predefined!(url_fragment, url_set("!$&'()*+,-./:;=?@_~"));
+predefined!(url_path, url_set("!$&'()*+,-./:=@_~"));
+predefined!(url_host, url_set("!$&'()*+,-.:;=[]_~"));
+predefined!(url_user, url_set("!$&'()*+,-.;=_~"));
+predefined!(url_password, url_set("!$&'()*+,-.;=_~"));
+
 fn with_characters_in_string(m: &mut Machine) {
     let (cls, _sel, s): (Class, Sel, Id) = m.args();
     let text = super::string::to_rust(m, s);
@@ -212,6 +224,12 @@ const PREDEFINED: &[(&str, crate::HostFn)] = &[
     ("uppercaseLetterCharacterSet", uppercase),
     ("lowercaseLetterCharacterSet", lowercase),
     ("nonBaseCharacterSet", non_base),
+    ("URLQueryAllowedCharacterSet", url_query),
+    ("URLFragmentAllowedCharacterSet", url_fragment),
+    ("URLPathAllowedCharacterSet", url_path),
+    ("URLHostAllowedCharacterSet", url_host),
+    ("URLUserAllowedCharacterSet", url_user),
+    ("URLPasswordAllowedCharacterSet", url_password),
     ("characterSetWithCharactersInString:", with_characters_in_string),
     ("characterSetWithRange:", with_range),
 ];

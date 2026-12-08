@@ -824,6 +824,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_srandomdev", srandomdev),
     ("_mkstemps", mkstemps),
     ("_mkstemp", mkstemp),
+    ("_mkdtemp", mkdtemp),
     ("_objc_terminate", objc_terminate),
     ("_atexit", atexit),
     ("_drand48", drand48),
@@ -872,13 +873,22 @@ fn mkstemp(m: &mut Machine) {
 
 fn mkstemps(m: &mut Machine) {
     let (template, suffix): (GuestPtr, i32) = m.args();
+    let r = make_temp(m, template, suffix.max(0) as usize, false);
+    m.ret_i32(r);
+}
+
+fn mkdtemp(m: &mut Machine) {
+    let (template,): (GuestPtr,) = m.args();
+    let r = make_temp(m, template, 0, true);
+    m.ret_u32(if r < 0 { 0 } else { template });
+}
+
+fn make_temp(m: &mut Machine, template: GuestPtr, suffix: usize, dir: bool) -> i32 {
     let t = m.mem().cstr(template);
-    let suffix = suffix.max(0) as usize;
     let bytes = t.as_bytes();
     if bytes.len() < suffix + 6 {
         set_errno(m, EINVAL);
-        m.ret_i32(-1);
-        return;
+        return -1;
     }
     let end = bytes.len() - suffix;
     let mut start = end;
@@ -887,8 +897,7 @@ fn mkstemps(m: &mut Machine) {
     }
     if end - start < 6 {
         set_errno(m, EINVAL);
-        m.ret_i32(-1);
-        return;
+        return -1;
     }
     let alphabet = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     for attempt in 0..100u32 {
@@ -901,31 +910,39 @@ fn mkstemps(m: &mut Machine) {
         let path = String::from_utf8_lossy(&name).into_owned();
         let Some(hp) = m.fs.resolve(&path) else {
             set_errno(m, ENOENT);
-            m.ret_i32(-1);
-            return;
+            return -1;
         };
         if !hp.writable {
             set_errno(m, EACCES);
-            m.ret_i32(-1);
-            return;
+            return -1;
+        }
+        if dir {
+            match std::fs::create_dir(&hp.host) {
+                Ok(()) => {
+                    m.mem_mut().write_bytes(template, &name);
+                    return 0;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => {
+                    set_errno(m, ENOENT);
+                    return -1;
+                }
+            }
         }
         match std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&hp.host) {
             Ok(file) => {
                 m.mem_mut().write_bytes(template, &name);
-                let fd = alloc_fd(m, Fd::File(file));
-                m.ret_i32(fd);
-                return;
+                return alloc_fd(m, Fd::File(file));
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(_) => {
                 set_errno(m, ENOENT);
-                m.ret_i32(-1);
-                return;
+                return -1;
             }
         }
     }
     set_errno(m, EEXIST);
-    m.ret_i32(-1);
+    -1
 }
 
 fn objc_terminate(m: &mut Machine) {

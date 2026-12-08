@@ -8,6 +8,7 @@ use num_traits::{One, Zero};
 
 const ERR_SUCCESS: i32 = 0;
 const ERR_PARAM: i32 = -50;
+const RESULT_PROCEED: u32 = 1;
 const RESULT_UNSPECIFIED: u32 = 4;
 const RESULT_RECOVERABLE: u32 = 5;
 const RESULT_FATAL: u32 = 6;
@@ -586,6 +587,10 @@ struct TrustData {
     chain: Vec<Id>,
     #[serde(default)]
     ssl_host: Option<String>,
+    #[serde(default)]
+    verify_date: Option<f64>,
+    #[serde(default)]
+    exceptions: Option<Vec<u8>>,
 }
 
 fn new_certificate(m: &mut Machine, der: Vec<u8>) -> Id {
@@ -732,7 +737,7 @@ fn ensure_evaluated(m: &mut Machine, t: Id, what: &str) -> u32 {
     };
     let certs: Vec<Vec<u8>> = cert_ids.iter().map(|c| certificate_der(m, *c).unwrap_or_default()).collect();
     let anchors: Vec<Vec<u8>> = anchor_ids.iter().map(|c| certificate_der(m, *c).unwrap_or_default()).collect();
-    let now = crate::clock::unix_now() as i64;
+    let now = trust(m, t, what).verify_date.unwrap_or_else(crate::clock::unix_now) as i64;
     let e = match evaluate(&certs, &anchors, only, now) {
         Ok(e) => e,
         Err(what_failed) => m.crash(&format!("SecTrustEvaluate: certificates using the {what_failed} are not implemented yet")),
@@ -742,6 +747,8 @@ fn ensure_evaluated(m: &mut Machine, t: Id, what: &str) -> u32 {
         (RESULT_UNSPECIFIED, Some(h), Some(leaf)) if !name_matches(leaf, &h) => RESULT_RECOVERABLE,
         (r, _, _) => r,
     };
+    let excepted = certs.first().map(|leaf| exception_blob(leaf));
+    let result = if result == RESULT_RECOVERABLE && excepted.is_some() && trust(m, t, what).exceptions == excepted { RESULT_PROCEED } else { result };
     let mut chain: Vec<Id> = e.chain.iter().map(|i| cert_ids[*i]).collect();
     let last_der = chain.last().and_then(|c| certificate_der(m, *c)).unwrap_or_default();
     if let Some(last) = parse_certificate(&last_der) {
@@ -773,6 +780,72 @@ fn trust_evaluate(m: &mut Machine) {
         m.mem_mut().write_u32(out, r);
     }
     m.ret_i32(ERR_SUCCESS);
+}
+
+fn exception_blob(leaf: &[u8]) -> Vec<u8> {
+    let mut v = b"appemulon-trust-exception:".to_vec();
+    v.extend_from_slice(&sha2::Sha256::digest(leaf));
+    v
+}
+
+fn trust_set_policies(m: &mut Machine) {
+    let (t, policies): (Id, Id) = m.args();
+    let list = objects_of(m, policies);
+    if list.iter().any(|p| m.objc.host::<PolicyData>(*p).is_none()) {
+        m.ret_i32(ERR_PARAM);
+        return;
+    }
+    for p in &list {
+        objc::retain(m, *p);
+    }
+    let ssl_host = list.iter().find_map(|p| m.objc.host::<PolicyData>(*p).filter(|d| d.ssl).and_then(|d| d.host.clone()));
+    let d = trust(m, t, "SecTrustSetPolicies");
+    let old = std::mem::replace(&mut d.policies, list);
+    d.ssl_host = ssl_host;
+    d.result = None;
+    release_all(m, old);
+    m.ret_i32(ERR_SUCCESS);
+}
+
+fn trust_set_verify_date(m: &mut Machine) {
+    let (t, date): (Id, Id) = m.args();
+    if date == NIL {
+        m.ret_i32(ERR_PARAM);
+        return;
+    }
+    let when = crate::foundation::date::interval_of(m, date) + crate::foundation::date::REFERENCE_EPOCH;
+    let d = trust(m, t, "SecTrustSetVerifyDate");
+    d.verify_date = Some(when);
+    d.result = None;
+    m.ret_i32(ERR_SUCCESS);
+}
+
+fn trust_copy_exceptions(m: &mut Machine) {
+    let (t,): (Id,) = m.args();
+    ensure_evaluated(m, t, "SecTrustCopyExceptions");
+    let leaf = trust(m, t, "SecTrustCopyExceptions").certs.first().copied();
+    let der = leaf.and_then(|c| certificate_der(m, c)).unwrap_or_default();
+    let r = crate::foundation::data::new_data(m, &exception_blob(&der));
+    m.ret_u32(r);
+}
+
+fn trust_set_exceptions(m: &mut Machine) {
+    let (t, data): (Id, Id) = m.args();
+    let blob = if data == NIL { None } else { Some(crate::foundation::data::bytes_of(m, data)) };
+    let leaf = trust(m, t, "SecTrustSetExceptions").certs.first().copied();
+    let der = leaf.and_then(|c| certificate_der(m, c)).unwrap_or_default();
+    let applies = blob.as_deref() == Some(exception_blob(&der).as_slice());
+    let d = trust(m, t, "SecTrustSetExceptions");
+    d.exceptions = blob;
+    d.result = None;
+    m.ret_bool(applies);
+}
+
+fn trust_copy_info(m: &mut Machine) {
+    let (t,): (Id,) = m.args();
+    ensure_evaluated(m, t, "SecTrustCopyInfo");
+    let r = crate::foundation::dictionary::new_dict(m, &[]);
+    m.ret_u32(r);
 }
 
 fn trust_get_result(m: &mut Machine) {
@@ -842,7 +915,18 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_SecTrustGetCertificateCount", trust_certificate_count),
     ("_SecTrustGetCertificateAtIndex", trust_certificate_at),
     ("_SecTrustCopyPublicKey", trust_copy_public_key),
+    ("_SecTrustSetPolicies", trust_set_policies),
+    ("_SecTrustSetVerifyDate", trust_set_verify_date),
+    ("_SecTrustCopyExceptions", trust_copy_exceptions),
+    ("_SecTrustSetExceptions", trust_set_exceptions),
+    ("_SecTrustCopyInfo", trust_copy_info),
 ];
+
+fn k_extended_validation(m: &mut Machine) -> GuestPtr {
+    super::coremedia::string_cell(m, "ExtendedValidation")
+}
+
+pub const DATA: &[(&str, super::DataFn)] = &[("_kSecTrustInfoExtendedValidationKey", k_extended_validation)];
 
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "SecCertificate", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },

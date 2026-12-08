@@ -91,6 +91,18 @@ pub fn vertex_attrib_pointer(m: &mut Machine) {
     }
 }
 
+pub fn vertex_attrib_divisor(m: &mut Machine) {
+    let (i, divisor): (u32, u32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    if i as usize >= MAX_ATTRIBS {
+        set_error(m, gl::INVALID_VALUE);
+        return;
+    }
+    unsafe { host_gl(m).VertexAttribDivisor(i, divisor) };
+}
+
 pub fn enable_vertex_attrib_array(m: &mut Machine) {
     let (i,): (u32,) = m.args();
     if !require_context(m) {

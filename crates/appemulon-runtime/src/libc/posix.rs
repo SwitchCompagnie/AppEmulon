@@ -1079,6 +1079,98 @@ fn gethostbyname(m: &mut Machine) {
     m.ret_u32(h);
 }
 
+fn getipnodebyname(m: &mut Machine) {
+    let (name, af, flags, err): (GuestPtr, i32, i32, GuestPtr) = m.args();
+    let n = if name == 0 { String::new() } else { m.mem().cstr(name) };
+    let set_err = |m: &mut Machine, code: i32| {
+        if err != 0 {
+            m.mem_mut().write_u32(err, code as u32);
+        }
+    };
+    if af != 2 && af != 30 {
+        set_err(m, 3);
+        m.ret_u32(0);
+        return;
+    }
+    let found = if n.eq_ignore_ascii_case("localhost") || n.eq_ignore_ascii_case(crate::uikit::device_model()) {
+        Ok(vec![std::net::IpAddr::from([127, 0, 0, 1])])
+    } else if let Some(ip) = crate::net::dns::literal(&n) {
+        Ok(vec![ip])
+    } else if crate::net::enabled(m) {
+        match crate::net::dns::lookup(m, &n) {
+            Some(r) => r,
+            None => return,
+        }
+    } else {
+        Err(0)
+    };
+    let list = match &found {
+        Ok(l) => l.clone(),
+        Err(_) => Vec::new(),
+    };
+    let v6: Vec<[u8; 16]> = list.iter().filter_map(|ip| match ip {
+        std::net::IpAddr::V6(a) => Some(a.octets()),
+        _ => None,
+    }).collect();
+    let v4: Vec<[u8; 4]> = list.iter().filter_map(|ip| match ip {
+        std::net::IpAddr::V4(a) => Some(a.octets()),
+        _ => None,
+    }).collect();
+    let mapped = flags & 0x800 != 0;
+    let addrs: Vec<Vec<u8>> = if af == 2 {
+        v4.iter().map(|a| a.to_vec()).collect()
+    } else {
+        let mut out: Vec<Vec<u8>> = v6.iter().map(|a| a.to_vec()).collect();
+        if mapped && (out.is_empty() || flags & 0x100 != 0) {
+            out.extend(v4.iter().map(|a| std::net::Ipv4Addr::from(*a).to_ipv6_mapped().octets().to_vec()));
+        }
+        out
+    };
+    if addrs.is_empty() {
+        let code = match found {
+            Ok(_) => 4,
+            Err(e) if e == crate::net::dns::EAI_AGAIN => 2,
+            Err(_) => 1,
+        };
+        set_err(m, code);
+        m.ret_u32(0);
+        return;
+    }
+    let len = if af == 2 { 4u32 } else { 16 };
+    let count = addrs.len() as u32;
+    let mut name_bytes = n.into_bytes();
+    name_bytes.truncate(255);
+    let size = 20 + 4 + (count + 1) * 4 + count * len + name_bytes.len() as u32 + 1;
+    let h = m.heap.alloc(size);
+    let aliases = h + 20;
+    let ptrs = aliases + 4;
+    let bytes = ptrs + (count + 1) * 4;
+    let name_buf = bytes + count * len;
+    let mem = m.mem_mut();
+    mem.write_u32(aliases, 0);
+    for (i, a) in addrs.iter().enumerate() {
+        let at = bytes + i as u32 * len;
+        mem.write_bytes(at, a);
+        mem.write_u32(ptrs + i as u32 * 4, at);
+    }
+    mem.write_u32(ptrs + count * 4, 0);
+    mem.write_cstr(name_buf, &name_bytes);
+    mem.write_u32(h, name_buf);
+    mem.write_u32(h + 4, aliases);
+    mem.write_u32(h + 8, af as u32);
+    mem.write_u32(h + 12, len);
+    mem.write_u32(h + 16, ptrs);
+    set_err(m, 0);
+    m.ret_u32(h);
+}
+
+fn freehostent(m: &mut Machine) {
+    let (h,): (GuestPtr,) = m.args();
+    if h != 0 {
+        m.heap.free(h);
+    }
+}
+
 fn gethostbyaddr(m: &mut Machine) {
     let (addr, len, family): (GuestPtr, u32, i32) = m.args();
     if family == 2 && len == 4 && addr != 0 {
@@ -1176,6 +1268,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_select$DARWIN_EXTSN", select),
     ("_gethostbyname", gethostbyname),
     ("_gethostbyaddr", gethostbyaddr),
+    ("_getipnodebyname", getipnodebyname),
+    ("_freehostent", freehostent),
     ("_herror", herror),
     ("_hstrerror", hstrerror),
     ("_getservbyname", getservbyname),

@@ -860,6 +860,34 @@ fn sw_release_shared(m: &mut Machine) {
     }
 }
 
+fn sc_release_shared(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let v = m.mem().read_i32(this + SW_SHARED).wrapping_sub(1);
+    m.mem_mut().write_u32(this + SW_SHARED, v as u32);
+    if v == -1 {
+        sw_vcall(m, this, 2);
+    }
+    m.ret_bool(v == -1);
+}
+
+fn call_once(m: &mut Machine) {
+    let (flag, arg, func): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if m.mem().read_u32(flag) == u32::MAX {
+        return;
+    }
+    if m.mem().read_u32(flag) == 1 {
+        if !crate::thread::wait_until(m, "a std::call_once that another thread is running", move |m| m.mem().read_u32(flag) != 1) {
+            return;
+        }
+        if m.mem().read_u32(flag) == u32::MAX {
+            return;
+        }
+    }
+    m.mem_mut().write_u32(flag, 1);
+    m.call_guest(func, &[arg]);
+    m.mem_mut().write_u32(flag, u32::MAX);
+}
+
 fn sw_lock(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     let v = m.mem().read_i32(this + SW_SHARED);
@@ -1088,6 +1116,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__119__shared_weak_count16__release_sharedEv", sw_release_shared),
     ("__ZNSt3__119__shared_weak_count4lockEv", sw_lock),
     ("__ZNSt3__119__shared_weak_countD2Ev", sw_dtor),
+    ("__ZNSt3__114__shared_count12__add_sharedEv", sw_add_shared),
+    ("__ZNSt3__114__shared_count16__release_sharedEv", sc_release_shared),
+    ("__ZNSt3__114__shared_countD2Ev", sw_dtor),
+    ("__ZNSt3__111__call_onceERVmPvPFvS2_E", call_once),
     ("__ZNKSt3__119__shared_weak_count13__get_deleterERKSt9type_info", sw_get_deleter),
     ("__ZNSt3__112bad_weak_ptrD1Ev", bad_weak_ptr_dtor),
     ("__ZNSt3__112bad_weak_ptrD2Ev", bad_weak_ptr_dtor),

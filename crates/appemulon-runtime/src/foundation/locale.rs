@@ -123,6 +123,37 @@ fn object_for_key(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn locale_property(m: &mut Machine, key: &str) {
+    let r = match locale_value(key) {
+        Some(v) => new_autoreleased(m, v),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+macro_rules! locale_properties {
+    ($($f:ident => $k:expr),* $(,)?) => {
+        $(fn $f(m: &mut Machine) {
+            let (_this, _sel): (Id, Sel) = m.args();
+            locale_property(m, $k);
+        })*
+    };
+}
+
+locale_properties! {
+    locale_country_code => "NSLocaleCountryCode",
+    locale_language_code => "NSLocaleLanguageCode",
+    locale_currency_code => "NSLocaleCurrencyCode",
+    locale_currency_symbol => "NSLocaleCurrencySymbol",
+    locale_decimal_separator => "NSLocaleDecimalSeparator",
+    locale_grouping_separator => "NSLocaleGroupingSeparator",
+}
+
+fn locale_uses_metric(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(locale_value("NSLocaleUsesMetricSystem") == Some("1"));
+}
+
 fn display_name(m: &mut Machine) {
     let (_this, _sel, key, value): (Id, Sel, Id, Id) = m.args();
     let k = to_rust(m, key);
@@ -732,6 +763,13 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("localeIdentifier", locale_identifier),
             ("objectForKey:", object_for_key),
             ("displayNameForKey:value:", display_name),
+            ("countryCode", locale_country_code),
+            ("languageCode", locale_language_code),
+            ("currencyCode", locale_currency_code),
+            ("currencySymbol", locale_currency_symbol),
+            ("decimalSeparator", locale_decimal_separator),
+            ("groupingSeparator", locale_grouping_separator),
+            ("usesMetricSystem", locale_uses_metric),
         ],
     },
     ClassTemplate {

@@ -66,6 +66,12 @@ pub struct State {
     structured_handler: (GuestPtr, GuestPtr),
     #[serde(default)]
     format_cell: GuestPtr,
+    #[serde(default)]
+    drop_blanks: bool,
+    #[serde(default)]
+    no_empty_cell: GuestPtr,
+    #[serde(default)]
+    schema_handlers: HashMap<GuestPtr, (GuestPtr, GuestPtr)>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -957,6 +963,30 @@ fn new_doc(m: &mut Machine, version: Option<&str>) -> GuestPtr {
 }
 
 fn set_error(m: &mut Machine, code: i32, msg: &str) {
+    let p = record_error(m, code, msg);
+    let (sh, sctx) = m.fw.libxml.structured_handler;
+    if sh != 0 {
+        let e = m.fw.libxml.error;
+        m.call_guest(sh, &[sctx, e]);
+        return;
+    }
+    let (gh, gctx) = m.fw.libxml.generic_handler;
+    if gh != 0 {
+        call_with_format(m, gh, gctx, p);
+        return;
+    }
+    crate::libc::write_stderr(format!("Entity: line 1: parser error : {msg}\n").as_bytes());
+}
+
+fn call_with_format(m: &mut Machine, f: GuestPtr, ctx: GuestPtr, text: GuestPtr) {
+    if m.fw.libxml.format_cell == 0 {
+        m.fw.libxml.format_cell = m.alloc_static_cstr("%s");
+    }
+    let fmt = m.fw.libxml.format_cell;
+    m.call_guest(f, &[ctx, fmt, text]);
+}
+
+fn record_error(m: &mut Machine, code: i32, msg: &str) -> GuestPtr {
     if m.fw.libxml.error == 0 {
         let e = m.alloc_static(52);
         m.fw.libxml.error = e;
@@ -975,21 +1005,46 @@ fn set_error(m: &mut Machine, code: i32, msg: &str) {
     wr(m, e, 12, 3);
     wr(m, e, 20, 1);
     m.fw.libxml.has_error = true;
-    let (sh, sctx) = m.fw.libxml.structured_handler;
-    if sh != 0 {
-        m.call_guest(sh, &[sctx, e]);
-        return;
-    }
-    let (gh, gctx) = m.fw.libxml.generic_handler;
-    if gh != 0 {
-        if m.fw.libxml.format_cell == 0 {
-            m.fw.libxml.format_cell = m.alloc_static_cstr("%s");
+    p
+}
+
+fn schema_error(m: &mut Machine, c: GuestPtr, code: i32, msg: &str) {
+    match m.fw.libxml.schema_handlers.get(&c).copied() {
+        Some((f, ctx)) if f != 0 => {
+            let p = record_error(m, code, msg);
+            call_with_format(m, f, ctx, p);
         }
-        let fmt = m.fw.libxml.format_cell;
-        m.call_guest(gh, &[gctx, fmt, p]);
-        return;
+        _ => set_error(m, code, msg),
     }
-    crate::libc::write_stderr(format!("Entity: line 1: parser error : {msg}\n").as_bytes());
+}
+
+fn schema_set_errors(m: &mut Machine) {
+    let (c, err, _warn, ctx): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if c != 0 {
+        m.fw.libxml.schema_handlers.insert(c, (err, ctx));
+    }
+}
+
+fn keep_blanks_default(m: &mut Machine) {
+    let (v,): (i32,) = m.args();
+    let old = !m.fw.libxml.drop_blanks as i32;
+    m.fw.libxml.drop_blanks = v == 0;
+    m.ret_i32(old);
+}
+
+fn legacy_options(m: &Machine) -> u32 {
+    if m.fw.libxml.drop_blanks { 1 << 8 } else { 0 }
+}
+
+fn no_empty_tags_cell(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(4);
+    m.fw.libxml.no_empty_cell = p;
+    p
+}
+
+fn no_empty_tags(m: &Machine) -> bool {
+    let c = m.fw.libxml.no_empty_cell;
+    c != 0 && m.mem().read_u32(c) != 0
 }
 
 fn set_generic_error_func(m: &mut Machine) {
@@ -1045,7 +1100,8 @@ fn parse_doc(m: &mut Machine) {
         return;
     }
     let bytes = m.mem().cstr_bytes(cur).to_vec();
-    let r = parse_to_doc(m, &bytes, None, 0);
+    let options = legacy_options(m);
+    let r = parse_to_doc(m, &bytes, None, options);
     m.ret_u32(r);
 }
 
@@ -1099,6 +1155,10 @@ fn serialize(m: &Machine, n: GuestPtr, level: usize, format: bool, out: &mut Str
             }
             let kids = children(m, n);
             if kids.is_empty() {
+                if no_empty_tags(m) {
+                    out.push_str(&format!("></{q}>"));
+                    return;
+                }
                 out.push_str("/>");
                 return;
             }
@@ -1413,7 +1473,8 @@ fn new_doc_node(m: &mut Machine) {
 fn parse_memory(m: &mut Machine) {
     let (buf, size): (GuestPtr, i32) = m.args();
     let bytes = m.mem().bytes(buf, size.max(0) as u32).to_vec();
-    let r = parse_to_doc(m, &bytes, None, 0);
+    let options = legacy_options(m);
+    let r = parse_to_doc(m, &bytes, None, options);
     m.ret_u32(r);
 }
 
@@ -2748,7 +2809,7 @@ fn schema_parse(m: &mut Machine) {
     let parsed = match parse_xml(&bytes, false) {
         Ok(p) => p,
         Err((msg, code)) => {
-            set_error(m, code, &msg);
+            schema_error(m, c, code, &msg);
             m.ret_u32(0);
             return;
         }
@@ -2766,7 +2827,7 @@ fn schema_parse(m: &mut Machine) {
         local == "schema" && attrs.iter().any(|(k, v)| *k == decl && v == XSD_NS)
     });
     if !is_schema {
-        set_error(m, 1771, "The XML document is not a schema document");
+        schema_error(m, c, 1771, "The XML document is not a schema document");
         m.ret_u32(0);
         return;
     }
@@ -2800,6 +2861,7 @@ fn schema_free(m: &mut Machine) {
 
 fn schema_free_parser(m: &mut Machine) {
     let (c,): (GuestPtr,) = m.args();
+    m.fw.libxml.schema_handlers.remove(&c);
     if m.fw.libxml.schema_parsers.remove(&c).is_some() {
         m.heap.free(c);
     }
@@ -2807,6 +2869,7 @@ fn schema_free_parser(m: &mut Machine) {
 
 fn schema_free_valid(m: &mut Machine) {
     let (v,): (GuestPtr,) = m.args();
+    m.fw.libxml.schema_handlers.remove(&v);
     if m.fw.libxml.schema_valids.remove(&v).is_some() {
         m.heap.free(v);
     }
@@ -2837,6 +2900,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_xmlSchemaFreeParserCtxt", schema_free_parser),
     ("_xmlSchemaFreeValidCtxt", schema_free_valid),
     ("_xmlSchemaCleanupTypes", schema_cleanup_types),
+    ("_xmlSchemaSetParserErrors", schema_set_errors),
+    ("_xmlSchemaSetValidErrors", schema_set_errors),
+    ("_xmlKeepBlanksDefault", keep_blanks_default),
     ("_xmlInitParser", init_parser),
     ("_xmlCleanupParser", init_parser),
     ("_xmlReadMemory", read_memory),
@@ -2923,7 +2989,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_xmlFreeDtd", free_node_fn),
 ];
 
-pub const DATA: &[(&str, DataFn)] = &[("_xmlFree", free_cell), ("_xmlIndentTreeOutput", indent_tree_output_cell), ("_xmlGenericErrorContext", generic_error_context_cell)];
+pub const DATA: &[(&str, DataFn)] = &[("_xmlFree", free_cell), ("_xmlIndentTreeOutput", indent_tree_output_cell), ("_xmlGenericErrorContext", generic_error_context_cell), ("_xmlSaveNoEmptyTags", no_empty_tags_cell)];
 
 #[cfg(test)]
 mod tests {

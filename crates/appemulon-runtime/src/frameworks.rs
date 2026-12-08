@@ -13,6 +13,7 @@ pub mod cferror;
 pub mod cfhost;
 pub mod cfhttp;
 pub mod cflocale;
+pub mod cftokenizer;
 pub mod cfnotification;
 pub mod cfnumber;
 pub mod cfpreferences;
@@ -193,6 +194,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     cfnumber::FUNCTIONS,
     cfnotification::FUNCTIONS,
     cflocale::FUNCTIONS,
+    cftokenizer::FUNCTIONS,
     cfhttp::FUNCTIONS,
     cfhost::FUNCTIONS,
     cferror::FUNCTIONS,
@@ -306,6 +308,7 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     cfset::DATA,
     mediaplayer::DATA,
     security::DATA,
+    sectrust::DATA,
     avsession::DATA,
     cftransform::DATA,
     reachability::DATA,
@@ -355,6 +358,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(social::CLASSES);
     v.push(telephony::CLASSES);
     v.push(imageio::CLASSES);
+    v.push(cftokenizer::CLASSES);
     v.push(devices::CLASSES);
     v.push(localnet::CLASSES);
     v.push(cfheap::CLASSES);

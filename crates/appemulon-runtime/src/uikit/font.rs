@@ -93,6 +93,24 @@ fn font_name(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn family_names(m: &mut Machine) {
+    let mut families: Vec<String> = crate::frameworks::coretext::catalog(m).into_iter().map(|e| e.family).collect();
+    families.sort();
+    families.dedup();
+    let items: Vec<Id> = families.iter().map(|f| crate::foundation::string::new_autoreleased(m, f)).collect();
+    let r = crate::foundation::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
+fn font_names_for_family(m: &mut Machine) {
+    let (_cls, _sel, family): (Class, Sel, Id) = m.args();
+    let f = to_rust(m, family);
+    let names: Vec<String> = crate::frameworks::coretext::catalog(m).into_iter().filter(|e| e.family == f).map(|e| e.ps).collect();
+    let items: Vec<Id> = names.iter().map(|n| crate::foundation::string::new_autoreleased(m, n)).collect();
+    let r = crate::foundation::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "UIFont",
@@ -102,6 +120,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("boldSystemFontOfSize:", bold_system_font),
             ("italicSystemFontOfSize:", italic_system_font),
             ("fontWithName:size:", font_with_name),
+            ("familyNames", family_names),
+            ("fontNamesForFamilyName:", font_names_for_family),
         ],
         instance_methods: &[
             ("fontWithSize:", font_with_size),
