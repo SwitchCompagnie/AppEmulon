@@ -585,11 +585,6 @@ fn right(m: &mut Machine) {
     pad_part(m, PAD_RIGHT);
 }
 
-fn voip_allowed(m: &mut Machine) {
-    let (_cls, _sel): (Class, Sel) = m.args();
-    m.ret_bool(true);
-}
-
 fn cell(m: &mut Machine, s: &str) -> GuestPtr {
     let o = crate::foundation::string::get_or_constant(m, s);
     let c = m.alloc_static(4);
@@ -709,7 +704,6 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setValueChangedHandler:", set_value_handler),
         ],
     },
-    ClassTemplate { name: "GKVoiceChat", superclass: Some("NSObject"), class_methods: &[("isVoIPAllowed", voip_allowed)], instance_methods: &[] },
 ];
 
 #[cfg(test)]

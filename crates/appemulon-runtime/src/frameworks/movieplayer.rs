@@ -40,6 +40,14 @@ pub struct MovieData {
     owner_vc: Id,
     restore_orientation: Option<i32>,
     orientation: Option<i32>,
+    #[serde(default = "airplay_default")]
+    allows_airplay: bool,
+    #[serde(default)]
+    thumbnail_requests: Vec<(f64, bool)>,
+}
+
+fn airplay_default() -> bool {
+    true
 }
 
 fn movie(m: &mut Machine, this: Id) -> &mut MovieData {
@@ -69,6 +77,8 @@ fn movie(m: &mut Machine, this: Id) -> &mut MovieData {
                 restore_orientation: None,
                 orientation: None,
                 playback: None,
+                allows_airplay: true,
+                thumbnail_requests: Vec::new(),
             },
         );
     }
@@ -767,9 +777,107 @@ fn natural_size(m: &mut Machine) {
     m.ret_struct(dest, crate::uikit::geometry::Size { w, h });
 }
 
+fn current_rate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = if movie(m, this).state == 1 { 1.0f32 } else { 0.0 };
+    m.ret_f32(r);
+}
+
+fn allows_airplay(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = movie(m, this).allows_airplay;
+    m.ret_bool(r);
+}
+
+fn set_allows_airplay(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    movie(m, this).allows_airplay = v;
+}
+
+fn airplay_active(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(false);
+}
+
+fn thumbnail(m: &mut Machine, this: Id, t: f64, exact: bool) -> Result<(Id, f64), String> {
+    if movie(m, this).playback.is_none() {
+        let url = movie(m, this).url;
+        let file = host_file(m, url)?;
+        let tracks = movie::parse(&file)?;
+        let still = movie::still_of_tracks(&tracks, &file, t, exact)?;
+        return still_image(m, still);
+    }
+    let still = {
+        let p = movie(m, this).playback.as_ref().expect("movie playback");
+        movie::parse(&p.file).and_then(|tracks| movie::still_of_tracks(&tracks, &p.file, t, exact))
+    }?;
+    still_image(m, still)
+}
+
+fn still_image(m: &mut Machine, still: Option<movie::Still>) -> Result<(Id, f64), String> {
+    let Some(s) = still else { return Err("The movie contains no video.".into()) };
+    let time = s.time;
+    let cg = super::cg::new_image(m, crate::uikit::png::Decoded { width: s.width, height: s.height, rgba: s.rgba, has_alpha: false, gray: false });
+    let img = msg_class(m, "UIImage", "imageWithCGImage:", &[cg]);
+    objc::release(m, cg);
+    Ok((img, time))
+}
+
 fn thumbnail_at(m: &mut Machine) {
-    let (_this, _sel, _t, _opt): (Id, Sel, f64, i32) = m.args();
-    m.crash("MPMoviePlayerController thumbnailImageAtTime:timeOption: is not implemented yet");
+    let (this, _sel, t, opt): (Id, Sel, f64, i32) = m.args();
+    let r = thumbnail(m, this, t, opt == 1).map(|(img, _)| img).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn request_thumbnails(m: &mut Machine) {
+    let (this, _sel, times, opt): (Id, Sel, Id, i32) = m.args();
+    let list = if times == NIL { Vec::new() } else { crate::foundation::array::items_of(m, times) };
+    let mut requests = Vec::new();
+    for n in list {
+        let Some(t) = crate::foundation::number::number_of(m, n).map(|d| d.as_f64()) else { continue };
+        requests.push((t, opt == 1));
+    }
+    if requests.is_empty() {
+        return;
+    }
+    let first = movie(m, this).thumbnail_requests.is_empty();
+    movie(m, this).thumbnail_requests.extend(requests);
+    if first {
+        crate::foundation::runloop::send_later(m, this, "_appemulonDeliverThumbnails", &[], &[]);
+    }
+}
+
+fn deliver_thumbnails(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let requests = std::mem::take(&mut movie(m, this).thumbnail_requests);
+    for (t, exact) in requests {
+        let time_key = get_or_constant(m, "MPMoviePlayerThumbnailTimeKey");
+        let mut pairs = Vec::new();
+        match thumbnail(m, this, t, exact) {
+            Ok((img, actual)) => {
+                let key = get_or_constant(m, "MPMoviePlayerThumbnailImageKey");
+                pairs.push((key, img));
+                let n = new_number_autoreleased(m, NumberData::Double(actual));
+                pairs.push((time_key, n));
+            }
+            Err(e) => {
+                let key = get_or_constant(m, "MPMoviePlayerThumbnailErrorKey");
+                let err = crate::foundation::error::new_error(m, "MPMoviePlayerErrorDomain", 1, &e);
+                let err = objc::autorelease(m, err);
+                pairs.push((key, err));
+                let n = new_number_autoreleased(m, NumberData::Double(t));
+                pairs.push((time_key, n));
+            }
+        }
+        let info = crate::foundation::dictionary::new_dict(m, &pairs);
+        let info = objc::autorelease(m, info);
+        post(m, this, "MPMoviePlayerThumbnailImageRequestDidFinishNotification", info);
+    }
+}
+
+fn cancel_thumbnails(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    movie(m, this).thumbnail_requests.clear();
 }
 
 fn dealloc(m: &mut Machine) {
@@ -829,7 +937,34 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("setEndPlaybackTime:", set_end_time),
         ("naturalSize", natural_size),
         ("thumbnailImageAtTime:timeOption:", thumbnail_at),
+        ("requestThumbnailImagesAtTimes:timeOption:", request_thumbnails),
+        ("cancelAllThumbnailImageRequests", cancel_thumbnails),
+        ("_appemulonDeliverThumbnails", deliver_thumbnails),
+        ("currentPlaybackRate", current_rate),
+        ("allowsAirPlay", allows_airplay),
+        ("setAllowsAirPlay:", set_allows_airplay),
+        ("isAirPlayVideoActive", airplay_active),
         ("dealloc", dealloc),
     ],
 },
 ClassTemplate { name: "MPVideoView", superclass: Some("UIView"), class_methods: &[], instance_methods: &[] }];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn idle_movie_player_rate_and_airplay() {
+        let mut b = Bench::new();
+        let p = b.class_msg("MPMoviePlayerController", "alloc", &[]);
+        assert_eq!(f32::from_bits(b.msg(p, "currentPlaybackRate", &[])), 0.0);
+        assert_eq!(b.msg(p, "allowsAirPlay", &[]) & 0xff, 1);
+        b.msg(p, "setAllowsAirPlay:", &[0]);
+        assert_eq!(b.msg(p, "allowsAirPlay", &[]) & 0xff, 0);
+        let n = b.class_msg("NSNumber", "numberWithInt:", &[1]);
+        let times = b.class_msg("NSArray", "arrayWithObject:", &[n]);
+        b.msg(p, "requestThumbnailImagesAtTimes:timeOption:", &[times, 0]);
+        b.msg(p, "cancelAllThumbnailImageRequests", &[]);
+        assert_eq!(b.m.objc.host::<super::MovieData>(p).map(|d| d.thumbnail_requests.len()), Some(0));
+    }
+}

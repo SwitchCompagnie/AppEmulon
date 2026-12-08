@@ -509,6 +509,290 @@ fn matchmaker_vc_init(m: &mut Machine) {
     m.ret_u32(NIL);
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct MatchmakerVcData {
+    delegate: Id,
+    hosted: bool,
+    connected: Vec<Id>,
+    adding_to: Id,
+}
+
+fn mm_vc(m: &mut Machine, this: Id) -> &mut MatchmakerVcData {
+    crate::uikit::ext::<MatchmakerVcData>(m, this)
+}
+
+fn mm_vc_delegate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = mm_vc(m, this).delegate;
+    m.ret_u32(r);
+}
+
+fn mm_vc_set_delegate(m: &mut Machine) {
+    let (this, _sel, d): (Id, Sel, Id) = m.args();
+    mm_vc(m, this).delegate = d;
+}
+
+fn mm_vc_hosted(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = mm_vc(m, this).hosted;
+    m.ret_bool(r);
+}
+
+fn mm_vc_set_hosted(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    mm_vc(m, this).hosted = v;
+}
+
+fn set_hosted_player(m: &mut Machine, this: Id, player: Id, connected: bool) {
+    if player == NIL {
+        return;
+    }
+    let list = mm_vc(m, this).connected.clone();
+    let mut found = None;
+    for (i, p) in list.iter().enumerate() {
+        if objc::msg(m, *p, "isEqual:", &[player]) & 0xff != 0 {
+            found = Some(i);
+        }
+    }
+    match (found, connected) {
+        (None, true) => {
+            let p = objc::msg(m, player, "copy", &[]);
+            mm_vc(m, this).connected.push(p);
+        }
+        (Some(i), false) => {
+            let p = mm_vc(m, this).connected.remove(i);
+            objc::release(m, p);
+        }
+        _ => {}
+    }
+}
+
+fn mm_vc_set_hosted_player(m: &mut Machine) {
+    let (this, _sel, player, connected): (Id, Sel, Id, bool) = m.args();
+    set_hosted_player(m, this, player, connected);
+}
+
+fn mm_vc_set_hosted_player_ready(m: &mut Machine) {
+    let (this, _sel, player): (Id, Sel, Id) = m.args();
+    set_hosted_player(m, this, player, true);
+}
+
+fn mm_vc_add_players(m: &mut Machine) {
+    let (this, _sel, mtch): (Id, Sel, Id) = m.args();
+    let mtch = objc::retain(m, mtch);
+    let old = std::mem::replace(&mut mm_vc(m, this).adding_to, mtch);
+    objc::release(m, old);
+}
+
+fn mm_vc_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = crate::uikit::ext_take::<MatchmakerVcData>(m, this) {
+        crate::foundation::util::release_all(m, &d.connected);
+        objc::release(m, d.adding_to);
+    }
+    let s = objc::sel(m, "dealloc");
+    let cls = objc::class_named(m, "UINavigationController");
+    let imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
+    objc::call_imp(m, imp, &[this, s]);
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct MatchData {
+    delegate: Id,
+}
+
+fn match_data(m: &mut Machine, this: Id) -> &mut MatchData {
+    if m.objc.host::<MatchData>(this).is_none() {
+        m.objc.set_host(this, MatchData::default());
+    }
+    m.objc.host_mut::<MatchData>(this).expect("match")
+}
+
+fn empty_array(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let r = crate::foundation::array::new_array_autoreleased(m, &[]);
+    m.ret_u32(r);
+}
+
+fn zero_count(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(0);
+}
+
+fn match_delegate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = match_data(m, this).delegate;
+    m.ret_u32(r);
+}
+
+fn match_set_delegate(m: &mut Machine) {
+    let (this, _sel, d): (Id, Sel, Id) = m.args();
+    match_data(m, this).delegate = d;
+}
+
+fn send_failed(m: &mut Machine, error: GuestPtr) {
+    if error != 0 {
+        let e = gk_error(m, NOT_AUTHENTICATED);
+        let e = objc::autorelease(m, e);
+        m.mem_mut().write_u32(error, e);
+    }
+    m.ret_bool(false);
+}
+
+fn match_send_to_players(m: &mut Machine) {
+    let (_this, _sel, _data, _players, _mode, error): (Id, Sel, Id, Id, u32, GuestPtr) = m.args();
+    send_failed(m, error);
+}
+
+fn match_send_to_all(m: &mut Machine) {
+    let (_this, _sel, _data, _mode, error): (Id, Sel, Id, u32, GuestPtr) = m.args();
+    send_failed(m, error);
+}
+
+fn match_disconnect(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    match_data(m, this).delegate = NIL;
+}
+
+fn match_voice_chat(m: &mut Machine) {
+    let (_this, _sel, _name): (Id, Sel, Id) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn match_choose_host(m: &mut Machine) {
+    let (_this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    call_block_later(m, handler, &[NIL]);
+}
+
+fn match_rematch(m: &mut Machine) {
+    let (_this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    let e = gk_error(m, NOT_AUTHENTICATED);
+    call_block_later(m, handler, &[NIL, e]);
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct VoiceChatData {
+    name: Id,
+    active: bool,
+    volume: f32,
+    muted: Vec<Id>,
+    handler: GuestPtr,
+}
+
+fn voice(m: &mut Machine, this: Id) -> &mut VoiceChatData {
+    if m.objc.host::<VoiceChatData>(this).is_none() {
+        m.objc.set_host(this, VoiceChatData { name: NIL, active: false, volume: 1.0, muted: Vec::new(), handler: 0 });
+    }
+    m.objc.host_mut::<VoiceChatData>(this).expect("voice chat")
+}
+
+fn voip_allowed(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    m.ret_bool(true);
+}
+
+fn voice_name(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = voice(m, this).name;
+    m.ret_u32(r);
+}
+
+fn voice_active(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = voice(m, this).active;
+    m.ret_bool(r);
+}
+
+fn voice_set_active(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    voice(m, this).active = v;
+}
+
+fn voice_volume(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = voice(m, this).volume;
+    m.ret_f32(r);
+}
+
+fn voice_set_volume(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    voice(m, this).volume = v.clamp(0.0, 1.0);
+}
+
+fn voice_start(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    voice(m, this);
+}
+
+fn voice_stop(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    voice(m, this).active = false;
+}
+
+fn voice_set_mute(m: &mut Machine) {
+    let (this, _sel, muted, player): (Id, Sel, bool, Id) = m.args();
+    if player == NIL {
+        return;
+    }
+    let list = voice(m, this).muted.clone();
+    let mut found = None;
+    for (i, p) in list.iter().enumerate() {
+        if objc::msg(m, *p, "isEqual:", &[player]) & 0xff != 0 {
+            found = Some(i);
+        }
+    }
+    match (found, muted) {
+        (None, true) => {
+            let p = objc::msg(m, player, "copy", &[]);
+            voice(m, this).muted.push(p);
+        }
+        (Some(i), false) => {
+            let p = voice(m, this).muted.remove(i);
+            objc::release(m, p);
+        }
+        _ => {}
+    }
+}
+
+fn voice_handler(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = voice(m, this).handler;
+    m.ret_u32(r);
+}
+
+fn voice_set_handler(m: &mut Machine) {
+    let (this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    let h = if handler == 0 { 0 } else { crate::libc::blocks::copy_block(m, handler) };
+    let old = std::mem::replace(&mut voice(m, this).handler, h);
+    if old != 0 {
+        crate::libc::blocks::release_block(m, old);
+    }
+}
+
+fn voice_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some((name, muted, handler)) = m.objc.host::<VoiceChatData>(this).map(|d| (d.name, d.muted.clone(), d.handler)) {
+        objc::release(m, name);
+        crate::foundation::util::release_all(m, &muted);
+        if handler != 0 {
+            crate::libc::blocks::release_block(m, handler);
+        }
+    }
+    free_object(m, this);
+}
+
+fn identity_signature(m: &mut Machine) {
+    let (_this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    let e = gk_error(m, NOT_AUTHENTICATED);
+    crate::foundation::runloop::call_block_later_raw(m, handler, &[NIL, NIL, NIL, 0, 0, e], &[e]);
+}
+
+fn challenge_compose(m: &mut Machine) {
+    let (_this, _sel, _a, _b, handler): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let r = super::gamekit_ui::challenge_compose_controller(m, handler);
+    m.ret_u32(r);
+}
+
 fn auth_change_name(m: &mut Machine) -> GuestPtr {
     let o = crate::foundation::string::get_or_constant(m, "GKPlayerAuthenticationDidChangeNotificationName");
     let cell = m.alloc_static(4);
@@ -666,7 +950,68 @@ pub const CLASSES: &[ClassTemplate] = &[
         name: "GKMatchmakerViewController",
         superclass: Some("UINavigationController"),
         class_methods: &[],
-        instance_methods: &[("initWithMatchRequest:", matchmaker_vc_init), ("initWithInvite:", matchmaker_vc_init)],
+        instance_methods: &[
+            ("initWithMatchRequest:", matchmaker_vc_init),
+            ("initWithInvite:", matchmaker_vc_init),
+            ("matchmakerDelegate", mm_vc_delegate),
+            ("setMatchmakerDelegate:", mm_vc_set_delegate),
+            ("isHosted", mm_vc_hosted),
+            ("setHosted:", mm_vc_set_hosted),
+            ("setHostedPlayer:connected:", mm_vc_set_hosted_player),
+            ("setHostedPlayer:didConnect:", mm_vc_set_hosted_player),
+            ("setHostedPlayerReady:", mm_vc_set_hosted_player_ready),
+            ("addPlayersToMatch:", mm_vc_add_players),
+            ("dealloc", mm_vc_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "GKMatch",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("playerIDs", empty_array),
+            ("players", empty_array),
+            ("expectedPlayerCount", zero_count),
+            ("delegate", match_delegate),
+            ("setDelegate:", match_set_delegate),
+            ("sendData:toPlayers:withDataMode:error:", match_send_to_players),
+            ("sendData:toPlayers:dataMode:error:", match_send_to_players),
+            ("sendDataToAllPlayers:withDataMode:error:", match_send_to_all),
+            ("disconnect", match_disconnect),
+            ("voiceChatWithName:", match_voice_chat),
+            ("chooseBestHostPlayerWithCompletionHandler:", match_choose_host),
+            ("chooseBestHostingPlayerWithCompletionHandler:", match_choose_host),
+            ("rematchWithCompletionHandler:", match_rematch),
+        ],
+    },
+    ClassTemplate {
+        name: "GKInvite",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[("inviter", nil_getter), ("sender", nil_getter), ("isHosted", bool_no), ("playerGroup", zero_count), ("playerAttributes", zero_count)],
+    },
+    ClassTemplate {
+        name: "GKVoiceChat",
+        superclass: Some("NSObject"),
+        class_methods: &[("isVoIPAllowed", voip_allowed)],
+        instance_methods: &[
+            ("name", voice_name),
+            ("isActive", voice_active),
+            ("setActive:", voice_set_active),
+            ("volume", voice_volume),
+            ("setVolume:", voice_set_volume),
+            ("playerIDs", empty_array),
+            ("players", empty_array),
+            ("start", voice_start),
+            ("stop", voice_stop),
+            ("setMute:forPlayer:", voice_set_mute),
+            ("setPlayer:muted:", voice_set_mute),
+            ("playerStateUpdateHandler", voice_handler),
+            ("setPlayerStateUpdateHandler:", voice_set_handler),
+            ("playerVoiceChatStateDidChangeHandler", voice_handler),
+            ("setPlayerVoiceChatStateDidChangeHandler:", voice_set_handler),
+            ("dealloc", voice_dealloc),
+        ],
     },
     ClassTemplate {
         name: "GKPlayer",
@@ -685,6 +1030,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("authenticateWithCompletionHandler:", authenticate),
             ("authenticateHandler", authenticate_handler),
             ("setAuthenticateHandler:", set_authenticate_handler),
+            ("generateIdentityVerificationSignatureWithCompletionHandler:", identity_signature),
             ("loadFriendsWithCompletionHandler:", load_friends),
         ],
     },
@@ -707,6 +1053,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("rank", score_rank),
             ("reportScoreWithCompletionHandler:", report_with_handler),
             ("issueChallengeToPlayers:message:", issue_challenge),
+            ("challengeComposeControllerWithPlayers:message:completionHandler:", challenge_compose),
+            ("challengeComposeControllerWithMessage:players:completionHandler:", challenge_compose),
             ("dealloc", score_dealloc),
         ],
     },
@@ -728,6 +1076,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setShowsCompletionBanner:", ach_set_banner),
             ("reportAchievementWithCompletionHandler:", report_with_handler),
             ("issueChallengeToPlayers:message:", issue_challenge),
+            ("challengeComposeControllerWithPlayers:message:completionHandler:", challenge_compose),
+            ("challengeComposeControllerWithMessage:players:completionHandler:", challenge_compose),
             ("selectChallengeablePlayerIDs:withCompletionHandler:", select_challengeable),
             ("dealloc", ach_dealloc),
         ],
@@ -793,4 +1143,56 @@ pub struct State {
     pub turn_handler: Id,
     #[serde(default)]
     pub turn_delegate: Id,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testbench::Bench;
+
+    #[test]
+    fn unconnected_match_cannot_send_data() {
+        let mut b = Bench::new();
+        let mtch = b.class_msg("GKMatch", "alloc", &[]);
+        let mtch = b.msg(mtch, "init", &[]);
+        assert_eq!(b.msg(mtch, "expectedPlayerCount", &[]), 0);
+        let ids = b.msg(mtch, "playerIDs", &[]);
+        assert_eq!(b.msg(ids, "count", &[]), 0);
+        let data = b.data(&[1, 2, 3]);
+        let err = b.alloc(4);
+        assert_eq!(b.msg(mtch, "sendDataToAllPlayers:withDataMode:error:", &[data, 0, err]) & 0xff, 0);
+        let e = b.read_u32(err);
+        assert_eq!(b.msg(e, "code", &[]) as i32, NOT_AUTHENTICATED);
+        assert_eq!(b.msg(mtch, "voiceChatWithName:", &[0]), 0);
+    }
+
+    #[test]
+    fn voice_chat_keeps_mutes_and_volume() {
+        let mut b = Bench::new();
+        let chat = b.class_msg("GKVoiceChat", "alloc", &[]);
+        let chat = b.msg(chat, "init", &[]);
+        b.msg(chat, "setVolume:", &[2.0f32.to_bits()]);
+        assert_eq!(f32::from_bits(b.msg(chat, "volume", &[])), 1.0);
+        let p = b.string("G:1");
+        let same = b.string("G:1");
+        b.msg(chat, "setMute:forPlayer:", &[1, p]);
+        b.msg(chat, "setMute:forPlayer:", &[1, same]);
+        assert_eq!(b.m.objc.host::<VoiceChatData>(chat).map(|d| d.muted.len()), Some(1));
+        b.msg(chat, "setMute:forPlayer:", &[0, same]);
+        assert_eq!(b.m.objc.host::<VoiceChatData>(chat).map(|d| d.muted.len()), Some(0));
+    }
+
+    #[test]
+    fn matchmaker_view_controller_tracks_hosted_players() {
+        let mut b = Bench::new();
+        let vc = b.class_msg("GKMatchmakerViewController", "alloc", &[]);
+        b.msg(vc, "setHosted:", &[1]);
+        assert_eq!(b.msg(vc, "isHosted", &[]) & 0xff, 1);
+        let p = b.string("G:2");
+        b.msg(vc, "setHostedPlayerReady:", &[p]);
+        b.msg(vc, "setHostedPlayer:connected:", &[p, 1]);
+        assert_eq!(crate::uikit::ext_get::<MatchmakerVcData>(&b.m, vc).map(|d| d.connected.len()), Some(1));
+        b.msg(vc, "setHostedPlayer:connected:", &[p, 0]);
+        assert_eq!(crate::uikit::ext_get::<MatchmakerVcData>(&b.m, vc).map(|d| d.connected.len()), Some(0));
+    }
 }

@@ -1128,9 +1128,35 @@ fn get_shaderiv(m: &mut Machine) {
     m.mem_mut().write_u32(out, v as u32);
 }
 
+const PROGRAM_BINARY_RETRIEVABLE_HINT: u32 = 0x8257;
+const PROGRAM_BINARY_LENGTH: u32 = 0x8741;
+
+fn get_program_binary(m: &mut Machine) {
+    let (_p, _size, len_out, _format_out, _binary): (u32, i32, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    if len_out != 0 {
+        m.mem_mut().write_u32(len_out, 0);
+    }
+    set_error(m, gl::INVALID_OPERATION);
+}
+
+fn program_binary(m: &mut Machine) {
+    let (_p, _format, _binary, _len): (u32, u32, GuestPtr, i32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    set_error(m, gl::INVALID_OPERATION);
+}
+
 fn get_programiv(m: &mut Machine) {
     let (p, pname, out): (u32, u32, GuestPtr) = m.args();
     if !require_context(m) {
+        return;
+    }
+    if matches!(pname, PROGRAM_BINARY_LENGTH | PROGRAM_BINARY_RETRIEVABLE_HINT) {
+        set_error(m, gl::INVALID_ENUM);
         return;
     }
     let mut v = 0i32;
@@ -1934,6 +1960,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_glGetIntegerv", query::get_integerv),
     ("_glGetProgramInfoLog", get_program_info_log),
     ("_glGetProgramiv", get_programiv),
+    ("_glGetProgramBinary", get_program_binary),
+    ("_glProgramBinary", program_binary),
     ("_glGetRenderbufferParameteriv", get_renderbuffer_parameteriv),
     ("_glGetRenderbufferParameterivOES", get_renderbuffer_parameteriv),
     ("_glGetShaderInfoLog", get_shader_info_log),

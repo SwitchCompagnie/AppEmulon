@@ -22,6 +22,8 @@ pub struct OpData {
     queued: bool,
     block_args: Vec<u32>,
     keep: Vec<Id>,
+    #[serde(default)]
+    completing: bool,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -83,12 +85,18 @@ fn finish_op(m: &mut Machine, this: Id) {
         let d = op(m, this);
         d.executing = false;
         d.finished = true;
+        d.completing = d.completion != 0;
         std::mem::replace(&mut d.completion, 0)
     };
     kvo(m, this, "isExecuting", false);
     kvo(m, this, "isFinished", false);
     if completion != 0 {
-        super::runloop::call_block_later(m, completion, &[]);
+        objc::retain(m, this);
+        let invoke = m.mem().read_u32(completion + 12);
+        m.call_guest(invoke, &[completion]);
+        release_block(m, completion);
+        op(m, this).completing = false;
+        objc::release(m, this);
     }
 }
 
@@ -246,7 +254,7 @@ fn op_is_concurrent(m: &mut Machine) {
 
 fn deps_done(m: &mut Machine, this: Id) -> bool {
     let deps = op(m, this).deps.clone();
-    deps.iter().all(|d| msg(m, *d, "isFinished", &[]) & 0xff != 0)
+    deps.iter().all(|d| msg(m, *d, "isFinished", &[]) & 0xff != 0 && !m.objc.host::<OpData>(*d).is_some_and(|x| x.completing))
 }
 
 fn op_is_ready(m: &mut Machine) {
@@ -749,3 +757,36 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    fn flag_block(b: &mut Bench) -> u32 {
+        let code = b.bytes(&[0x01, 0x21, 0x41, 0x61, 0x70, 0x47]);
+        let desc = b.alloc(8);
+        b.write(desc, &[0, 0, 0, 0, 24, 0, 0, 0]);
+        let block = b.alloc(24);
+        let words = [0u32, 1 << 28, 0, code | 1, desc, 0];
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        b.write(block, &bytes);
+        block
+    }
+
+    #[test]
+    fn completion_block_runs_as_the_operation_finishes() {
+        let mut b = Bench::new();
+        let block = flag_block(&mut b);
+        let op = b.class_msg("NSOperation", "alloc", &[]);
+        let op = b.msg(op, "init", &[]);
+        let dependent = b.class_msg("NSOperation", "alloc", &[]);
+        let dependent = b.msg(dependent, "init", &[]);
+        b.msg(dependent, "addDependency:", &[op]);
+        b.msg(op, "setCompletionBlock:", &[block]);
+        assert_eq!(b.msg(dependent, "isReady", &[]) & 0xff, 0);
+        b.msg(op, "start", &[]);
+        assert_eq!(b.read_u32(block + 20), 1);
+        assert_eq!(b.msg(op, "isFinished", &[]) & 0xff, 1);
+        assert_eq!(b.msg(dependent, "isReady", &[]) & 0xff, 1);
+    }
+}

@@ -242,6 +242,44 @@ fn turn_matchmaker_done(m: &mut Machine) {
     done(m, this, "turnBasedMatchmakerViewControllerWasCancelled:");
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct ChallengeComposeData {
+    handler: GuestPtr,
+}
+
+pub fn challenge_compose_controller(m: &mut Machine, handler: GuestPtr) -> Id {
+    let vc = msg_class(m, "GKChallengeComposeController", "alloc", &[]);
+    let root = unavailable_root(m, vc, "Challenge");
+    let r = nav_super(m, vc, "initWithRootViewController:", &[root]);
+    objc::release(m, root);
+    if r == NIL {
+        return NIL;
+    }
+    let h = if handler == 0 { 0 } else { copy_block(m, handler) };
+    ext::<ChallengeComposeData>(m, r).handler = h;
+    objc::autorelease(m, r)
+}
+
+fn challenge_compose_done(m: &mut Machine) {
+    let (this, _sel, _sender): (Id, Sel, Id) = m.args();
+    let h = ext_get::<ChallengeComposeData>(m, this).map(|d| d.handler).unwrap_or(0);
+    if h != 0 {
+        call_block_later(m, h, &[this, 0, NIL]);
+    } else {
+        msg(m, this, "dismissModalViewControllerAnimated:", &[1]);
+    }
+}
+
+fn challenge_compose_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = ext_take::<ChallengeComposeData>(m, this) {
+        if d.handler != 0 {
+            crate::libc::blocks::release_block(m, d.handler);
+        }
+    }
+    nav_super(m, this, "dealloc", &[]);
+}
+
 fn vc_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = ext_take::<GkVcData>(m, this) {
@@ -342,6 +380,12 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("_appemulonDone:", turn_matchmaker_done),
             ("dealloc", vc_dealloc),
         ],
+    },
+    ClassTemplate {
+        name: "GKChallengeComposeController",
+        superclass: Some("UINavigationController"),
+        class_methods: &[],
+        instance_methods: &[("_appemulonDone:", challenge_compose_done), ("dealloc", challenge_compose_dealloc)],
     },
     ClassTemplate { name: "GKPeerPickerController", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
 ];

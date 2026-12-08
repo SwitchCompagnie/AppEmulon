@@ -464,6 +464,66 @@ impl Video {
     }
 }
 
+pub struct Still {
+    pub time: f64,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+pub fn frame_at(track: &Track, file: &[u8], t: f64, exact: bool) -> Result<Option<Still>, String> {
+    let mut v = Video::new(track, file)?;
+    v.seek(t.max(0.0))?;
+    let mut rgba = Vec::new();
+    let mut shown = None;
+    loop {
+        let at = v.display.get(v.shown).copied();
+        if shown.is_some() && (!exact || !v.frame_due(t)) {
+            break;
+        }
+        if !v.decode_next(file, &mut rgba)? {
+            break;
+        }
+        shown = Some(at.unwrap_or(t));
+    }
+    Ok(shown.map(|time| Still { time, width: v.width, height: v.height, rgba }))
+}
+
+pub fn still_of_tracks(tracks: &[Track], file: &[u8], t: f64, exact: bool) -> Result<Option<Still>, String> {
+    match tracks.iter().find(|x| &x.handler == b"vide" && !x.samples.is_empty()) {
+        Some(track) => frame_at(track, file, t, exact),
+        None => Ok(None),
+    }
+}
+
+pub fn fit_still(s: Still, max_w: u32, max_h: u32) -> Still {
+    let (w, h) = fitted_size(s.width, s.height, max_w, max_h);
+    if (w, h) == (s.width, s.height) {
+        return s;
+    }
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        let sy = ((y as u64 * 2 + 1) * s.height as u64 / (h as u64 * 2)) as u32;
+        for x in 0..w {
+            let sx = ((x as u64 * 2 + 1) * s.width as u64 / (w as u64 * 2)) as u32;
+            let from = ((sy * s.width + sx) * 4) as usize;
+            let to = ((y * w + x) * 4) as usize;
+            rgba[to..to + 4].copy_from_slice(&s.rgba[from..from + 4]);
+        }
+    }
+    Still { time: s.time, width: w, height: h, rgba }
+}
+
+pub fn fitted_size(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    if w == 0 || h == 0 {
+        return (w, h);
+    }
+    let sx = if max_w == 0 { 1.0 } else { (max_w as f64 / w as f64).min(1.0) };
+    let sy = if max_h == 0 { 1.0 } else { (max_h as f64 / h as f64).min(1.0) };
+    let s = sx.min(sy);
+    (((w as f64 * s).round() as u32).max(1), ((h as f64 * s).round() as u32).max(1))
+}
+
 fn decode_pcm(track: &Track, file: &[u8], little: bool) -> Result<super::mixer::Sound, String> {
     let bits = track.sample_bits;
     if bits != 8 && bits != 16 {
@@ -542,3 +602,19 @@ pub fn decode_audio(track: &Track, file: &[u8]) -> Result<super::mixer::Sound, S
 }
 
 crate::unsaveable!(Video, "a video is being decoded");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stills_shrink_to_the_maximum_size() {
+        assert_eq!(fitted_size(1280, 720, 320, 320), (320, 180));
+        assert_eq!(fitted_size(1280, 720, 0, 0), (1280, 720));
+        assert_eq!(fitted_size(640, 480, 1920, 1080), (640, 480));
+        assert_eq!(fitted_size(1280, 720, 0, 360), (640, 360));
+        let s = Still { time: 0.0, width: 2, height: 2, rgba: vec![1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4] };
+        let small = fit_still(s, 1, 1);
+        assert_eq!((small.width, small.height, small.rgba.len()), (1, 1, 4));
+    }
+}

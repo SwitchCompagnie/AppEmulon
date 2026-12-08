@@ -137,15 +137,34 @@ fn new_port(m: &mut Machine, port_type: &str, name: &str, uid: &str) -> Id {
     autorelease(m, o)
 }
 
+fn category_records(m: &Machine) -> bool {
+    let category = m.fw.avsession.category.as_str();
+    category == "AVAudioSessionCategoryRecord" || category == "AVAudioSessionCategoryPlayAndRecord"
+}
+
+fn builtin_mic(m: &mut Machine) -> Id {
+    let ipad = crate::uikit::device() == crate::uikit::Device::IPad;
+    let name = if ipad { "iPad Microphone" } else { "iPhone Microphone" };
+    new_port(m, "MicrophoneBuiltIn", name, "Built-In Microphone")
+}
+
+fn available_inputs(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let mut inputs = Vec::new();
+    if category_records(m) && super::mic::host_has_input() {
+        inputs.push(builtin_mic(m));
+    }
+    let r = crate::foundation::array::new_array_autoreleased(m, &inputs);
+    m.ret_u32(r);
+}
+
 fn current_route(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     let category = m.fw.avsession.category.clone();
-    let records = category == "AVAudioSessionCategoryRecord" || category == "AVAudioSessionCategoryPlayAndRecord";
     let ipad = crate::uikit::device() == crate::uikit::Device::IPad;
     let mut inputs = Vec::new();
-    if records {
-        let name = if ipad { "iPad Microphone" } else { "iPhone Microphone" };
-        inputs.push(new_port(m, "MicrophoneBuiltIn", name, "Built-In Microphone"));
+    if category_records(m) {
+        inputs.push(builtin_mic(m));
     }
     let mut outputs = Vec::new();
     if category != "AVAudioSessionCategoryRecord" {
@@ -336,6 +355,12 @@ fn request_access_options(m: &mut Machine) {
     crate::foundation::runloop::call_block_later(m, handler, &[0, e]);
 }
 
+fn renew_credentials(m: &mut Machine) {
+    let (_this, _sel, _account, handler): (Id, Sel, Id, GuestPtr) = m.args();
+    let e = crate::foundation::error::new_error(m, "com.apple.accounts", 6, "The account was not found.");
+    crate::foundation::runloop::call_block_later(m, handler, &[2, e]);
+}
+
 fn type_identifier(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = m.objc.host::<AccountType>(this).map(|t| t.identifier).unwrap_or(NIL);
@@ -402,6 +427,12 @@ constants! {
     acc_twitter => "com.apple.twitter",
     acc_facebook => "com.apple.facebook",
     acc_changed => "ACAccountStoreDidChangeNotification",
+    fb_app_id => "ACFacebookAppIdKey",
+    fb_permissions => "ACFacebookPermissionsKey",
+    fb_audience => "ACFacebookAudienceKey",
+    fb_everyone => "everyone",
+    fb_friends => "friends",
+    fb_only_me => "me",
 }
 
 pub const DATA: &[(&str, DataFn)] = &[
@@ -429,6 +460,12 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_ACAccountTypeIdentifierTwitter", acc_twitter),
     ("_ACAccountTypeIdentifierFacebook", acc_facebook),
     ("_ACAccountStoreDidChangeNotification", acc_changed),
+    ("_ACFacebookAppIdKey", fb_app_id),
+    ("_ACFacebookPermissionsKey", fb_permissions),
+    ("_ACFacebookAudienceKey", fb_audience),
+    ("_ACFacebookAudienceEveryone", fb_everyone),
+    ("_ACFacebookAudienceFriends", fb_friends),
+    ("_ACFacebookAudienceOnlyMe", fb_only_me),
 ];
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -627,6 +664,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isOtherAudioPlaying", other_audio_playing),
             ("outputVolume", output_volume),
             ("currentRoute", current_route),
+            ("availableInputs", available_inputs),
             ("secondaryAudioShouldBeSilencedHint", other_audio_playing),
             ("setActive:withFlags:error:", set_active_flags),
             ("setDelegate:", set_delegate),
@@ -659,6 +697,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("accounts", accounts),
             ("requestAccessToAccountsWithType:withCompletionHandler:", request_access),
             ("requestAccessToAccountsWithType:options:completion:", request_access_options),
+            ("renewCredentialsForAccount:completion:", renew_credentials),
         ],
     },
     ClassTemplate {
@@ -699,3 +738,18 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn facebook_account_constants() {
+        let mut b = Bench::new();
+        for (sym, want) in [("_ACFacebookAudienceOnlyMe", "me"), ("_ACFacebookAudienceFriends", "friends"), ("_ACFacebookAppIdKey", "ACFacebookAppIdKey")] {
+            let cell = crate::dyld::resolve_symbol(&mut b.m, sym).unwrap();
+            let s = b.read_u32(cell);
+            assert_eq!(b.to_string(s).as_deref(), Some(want));
+        }
+    }
+}

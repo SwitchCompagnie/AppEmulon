@@ -104,6 +104,46 @@ struct ItemData {
     end_sent: bool,
     audio_mix: Id,
     player_gain: f32,
+    #[serde(default)]
+    tracks: Vec<Id>,
+    #[serde(default)]
+    tap: Option<TapStream>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct TapStream {
+    tap: Id,
+    stream: u64,
+    pos: f64,
+    rate: u32,
+    abl: GuestPtr,
+    data: [GuestPtr; 2],
+    out: GuestPtr,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct TapData {
+    client_info: GuestPtr,
+    finalize: GuestPtr,
+    prepare: GuestPtr,
+    unprepare: GuestPtr,
+    process: GuestPtr,
+    storage: GuestPtr,
+    prepared: bool,
+}
+
+#[derive(Default)]
+pub struct TapSource {
+    tap: Id,
+    sound: Option<Arc<super::mixer::Sound>>,
+    pos: f64,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ItemTrackData {
+    item: Id,
+    asset_track: Id,
+    enabled: bool,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -115,6 +155,8 @@ struct MixData {
 struct MixParamsData {
     track_id: i32,
     volume: f32,
+    #[serde(default)]
+    tap: Id,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -137,6 +179,12 @@ struct PlayerData {
     muted: bool,
     action_at_end: i32,
     observers: Vec<TimeObserver>,
+    #[serde(default = "external_default")]
+    allows_external: bool,
+}
+
+fn external_default() -> bool {
+    true
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -167,6 +215,17 @@ pub struct State {
     pending_items: Vec<Id>,
     #[serde(default)]
     layers: Vec<Id>,
+    #[serde(skip)]
+    tap_source: TapSource,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct GeneratorData {
+    asset: Id,
+    applies_transform: bool,
+    max_size: (f32, f32),
+    tolerance_before: f64,
+    tolerance_after: f64,
 }
 
 fn time_bytes(secs: f64, timescale: i32) -> [u8; 24] {
@@ -399,7 +458,12 @@ fn track_natural_size(m: &mut Machine) {
 
 fn track_frame_rate(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let r = track_handler(m, this)
+    let r = nominal_frame_rate(m, this);
+    m.ret_f32(r);
+}
+
+fn nominal_frame_rate(m: &mut Machine, track: Id) -> f32 {
+    track_handler(m, track)
         .filter(|(h, _, _)| h == b"vide")
         .map(|(_, media, i)| {
             let t = &media.tracks[i];
@@ -410,8 +474,7 @@ fn track_frame_rate(m: &mut Machine) {
                 0.0
             }
         })
-        .unwrap_or(0.0);
-    m.ret_f32(r);
+        .unwrap_or(0.0)
 }
 
 fn track_id(m: &mut Machine) {
@@ -482,6 +545,8 @@ fn item(m: &mut Machine, i: Id) -> &mut ItemData {
                 end_sent: false,
                 audio_mix: NIL,
                 player_gain: 1.0,
+                tracks: Vec::new(),
+                tap: None,
             },
         );
     }
@@ -566,8 +631,33 @@ fn mix_volume(m: &mut Machine, i: Id) -> f32 {
     list.iter().filter_map(|p| m.objc.host::<MixParamsData>(*p).map(|d| d.volume)).next().unwrap_or(1.0)
 }
 
+fn played_track_enabled(m: &mut Machine, i: Id, handler: &[u8; 4]) -> bool {
+    let tracks = item(m, i).tracks.clone();
+    for t in tracks {
+        let Some((enabled, asset_track)) = m.objc.host::<ItemTrackData>(t).map(|d| (d.enabled, d.asset_track)) else { continue };
+        if enabled {
+            continue;
+        }
+        if let Some((h, media, index)) = track_handler(m, asset_track) {
+            let played = media.tracks.iter().position(|x| &x.handler == handler && !x.samples.is_empty());
+            if &h == handler && played == Some(index) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn item_gain(m: &mut Machine, i: Id) -> f32 {
+    if played_track_enabled(m, i, b"soun") && item(m, i).tap.is_none() {
+        mix_volume(m, i)
+    } else {
+        0.0
+    }
+}
+
 fn apply_item_gain(m: &mut Machine, i: Id) {
-    let g = item(m, i).player_gain * mix_volume(m, i);
+    let g = item(m, i).player_gain * item_gain(m, i);
     if let Some(id) = item(m, i).voice {
         super::audio::mixer(m).with(id, |v| v.gain = g);
     }
@@ -575,7 +665,7 @@ fn apply_item_gain(m: &mut Machine, i: Id) {
 
 fn set_item_rate(m: &mut Machine, i: Id, rate: f64, gain: f32) {
     item(m, i).player_gain = gain;
-    let gain = gain * mix_volume(m, i);
+    let gain = gain * item_gain(m, i);
     let t = item_time(m, i);
     let now = m.now_seconds();
     let d = item(m, i);
@@ -615,10 +705,21 @@ fn seek_item(m: &mut Machine, i: Id, t: f64) {
             vc.finished = false;
         });
     }
+    if let Some(ts) = item(m, i).tap.as_mut() {
+        ts.pos = t * ts.rate as f64;
+        let stream = ts.stream;
+        super::audio::mixer(m).with_stream(stream, |s| {
+            s.chunks.clear();
+            s.pos = 0.0;
+        });
+    }
 }
 
 fn advance_video(m: &mut Machine, i: Id, t: f64) {
     prepare_item(m, i);
+    if !played_track_enabled(m, i, b"vide") {
+        return;
+    }
     let asset = item(m, i).asset;
     let Some(media) = m.objc.host::<AssetData>(asset).and_then(|a| a.media.clone()).and_then(|r| r.ok()) else { return };
     let Some(mut v) = item(m, i).video.take() else { return };
@@ -800,10 +901,352 @@ fn item_buffer_empty(m: &mut Machine) {
     m.ret_bool(r);
 }
 
+fn item_tracks(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let ready = item(m, this).status == STATUS_READY;
+    if ready && item(m, this).tracks.is_empty() {
+        let asset = item(m, this).asset;
+        let _ = load_asset(m, asset);
+        let asset_tracks = asset_data(m, asset).tracks.clone();
+        let cls = objc::class_named(m, "AVPlayerItemTrack");
+        let mut list = Vec::new();
+        for t in asset_tracks {
+            let o = alloc_object(m, cls);
+            let asset_track = objc::retain(m, t);
+            m.objc.set_host(o, ItemTrackData { item: this, asset_track, enabled: true });
+            list.push(o);
+        }
+        item(m, this).tracks = list;
+    }
+    let list = if ready { item(m, this).tracks.clone() } else { Vec::new() };
+    let r = crate::foundation::array::new_array_autoreleased(m, &list);
+    m.ret_u32(r);
+}
+
+fn item_access_log(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn item_can_step(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = item(m, this).status == STATUS_READY && item(m, this).video.is_some();
+    m.ret_bool(r);
+}
+
+fn item_track_data(m: &Machine, t: Id) -> (Id, Id, bool) {
+    match m.objc.host::<ItemTrackData>(t) {
+        Some(d) => (d.item, d.asset_track, d.enabled),
+        None => (NIL, NIL, false),
+    }
+}
+
+fn item_track_asset_track(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = item_track_data(m, this).1;
+    m.ret_u32(r);
+}
+
+fn item_track_enabled(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = item_track_data(m, this).2;
+    m.ret_bool(r);
+}
+
+fn item_track_set_enabled(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    let Some(d) = m.objc.host_mut::<ItemTrackData>(this) else { return };
+    d.enabled = v;
+    let it = d.item;
+    if it != NIL {
+        apply_item_gain(m, it);
+    }
+}
+
+fn item_track_frame_rate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let (it, track, _) = item_track_data(m, this);
+    let rate = if it == NIL { 0.0 } else { item(m, it).rate };
+    let r = if rate == 0.0 { 0.0 } else { nominal_frame_rate(m, track) * rate.abs() as f32 };
+    m.ret_f32(r);
+}
+
+fn item_track_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let t = item_track_data(m, this).1;
+    objc::release(m, t);
+    objc::free_object(m, this);
+}
+
+const TAP_CHUNK: u32 = 1024;
+const TAP_LOOKAHEAD: f64 = 0.25;
+const TAP_FLAG_START_OF_STREAM: u32 = 1 << 8;
+const TAP_FLAG_END_OF_STREAM: u32 = 1 << 9;
+const PARAM_ERR: i32 = -50;
+
+fn played_sound_track_id(m: &mut Machine, i: Id) -> Option<i32> {
+    let asset = item(m, i).asset;
+    let media = m.objc.host::<AssetData>(asset).and_then(|a| a.media.clone()).and_then(|r| r.ok())?;
+    media.tracks.iter().position(|x| &x.handler == b"soun" && !x.samples.is_empty()).map(|p| p as i32 + 1)
+}
+
+fn item_tap(m: &mut Machine, i: Id) -> Id {
+    let mix = item(m, i).audio_mix;
+    if mix == NIL {
+        return NIL;
+    }
+    let Some(id) = played_sound_track_id(m, i) else { return NIL };
+    let params = m.objc.host::<MixData>(mix).map(|d| d.params).unwrap_or(NIL);
+    let list = if params == NIL { Vec::new() } else { crate::foundation::array::items_of(m, params) };
+    list.iter().filter_map(|p| m.objc.host::<MixParamsData>(*p)).find(|d| d.track_id == id && d.tap != NIL).map(|d| d.tap).unwrap_or(NIL)
+}
+
+fn tap_data(m: &Machine, tap: Id) -> Option<(GuestPtr, GuestPtr, GuestPtr, bool)> {
+    m.objc.host::<TapData>(tap).map(|d| (d.prepare, d.unprepare, d.process, d.prepared))
+}
+
+fn unprepare_tap(m: &mut Machine, tap: Id) {
+    let Some((_, unprepare, _, prepared)) = tap_data(m, tap) else { return };
+    if !prepared {
+        return;
+    }
+    if let Some(d) = m.objc.host_mut::<TapData>(tap) {
+        d.prepared = false;
+    }
+    if unprepare != 0 {
+        m.call_guest(unprepare, &[tap]);
+    }
+}
+
+fn stop_tap(m: &mut Machine, i: Id) {
+    let Some(ts) = item(m, i).tap.take() else { return };
+    super::audio::mixer(m).remove_stream(ts.stream);
+    for p in [ts.abl, ts.data[0], ts.data[1], ts.out] {
+        m.heap.free(p);
+    }
+    unprepare_tap(m, ts.tap);
+    objc::release(m, ts.tap);
+    apply_item_gain(m, i);
+}
+
+fn start_tap(m: &mut Machine, i: Id, tap: Id, rate: u32) {
+    let Some((prepare, _, _, prepared)) = tap_data(m, tap) else { return };
+    let tap = objc::retain(m, tap);
+    if !prepared {
+        if let Some(d) = m.objc.host_mut::<TapData>(tap) {
+            d.prepared = true;
+        }
+        if prepare != 0 {
+            let asbd = m.heap.alloc(40);
+            let format = super::audiofile::Asbd { rate: rate as f64, format: u32::from_be_bytes(*b"lpcm"), flags: 0x29, bytes_per_packet: 4, frames_per_packet: 1, bytes_per_frame: 4, channels: 2, bits: 32 };
+            format.write(m, asbd);
+            m.call_guest(prepare, &[tap, TAP_CHUNK, asbd]);
+            m.heap.free(asbd);
+        }
+    }
+    let abl = m.heap.alloc(4 + 2 * 12);
+    let data = [m.heap.alloc(TAP_CHUNK * 4), m.heap.alloc(TAP_CHUNK * 4)];
+    let out = m.heap.alloc(8);
+    let stream = super::audio::mixer(m).add_stream();
+    let pos = item_time(m, i) * rate as f64;
+    item(m, i).tap = Some(TapStream { tap, stream, pos, rate, abl, data, out });
+    apply_item_gain(m, i);
+}
+
+fn write_buffer_list(m: &mut Machine, abl: GuestPtr, data: [GuestPtr; 2], frames: u32) {
+    m.mem_mut().write_u32(abl, 2);
+    for (k, p) in data.iter().enumerate() {
+        let b = abl + 4 + k as u32 * 12;
+        m.mem_mut().write_u32(b, 1);
+        m.mem_mut().write_u32(b + 4, frames * 4);
+        m.mem_mut().write_u32(b + 8, *p);
+    }
+}
+
+fn read_channel(m: &Machine, abl: GuestPtr, k: u32, frames: u32) -> Vec<f32> {
+    let count = m.mem().read_u32(abl);
+    let k = k.min(count.saturating_sub(1));
+    let b = abl + 4 + k * 12;
+    let (channels, size, p) = (m.mem().read_u32(b).max(1), m.mem().read_u32(b + 4), m.mem().read_u32(b + 8));
+    let n = frames.min(size / (4 * channels));
+    let mut out = vec![0f32; frames as usize];
+    if p == 0 {
+        return out;
+    }
+    let lane = if count == 1 && channels >= 2 { k } else { 0 };
+    for (f, slot) in out.iter_mut().enumerate().take(n as usize) {
+        *slot = f32::from_bits(m.mem().read_u32(p + (f as u32 * channels + lane) * 4));
+    }
+    out
+}
+
+fn pump_tap(m: &mut Machine, i: Id, gain: f32) {
+    let playing = item(m, i).rate != 0.0;
+    let Some((tap, stream, rate, abl, data, out)) = item(m, i).tap.as_ref().map(|t| (t.tap, t.stream, t.rate, t.abl, t.data, t.out)) else { return };
+    super::audio::mixer(m).drop_consumed(stream);
+    super::audio::mixer(m).with_stream(stream, |s| {
+        s.playing = playing;
+        s.gain = gain;
+    });
+    let Some((_, _, process, _)) = tap_data(m, tap) else { return };
+    let Some(voice) = item(m, i).voice else { return };
+    let Some(sound) = super::audio::mixer(m).with(voice, |v| v.sound.clone()) else { return };
+    let total = (sound.frames.len() / 2) as f64;
+    let target = ((item_time(m, i) + TAP_LOOKAHEAD) * rate as f64).min(total);
+    while playing && process != 0 {
+        let pos = item(m, i).tap.as_ref().map(|t| t.pos).unwrap_or(total);
+        if pos >= target {
+            break;
+        }
+        let frames = (target - pos).ceil().min(TAP_CHUNK as f64) as u32;
+        write_buffer_list(m, abl, data, frames);
+        m.mem_mut().write_u32(out, 0);
+        m.mem_mut().write_u32(out + 4, 0);
+        let flags = if pos == 0.0 { TAP_FLAG_START_OF_STREAM } else { 0 };
+        m.fw.avplayback.tap_source = TapSource { tap, sound: Some(sound.clone()), pos };
+        m.call_guest(process, &[tap, frames, flags, abl, out, out + 4]);
+        let used = std::mem::take(&mut m.fw.avplayback.tap_source).pos;
+        let produced = m.mem().read_u32(out).min(frames);
+        let (l, r) = (read_channel(m, abl, 0, produced), read_channel(m, abl, 1, produced));
+        let mut interleaved = Vec::with_capacity(produced as usize * 2);
+        for (a, b) in l.iter().zip(r.iter()) {
+            interleaved.push(*a);
+            interleaved.push(*b);
+        }
+        let next = if used > pos { used } else { pos + frames as f64 };
+        if let Some(t) = item(m, i).tap.as_mut() {
+            t.pos = next;
+        }
+        if !interleaved.is_empty() {
+            super::audio::mixer(m).with_stream(stream, |s| s.chunks.push_back(super::mixer::Chunk { tag: 0, frames: interleaved, rate }));
+        }
+        if produced == 0 && next <= pos {
+            break;
+        }
+    }
+}
+
+fn tick_tap(m: &mut Machine, i: Id, gain: f32) {
+    let want = if item(m, i).voice.is_some() { item_tap(m, i) } else { NIL };
+    let have = item(m, i).tap.as_ref().map(|t| t.tap).unwrap_or(NIL);
+    if want != have {
+        stop_tap(m, i);
+        if want != NIL {
+            let rate = item(m, i).audio_rate as u32;
+            start_tap(m, i, want, rate.max(1));
+        }
+    }
+    if want != NIL {
+        pump_tap(m, i, gain);
+    }
+}
+
+fn tap_create(m: &mut Machine) {
+    let (_alloc, callbacks, flags, out): (u32, GuestPtr, u32, GuestPtr) = m.args();
+    if callbacks == 0 || out == 0 || !matches!(flags, 1 | 2) || m.mem().read_u32(callbacks) != 0 {
+        m.ret_i32(PARAM_ERR);
+        return;
+    }
+    let w: Vec<u32> = (1..7).map(|k| m.mem().read_u32(callbacks + k * 4)).collect();
+    let (client_info, init) = (w[0], w[1]);
+    let cls = objc::class_named(m, "MTAudioProcessingTap");
+    let tap = alloc_object(m, cls);
+    m.objc.set_host(tap, TapData { client_info, finalize: w[2], prepare: w[3], unprepare: w[4], process: w[5], storage: 0, prepared: false });
+    if init != 0 {
+        let cell = m.heap.alloc(4);
+        m.mem_mut().write_u32(cell, 0);
+        m.call_guest(init, &[tap, client_info, cell]);
+        let storage = m.mem().read_u32(cell);
+        m.heap.free(cell);
+        if let Some(d) = m.objc.host_mut::<TapData>(tap) {
+            d.storage = storage;
+        }
+    }
+    m.mem_mut().write_u32(out, tap);
+    m.ret_i32(0);
+}
+
+fn tap_get_storage(m: &mut Machine) {
+    let (tap,): (Id,) = m.args();
+    let r = m.objc.host::<TapData>(tap).map(|d| d.storage).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn tap_get_source_audio(m: &mut Machine) {
+    let (tap, frames, abl, flags_out, range_out, frames_out): (Id, u32, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let src = &m.fw.avplayback.tap_source;
+    let pos = src.pos;
+    let Some(sound) = src.sound.clone().filter(|_| src.tap == tap && tap != NIL && abl != 0) else {
+        m.ret_i32(PARAM_ERR);
+        return;
+    };
+    let total = sound.frames.len() / 2;
+    let start = (pos as usize).min(total);
+    let n = (frames as usize).min(total - start);
+    let count = m.mem().read_u32(abl);
+    for k in 0..count {
+        let b = abl + 4 + k * 12;
+        let channels = m.mem().read_u32(b).max(1);
+        let p = m.mem().read_u32(b + 8);
+        let size = m.mem().read_u32(b + 4);
+        if p == 0 {
+            continue;
+        }
+        let room = (size / (4 * channels)) as usize;
+        let n = n.min(room);
+        for f in 0..n {
+            for c in 0..channels {
+                let lane = if count == 1 { c } else { k }.min(1) as usize;
+                let v = sound.frames[(start + f) * 2 + lane];
+                m.mem_mut().write_u32(p + (f as u32 * channels + c) * 4, v.to_bits());
+            }
+        }
+        m.mem_mut().write_u32(b + 4, n as u32 * 4 * channels);
+    }
+    if frames_out != 0 {
+        m.mem_mut().write_u32(frames_out, n as u32);
+    }
+    if flags_out != 0 {
+        let end = start + n >= total;
+        m.mem_mut().write_u32(flags_out, if end { TAP_FLAG_END_OF_STREAM } else { 0 });
+    }
+    if range_out != 0 {
+        let rate = sound.rate.max(1) as i32;
+        let mut b = Vec::with_capacity(48);
+        for (value, timescale) in [(start as i64, rate), (n as i64, rate)] {
+            b.extend_from_slice(&value.to_le_bytes());
+            b.extend_from_slice(&timescale.to_le_bytes());
+            b.extend_from_slice(&1u32.to_le_bytes());
+            b.extend_from_slice(&0i64.to_le_bytes());
+        }
+        m.mem_mut().write_bytes(range_out, &b);
+    }
+    m.fw.avplayback.tap_source.pos = (start + n) as f64;
+    m.ret_i32(0);
+}
+
+fn tap_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    unprepare_tap(m, this);
+    if let Some(finalize) = m.objc.host::<TapData>(this).map(|d| d.finalize) {
+        if finalize != 0 {
+            m.call_guest(finalize, &[this]);
+        }
+    }
+    objc::free_object(m, this);
+}
+
 fn item_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
+    stop_tap(m, this);
     if let Some(d) = m.objc.host::<ItemData>(this) {
-        let (asset, outputs, voice, error, mix) = (d.asset, d.outputs.clone(), d.voice, d.error, d.audio_mix);
+        let (asset, outputs, voice, error, mix, tracks) = (d.asset, d.outputs.clone(), d.voice, d.error, d.audio_mix, d.tracks.clone());
+        for t in tracks {
+            if let Some(td) = m.objc.host_mut::<ItemTrackData>(t) {
+                td.item = NIL;
+            }
+            objc::release(m, t);
+        }
         objc::release(m, mix);
         if let Some(id) = voice {
             super::audio::mixer(m).remove(id);
@@ -822,7 +1265,7 @@ fn item_dealloc(m: &mut Machine) {
 
 fn player(m: &mut Machine, p: Id) -> &mut PlayerData {
     if m.objc.host::<PlayerData>(p).is_none() {
-        m.objc.set_host(p, PlayerData { item: NIL, rate: 0.0, status: STATUS_UNKNOWN, status_pending: true, volume: 1.0, muted: false, action_at_end: 1, observers: Vec::new() });
+        m.objc.set_host(p, PlayerData { item: NIL, rate: 0.0, status: STATUS_UNKNOWN, status_pending: true, volume: 1.0, muted: false, action_at_end: 1, observers: Vec::new(), allows_external: true });
     }
     m.objc.host_mut::<PlayerData>(p).expect("player")
 }
@@ -1072,7 +1515,7 @@ fn mix_dealloc(m: &mut Machine) {
 fn params_new(m: &mut Machine) {
     let (cls, _sel): (Class, Sel) = m.args();
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, MixParamsData { track_id: 0, volume: 1.0 });
+    m.objc.set_host(o, MixParamsData { track_id: 0, volume: 1.0, tap: NIL });
     let r = autorelease(m, o);
     m.ret_u32(r);
 }
@@ -1081,14 +1524,14 @@ fn params_new_with_track(m: &mut Machine) {
     let (cls, _sel, track): (Class, Sel, Id) = m.args();
     let id = m.objc.host::<TrackData>(track).map(|d| d.index as i32 + 1).unwrap_or(0);
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, MixParamsData { track_id: id, volume: 1.0 });
+    m.objc.set_host(o, MixParamsData { track_id: id, volume: 1.0, tap: NIL });
     let r = autorelease(m, o);
     m.ret_u32(r);
 }
 
 fn params(m: &mut Machine, p: Id) -> &mut MixParamsData {
     if m.objc.host::<MixParamsData>(p).is_none() {
-        m.objc.set_host(p, MixParamsData { track_id: 0, volume: 1.0 });
+        m.objc.set_host(p, MixParamsData { track_id: 0, volume: 1.0, tap: NIL });
     }
     m.objc.host_mut::<MixParamsData>(p).expect("mix parameters")
 }
@@ -1111,14 +1554,36 @@ fn params_set_volume(m: &mut Machine) {
 
 fn params_copy(m: &mut Machine) {
     let (this, _sel, _zone): (Id, Sel, u32) = m.args();
-    let (track_id, volume) = {
+    let (track_id, volume, tap) = {
         let d = params(m, this);
-        (d.track_id, d.volume)
+        (d.track_id, d.volume, d.tap)
     };
     let cls = objc::class_named(m, "AVMutableAudioMixInputParameters");
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, MixParamsData { track_id, volume });
+    let tap = objc::retain(m, tap);
+    m.objc.set_host(o, MixParamsData { track_id, volume, tap });
     m.ret_u32(o);
+}
+
+fn params_tap(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = params(m, this).tap;
+    m.ret_u32(r);
+}
+
+fn params_set_tap(m: &mut Machine) {
+    let (this, _sel, tap): (Id, Sel, Id) = m.args();
+    let tap = objc::retain(m, tap);
+    let old = std::mem::replace(&mut params(m, this).tap, tap);
+    objc::release(m, old);
+}
+
+fn params_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(t) = m.objc.host::<MixParamsData>(this).map(|d| d.tap) {
+        objc::release(m, t);
+    }
+    objc::free_object(m, this);
 }
 
 fn player_set_volume(m: &mut Machine) {
@@ -1137,6 +1602,22 @@ fn player_set_muted(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, bool) = m.args();
     player(m, this).muted = v;
     apply_gain(m, this);
+}
+
+fn player_allows_external(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = player(m, this).allows_external;
+    m.ret_bool(r);
+}
+
+fn player_set_allows_external(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    player(m, this).allows_external = v;
+}
+
+fn player_external_active(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(false);
 }
 
 fn player_action_at_end(m: &mut Machine) {
@@ -1385,6 +1866,8 @@ pub fn tick(m: &mut Machine) {
                 crate::foundation::runloop::call_block_later_raw(m, block, &words, &[]);
             }
         }
+        let g = gain_of(m, obj) * mix_volume(m, it);
+        tick_tap(m, it, g);
         let d = item(m, it);
         let ended = d.rate != 0.0 && d.duration > 0.0 && t >= d.duration && !d.end_sent;
         if ended {
@@ -1601,6 +2084,168 @@ fn texture_dealloc(m: &mut Machine) {
     objc::free_object(m, this);
 }
 
+const CV_RETURN_INVALID_ARGUMENT: i32 = -6661;
+
+fn metal_texture_cache_create(m: &mut Machine) {
+    let (_alloc, _attrs, device, _tex_attrs, out): (u32, Id, Id, Id, GuestPtr) = m.args();
+    if out != 0 {
+        m.mem_mut().write_u32(out, NIL);
+    }
+    let r = if device == NIL || out == 0 { CV_RETURN_INVALID_ARGUMENT } else { m.crash("CVMetalTextureCacheCreate with a Metal device, which the emulated device does not have") };
+    m.ret_i32(r);
+}
+
+fn metal_texture_from_image(m: &mut Machine) {
+    let (_alloc, cache, image, _attrs, _format, _width, _height, _plane, out): (u32, Id, Id, Id, u32, u32, u32, u32, GuestPtr) = m.args();
+    if out != 0 {
+        m.mem_mut().write_u32(out, NIL);
+    }
+    let r = if cache == NIL || image == NIL || out == 0 { CV_RETURN_INVALID_ARGUMENT } else { m.crash("CVMetalTextureCacheCreateTextureFromImage on a texture cache the emulated device cannot create") };
+    m.ret_i32(r);
+}
+
+fn metal_texture_cache_flush(m: &mut Machine) {
+    let (_cache, _opts): (Id, u32) = m.args();
+}
+
+fn metal_texture_get_texture(m: &mut Machine) {
+    let (_t,): (Id,) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn metal_texture_flipped(m: &mut Machine) {
+    let (_t,): (Id,) = m.args();
+    m.ret_bool(false);
+}
+
+fn generator(m: &mut Machine, g: Id) -> &mut GeneratorData {
+    if m.objc.host::<GeneratorData>(g).is_none() {
+        m.objc.set_host(g, GeneratorData { asset: NIL, applies_transform: false, max_size: (0.0, 0.0), tolerance_before: f64::INFINITY, tolerance_after: f64::INFINITY });
+    }
+    m.objc.host_mut::<GeneratorData>(g).expect("image generator")
+}
+
+fn generator_with_asset(m: &mut Machine) {
+    let (cls, _sel, asset): (Class, Sel, Id) = m.args();
+    let o = alloc_object(m, cls);
+    let asset = objc::retain(m, asset);
+    generator(m, o).asset = asset;
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn generator_init(m: &mut Machine) {
+    let (this, _sel, asset): (Id, Sel, Id) = m.args();
+    let asset = objc::retain(m, asset);
+    generator(m, this).asset = asset;
+    m.ret_u32(this);
+}
+
+fn generator_asset(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = generator(m, this).asset;
+    m.ret_u32(r);
+}
+
+fn generator_applies_transform(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = generator(m, this).applies_transform;
+    m.ret_bool(r);
+}
+
+fn generator_set_applies_transform(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    generator(m, this).applies_transform = v;
+}
+
+fn generator_max_size(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let (w, h) = generator(m, this).max_size;
+    m.ret_struct(dest, crate::uikit::geometry::Size { w, h });
+}
+
+fn generator_set_max_size(m: &mut Machine) {
+    let (this, _sel, w, h): (Id, Sel, f32, f32) = m.args();
+    generator(m, this).max_size = (w.max(0.0), h.max(0.0));
+}
+
+fn generator_tolerance_before(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let t = generator(m, this).tolerance_before;
+    write_time(m, dest, t);
+}
+
+fn generator_tolerance_after(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let t = generator(m, this).tolerance_after;
+    write_time(m, dest, t);
+}
+
+fn tolerance_of(value: i64, timescale: i32, flags: u32) -> f64 {
+    let t = seconds_of(value, timescale, flags);
+    if t.is_nan() {
+        f64::INFINITY
+    } else {
+        t.max(0.0)
+    }
+}
+
+fn generator_set_tolerance_before(m: &mut Machine) {
+    let (this, _sel, value, timescale, flags, _epoch): (Id, Sel, i64, i32, u32, i64) = m.args();
+    generator(m, this).tolerance_before = tolerance_of(value, timescale, flags);
+}
+
+fn generator_set_tolerance_after(m: &mut Machine) {
+    let (this, _sel, value, timescale, flags, _epoch): (Id, Sel, i64, i32, u32, i64) = m.args();
+    generator(m, this).tolerance_after = tolerance_of(value, timescale, flags);
+}
+
+fn generate_still(m: &mut Machine, g: Id, t: f64) -> Result<movie::Still, (i32, String)> {
+    let d = generator(m, g);
+    let (asset, (max_w, max_h), exact) = (d.asset, d.max_size, d.tolerance_before == 0.0 && d.tolerance_after == 0.0);
+    if asset == NIL {
+        return Err((-11800, "The operation could not be completed".into()));
+    }
+    let media = load_asset(m, asset).map_err(|e| (-11800, e))?;
+    let duration = media_duration(&media);
+    let t = if duration > 0.0 { t.clamp(0.0, duration) } else { t.max(0.0) };
+    let still = movie::still_of_tracks(&media.tracks, &media.file, t, exact).map_err(|e| (-11821, e))?;
+    let still = still.ok_or((-11800, "The operation could not be completed".to_string()))?;
+    Ok(movie::fit_still(still, max_w.round() as u32, max_h.round() as u32))
+}
+
+fn generator_copy_image(m: &mut Machine) {
+    let (this, _sel, value, timescale, flags, _epoch, actual, error): (Id, Sel, i64, i32, u32, i64, GuestPtr, GuestPtr) = m.args();
+    let t = seconds_of(value, timescale, flags);
+    let result = if t.is_finite() { generate_still(m, this, t) } else { Err((-11800, "The operation could not be completed".into())) };
+    match result {
+        Ok(s) => {
+            write_time(m, actual, s.time);
+            if error != 0 {
+                m.mem_mut().write_u32(error, NIL);
+            }
+            let img = super::cg::new_image(m, crate::uikit::png::Decoded { width: s.width, height: s.height, rgba: s.rgba, has_alpha: false, gray: false });
+            m.ret_u32(img);
+        }
+        Err((code, desc)) => {
+            if error != 0 {
+                let e = crate::foundation::error::new_error(m, "AVFoundationErrorDomain", code, &desc);
+                let e = autorelease(m, e);
+                m.mem_mut().write_u32(error, e);
+            }
+            m.ret_u32(NIL);
+        }
+    }
+}
+
+fn generator_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(a) = m.objc.host::<GeneratorData>(this).map(|d| d.asset) {
+        objc::release(m, a);
+    }
+    objc::free_object(m, this);
+}
+
 fn pixel_buffer_create(m: &mut Machine) {
     let (_alloc, w, h, fmt, _attrs, out): (u32, u32, u32, u32, Id, GuestPtr) = m.args();
     if fmt != BGRA {
@@ -1727,6 +2372,14 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CVOpenGLESTextureGetName", texture_name),
     ("_CVOpenGLESTextureGetTarget", texture_target),
     ("_CVOpenGLESTextureIsFlipped", texture_flipped),
+    ("_MTAudioProcessingTapCreate", tap_create),
+    ("_MTAudioProcessingTapGetStorage", tap_get_storage),
+    ("_MTAudioProcessingTapGetSourceAudio", tap_get_source_audio),
+    ("_CVMetalTextureCacheCreate", metal_texture_cache_create),
+    ("_CVMetalTextureCacheCreateTextureFromImage", metal_texture_from_image),
+    ("_CVMetalTextureCacheFlush", metal_texture_cache_flush),
+    ("_CVMetalTextureGetTexture", metal_texture_get_texture),
+    ("_CVMetalTextureIsFlipped", metal_texture_flipped),
     ("_CVPixelBufferCreate", pixel_buffer_create),
     ("_CVBufferRelease", buffer_release),
     ("_CVBufferRetain", buffer_retain),
@@ -1803,6 +2456,11 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isPlaybackBufferEmpty", item_buffer_empty),
             ("audioMix", item_audio_mix),
             ("setAudioMix:", item_set_audio_mix),
+            ("tracks", item_tracks),
+            ("accessLog", item_access_log),
+            ("errorLog", item_access_log),
+            ("canStepForward", item_can_step),
+            ("canStepBackward", item_can_step),
             ("dealloc", item_dealloc),
         ],
     },
@@ -1831,12 +2489,50 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setVolume:", player_set_volume),
             ("isMuted", player_muted),
             ("setMuted:", player_set_muted),
+            ("allowsExternalPlayback", player_allows_external),
+            ("setAllowsExternalPlayback:", player_set_allows_external),
+            ("allowsAirPlayVideo", player_allows_external),
+            ("setAllowsAirPlayVideo:", player_set_allows_external),
+            ("isExternalPlaybackActive", player_external_active),
+            ("isAirPlayVideoActive", player_external_active),
             ("actionAtItemEnd", player_action_at_end),
             ("setActionAtItemEnd:", player_set_action_at_end),
             ("addPeriodicTimeObserverForInterval:queue:usingBlock:", player_add_periodic),
             ("addBoundaryTimeObserverForTimes:queue:usingBlock:", player_add_boundary),
             ("removeTimeObserver:", player_remove_observer),
             ("dealloc", player_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "AVAssetImageGenerator",
+        superclass: Some("NSObject"),
+        class_methods: &[("assetImageGeneratorWithAsset:", generator_with_asset)],
+        instance_methods: &[
+            ("initWithAsset:", generator_init),
+            ("asset", generator_asset),
+            ("appliesPreferredTrackTransform", generator_applies_transform),
+            ("setAppliesPreferredTrackTransform:", generator_set_applies_transform),
+            ("maximumSize", generator_max_size),
+            ("setMaximumSize:", generator_set_max_size),
+            ("requestedTimeToleranceBefore", generator_tolerance_before),
+            ("setRequestedTimeToleranceBefore:", generator_set_tolerance_before),
+            ("requestedTimeToleranceAfter", generator_tolerance_after),
+            ("setRequestedTimeToleranceAfter:", generator_set_tolerance_after),
+            ("copyCGImageAtTime:actualTime:error:", generator_copy_image),
+            ("dealloc", generator_dealloc),
+        ],
+    },
+    ClassTemplate { name: "MTAudioProcessingTap", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", tap_dealloc)] },
+    ClassTemplate {
+        name: "AVPlayerItemTrack",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("assetTrack", item_track_asset_track),
+            ("isEnabled", item_track_enabled),
+            ("setEnabled:", item_track_set_enabled),
+            ("currentVideoFrameRate", item_track_frame_rate),
+            ("dealloc", item_track_dealloc),
         ],
     },
     ClassTemplate { name: "AVPlayerItemOutput", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
@@ -1867,13 +2563,19 @@ pub const CLASSES: &[ClassTemplate] = &[
         name: "AVAudioMixInputParameters",
         superclass: Some("NSObject"),
         class_methods: &[],
-        instance_methods: &[("trackID", params_track_id), ("copyWithZone:", params_copy), ("mutableCopyWithZone:", params_copy)],
+        instance_methods: &[
+            ("trackID", params_track_id),
+            ("audioTapProcessor", params_tap),
+            ("copyWithZone:", params_copy),
+            ("mutableCopyWithZone:", params_copy),
+            ("dealloc", params_dealloc),
+        ],
     },
     ClassTemplate {
         name: "AVMutableAudioMixInputParameters",
         superclass: Some("AVAudioMixInputParameters"),
         class_methods: &[("audioMixInputParameters", params_new), ("audioMixInputParametersWithTrack:", params_new_with_track)],
-        instance_methods: &[("setTrackID:", params_set_track_id), ("setVolume:atTime:", params_set_volume)],
+        instance_methods: &[("setTrackID:", params_set_track_id), ("setVolume:atTime:", params_set_volume), ("setAudioTapProcessor:", params_set_tap)],
     },
     ClassTemplate {
         name: "AVPlayerLayer",
@@ -1895,7 +2597,74 @@ pub const CLASSES: &[ClassTemplate] = &[
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::testbench::Bench;
+
+    #[test]
+    fn processing_tap_creation_and_source_audio() {
+        let mut b = Bench::new();
+        let cb = b.alloc(28);
+        b.write(cb, &[0u8; 28]);
+        let out = b.alloc(4);
+        assert_eq!(b.call_u32("_MTAudioProcessingTapCreate", &[0, cb, 3, out]) as i32, PARAM_ERR);
+        assert_eq!(b.call_u32("_MTAudioProcessingTapCreate", &[0, cb, 1, out]), 0);
+        let tap = b.read_u32(out);
+        assert_eq!(b.call_u32("_MTAudioProcessingTapGetStorage", &[tap]), 0);
+        let abl = b.alloc(28);
+        let data = [b.alloc(16), b.alloc(16)];
+        b.m.mem_mut().write_u32(abl, 2);
+        for (k, p) in data.iter().enumerate() {
+            let at = abl + 4 + k as u32 * 12;
+            b.m.mem_mut().write_u32(at, 1);
+            b.m.mem_mut().write_u32(at + 4, 16);
+            b.m.mem_mut().write_u32(at + 8, *p);
+        }
+        let counts = b.alloc(8);
+        assert_eq!(b.call_u32("_MTAudioProcessingTapGetSourceAudio", &[tap, 4, abl, counts, 0, counts + 4]) as i32, PARAM_ERR);
+        let sound = super::super::mixer::Sound { frames: vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6], rate: 100, mono: false };
+        b.m.fw.avplayback.tap_source = TapSource { tap, sound: Some(Arc::new(sound)), pos: 1.0 };
+        assert_eq!(b.call_u32("_MTAudioProcessingTapGetSourceAudio", &[tap, 4, abl, counts, 0, counts + 4]), 0);
+        assert_eq!(b.read_u32(counts + 4), 2);
+        assert_eq!(b.read_u32(counts), TAP_FLAG_END_OF_STREAM);
+        assert_eq!(f32::from_bits(b.read_u32(data[0] + 4)), 0.5);
+        assert_eq!(f32::from_bits(b.read_u32(data[1])), 0.4);
+        assert_eq!(b.read_u32(abl + 8), 8);
+        assert_eq!(b.m.fw.avplayback.tap_source.pos, 3.0);
+    }
+
+    #[test]
+    fn metal_texture_cache_needs_a_metal_device() {
+        let mut b = Bench::new();
+        let out = b.alloc(4);
+        b.m.mem_mut().write_u32(out, 0x1234);
+        assert_eq!(b.call_u32("_CVMetalTextureCacheCreate", &[0, 0, 0, 0, out]) as i32, CV_RETURN_INVALID_ARGUMENT);
+        assert_eq!(b.read_u32(out), 0);
+        assert_eq!(b.call_u32("_CVMetalTextureGetTexture", &[0]), 0);
+    }
+
+    #[test]
+    fn image_generator_without_asset_reports_an_error() {
+        let mut b = Bench::new();
+        let g = b.class_msg("AVAssetImageGenerator", "alloc", &[]);
+        let g = b.msg(g, "initWithAsset:", &[0]);
+        let err = b.alloc(4);
+        let img = b.msg(g, "copyCGImageAtTime:actualTime:error:", &[0, 0, 600, 1, 0, 0, 0, err]);
+        assert_eq!(img, 0);
+        let e = b.read_u32(err);
+        assert_eq!(b.msg(e, "code", &[]) as i32, -11800);
+        assert_eq!(b.msg(g, "appliesPreferredTrackTransform", &[]) & 0xff, 0);
+    }
+
+    #[test]
+    fn player_external_playback_is_allowed_by_default() {
+        let mut b = Bench::new();
+        let p = b.class_msg("AVPlayer", "alloc", &[]);
+        let p = b.msg(p, "init", &[]);
+        assert_eq!(b.msg(p, "allowsExternalPlayback", &[]) & 0xff, 1);
+        b.msg(p, "setAllowsAirPlayVideo:", &[0]);
+        assert_eq!(b.msg(p, "allowsExternalPlayback", &[]) & 0xff, 0);
+        assert_eq!(b.msg(p, "isExternalPlaybackActive", &[]) & 0xff, 0);
+    }
 
     #[test]
     fn aspect_rect_is_centered_inside_bounds() {

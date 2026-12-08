@@ -28,7 +28,6 @@ fn sk_load_product(m: &mut Machine) {
 }
 
 pub const CLASSES: &[ClassTemplate] = &[
-    ClassTemplate { name: "AVAssetImageGenerator", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate {
         name: "SKStoreProductViewController",
         superclass: Some("UIViewController"),

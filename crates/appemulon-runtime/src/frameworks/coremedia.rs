@@ -68,6 +68,8 @@ pub struct FormatData {
     pub layout_size: u32,
     #[serde(default)]
     pub extensions: Id,
+    #[serde(default)]
+    pub richest: GuestPtr,
 }
 
 pub const VALID: u32 = 1;
@@ -394,8 +396,12 @@ fn format_class(m: &Machine) -> objc::Class {
 }
 
 fn new_video_format(m: &mut Machine, width: i32, height: i32) -> Id {
+    new_video_format_of(m, BGRA, width, height)
+}
+
+pub fn new_video_format_of(m: &mut Machine, subtype: u32, width: i32, height: i32) -> Id {
     let f = alloc_object(m, format_class(m));
-    m.objc.set_host(f, FormatData { media: MEDIA_VIDEO, subtype: BGRA, width, height, asbd: 0, layout: 0, layout_size: 0, extensions: NIL });
+    m.objc.set_host(f, FormatData { media: MEDIA_VIDEO, subtype, width, height, asbd: 0, layout: 0, layout_size: 0, extensions: NIL, richest: 0 });
     f
 }
 
@@ -485,12 +491,11 @@ fn sample_dealloc(m: &mut Machine) {
 
 fn format_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some((asbd, layout, extensions)) = format_data(m, this).map(|d| (d.asbd, d.layout, d.extensions)) {
-        if asbd != 0 {
-            m.heap.free(asbd);
-        }
-        if layout != 0 {
-            m.heap.free(layout);
+    if let Some((asbd, layout, extensions, richest)) = format_data(m, this).map(|d| (d.asbd, d.layout, d.extensions, d.richest)) {
+        for p in [asbd, layout, richest] {
+            if p != 0 {
+                m.heap.free(p);
+            }
         }
         objc::release(m, extensions);
     }
@@ -501,7 +506,7 @@ pub fn new_audio_sample(m: &mut Machine, asbd: Asbd, buffers: Vec<Vec<u8>>, fram
     let a = m.heap.alloc(40);
     asbd.write(m, a);
     let format = alloc_object(m, format_class(m));
-    m.objc.set_host(format, FormatData { media: MEDIA_AUDIO, subtype: asbd.format, width: 0, height: 0, asbd: a, layout: 0, layout_size: 0, extensions: NIL });
+    m.objc.set_host(format, FormatData { media: MEDIA_AUDIO, subtype: asbd.format, width: 0, height: 0, asbd: a, layout: 0, layout_size: 0, extensions: NIL, richest: 0 });
     let rate = (asbd.rate.round() as i32).max(1);
     let timing = vec![Timing { duration: CmTime::new(1, rate), pts, dts: pts }];
     let sb = new_sample(m, NIL, format, timing, frames, true);
@@ -1085,7 +1090,7 @@ fn audio_format_create(m: &mut Machine) {
     };
     let extensions = if ext == NIL { NIL } else { objc::msg(m, ext, "copy", &[]) };
     let d = alloc_object(m, format_class(m));
-    m.objc.set_host(d, FormatData { media: MEDIA_AUDIO, subtype: f.format, width: 0, height: 0, asbd: a, layout: lp, layout_size: ls, extensions });
+    m.objc.set_host(d, FormatData { media: MEDIA_AUDIO, subtype: f.format, width: 0, height: 0, asbd: a, layout: lp, layout_size: ls, extensions, richest: 0 });
     m.mem_mut().write_u32(out, d);
     m.ret_i32(0);
 }
@@ -1101,6 +1106,39 @@ fn audio_format_get_layout(m: &mut Machine) {
     let (p, s) = format_data(m, d).filter(|x| x.media == MEDIA_AUDIO).map(|x| (x.layout, x.layout_size)).unwrap_or((0, 0));
     if size_out != 0 {
         m.mem_mut().write_u32(size_out, s);
+    }
+    m.ret_u32(p);
+}
+
+const LAYOUT_TAG_MONO: u32 = (100 << 16) | 1;
+const LAYOUT_TAG_STEREO: u32 = (101 << 16) | 2;
+const LAYOUT_TAG_UNKNOWN: u32 = 0xFFFF_0000;
+
+pub fn default_layout_tag(channels: u32) -> u32 {
+    match channels {
+        1 => LAYOUT_TAG_MONO,
+        2 => LAYOUT_TAG_STEREO,
+        n => LAYOUT_TAG_UNKNOWN | n,
+    }
+}
+
+fn audio_format_richest(m: &mut Machine) {
+    let (d,): (Id,) = m.args();
+    let Some((asbd, layout, layout_size, richest)) = format_data(m, d).filter(|x| x.media == MEDIA_AUDIO && x.asbd != 0).map(|x| (x.asbd, x.layout, x.layout_size, x.richest)) else {
+        m.ret_u32(0);
+        return;
+    };
+    if richest != 0 {
+        m.ret_u32(richest);
+        return;
+    }
+    let f = Asbd::read(m, asbd);
+    let tag = if layout != 0 && layout_size >= 4 { m.mem().read_u32(layout) } else { default_layout_tag(f.channels) };
+    let p = m.heap.alloc(44);
+    f.write(m, p);
+    m.mem_mut().write_u32(p + 40, tag);
+    if let Some(x) = m.objc.host_mut::<FormatData>(d) {
+        x.richest = p;
     }
     m.ret_u32(p);
 }
@@ -1378,6 +1416,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CMAudioFormatDescriptionCreate", audio_format_create),
     ("_CMAudioFormatDescriptionGetStreamBasicDescription", audio_format_get_asbd),
     ("_CMAudioFormatDescriptionGetChannelLayout", audio_format_get_layout),
+    ("_CMAudioFormatDescriptionGetRichestDecodableFormat", audio_format_richest),
     ("_CMFormatDescriptionGetMediaType", format_media_type),
     ("_CMFormatDescriptionGetMediaSubType", format_media_subtype),
     ("_CMFormatDescriptionGetExtension", format_get_extension),
@@ -1455,6 +1494,22 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn richest_decodable_format_carries_the_layout_tag() {
+        let mut b = crate::testbench::Bench::new();
+        let asbd = b.alloc(40);
+        let f = Asbd { rate: 44100.0, format: u32::from_be_bytes(*b"aac "), flags: 0, bytes_per_packet: 0, frames_per_packet: 1024, bytes_per_frame: 0, channels: 2, bits: 0 };
+        f.write(&mut b.m, asbd);
+        let out = b.alloc(4);
+        assert_eq!(b.call_u32("_CMAudioFormatDescriptionCreate", &[0, asbd, 0, 0, 0, 0, 0, out]), 0);
+        let d = b.read_u32(out);
+        let item = b.call_u32("_CMAudioFormatDescriptionGetRichestDecodableFormat", &[d]);
+        assert_ne!(item, 0);
+        assert_eq!(b.read_u32(item + 8), u32::from_be_bytes(*b"aac "));
+        assert_eq!(b.read_u32(item + 40), (101 << 16) | 2);
+        assert_eq!(b.call_u32("_CMAudioFormatDescriptionGetRichestDecodableFormat", &[d]), item);
+    }
 
     #[test]
     fn add_uses_common_timescale() {

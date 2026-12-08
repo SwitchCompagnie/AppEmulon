@@ -10,6 +10,7 @@ pub enum Vals {
 }
 
 const PVRTC: [i32; 4] = [0x8C00, 0x8C01, 0x8C02, 0x8C03];
+const ES3_ONLY: [u32; 2] = [0x87FE, 0x87FF];
 const PALETTED: [i32; 10] = [0x8B90, 0x8B91, 0x8B92, 0x8B93, 0x8B94, 0x8B95, 0x8B96, 0x8B97, 0x8B98, 0x8B99];
 
 fn compressed_formats(m: &Machine) -> Vec<i32> {
@@ -93,6 +94,10 @@ fn host_values(m: &Machine, pname: u32, as_int: bool) -> Vals {
 
 fn values(m: &mut Machine, pname: u32, as_int: bool) -> Vals {
     if !require_context(m) {
+        return Vals::Int(Vec::new());
+    }
+    if ES3_ONLY.contains(&pname) {
+        super::set_error(m, gl::INVALID_ENUM);
         return Vals::Int(Vec::new());
     }
     if let Some(v) = own_values(m, pname) {

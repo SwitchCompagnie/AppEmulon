@@ -187,6 +187,8 @@ pub struct State {
     pending: HashMap<Id, (Id, Id, Id)>,
     deliver_fn: GuestPtr,
     previews: Vec<Id>,
+    #[serde(default)]
+    formats: Vec<Id>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -209,7 +211,35 @@ struct StillData {
 struct DeviceData {
     index: usize,
     position: i32,
+    #[serde(default)]
+    active_format: Option<usize>,
+    #[serde(default)]
+    locked: bool,
+    #[serde(default)]
+    min_frame: Option<(i64, i32)>,
+    #[serde(default)]
+    max_frame: Option<(i64, i32)>,
 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CaptureFormat {
+    width: u32,
+    height: u32,
+    description: Id,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RateRange {
+    min_rate: f64,
+    max_rate: f64,
+}
+
+const FORMAT_SIZES: [(u32, u32); 7] = [(192, 144), (352, 288), (480, 360), (640, 480), (960, 540), (1280, 720), (1920, 1080)];
+const DEFAULT_FORMAT: usize = 5;
+const MAX_FRAME_RATE: f64 = 30.0;
+const MIN_FRAME_RATE: f64 = 1.0;
+const YUV_420V: u32 = 0x3432_3076;
+const INPUT_PRIORITY: &str = "AVCaptureSessionPresetInputPriority";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct InputData {
@@ -272,7 +302,7 @@ fn devices(m: &mut Machine) -> Vec<Id> {
         let position = if names.len() == 1 || index == 1 { POSITION_FRONT } else { POSITION_BACK };
         let d = alloc_object(m, cls);
         m.objc.refcounts.remove(&d);
-        m.objc.set_host(d, DeviceData { index, position });
+        m.objc.set_host(d, DeviceData { index, position, active_format: None, locked: false, min_frame: None, max_frame: None });
         out.push(d);
     }
     m.fw.capture.devices = Some(out.clone());
@@ -364,11 +394,248 @@ fn zero(m: &mut Machine) {
 }
 
 fn lock_for_configuration(m: &mut Machine) {
-    let (_this, _sel, error): (Id, Sel, GuestPtr) = m.args();
+    let (this, _sel, error): (Id, Sel, GuestPtr) = m.args();
     if error != 0 {
         m.mem_mut().write_u32(error, NIL);
     }
+    if let Some(d) = m.objc.host_mut::<DeviceData>(this) {
+        d.locked = true;
+    }
     m.ret_bool(true);
+}
+
+fn unlock_for_configuration(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host_mut::<DeviceData>(this) {
+        d.locked = false;
+    }
+}
+
+fn require_lock(m: &mut Machine, this: Id, sel: Sel) {
+    if m.objc.host::<DeviceData>(this).is_some_and(|d| !d.locked) {
+        let name = m.objc.sel_name(sel).unwrap_or("?").to_string();
+        objc::raise_exception(m, "NSGenericException", &format!("*** -[AVCaptureDevice {name}] Cannot be called without first calling lockForConfiguration:"));
+    }
+}
+
+fn formats(m: &mut Machine) -> Vec<Id> {
+    if !m.fw.capture.formats.is_empty() {
+        return m.fw.capture.formats.clone();
+    }
+    let cls = class(m, "AVCaptureDeviceFormat");
+    let mut out = Vec::new();
+    for (width, height) in FORMAT_SIZES {
+        let o = alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        let description = super::coremedia::new_video_format_of(m, YUV_420V, width as i32, height as i32);
+        m.objc.set_host(o, CaptureFormat { width, height, description });
+        out.push(o);
+    }
+    m.fw.capture.formats = out.clone();
+    out
+}
+
+fn format_index_for_size(w: u32, h: u32) -> usize {
+    FORMAT_SIZES.iter().position(|s| *s == (w, h)).unwrap_or(DEFAULT_FORMAT)
+}
+
+fn running_session_preset(m: &mut Machine, device: Id) -> Option<String> {
+    let index = m.objc.host::<DeviceData>(device)?.index;
+    for s in m.fw.capture.running.clone() {
+        if session_devices(m, s).contains(&index) {
+            let p = session(m, s).preset;
+            return Some(to_rust(m, p));
+        }
+    }
+    None
+}
+
+fn active_format_index(m: &mut Machine, device: Id) -> usize {
+    if let Some(i) = m.objc.host::<DeviceData>(device).and_then(|d| d.active_format) {
+        return i;
+    }
+    match running_session_preset(m, device).as_deref().and_then(preset_size) {
+        Some((w, h)) => format_index_for_size(w, h),
+        None => DEFAULT_FORMAT,
+    }
+}
+
+fn device_formats(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let list = formats(m);
+    let r = crate::foundation::array::new_array_autoreleased(m, &list);
+    m.ret_u32(r);
+}
+
+fn device_active_format(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let i = active_format_index(m, this);
+    let r = formats(m)[i];
+    m.ret_u32(r);
+}
+
+fn device_set_active_format(m: &mut Machine) {
+    let (this, sel, format): (Id, Sel, Id) = m.args();
+    require_lock(m, this, sel);
+    let Some(i) = formats(m).iter().position(|f| *f == format) else {
+        objc::raise_exception(m, "NSInvalidArgumentException", "*** -[AVCaptureDevice setActiveFormat:] Unsupported format");
+    };
+    let index = device_data(m, this).0;
+    if let Some(d) = m.objc.host_mut::<DeviceData>(this) {
+        d.active_format = Some(i);
+        d.min_frame = None;
+        d.max_frame = None;
+    }
+    for s in m.fw.capture.running.clone() {
+        if session_devices(m, s).contains(&index) {
+            let p = get_or_constant(m, INPUT_PRIORITY);
+            session(m, s).preset = p;
+        }
+    }
+}
+
+fn default_frame_duration() -> (i64, i32) {
+    (1, MAX_FRAME_RATE as i32)
+}
+
+fn write_duration(m: &mut Machine, dest: GuestPtr, (value, timescale): (i64, i32)) {
+    super::coremedia::CmTime::new(value, timescale).write(m, dest);
+}
+
+fn device_min_frame(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let t = m.objc.host::<DeviceData>(this).and_then(|d| d.min_frame).unwrap_or_else(default_frame_duration);
+    write_duration(m, dest, t);
+}
+
+fn device_max_frame(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let t = m.objc.host::<DeviceData>(this).and_then(|d| d.max_frame).unwrap_or_else(default_frame_duration);
+    write_duration(m, dest, t);
+}
+
+fn checked_duration(m: &mut Machine, sel: Sel, value: i64, timescale: i32, flags: u32) -> Option<(i64, i32)> {
+    if flags & 1 == 0 {
+        return None;
+    }
+    let secs = if timescale > 0 && flags & 0x1c == 0 { value as f64 / timescale as f64 } else { f64::NAN };
+    if !frame_duration_supported(secs) {
+        let name = m.objc.sel_name(sel).unwrap_or("?").to_string();
+        objc::raise_exception(m, "NSInvalidArgumentException", &format!("*** -[AVCaptureDevice {name}] Unsupported frame duration - use -activeFormat.videoSupportedFrameRateRanges to discover valid ranges"));
+    }
+    Some((value, timescale))
+}
+
+fn frame_duration_supported(secs: f64) -> bool {
+    secs.is_finite() && secs >= 1.0 / MAX_FRAME_RATE - 1e-9 && secs <= 1.0 / MIN_FRAME_RATE + 1e-9
+}
+
+fn device_set_min_frame(m: &mut Machine) {
+    let (this, sel, value, timescale, flags, _epoch): (Id, Sel, i64, i32, u32, i64) = m.args();
+    require_lock(m, this, sel);
+    let t = checked_duration(m, sel, value, timescale, flags);
+    if let Some(d) = m.objc.host_mut::<DeviceData>(this) {
+        d.min_frame = t;
+    }
+}
+
+fn device_set_max_frame(m: &mut Machine) {
+    let (this, sel, value, timescale, flags, _epoch): (Id, Sel, i64, i32, u32, i64) = m.args();
+    require_lock(m, this, sel);
+    let t = checked_duration(m, sel, value, timescale, flags);
+    if let Some(d) = m.objc.host_mut::<DeviceData>(this) {
+        d.max_frame = t;
+    }
+}
+
+fn device_frame_interval(m: &mut Machine, index: usize) -> f64 {
+    let Some(d) = devices(m).get(index).copied() else { return 0.0 };
+    let (value, timescale) = m.objc.host::<DeviceData>(d).and_then(|x| x.min_frame).unwrap_or_else(default_frame_duration);
+    if timescale > 0 {
+        value as f64 / timescale as f64
+    } else {
+        0.0
+    }
+}
+
+fn device_input_size(m: &mut Machine, index: usize) -> Option<(u32, u32)> {
+    let d = devices(m).get(index).copied()?;
+    let i = active_format_index(m, d);
+    Some(FORMAT_SIZES[i])
+}
+
+fn capture_format(m: &Machine, this: Id) -> (u32, u32, Id) {
+    match m.objc.host::<CaptureFormat>(this) {
+        Some(f) => (f.width, f.height, f.description),
+        None => m.crash("AVCaptureDeviceFormat method on an object that is not a capture format"),
+    }
+}
+
+fn format_media_type(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let r = get_or_constant(m, "vide");
+    m.ret_u32(r);
+}
+
+fn format_description(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = capture_format(m, this).2;
+    m.ret_u32(r);
+}
+
+fn format_rate_ranges(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    capture_format(m, this);
+    let cls = class(m, "AVFrameRateRange");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, RateRange { min_rate: MIN_FRAME_RATE, max_rate: MAX_FRAME_RATE });
+    let o = autorelease(m, o);
+    let r = crate::foundation::array::new_array_autoreleased(m, &[o]);
+    m.ret_u32(r);
+}
+
+fn format_max_zoom(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_f32(1.0);
+}
+
+fn format_still_dimensions(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let (w, h, _) = capture_format(m, this);
+    m.ret_words(dest, &[w, h]);
+}
+
+fn rate_range(m: &Machine, this: Id) -> (f64, f64) {
+    m.objc.host::<RateRange>(this).map(|r| (r.min_rate, r.max_rate)).unwrap_or((0.0, 0.0))
+}
+
+fn range_min_rate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = rate_range(m, this).0;
+    m.ret_f64(r);
+}
+
+fn range_max_rate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = rate_range(m, this).1;
+    m.ret_f64(r);
+}
+
+fn range_min_duration(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let max = rate_range(m, this).1;
+    write_duration(m, dest, (1, max as i32));
+}
+
+fn range_max_duration(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let min = rate_range(m, this).0;
+    write_duration(m, dest, (1, min as i32));
+}
+
+fn range_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    objc::free_object(m, this);
 }
 
 fn noop(m: &mut Machine) {
@@ -478,6 +745,12 @@ fn session_set_preset(m: &mut Machine) {
     }
     let v = get_or_constant(m, &p);
     session(m, this).preset = v;
+    let all = devices(m);
+    for index in session_devices(m, this) {
+        if let Some(d) = all.get(index).and_then(|d| m.objc.host_mut::<DeviceData>(*d)) {
+            d.active_format = None;
+        }
+    }
 }
 
 fn session_can_add(m: &mut Machine) {
@@ -902,9 +1175,8 @@ pub fn tick(m: &mut Machine) {
     for s in m.fw.capture.running.clone() {
         let Some(index) = session_devices(m, s).first().copied() else { continue };
         let Some(feed) = m.fw.capture.feeds.get(&index).cloned() else { continue };
-        let preset = session(m, s).preset;
-        let p = to_rust(m, preset);
-        let Some((w, h)) = preset_size(&p) else { continue };
+        let Some((w, h)) = session_size(m, s) else { continue };
+        let device_interval = device_frame_interval(m, index);
         for output in session(m, s).outputs.clone() {
             let Some((delegate, queue, settings, conn_id, last_seq, last_time, in_flight, discard, min_frame)) =
                 m.objc.host::<OutputData>(output).map(|d| (d.delegate, d.queue, d.settings, d.connection, d.last_seq, d.last_time, d.in_flight, d.discard, d.min_frame))
@@ -918,7 +1190,7 @@ pub fn tick(m: &mut Machine) {
             if !enabled || (discard && in_flight > 0) {
                 continue;
             }
-            let interval = seconds(min_frame).max(seconds(conn_min));
+            let interval = seconds(min_frame).max(seconds(conn_min)).max(device_interval);
             if now - last_time < interval {
                 continue;
             }
@@ -952,6 +1224,17 @@ pub fn tick(m: &mut Machine) {
     update_previews(m);
 }
 
+fn session_size(m: &mut Machine, s: Id) -> Option<(u32, u32)> {
+    let preset = session(m, s).preset;
+    let p = to_rust(m, preset);
+    if p == INPUT_PRIORITY {
+        let index = session_devices(m, s).first().copied()?;
+        device_input_size(m, index)
+    } else {
+        preset_size(&p)
+    }
+}
+
 fn session_feed(m: &mut Machine, s: Id) -> Option<(Arc<host::Feed>, i32)> {
     let index = session_devices(m, s).first().copied()?;
     let position = devices(m).get(index).map(|d| device_data(m, *d).1).unwrap_or(POSITION_BACK);
@@ -965,9 +1248,7 @@ fn update_previews(m: &mut Machine) {
             continue;
         }
         let Some((feed, position)) = session_feed(m, s) else { continue };
-        let preset = session(m, s).preset;
-        let p = to_rust(m, preset);
-        let Some((w, h)) = preset_size(&p) else { continue };
+        let Some((w, h)) = session_size(m, s) else { continue };
         let scale = (640.0 / w.max(h) as f32).min(1.0);
         let (w, h) = (((w as f32 * scale) as u32).max(1), ((h as f32 * scale) as u32).max(1));
         let mirrored = mirrored.unwrap_or(position == POSITION_FRONT);
@@ -1393,7 +1674,14 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isConnected", yes),
             ("isInUseByAnotherApplication", no),
             ("lockForConfiguration:", lock_for_configuration),
-            ("unlockForConfiguration", noop),
+            ("unlockForConfiguration", unlock_for_configuration),
+            ("formats", device_formats),
+            ("activeFormat", device_active_format),
+            ("setActiveFormat:", device_set_active_format),
+            ("activeVideoMinFrameDuration", device_min_frame),
+            ("setActiveVideoMinFrameDuration:", device_set_min_frame),
+            ("activeVideoMaxFrameDuration", device_max_frame),
+            ("setActiveVideoMaxFrameDuration:", device_set_max_frame),
             ("hasTorch", no),
             ("hasFlash", no),
             ("isTorchAvailable", no),
@@ -1417,6 +1705,30 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setFocusMode:", unsupported_setting),
             ("setExposureMode:", unsupported_setting),
             ("setWhiteBalanceMode:", unsupported_setting),
+        ],
+    },
+    ClassTemplate {
+        name: "AVCaptureDeviceFormat",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("mediaType", format_media_type),
+            ("formatDescription", format_description),
+            ("videoSupportedFrameRateRanges", format_rate_ranges),
+            ("videoMaxZoomFactor", format_max_zoom),
+            ("highResolutionStillImageDimensions", format_still_dimensions),
+        ],
+    },
+    ClassTemplate {
+        name: "AVFrameRateRange",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("minFrameRate", range_min_rate),
+            ("maxFrameRate", range_max_rate),
+            ("minFrameDuration", range_min_duration),
+            ("maxFrameDuration", range_max_duration),
+            ("dealloc", range_dealloc),
         ],
     },
     ClassTemplate {
@@ -1550,3 +1862,20 @@ pub const CLASSES: &[ClassTemplate] = &[
 ];
 
 crate::unsaveable!(host::Feed, "the camera is in use");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_follow_preset_sizes_and_frame_rates() {
+        assert_eq!(format_index_for_size(640, 480), 3);
+        assert_eq!(format_index_for_size(1, 1), DEFAULT_FORMAT);
+        assert_eq!(Some(FORMAT_SIZES[DEFAULT_FORMAT]), preset_size("AVCaptureSessionPresetHigh"));
+        assert!(frame_duration_supported(1.0 / 30.0));
+        assert!(frame_duration_supported(1.0 / 15.0));
+        assert!(!frame_duration_supported(1.0 / 60.0));
+        assert!(!frame_duration_supported(2.0));
+        assert!(!frame_duration_supported(f64::NAN));
+    }
+}

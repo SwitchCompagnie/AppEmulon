@@ -387,6 +387,16 @@ const ABSENT_ON_IOS5: &[(&str, u32)] = &[
     ("MTLTextureDescriptor", 8),
     ("MTLVertexDescriptor", 8),
     ("_MTLCreateSystemDefaultDevice", 8),
+    ("_CVMetalTextureCacheCreate", 8),
+    ("_CVMetalTextureCacheCreateTextureFromImage", 8),
+    ("_CVMetalTextureCacheFlush", 8),
+    ("_CVMetalTextureGetTexture", 8),
+    ("_CVMetalTextureIsFlipped", 8),
+    ("_glGetProgramBinary", 7),
+    ("_glProgramBinary", 7),
+    ("_MTAudioProcessingTapCreate", 6),
+    ("_MTAudioProcessingTapGetStorage", 6),
+    ("_MTAudioProcessingTapGetSourceAudio", 6),
 ];
 
 fn weak_class_fallback(m: &mut Machine, symbol: &str) -> Option<GuestPtr> {
