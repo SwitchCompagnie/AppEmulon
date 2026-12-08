@@ -1088,6 +1088,112 @@ fn eval_fn(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn compile(m: &mut Machine) {
+    let (expr,): (GuestPtr,) = m.args();
+    let Some(src) = x::rstr(m, expr) else {
+        m.ret_u32(0);
+        return;
+    };
+    let parsed = lex(&src).and_then(|t| {
+        let mut p = Parser { t, i: 0 };
+        p.expr()?;
+        if p.i != p.t.len() {
+            return Err("Invalid expression".to_string());
+        }
+        Ok(())
+    });
+    if let Err(msg) = parsed {
+        x::set_xml_error(m, 1207, &format!("XPath error : {msg} in \"{src}\""));
+        m.ret_u32(0);
+        return;
+    }
+    let comp = m.heap.alloc(4);
+    let s = x::new_gstr(m, &src);
+    m.mem_mut().write_u32(comp, s);
+    m.ret_u32(comp);
+}
+
+fn compiled_eval(m: &mut Machine) {
+    let (comp, c): (GuestPtr, GuestPtr) = m.args();
+    if comp == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let expr = m.mem().read_u32(comp);
+    let r = evaluate(m, expr, c);
+    m.ret_u32(r);
+}
+
+fn free_comp_expr(m: &mut Machine) {
+    let (comp,): (GuestPtr,) = m.args();
+    if comp == 0 {
+        return;
+    }
+    let s = m.mem().read_u32(comp);
+    if s != 0 {
+        m.heap.free(s);
+    }
+    m.heap.free(comp);
+}
+
+fn object_string(m: &Machine, o: GuestPtr) -> String {
+    match m.mem().read_u32(o) {
+        1 => {
+            let set = m.mem().read_u32(o + 4);
+            let n = if set == 0 { 0 } else { m.mem().read_u32(set) };
+            if n == 0 {
+                String::new()
+            } else {
+                x::string_value(m, m.mem().read_u32(m.mem().read_u32(set + 8)))
+            }
+        }
+        2 => (if m.mem().read_u32(o + 8) != 0 { "true" } else { "false" }).to_string(),
+        3 => num_to_string(m.mem().read_f64(o + 12)),
+        4 => x::rstr(m, m.mem().read_u32(o + 20)).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+fn cast_to_boolean(m: &mut Machine) {
+    let (o,): (GuestPtr,) = m.args();
+    let r = o != 0
+        && match m.mem().read_u32(o) {
+            1 => {
+                let set = m.mem().read_u32(o + 4);
+                set != 0 && m.mem().read_u32(set) > 0
+            }
+            2 => m.mem().read_u32(o + 8) != 0,
+            3 => {
+                let f = m.mem().read_f64(o + 12);
+                f != 0.0 && !f.is_nan()
+            }
+            4 => !object_string(m, o).is_empty(),
+            _ => false,
+        };
+    m.ret_i32(r as i32);
+}
+
+fn cast_to_number(m: &mut Machine) {
+    let (o,): (GuestPtr,) = m.args();
+    let r = if o == 0 {
+        f64::NAN
+    } else {
+        match m.mem().read_u32(o) {
+            2 => (m.mem().read_u32(o + 8) != 0) as u32 as f64,
+            3 => m.mem().read_f64(o + 12),
+            _ => str_to_num(&object_string(m, o)),
+        }
+    };
+    m.ret_f64(r);
+}
+
+fn cast_to_string(m: &mut Machine) {
+    let (o,): (GuestPtr,) = m.args();
+    let s = if o == 0 { String::new() } else { object_string(m, o) };
+    let r = x::new_gstr(m, &s);
+    m.ret_u32(r);
+}
+
 fn free_object(m: &mut Machine) {
     let (o,): (GuestPtr,) = m.args();
     if o == 0 {
@@ -1122,4 +1228,40 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_xmlXPathEval", eval_fn),
     ("_xmlXPathEvalExpression", eval_fn),
     ("_xmlXPathFreeObject", free_object),
+    ("_xmlXPathCompile", compile),
+    ("_xmlXPathCompiledEval", compiled_eval),
+    ("_xmlXPathFreeCompExpr", free_comp_expr),
+    ("_xmlXPathCastToBoolean", cast_to_boolean),
+    ("_xmlXPathCastToNumber", cast_to_number),
+    ("_xmlXPathCastToString", cast_to_string),
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn compiled_expressions_and_casts() {
+        let mut b = Bench::new();
+        let xml = b"<r><a>first</a><a>second</a></r>";
+        let buf = b.alloc(xml.len() as u32);
+        b.write(buf, xml);
+        let doc = b.call_u32("_xmlReadMemory", &[buf, xml.len() as u32, 0, 0, 0]);
+        let ctx = b.call_u32("_xmlXPathNewContext", &[doc]);
+        let count = b.cstr("count(//a)");
+        let comp = b.call_u32("_xmlXPathCompile", &[count]);
+        let o = b.call_u32("_xmlXPathCompiledEval", &[comp, ctx]);
+        let s = b.call_u32("_xmlXPathCastToString", &[o]);
+        assert_eq!(b.read_cstr(s), "2");
+        assert_eq!(b.call_u32("_xmlXPathCastToBoolean", &[o]), 1);
+        b.call("_xmlXPathFreeObject", &[o]);
+        b.call("_xmlXPathFreeCompExpr", &[comp]);
+        let all = b.cstr("//a");
+        let comp = b.call_u32("_xmlXPathCompile", &[all]);
+        let o = b.call_u32("_xmlXPathCompiledEval", &[comp, ctx]);
+        let s = b.call_u32("_xmlXPathCastToString", &[o]);
+        assert_eq!(b.read_cstr(s), "first");
+        let bad = b.cstr("//a[");
+        assert_eq!(b.call_u32("_xmlXPathCompile", &[bad]), 0);
+    }
+}
