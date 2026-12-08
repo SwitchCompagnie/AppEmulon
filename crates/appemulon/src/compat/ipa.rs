@@ -122,6 +122,10 @@ pub fn app_prefix<'a>(names: impl Iterator<Item = &'a str>) -> Option<String> {
     found.into_iter().next()
 }
 
+pub fn entry_names<R: Read + std::io::Seek>(zip: &zip::ZipArchive<R>) -> Result<Vec<String>, String> {
+    zip.file_names().map(|n| n.map(|n| n.into_owned()).map_err(|e| format!("bad entry name in the IPA: {e}"))).collect()
+}
+
 pub fn read_entry<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Result<Vec<u8>, String> {
     let mut f = zip.by_name(name).map_err(|e| format!("{name}: {e}"))?;
     let mut out = Vec::with_capacity(f.size() as usize);
@@ -155,7 +159,8 @@ pub fn inspect(path: &Path) -> IpaInfo {
 fn fill(path: &Path, info: &mut IpaInfo) -> Result<(), String> {
     let f = std::fs::File::open(path).map_err(|e| format!("cannot open the IPA: {e}"))?;
     let mut zip = zip::ZipArchive::new(std::io::BufReader::new(f)).map_err(|e| format!("not a valid IPA archive: {e}"))?;
-    let prefix = app_prefix(zip.file_names()).ok_or("no Payload/*.app/Info.plist in the IPA")?;
+    let names = entry_names(&zip)?;
+    let prefix = app_prefix(names.iter().map(String::as_str)).ok_or("no Payload/*.app/Info.plist in the IPA")?;
     let plist_bytes = read_entry(&mut zip, &format!("{prefix}Info.plist"))?;
     let dict = plist::Value::from_reader(std::io::Cursor::new(plist_bytes))
         .map_err(|e| format!("Info.plist: {e}"))?

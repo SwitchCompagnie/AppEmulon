@@ -79,11 +79,10 @@ fn extract_share(ipa: &Path, out: &Path, first: usize, step: usize) -> Result<()
     let mut archive = ZipArchive::new(fs::File::open(ipa)?)?;
     for i in (first..archive.len()).step_by(step) {
         let mut file = archive.by_index(i)?;
-        let name = file
-            .enclosed_name()
-            .ok_or_else(|| BundleError::Msg("bad zip path".into()))?;
+        let raw = file.name()?;
+        let name = entry_path(&raw).ok_or_else(|| BundleError::Msg(format!("bad zip path: {raw}")))?;
         let path = out.join(&name);
-        if file.name().ends_with('/') {
+        if file.is_dir() {
             fs::create_dir_all(&path)?;
             continue;
         }
@@ -95,6 +94,34 @@ fn extract_share(ipa: &Path, out: &Path, first: usize, step: usize) -> Result<()
         outfile.flush()?;
     }
     Ok(())
+}
+
+fn entry_path(name: &str) -> Option<PathBuf> {
+    let mut path = PathBuf::new();
+    for part in name.split('/') {
+        if part == ".." {
+            return None;
+        }
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        let part = part.trim_end_matches(['.', ' ']);
+        if part.is_empty()
+            || part.contains(['\\', ':', '<', '>', '"', '|', '?', '*'])
+            || part.chars().any(|c| c.is_control())
+            || reserved_device(part)
+        {
+            return None;
+        }
+        path.push(part);
+    }
+    (path.components().count() > 0).then_some(path)
+}
+
+fn reserved_device(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or(part).trim_end().to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit())
 }
 
 fn find_app(payload: &Path) -> Result<PathBuf, BundleError> {
@@ -109,4 +136,25 @@ fn find_app(payload: &Path) -> Result<PathBuf, BundleError> {
         }
     }
     Err(BundleError::Msg("no .app in Payload".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::entry_path;
+    use std::path::PathBuf;
+
+    #[test]
+    fn entry_paths() {
+        assert_eq!(entry_path("Payload/A.app/Info.plist"), Some(PathBuf::from("Payload").join("A.app").join("Info.plist")));
+        assert_eq!(entry_path("Payload/A.app/Ghay "), Some(PathBuf::from("Payload").join("A.app").join("Ghay")));
+        assert_eq!(entry_path("/Payload/./A.app/"), Some(PathBuf::from("Payload").join("A.app")));
+        assert_eq!(entry_path("Payload/../../x"), None);
+        assert_eq!(entry_path("Payload/a:b"), None);
+        assert_eq!(entry_path("Payload/a\\..\\b"), None);
+        assert_eq!(entry_path("Payload/con.txt"), None);
+        assert_eq!(entry_path("Payload/COM1"), None);
+        assert_eq!(entry_path("Payload/console.png"), Some(PathBuf::from("Payload").join("console.png")));
+        assert_eq!(entry_path("Payload/... "), None);
+        assert_eq!(entry_path(""), None);
+    }
 }

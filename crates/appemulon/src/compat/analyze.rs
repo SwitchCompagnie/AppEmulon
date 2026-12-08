@@ -269,9 +269,10 @@ fn fill(path: &Path, scratch: &Path, a: &mut Analysis) -> Result<(), LoadError> 
     let fail = |e: String| LoadError::Failed(e);
     let f = std::fs::File::open(path).map_err(|e| fail(format!("cannot open the IPA: {e}")))?;
     let mut zip = zip::ZipArchive::new(std::io::BufReader::new(f)).map_err(|e| fail(format!("not a valid IPA archive: {e}")))?;
-    let prefix = ipa::app_prefix(zip.file_names()).ok_or_else(|| fail("no Payload/*.app/Info.plist in the IPA".into()))?;
+    let names = ipa::entry_names(&zip).map_err(fail)?;
+    let prefix = ipa::app_prefix(names.iter().map(String::as_str)).ok_or_else(|| fail("no Payload/*.app/Info.plist in the IPA".into()))?;
     let mut text = String::new();
-    for n in zip.file_names() {
+    for n in &names {
         text.push_str(n);
         text.push('\n');
     }

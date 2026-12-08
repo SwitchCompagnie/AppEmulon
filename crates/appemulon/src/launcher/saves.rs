@@ -69,7 +69,7 @@ pub fn restore(data: &Path, bundle_id: &str, src: &Path) -> Result<usize, String
     let mut entries = Vec::new();
     for i in 0..zip.len() {
         let f = zip.by_index(i).map_err(|e| e.to_string())?;
-        let name = f.name().to_string();
+        let name = f.name().map_err(|e| e.to_string())?.into_owned();
         if safe_name(&name).is_none() {
             return Err(format!("{} is not a saves backup made by AppEmulon ({name} is outside Documents and Library)", src.display()));
         }
