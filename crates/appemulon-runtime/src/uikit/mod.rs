@@ -142,7 +142,6 @@ pub fn hardware_model() -> &'static str {
         Device::IPhone4S => "N94AP",
     }
 }
-pub const SYSTEM_VERSION: &str = "5.1.1";
 
 pub fn screen_application_frame(m: &Machine) -> Rect {
     let b = screen_bounds();

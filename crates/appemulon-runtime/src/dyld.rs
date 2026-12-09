@@ -605,6 +605,20 @@ fn bind_compressed(m: &mut Machine, who: Option<usize>, errors: &mut Vec<String>
     }
 }
 
+fn relocation_addend(sections: &[appemulon_macho::Section], current: u32, defined: Option<(u32, u8)>) -> u32 {
+    let Some((value, sect)) = defined else {
+        return current;
+    };
+    let in_section = sections
+        .get((sect as usize).wrapping_sub(1))
+        .is_some_and(|s| (s.addr..s.addr + s.size).contains(&((current & !1) as u64)));
+    if current == value || in_section {
+        current.wrapping_sub(value)
+    } else {
+        0
+    }
+}
+
 pub fn bind_all(m: &mut Machine) -> Result<(), String> {
     let mut errors = Vec::new();
     for i in 0..m.dyld.libraries.len() {
@@ -661,11 +675,12 @@ pub fn bind_all(m: &mut Machine) -> Result<(), String> {
             let name = sym.name.clone();
             let weak = sym.n_desc & 0x40 != 0;
             let ordinal = (sym.n_desc >> 8) as i8 as i32;
+            let defined = sym.is_defined_sect().then_some((sym.n_value as u32 | ((sym.n_desc & 0x0008) != 0) as u32, sym.n_sect));
             let slot = base.wrapping_add(r.address);
             match resolve_import(m, None, ordinal, &name) {
                 Ok(target) => {
-                    let v = m.mem().read_u32(slot).wrapping_add(target);
-                    m.mem_mut().write_u32(slot, v);
+                    let addend = relocation_addend(&m.dyld.image.sections, m.mem().read_u32(slot), defined);
+                    m.mem_mut().write_u32(slot, addend.wrapping_add(target));
                 }
                 Err(_) if weak && absent_on_ios5(m, &name) => {}
                 Err(e) => errors.push(e),
@@ -914,6 +929,7 @@ pub fn image_containing(m: &Machine, addr: GuestPtr) -> Option<Option<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use appemulon_macho::Section;
 
     #[test]
     fn install_names_resolve_inside_the_bundle() {
@@ -950,5 +966,24 @@ mod tests {
         assert_eq!(e.get("_public").copied(), Some(0x0200_0101));
         assert!(!e.contains_key("_hidden"));
         assert!(!e.contains_key("_local"));
+    }
+
+    fn section(addr: u64, size: u64) -> Section {
+        Section { name: "__text".into(), segname: "__TEXT".into(), addr, size, offset: 0, flags: 0, reserved1: 0, reserved2: 0 }
+    }
+
+    #[test]
+    fn external_relocation_to_a_weak_definition_in_the_image_keeps_only_the_addend() {
+        let sections = [section(0x2000, 0x1000), section(0x9000, 0x100)];
+        assert_eq!(relocation_addend(&sections, 0x24a8, Some((0x24a8, 1))), 0);
+        assert_eq!(relocation_addend(&sections, 0x24b0, Some((0x24a8, 1))), 8);
+        assert_eq!(relocation_addend(&sections, 0x24a9, Some((0x24a9, 1))), 0);
+        assert_eq!(relocation_addend(&sections, 0x9010, Some((0x24a8, 1))), 0);
+    }
+
+    #[test]
+    fn external_relocation_to_an_undefined_symbol_adds_the_stored_value() {
+        assert_eq!(relocation_addend(&[], 0, None), 0);
+        assert_eq!(relocation_addend(&[], 12, None), 12);
     }
 }

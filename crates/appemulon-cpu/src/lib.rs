@@ -455,6 +455,7 @@ impl Cpu {
             self.watchdog.begin_untimed();
         }
         let res = self.uc.emu_start(begin, u64::MAX, 0, 0);
+        self.forget_faulted_pages();
         let fired = if timeout_us != 0 {
             self.watchdog.disarm()
         } else {
@@ -469,7 +470,14 @@ impl Cpu {
         self.last_fault.set(None);
         let begin = self.pc_with_thumb() as u64;
         let res = self.uc.emu_start(begin, u64::MAX, 0, steps.max(1));
+        self.forget_faulted_pages();
         self.exit_of(res, true)
+    }
+
+    fn forget_faulted_pages(&mut self) {
+        if self.bad_access.get().is_some() {
+            let _ = self.uc.ctl_flush_tlb();
+        }
     }
 
     fn exit_of(&self, res: Result<(), uc_error>, fired: bool) -> RunExit {
@@ -616,6 +624,30 @@ mod tests {
             cpu.set_reg(0, args[0].wrapping_add(i));
         }
         t0.elapsed().as_nanos() as f64 / n as f64
+    }
+
+    #[test]
+    fn a_protected_page_faults_again_after_a_fault() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cpu = Cpu::new().unwrap();
+        put(&mut cpu, CODE, &[0xE590_1000, 0xE590_2004, SVC0]);
+        cpu.invalidate_code(CODE, 12).unwrap();
+        cpu.set_reg(0, DATA);
+        cpu.set_pc_with_thumb(CODE);
+        assert_eq!(cpu.run_for(0), RunExit::Svc(0));
+        assert!(cpu.protect(DATA, 0x1000, 0));
+        cpu.set_reg(0, DATA);
+        cpu.set_pc_with_thumb(CODE);
+        assert!(matches!(cpu.run_for(0), RunExit::Fault(_)));
+        assert_eq!(cpu.take_fault(), Some((false, DATA as u64)));
+        cpu.set_pc_with_thumb(CODE + 4);
+        assert!(matches!(cpu.run_for(0), RunExit::Fault(_)));
+        assert_eq!(cpu.take_fault(), Some((false, DATA as u64 + 4)));
+        assert!(cpu.protect(DATA, 0x1000, 7));
+        put(&mut cpu, DATA, &[5, 6]);
+        cpu.set_pc_with_thumb(CODE);
+        assert_eq!(cpu.run_for(0), RunExit::Svc(0));
+        assert_eq!((cpu.reg(1), cpu.reg(2)), (5, 6));
     }
 
     #[test]

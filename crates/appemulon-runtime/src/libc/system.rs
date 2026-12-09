@@ -38,7 +38,7 @@ fn mapping_containing(m: &Machine, addr: GuestPtr, len: u32) -> Option<GuestPtr>
     m.fw.libc.system.mappings.iter().find(|(start, map)| addr >= **start && addr as u64 + len as u64 <= **start as u64 + map.len.div_ceil(PAGE) as u64 * PAGE as u64).map(|(s, _)| *s)
 }
 
-fn mmap_fixed(m: &mut Machine, addr: GuestPtr, len: u32, anon: bool) {
+fn mmap_fixed(m: &mut Machine, addr: GuestPtr, len: u32, anon: bool, prot: u32) {
     if addr % PAGE != 0 {
         set_errno(m, EINVAL);
         m.ret_u32(u32::MAX);
@@ -51,7 +51,9 @@ fn mmap_fixed(m: &mut Machine, addr: GuestPtr, len: u32, anon: bool) {
         m.crash(&format!("mmap with MAP_FIXED at {addr:#x} (+{len:#x}) outside a region obtained from mmap is not implemented yet"));
     };
     let size = len.div_ceil(PAGE) * PAGE;
+    super::mach::unprotect(m, addr, size);
     m.mem_mut().fill(addr, 0, size);
+    apply_protection(m, addr, size, prot);
     if let Some(map) = m.fw.libc.system.mappings.get_mut(&start) {
         let first = ((addr - start) / PAGE) as usize;
         for page in map.unmapped.iter_mut().skip(first).take((size / PAGE) as usize) {
@@ -93,8 +95,8 @@ fn by_name(m: &Machine, name: &str) -> Option<Value> {
         "hw.l1icachesize" | "hw.l1dcachesize" => Value::Int(32 * 1024),
         "hw.l2cachesize" => Value::Int(512 * 1024),
         "kern.ostype" => Value::Str("Darwin".into()),
-        "kern.osrelease" => Value::Str("11.0.0".into()),
-        "kern.osversion" => Value::Str("9B206".into()),
+        "kern.osrelease" => Value::Str(crate::uikit::device::os_release(m).darwin.into()),
+        "kern.osversion" => Value::Str(crate::uikit::device::os_release(m).build.into()),
         "kern.version" => Value::Str("Darwin Kernel Version 11.0.0: Sun Apr  8 21:52:26 PDT 2012; root:xnu-1878.11.10~1/RELEASE_ARM_S5L8930X".into()),
         "kern.hostname" => Value::Str(crate::uikit::device_model().into()),
         "kern.boottime" => Value::Bytes(boottime_bytes(m)),
@@ -268,7 +270,7 @@ fn uname(m: &mut Machine) {
     let fields = [
         "Darwin",
         crate::uikit::device_model(),
-        "11.0.0",
+        crate::uikit::device::os_release(m).darwin,
         "Darwin Kernel Version 11.0.0: Sun Apr  8 21:52:26 PDT 2012; root:xnu-1878.11.10~1/RELEASE_ARM_S5L8930X",
         crate::uikit::machine_id(),
     ];
@@ -396,7 +398,7 @@ fn kill(m: &mut Machine) {
 }
 
 fn mmap(m: &mut Machine) {
-    let (addr, len, _prot, flags, fd, offset): (u32, u32, i32, i32, i32, i64) = m.args();
+    let (addr, len, prot, flags, fd, offset): (u32, u32, u32, i32, i32, i64) = m.args();
     if len == 0 {
         set_errno(m, EINVAL);
         m.ret_u32(u32::MAX);
@@ -404,7 +406,7 @@ fn mmap(m: &mut Machine) {
     }
     let anon = flags & 0x1000 != 0;
     if flags & 0x10 != 0 {
-        mmap_fixed(m, addr, len, anon);
+        mmap_fixed(m, addr, len, anon, prot);
         return;
     }
     let shared = flags & 1 != 0;
@@ -438,9 +440,16 @@ fn mmap(m: &mut Machine) {
         m.mem_mut().write_bytes(aligned, &buf);
         kept = Some((f, offset as u64));
     }
+    apply_protection(m, aligned, size, prot);
     m.fw.libc.system.raw_allocs.insert(aligned, p);
     m.fw.libc.system.mappings.insert(aligned, Mapping { len, file: kept, shared, unmapped: vec![false; (size / PAGE) as usize] });
     m.ret_u32(aligned);
+}
+
+fn apply_protection(m: &mut Machine, addr: GuestPtr, size: u32, prot: u32) {
+    if prot & 3 != 3 {
+        super::mach::set_protection(m, addr, size, prot);
+    }
 }
 
 fn munmap(m: &mut Machine) {

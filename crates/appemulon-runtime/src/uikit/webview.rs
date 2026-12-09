@@ -53,10 +53,12 @@ fn webview_delegate(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-pub fn browser_user_agent() -> String {
+pub fn browser_user_agent(m: &Machine) -> String {
     let (model, os) = if super::device() == super::Device::IPad { ("iPad", "CPU OS") } else { ("iPhone", "CPU iPhone OS") };
-    let version = super::SYSTEM_VERSION.replace('.', "_");
-    format!("Mozilla/5.0 ({model}; {os} {version} like Mac OS X) AppleWebKit/534.46 (KHTML, like Gecko) Mobile/9B206")
+    let release = super::device::os_release(m);
+    let version = release.version.replace('.', "_");
+    let build = release.build;
+    format!("Mozilla/5.0 ({model}; {os} {version} like Mac OS X) AppleWebKit/534.46 (KHTML, like Gecko) Mobile/{build}")
 }
 
 fn with_browser_headers(m: &mut Machine, req: Id) -> Id {
@@ -68,7 +70,7 @@ fn with_browser_headers(m: &mut Machine, req: Id) -> Id {
         return req;
     }
     let copy = msg(m, req, "mutableCopy", &[]);
-    let ua = browser_user_agent();
+    let ua = browser_user_agent(m);
     let ua = crate::foundation::string::new_autoreleased(m, &ua);
     msg(m, copy, "setValue:forHTTPHeaderField:", &[ua, ua_key]);
     objc::autorelease(m, copy)
@@ -186,7 +188,7 @@ fn webview_eval_js(m: &mut Machine) {
     let expr = src.trim().trim_end_matches(';').trim();
     let r = match expr {
         "navigator.userAgent" | "window.navigator.userAgent" => {
-            let ua = browser_user_agent();
+            let ua = browser_user_agent(m);
             crate::foundation::string::new_autoreleased(m, &ua)
         }
         _ => crate::foundation::string::get_or_constant(m, ""),

@@ -377,6 +377,13 @@ fn children(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn will_transition_to_size(m: &mut Machine) {
+    let (this, _sel, _size, coordinator): (Id, Sel, super::geometry::Size, Id) = m.args();
+    if let Some(o) = super::transition::enter_legacy_rotation(m, coordinator) {
+        msg(m, this, "willRotateToInterfaceOrientation:duration:", &[o as u32, 0, 0]);
+    }
+}
+
 fn noop1(m: &mut Machine) {
     let (_this, _sel, _a): (Id, Sel, u32) = m.args();
 }
@@ -509,6 +516,7 @@ pub const METHODS: &[(&str, crate::HostFn)] = &[
     ("willRotateToInterfaceOrientation:duration:", noop3),
     ("willAnimateRotationToInterfaceOrientation:duration:", noop3),
     ("didRotateFromInterfaceOrientation:", noop1),
+    ("viewWillTransitionToSize:withTransitionCoordinator:", will_transition_to_size),
     ("addChildViewController:", add_child),
     ("removeFromParentViewController", remove_from_parent),
     ("childViewControllers", children),

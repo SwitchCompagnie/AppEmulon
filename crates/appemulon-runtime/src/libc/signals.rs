@@ -340,13 +340,8 @@ pub fn set_sig_mask(m: &mut Machine, mask: u32) {
     m.fw.libc.extra3.sig_mask = mask & !UNBLOCKABLE;
 }
 
-pub fn deliver_fault(m: &mut Machine) -> bool {
+pub fn deliver_fault(m: &mut Machine, message: &str) -> bool {
     let Some((write, addr)) = m.cpu.take_fault() else { return false };
-    let found = [SIGSEGV, SIGBUS].iter().find_map(|s| {
-        let [h, mask, flags] = super::signals::signal_action(m, *s);
-        (h > 1 && flags & 0x40 != 0).then_some((*s, h, mask, flags))
-    });
-    let Some((sig, handler, mask, flags)) = found else { return false };
     let pc = m.cpu.pc();
     let streak = &mut m.fw.libc.extra2.fault_streak;
     if streak.0 == pc {
@@ -357,7 +352,16 @@ pub fn deliver_fault(m: &mut Machine) -> bool {
     } else {
         *streak = (pc, 1);
     }
-    push_signal_frame(m, sig, handler, mask, flags, if sig == SIGSEGV { 1 } else { 2 }, Some((write, addr as u32)));
+    super::mach::raise_bad_access(m, write, addr as u32, message) || deliver_fault_signal(m, write, addr as u32)
+}
+
+pub fn deliver_fault_signal(m: &mut Machine, write: bool, addr: u32) -> bool {
+    let found = [SIGSEGV, SIGBUS].iter().find_map(|s| {
+        let [h, mask, flags] = super::signals::signal_action(m, *s);
+        (h > 1 && flags & 0x40 != 0).then_some((*s, h, mask, flags))
+    });
+    let Some((sig, handler, mask, flags)) = found else { return false };
+    push_signal_frame(m, sig, handler, mask, flags, if sig == SIGSEGV { 1 } else { 2 }, Some((write, addr)));
     true
 }
 

@@ -181,14 +181,32 @@ pub fn reorient_root(m: &mut Machine, vc: Id) {
 }
 
 pub fn rotate_controller(m: &mut Machine, vc: Id, win: Id, from: i32, o: i32) {
-    msg(m, vc, "willRotateToInterfaceOrientation:duration:", &[o as u32, 0, 0]);
+    if !super::device::os_at_least(m, 8) {
+        msg(m, vc, "willRotateToInterfaceOrientation:duration:", &[o as u32, 0, 0]);
+        finish_rotation(m, vc, win, from, o, true);
+        return;
+    }
+    let screen = super::screen_bounds();
+    let (w, h) = if is_landscape(o) { (screen.h, screen.w) } else { (screen.w, screen.h) };
+    let t = super::transition::begin_rotation(m, vc, from, o);
+    msg(m, vc, "viewWillTransitionToSize:withTransitionCoordinator:", &[w.to_bits(), h.to_bits(), t]);
+    let legacy = super::transition::used_legacy_rotation(m, t);
+    finish_rotation(m, vc, win, from, o, legacy);
+    super::transition::finish(m, t, false);
+}
+
+fn finish_rotation(m: &mut Machine, vc: Id, win: Id, from: i32, o: i32, legacy: bool) {
     super::controller::fit_to_window(m, vc, win);
-    msg(m, vc, "willAnimateRotationToInterfaceOrientation:duration:", &[o as u32, 0, 0]);
+    if legacy {
+        msg(m, vc, "willAnimateRotationToInterfaceOrientation:duration:", &[o as u32, 0, 0]);
+    }
     let v = super::controller::view_of(m, vc);
     if v != NIL {
         super::view::layout_tree(m, v);
     }
-    msg(m, vc, "didRotateFromInterfaceOrientation:", &[from as u32]);
+    if legacy {
+        msg(m, vc, "didRotateFromInterfaceOrientation:", &[from as u32]);
+    }
 }
 
 #[cfg(test)]

@@ -300,7 +300,8 @@ fn fs_free(m: &mut Machine) -> GuestPtr {
 
 fn foundation_version(m: &mut Machine) -> GuestPtr {
     let p = m.alloc_static(8);
-    m.mem_mut().write_f64(p, 890.1);
+    let v = crate::uikit::device::os_release(m).foundation_number;
+    m.mem_mut().write_f64(p, v);
     p
 }
 

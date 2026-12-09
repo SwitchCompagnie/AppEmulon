@@ -47,6 +47,8 @@ pub struct ControllerData {
     pub title: Id,
     #[serde(default)]
     pub nib_bundle: Id,
+    #[serde(default)]
+    pub nib_view_pending: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -962,7 +964,7 @@ fn vc_init_with_nib(m: &mut Machine) {
     let (this, _sel, nib, bundle): (Id, Sel, Id, Id) = m.args();
     let nib = objc::retain(m, nib);
     let bundle = objc::retain(m, bundle);
-    m.objc.set_host(this, ControllerData { view: NIL, nib_name: nib, title: NIL, nib_bundle: bundle });
+    m.objc.set_host(this, ControllerData { view: NIL, nib_name: nib, title: NIL, nib_bundle: bundle, nib_view_pending: false });
     m.ret_u32(this);
 }
 
@@ -974,7 +976,7 @@ fn vc_init(m: &mut Machine) {
 
 fn vc_data(m: &mut Machine, this: Id) -> &mut ControllerData {
     if m.objc.host::<ControllerData>(this).is_none() {
-        m.objc.set_host(this, ControllerData { view: NIL, nib_name: NIL, title: NIL, nib_bundle: NIL });
+        m.objc.set_host(this, ControllerData { view: NIL, nib_name: NIL, title: NIL, nib_bundle: NIL, nib_view_pending: false });
     }
     m.objc.host_mut::<ControllerData>(this).expect("controller")
 }
@@ -986,6 +988,8 @@ fn vc_view(m: &mut Machine) {
         if vc_data(m, this).view == NIL {
             m.crash("-[UIViewController loadView] did not set a view");
         }
+        msg(m, this, "viewDidLoad", &[]);
+    } else if std::mem::take(&mut vc_data(m, this).nib_view_pending) {
         msg(m, this, "viewDidLoad", &[]);
     }
     let r = vc_data(m, this).view;

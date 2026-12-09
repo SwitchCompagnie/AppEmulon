@@ -37,7 +37,10 @@ device_string!(device_name, super::device_model());
 
 device_string!(device_system_name, "iPhone OS");
 
-device_string!(device_system_version, super::SYSTEM_VERSION);
+fn device_system_version(m: &mut Machine) {
+    let r = crate::foundation::string::get_or_constant(m, os_release(m).version);
+    m.ret_u32(r);
+}
 
 device_string!(device_unique_identifier, "2b6f0cc904d137be2e1730235f5664094b831186");
 
@@ -139,6 +142,48 @@ fn device_identifier_for_vendor(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+pub struct OsRelease {
+    pub version: &'static str,
+    pub build: &'static str,
+    pub darwin: &'static str,
+    pub cf_number: f64,
+    pub foundation_number: f64,
+}
+
+const OS_RELEASES: &[OsRelease] = &[
+    OsRelease { version: "5.1.1", build: "9B206", darwin: "11.0.0", cf_number: 690.10, foundation_number: 890.10 },
+    OsRelease { version: "6.0", build: "10A403", darwin: "13.0.0", cf_number: 793.00, foundation_number: 992.00 },
+    OsRelease { version: "6.1", build: "10B141", darwin: "13.0.0", cf_number: 793.00, foundation_number: 993.00 },
+    OsRelease { version: "7.0", build: "11A465", darwin: "14.0.0", cf_number: 847.20, foundation_number: 1047.20 },
+    OsRelease { version: "7.1", build: "11D167", darwin: "14.0.0", cf_number: 847.24, foundation_number: 1047.25 },
+    OsRelease { version: "8.0", build: "12A365", darwin: "14.0.0", cf_number: 1140.10, foundation_number: 1140.11 },
+    OsRelease { version: "9.0", build: "13A344", darwin: "15.0.0", cf_number: 1240.10, foundation_number: 1240.10 },
+];
+
+pub fn version_parts(v: &str) -> Option<[u32; 3]> {
+    let mut out = [0; 3];
+    for (i, p) in v.trim().split('.').take(3).enumerate() {
+        out[i] = p.parse().ok()?;
+    }
+    Some(out)
+}
+
+fn release_for(minimum: Option<&str>) -> &'static OsRelease {
+    let want = minimum.and_then(version_parts).unwrap_or_default();
+    OS_RELEASES
+        .iter()
+        .find(|r| version_parts(r.version).is_some_and(|v| v >= want))
+        .unwrap_or(&OS_RELEASES[OS_RELEASES.len() - 1])
+}
+
+pub fn os_release(m: &Machine) -> &'static OsRelease {
+    release_for(m.bundle.string("MinimumOSVersion"))
+}
+
+pub fn os_at_least(m: &Machine, major: u32) -> bool {
+    version_parts(os_release(m).version).is_some_and(|p| p[0] >= major)
+}
+
 pub(crate) fn stable_uuid(m: &mut Machine, key: &[u8]) -> Id {
     let a = fnv(0x4170_706c_6f6e, key);
     let b = fnv(0x7665_6e64_6f72, key);
@@ -169,3 +214,21 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         instance_methods: &[("identifierForVendor", device_identifier_for_vendor), ("isBatteryMonitoringEnabled", device_battery_monitoring)],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::release_for;
+
+    #[test]
+    fn the_device_runs_the_oldest_release_the_app_supports() {
+        assert_eq!(release_for(None).version, "5.1.1");
+        assert_eq!(release_for(Some("3.1.3")).version, "5.1.1");
+        assert_eq!(release_for(Some("5.1.1")).version, "5.1.1");
+        assert_eq!(release_for(Some("6.0")).version, "6.0");
+        assert_eq!(release_for(Some("6.0.1")).version, "6.1");
+        assert_eq!(release_for(Some("7.0")).version, "7.0");
+        assert_eq!(release_for(Some("8.0")).foundation_number, 1140.11);
+        assert_eq!(release_for(Some("13.0")).version, "9.0");
+        assert_eq!(release_for(Some("garbage")).version, "5.1.1");
+    }
+}

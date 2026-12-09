@@ -1017,7 +1017,8 @@ fn pi_host(m: &mut Machine) {
 
 fn pi_os_string(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
-    let r = new_autoreleased(m, "Version 5.1.1 (Build 9B206)");
+    let os = crate::uikit::device::os_release(m);
+    let r = new_autoreleased(m, &format!("Version {} (Build {})", os.version, os.build));
     m.ret_u32(r);
 }
 
@@ -1048,24 +1049,20 @@ fn pi_uptime(m: &mut Machine) {
     m.ret_f64(r);
 }
 
-fn os_version() -> [u32; 3] {
-    let mut v = [0u32; 3];
-    for (i, p) in crate::uikit::SYSTEM_VERSION.split('.').take(3).enumerate() {
-        v[i] = p.parse().unwrap_or(0);
-    }
-    v
+fn os_version(m: &Machine) -> [u32; 3] {
+    crate::uikit::device::version_parts(crate::uikit::device::os_release(m).version).unwrap_or_default()
 }
 
 fn pi_os_version(m: &mut Machine) {
     let (dest, (_this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
-    for (i, x) in os_version().iter().enumerate() {
+    for (i, x) in os_version(m).iter().enumerate() {
         m.mem_mut().write_u32(dest + i as u32 * 4, *x);
     }
 }
 
 fn pi_at_least(m: &mut Machine) {
     let (_this, _sel, major, minor, patch): (Id, Sel, i32, i32, i32) = m.args();
-    let v = os_version().map(|x| x as i32);
+    let v = os_version(m).map(|x| x as i32);
     m.ret_bool(v >= [major, minor, patch]);
 }
 

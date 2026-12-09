@@ -48,6 +48,10 @@ struct Transition {
     interaction_blocks: Vec<GuestPtr>,
     frame: Rect,
     custom: Option<Custom>,
+    #[serde(default)]
+    rotation: Option<(i32, bool)>,
+    #[serde(default)]
+    target: Option<Affine>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -78,6 +82,44 @@ pub fn begin(m: &mut Machine, from: Id, to: Id, container: Id, actors: &[Id], an
     }
     m.objc.set_host(t, Transition { from, to, container, actors: actors_all, animated, style, frame, ..Transition::default() });
     t
+}
+
+fn quarter_turns(o: i32) -> i32 {
+    match o {
+        3 => 1,
+        2 => 2,
+        4 => 3,
+        _ => 0,
+    }
+}
+
+pub fn rotation_transform(from: i32, to: i32) -> Affine {
+    let turns = (quarter_turns(to) - quarter_turns(from)).rem_euclid(4);
+    let turns = if turns == 3 { -1 } else { turns };
+    if turns == 0 {
+        Affine::IDENTITY
+    } else {
+        Affine::rotate(turns as f32 * std::f32::consts::FRAC_PI_2)
+    }
+}
+
+pub fn begin_rotation(m: &mut Machine, vc: Id, from: i32, to: i32) -> Id {
+    let t = begin(m, NIL, NIL, NIL, &[vc], false, Rect::default());
+    let d = state(m, t);
+    d.rotation = Some((to, false));
+    d.target = Some(rotation_transform(from, to));
+    t
+}
+
+pub fn enter_legacy_rotation(m: &mut Machine, t: Id) -> Option<i32> {
+    let d = m.objc.host_mut::<Transition>(t)?;
+    let (o, _) = d.rotation?;
+    d.rotation = Some((o, true));
+    Some(o)
+}
+
+pub fn used_legacy_rotation(m: &Machine, t: Id) -> bool {
+    m.objc.host::<Transition>(t).and_then(|d| d.rotation).is_some_and(|(_, legacy)| legacy)
 }
 
 fn call_block(m: &mut Machine, b: GuestPtr, arg: Id) {
@@ -295,8 +337,9 @@ fn view_for_key(m: &mut Machine) {
 }
 
 fn target_transform(m: &mut Machine) {
-    let (dest, (_this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
-    m.ret_struct(dest, Affine::IDENTITY);
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let r = state(m, this).target.unwrap_or(Affine::IDENTITY);
+    m.ret_struct(dest, r);
 }
 
 fn initial_frame(m: &mut Machine) {
@@ -586,3 +629,23 @@ pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate {
     class_methods: &[],
     instance_methods: &[("transitionCoordinator", transition_coordinator)],
 }];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn degrees(a: Affine) -> i32 {
+        a.b.atan2(a.a).to_degrees().round() as i32
+    }
+
+    #[test]
+    fn rotation_target_transform_turns_from_the_old_orientation_to_the_new_one() {
+        assert_eq!(rotation_transform(1, 1), Affine::IDENTITY);
+        assert_eq!(degrees(rotation_transform(1, 3)), 90);
+        assert_eq!(degrees(rotation_transform(1, 4)), -90);
+        assert_eq!(degrees(rotation_transform(3, 1)), -90);
+        assert_eq!(degrees(rotation_transform(4, 1)), 90);
+        assert_eq!(degrees(rotation_transform(3, 4)).abs(), 180);
+        assert_eq!(degrees(rotation_transform(2, 3)), -90);
+    }
+}

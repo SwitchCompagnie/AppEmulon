@@ -441,7 +441,7 @@ impl Machine {
                     self.keep_host_alive();
                 }
                 RunExit::Fault(msg) => {
-                    if !crate::libc::signals::deliver_fault(self) {
+                    if !crate::libc::signals::deliver_fault(self, &msg) {
                         self.crash(&msg);
                     }
                 }

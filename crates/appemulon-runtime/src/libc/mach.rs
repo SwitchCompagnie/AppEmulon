@@ -16,6 +16,26 @@ const MACH_RCV_TIMED_OUT: i32 = 0x1000_4003;
 const MACH_RCV_TOO_LARGE: i32 = 0x1000_4004;
 const MACH_RCV_INVALID_NAME: i32 = 0x1000_4002;
 const ARM_THREAD_STATE: u32 = 1;
+const ARM_EXCEPTION_STATE: u32 = 3;
+const T_DATA_ABT: u32 = 4;
+const FSR_TRANSLATION: u32 = 0x7;
+const FSR_PERMISSION: u32 = 0xf;
+const FSR_WRITE: u32 = 0x800;
+const CPSR_USER_BITS: u32 = 0xf80f_0220;
+const KERN_PROTECTION_FAILURE: u32 = 2;
+const EXC_BAD_ACCESS: u32 = 1;
+const EXCEPTION_DEFAULT: u32 = 1;
+const MACH_EXCEPTION_CODES: u32 = 0x8000_0000;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PendingFault {
+    state: appemulon_cpu::CpuState,
+    reply: u32,
+    id: u32,
+    write: bool,
+    addr: u32,
+    message: String,
+}
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
@@ -29,6 +49,10 @@ pub struct State {
     deadlines: HashMap<(u32, u32), f64>,
     reply_ports: HashMap<u32, u32>,
     raising: HashMap<u32, u32>,
+    #[serde(default)]
+    faults: HashMap<u32, PendingFault>,
+    #[serde(default)]
+    fault_trampoline: GuestPtr,
 }
 
 fn allocate_port(m: &mut Machine) -> u32 {
@@ -433,20 +457,125 @@ fn vm_protect(m: &mut Machine) {
     m.ret_i32(KERN_SUCCESS);
 }
 
+fn cut_ranges<T: Copy>(list: &mut Vec<T>, start: u32, end: u32, span: impl Fn(&T) -> (u32, u32), with: impl Fn(&T, u32, u32) -> T) {
+    let mut out = Vec::with_capacity(list.len());
+    for r in list.iter() {
+        let (s, e) = span(r);
+        if e <= start || s >= end {
+            out.push(*r);
+            continue;
+        }
+        if s < start {
+            out.push(with(r, s, start));
+        }
+        if e > end {
+            out.push(with(r, end, e));
+        }
+    }
+    *list = out;
+}
+
 pub fn set_protection(m: &mut Machine, addr: GuestPtr, size: u32, prot: u32) {
     let start = addr & !0xfff;
     let end = addr.saturating_add(size).saturating_add(0xfff) & !0xfff;
     if !m.cpu.protect(start, end - start, prot) {
         m.crash(&format!("changing the protection of {start:#x}..{end:#x} to {prot} failed in the CPU emulator"));
     }
-    m.fw.libc.mach.applied.retain(|(s, e, _)| *s < start || *e > end);
-    if prot & 7 == 7 {
-        m.fw.libc.mach.protected.retain(|(s, e)| *s < start || *e > end);
-    } else {
+    cut_ranges(&mut m.fw.libc.mach.applied, start, end, |r| (r.0, r.1), |r, s, e| (s, e, r.2));
+    cut_ranges(&mut m.fw.libc.mach.protected, start, end, |r| (r.0, r.1), |_, s, e| (s, e));
+    if prot & 7 != 7 {
         m.fw.libc.mach.protected.push((start, end));
         m.fw.libc.mach.applied.push((start, end, prot));
     }
     sync_heap_protection(m);
+}
+
+pub fn unprotect(m: &mut Machine, addr: GuestPtr, size: u32) {
+    let end = addr.saturating_add(size);
+    if m.fw.libc.mach.protected.iter().any(|(s, e)| *s < end && *e > addr) {
+        set_protection(m, addr, size, 7);
+    }
+}
+
+fn exception_target(m: &mut Machine, tid: u32, exception: u32) -> Option<(u32, u32)> {
+    let mask = 1 << exception;
+    let port = super::sync::thread_port_of(m, tid);
+    let usable = |e: &&(u32, u32, u32, u32)| e.0 & mask != 0 && e.1 != 0;
+    let thread = m.fw.libc.mach.thread_handlers.get(&port).and_then(|l| l.iter().find(usable)).copied();
+    let task = m.fw.libc.mach.handlers.iter().find(usable).copied();
+    thread.or(task).map(|e| (e.1, e.2))
+}
+
+fn fault_trampoline(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.mach.fault_trampoline == 0 {
+        m.fw.libc.mach.fault_trampoline = crate::dyld::host_fn_trampoline(m, "exception reply wait", await_exception_reply);
+    }
+    m.fw.libc.mach.fault_trampoline
+}
+
+pub fn raise_bad_access(m: &mut Machine, write: bool, addr: u32, message: &str) -> bool {
+    let tid = thread::current_id(m);
+    if m.fw.libc.mach.faults.contains_key(&tid) {
+        return false;
+    }
+    let Some((port, behavior)) = exception_target(m, tid, EXC_BAD_ACCESS) else {
+        return false;
+    };
+    if behavior & !MACH_EXCEPTION_CODES != EXCEPTION_DEFAULT || !m.fw.libc.mach.queues.contains_key(&port) {
+        return false;
+    }
+    let wide = behavior & MACH_EXCEPTION_CODES != 0;
+    let page = addr & !0xfff;
+    let code = if m.fw.libc.mach.protected.iter().any(|(s, e)| page >= *s && page < *e) { KERN_PROTECTION_FAILURE } else { KERN_INVALID_ADDRESS as u32 };
+    let thread_port = super::sync::thread_port_of(m, tid);
+    let mut body = Vec::new();
+    port_descriptors(&mut body, &[thread_port, TASK_SELF_PORT]);
+    body.extend_from_slice(&NDR);
+    body.extend_from_slice(&EXC_BAD_ACCESS.to_le_bytes());
+    body.extend_from_slice(&2u32.to_le_bytes());
+    for c in [code, addr] {
+        if wide {
+            body.extend_from_slice(&(c as u64).to_le_bytes());
+        } else {
+            body.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    let reply = allocate_port(m);
+    let id = if wide { 2405 } else { 2401 };
+    let bits = COPY_SEND | (MAKE_SEND_ONCE << 8) | MACH_MSGH_BITS_COMPLEX;
+    let mut msg = Vec::with_capacity(24 + body.len());
+    for w in [bits, 24 + body.len() as u32, port, reply, 0, id] {
+        msg.extend_from_slice(&w.to_le_bytes());
+    }
+    msg.extend_from_slice(&body);
+    if let Some(q) = m.fw.libc.mach.queues.get_mut(&port) {
+        q.push_back(msg);
+    }
+    let state = m.cpu.save();
+    m.fw.libc.mach.faults.insert(tid, PendingFault { state, reply, id, write, addr, message: message.to_string() });
+    let t = fault_trampoline(m);
+    m.cpu.set_pc_with_thumb(t);
+    true
+}
+
+fn await_exception_reply(m: &mut Machine) {
+    let tid = thread::current_id(m);
+    let Some(reply) = m.fw.libc.mach.faults.get(&tid).map(|f| f.reply) else {
+        m.crash(&format!("thread {tid} waits for an exception reply without a pending fault"));
+    };
+    let ready = move |m: &Machine| m.fw.libc.mach.queues.get(&reply).is_some_and(|q| !q.is_empty());
+    if !thread::wait_until(m, "the reply to an exception message", ready) {
+        return;
+    }
+    let answer = m.fw.libc.mach.queues.remove(&reply).and_then(|mut q| q.pop_front()).unwrap_or_default();
+    let Some(f) = m.fw.libc.mach.faults.remove(&tid) else {
+        return;
+    };
+    m.cpu.restore(&f.state);
+    let handled = word(&answer, 20) == f.id + 100 && word(&answer, 32) as i32 == KERN_SUCCESS;
+    if !handled && !super::signals::deliver_fault_signal(m, f.write, f.addr) {
+        m.crash(&f.message);
+    }
 }
 
 fn sync_heap_protection(m: &mut Machine) {
@@ -525,7 +654,8 @@ fn mach_msg(m: &mut Machine) {
             m.ret_i32(MACH_RCV_TOO_LARGE);
             return;
         }
-        let data = q.pop_front().unwrap_or_default();
+        let mut data = q.pop_front().unwrap_or_default();
+        received_header(&mut data);
         m.fw.libc.mach.deadlines.remove(&(tid, rcv_name));
         m.mem_mut().write_bytes(msg, &data);
         m.mem_mut().write_u32(msg + 4, data.len() as u32);
@@ -562,6 +692,28 @@ fn mach_msg(m: &mut Machine) {
     thread::block_current_for(m, Duration::from_millis(5));
 }
 
+fn received_right(disposition: u32) -> u32 {
+    match disposition {
+        MAKE_SEND | COPY_SEND => MOVE_SEND,
+        MAKE_SEND_ONCE => MOVE_SEND_ONCE,
+        d => d,
+    }
+}
+
+fn received_header(data: &mut [u8]) {
+    if data.len() < 16 {
+        return;
+    }
+    let bits = word(data, 0);
+    let remote = received_right(bits & 0x1f);
+    let local = received_right((bits >> 8) & 0x1f);
+    let bits = (bits & !0x1f1f) | local | (remote << 8);
+    data[0..4].copy_from_slice(&bits.to_le_bytes());
+    let (to, from) = (word(data, 8), word(data, 12));
+    data[8..12].copy_from_slice(&from.to_le_bytes());
+    data[12..16].copy_from_slice(&to.to_le_bytes());
+}
+
 fn reply_port(m: &mut Machine) -> u32 {
     let tid = thread::current_id(m);
     match m.fw.libc.mach.reply_ports.get(&tid) {
@@ -583,7 +735,10 @@ const MIG_ARRAY_TOO_LARGE: i32 = -307;
 const MIG_REPLY_MISMATCH: i32 = -301;
 const MIG_TYPE_ERROR: i32 = -300;
 const MACH_MSGH_BITS_COMPLEX: u32 = 0x8000_0000;
+const MOVE_SEND: u32 = 17;
+const MOVE_SEND_ONCE: u32 = 18;
 const COPY_SEND: u32 = 19;
+const MAKE_SEND: u32 = 20;
 const MAKE_SEND_ONCE: u32 = 21;
 const STATE_MAX: u32 = 1296;
 const NDR: [u8; 8] = [0, 0, 0, 0, 1, 0, 0, 0];
@@ -842,21 +997,45 @@ fn thread_resume(m: &mut Machine) {
     m.ret_i32(if ok { KERN_SUCCESS } else { KERN_INVALID_ARGUMENT });
 }
 
+fn exception_state(m: &Machine, tid: u32) -> [u32; 3] {
+    match m.fw.libc.mach.faults.get(&tid) {
+        Some(f) => {
+            let status = if m.fw.libc.mach.protected.iter().any(|(s, e)| f.addr >= *s && f.addr < *e) { FSR_PERMISSION } else { FSR_TRANSLATION };
+            [T_DATA_ABT, status | if f.write { FSR_WRITE } else { 0 }, f.addr]
+        }
+        None => [0; 3],
+    }
+}
+
 fn thread_get_state(m: &mut Machine) {
     let (port, flavor, out, count): (u32, u32, GuestPtr, GuestPtr) = m.args();
-    if flavor != ARM_THREAD_STATE {
-        m.crash(&format!("thread_get_state flavor {flavor} is not implemented (only ARM_THREAD_STATE)"));
+    if flavor != ARM_THREAD_STATE && flavor != ARM_EXCEPTION_STATE {
+        m.crash(&format!("thread_get_state flavor {flavor} is not implemented (only ARM_THREAD_STATE and ARM_EXCEPTION_STATE)"));
     }
     let Some(tid) = tid_of_port(m, port) else {
         m.ret_i32(KERN_INVALID_ARGUMENT);
         return;
     };
+    if flavor == ARM_EXCEPTION_STATE {
+        if m.mem().read_u32(count) < 3 {
+            m.ret_i32(KERN_INVALID_ARGUMENT);
+            return;
+        }
+        for (i, w) in exception_state(m, tid).iter().enumerate() {
+            m.mem_mut().write_u32(out + i as u32 * 4, *w);
+        }
+        m.mem_mut().write_u32(count, 3);
+        m.ret_i32(KERN_SUCCESS);
+        return;
+    }
     let cap = m.mem().read_u32(count);
     if cap < 17 {
         m.ret_i32(KERN_INVALID_ARGUMENT);
         return;
     }
-    let st = if tid == thread::current_id(m) {
+    let st = if let Some(f) = m.fw.libc.mach.faults.get(&tid) {
+        f.state.clone()
+    } else if tid == thread::current_id(m) {
         m.cpu.save()
     } else if tid == 0 {
         match m.threads.main_state.clone() {
@@ -881,8 +1060,40 @@ fn thread_get_state(m: &mut Machine) {
 }
 
 fn thread_set_state(m: &mut Machine) {
-    let (port, flavor): (u32, u32) = m.args();
-    m.crash(&format!("thread_set_state(port {port:#x}, flavor {flavor}) is not implemented"));
+    let (port, flavor, state, count): (u32, u32, GuestPtr, u32) = m.args();
+    if flavor != ARM_THREAD_STATE {
+        m.crash(&format!("thread_set_state flavor {flavor} is not implemented (only ARM_THREAD_STATE)"));
+    }
+    let Some(tid) = tid_of_port(m, port) else {
+        m.ret_i32(KERN_INVALID_ARGUMENT);
+        return;
+    };
+    if count < 17 {
+        m.ret_i32(KERN_INVALID_ARGUMENT);
+        return;
+    }
+    let regs: [u32; 16] = std::array::from_fn(|i| m.mem().read_u32(state + i as u32 * 4));
+    let cpsr = m.mem().read_u32(state + 64);
+    let apply = |st: &mut appemulon_cpu::CpuState| {
+        st.regs = regs;
+        st.cpsr = (st.cpsr & !CPSR_USER_BITS) | (cpsr & CPSR_USER_BITS);
+    };
+    if let Some(f) = m.fw.libc.mach.faults.get_mut(&tid) {
+        apply(&mut f.state);
+    } else if tid == thread::current_id(m) {
+        let mut st = m.cpu.save();
+        apply(&mut st);
+        m.cpu.restore(&st);
+        return;
+    } else if let Some(t) = m.threads.list.iter_mut().find(|t| t.id == tid && !t.finished) {
+        apply(&mut t.state);
+    } else if tid == 0 {
+        m.crash("thread_set_state of the main thread from another thread is not implemented unless the main thread waits on an exception reply");
+    } else {
+        m.ret_i32(KERN_INVALID_ARGUMENT);
+        return;
+    }
+    m.ret_i32(KERN_SUCCESS);
 }
 
 fn vm_read_overwrite(m: &mut Machine) {
@@ -946,7 +1157,16 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 
 #[cfg(test)]
 mod region_tests {
-    use super::{region_list, Region};
+    use super::{cut_ranges, region_list, Region};
+
+    #[test]
+    fn changing_part_of_a_protected_range_keeps_the_rest() {
+        let mut list = vec![(0x1000u32, 0x5000u32, 0u32), (0x8000, 0x9000, 1)];
+        cut_ranges(&mut list, 0x2000, 0x3000, |r| (r.0, r.1), |r, s, e| (s, e, r.2));
+        assert_eq!(list, vec![(0x1000, 0x2000, 0), (0x3000, 0x5000, 0), (0x8000, 0x9000, 1)]);
+        cut_ranges(&mut list, 0x0, 0x8800, |r| (r.0, r.1), |r, s, e| (s, e, r.2));
+        assert_eq!(list, vec![(0x8800, 0x9000, 1)]);
+    }
 
     #[test]
     fn allocations_and_protections_split_regions() {
@@ -972,6 +1192,7 @@ mod region_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::{MOVE_SEND, MOVE_SEND_ONCE};
     use crate::testbench::Bench;
 
     #[test]
@@ -1008,6 +1229,35 @@ mod tests {
     }
 
     #[test]
+    fn a_bad_access_goes_to_the_thread_exception_port_and_resumes_with_the_new_state() {
+        let mut b = Bench::new();
+        let handler = port(&mut b);
+        let me = b.call_u32("_mach_thread_self", &[]);
+        assert_eq!(b.call_u32("_thread_set_exception_ports", &[me, 2, handler, 1, 1]), 0);
+        b.m.cpu.set_reg(4, 0x44);
+        assert!(super::raise_bad_access(&mut b.m, true, 0x5008, "fault"));
+        let req = receive(&mut b, handler);
+        assert_eq!((req[3], req[5], req[7]), (handler, 2401, me));
+        assert_eq!(&req[15..19], &[1, 2, 1, 0x5008]);
+        let reply = req[2];
+        let info = b.alloc(12);
+        let count = b.bytes(&3u32.to_le_bytes());
+        assert_eq!(b.call_u32("_thread_get_state", &[me, 3, info, count]), 0);
+        assert_eq!((b.read_u32(info), b.read_u32(info + 4), b.read_u32(info + 8)), (4, 0x807, 0x5008));
+        let regs = b.alloc(68);
+        let count = b.bytes(&17u32.to_le_bytes());
+        assert_eq!(b.call_u32("_thread_get_state", &[me, 1, regs, count]), 0);
+        assert_eq!(b.read_u32(regs + 16), 0x44);
+        b.write(regs + 60, &0x9000u32.to_le_bytes());
+        assert_eq!(b.call_u32("_thread_set_state", &[me, 1, regs, 17]), 0);
+        send(&mut b, &[0x12, 36, reply, 0, 0, 2501, 0, 0x100, 0]);
+        super::await_exception_reply(&mut b.m);
+        assert_eq!((b.m.cpu.pc(), b.m.cpu.reg(4)), (0x9000, 0x44));
+        assert!(b.m.fw.libc.mach.faults.is_empty());
+        assert!(!b.m.fw.libc.mach.queues.contains_key(&reply));
+    }
+
+    #[test]
     fn exception_raise_sends_mig_requests_and_reads_replies() {
         let mut b = Bench::new();
         let handler = port(&mut b);
@@ -1017,7 +1267,8 @@ mod tests {
         assert_eq!(b.call_u32("_exception_raise", &[handler, 0x103, 0x104, 1, code, 2]), 5);
         let req = receive(&mut b, handler);
         assert_eq!(req[0] & 0x8000_0000, 0x8000_0000);
-        assert_eq!((req[2], req[3], req[5]), (handler, reply, 2401));
+        assert_eq!((req[2], req[3], req[5]), (reply, handler, 2401));
+        assert_eq!(req[0] & 0x1f1f, MOVE_SEND_ONCE | (MOVE_SEND << 8));
         assert_eq!(req[6], 2);
         assert_eq!((req[7], req[10]), (0x103, 0x104));
         assert_eq!(&req[15..19], &[1, 2, 1, 0x20]);

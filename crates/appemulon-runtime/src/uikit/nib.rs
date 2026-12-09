@@ -510,11 +510,14 @@ pub fn vc_init_with_coder(m: &mut Machine) {
     let nib = if nib == NIL { NIL } else { msg(m, nib, "copy", &[]) };
     let title = coder::decode_object(m, c, "UITitle");
     let title = if title == NIL { NIL } else { msg(m, title, "copy", &[]) };
-    m.objc.set_host(this, view::ControllerData { view: NIL, nib_name: nib, title, nib_bundle: NIL });
+    m.objc.set_host(this, view::ControllerData { view: NIL, nib_name: nib, title, nib_bundle: NIL, nib_view_pending: false });
     super::storyboard::decode_controller(m, this, c);
     let v = coder::decode_object(m, c, "UIView");
     if v != NIL {
         view::set_vc_view(m, this, v);
+        if let Some(d) = m.objc.host_mut::<view::ControllerData>(this) {
+            d.nib_view_pending = true;
+        }
     }
     m.ret_u32(this);
 }

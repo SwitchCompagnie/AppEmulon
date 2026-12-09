@@ -61,7 +61,8 @@ fn k_null(m: &mut Machine) -> GuestPtr {
 
 fn k_cf_version(m: &mut Machine) -> GuestPtr {
     let p = m.alloc_static(8);
-    m.mem_mut().write_f64(p, 690.1);
+    let v = crate::uikit::device::os_release(m).cf_number;
+    m.mem_mut().write_f64(p, v);
     p
 }
 
