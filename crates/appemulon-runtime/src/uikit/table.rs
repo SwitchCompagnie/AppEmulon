@@ -50,6 +50,19 @@ fn ip_with_indexes(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn ip_init_with_indexes(m: &mut Machine) {
+    let (this, _sel, p, n): (Id, Sel, GuestPtr, u32) = m.args();
+    let v = (0..n).map(|i| m.mem().read_u32(p + i * 4)).collect();
+    m.objc.set_host(this, IndexPathData(v));
+    m.ret_u32(this);
+}
+
+fn ip_init_with_index(m: &mut Machine) {
+    let (this, _sel, i): (Id, Sel, u32) = m.args();
+    m.objc.set_host(this, IndexPathData(vec![i]));
+    m.ret_u32(this);
+}
+
 fn ip_by_adding_index(m: &mut Machine) {
     let (this, _sel, i): (Id, Sel, u32) = m.args();
     let mut v = ip_values(m, this);
@@ -1614,6 +1627,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("indexPathWithIndexes:length:", ip_with_indexes),
         ],
         instance_methods: &[
+            ("initWithIndexes:length:", ip_init_with_indexes),
+            ("initWithIndex:", ip_init_with_index),
             ("row", ip_row),
             ("item", ip_row),
             ("section", ip_section),

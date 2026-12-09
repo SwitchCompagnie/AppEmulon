@@ -152,6 +152,36 @@ fn copy_item(m: &mut Machine) {
     m.ret_bool(ok);
 }
 
+pub fn hard_link_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(from)?.is_dir() {
+        std::fs::create_dir(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            hard_link_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::hard_link(from, to)
+    }
+}
+
+fn link_item(m: &mut Machine) {
+    let (_this, _sel, from, to, err): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let a = to_rust(m, from);
+    let b = to_rust(m, to);
+    let result = match (m.fs.resolve(&a), m.fs.resolve(&b)) {
+        (Some(x), _) if !x.host.exists() => Err((260, "The file couldn't be opened because there is no such file.")),
+        (Some(_), Some(y)) if y.host.exists() => Err((516, "The file couldn't be linked because an item with the same name already exists.")),
+        (Some(x), Some(y)) if y.writable => hard_link_tree(&x.host, &y.host).map_err(|_| (512, "The file couldn't be linked.")),
+        (Some(_), Some(_)) => Err((513, "You don't have permission to link the file.")),
+        _ => Err((4, "The file doesn't exist.")),
+    };
+    if let Err((code, text)) = result {
+        set_error(m, err, code, text);
+    }
+    m.ret_bool(result.is_ok());
+}
+
 fn move_item(m: &mut Machine) {
     let (_this, _sel, from, to, err): (Id, Sel, Id, Id, GuestPtr) = m.args();
     let a = to_rust(m, from);
@@ -505,6 +535,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("removeItemAtPath:error:", remove_item),
         ("copyItemAtPath:toPath:error:", copy_item),
         ("moveItemAtPath:toPath:error:", move_item),
+        ("linkItemAtPath:toPath:error:", link_item),
         ("contentsOfDirectoryAtPath:error:", contents_of_directory),
         ("directoryContentsAtPath:", directory_contents_old),
         ("enumeratorAtPath:", enumerator_at_path),
@@ -616,6 +647,14 @@ fn fm_move_url(m: &mut Machine) {
     m.ret_bool(r & 0xff != 0);
 }
 
+fn fm_link_url(m: &mut Machine) {
+    let (this, _sel, from, to, err): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let a = file_path(m, from, "linkItemAtURL:toURL:error:");
+    let b = file_path(m, to, "linkItemAtURL:toURL:error:");
+    let r = msg(m, this, "linkItemAtPath:toPath:error:", &[a, b, err]);
+    m.ret_bool(r & 0xff != 0);
+}
+
 fn fm_copy_url(m: &mut Machine) {
     let (this, _sel, from, to, err): (Id, Sel, Id, Id, GuestPtr) = m.args();
     let a = file_path(m, from, "copyItemAtURL:toURL:error:");
@@ -661,6 +700,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("contentsOfDirectoryAtURL:includingPropertiesForKeys:options:error:", fm_contents_url),
             ("createDirectoryAtURL:withIntermediateDirectories:attributes:error:", fm_create_dir_url),
             ("moveItemAtURL:toURL:error:", fm_move_url),
+            ("linkItemAtURL:toURL:error:", fm_link_url),
             ("copyItemAtURL:toURL:error:", fm_copy_url),
             ("removeItemAtURL:error:", fm_remove_url),
             ("enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:", fm_enumerator_url),

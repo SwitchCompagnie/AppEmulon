@@ -799,7 +799,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     },
     CategoryTemplate { class: "NSDictionary", class_methods: &[], instance_methods: &[("descriptionWithLocale:", description_with_locale)] },
     CategoryTemplate { class: "NSDictionary", class_methods: &[], instance_methods: &[("writeToURL:atomically:", data_write_url)] },
-    CategoryTemplate { class: "NSDictionary", class_methods: &[], instance_methods: &[("keysOfEntriesPassingTest:", dict_keys_passing)] },
+    CategoryTemplate { class: "NSDictionary", class_methods: &[], instance_methods: &[("keysOfEntriesPassingTest:", dict_keys_passing), ("keysOfEntriesWithOptions:passingTest:", dict_keys_options_passing)] },
     CategoryTemplate { class: "NSDictionary", class_methods: &[], instance_methods: &[("objectForKeyedSubscript:", dict_subscript)] },
     CategoryTemplate { class: "NSMutableDictionary", class_methods: &[], instance_methods: &[("setObject:forKeyedSubscript:", dict_set_subscript)] },
     CategoryTemplate {
@@ -838,6 +838,12 @@ fn dict_keys_passing(m: &mut Machine) {
     let arr = super::array::new_array_autoreleased(m, &keys);
     let r = msg_class(m, "NSSet", "setWithArray:", &[arr]);
     m.ret_u32(r);
+}
+
+fn dict_keys_options_passing(m: &mut Machine) {
+    let (this, _sel, _opts, block): (Id, Sel, u32, GuestPtr) = m.args();
+    let sel = objc::sel(m, "keysOfEntriesPassingTest:");
+    super::thread::tail_send(m, this, sel, &[block]);
 }
 
 fn dict_objects_for_keys(m: &mut Machine) {

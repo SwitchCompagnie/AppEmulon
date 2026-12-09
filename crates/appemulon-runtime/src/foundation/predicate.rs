@@ -13,6 +13,7 @@ pub enum Expr {
     Bool(bool),
     Nil,
     Aggregate(Vec<Expr>),
+    Var(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -275,7 +276,7 @@ impl Parser<'_> {
             Tok::Str(s) => Expr::Str(s),
             Tok::Num(n) => Expr::Num(n),
             Tok::Arg(k) => (self.args)(k),
-            Tok::Var(v) => return Err(format!("predicate variable ${v} requires predicateWithSubstitutionVariables:")),
+            Tok::Var(v) => Expr::Var(v),
             Tok::Ident(s) => match s.to_uppercase().as_str() {
                 "SELF" => Expr::SelfObj,
                 "TRUE" | "YES" => Expr::Bool(true),
@@ -361,6 +362,7 @@ fn eval_expr(m: &mut Machine, e: &Expr, obj: Id) -> V {
         Expr::Bool(b) => V::Num(*b as i32 as f64),
         Expr::Nil => V::Nil,
         Expr::Aggregate(items) => V::List(items.iter().map(|x| eval_expr(m, x, obj)).collect()),
+        Expr::Var(v) => objc::raise_exception(m, "NSInvalidArgumentException", &format!("Can't get value for '{v}' in bindings {{\n}}.")),
     }
 }
 
@@ -527,6 +529,7 @@ fn expr_str(m: &mut Machine, e: &Expr) -> String {
         Expr::Bool(b) => if *b { "1".into() } else { "0".into() },
         Expr::Nil => "nil".into(),
         Expr::Aggregate(v) => format!("{{{}}}", v.iter().map(|x| expr_str(m, x)).collect::<Vec<_>>().join(", ")),
+        Expr::Var(v) => format!("${v}"),
     }
 }
 
@@ -723,6 +726,77 @@ fn pred_of(m: &mut Machine, p: Id) -> Pred {
     }
 }
 
+fn substitute_expr(m: &mut Machine, e: &Expr, vars: &[(String, Id)], retained: &mut Vec<Id>) -> Expr {
+    match e {
+        Expr::Var(v) => match vars.iter().find(|(k, _)| k == v) {
+            Some((_, o)) => {
+                let o = objc::retain(m, *o);
+                retained.push(o);
+                Expr::Const(o)
+            }
+            None => objc::raise_exception(m, "NSInvalidArgumentException", &format!("Can't get value for '{v}' in bindings {{\n}}.")),
+        },
+        Expr::Aggregate(items) => Expr::Aggregate(items.iter().map(|x| substitute_expr(m, x, vars, retained)).collect()),
+        other => other.clone(),
+    }
+}
+
+fn substitute(m: &mut Machine, p: &Pred, vars: &[(String, Id)], retained: &mut Vec<Id>) -> Pred {
+    match p {
+        Pred::Not(i) => Pred::Not(Box::new(substitute(m, i, vars, retained))),
+        Pred::And(v) => Pred::And(v.iter().map(|x| substitute(m, x, vars, retained)).collect()),
+        Pred::Or(v) => Pred::Or(v.iter().map(|x| substitute(m, x, vars, retained)).collect()),
+        Pred::Cmp { left, op, right, quant, case_insensitive, diacritic_insensitive } => Pred::Cmp {
+            left: substitute_expr(m, left, vars, retained),
+            op: *op,
+            right: substitute_expr(m, right, vars, retained),
+            quant: *quant,
+            case_insensitive: *case_insensitive,
+            diacritic_insensitive: *diacritic_insensitive,
+        },
+        other => other.clone(),
+    }
+}
+
+fn bindings(m: &mut Machine, dict: Id) -> Vec<(String, Id)> {
+    if dict == NIL {
+        return Vec::new();
+    }
+    super::dictionary::entries(m, dict).into_iter().map(|(k, v)| (to_rust(m, k), v)).collect()
+}
+
+fn with_substitution_variables(m: &mut Machine) {
+    let (this, _sel, dict): (Id, Sel, Id) = m.args();
+    let vars = bindings(m, dict);
+    let (p, old) = match m.objc.host::<PredicateData>(this) {
+        Some(d) => (d.pred.clone(), d.retained.clone()),
+        None => m.crash("NSPredicate method on an uninitialised predicate"),
+    };
+    let mut retained = Vec::new();
+    let mut q = substitute(m, &p, &vars, &mut retained);
+    if let Pred::Block(b) = q {
+        q = Pred::Block(crate::libc::blocks::copy_block(m, b));
+    }
+    for o in &old {
+        objc::retain(m, *o);
+    }
+    retained.extend(old);
+    let cls = objc::isa(m, this);
+    let r = make(m, cls, q, retained);
+    m.ret_u32(r);
+}
+
+fn evaluate_with_substitution_variables(m: &mut Machine) {
+    let (this, _sel, obj, dict): (Id, Sel, Id, Id) = m.args();
+    let vars = bindings(m, dict);
+    let p = pred_of(m, this);
+    let mut retained = Vec::new();
+    let q = substitute(m, &p, &vars, &mut retained);
+    let r = evaluate(m, &q, obj);
+    super::util::release_all(m, &retained);
+    m.ret_bool(r);
+}
+
 fn evaluate_with_object(m: &mut Machine) {
     let (this, _sel, obj): (Id, Sel, Id) = m.args();
     let p = pred_of(m, this);
@@ -802,6 +876,8 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
         instance_methods: &[
             ("evaluateWithObject:", evaluate_with_object),
+            ("evaluateWithObject:substitutionVariables:", evaluate_with_substitution_variables),
+            ("predicateWithSubstitutionVariables:", with_substitution_variables),
             ("predicateFormat", predicate_format),
             ("description", predicate_format),
             ("copyWithZone:", copy_with_zone),
@@ -824,3 +900,36 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+#[cfg(test)]
+mod substitution_tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn variables_are_replaced_by_their_bindings() {
+        let mut b = Bench::new();
+        let f = b.string("name == $NAME AND age > $MIN");
+        let empty = b.class_msg("NSArray", "array", &[]);
+        let template = b.class_msg("NSPredicate", "predicateWithFormat:argumentArray:", &[f, empty]);
+        let vars = b.class_msg("NSMutableDictionary", "dictionary", &[]);
+        let bob = b.string("Bob");
+        let k = b.string("NAME");
+        b.msg(vars, "setObject:forKey:", &[bob, k]);
+        let min = b.class_msg("NSNumber", "numberWithInt:", &[30]);
+        let k = b.string("MIN");
+        b.msg(vars, "setObject:forKey:", &[min, k]);
+        let p = b.msg(template, "predicateWithSubstitutionVariables:", &[vars]);
+        let format = b.msg(p, "predicateFormat", &[]);
+        assert_eq!(b.to_string(format).as_deref(), Some("name == \"Bob\" AND age > 30"));
+        let person = b.class_msg("NSMutableDictionary", "dictionary", &[]);
+        let k = b.string("name");
+        b.msg(person, "setObject:forKey:", &[bob, k]);
+        let age = b.class_msg("NSNumber", "numberWithInt:", &[41]);
+        let k = b.string("age");
+        b.msg(person, "setObject:forKey:", &[age, k]);
+        assert_eq!(b.msg(p, "evaluateWithObject:", &[person]) & 0xff, 1);
+        assert_eq!(b.msg(template, "evaluateWithObject:substitutionVariables:", &[person, vars]) & 0xff, 1);
+        let template_format = b.msg(template, "predicateFormat", &[]);
+        assert_eq!(b.to_string(template_format).as_deref(), Some("name == $NAME AND age > $MIN"));
+    }
+}

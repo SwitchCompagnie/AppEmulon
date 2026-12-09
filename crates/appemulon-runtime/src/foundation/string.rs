@@ -1715,7 +1715,107 @@ fn string_path_with_components(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn adding_percent_encoding_allowed(m: &mut Machine) {
+    let (this, _sel, set): (Id, Sel, Id) = m.args();
+    let s = to_rust(m, this);
+    let mut out = String::new();
+    for c in s.chars() {
+        if super::charset::contains(m, set, c as u32) {
+            out.push(c);
+        } else {
+            let mut buf = [0u8; 4];
+            for b in c.encode_utf8(&mut buf).bytes() {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        }
+    }
+    let r = new_autoreleased(m, &out);
+    m.ret_u32(r);
+}
+
+fn localized_string_with_format(m: &mut Machine) {
+    let (cls, _sel, fmt, mut va): (Class, Sel, Id, VaList) = m.args();
+    let s = format_objc(m, fmt, &mut va);
+    let r = make_result(m, cls, &s);
+    m.ret_u32(r);
+}
+
+pub fn text_block_bounds(u: &[u16], loc: usize, len: usize, paragraph: bool) -> (usize, usize, usize) {
+    let n = u.len();
+    let sep = |c: u16| c == 0x0a || c == 0x0d || c == 0x2029 || (!paragraph && (c == 0x85 || c == 0x2028));
+    let mut s = loc.min(n);
+    if s > 0 && s < n && u[s - 1] == 0x0d && u[s] == 0x0a {
+        s -= 1;
+    }
+    while s > 0 && !sep(u[s - 1]) {
+        s -= 1;
+    }
+    let mut k = if len > 0 { loc + len - 1 } else { loc }.min(n);
+    while k < n && !sep(u[k]) {
+        k += 1;
+    }
+    if k >= n {
+        return (s, n, n);
+    }
+    let contents_end = if u[k] == 0x0a && k > 0 && u[k - 1] == 0x0d { k - 1 } else { k };
+    let end = if u[k] == 0x0d && k + 1 < n && u[k + 1] == 0x0a { k + 2 } else { k + 1 };
+    (s, end, contents_end)
+}
+
+fn block_bounds(m: &mut Machine, this: Id, loc: u32, len: u32, paragraph: bool, what: &str) -> (usize, usize, usize) {
+    let u = utf16(&to_rust(m, this));
+    if loc as u64 + len as u64 > u.len() as u64 {
+        objc::raise_exception(m, "NSRangeException", &format!("-[NSString {what}]: Range {{{loc}, {len}}} out of bounds; string length {}", u.len()));
+    }
+    text_block_bounds(&u, loc as usize, len as usize, paragraph)
+}
+
+fn write_bounds(m: &mut Machine, ptrs: [GuestPtr; 3], b: (usize, usize, usize)) {
+    for (p, v) in ptrs.into_iter().zip([b.0, b.1, b.2]) {
+        if p != 0 {
+            m.mem_mut().write_u32(p, v as u32);
+        }
+    }
+}
+
+fn get_line_start(m: &mut Machine) {
+    let (this, _sel, start, end, contents_end, loc, len): (Id, Sel, GuestPtr, GuestPtr, GuestPtr, u32, u32) = m.args();
+    let b = block_bounds(m, this, loc, len, false, "getLineStart:end:contentsEnd:forRange:");
+    write_bounds(m, [start, end, contents_end], b);
+}
+
+fn get_paragraph_start(m: &mut Machine) {
+    let (this, _sel, start, end, contents_end, loc, len): (Id, Sel, GuestPtr, GuestPtr, GuestPtr, u32, u32) = m.args();
+    let b = block_bounds(m, this, loc, len, true, "getParagraphStart:end:contentsEnd:forRange:");
+    write_bounds(m, [start, end, contents_end], b);
+}
+
+fn line_range_for_range(m: &mut Machine) {
+    let (dest, (this, _sel, loc, len)): (GuestPtr, (Id, Sel, u32, u32)) = m.args_stret();
+    let (s, e, _) = block_bounds(m, this, loc, len, false, "lineRangeForRange:");
+    m.ret_words(dest, &[s as u32, (e - s) as u32]);
+}
+
+fn paragraph_range_for_range(m: &mut Machine) {
+    let (dest, (this, _sel, loc, len)): (GuestPtr, (Id, Sel, u32, u32)) = m.args_stret();
+    let (s, e, _) = block_bounds(m, this, loc, len, true, "paragraphRangeForRange:");
+    m.ret_words(dest, &[s as u32, (e - s) as u32]);
+}
+
 pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "NSString",
+        class_methods: &[("localizedStringWithFormat:", localized_string_with_format)],
+        instance_methods: &[
+            ("stringByAddingPercentEncodingWithAllowedCharacters:", adding_percent_encoding_allowed),
+            ("propertyList", super::plist::string_property_list),
+            ("propertyListFromStringsFileFormat", super::plist::string_property_list_from_strings),
+            ("getLineStart:end:contentsEnd:forRange:", get_line_start),
+            ("getParagraphStart:end:contentsEnd:forRange:", get_paragraph_start),
+            ("lineRangeForRange:", line_range_for_range),
+            ("paragraphRangeForRange:", paragraph_range_for_range),
+        ],
+    },
     CategoryTemplate { class: "NSString", class_methods: &[("pathWithComponents:", string_path_with_components)], instance_methods: &[] },
     CategoryTemplate {
         class: "NSString",

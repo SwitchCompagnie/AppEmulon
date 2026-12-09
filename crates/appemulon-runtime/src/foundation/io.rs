@@ -504,13 +504,21 @@ pub struct FileHandleData {
     file: Option<std::fs::File>,
     std: i32,
     fd: i32,
+    #[serde(default)]
+    owns: bool,
+}
+
+const LIBC_FD: i32 = -2;
+
+fn libc_handle(m: &mut Machine, this: Id, fd: i32, owns: bool) {
+    m.objc.set_host(this, FileHandleData { file: None, std: LIBC_FD, fd, owns });
 }
 
 fn new_handle(m: &mut Machine, cls: Class, file: Option<std::fs::File>, std: i32) -> Id {
     let o = alloc_object(m, cls);
     m.fw.foundation.io.unique += 1;
     let fd = if std >= 0 { std } else { 100 + m.fw.foundation.io.unique as i32 };
-    m.objc.set_host(o, FileHandleData { file, std, fd });
+    m.objc.set_host(o, FileHandleData { file, std, fd, owns: false });
     autorelease(m, o)
 }
 
@@ -599,13 +607,54 @@ fn fh_null(m: &mut Machine) {
 
 fn fh_data(m: &mut Machine, this: Id) -> &mut FileHandleData {
     if m.objc.host::<FileHandleData>(this).is_none() {
-        m.objc.set_host(this, FileHandleData { file: None, std: 3, fd: -1 });
+        m.objc.set_host(this, FileHandleData { file: None, std: 3, fd: -1, owns: false });
     }
     m.objc.host_mut::<FileHandleData>(this).expect("file handle")
 }
 
 fn closed(m: &mut Machine) -> ! {
     objc::raise_exception(m, "NSFileHandleOperationException", "*** -[NSConcreteFileHandle readDataOfLength:]: Bad file descriptor")
+}
+
+#[derive(Clone, Copy)]
+enum Want {
+    End,
+    Length(usize),
+    Available,
+}
+
+fn fh_read_fd(m: &mut Machine, fd: i32, want: Want, what: &str) -> Option<Vec<u8>> {
+    let need = match want {
+        Want::End => usize::MAX,
+        Want::Length(n) => n,
+        Want::Available => 1,
+    };
+    if !thread::wait_until(m, "a file handle read", move |m| crate::libc::posix::pipe_has(m, fd, need)) {
+        return None;
+    }
+    let limit = match want {
+        Want::Length(n) => Some(n),
+        Want::End | Want::Available => None,
+    };
+    match crate::libc::posix::read_fd_now(m, fd, limit) {
+        Ok(v) => Some(v),
+        Err(_) => objc::raise_exception(m, "NSFileHandleOperationException", &format!("*** -[NSConcreteFileHandle {what}]: Bad file descriptor")),
+    }
+}
+
+fn fh_read_want(m: &mut Machine, this: Id, want: Want, what: &str) -> Option<Vec<u8>> {
+    let (std, fd) = {
+        let d = fh_data(m, this);
+        (d.std, d.fd)
+    };
+    if std == LIBC_FD {
+        return fh_read_fd(m, fd, want, what);
+    }
+    let limit = match want {
+        Want::Length(n) => Some(n),
+        Want::End | Want::Available => None,
+    };
+    Some(fh_read(m, this, limit))
 }
 
 fn fh_read(m: &mut Machine, this: Id, limit: Option<usize>) -> Vec<u8> {
@@ -637,14 +686,14 @@ fn fh_read(m: &mut Machine, this: Id, limit: Option<usize>) -> Vec<u8> {
 
 fn fh_read_to_end(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let v = fh_read(m, this, None);
+    let Some(v) = fh_read_want(m, this, Want::End, "readDataToEndOfFile") else { return };
     let r = super::data::new_data_autoreleased(m, &v);
     m.ret_u32(r);
 }
 
 fn fh_read_length(m: &mut Machine) {
     let (this, _sel, n): (Id, Sel, u32) = m.args();
-    let v = fh_read(m, this, Some(n as usize));
+    let Some(v) = fh_read_want(m, this, Want::Length(n as usize), "readDataOfLength:") else { return };
     let r = super::data::new_data_autoreleased(m, &v);
     m.ret_u32(r);
 }
@@ -652,6 +701,16 @@ fn fh_read_length(m: &mut Machine) {
 fn fh_write(m: &mut Machine) {
     let (this, _sel, data): (Id, Sel, Id) = m.args();
     let bytes = super::data::bytes_of(m, data);
+    let (std, fd) = {
+        let d = fh_data(m, this);
+        (d.std, d.fd)
+    };
+    if std == LIBC_FD {
+        if crate::libc::posix::write_fd(m, fd, &bytes) < 0 {
+            objc::raise_exception(m, "NSFileHandleOperationException", "*** -[NSConcreteFileHandle writeData:]: Bad file descriptor");
+        }
+        return;
+    }
     let d = fh_data(m, this);
     match d.std {
         1 => {
@@ -669,6 +728,17 @@ fn fh_write(m: &mut Machine) {
 }
 
 fn fh_seek(m: &mut Machine, this: Id, to: SeekFrom) -> u64 {
+    let (std, fd) = {
+        let d = fh_data(m, this);
+        (d.std, d.fd)
+    };
+    if std == LIBC_FD {
+        return match crate::libc::posix::seek_fd(m, fd, to) {
+            Ok(p) => p,
+            Err(29) => objc::raise_exception(m, "NSFileHandleOperationException", "*** -[NSConcreteFileHandle seekToFileOffset:]: Illegal seek"),
+            Err(_) => objc::raise_exception(m, "NSFileHandleOperationException", "*** -[NSConcreteFileHandle seekToFileOffset:]: Bad file descriptor"),
+        };
+    }
     let d = fh_data(m, this);
     if d.std >= 0 {
         return 0;
@@ -712,14 +782,30 @@ fn fh_sync(m: &mut Machine) {
 
 fn fh_close(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    fh_data(m, this).file = None;
+    let d = fh_data(m, this);
+    d.file = None;
+    if d.std == LIBC_FD {
+        d.std = -1;
+        d.owns = false;
+        let fd = d.fd;
+        crate::libc::posix::close_fd(m, fd);
+    }
 }
 
 fn fh_available(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let v = fh_read(m, this, None);
+    let Some(v) = fh_read_want(m, this, Want::Available, "availableData") else { return };
     let r = super::data::new_data_autoreleased(m, &v);
     m.ret_u32(r);
+}
+
+fn fh_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let owned = m.objc.host::<FileHandleData>(this).filter(|d| d.std == LIBC_FD && d.owns).map(|d| d.fd);
+    if let Some(fd) = owned {
+        crate::libc::posix::close_fd(m, fd);
+    }
+    free_object(m, this);
 }
 
 const ENOTSOCK: i64 = 38;
@@ -753,6 +839,15 @@ fn fh_post(m: &mut Machine, this: Id, name: &str, info: Id) {
 
 fn fh_data_available(m: &mut Machine) {
     let (this, _sel, _arg): (Id, Sel, Id) = m.args();
+    let pending = match m.objc.host::<FileHandleData>(this) {
+        Some(d) if d.std == LIBC_FD => !crate::libc::posix::pipe_has(m, d.fd, 1),
+        _ => false,
+    };
+    if pending {
+        let s = objc::sel(m, "_appemulonDataAvailable");
+        super::runloop::schedule_perform_current(m, this, s, NIL, 0.01);
+        return;
+    }
     fh_post(m, this, "NSFileHandleDataAvailableNotification", NIL);
 }
 
@@ -773,22 +868,76 @@ fn fh_fd(m: &mut Machine) {
 
 fn fh_init_fd(m: &mut Machine) {
     let (this, _sel, fd): (Id, Sel, i32) = m.args();
-    if (0..=2).contains(&fd) {
-        m.objc.set_host(this, FileHandleData { file: None, std: fd, fd });
+    if (0..=2).contains(&fd) && !m.fw.libc.fds.contains_key(&fd) {
+        m.objc.set_host(this, FileHandleData { file: None, std: fd, fd, owns: false });
         m.ret_u32(this);
         return;
     }
-    m.crash(&format!("-[NSFileHandle initWithFileDescriptor:] for descriptor {fd} is not implemented yet"));
+    libc_handle(m, this, fd, false);
+    m.ret_u32(this);
 }
 
 fn fh_init_fd_close(m: &mut Machine) {
-    let (this, _sel, fd, _close): (Id, Sel, i32, bool) = m.args();
-    if (0..=2).contains(&fd) {
-        m.objc.set_host(this, FileHandleData { file: None, std: fd, fd });
+    let (this, _sel, fd, close): (Id, Sel, i32, bool) = m.args();
+    if (0..=2).contains(&fd) && !m.fw.libc.fds.contains_key(&fd) {
+        m.objc.set_host(this, FileHandleData { file: None, std: fd, fd, owns: false });
         m.ret_u32(this);
         return;
     }
-    m.crash(&format!("-[NSFileHandle initWithFileDescriptor:closeOnDealloc:] for descriptor {fd} is not implemented yet"));
+    libc_handle(m, this, fd, close);
+    m.ret_u32(this);
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct PipeData {
+    read: Id,
+    write: Id,
+}
+
+fn pipe_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let (r, w) = crate::libc::posix::new_pipe_fds(m);
+    let cls = objc::class_named(m, "NSFileHandle");
+    let read = alloc_object(m, cls);
+    libc_handle(m, read, r, true);
+    let write = alloc_object(m, cls);
+    libc_handle(m, write, w, true);
+    m.objc.set_host(this, PipeData { read, write });
+    m.ret_u32(this);
+}
+
+fn pipe_new(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let o = alloc_object(m, cls);
+    let o = msg(m, o, "init", &[]);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn pipe_reading(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<PipeData>(this).map_or(NIL, |p| p.read);
+    m.ret_u32(r);
+}
+
+fn pipe_writing(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<PipeData>(this).map_or(NIL, |p| p.write);
+    m.ret_u32(r);
+}
+
+fn pipe_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(p) = m.objc.host::<PipeData>(this).map(|p| (p.read, p.write)) {
+        objc::release(m, p.0);
+        objc::release(m, p.1);
+    }
+    free_object(m, this);
+}
+
+fn pi_low_power(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(false);
 }
 
 fn pi_shared(m: &mut Machine) {
@@ -1245,6 +1394,18 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("acceptConnectionInBackgroundAndNotify", fh_accept_connection),
             ("_appemulonDataAvailable", fh_data_available),
             ("_appemulonAcceptFailed", fh_accept_failed),
+            ("dealloc", fh_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "NSPipe",
+        superclass: Some("NSObject"),
+        class_methods: &[("pipe", pipe_new)],
+        instance_methods: &[
+            ("init", pipe_init),
+            ("fileHandleForReading", pipe_reading),
+            ("fileHandleForWriting", pipe_writing),
+            ("dealloc", pipe_dealloc),
         ],
     },
     ClassTemplate {
@@ -1271,6 +1432,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("beginActivityWithOptions:reason:", pi_begin_activity),
             ("endActivity:", pi_end_activity),
             ("performActivityWithOptions:reason:usingBlock:", pi_perform_activity),
+            ("isLowPowerModeEnabled", pi_low_power),
         ],
     },
     ClassTemplate { name: "_NSActivityAssertion", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
@@ -1307,3 +1469,32 @@ pub const CLASSES: &[ClassTemplate] = &[
     },
     ClassTemplate { name: "NSMachPort", superclass: Some("NSPort"), class_methods: &[], instance_methods: &[("machPort", port_number)] },
 ];
+
+#[cfg(test)]
+mod pipe_tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn pipes_carry_bytes_between_their_file_handles() {
+        let mut b = Bench::new();
+        let pipe = b.class_msg("NSPipe", "pipe", &[]);
+        let r = b.msg(pipe, "fileHandleForReading", &[]);
+        let w = b.msg(pipe, "fileHandleForWriting", &[]);
+        let rfd = b.msg(r, "fileDescriptor", &[]);
+        let wfd = b.msg(w, "fileDescriptor", &[]);
+        assert!(rfd > 2 && wfd > 2 && rfd != wfd);
+        let d = b.data(b"hello pipe");
+        b.msg(w, "writeData:", &[d]);
+        let part = b.msg(r, "readDataOfLength:", &[5]);
+        assert_eq!(b.msg(part, "length", &[]), 5);
+        let avail = b.msg(r, "availableData", &[]);
+        assert_eq!(b.msg(avail, "length", &[]), 5);
+        let d = b.data(b"!");
+        b.msg(w, "writeData:", &[d]);
+        b.msg(w, "closeFile", &[]);
+        let rest = b.msg(r, "readDataToEndOfFile", &[]);
+        assert_eq!(b.msg(rest, "length", &[]), 1);
+        let end = b.msg(r, "readDataToEndOfFile", &[]);
+        assert_eq!(b.msg(end, "length", &[]), 0);
+    }
+}

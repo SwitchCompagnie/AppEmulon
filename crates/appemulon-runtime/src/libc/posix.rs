@@ -65,11 +65,83 @@ fn new_pipe(m: &mut Machine) -> u32 {
     id
 }
 
-fn pipe(m: &mut Machine) {
-    let (out,): (GuestPtr,) = m.args();
+pub fn new_pipe_fds(m: &mut Machine) -> (i32, i32) {
     let id = new_pipe(m);
     let r = alloc_fd(m, Fd::Pipe { rx: Some(id), tx: None, nonblocking: false, socket: false });
     let w = alloc_fd(m, Fd::Pipe { rx: None, tx: Some(id), nonblocking: false, socket: false });
+    (r, w)
+}
+
+pub fn pipe_has(m: &Machine, fd: i32, need: usize) -> bool {
+    match pipe_of(m, fd) {
+        Some((Some(id), _, _)) => m.fw.libc.pipes.get(&id).is_none_or(|p| p.writers == 0 || p.data.len() >= need),
+        _ => true,
+    }
+}
+
+pub fn read_fd_now(m: &mut Machine, fd: i32, limit: Option<usize>) -> Result<Vec<u8>, i32> {
+    if matches!(m.fw.libc.fds.get(&fd), Some(Fd::Random)) {
+        let n = limit.unwrap_or(0);
+        return Ok((0..n.div_ceil(4)).flat_map(|_| super::stdlib::arc4_next(m).to_le_bytes()).take(n).collect());
+    }
+    match m.fw.libc.fds.get_mut(&fd) {
+        Some(Fd::Pipe { rx: Some(id), .. }) => {
+            let id = *id;
+            Ok(match m.fw.libc.pipes.get_mut(&id) {
+                Some(p) => {
+                    let k = limit.unwrap_or(usize::MAX).min(p.data.len());
+                    p.data.drain(..k).collect()
+                }
+                None => Vec::new(),
+            })
+        }
+        Some(Fd::File(f)) => {
+            let mut out = Vec::new();
+            match limit {
+                Some(n) => {
+                    out.resize(n, 0);
+                    let mut got = 0;
+                    while got < n {
+                        match f.read(&mut out[got..]) {
+                            Ok(0) => break,
+                            Ok(k) => got += k,
+                            Err(_) => return Err(5),
+                        }
+                    }
+                    out.truncate(got);
+                }
+                None => {
+                    f.read_to_end(&mut out).map_err(|_| 5)?;
+                }
+            }
+            Ok(out)
+        }
+        Some(Fd::Pipe { .. } | Fd::Random | Fd::Socket(_) | Fd::Kqueue(_)) | None => Err(9),
+    }
+}
+
+pub fn seek_fd(m: &mut Machine, fd: i32, to: SeekFrom) -> Result<u64, i32> {
+    match m.fw.libc.fds.get_mut(&fd) {
+        Some(Fd::File(f)) => f.seek(to).map_err(|_| 22),
+        Some(_) => Err(29),
+        None => Err(9),
+    }
+}
+
+pub fn close_fd(m: &mut Machine, fd: i32) -> bool {
+    let Some(f) = m.fw.libc.fds.remove(&fd) else { return false };
+    m.fw.libc.fd_paths.remove(&fd);
+    if let Fd::Socket(SocketState { host: Some(h), .. }) = &f {
+        crate::net::sock::close(h);
+    }
+    pipe_ref(m, &f, -1);
+    super::kqueue::fd_closed(m, fd, &f);
+    true
+}
+
+fn pipe(m: &mut Machine) {
+    let (out,): (GuestPtr,) = m.args();
+    let (r, w) = new_pipe_fds(m);
     m.mem_mut().write_u32(out, r as u32);
     m.mem_mut().write_u32(out + 4, w as u32);
     m.ret_i32(0);
@@ -240,13 +312,7 @@ fn open_path(m: &mut Machine, path: GuestPtr, flags: i32) -> i32 {
 
 fn close(m: &mut Machine) {
     let (fd,): (i32,) = m.args();
-    if let Some(f) = m.fw.libc.fds.remove(&fd) {
-        m.fw.libc.fd_paths.remove(&fd);
-        if let Fd::Socket(SocketState { host: Some(h), .. }) = &f {
-            crate::net::sock::close(h);
-        }
-        pipe_ref(m, &f, -1);
-        super::kqueue::fd_closed(m, fd, &f);
+    if close_fd(m, fd) {
         m.ret_i32(0);
     } else {
         set_errno(m, 9);

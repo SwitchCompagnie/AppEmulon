@@ -24,6 +24,8 @@ pub struct OpData {
     keep: Vec<Id>,
     #[serde(default)]
     completing: bool,
+    #[serde(default)]
+    qos: Option<i32>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -34,6 +36,8 @@ pub struct QueueData {
     suspended: bool,
     name: Id,
     main: bool,
+    #[serde(default)]
+    qos: Option<i32>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -316,6 +320,35 @@ fn op_set_completion(m: &mut Machine) {
     let old = std::mem::replace(&mut op(m, this).completion, nb);
     if old != 0 {
         release_block(m, old);
+    }
+}
+
+const QOS_DEFAULT: i32 = -1;
+const QOS_USER_INTERACTIVE: i32 = 0x21;
+
+fn op_qos(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = op(m, this).qos.unwrap_or(QOS_DEFAULT);
+    m.ret_i32(r);
+}
+
+fn op_set_qos(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    op(m, this).qos = Some(v);
+}
+
+fn q_qos(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let q = queue(m, this);
+    let r = q.qos.unwrap_or(if q.main { QOS_USER_INTERACTIVE } else { QOS_DEFAULT });
+    m.ret_i32(r);
+}
+
+fn q_set_qos(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    let q = queue(m, this);
+    if !q.main {
+        q.qos = Some(v);
     }
 }
 
@@ -711,6 +744,8 @@ const OP_METHODS: &[(&str, crate::HostFn)] = &[
     ("setQueuePriority:", op_set_priority),
     ("completionBlock", op_completion),
     ("setCompletionBlock:", op_set_completion),
+    ("qualityOfService", op_qos),
+    ("setQualityOfService:", op_set_qos),
     ("waitUntilFinished", op_wait),
     ("dealloc", op_dealloc),
 ];
@@ -751,6 +786,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setSuspended:", q_set_suspended),
             ("name", q_name),
             ("setName:", q_set_name),
+            ("qualityOfService", q_qos),
+            ("setQualityOfService:", q_set_qos),
             ("cancelAllOperations", q_cancel_all),
             ("waitUntilAllOperationsAreFinished", q_wait_all),
             ("dealloc", q_dealloc),

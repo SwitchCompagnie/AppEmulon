@@ -196,6 +196,7 @@ fn character_set_get_predefined(m: &mut Machine) {
         7 => CharSet::Uppercase,
         10 => CharSet::Alphanumeric,
         11 => CharSet::Punctuation,
+        14 => CharSet::Symbol,
         15 => CharSet::Newline,
         _ => m.crash(&format!("CFCharacterSetGetPredefined: unsupported predefined set {which}")),
     };

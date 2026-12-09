@@ -209,6 +209,47 @@ fn array_for_key(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn string_array_for_key(m: &mut Machine) {
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let v = typed::<()>(m, this, key, "NSArray");
+    let all_strings = v != NIL && super::array::items_of(m, v).into_iter().all(|o| objc::is_kind_of(m, o, "NSString"));
+    m.ret_u32(if all_strings { v } else { NIL });
+}
+
+fn url_for_key(m: &mut Machine) {
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    let v = lookup(m, this, key);
+    let r = if v == NIL {
+        NIL
+    } else if objc::is_kind_of(m, v, "NSString") {
+        let p = objc::msg(m, v, "stringByExpandingTildeInPath", &[]);
+        objc::msg_class(m, "NSURL", "fileURLWithPath:", &[p])
+    } else if objc::is_kind_of(m, v, "NSData") {
+        let u = objc::msg_class(m, "NSKeyedUnarchiver", "unarchiveObjectWithData:", &[v]);
+        if u != NIL && objc::is_kind_of(m, u, "NSURL") { u } else { NIL }
+    } else {
+        NIL
+    };
+    m.ret_u32(r);
+}
+
+fn set_url_for_key(m: &mut Machine) {
+    let (this, _sel, url, key): (Id, Sel, Id, Id) = m.args();
+    if url == NIL {
+        set(m, this, key, NIL);
+        return;
+    }
+    let url = if objc::msg(m, url, "isFileURL", &[]) & 0xff != 0 {
+        let p = objc::msg(m, url, "path", &[]);
+        let short = objc::msg(m, p, "stringByAbbreviatingWithTildeInPath", &[]);
+        objc::msg_class(m, "NSURL", "fileURLWithPath:", &[short])
+    } else {
+        url
+    };
+    let d = objc::msg_class(m, "NSKeyedArchiver", "archivedDataWithRootObject:", &[url]);
+    set(m, this, key, d);
+}
+
 fn dictionary_for_key(m: &mut Machine) {
     let (this, _sel, key): (Id, Sel, Id) = m.args();
     let r = typed::<()>(m, this, key, "NSDictionary");
@@ -555,6 +596,9 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("valueForKey:", object_for_key),
         ("stringForKey:", string_for_key),
         ("arrayForKey:", array_for_key),
+        ("stringArrayForKey:", string_array_for_key),
+        ("URLForKey:", url_for_key),
+        ("setURL:forKey:", set_url_for_key),
         ("dictionaryForKey:", dictionary_for_key),
         ("dataForKey:", data_for_key),
         ("integerForKey:", integer_for_key),

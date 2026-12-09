@@ -22,6 +22,8 @@ pub struct State {
     pub blocks: Vec<appemulon_cpu::GuestPtr>,
     pub downloads: u32,
     pub disposition: appemulon_cpu::GuestPtr,
+    #[serde(default)]
+    pub stream_provider: appemulon_cpu::GuestPtr,
 }
 
 pub fn enabled(m: &Machine) -> bool {

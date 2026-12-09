@@ -1250,7 +1250,57 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         ],
     },
     CategoryTemplate { class: "NSURL", class_methods: &[], instance_methods: &[("checkResourceIsReachableAndReturnError:", url_check_reachable)] },
+    CategoryTemplate {
+        class: "NSURL",
+        class_methods: &[("URLWithDataRepresentation:relativeToURL:", url_with_data_representation)],
+        instance_methods: &[("encodeWithCoder:", url_encode_with_coder), ("initWithCoder:", url_init_with_coder)],
+    },
 ];
+
+pub fn escape_url_bytes(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for &b in bytes {
+        if b.is_ascii_graphic() && !b" \"<>\\^`{|}".contains(&b) || b == b'%' {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn url_with_data_representation(m: &mut Machine) {
+    let (cls, _sel, data, base): (Class, Sel, Id, Id) = m.args();
+    let bytes = super::data::bytes_of(m, data);
+    let s = new_autoreleased(m, &escape_url_bytes(&bytes));
+    let r = msg(m, cls, "URLWithString:relativeToURL:", &[s, base]);
+    m.ret_u32(r);
+}
+
+fn url_encode_with_coder(m: &mut Machine) {
+    let (this, _sel, coder): (Id, Sel, Id) = m.args();
+    let base = msg(m, this, "baseURL", &[]);
+    let rel = msg(m, this, "relativeString", &[]);
+    let kb = new_autoreleased(m, "NS.base");
+    let kr = new_autoreleased(m, "NS.relative");
+    msg(m, coder, "encodeObject:forKey:", &[base, kb]);
+    msg(m, coder, "encodeObject:forKey:", &[rel, kr]);
+}
+
+fn url_init_with_coder(m: &mut Machine) {
+    let (this, _sel, coder): (Id, Sel, Id) = m.args();
+    let kb = new_autoreleased(m, "NS.base");
+    let kr = new_autoreleased(m, "NS.relative");
+    let base = msg(m, coder, "decodeObjectForKey:", &[kb]);
+    let rel = msg(m, coder, "decodeObjectForKey:", &[kr]);
+    if rel == NIL {
+        objc::release(m, this);
+        m.ret_u32(NIL);
+        return;
+    }
+    let r = msg(m, this, "initWithString:relativeToURL:", &[rel, base]);
+    m.ret_u32(r);
+}
 
 fn url_append_dir(m: &mut Machine) {
     let (this, _sel, comp, dir): (Id, Sel, Id, u32) = m.args();

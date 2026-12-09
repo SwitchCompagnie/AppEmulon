@@ -53,6 +53,8 @@ pub mod attributed;
 pub mod urlprotocol;
 pub mod netobj;
 pub mod ops;
+pub mod progress;
+pub mod fileversion;
 pub mod timezone;
 pub mod url;
 pub mod urlcomponents;
@@ -132,6 +134,10 @@ pub struct State {
     pub url_cache: Id,
     pub file_presenters: Vec<Id>,
     pub fetched_controllers: Vec<Id>,
+    #[serde(default)]
+    pub progress_current: HashMap<u32, Vec<progress::Current>>,
+    #[serde(default)]
+    pub data_deallocators: HashMap<Id, GuestPtr>,
 }
 
 pub fn log_line(m: &mut Machine, s: &str) {
@@ -695,6 +701,8 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     xmlparser::CLASSES,
     predicate::CLASSES,
     ops::CLASSES,
+    progress::CLASSES,
+    fileversion::CLASSES,
     netobj::CLASSES,
     urlauth::CLASSES,
     metadata::CLASSES,

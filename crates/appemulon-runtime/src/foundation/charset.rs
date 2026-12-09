@@ -19,6 +19,14 @@ pub enum CharSet {
     Union(Vec<CharSet>),
     Intersection(Vec<CharSet>),
     NonBase,
+    Symbol,
+}
+
+fn is_symbol(c: char) -> bool {
+    static SYMBOL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = SYMBOL.get_or_init(|| regex::Regex::new(r"^\p{S}$").expect("symbol category regex"));
+    let mut buf = [0u8; 4];
+    re.is_match(c.encode_utf8(&mut buf))
 }
 
 impl CharSet {
@@ -39,6 +47,7 @@ impl CharSet {
             CharSet::Union(v) => v.iter().any(|s| s.contains(c)),
             CharSet::Intersection(v) => v.iter().all(|s| s.contains(c)),
             CharSet::NonBase => ch.is_some_and(unicode_normalization::char::is_combining_mark),
+            CharSet::Symbol => ch.is_some_and(is_symbol),
         }
     }
 }
@@ -79,6 +88,36 @@ predefined!(punctuation, CharSet::Punctuation);
 predefined!(uppercase, CharSet::Uppercase);
 predefined!(lowercase, CharSet::Lowercase);
 predefined!(non_base, CharSet::NonBase);
+predefined!(symbol, CharSet::Symbol);
+
+fn long_character_is_member(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, u32) = m.args();
+    let r = contains(m, this, c);
+    m.ret_bool(r);
+}
+
+fn remove_set(m: &mut Machine, this: Id, remove: BTreeSet<u32>) {
+    let cur = m.objc.host::<CharSet>(this).cloned().unwrap_or(CharSet::Explicit(BTreeSet::new()));
+    let new = match cur {
+        CharSet::Explicit(mut e) => {
+            e.retain(|c| !remove.contains(c));
+            CharSet::Explicit(e)
+        }
+        other => CharSet::Intersection(vec![other, CharSet::Inverted(Box::new(CharSet::Explicit(remove)))]),
+    };
+    m.objc.set_host(this, new);
+}
+
+fn remove_characters_in_string(m: &mut Machine) {
+    let (this, _sel, s): (Id, Sel, Id) = m.args();
+    let text = super::string::to_rust(m, s);
+    remove_set(m, this, text.chars().map(|c| c as u32).collect());
+}
+
+fn remove_characters_in_range(m: &mut Machine) {
+    let (this, _sel, loc, len): (Id, Sel, u32, u32) = m.args();
+    remove_set(m, this, (loc..loc.saturating_add(len)).collect());
+}
 
 fn url_set(extra: &str) -> CharSet {
     let ascii = ('0'..='9').chain('A'..='Z').chain('a'..='z').chain(extra.chars());
@@ -224,6 +263,7 @@ const PREDEFINED: &[(&str, crate::HostFn)] = &[
     ("uppercaseLetterCharacterSet", uppercase),
     ("lowercaseLetterCharacterSet", lowercase),
     ("nonBaseCharacterSet", non_base),
+    ("symbolCharacterSet", symbol),
     ("URLQueryAllowedCharacterSet", url_query),
     ("URLFragmentAllowedCharacterSet", url_fragment),
     ("URLPathAllowedCharacterSet", url_path),
@@ -242,6 +282,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("init", init),
             ("characterIsMember:", character_is_member),
+            ("longCharacterIsMember:", long_character_is_member),
             ("invertedSet", inverted_set),
             ("isSupersetOfSet:", is_superset_of_set),
             ("copyWithZone:", copy_with_zone),
@@ -255,6 +296,8 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("addCharactersInString:", add_characters_in_string),
             ("addCharactersInRange:", add_characters_in_range),
+            ("removeCharactersInString:", remove_characters_in_string),
+            ("removeCharactersInRange:", remove_characters_in_range),
             ("formUnionWithCharacterSet:", form_union),
             ("formIntersectionWithCharacterSet:", form_intersection),
             ("invert", invert),

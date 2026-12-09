@@ -94,6 +94,17 @@ fn bundle_with_identifier(m: &mut Machine) {
     m.ret_u32(NIL);
 }
 
+fn all_bundles(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let main = main_bundle_object(m, cls);
+    let mut known: Vec<(String, Id)> = m.fw.foundation.bundles.iter().filter(|(k, _)| !k.ends_with(".framework")).map(|(k, v)| (k.clone(), *v)).collect();
+    known.sort();
+    let mut items = vec![main];
+    items.extend(known.into_iter().map(|(_, b)| b));
+    let r = super::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
 fn sub_path(m: &mut Machine, name: &str) {
     let (this, _sel): (Id, Sel) = m.args();
     let p = path_append(&root_of(m, this), name);
@@ -666,6 +677,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("bundleWithPath:", bundle_with_path),
         ("bundleWithURL:", bundle_with_url),
         ("bundleWithIdentifier:", bundle_with_identifier),
+        ("allBundles", all_bundles),
     ],
     instance_methods: &[
             ("loadNibNamed:owner:options:", crate::uikit::nib::bundle_load_nib),
@@ -674,6 +686,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("bundleURL", bundle_url),
         ("appStoreReceiptURL", app_store_receipt_url),
         ("resourcePath", bundle_path),
+        ("resourceURL", bundle_url),
         ("executablePath", executable_path),
         ("builtInPlugInsPath", plugins_path),
         ("builtInPlugInsURL", plugins_url),

@@ -58,6 +58,10 @@ struct TaskData {
     body: Vec<u8>,
     received: u64,
     expected: i64,
+    #[serde(default)]
+    streamed: bool,
+    #[serde(default)]
+    prefix: Vec<u8>,
 }
 
 fn config(m: &Machine, this: Id) -> ConfigData {
@@ -409,7 +413,7 @@ fn make_task(m: &mut Machine, sess: Id, request: Id, handler: GuestPtr, kind: u3
     if let Some(s) = m.objc.host_mut::<SessionData>(sess) {
         s.tasks.push(o);
     }
-    m.objc.set_host(o, TaskData { session: sess, request, handler, id, state: STATE_SUSPENDED, error: NIL, description: NIL, scheduled: false, response: NIL, body: Vec::new(), received: 0, expected: -1 });
+    m.objc.set_host(o, TaskData { session: sess, request, handler, id, state: STATE_SUSPENDED, error: NIL, description: NIL, scheduled: false, response: NIL, body: Vec::new(), received: 0, expected: -1, streamed: false, prefix: Vec::new() });
     autorelease(m, o)
 }
 
@@ -510,6 +514,209 @@ fn download_task_url_handler(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn upload_streamed(m: &mut Machine) {
+    let (this, _sel, req): (Id, Sel, Id) = m.args();
+    let r = make_task(m, this, req, 0, KIND_UPLOAD);
+    task_mut(m, r).streamed = true;
+    m.ret_u32(r);
+}
+
+const RESUME_URL: &str = "NSURLSessionDownloadURL";
+const RESUME_RECEIVED: &str = "NSURLSessionResumeBytesReceived";
+const RESUME_TAG: &str = "NSURLSessionResumeEntityTag";
+const RESUME_PATH: &str = "NSURLSessionResumeInfoLocalPath";
+const RESUME_VERSION: &str = "NSURLSessionResumeInfoVersion";
+const ERR_CANNOT_RESUME: i32 = -3003;
+
+pub struct Resume {
+    pub url: String,
+    pub received: u64,
+    pub tag: String,
+    pub path: String,
+}
+
+pub fn resume_plist(r: &Resume) -> Vec<u8> {
+    let mut d = plist::Dictionary::new();
+    d.insert(RESUME_URL.into(), plist::Value::String(r.url.clone()));
+    d.insert(RESUME_RECEIVED.into(), plist::Value::Integer((r.received as i64).into()));
+    d.insert(RESUME_TAG.into(), plist::Value::String(r.tag.clone()));
+    d.insert(RESUME_PATH.into(), plist::Value::String(r.path.clone()));
+    d.insert(RESUME_VERSION.into(), plist::Value::Integer(1.into()));
+    let mut out = Vec::new();
+    let _ = plist::Value::Dictionary(d).to_writer_xml(&mut out);
+    out
+}
+
+pub fn parse_resume(bytes: &[u8]) -> Option<Resume> {
+    let v = plist::Value::from_reader(std::io::Cursor::new(bytes)).ok()?;
+    let d = v.as_dictionary()?;
+    let s = |k: &str| d.get(k).and_then(|v| v.as_string()).map(str::to_string);
+    Some(Resume {
+        url: s(RESUME_URL)?,
+        received: d.get(RESUME_RECEIVED).and_then(|v| v.as_unsigned_integer())?,
+        tag: s(RESUME_TAG).unwrap_or_default(),
+        path: s(RESUME_PATH)?,
+    })
+}
+
+fn validator(m: &mut Machine, resp: Id) -> Option<String> {
+    if resp == NIL || !objc::responds_to(m, resp, "allHeaderFields") {
+        return None;
+    }
+    if msg(m, resp, "statusCode", &[]) != 200 {
+        return None;
+    }
+    let fields = msg(m, resp, "allHeaderFields", &[]);
+    let entries = if fields == NIL { Vec::new() } else { super::dictionary::entries(m, fields) };
+    let mut found = None;
+    for want in ["etag", "last-modified"] {
+        for (k, v) in &entries {
+            if super::string::to_rust(m, *k).eq_ignore_ascii_case(want) {
+                found = Some(super::string::to_rust(m, *v));
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+    }
+    found
+}
+
+fn task_cancel_resume(m: &mut Machine) {
+    let (this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    let (sess, req, resp, state, received) = {
+        let t = task(m, this);
+        (t.session, t.request, t.response, t.state, t.prefix.len() + t.body.len())
+    };
+    let method = if req == NIL { NIL } else { msg(m, req, "HTTPMethod", &[]) };
+    let get = method == NIL || super::string::to_rust(m, method).eq_ignore_ascii_case("GET");
+    let tag = if get && received > 0 && state != STATE_COMPLETED { validator(m, resp) } else { None };
+    let data = match tag {
+        Some(tag) => {
+            let bytes = {
+                let t = task(m, this);
+                [t.prefix.as_slice(), t.body.as_slice()].concat()
+            };
+            m.fw.net.downloads += 1;
+            let name = format!("CFNetworkDownload_{:06}.tmp", m.fw.net.downloads);
+            let host = m.bundle.sandbox.join("tmp").join(&name);
+            let url = msg(m, req, "URL", &[]);
+            let abs = if url == NIL { NIL } else { msg(m, url, "absoluteString", &[]) };
+            if abs == NIL || std::fs::write(&host, &bytes).is_err() {
+                NIL
+            } else {
+                let path = format!("{}/tmp/{name}", m.fs.guest_home());
+                let url = super::string::to_rust(m, abs);
+                let plist = resume_plist(&Resume { url, received: bytes.len() as u64, tag, path });
+                super::data::new_data_autoreleased(m, &plist)
+            }
+        }
+        None => NIL,
+    };
+    msg(m, this, "cancel", &[]);
+    if handler != 0 {
+        let queue = session(m, sess).queue;
+        let h = crate::libc::blocks::copy_block(m, handler);
+        super::ops::enqueue_block_call(m, queue, h, &[data], &[data]);
+        crate::libc::blocks::release_block(m, h);
+    }
+}
+
+fn resumed_task(m: &mut Machine, this: Id, data: Id, handler: GuestPtr) -> Id {
+    let bytes = if data == NIL { Vec::new() } else { super::data::bytes_of(m, data) };
+    let parsed = parse_resume(&bytes).and_then(|r| {
+        let host = m.fs.resolve(&r.path)?.host;
+        let prefix = std::fs::read(host).ok()?;
+        (prefix.len() as u64 == r.received).then_some((r, prefix))
+    });
+    let Some((r, prefix)) = parsed else {
+        let url = super::string::new_autoreleased(m, "");
+        let url = objc::msg_class(m, "NSURL", "URLWithString:", &[url]);
+        let req = request_for_url(m, url);
+        let t = make_task(m, this, req, handler, KIND_DOWNLOAD);
+        let e = super::error::new_error(m, "NSURLErrorDomain", ERR_CANNOT_RESUME, "The operation couldn’t be completed. (NSURLErrorDomain error -3003.)");
+        task_mut(m, t).error = objc::retain(m, e);
+        return t;
+    };
+    let s = super::string::new_autoreleased(m, &r.url);
+    let url = objc::msg_class(m, "NSURL", "URLWithString:", &[s]);
+    let req = objc::msg_class(m, "NSMutableURLRequest", "requestWithURL:", &[url]);
+    let range = super::string::new_autoreleased(m, &format!("bytes={}-", r.received));
+    let k = super::string::new_autoreleased(m, "Range");
+    msg(m, req, "setValue:forHTTPHeaderField:", &[range, k]);
+    if !r.tag.is_empty() {
+        let tag = super::string::new_autoreleased(m, &r.tag);
+        let k = super::string::new_autoreleased(m, "If-Range");
+        msg(m, req, "setValue:forHTTPHeaderField:", &[tag, k]);
+    }
+    let t = make_task(m, this, req, handler, KIND_DOWNLOAD);
+    task_mut(m, t).prefix = prefix;
+    t
+}
+
+fn download_task_resume_data(m: &mut Machine) {
+    let (this, _sel, data): (Id, Sel, Id) = m.args();
+    let r = resumed_task(m, this, data, 0);
+    m.ret_u32(r);
+}
+
+fn download_task_resume_data_handler(m: &mut Machine) {
+    let (this, _sel, data, handler): (Id, Sel, Id, GuestPtr) = m.args();
+    let r = resumed_task(m, this, data, handler);
+    m.ret_u32(r);
+}
+
+fn stream_invoke(m: &mut Machine) {
+    let (block, stream): (GuestPtr, Id) = m.args();
+    let t = m.mem().read_u32(block + 20);
+    if m.objc.host::<TaskData>(t).is_none_or(|d| d.state != STATE_RUNNING) {
+        return;
+    }
+    let req = task(m, t).request;
+    let copy = msg(m, req, "mutableCopy", &[]);
+    msg(m, copy, "setHTTPBodyStream:", &[stream]);
+    let old = std::mem::replace(&mut task_mut(m, t).request, copy);
+    objc::release(m, old);
+    crate::net::urlconn::start_task(m, t, copy);
+}
+
+fn stream_block(m: &mut Machine, t: Id) -> GuestPtr {
+    if m.fw.net.stream_provider == 0 {
+        m.fw.net.stream_provider = crate::dyld::host_fn_trampoline(m, "<NSURLSession body stream provider>", stream_invoke);
+    }
+    let invoke = m.fw.net.stream_provider;
+    let desc = m.heap.alloc(8);
+    m.mem_mut().write_u32(desc, 0);
+    m.mem_mut().write_u32(desc + 4, 24);
+    let b = m.heap.alloc(24);
+    let cls = objc::class_named(m, "__NSGlobalBlock__");
+    let words = [cls, 1 << 28, 0, invoke, desc, t];
+    for (i, w) in words.iter().enumerate() {
+        m.mem_mut().write_u32(b + i as u32 * 4, *w);
+    }
+    m.fw.net.blocks.push(b);
+    m.fw.net.blocks.push(desc);
+    b
+}
+
+fn needs_body_stream(m: &mut Machine, this: Id) -> bool {
+    let (streamed, req, sess) = {
+        let t = task(m, this);
+        (t.streamed, t.request, t.session)
+    };
+    if !streamed || req == NIL || msg(m, req, "HTTPBodyStream", &[]) != NIL {
+        return false;
+    }
+    let delegate = session(m, sess).delegate;
+    if delegate == NIL || !objc::responds_to(m, delegate, "URLSession:task:needNewBodyStream:") {
+        return false;
+    }
+    let b = stream_block(m, this);
+    msg(m, delegate, "URLSession:task:needNewBodyStream:", &[sess, this, b]);
+    true
+}
+
 fn task(m: &Machine, this: Id) -> &TaskData {
     match m.objc.host::<TaskData>(this) {
         Some(t) => t,
@@ -539,8 +746,15 @@ fn task_resume(m: &mut Machine) {
         return;
     }
     task_mut(m, this).state = STATE_RUNNING;
+    if task(m, this).error != NIL {
+        schedule_completion(m, this);
+        return;
+    }
     if crate::net::enabled(m) {
         if !crate::net::urlconn::is_active(m, this) {
+            if needs_body_stream(m, this) {
+                return;
+            }
             let req = task(m, this).request;
             crate::net::urlconn::start_task(m, this, req);
         }
@@ -569,16 +783,19 @@ fn task_cancel(m: &mut Machine) {
 
 fn task_complete(m: &mut Machine) {
     let (this, _sel, _arg): (Id, Sel, Id) = m.args();
-    let (sess, handler, cancelled) = {
+    let (sess, handler, cancelled, preset) = {
         let t = task(m, this);
-        (t.session, t.handler, t.state == STATE_CANCELING)
+        (t.session, t.handler, t.state == STATE_CANCELING, t.error)
     };
-    let err = if cancelled {
-        super::error::new_error(m, "NSURLErrorDomain", -999, "cancelled")
+    let err = if preset != NIL {
+        preset
+    } else if cancelled {
+        let e = super::error::new_error(m, "NSURLErrorDomain", -999, "cancelled");
+        objc::retain(m, e)
     } else {
-        super::error::new_error(m, "NSURLErrorDomain", -1009, "The Internet connection appears to be offline.")
+        let e = super::error::new_error(m, "NSURLErrorDomain", -1009, "The Internet connection appears to be offline.");
+        objc::retain(m, e)
     };
-    let err = objc::retain(m, err);
     {
         let t = task_mut(m, this);
         t.state = STATE_COMPLETED;
@@ -700,6 +917,9 @@ fn task_net_events(m: &mut Machine) {
                 let old = std::mem::replace(&mut task_mut(m, this).response, resp);
                 objc::release(m, old);
                 task_mut(m, this).expected = head.length;
+                if head.status != 206 {
+                    task_mut(m, this).prefix.clear();
+                }
                 if handler == 0 && kind == KIND_DATA && delegate != NIL && objc::responds_to(m, delegate, "URLSession:dataTask:didReceiveResponse:completionHandler:") {
                     let b = disposition_block(m, this);
                     msg(m, delegate, "URLSession:dataTask:didReceiveResponse:completionHandler:", &[sess, this, resp, b]);
@@ -734,7 +954,12 @@ fn task_net_events(m: &mut Machine) {
                     t.error = err;
                     t.response
                 };
-                let body = std::mem::take(&mut task_mut(m, this).body);
+                let body = {
+                    let t = task_mut(m, this);
+                    let mut all = std::mem::take(&mut t.prefix);
+                    all.append(&mut t.body);
+                    all
+                };
                 if kind == KIND_DOWNLOAD {
                     let loc = if err == NIL { download_location(m, &body) } else { NIL };
                     if handler != 0 {
@@ -880,6 +1105,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("downloadTaskWithRequest:completionHandler:", download_task_request_handler),
             ("downloadTaskWithURL:", download_task_url),
             ("downloadTaskWithURL:completionHandler:", download_task_url_handler),
+            ("downloadTaskWithResumeData:", download_task_resume_data),
+            ("downloadTaskWithResumeData:completionHandler:", download_task_resume_data_handler),
+            ("uploadTaskWithStreamedRequest:", upload_streamed),
             ("finishTasksAndInvalidate", session_invalidate),
             ("invalidateAndCancel", session_invalidate),
             ("dealloc", session_dealloc),
@@ -911,6 +1139,35 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
     ClassTemplate { name: "NSURLSessionDataTask", superclass: Some("NSURLSessionTask"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "NSURLSessionDownloadTask", superclass: Some("NSURLSessionTask"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "NSURLSessionDownloadTask", superclass: Some("NSURLSessionTask"), class_methods: &[], instance_methods: &[("cancelByProducingResumeData:", task_cancel_resume)] },
     ClassTemplate { name: "NSURLSessionUploadTask", superclass: Some("NSURLSessionDataTask"), class_methods: &[], instance_methods: &[] },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_resume, resume_plist, Resume};
+    use crate::testbench::Bench;
+
+    #[test]
+    fn resume_data_round_trips_and_rejects_garbage() {
+        let r = Resume { url: "http://example.com/f.bin".into(), received: 42, tag: "\"abc\"".into(), path: "/var/mobile/tmp/x.tmp".into() };
+        let bytes = resume_plist(&r);
+        let back = parse_resume(&bytes).expect("parses");
+        assert_eq!(back.url, r.url);
+        assert_eq!(back.received, 42);
+        assert_eq!(back.tag, r.tag);
+        assert_eq!(back.path, r.path);
+        assert!(parse_resume(b"not a plist").is_none());
+    }
+
+    #[test]
+    fn invalid_resume_data_yields_a_download_task_that_cannot_resume() {
+        let mut b = Bench::new();
+        let session = b.class_msg("NSURLSession", "sharedSession", &[]);
+        let junk = b.data(b"junk");
+        let t = b.msg(session, "downloadTaskWithResumeData:", &[junk]);
+        assert_ne!(t, 0);
+        let err = b.msg(t, "error", &[]);
+        assert_eq!(b.msg(err, "code", &[]) as i32, -3003);
+    }
+}

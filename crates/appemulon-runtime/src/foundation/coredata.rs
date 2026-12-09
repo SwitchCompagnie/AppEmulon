@@ -116,6 +116,12 @@ num_prop!(fr_offset, fr_set_offset, "fetchOffset", 0);
 num_prop!(fr_faults, fr_set_faults, "returnsObjectsAsFaults", 1);
 num_prop!(fr_batch, fr_set_batch, "fetchBatchSize", 0);
 num_prop!(fr_includes_values, fr_set_includes_values, "includesPropertyValues", 1);
+num_prop!(fr_includes_pending, fr_set_includes_pending, "includesPendingChanges", 1);
+num_prop!(fr_includes_sub, fr_set_includes_sub, "includesSubentities", 1);
+num_prop!(fr_result_type, fr_set_result_type, "resultType", 0);
+obj_prop!(fr_props_to_fetch, fr_set_props_to_fetch, "propertiesToFetch", true);
+num_prop!(p_external_record, p_set_external_record, "storedInExternalRecord", 0);
+num_prop!(p_external_binary, p_set_external_binary, "allowsExternalBinaryDataStorage", 0);
 obj_prop!(ps_url, ps_set_url, "URL", true);
 obj_prop!(ps_type, ps_set_type, "type", true);
 obj_prop!(ps_options, ps_set_options, "options", true);
@@ -235,6 +241,8 @@ struct Store {
     url: Id,
     kind: String,
     objects: Vec<Id>,
+    #[serde(default)]
+    stores: Vec<Id>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -246,6 +254,28 @@ struct Context {
     updated: Vec<Id>,
     deleted: Vec<Id>,
     merge_policy: Id,
+    #[serde(default)]
+    undo: Id,
+    #[serde(default)]
+    parent: Id,
+}
+
+impl Context {
+    fn new(kind: u32, queue: GuestPtr) -> Self {
+        Context { kind, queue, coordinator: NIL, inserted: Vec::new(), updated: Vec::new(), deleted: Vec::new(), merge_policy: NIL, undo: NIL, parent: NIL }
+    }
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Snapshot {
+    values: HashMap<String, Id>,
+    many: HashMap<String, Vec<Id>>,
+}
+
+impl Snapshot {
+    fn ids(&self) -> Vec<Id> {
+        self.values.values().copied().chain(self.many.values().flatten().copied()).collect()
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -259,6 +289,8 @@ pub struct Managed {
     pub(super) many: HashMap<String, Vec<Id>>,
     #[serde(default)]
     pub(super) rev: u32,
+    #[serde(default)]
+    committed: Option<Snapshot>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -283,7 +315,7 @@ fn model_entity(m: &mut Machine, model: Id, name: &str) -> Option<Id> {
 }
 
 fn context_model(m: &Machine, ctx: Id) -> Id {
-    let coord = m.objc.host::<Context>(ctx).map(|c| c.coordinator).unwrap_or(NIL);
+    let coord = root_coordinator(m, ctx);
     m.objc.host::<Store>(coord).map(|s| s.model).unwrap_or(NIL)
 }
 
@@ -442,7 +474,7 @@ fn mo_init(m: &mut Machine) {
         values.insert(name, v);
     }
     let entity = objc::retain(m, entity);
-    m.objc.set_host(this, Managed { entity, context: ctx, values, id: NIL, many: HashMap::new(), rev: 0 });
+    m.objc.set_host(this, Managed { entity, context: ctx, values, id: NIL, many: HashMap::new(), rev: 0, committed: None });
     if ctx != NIL {
         objc::retain(m, this);
         if let Some(c) = m.objc.host_mut::<Context>(ctx) {
@@ -576,6 +608,9 @@ fn mo_dealloc(m: &mut Machine) {
         let entity = d.entity;
         let mut values: Vec<Id> = d.values.drain().map(|(_, v)| v).collect();
         values.extend(d.many.drain().flat_map(|(_, v)| v));
+        if let Some(snap) = d.committed.take() {
+            values.extend(snap.ids());
+        }
         let id = std::mem::replace(&mut d.id, NIL);
         crate::foundation::util::release_all(m, &values);
         objc::release(m, entity);
@@ -610,7 +645,7 @@ fn mo_object_id(m: &mut Machine) {
 
 fn stored(m: &Machine, o: Id) -> bool {
     let ctx = m.objc.host::<Managed>(o).map(|d| d.context).unwrap_or(NIL);
-    let coord = m.objc.host::<Context>(ctx).map(|c| c.coordinator).unwrap_or(NIL);
+    let coord = root_coordinator(m, ctx);
     m.objc.host::<Store>(coord).is_some_and(|s| s.objects.contains(&o))
 }
 
@@ -721,7 +756,7 @@ fn c_insert_new(m: &mut Machine) {
 fn psc_init(m: &mut Machine) {
     let (this, _sel, model): (Id, Sel, Id) = m.args();
     let model = objc::retain(m, model);
-    m.objc.set_host(this, Store { model, url: NIL, kind: String::new(), objects: Vec::new() });
+    m.objc.set_host(this, Store { model, url: NIL, kind: String::new(), objects: Vec::new(), stores: Vec::new() });
     m.ret_u32(this);
 }
 
@@ -827,7 +862,7 @@ fn load_store(m: &mut Machine, coord: Id, path: &str) {
             }
             let o = alloc_object(m, cls);
             let ent = objc::retain(m, entity);
-            m.objc.set_host(o, Managed { entity: ent, context: NIL, values, id: NIL, many: HashMap::new(), rev: 0 });
+            m.objc.set_host(o, Managed { entity: ent, context: NIL, values, id: NIL, many: HashMap::new(), rev: 0, committed: None });
             if let Some(s) = m.objc.host_mut::<Store>(coord) {
                 s.objects.push(o);
             }
@@ -842,6 +877,79 @@ fn load_store(m: &mut Machine, coord: Id, path: &str) {
     for (o, links) in pending {
         rel::decode_links(m, o, &links, &by_id);
     }
+    for o in by_id.into_values() {
+        take_snapshot(m, o);
+    }
+}
+
+fn take_snapshot(m: &mut Machine, o: Id) {
+    let Some(d) = m.objc.host_mut::<Managed>(o) else { return };
+    let snap = Snapshot { values: d.values.clone(), many: d.many.clone() };
+    let old = d.committed.replace(snap.clone());
+    crate::foundation::util::retain_all(m, &snap.ids());
+    if let Some(old) = old {
+        crate::foundation::util::release_all(m, &old.ids());
+    }
+}
+
+fn restore_snapshot(m: &mut Machine, o: Id) -> bool {
+    let Some(snap) = m.objc.host::<Managed>(o).and_then(|d| d.committed.clone()) else { return false };
+    crate::foundation::util::retain_all(m, &snap.ids());
+    let Some(d) = m.objc.host_mut::<Managed>(o) else { return false };
+    let old_values = std::mem::replace(&mut d.values, snap.values);
+    let old_many = std::mem::replace(&mut d.many, snap.many);
+    d.rev = d.rev.wrapping_add(1);
+    let old: Vec<Id> = old_values.into_values().chain(old_many.into_values().flatten()).collect();
+    crate::foundation::util::release_all(m, &old);
+    true
+}
+
+fn psc_stores(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let stores = m.objc.host::<Store>(this).map(|s| s.stores.clone()).unwrap_or_default();
+    let r = super::array::new_array_autoreleased(m, &stores);
+    m.ret_u32(r);
+}
+
+fn psc_store_for_url(m: &mut Machine) {
+    let (this, _sel, url): (Id, Sel, Id) = m.args();
+    let stores = m.objc.host::<Store>(this).map(|s| s.stores.clone()).unwrap_or_default();
+    let mut r = NIL;
+    for ps in stores {
+        let u = bag_obj(m, ps, "URL");
+        if u != NIL && url != NIL && msg(m, u, "isEqual:", &[url]) & 0xff != 0 {
+            r = ps;
+            break;
+        }
+    }
+    m.ret_u32(r);
+}
+
+fn psc_remove_store(m: &mut Machine) {
+    let (this, _sel, store, err): (Id, Sel, Id, GuestPtr) = m.args();
+    let found = m.objc.host_mut::<Store>(this).and_then(|s| s.stores.iter().position(|x| *x == store).map(|i| s.stores.remove(i)));
+    let Some(ps) = found else {
+        if err != 0 {
+            let e = super::error::new_error(m, "NSCocoaErrorDomain", 134070, "The persistent store is not managed by this coordinator.");
+            m.mem_mut().write_u32(err, e);
+        }
+        m.ret_bool(false);
+        return;
+    };
+    let emptied = m.objc.host::<Store>(this).is_some_and(|s| s.stores.is_empty());
+    if emptied {
+        let (url, objects) = match m.objc.host_mut::<Store>(this) {
+            Some(s) => {
+                s.kind.clear();
+                (std::mem::replace(&mut s.url, NIL), std::mem::take(&mut s.objects))
+            }
+            None => (NIL, Vec::new()),
+        };
+        crate::foundation::util::release_all(m, &objects);
+        objc::release(m, url);
+    }
+    objc::autorelease(m, ps);
+    m.ret_bool(true);
 }
 
 fn psc_add_store(m: &mut Machine) {
@@ -873,14 +981,17 @@ fn psc_add_store(m: &mut Machine) {
     set_bag_obj(m, ps, "URL", url, true);
     set_bag_obj(m, ps, "type", kind, true);
     set_bag_obj(m, ps, "options", options, true);
-    let r = autorelease(m, ps);
-    m.ret_u32(r);
+    if let Some(s) = m.objc.host_mut::<Store>(this) {
+        s.stores.push(ps);
+    }
+    m.ret_u32(ps);
 }
 
 fn psc_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some((model, url, objects)) = m.objc.host::<Store>(this).map(|s| (s.model, s.url, s.objects.clone())) {
+    if let Some((model, url, objects, stores)) = m.objc.host::<Store>(this).map(|s| (s.model, s.url, s.objects.clone(), s.stores.clone())) {
         crate::foundation::util::release_all(m, &objects);
+        crate::foundation::util::release_all(m, &stores);
         crate::foundation::util::release_all(m, &[model, url]);
     }
     free_object(m, this);
@@ -888,7 +999,7 @@ fn psc_dealloc(m: &mut Machine) {
 
 fn ctx_init(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    m.objc.set_host(this, Context { kind: 0, queue: 0, coordinator: NIL, inserted: Vec::new(), updated: Vec::new(), deleted: Vec::new(), merge_policy: NIL });
+    m.objc.set_host(this, Context::new(0, 0));
     m.ret_u32(this);
 }
 
@@ -898,13 +1009,13 @@ fn ctx_init_type(m: &mut Machine) {
         m.crash(&format!("NSManagedObjectContext concurrency type {kind} is invalid"));
     }
     let queue = if kind == 1 { crate::libc::dispatch::new_serial_queue(m, "NSManagedObjectContext private queue") } else { 0 };
-    m.objc.set_host(this, Context { kind, queue, coordinator: NIL, inserted: Vec::new(), updated: Vec::new(), deleted: Vec::new(), merge_policy: NIL });
+    m.objc.set_host(this, Context::new(kind, queue));
     m.ret_u32(this);
 }
 
 fn ctx(m: &mut Machine, this: Id) -> &mut Context {
     if m.objc.host::<Context>(this).is_none() {
-        m.objc.set_host(this, Context { kind: 0, queue: 0, coordinator: NIL, inserted: Vec::new(), updated: Vec::new(), deleted: Vec::new(), merge_policy: NIL });
+        m.objc.set_host(this, Context::new(0, 0));
     }
     m.objc.host_mut::<Context>(this).expect("context")
 }
@@ -926,7 +1037,7 @@ fn ctx_set_coordinator(m: &mut Machine) {
 
 fn ctx_coordinator(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let r = ctx(m, this).coordinator;
+    let r = root_coordinator(m, this);
     m.ret_u32(r);
 }
 
@@ -992,6 +1103,47 @@ fn set_of(m: &mut Machine, items: &[Id]) -> Id {
     msg_class(m, "NSSet", "setWithArray:", &[arr])
 }
 
+fn ctx_chain(m: &Machine, this: Id) -> Vec<Id> {
+    let mut out = Vec::new();
+    let mut c = this;
+    while c != NIL && !out.contains(&c) {
+        out.push(c);
+        c = m.objc.host::<Context>(c).map(|x| x.parent).unwrap_or(NIL);
+    }
+    out
+}
+
+fn root_coordinator(m: &Machine, this: Id) -> Id {
+    ctx_chain(m, this).into_iter().map(|c| m.objc.host::<Context>(c).map(|x| x.coordinator).unwrap_or(NIL)).find(|c| *c != NIL).unwrap_or(NIL)
+}
+
+fn push_to_parent(m: &mut Machine, parent: Id, inserted: Vec<Id>, updated: Vec<Id>, deleted: Vec<Id>) {
+    for o in inserted {
+        let p = ctx(m, parent);
+        if p.inserted.contains(&o) {
+            objc::release(m, o);
+        } else {
+            p.inserted.push(o);
+        }
+    }
+    for o in updated {
+        let p = ctx(m, parent);
+        if !p.inserted.contains(&o) && !p.updated.contains(&o) && !p.deleted.contains(&o) {
+            p.updated.push(o);
+        }
+    }
+    for o in deleted {
+        let p = ctx(m, parent);
+        p.updated.retain(|x| *x != o);
+        if let Some(i) = p.inserted.iter().position(|x| *x == o) {
+            p.inserted.remove(i);
+            autorelease(m, o);
+        } else if !p.deleted.contains(&o) {
+            p.deleted.push(o);
+        }
+    }
+}
+
 fn ctx_save(m: &mut Machine) {
     let (this, _sel, err): (Id, Sel, GuestPtr) = m.args();
     let pending = ctx(m, this).deleted.clone();
@@ -1003,25 +1155,33 @@ fn ctx_save(m: &mut Machine) {
         m.ret_bool(false);
         return;
     }
-    let (coord, inserted, updated, deleted) = {
+    let (parent, coord, inserted, updated, deleted) = {
         let c = ctx(m, this);
-        (c.coordinator, std::mem::take(&mut c.inserted), std::mem::take(&mut c.updated), std::mem::take(&mut c.deleted))
+        (c.parent, c.coordinator, std::mem::take(&mut c.inserted), std::mem::take(&mut c.updated), std::mem::take(&mut c.deleted))
     };
     if inserted.is_empty() && updated.is_empty() && deleted.is_empty() {
         m.ret_bool(true);
         return;
     }
-    if coord == NIL {
-        m.crash("-[NSManagedObjectContext save:] without a persistent store coordinator");
-    }
-    if let Some(s) = m.objc.host_mut::<Store>(coord) {
-        s.objects.retain(|o| !deleted.contains(o));
-        s.objects.extend(inserted.iter().copied());
-    }
-    write_store(m, coord);
     let ins = set_of(m, &inserted);
     let upd = set_of(m, &updated);
     let del = set_of(m, &deleted);
+    if parent != NIL {
+        push_to_parent(m, parent, inserted, updated.clone(), deleted);
+    } else {
+        if coord == NIL {
+            m.crash("-[NSManagedObjectContext save:] without a persistent store coordinator");
+        }
+        if let Some(s) = m.objc.host_mut::<Store>(coord) {
+            s.objects.retain(|o| !deleted.contains(o));
+            s.objects.extend(inserted.iter().copied());
+        }
+        write_store(m, coord);
+        for o in inserted.iter().chain(updated.iter()) {
+            take_snapshot(m, *o);
+        }
+        crate::foundation::util::release_all(m, &deleted);
+    }
     let k_ins = get_or_constant(m, "inserted");
     let k_upd = get_or_constant(m, "updated");
     let k_del = get_or_constant(m, "deleted");
@@ -1031,18 +1191,24 @@ fn ctx_save(m: &mut Machine) {
     objc::release(m, info);
     super::notification::post(m, note);
     super::fetched::context_saved(m, this, &updated);
-    crate::foundation::util::release_all(m, &deleted);
     m.ret_bool(true);
 }
 
-fn ctx_fetch(m: &mut Machine) {
-    let (this, _sel, req, _err): (Id, Sel, Id, GuestPtr) = m.args();
+fn fetch_objects(m: &mut Machine, this: Id, req: Id, pending: bool) -> Vec<Id> {
     let en = bag_obj(m, req, "entityName");
     let name = if en == NIL { String::new() } else { to_rust(m, en) };
-    let (coord, inserted, deleted) = {
-        let c = ctx(m, this);
-        (c.coordinator, c.inserted.clone(), c.deleted.clone())
-    };
+    let chain = ctx_chain(m, this);
+    let coord = root_coordinator(m, this);
+    let mut inserted = Vec::new();
+    let mut deleted = Vec::new();
+    if pending {
+        for c in &chain {
+            if let Some(x) = m.objc.host::<Context>(*c) {
+                inserted.extend(x.inserted.iter().copied());
+                deleted.extend(x.deleted.iter().copied());
+            }
+        }
+    }
     let stored = m.objc.host::<Store>(coord).map(|s| s.objects.clone()).unwrap_or_default();
     let mut out = Vec::new();
     for o in stored.into_iter().chain(inserted) {
@@ -1065,27 +1231,75 @@ fn ctx_fetch(m: &mut Machine) {
         }
         out = kept;
     }
-    let mut arr = super::array::new_array_autoreleased(m, &out);
     let sds = bag_obj(m, req, "sortDescriptors");
     if sds != NIL {
-        arr = msg(m, arr, "sortedArrayUsingDescriptors:", &[sds]);
+        let arr = super::array::new_array_autoreleased(m, &out);
+        let sorted = msg(m, arr, "sortedArrayUsingDescriptors:", &[sds]);
+        out = super::array::items_of(m, sorted);
     }
     let offset = bag_num(m, req, "fetchOffset", 0.0) as usize;
     let limit = bag_num(m, req, "fetchLimit", 0.0) as usize;
     if offset > 0 || limit > 0 {
-        let items = super::array::items_of(m, arr);
-        let end = if limit > 0 { (offset + limit).min(items.len()) } else { items.len() };
-        let slice: Vec<Id> = items.get(offset.min(items.len())..end).map(|s| s.to_vec()).unwrap_or_default();
-        arr = super::array::new_array_autoreleased(m, &slice);
+        let end = if limit > 0 { (offset + limit).min(out.len()) } else { out.len() };
+        out = out.get(offset.min(out.len())..end).map(|s| s.to_vec()).unwrap_or_default();
     }
-    m.ret_u32(arr);
+    out
+}
+
+const RESULT_OBJECTS: u32 = 0;
+const RESULT_IDS: u32 = 1;
+const RESULT_DICTIONARIES: u32 = 2;
+const RESULT_COUNT: u32 = 4;
+
+fn fetched_property_names(m: &mut Machine, req: Id, entity: Id) -> Vec<String> {
+    let props = bag_obj(m, req, "propertiesToFetch");
+    if props == NIL {
+        return attributes(m, entity).into_iter().map(|(n, _)| n).collect();
+    }
+    let mut names = Vec::new();
+    for p in super::array::items_of(m, props) {
+        let n = if objc::is_kind_of(m, p, "NSString") { p } else { bag_obj(m, p, "name") };
+        if n != NIL {
+            names.push(to_rust(m, n));
+        }
+    }
+    names
+}
+
+fn result_dictionary(m: &mut Machine, req: Id, o: Id) -> Id {
+    let Some((entity, current, snap)) = m.objc.host::<Managed>(o).map(|d| (d.entity, d.values.clone(), d.committed.clone())) else { return NIL };
+    let values = snap.map(|s| s.values).unwrap_or(current);
+    let mut pairs = Vec::new();
+    for name in fetched_property_names(m, req, entity) {
+        let Some(v) = values.get(&name).copied().filter(|v| *v != NIL) else { continue };
+        let v = if m.objc.host::<Managed>(v).is_some() { msg(m, v, "objectID", &[]) } else { v };
+        let k = new_autoreleased(m, &name);
+        pairs.push((k, v));
+    }
+    let d = super::dictionary::new_dict(m, &pairs);
+    autorelease(m, d)
+}
+
+fn ctx_fetch(m: &mut Machine) {
+    let (this, _sel, req, _err): (Id, Sel, Id, GuestPtr) = m.args();
+    let kind = bag_num(m, req, "resultType", 0.0) as u32;
+    let pending = bag_num(m, req, "includesPendingChanges", 1.0) != 0.0 && kind != RESULT_DICTIONARIES;
+    let objects = fetch_objects(m, this, req, pending);
+    let items: Vec<Id> = match kind {
+        RESULT_OBJECTS => objects,
+        RESULT_IDS => objects.into_iter().map(|o| msg(m, o, "objectID", &[])).collect(),
+        RESULT_DICTIONARIES => objects.into_iter().map(|o| result_dictionary(m, req, o)).collect(),
+        RESULT_COUNT => vec![super::number::new_number_autoreleased(m, super::number::NumberData::Int(objects.len() as i64))],
+        other => objc::raise_exception(m, "NSInvalidArgumentException", &format!("-[NSManagedObjectContext executeFetchRequest:error:]: invalid result type {other}")),
+    };
+    let r = super::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
 }
 
 fn ctx_count(m: &mut Machine) {
-    let (this, _sel, req, err): (Id, Sel, Id, GuestPtr) = m.args();
-    let sel = objc::sel(m, "executeFetchRequest:error:");
-    let arr = objc::msg_send(m, this, sel, &[req, err]).0;
-    let r = msg(m, arr, "count", &[]);
+    let (this, _sel, req, _err): (Id, Sel, Id, GuestPtr) = m.args();
+    let pending = bag_num(m, req, "includesPendingChanges", 1.0) != 0.0;
+    let r = fetch_objects(m, this, req, pending).len() as u32;
     m.ret_u32(r);
 }
 
@@ -1095,6 +1309,8 @@ fn ctx_dealloc(m: &mut Machine) {
         let mut all = std::mem::take(&mut c.inserted);
         all.push(c.coordinator);
         all.push(c.merge_policy);
+        all.push(c.undo);
+        all.push(c.parent);
         let queue = c.queue;
         crate::foundation::util::release_all(m, &all);
         if queue != 0 {
@@ -1102,6 +1318,316 @@ fn ctx_dealloc(m: &mut Machine) {
         }
     }
     free_object(m, this);
+}
+
+fn ctx_undo_manager(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ctx(m, this).undo;
+    m.ret_u32(r);
+}
+
+fn ctx_set_undo_manager(m: &mut Machine) {
+    let (this, _sel, u): (Id, Sel, Id) = m.args();
+    objc::retain(m, u);
+    let old = std::mem::replace(&mut ctx(m, this).undo, u);
+    objc::release(m, old);
+}
+
+fn ctx_concurrency_type(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ctx(m, this).kind;
+    m.ret_u32(r);
+}
+
+fn ctx_parent(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ctx(m, this).parent;
+    m.ret_u32(r);
+}
+
+fn ctx_set_parent(m: &mut Machine) {
+    let (this, _sel, p): (Id, Sel, Id) = m.args();
+    if p != NIL && ctx(m, this).coordinator != NIL {
+        objc::raise_exception(m, "NSInvalidArgumentException", "Context already has a coordinator;  cannot replace.");
+    }
+    if p != NIL && ctx_chain(m, p).contains(&this) {
+        objc::raise_exception(m, "NSInvalidArgumentException", "Parent NSManagedObjectContext must not be a descendant of the child.");
+    }
+    objc::retain(m, p);
+    let old = std::mem::replace(&mut ctx(m, this).parent, p);
+    objc::release(m, old);
+}
+
+fn ctx_set(m: &mut Machine, which: u8) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let items = {
+        let c = ctx(m, this);
+        match which {
+            0 => c.inserted.clone(),
+            1 => c.updated.clone(),
+            _ => c.deleted.clone(),
+        }
+    };
+    let r = set_of(m, &items);
+    m.ret_u32(r);
+}
+
+fn ctx_inserted_objects(m: &mut Machine) {
+    ctx_set(m, 0);
+}
+
+fn ctx_updated_objects(m: &mut Machine) {
+    ctx_set(m, 1);
+}
+
+fn ctx_deleted_objects(m: &mut Machine) {
+    ctx_set(m, 2);
+}
+
+fn ctx_registered_objects(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let coord = root_coordinator(m, this);
+    let mut items: Vec<Id> = m.objc.host::<Store>(coord).map(|s| s.objects.clone()).unwrap_or_default();
+    items.retain(|o| m.objc.host::<Managed>(*o).is_some_and(|d| d.context == this));
+    let c = ctx(m, this);
+    for o in c.inserted.iter().chain(c.updated.iter()).chain(c.deleted.iter()) {
+        if !items.contains(o) {
+            items.push(*o);
+        }
+    }
+    let r = set_of(m, &items);
+    m.ret_u32(r);
+}
+
+fn ctx_rollback(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let (inserted, updated, deleted) = {
+        let c = ctx(m, this);
+        (std::mem::take(&mut c.inserted), std::mem::take(&mut c.updated), std::mem::take(&mut c.deleted))
+    };
+    for o in updated.iter().chain(deleted.iter()) {
+        restore_snapshot(m, *o);
+    }
+    for o in inserted {
+        if let Some(d) = m.objc.host_mut::<Managed>(o) {
+            d.context = NIL;
+        }
+        autorelease(m, o);
+    }
+}
+
+fn ctx_refresh(m: &mut Machine) {
+    let (this, _sel, o, merge): (Id, Sel, Id, bool) = m.args();
+    if merge || o == NIL {
+        return;
+    }
+    if restore_snapshot(m, o) {
+        ctx(m, this).updated.retain(|x| *x != o);
+    }
+}
+
+fn mo_is_fault(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(false);
+}
+
+fn same_object(m: &mut Machine, a: Id, b: Id) -> bool {
+    a == b || (a != NIL && b != NIL && msg(m, a, "isEqual:", &[b]) & 0xff != 0)
+}
+
+fn same_items(a: &[Id], b: &[Id]) -> bool {
+    a.len() == b.len() && a.iter().all(|x| b.contains(x))
+}
+
+fn value_or_null(m: &mut Machine, v: Option<Id>) -> Id {
+    match v.filter(|x| *x != NIL) {
+        Some(x) => x,
+        None => msg_class(m, "NSNull", "null", &[]),
+    }
+}
+
+fn mo_changed_values(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let Some((values, many, snap)) = m.objc.host::<Managed>(this).map(|d| (d.values.clone(), d.many.clone(), d.committed.clone().unwrap_or_default())) else {
+        let r = super::dictionary::new_dict(m, &[]);
+        let r = autorelease(m, r);
+        m.ret_u32(r);
+        return;
+    };
+    let mut pairs = Vec::new();
+    let mut keys: Vec<String> = values.keys().chain(snap.values.keys()).cloned().collect();
+    keys.sort();
+    keys.dedup();
+    for k in keys {
+        let cur = values.get(&k).copied().unwrap_or(NIL);
+        let old = snap.values.get(&k).copied().unwrap_or(NIL);
+        if !same_object(m, cur, old) {
+            let key = new_autoreleased(m, &k);
+            let v = value_or_null(m, Some(cur));
+            pairs.push((key, v));
+        }
+    }
+    let mut many_keys: Vec<String> = many.keys().chain(snap.many.keys()).cloned().collect();
+    many_keys.sort();
+    many_keys.dedup();
+    for k in many_keys {
+        let cur = many.get(&k).cloned().unwrap_or_default();
+        let old = snap.many.get(&k).cloned().unwrap_or_default();
+        if !same_items(&cur, &old) {
+            let key = new_autoreleased(m, &k);
+            let v = set_of(m, &cur);
+            pairs.push((key, v));
+        }
+    }
+    let r = super::dictionary::new_dict(m, &pairs);
+    let r = autorelease(m, r);
+    m.ret_u32(r);
+}
+
+fn mo_committed_values(m: &mut Machine) {
+    let (this, _sel, keys): (Id, Sel, Id) = m.args();
+    let Some((entity, snap)) = m.objc.host::<Managed>(this).map(|d| (d.entity, d.committed.clone())) else {
+        let r = super::dictionary::new_dict(m, &[]);
+        let r = autorelease(m, r);
+        m.ret_u32(r);
+        return;
+    };
+    let Some(snap) = snap else {
+        let r = super::dictionary::new_dict(m, &[]);
+        let r = autorelease(m, r);
+        m.ret_u32(r);
+        return;
+    };
+    let names: Vec<String> = if keys == NIL {
+        let mut n: Vec<String> = attributes(m, entity).into_iter().map(|(n, _)| n).collect();
+        n.extend(rel::relationships(m, entity).into_iter().map(|r| r.name));
+        n
+    } else {
+        super::array::items_of(m, keys).into_iter().map(|k| to_rust(m, k)).collect()
+    };
+    let mut pairs = Vec::new();
+    for name in names {
+        let key = new_autoreleased(m, &name);
+        let v = match snap.many.get(&name) {
+            Some(items) => set_of(m, items),
+            None => value_or_null(m, snap.values.get(&name).copied()),
+        };
+        pairs.push((key, v));
+    }
+    let r = super::dictionary::new_dict(m, &pairs);
+    let r = autorelease(m, r);
+    m.ret_u32(r);
+}
+
+const VALIDATION_MISSING_MANDATORY: u32 = 1570;
+const VALIDATION_MULTIPLE_ERRORS: u32 = 1560;
+
+fn property_named(m: &mut Machine, entity: Id, key: &str) -> Option<Id> {
+    let props = bag_obj(m, entity, "properties");
+    if props == NIL {
+        return None;
+    }
+    super::array::items_of(m, props).into_iter().find(|p| {
+        let n = bag_obj(m, *p, "name");
+        n != NIL && to_rust(m, n) == key
+    })
+}
+
+fn validation_error(m: &mut Machine, this: Id, key: &str, code: u32) -> Id {
+    let text = format!("The operation couldn't be completed. (Cocoa error {code}.)");
+    let e = super::error::new_error(m, "NSCocoaErrorDomain", code as i32, &text);
+    let info = msg(m, e, "userInfo", &[]);
+    let mut pairs: Vec<(Id, Id)> = if info == NIL { Vec::new() } else { super::dictionary::entries(m, info) };
+    let k_obj = get_or_constant(m, "NSValidationErrorObject");
+    let k_key = get_or_constant(m, "NSValidationErrorKey");
+    let name = new_autoreleased(m, key);
+    pairs.push((k_obj, this));
+    pairs.push((k_key, name));
+    let d = super::dictionary::new_dict(m, &pairs);
+    let d = autorelease(m, d);
+    let domain = get_or_constant(m, "NSCocoaErrorDomain");
+    msg_class(m, "NSError", "errorWithDomain:code:userInfo:", &[domain, code, d])
+}
+
+fn validate_property(m: &mut Machine, this: Id, io: GuestPtr, key: &str, err: GuestPtr) -> bool {
+    let entity = m.objc.host::<Managed>(this).map(|d| d.entity).unwrap_or(NIL);
+    if let Some(p) = property_named(m, entity, key) {
+        let optional = bag_num(m, p, "optional", 1.0) != 0.0;
+        let v = if io == 0 { NIL } else { m.mem().read_u32(io) };
+        let empty_many = rel::rel_for(m, this, key).is_some_and(|r| r.many) && v != NIL && msg(m, v, "count", &[]) == 0;
+        if !optional && (v == NIL || empty_many) {
+            if err != 0 {
+                let e = validation_error(m, this, key, VALIDATION_MISSING_MANDATORY);
+                m.mem_mut().write_u32(err, e);
+            }
+            return false;
+        }
+    }
+    super::object::custom_validation(m, this, io, key, err)
+}
+
+fn mo_validate_value(m: &mut Machine) {
+    let (this, _sel, io, key, err): (Id, Sel, GuestPtr, Id, GuestPtr) = m.args();
+    let k = to_rust(m, key);
+    let r = validate_property(m, this, io, &k, err);
+    m.ret_bool(r);
+}
+
+fn validate_all(m: &mut Machine, this: Id, err: GuestPtr) -> bool {
+    let entity = m.objc.host::<Managed>(this).map(|d| d.entity).unwrap_or(NIL);
+    let mut names: Vec<String> = attributes(m, entity).into_iter().map(|(n, _)| n).collect();
+    names.extend(rel::relationships(m, entity).into_iter().map(|r| r.name));
+    let cell = m.heap.alloc(8);
+    let mut errors = Vec::new();
+    for name in names {
+        let v = get_key(m, this, &name);
+        m.mem_mut().write_u32(cell, v);
+        m.mem_mut().write_u32(cell + 4, NIL);
+        if !validate_property(m, this, cell, &name, cell + 4) {
+            let e = m.mem().read_u32(cell + 4);
+            if e != NIL {
+                errors.push(e);
+            }
+        }
+    }
+    m.heap.free(cell);
+    if errors.is_empty() {
+        return true;
+    }
+    if err != 0 {
+        let e = if errors.len() == 1 {
+            errors[0]
+        } else {
+            let list = super::array::new_array_autoreleased(m, &errors);
+            let k = get_or_constant(m, "NSDetailedErrors");
+            let d = super::dictionary::new_dict(m, &[(k, list)]);
+            let d = autorelease(m, d);
+            let domain = get_or_constant(m, "NSCocoaErrorDomain");
+            msg_class(m, "NSError", "errorWithDomain:code:userInfo:", &[domain, VALIDATION_MULTIPLE_ERRORS, d])
+        };
+        m.mem_mut().write_u32(err, e);
+    }
+    false
+}
+
+fn mo_validate_for_insert(m: &mut Machine) {
+    let (this, _sel, err): (Id, Sel, GuestPtr) = m.args();
+    let r = validate_all(m, this, err);
+    m.ret_bool(r);
+}
+
+fn mo_validate_for_delete(m: &mut Machine) {
+    let (this, _sel, err): (Id, Sel, GuestPtr) = m.args();
+    match rel::denied(m, &[this]) {
+        Some(name) => {
+            if err != 0 {
+                let e = validation_error(m, this, &name, 1600);
+                m.mem_mut().write_u32(err, e);
+            }
+            m.ret_bool(false);
+        }
+        None => m.ret_bool(true),
+    }
 }
 
 fn fr_with_entity_name(m: &mut Machine) {
@@ -1301,6 +1827,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setTransient:", p_set_transient),
             ("isIndexed", p_indexed),
             ("setIndexed:", p_set_indexed),
+            ("isStoredInExternalRecord", p_external_record),
+            ("setStoredInExternalRecord:", p_set_external_record),
             ("userInfo", p_user_info),
             ("setUserInfo:", p_set_user_info),
             ("copyWithZone:", copy_retain),
@@ -1320,6 +1848,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setDefaultValue:", p_set_default),
             ("valueTransformerName", p_transformer),
             ("setValueTransformerName:", p_set_transformer),
+            ("allowsExternalBinaryDataStorage", p_external_binary),
+            ("setAllowsExternalBinaryDataStorage:", p_set_external_binary),
         ],
     },
     ClassTemplate {
@@ -1399,6 +1929,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initWithManagedObjectModel:", psc_init),
             ("managedObjectModel", psc_model),
             ("addPersistentStoreWithType:configuration:URL:options:error:", psc_add_store),
+            ("persistentStores", psc_stores),
+            ("persistentStoreForURL:", psc_store_for_url),
+            ("removePersistentStore:error:", psc_remove_store),
             ("dealloc", psc_dealloc),
         ],
     },
@@ -1424,6 +1957,17 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("existingObjectWithID:error:", ctx_existing_object_with_id),
             ("obtainPermanentIDsForObjects:error:", ctx_obtain_permanent_ids),
             ("countForFetchRequest:error:", ctx_count),
+            ("undoManager", ctx_undo_manager),
+            ("setUndoManager:", ctx_set_undo_manager),
+            ("concurrencyType", ctx_concurrency_type),
+            ("parentContext", ctx_parent),
+            ("setParentContext:", ctx_set_parent),
+            ("insertedObjects", ctx_inserted_objects),
+            ("updatedObjects", ctx_updated_objects),
+            ("deletedObjects", ctx_deleted_objects),
+            ("registeredObjects", ctx_registered_objects),
+            ("rollback", ctx_rollback),
+            ("refreshObject:mergeChanges:", ctx_refresh),
             ("dealloc", ctx_dealloc),
         ],
     },
@@ -1450,6 +1994,14 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setFetchBatchSize:", fr_set_batch),
             ("includesPropertyValues", fr_includes_values),
             ("setIncludesPropertyValues:", fr_set_includes_values),
+            ("includesPendingChanges", fr_includes_pending),
+            ("setIncludesPendingChanges:", fr_set_includes_pending),
+            ("includesSubentities", fr_includes_sub),
+            ("setIncludesSubentities:", fr_set_includes_sub),
+            ("resultType", fr_result_type),
+            ("setResultType:", fr_set_result_type),
+            ("propertiesToFetch", fr_props_to_fetch),
+            ("setPropertiesToFetch:", fr_set_props_to_fetch),
             ("setEntityName:", fr_set_entity_name),
             ("dealloc", bag_dealloc),
         ],
@@ -1486,6 +2038,13 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isUpdated", mo_is_updated),
             ("isDeleted", mo_is_deleted),
             ("hasChanges", mo_has_changes),
+            ("isFault", mo_is_fault),
+            ("changedValues", mo_changed_values),
+            ("committedValuesForKeys:", mo_committed_values),
+            ("validateValue:forKey:error:", mo_validate_value),
+            ("validateForInsert:", mo_validate_for_insert),
+            ("validateForUpdate:", mo_validate_for_insert),
+            ("validateForDelete:", mo_validate_for_delete),
             ("description", mo_description),
             ("dealloc", mo_dealloc),
         ],
@@ -1529,5 +2088,135 @@ mod object_id_tests {
         assert!(s.starts_with("x-coredata://") && s.contains("/Car/p"), "{s}");
         let err = b.alloc(4);
         assert_eq!(b.msg(ctx, "existingObjectWithID:error:", &[id, err]), car);
+    }
+
+    fn car_stack(b: &mut Bench) -> (u32, u32) {
+        let attr = b.class_msg("NSAttributeDescription", "alloc", &[]);
+        let attr = b.msg(attr, "init", &[]);
+        let n = b.string("name");
+        b.msg(attr, "setName:", &[n]);
+        b.msg(attr, "setAttributeType:", &[700]);
+        b.msg(attr, "setOptional:", &[0]);
+        let entity = b.class_msg("NSEntityDescription", "alloc", &[]);
+        let entity = b.msg(entity, "init", &[]);
+        let name = b.string("Car");
+        b.msg(entity, "setName:", &[name]);
+        let props = b.class_msg("NSArray", "arrayWithObject:", &[attr]);
+        b.msg(entity, "setProperties:", &[props]);
+        let model = b.class_msg("NSManagedObjectModel", "alloc", &[]);
+        let model = b.msg(model, "init", &[]);
+        let ents = b.class_msg("NSArray", "arrayWithObject:", &[entity]);
+        b.msg(model, "setEntities:", &[ents]);
+        let psc = b.class_msg("NSPersistentStoreCoordinator", "alloc", &[]);
+        let psc = b.msg(psc, "initWithManagedObjectModel:", &[model]);
+        let kind = b.string("InMemory");
+        b.msg(psc, "addPersistentStoreWithType:configuration:URL:options:error:", &[kind, 0, 0, 0, 0]);
+        let ctx = b.class_msg("NSManagedObjectContext", "alloc", &[]);
+        let ctx = b.msg(ctx, "init", &[]);
+        b.msg(ctx, "setPersistentStoreCoordinator:", &[psc]);
+        (psc, ctx)
+    }
+
+    fn insert_car(b: &mut Bench, ctx: u32, value: &str) -> u32 {
+        let en = b.string("Car");
+        let car = b.class_msg("NSEntityDescription", "insertNewObjectForEntityForName:inManagedObjectContext:", &[en, ctx]);
+        let v = b.string(value);
+        let k = b.string("name");
+        b.msg(car, "setValue:forKey:", &[v, k]);
+        car
+    }
+
+    fn name_of(b: &mut Bench, o: u32) -> String {
+        let k = b.string("name");
+        let v = b.msg(o, "valueForKey:", &[k]);
+        b.to_string(v).unwrap_or_default()
+    }
+
+    #[test]
+    fn changes_roll_back_to_the_saved_snapshot() {
+        let mut b = Bench::new();
+        let (_psc, ctx) = car_stack(&mut b);
+        let car = insert_car(&mut b, ctx, "Mini");
+        let set = b.msg(ctx, "insertedObjects", &[]);
+        assert_eq!(b.msg(set, "count", &[]), 1);
+        assert_eq!(b.msg(ctx, "save:", &[0]) & 0xff, 1);
+        let k = b.string("name");
+        let v = b.string("Fiat");
+        b.msg(car, "setValue:forKey:", &[v, k]);
+        let set = b.msg(ctx, "updatedObjects", &[]);
+        assert_eq!(b.msg(set, "count", &[]), 1);
+        let changed = b.msg(car, "changedValues", &[]);
+        let got = b.msg(changed, "objectForKey:", &[k]);
+        assert_eq!(b.to_string(got).as_deref(), Some("Fiat"));
+        let committed = b.msg(car, "committedValuesForKeys:", &[0]);
+        let got = b.msg(committed, "objectForKey:", &[k]);
+        assert_eq!(b.to_string(got).as_deref(), Some("Mini"));
+        b.msg(ctx, "rollback", &[]);
+        assert_eq!(name_of(&mut b, car), "Mini");
+        assert_eq!(b.msg(ctx, "hasChanges", &[]) & 0xff, 0);
+        let changed = b.msg(car, "changedValues", &[]);
+        assert_eq!(b.msg(changed, "count", &[]), 0);
+        let fresh = insert_car(&mut b, ctx, "Temp");
+        b.msg(ctx, "rollback", &[]);
+        let set = b.msg(ctx, "insertedObjects", &[]);
+        assert_eq!(b.msg(set, "count", &[]), 0);
+        assert_ne!(fresh, 0);
+    }
+
+    #[test]
+    fn child_contexts_save_into_their_parent() {
+        let mut b = Bench::new();
+        let (_psc, root) = car_stack(&mut b);
+        let child = b.class_msg("NSManagedObjectContext", "alloc", &[]);
+        let child = b.msg(child, "initWithConcurrencyType:", &[2]);
+        assert_eq!(b.msg(child, "concurrencyType", &[]), 2);
+        b.msg(child, "setParentContext:", &[root]);
+        assert_eq!(b.msg(child, "parentContext", &[]), root);
+        insert_car(&mut b, child, "Golf");
+        let n = b.string("Car");
+        let req = b.class_msg("NSFetchRequest", "fetchRequestWithEntityName:", &[n]);
+        assert_eq!(b.msg(root, "countForFetchRequest:error:", &[req, 0]), 0);
+        assert_eq!(b.msg(child, "countForFetchRequest:error:", &[req, 0]), 1);
+        assert_eq!(b.msg(child, "save:", &[0]) & 0xff, 1);
+        let set = b.msg(root, "insertedObjects", &[]);
+        assert_eq!(b.msg(set, "count", &[]), 1);
+        assert_eq!(b.msg(root, "countForFetchRequest:error:", &[req, 0]), 1);
+        b.msg(req, "setIncludesPendingChanges:", &[0]);
+        assert_eq!(b.msg(root, "countForFetchRequest:error:", &[req, 0]), 0);
+        b.msg(req, "setIncludesPendingChanges:", &[1]);
+        assert_eq!(b.msg(root, "save:", &[0]) & 0xff, 1);
+        b.msg(req, "setResultType:", &[4]);
+        let arr = b.msg(root, "executeFetchRequest:error:", &[req, 0]);
+        let num = b.msg(arr, "objectAtIndex:", &[0]);
+        assert_eq!(b.msg(num, "intValue", &[]), 1);
+        b.msg(req, "setResultType:", &[2]);
+        let arr = b.msg(root, "executeFetchRequest:error:", &[req, 0]);
+        let dict = b.msg(arr, "objectAtIndex:", &[0]);
+        let k = b.string("name");
+        let v = b.msg(dict, "objectForKey:", &[k]);
+        assert_eq!(b.to_string(v).as_deref(), Some("Golf"));
+    }
+
+    #[test]
+    fn mandatory_attributes_fail_validation_and_stores_can_be_removed() {
+        let mut b = Bench::new();
+        let (psc, ctx) = car_stack(&mut b);
+        let en = b.string("Car");
+        let car = b.class_msg("NSEntityDescription", "insertNewObjectForEntityForName:inManagedObjectContext:", &[en, ctx]);
+        let err = b.alloc(4);
+        assert_eq!(b.msg(car, "validateForInsert:", &[err]) & 0xff, 0);
+        let e = b.read_u32(err);
+        assert_eq!(b.msg(e, "code", &[]), 1570);
+        let k = b.string("name");
+        let v = b.string("Polo");
+        b.msg(car, "setValue:forKey:", &[v, k]);
+        assert_eq!(b.msg(car, "validateForInsert:", &[err]) & 0xff, 1);
+        let stores = b.msg(psc, "persistentStores", &[]);
+        assert_eq!(b.msg(stores, "count", &[]), 1);
+        let store = b.msg(stores, "objectAtIndex:", &[0]);
+        assert_eq!(b.msg(psc, "removePersistentStore:error:", &[store, 0]) & 0xff, 1);
+        let stores = b.msg(psc, "persistentStores", &[]);
+        assert_eq!(b.msg(stores, "count", &[]), 0);
+        assert_eq!(b.msg(psc, "removePersistentStore:error:", &[store, err]) & 0xff, 0);
     }
 }

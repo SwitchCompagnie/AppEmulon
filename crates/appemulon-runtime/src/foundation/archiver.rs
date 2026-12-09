@@ -17,6 +17,8 @@ pub struct ArchiverData {
     output: Id,
     xml: bool,
     finished: bool,
+    #[serde(default)]
+    secure: bool,
 }
 
 fn new_state(output: Id) -> ArchiverData {
@@ -28,7 +30,24 @@ fn new_state(output: Id) -> ArchiverData {
         output,
         xml: false,
         finished: false,
+        secure: false,
     }
+}
+
+fn requires_secure(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = data(m, this).secure;
+    m.ret_bool(r);
+}
+
+fn set_requires_secure(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, u32) = m.args();
+    data(m, this).secure = v & 0xff != 0;
+}
+
+fn encode_edge_insets(m: &mut Machine) {
+    let (this, _sel, top, left, bottom, right, key): (Id, Sel, f32, f32, f32, f32, Id) = m.args();
+    put(m, this, key, Value::String(geometry(&[top, left, bottom, right])));
 }
 
 fn data(m: &mut Machine, this: Id) -> &mut ArchiverData {
@@ -187,6 +206,13 @@ pub fn encode(m: &mut Machine, this: Id, obj: Id) -> Uid {
     }
     let substitute = if objc::responds_to(m, obj, "replacementObjectForKeyedArchiver:") { msg(m, obj, "replacementObjectForKeyedArchiver:", &[this]) } else { obj };
     let obj2 = if substitute == NIL { obj } else { substitute };
+    if data(m, this).secure {
+        let cls = isa(m, obj2);
+        if !super::coder::adopts_secure_coding(m, cls) {
+            let n = m.objc.class_name(cls).to_string();
+            objc::raise_exception(m, "NSInvalidArgumentException", &format!("Class '{n}' does not adopt NSSecureCoding, which is required when encoding with requiresSecureCoding set."));
+        }
+    }
     let idx = reserve(m, this, obj);
     if obj2 != obj {
         data(m, this).ids.insert(obj2, idx);
@@ -353,6 +379,12 @@ fn encode_value_of_type(m: &mut Machine) {
     put_generic(m, this, v);
 }
 
+fn encode_bytes_unkeyed(m: &mut Machine) {
+    let (this, _sel, p, len): (Id, Sel, GuestPtr, u32) = m.args();
+    let bytes = if p == 0 { Vec::new() } else { m.mem().bytes(p, len).to_vec() };
+    put_generic(m, this, Value::Data(bytes));
+}
+
 fn encode_data_object(m: &mut Machine) {
     let (this, _sel, d): (Id, Sel, Id) = m.args();
     let uid = encode(m, this, d);
@@ -424,11 +456,6 @@ fn encode_rect(m: &mut Machine) {
     put(m, this, key, Value::String(geometry(&[x, y, w, h])));
 }
 
-fn encode_edge_insets(m: &mut Machine) {
-    let (this, _sel, t, l, b, r, key): (Id, Sel, f32, f32, f32, f32, Id) = m.args();
-    put(m, this, key, Value::String(geometry(&[t, l, b, r])));
-}
-
 fn allows_keyed(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     m.ret_bool(true);
@@ -457,6 +484,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("encodeRootObject:", encode_object_unkeyed),
         ("encodeValueOfObjCType:at:", encode_value_of_type),
         ("encodeDataObject:", encode_data_object),
+        ("encodeBytes:length:", encode_bytes_unkeyed),
         ("encodeBool:forKey:", encode_bool),
         ("encodeInt:forKey:", encode_int),
         ("encodeInteger:forKey:", encode_int),
@@ -470,6 +498,8 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("encodeCGRect:forKey:", encode_rect),
         ("encodeUIEdgeInsets:forKey:", encode_edge_insets),
         ("encodeUIOffset:forKey:", encode_point),
+        ("requiresSecureCoding", requires_secure),
+        ("setRequiresSecureCoding:", set_requires_secure),
         ("allowsKeyedCoding", allows_keyed),
         ("dealloc", dealloc),
     ],
@@ -507,5 +537,39 @@ mod tests {
         assert_eq!(f64::from_le_bytes(b.read(slot, 8).try_into().unwrap()), 2.5);
         let got = b.msg(u, "decodeDataObject", &[]);
         assert_eq!(b.data_bytes(got), Some(vec![1, 2, 3]));
+    }
+
+    #[test]
+    fn secure_archives_round_trip_edge_insets_and_allowed_classes() {
+        let mut b = Bench::new();
+        let out = b.class_msg("NSMutableData", "data", &[]);
+        let a = b.class_msg("NSKeyedArchiver", "alloc", &[]);
+        let a = b.msg(a, "initForWritingWithMutableData:", &[out]);
+        assert_eq!(b.msg(a, "requiresSecureCoding", &[]) & 0xff, 0);
+        b.msg(a, "setRequiresSecureCoding:", &[1]);
+        assert_eq!(b.msg(a, "requiresSecureCoding", &[]) & 0xff, 1);
+        let s = b.string("https://example.com/a");
+        let url = b.class_msg("NSURL", "URLWithString:", &[s]);
+        let k_url = b.string("url");
+        b.msg(a, "encodeObject:forKey:", &[url, k_url]);
+        let k_in = b.string("insets");
+        let bits = |f: f32| f.to_bits();
+        b.msg(a, "encodeUIEdgeInsets:forKey:", &[bits(1.0), bits(2.5), bits(3.0), bits(4.0), k_in]);
+        b.msg(a, "finishEncoding", &[]);
+        let u = b.class_msg("NSKeyedUnarchiver", "alloc", &[]);
+        let u = b.msg(u, "initForReadingWithData:", &[out]);
+        b.msg(u, "setRequiresSecureCoding:", &[1]);
+        assert_eq!(b.msg(u, "requiresSecureCoding", &[]) & 0xff, 1);
+        let name = b.cstr("NSURL");
+        let cls = b.call_u32("_objc_getClass", &[name]);
+        let back = b.msg(u, "decodeObjectOfClass:forKey:", &[cls, k_url]);
+        let abs = b.msg(back, "absoluteString", &[]);
+        assert_eq!(b.to_string(abs).as_deref(), Some("https://example.com/a"));
+        let dest = b.alloc(16);
+        let name = b.cstr("decodeUIEdgeInsetsForKey:");
+        let sel = b.call_u32("_sel_registerName", &[name]);
+        b.call("_objc_msgSend_stret", &[dest, u, sel, k_in]);
+        let words: Vec<f32> = b.read(dest, 16).chunks(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+        assert_eq!(words, vec![1.0, 2.5, 3.0, 4.0]);
     }
 }

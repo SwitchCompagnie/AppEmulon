@@ -56,12 +56,29 @@ fn store(m: &mut Machine, o: Id, bytes: &[u8]) {
 }
 
 fn release_buffer(m: &mut Machine, o: Id) {
+    if let Some(block) = m.fw.foundation.data_deallocators.remove(&o) {
+        let (p, l) = ptr_len(m, o);
+        super::array::call_block(m, block, &[p, l]);
+        crate::libc::blocks::release_block(m, block);
+        return;
+    }
     if let Some(x) = m.objc.host::<DataData>(o) {
         if x.owned && x.ptr != 0 {
             let p = x.ptr;
             m.heap.free(p);
         }
     }
+}
+
+fn init_with_bytes_no_copy_deallocator(m: &mut Machine) {
+    let (this, _sel, p, len, block): (Id, Sel, GuestPtr, u32, GuestPtr) = m.args();
+    release_buffer(m, this);
+    m.objc.set_host(this, DataData { ptr: p, len, cap: len, owned: false });
+    if block != 0 {
+        let b = crate::libc::blocks::copy_block(m, block);
+        m.fw.foundation.data_deallocators.insert(this, b);
+    }
+    m.ret_u32(this);
 }
 
 pub fn new_data_of_class(m: &mut Machine, cls: Class, bytes: &[u8]) -> Id {
@@ -449,6 +466,12 @@ fn ensure_cap(m: &mut Machine, this: Id, needed: u32) {
     if owned && p != 0 {
         m.heap.free(p);
     }
+    if !owned {
+        if let Some(block) = m.fw.foundation.data_deallocators.remove(&this) {
+            super::array::call_block(m, block, &[p, l]);
+            crate::libc::blocks::release_block(m, block);
+        }
+    }
     m.objc.set_host(this, DataData { ptr: np, len: l, cap: ncap, owned: true });
 }
 
@@ -573,6 +596,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initWithBytes:length:", init_with_bytes_length),
             ("initWithBytesNoCopy:length:freeWhenDone:", init_with_bytes_no_copy),
             ("initWithBytesNoCopy:length:", init_with_bytes_no_copy_owned),
+            ("initWithBytesNoCopy:length:deallocator:", init_with_bytes_no_copy_deallocator),
             ("initWithData:", init_with_data),
             ("initWithContentsOfFile:", init_with_contents_of_file),
             ("dealloc", dealloc),

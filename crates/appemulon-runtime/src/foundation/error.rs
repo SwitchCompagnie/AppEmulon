@@ -134,6 +134,35 @@ fn localized_recovery_suggestion(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn info_value(m: &mut Machine, key: &str) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let info = msg(m, this, "userInfo", &[]);
+    let r = if info == NIL {
+        NIL
+    } else {
+        let k = super::string::get_or_constant(m, key);
+        msg(m, info, "objectForKey:", &[k])
+    };
+    m.ret_u32(r);
+}
+
+fn recovery_attempter(m: &mut Machine) {
+    info_value(m, "NSRecoveryAttempter");
+}
+
+fn localized_recovery_options(m: &mut Machine) {
+    info_value(m, "NSLocalizedRecoveryOptions");
+}
+
+fn help_anchor(m: &mut Machine) {
+    info_value(m, "NSHelpAnchor");
+}
+
 pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate { class: "NSError", class_methods: &[], instance_methods: &[("localizedFailureReason", localized_failure_reason), ("localizedRecoverySuggestion", localized_recovery_suggestion)] },
+    CategoryTemplate {
+        class: "NSError",
+        class_methods: &[],
+        instance_methods: &[("recoveryAttempter", recovery_attempter), ("localizedRecoveryOptions", localized_recovery_options), ("helpAnchor", help_anchor)],
+    },
 ];

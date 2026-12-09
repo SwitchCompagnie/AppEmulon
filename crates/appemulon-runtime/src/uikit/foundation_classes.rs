@@ -70,7 +70,4 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
         instance_methods: &[("transformedValue:", transformer_transform), ("reverseTransformedValue:", transformer_reverse)],
     },
-    ClassTemplate { name: "NSPipe", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "NSProgress", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "NSFileVersion", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
 ];

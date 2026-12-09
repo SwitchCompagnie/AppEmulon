@@ -405,6 +405,56 @@ fn proxy_abstract(m: &mut Machine) {
     objc::raise_exception(m, "NSInvalidArgumentException", &reason);
 }
 
+fn class_resolve_nothing(m: &mut Machine) {
+    let (_cls, _sel, _wanted): (Class, Sel, Sel) = m.args();
+    m.ret_bool(false);
+}
+
+fn class_for_coder(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = msg(m, this, "class", &[]);
+    m.ret_u32(r);
+}
+
+pub fn validator_selector(key: &str) -> String {
+    let mut chars = key.chars();
+    match chars.next() {
+        Some(c) => format!("validate{}{}:error:", c.to_uppercase(), chars.as_str()),
+        None => "validate:error:".to_string(),
+    }
+}
+
+pub fn custom_validation(m: &mut Machine, this: Id, io: GuestPtr, key: &str, err: GuestPtr) -> bool {
+    let name = validator_selector(key);
+    if !objc::responds_to(m, this, &name) {
+        return true;
+    }
+    let s = objc::sel(m, &name);
+    objc::msg_send(m, this, s, &[io, err]).0 & 0xff != 0
+}
+
+fn validate_value_for_key(m: &mut Machine) {
+    let (this, _sel, io, key, err): (Id, Sel, GuestPtr, Id, GuestPtr) = m.args();
+    let k = to_rust(m, key);
+    let r = custom_validation(m, this, io, &k, err);
+    m.ret_bool(r);
+}
+
+fn validate_value_for_key_path(m: &mut Machine) {
+    let (this, _sel, io, path, err): (Id, Sel, GuestPtr, Id, GuestPtr) = m.args();
+    let p = to_rust(m, path);
+    let (target, last) = match p.rsplit_once('.') {
+        Some((head, last)) => {
+            let h = super::string::new_autoreleased(m, head);
+            (msg(m, this, "valueForKeyPath:", &[h]), last.to_string())
+        }
+        None => (this, p),
+    };
+    let k = super::string::new_autoreleased(m, &last);
+    let r = if target == NIL { true } else { msg(m, target, "validateValue:forKey:error:", &[io, k, err]) & 0xff != 0 };
+    m.ret_bool(r);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "NSProxy",
@@ -466,6 +516,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("release", class_release),
             ("autorelease", class_retain),
             ("copyWithZone:", class_copy_with_zone),
+            ("resolveClassMethod:", class_resolve_nothing),
+            ("resolveInstanceMethod:", class_resolve_nothing),
             ("cancelPreviousPerformRequestsWithTarget:", cancel_previous_perform_all),
             (
                 "cancelPreviousPerformRequestsWithTarget:selector:object:",
@@ -520,6 +572,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("removeObserver:forKeyPath:", remove_observer),
             ("valueForKey:", value_for_key),
             ("setValue:forKey:", set_value_for_key),
+            ("classForCoder", class_for_coder),
+            ("validateValue:forKey:error:", validate_value_for_key),
+            ("validateValue:forKeyPath:error:", validate_value_for_key_path),
         ],
     },
     ClassTemplate {

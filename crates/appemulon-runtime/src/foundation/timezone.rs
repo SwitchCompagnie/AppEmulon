@@ -52,6 +52,22 @@ impl TimeZoneData {
         }
     }
 
+    pub fn dst_offset_at(&self, reference: f64) -> f64 {
+        match &self.zone {
+            Zone::Fixed(_) => 0.0,
+            Zone::Named(tz) => {
+                let unix = (reference + super::date::REFERENCE_EPOCH).floor() as i64;
+                match chrono::DateTime::from_timestamp(unix, 0) {
+                    Some(utc) => {
+                        use chrono_tz::OffsetComponents;
+                        tz.offset_from_utc_datetime(&utc.naive_utc()).dst_offset().num_seconds() as f64
+                    }
+                    None => 0.0,
+                }
+            }
+        }
+    }
+
     pub fn is_dst_at(&self, reference: f64) -> bool {
         match &self.zone {
             Zone::Fixed(_) => false,
@@ -290,6 +306,19 @@ fn is_dst_for_date(m: &mut Machine) {
     m.ret_bool(r);
 }
 
+fn dst_offset_for_date(m: &mut Machine) {
+    let (this, _sel, date): (Id, Sel, Id) = m.args();
+    let t = super::date::interval_of(m, date);
+    let r = data_of(m, this).dst_offset_at(t);
+    m.ret_f64(r);
+}
+
+fn dst_offset(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = data_of(m, this).dst_offset_at(super::date::now_reference());
+    m.ret_f64(r);
+}
+
 fn description(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let d = data_of(m, this);
@@ -395,6 +424,8 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("secondsFromGMTForDate:", seconds_from_gmt_for_date),
         ("isDaylightSavingTime", is_dst),
         ("isDaylightSavingTimeForDate:", is_dst_for_date),
+        ("daylightSavingTimeOffsetForDate:", dst_offset_for_date),
+        ("daylightSavingTimeOffset", dst_offset),
         ("localizedName:locale:", localized_name),
         ("description", description),
         ("isEqual:", is_equal),

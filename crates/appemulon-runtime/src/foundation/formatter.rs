@@ -24,6 +24,37 @@ pub struct DateFormatterData {
     behavior: u32,
     #[serde(default)]
     cf_format: Id,
+    #[serde(default)]
+    relative: bool,
+}
+
+fn relative_pattern(m: &mut Machine, this: Id, t: f64, zone: &timezone::TimeZoneData) -> Option<String> {
+    let d = data(m, this);
+    if !d.relative || d.format.is_some() || d.date_style == 0 {
+        return None;
+    }
+    let time_style = d.time_style;
+    let now = super::date::now_reference();
+    let day = |x: f64| ((x + zone.offset_at(x) as f64) / 86400.0).floor() as i64;
+    let word = match day(t) - day(now) {
+        0 => "Today",
+        1 => "Tomorrow",
+        -1 => "Yesterday",
+        _ => return None,
+    };
+    let time = style_pattern(0, time_style);
+    Some(if time.is_empty() { format!("'{word}'") } else { format!("'{word}' {time}") })
+}
+
+fn set_relative(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    data(m, this).relative = v;
+}
+
+fn get_relative(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = data(m, this).relative;
+    m.ret_bool(r);
 }
 
 fn data(m: &mut Machine, this: Id) -> &mut DateFormatterData {
@@ -554,8 +585,11 @@ fn string_from_date(m: &mut Machine) {
         return;
     }
     let t = super::date::interval_of(m, date);
-    let pattern = effective_format(m, this);
     let zone = zone_of(m, this);
+    let pattern = match relative_pattern(m, this, t, &zone) {
+        Some(p) => p,
+        None => effective_format(m, this),
+    };
     let (a, p) = symbols(m, this);
     let s = format_date(t, &zone, &pattern, &a, &p);
     let r = new_autoreleased(m, &s);
@@ -629,6 +663,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setPMSymbol:", set_pm),
             ("stringFromDate:", string_from_date),
             ("dateFromString:", date_from_string),
+            ("doesRelativeDateFormatting", get_relative),
+            ("setDoesRelativeDateFormatting:", set_relative),
             ("dealloc", dealloc),
         ],
     },

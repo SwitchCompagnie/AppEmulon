@@ -95,6 +95,8 @@ fn primary_keys(class: &str) -> &'static [&'static str] {
     }
 }
 
+const SYNC: &str = "sync";
+const SYNC_ANY: &str = "syna";
 const PREF: &str = "pref";
 const PREF_TAG: &[u8] = b"appemulon-keychain-item:";
 
@@ -125,8 +127,12 @@ fn matches(item: &Dictionary, query: &Dictionary) -> bool {
             return false;
         }
     }
+    let any_sync = matches!(query.get(SYNC), Some(Value::String(s)) if s == SYNC_ANY);
+    if !any_sync && flag(query, SYNC) != flag(item, SYNC) {
+        return false;
+    }
     let fold = flag(query, "m_CaseInsensitive");
-    query.iter().filter(|(k, _)| !is_control(k) && k.as_str() != "v_PersistentRef").all(|(k, v)| match (item.get(k), v) {
+    query.iter().filter(|(k, _)| !is_control(k) && k.as_str() != "v_PersistentRef" && k.as_str() != SYNC).all(|(k, v)| match (item.get(k), v) {
         (Some(Value::String(a)), Value::String(b)) if fold => a.to_lowercase() == b.to_lowercase(),
         (got, _) => got == Some(v),
     })
@@ -548,6 +554,10 @@ fn item_add(m: &mut Machine) {
         }
     };
     let mut d = d;
+    if matches!(d.get(SYNC), Some(Value::String(s)) if s == SYNC_ANY) {
+        m.ret_i32(ERR_PARAM);
+        return;
+    }
     if let Some(ac) = d.get("accc") {
         let Some((prot, flags)) = access_control_parts(ac).filter(|_| !d.contains_key("pdmn")) else {
             m.ret_i32(ERR_PARAM);
@@ -566,7 +576,7 @@ fn item_add(m: &mut Machine) {
     }
     let key: Dictionary = d.iter().filter(|(k, _)| k.as_str() == "class" || primary_keys(&class).contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
     let dup = items(m).iter().any(|it| {
-        primary_keys(&class).iter().all(|k| it.get(*k) == key.get(*k)) && it.get("class") == key.get("class")
+        primary_keys(&class).iter().all(|k| it.get(*k) == key.get(*k)) && it.get("class") == key.get("class") && flag(it, SYNC) == flag(&d, SYNC)
     });
     if dup {
         m.ret_i32(ERR_DUPLICATE);
@@ -757,6 +767,10 @@ sec_constants! {
     k_description => "desc",
     k_comment => "icmt",
     k_access_group => "agrp",
+    k_synchronizable => "sync",
+    k_synchronizable_any => "syna",
+    k_use_no_authentication_ui => "u_NoAuthUI",
+    k_use_operation_prompt => "u_OpPrompt",
     k_accessible => "pdmn",
     k_accessible_always => "dk",
     k_accessible_unlocked => "ak",
@@ -1207,6 +1221,10 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kSecAttrDescription", k_description),
     ("_kSecAttrComment", k_comment),
     ("_kSecAttrAccessGroup", k_access_group),
+    ("_kSecAttrSynchronizable", k_synchronizable),
+    ("_kSecAttrSynchronizableAny", k_synchronizable_any),
+    ("_kSecUseNoAuthenticationUI", k_use_no_authentication_ui),
+    ("_kSecUseOperationPrompt", k_use_operation_prompt),
     ("_kSecAttrAccessible", k_accessible),
     ("_kSecAttrAccessibleAlways", k_accessible_always),
     ("_kSecAttrAccessibleWhenUnlocked", k_accessible_unlocked),
@@ -1315,7 +1333,8 @@ pub const CLASSES: &[ClassTemplate] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::shared_web_password;
+    use super::{matches, shared_web_password, SYNC, SYNC_ANY};
+    use plist::{Dictionary, Value};
 
     #[test]
     fn shared_password_has_four_groups_with_upper_and_digit() {
@@ -1345,5 +1364,28 @@ mod tests {
         assert_ne!(e, 0);
         assert_eq!(b.msg(e, "code", &[]) as i32, -50);
         assert_eq!(b.call_u32("_SecAccessControlCreateWithFlags", &[0, ak, 1 << 5, 0]), 0);
+    }
+
+    #[test]
+    fn synchronizable_items_only_match_queries_that_ask_for_them() {
+        let entry = |sync: Option<Value>| {
+            let mut d = Dictionary::new();
+            d.insert("class".into(), Value::String("genp".into()));
+            d.insert("acct".into(), Value::String("me".into()));
+            if let Some(v) = sync {
+                d.insert(SYNC.into(), v);
+            }
+            d
+        };
+        let local = entry(None);
+        let synced = entry(Some(Value::Boolean(true)));
+        let plain = entry(None);
+        let want_sync = entry(Some(Value::Boolean(true)));
+        let any = entry(Some(Value::String(SYNC_ANY.into())));
+        assert!(matches(&local, &plain));
+        assert!(!matches(&synced, &plain));
+        assert!(matches(&synced, &want_sync));
+        assert!(!matches(&local, &want_sync));
+        assert!(matches(&local, &any) && matches(&synced, &any));
     }
 }

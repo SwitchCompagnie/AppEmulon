@@ -151,6 +151,10 @@ pub struct State {
     pub traces: HashMap<GuestPtr, (GuestPtr, GuestPtr)>,
     #[serde(skip)]
     pub traced: std::collections::HashSet<GuestPtr>,
+    #[serde(default)]
+    pub busy_handlers: HashMap<GuestPtr, (GuestPtr, GuestPtr)>,
+    #[serde(skip)]
+    pub busy_armed: std::collections::HashSet<GuestPtr>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -303,6 +307,8 @@ fn sqlite3_busy_timeout(m: &mut Machine) {
         m.ret_i32(ffi::SQLITE_MISUSE);
         return;
     };
+    m.fw.sqlite.busy_handlers.remove(&h);
+    m.fw.sqlite.busy_armed.remove(&h);
     let rc = unsafe { ffi::sqlite3_busy_timeout(raw, ms) };
     m.ret_i32(rc);
 }
@@ -315,6 +321,8 @@ fn sqlite3_close(m: &mut Machine) {
     };
     m.fw.sqlite.traces.remove(&h);
     m.fw.sqlite.traced.remove(&h);
+    m.fw.sqlite.busy_handlers.remove(&h);
+    m.fw.sqlite.busy_armed.remove(&h);
     let rc = {
         let _active = vfs::enter(m);
         unsafe { ffi::sqlite3_close(db.raw) }
@@ -407,7 +415,7 @@ fn sqlite3_step(m: &mut Machine) {
         return;
     }
     if let Some(db) = m.fw.sqlite.stmts.get(&h).map(|s| s.db) {
-        arm_trace(m, db);
+        arm_hooks(m, db);
     }
     let rc = {
         let _active = vfs::enter(m);
@@ -522,6 +530,53 @@ fn arm_trace(m: &mut Machine, h: GuestPtr) {
         unsafe { ffi::sqlite3_trace(raw, Some(trace_trampoline), h as usize as *mut std::os::raw::c_void) };
         m.fw.sqlite.traced.insert(h);
     }
+}
+
+unsafe extern "C" fn busy_handler_trampoline(arg: *mut std::os::raw::c_void, count: std::os::raw::c_int) -> std::os::raw::c_int {
+    let Some(m) = vfs::machine() else { return 0 };
+    let db = arg as usize as GuestPtr;
+    let Some(&(callback, user)) = m.fw.sqlite.busy_handlers.get(&db) else { return 0 };
+    m.call_guest(callback, &[user, count as u32]).0 as i32
+}
+
+fn arm_busy(m: &mut Machine, h: GuestPtr) {
+    if !m.fw.sqlite.busy_handlers.contains_key(&h) || m.fw.sqlite.busy_armed.contains(&h) {
+        return;
+    }
+    if let Some(raw) = db_raw(m, h) {
+        unsafe { ffi::sqlite3_busy_handler(raw, Some(busy_handler_trampoline), h as usize as *mut std::os::raw::c_void) };
+        m.fw.sqlite.busy_armed.insert(h);
+    }
+}
+
+fn arm_hooks(m: &mut Machine, h: GuestPtr) {
+    arm_trace(m, h);
+    arm_busy(m, h);
+}
+
+fn sqlite3_busy_handler(m: &mut Machine) {
+    let (h, callback, user): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let Some(raw) = db_raw(m, h) else {
+        m.ret_i32(ffi::SQLITE_MISUSE);
+        return;
+    };
+    m.fw.sqlite.busy_armed.remove(&h);
+    if callback == 0 {
+        m.fw.sqlite.busy_handlers.remove(&h);
+        let rc = unsafe { ffi::sqlite3_busy_handler(raw, None, std::ptr::null_mut()) };
+        m.ret_i32(rc);
+        return;
+    }
+    m.fw.sqlite.busy_handlers.insert(h, (callback, user));
+    arm_busy(m, h);
+    m.ret_i32(ffi::SQLITE_OK);
+}
+
+fn sqlite3_sleep(m: &mut Machine) {
+    let (ms,): (i32,) = m.args();
+    let ms = ms.max(0);
+    crate::libc::time::sleep_for(m, std::time::Duration::from_millis(ms as u64));
+    m.ret_i32(ms);
 }
 
 fn sqlite3_trace(m: &mut Machine) {
@@ -781,7 +836,7 @@ fn sqlite3_exec(m: &mut Machine) {
     };
     let s = CString::new(m.mem().cstr_bytes(sql).to_vec()).unwrap_or_default();
     let mut err: *mut std::os::raw::c_char = std::ptr::null_mut();
-    arm_trace(m, h);
+    arm_hooks(m, h);
     let _active = vfs::enter(m);
     let rc = if callback == 0 {
         unsafe { ffi::sqlite3_exec(raw, s.as_ptr(), None, std::ptr::null_mut(), &mut err) }
@@ -1078,7 +1133,7 @@ fn sqlite3_get_table(m: &mut Machine) {
         return;
     };
     let s = CString::new(m.mem().cstr_bytes(sql).to_vec()).unwrap_or_default();
-    arm_trace(m, h);
+    arm_hooks(m, h);
     let mut table: *mut *mut std::os::raw::c_char = std::ptr::null_mut();
     let mut rows = 0;
     let mut cols = 0;
@@ -1176,6 +1231,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_sqlite3_open_v2", sqlite3_open_v2),
     ("_sqlite3_open", sqlite3_open),
     ("_sqlite3_busy_timeout", sqlite3_busy_timeout),
+    ("_sqlite3_busy_handler", sqlite3_busy_handler),
+    ("_sqlite3_sleep", sqlite3_sleep),
     ("_sqlite3_trace", sqlite3_trace),
     ("_sqlite3_last_insert_rowid", sqlite3_last_insert_rowid),
     ("_sqlite3_bind_blob", sqlite3_bind_blob),

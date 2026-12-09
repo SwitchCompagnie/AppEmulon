@@ -43,7 +43,46 @@ pub struct CoderData {
     delegate: Id,
     #[serde(default)]
     generic: std::collections::HashMap<usize, u32>,
+    #[serde(default)]
+    secure: bool,
 }
+
+pub fn adopts_secure_coding(m: &mut Machine, cls: Class) -> bool {
+    responds_to(m, cls, "supportsSecureCoding") && msg(m, cls, "supportsSecureCoding", &[]) & 0xff != 0
+}
+
+fn fail_unarchive(m: &mut Machine, reason: &str) -> ! {
+    objc::raise_exception(m, "NSInvalidUnarchiveOperationException", reason)
+}
+
+fn fn_requires_secure(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<CoderData>(this).is_some_and(|d| d.secure);
+    m.ret_bool(r);
+}
+
+fn fn_set_requires_secure(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, u32) = m.args();
+    if let Some(d) = m.objc.host_mut::<CoderData>(this) {
+        d.secure = v & 0xff != 0;
+    }
+}
+
+fn supports_secure_coding(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    m.ret_bool(true);
+}
+
+macro_rules! secure_classes {
+    ($($name:expr),* $(,)?) => {
+        &[$(CategoryTemplate { class: $name, class_methods: &[("supportsSecureCoding", supports_secure_coding)], instance_methods: &[] }),*]
+    };
+}
+
+pub const SECURE_CODING_CATEGORIES: &[CategoryTemplate] = secure_classes!(
+    "NSString", "NSArray", "NSDictionary", "NSSet", "NSOrderedSet", "NSNumber", "NSValue", "NSData", "NSDate", "NSURL", "NSNull", "NSUUID", "NSIndexSet",
+    "NSError", "NSLocale", "NSTimeZone", "NSCalendar", "NSDateComponents", "NSAttributedString", "NSCharacterSet", "NSSortDescriptor",
+);
 
 fn varint(b: &[u8], o: &mut usize) -> Result<u64, String> {
     let mut v = 0u64;
@@ -215,7 +254,7 @@ pub fn new_coder(m: &mut Machine, class: &str, archive: Archive, owner: Id, exte
     let o = objc::alloc_object(m, cls);
     m.objc.set_host(
         o,
-        CoderData { archive, decoded: vec![None; n], stack: vec![root], owner, externals, extra: Vec::new(), buffers: Vec::new(), delegate: NIL, generic: Default::default() },
+        CoderData { archive, decoded: vec![None; n], stack: vec![root], owner, externals, extra: Vec::new(), buffers: Vec::new(), delegate: NIL, generic: Default::default(), secure: false },
     );
     o
 }
@@ -317,6 +356,10 @@ pub fn decode_index(m: &mut Machine, c: Id, i: usize) -> Id {
     let Some(cls) = cls else {
         m.crash(&format!("archived object of class {} cannot be decoded: the class is not implemented", classes.join(" / ")));
     };
+    if data(m, c).secure && !adopts_secure_coding(m, cls) {
+        let name = m.objc.class_name(cls).to_string();
+        fail_unarchive(m, &format!("The data couldn’t be read because it isn’t in the correct format. Class '{name}' does not adopt NSSecureCoding."));
+    }
     let obj = msg(m, cls, "alloc", &[]);
     data(m, c).decoded[i] = Some(obj);
     data(m, c).stack.push(i);
@@ -615,6 +658,28 @@ fn decode_object_unkeyed(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn decode_bytes_unkeyed(m: &mut Machine) {
+    let (this, _sel, len_out): (Id, Sel, GuestPtr) = m.args();
+    let Some(k) = next_generic_key(m, this) else { return unkeyed(m) };
+    let bytes = match value(m, this, &k) {
+        Some(Val::Data(d)) => d,
+        _ => {
+            if len_out != 0 {
+                m.mem_mut().write_u32(len_out, 0);
+            }
+            m.ret_u32(0);
+            return;
+        }
+    };
+    let p = m.heap.alloc((bytes.len() as u32).max(1));
+    m.mem_mut().write_bytes(p, &bytes);
+    data(m, this).buffers.push(p);
+    if len_out != 0 {
+        m.mem_mut().write_u32(len_out, bytes.len() as u32);
+    }
+    m.ret_u32(p);
+}
+
 fn decode_data_object(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let Some(k) = next_generic_key(m, this) else { return unkeyed(m) };
@@ -741,7 +806,7 @@ fn init_for_reading(m: &mut Machine) {
             let root = archive.root;
             m.objc.set_host(
                 this,
-                CoderData { archive, decoded: vec![None; n], stack: vec![root], owner: NIL, externals: Vec::new(), extra: Vec::new(), buffers: Vec::new(), delegate: NIL, generic: Default::default() },
+                CoderData { archive, decoded: vec![None; n], stack: vec![root], owner: NIL, externals: Vec::new(), extra: Vec::new(), buffers: Vec::new(), delegate: NIL, generic: Default::default(), secure: false },
             );
             m.ret_u32(this);
         }
@@ -867,6 +932,7 @@ const CODER_METHODS: &[(&str, crate::HostFn)] = &[
     ("requiresSecureCoding", bool_no),
     ("decodeObject", decode_object_unkeyed),
     ("decodeDataObject", decode_data_object),
+    ("decodeBytesWithReturnedLength:", decode_bytes_unkeyed),
     ("decodeValueOfObjCType:at:", decode_value_of_type),
     ("dealloc", coder_dealloc),
 ];
@@ -884,6 +950,8 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[("unarchiveObjectWithData:", unarchive_with_data), ("unarchiveObjectWithFile:", unarchive_with_file), ("setClass:forClassName:", set_class_for_class_name), ("classForClassName:", class_for_class_name)],
         instance_methods: &[
             ("initForReadingWithData:", init_for_reading),
+            ("requiresSecureCoding", fn_requires_secure),
+            ("setRequiresSecureCoding:", fn_set_requires_secure),
             ("finishDecoding", finish_decoding),
             ("setDelegate:", set_delegate),
             ("delegate", delegate),
@@ -897,10 +965,29 @@ pub const CLASSES: &[ClassTemplate] = &[
     },
 ];
 
-fn decode_object_of_class(m: &mut Machine) {
-    let (this, _sel, _cls, key): (Id, Sel, Class, Id) = m.args();
+fn decode_checked(m: &mut Machine, allowed: Vec<Class>) {
+    let (this, _sel, _arg, key): (Id, Sel, Id, Id) = m.args();
     let r = msg(m, this, "decodeObjectForKey:", &[key]);
+    let secure = m.objc.host::<CoderData>(this).is_some_and(|d| d.secure);
+    if secure && r != NIL && !allowed.iter().any(|c| msg(m, r, "isKindOfClass:", &[*c]) & 0xff != 0) {
+        let k = if key == NIL { String::new() } else { super::string::to_rust(m, key) };
+        let got = m.objc.class_name(isa(m, r)).to_string();
+        let names: Vec<String> = allowed.iter().map(|c| m.objc.class_name(*c).to_string()).collect();
+        fail_unarchive(m, &format!("value for key '{k}' was of unexpected class '{got}'. Allowed classes are '{{({})}}'.", names.join(", ")));
+    }
     m.ret_u32(r);
+}
+
+fn decode_object_of_class(m: &mut Machine) {
+    let (_this, _sel, cls): (Id, Sel, Class) = m.args();
+    let allowed = if cls == NIL { Vec::new() } else { vec![cls] };
+    decode_checked(m, allowed);
+}
+
+fn decode_object_of_classes(m: &mut Machine) {
+    let (_this, _sel, set): (Id, Sel, Id) = m.args();
+    let allowed = if set == NIL { Vec::new() } else { super::set::items_of(m, set) };
+    decode_checked(m, allowed);
 }
 
 fn awake_after_using_coder(m: &mut Machine) {
@@ -912,7 +999,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate {
         class: "NSCoder",
         class_methods: &[],
-        instance_methods: &[("decodeObjectOfClass:forKey:", decode_object_of_class), ("decodeObjectOfClasses:forKey:", decode_object_of_class)],
+        instance_methods: &[("decodeObjectOfClass:forKey:", decode_object_of_class), ("decodeObjectOfClasses:forKey:", decode_object_of_classes)],
     },
     CategoryTemplate { class: "NSObject", class_methods: &[], instance_methods: &[("awakeAfterUsingCoder:", awake_after_using_coder)] },
 ];

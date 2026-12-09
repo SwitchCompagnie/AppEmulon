@@ -635,11 +635,55 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate { class: "NSDecimalNumber", class_methods: &[("decimalNumberWithString:locale:", decimal_with_string_locale)], instance_methods: &[] },
     CategoryTemplate { class: "NSNumber", class_methods: &[], instance_methods: &[("initWithLong:", number_init_long)] },
     CategoryTemplate { class: "NSDecimalNumber", class_methods: &[("notANumber", not_a_number)], instance_methods: &[] },
+    CategoryTemplate {
+        class: "NSDecimalNumber",
+        class_methods: &[("maximumDecimalNumber", decimal_maximum), ("minimumDecimalNumber", decimal_minimum)],
+        instance_methods: &[("decimalNumberByMultiplyingByPowerOf10:", decimal_power_of_10)],
+    },
 ];
 
 fn number_init_long(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, i32) = m.args();
     let r = msg(m, this, "initWithInt:", &[v as u32]);
+    m.ret_u32(r);
+}
+
+const DECIMAL_MAX: f64 = 3.402_823_669_209_384_6e165;
+const DECIMAL_MIN_MAGNITUDE: f64 = 1e-128;
+
+fn decimal_extreme(m: &mut Machine, v: f64) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let o = objc::alloc_object(m, cls);
+    m.objc.set_host(o, NumberData::Double(v));
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn decimal_maximum(m: &mut Machine) {
+    decimal_extreme(m, DECIMAL_MAX);
+}
+
+fn decimal_minimum(m: &mut Machine) {
+    decimal_extreme(m, -DECIMAL_MAX);
+}
+
+fn decimal_power_of_10(m: &mut Machine) {
+    let (this, _sel, power): (Id, Sel, i32) = m.args();
+    let power = power as i16 as i32;
+    let a = number_of(m, this).map(|n| n.as_f64()).unwrap_or(0.0);
+    let v = a * 10f64.powi(power);
+    if a.is_nan() {
+        let r = make(m, this, NumberData::Double(f64::NAN));
+        m.ret_u32(r);
+        return;
+    }
+    if v.abs() > DECIMAL_MAX {
+        objc::raise_exception(m, "NSDecimalNumberOverflowException", "NSDecimalNumber overflow exception");
+    }
+    if v != 0.0 && v.abs() < DECIMAL_MIN_MAGNITUDE {
+        objc::raise_exception(m, "NSDecimalNumberUnderflowException", "NSDecimalNumber underflow exception");
+    }
+    let r = make(m, this, NumberData::Double(v));
     m.ret_u32(r);
 }
 

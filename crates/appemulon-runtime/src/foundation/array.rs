@@ -1010,9 +1010,18 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("indexesOfObjectsPassingTest:", array_indexes_passing),
             ("enumerateObjectsWithOptions:usingBlock:", array_enumerate_options),
             ("sortedArrayUsingComparator:", array_sorted_comparator),
+            ("sortedArrayWithOptions:usingComparator:", array_sorted_options_comparator),
         ],
     },
-    CategoryTemplate { class: "NSMutableArray", class_methods: &[], instance_methods: &[("sortUsingComparator:", array_sort_comparator)] },
+    CategoryTemplate {
+        class: "NSMutableArray",
+        class_methods: &[],
+        instance_methods: &[
+            ("sortUsingComparator:", array_sort_comparator),
+            ("sortWithOptions:usingComparator:", array_sort_options_comparator),
+            ("replaceObjectsAtIndexes:withObjects:", mutable_replace_at_indexes),
+        ],
+    },
     CategoryTemplate { class: "NSArray", class_methods: &[], instance_methods: &[("objectAtIndexedSubscript:", array_subscript)] },
     CategoryTemplate { class: "NSMutableArray", class_methods: &[], instance_methods: &[("setObject:atIndexedSubscript:", array_set_subscript)] },
     CategoryTemplate {
@@ -1110,6 +1119,37 @@ fn array_sort_comparator(m: &mut Machine) {
     let tmp = super::array::new_array(m, &items);
     msg(m, this, "setArray:", &[tmp]);
     objc::release(m, tmp);
+}
+
+fn array_sorted_options_comparator(m: &mut Machine) {
+    let (this, _sel, _opts, block): (Id, Sel, u32, GuestPtr) = m.args();
+    let items = sorted_by_block(m, this, block);
+    let r = super::array::new_array_autoreleased(m, &items);
+    m.ret_u32(r);
+}
+
+fn array_sort_options_comparator(m: &mut Machine) {
+    let (this, _sel, _opts, block): (Id, Sel, u32, GuestPtr) = m.args();
+    let items = sorted_by_block(m, this, block);
+    let tmp = super::array::new_array(m, &items);
+    msg(m, this, "setArray:", &[tmp]);
+    objc::release(m, tmp);
+}
+
+fn mutable_replace_at_indexes(m: &mut Machine) {
+    let (this, _sel, set, objects): (Id, Sel, Id, Id) = m.args();
+    let idx = indexes(m, set);
+    let objs = if objects == NIL { Vec::new() } else { super::array::items_of(m, objects) };
+    if idx.len() != objs.len() {
+        objc::raise_exception(m, "NSInvalidArgumentException", &format!("-[NSMutableArray replaceObjectsAtIndexes:withObjects:]: count of array ({}) differs from count of index set ({})", objs.len(), idx.len()));
+    }
+    let count = msg(m, this, "count", &[]);
+    if let Some(bad) = idx.iter().find(|i| **i >= count) {
+        objc::raise_exception(m, "NSRangeException", &format!("-[NSMutableArray replaceObjectsAtIndexes:withObjects:]: index {bad} beyond bounds [0 .. {}]", count.wrapping_sub(1)));
+    }
+    for (i, o) in idx.into_iter().zip(objs) {
+        msg(m, this, "replaceObjectAtIndex:withObject:", &[i, o]);
+    }
 }
 
 const NOT_FOUND: u32 = 0x7fff_ffff;
