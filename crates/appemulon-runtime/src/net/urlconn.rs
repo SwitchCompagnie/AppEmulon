@@ -81,7 +81,9 @@ pub fn build_request(m: &mut Machine, req: Id) -> Result<http::Request, Failure>
     if !body.is_empty() && method.eq_ignore_ascii_case("POST") && !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("Content-Type")) {
         headers.push(("Content-Type".into(), "application/x-www-form-urlencoded".into()));
     }
-    Ok(http::Request { url, method: if method.is_empty() { "GET".into() } else { method }, headers, body, timeout, user_agent: http::user_agent(m), follow_redirects: true, verify: true, ask_trust: false, ask_auth: false })
+    let method = if method.is_empty() { "GET".to_string() } else { method };
+    super::trace(m, || format!("{method} {url} ({} bytes)", body.len()));
+    Ok(http::Request { url, method, headers, body, timeout, user_agent: http::user_agent(m), follow_redirects: true, verify: true, ask_trust: false, ask_auth: false })
 }
 
 fn cookie_header(m: &mut Machine, req: Id) -> Option<String> {
@@ -129,6 +131,7 @@ fn headers_dict(m: &mut Machine, headers: &[(String, String)]) -> Id {
 }
 
 pub fn response_object(m: &mut Machine, head: &Head) -> Id {
+    super::trace(m, || format!("{} {}", head.status, head.url));
     let url = nsurl(m, &head.url);
     let url = objc::retain(m, url);
     let ctype = head.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Content-Type")).map(|(_, v)| v.clone());
@@ -155,6 +158,7 @@ pub fn response_object(m: &mut Machine, head: &Head) -> Id {
 }
 
 pub fn error_object(m: &mut Machine, f: &Failure) -> Id {
+    super::trace(m, || format!("error {} {}", f.code, f.url));
     let cls = objc::class_named(m, "NSError");
     let domain = crate::foundation::string::new_string(m, "NSURLErrorDomain");
     let mut pairs = vec![(get_or_constant(m, "NSLocalizedDescription"), new_autoreleased(m, &f.text))];

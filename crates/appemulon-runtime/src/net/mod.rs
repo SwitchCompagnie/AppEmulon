@@ -30,6 +30,13 @@ pub fn enabled(m: &Machine) -> bool {
     m.options.network
 }
 
+pub fn trace(m: &Machine, line: impl FnOnce() -> String) {
+    if m.options.trace {
+        crate::libc::write_stderr(format!("[trace]   net {}
+", line()).as_bytes());
+    }
+}
+
 pub enum Wait {
     Ready,
     TimedOut,

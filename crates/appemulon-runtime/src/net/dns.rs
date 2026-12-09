@@ -135,17 +135,22 @@ pub fn lookup(m: &mut Machine, host: &str) -> Option<Result<Vec<IpAddr>, i32>> {
             _ => None,
         });
         if fresh != Some(false) {
+            super::trace(m, || format!("resolve {host} -> {r:?}"));
             return Some(r);
         }
     }
     cache.start(host);
     let watched = cache.clone();
     let name = host.to_string();
-    match super::wait(m, "a host name lookup", Some(LIMIT), move |_| watched.ready(&name).is_some()) {
+    let r = match super::wait(m, "a host name lookup", Some(LIMIT), move |_| watched.ready(&name).is_some()) {
         Wait::Ready => cache.poll(host),
         Wait::TimedOut => Some(Err(EAI_AGAIN)),
         Wait::Blocked => None,
+    };
+    if let Some(r) = &r {
+        super::trace(m, || format!("resolve {host} -> {r:?}"));
     }
+    r
 }
 
 pub fn gethostbyname(m: &mut Machine, name: &str, af: i32) {

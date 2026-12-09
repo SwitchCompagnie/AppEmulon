@@ -613,8 +613,14 @@ pub fn open(m: &mut Machine, s: Id) -> bool {
         return true;
     }
     let (job, len) = match build_request(m, s) {
-        Ok((req, len)) => (Job::start(req), len),
-        Err(f) => (Job::failed(f), 0),
+        Ok((req, len)) => {
+            crate::net::trace(m, || format!("{} {} (stream)", req.method, req.url));
+            (Job::start(req), len)
+        }
+        Err(f) => {
+            crate::net::trace(m, || format!("error {} {} (stream)", f.code, f.url));
+            (Job::failed(f), 0)
+        }
     };
     if let Some(n) = net(m, s) {
         n.armed = true;

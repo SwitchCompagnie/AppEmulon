@@ -375,7 +375,9 @@ pub fn connect(m: &mut Machine, fd: i32, addr: GuestPtr, len: u32) {
         (AF_INET6, SocketAddr::V4(v)) => SocketAddr::V6(SocketAddrV6::new(v.ip().to_ipv6_mapped(), v.port(), 0, 0)),
         (_, a) => a,
     };
-    match start_connect(&h, to) {
+    let started = start_connect(&h, to);
+    super::trace(m, || format!("connect {to} -> {started:?}"));
+    match started {
         Err(e) => fail(m, e),
         Ok(false) => m.ret_i32(0),
         Ok(true) if nonblocking => fail(m, EINPROGRESS),

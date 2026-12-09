@@ -397,8 +397,22 @@ fn string_with_characters_length(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn shares_immutable(m: &Machine, cls: Class, other: Id) -> bool {
+    if other == NIL || m.objc.class_named("NSString") != Some(cls) {
+        return false;
+    }
+    let ocls = isa(m, other);
+    ocls == constant_string_class(m) || (m.objc.host::<StringData>(other).is_some() && !is_mutable_class(m, ocls))
+}
+
 fn string_with_string(m: &mut Machine) {
     let (cls, _sel, other): (Class, Sel, Id) = m.args();
+    if shares_immutable(m, cls, other) {
+        objc::retain(m, other);
+        let r = autorelease(m, other);
+        m.ret_u32(r);
+        return;
+    }
     let s = to_rust(m, other);
     let r = make_result(m, cls, &s);
     m.ret_u32(r);
@@ -406,6 +420,13 @@ fn string_with_string(m: &mut Machine) {
 
 fn init_with_string(m: &mut Machine) {
     let (this, _sel, other): (Id, Sel, Id) = m.args();
+    let cls = isa(m, this);
+    if shares_immutable(m, cls, other) {
+        free_object(m, this);
+        let r = objc::retain(m, other);
+        m.ret_u32(r);
+        return;
+    }
     let s = to_rust(m, other);
     let r = init_in_place(m, this, s);
     m.ret_u32(r);
@@ -1677,6 +1698,23 @@ pub const CLASSES: &[ClassTemplate] = &[
 #[cfg(test)]
 mod tilde_tests {
     use crate::testbench::Bench;
+
+    #[test]
+    fn copies_of_immutable_strings_are_the_same_object() {
+        let mut b = Bench::new();
+        let s = b.string("com.example.app");
+        let r = b.class_msg("NSString", "stringWithString:", &[s]);
+        assert_eq!(r, s);
+        let a = b.class_msg("NSString", "alloc", &[]);
+        let r = b.msg(a, "initWithString:", &[s]);
+        assert_eq!(r, s);
+        let mutable = b.class_msg("NSMutableString", "stringWithString:", &[s]);
+        assert_ne!(mutable, s);
+        assert_eq!(b.to_string(mutable).unwrap(), "com.example.app");
+        let copy = b.class_msg("NSString", "stringWithString:", &[mutable]);
+        assert_ne!(copy, mutable);
+        assert_eq!(b.to_string(copy).unwrap(), "com.example.app");
+    }
 
     #[test]
     fn tilde_paths_use_the_sandbox_home() {

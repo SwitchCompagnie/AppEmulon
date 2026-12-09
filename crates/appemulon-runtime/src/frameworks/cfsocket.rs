@@ -482,7 +482,12 @@ pub(crate) fn new_socket_stream(m: &mut Machine, class: &str, net: Option<super:
 
 pub(crate) fn socket_pair(m: &mut Machine, read: GuestPtr, write: GuestPtr, target: Option<(crate::net::link::Target, Option<(i32, crate::net::sock::HostSock)>)>) -> (Id, Id) {
     let (link, fd) = match target {
-        Some((t, fd)) => (Some(crate::net::link::Link::new(t)), fd),
+        Some((t, fd)) => {
+            if let crate::net::link::Target::Host(h, port) = &t {
+                crate::net::trace(m, || format!("stream to {h}:{port}"));
+            }
+            (Some(crate::net::link::Link::new(t)), fd)
+        }
         None => (None, None),
     };
     let mut out = (NIL, NIL);

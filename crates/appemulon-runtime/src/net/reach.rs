@@ -38,6 +38,7 @@ fn flags_for_address(m: &Machine, addr: GuestPtr) -> u32 {
 
 pub fn create_with_address(m: &mut Machine, addr: GuestPtr) -> Id {
     let flags = flags_for_address(m, addr);
+    super::trace(m, || format!("reachability for address -> flags {flags:#x}"));
     new_target(m, flags)
 }
 
@@ -47,6 +48,7 @@ pub fn create_with_name(m: &mut Machine, name: &str) -> Id {
     if super::dns::literal(&lower).is_none() && lower != "localhost" {
         m.fw.net.dns.begin(&lower);
     }
+    super::trace(m, || format!("reachability for {name} -> flags {flags:#x}"));
     new_target(m, flags)
 }
 

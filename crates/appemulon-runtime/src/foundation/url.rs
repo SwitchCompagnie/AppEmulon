@@ -643,6 +643,12 @@ fn request_with_url_cache(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn init_empty_request(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.objc.set_host(this, RequestData { url: NIL, method: "GET".into(), headers: Vec::new(), body: NIL, body_stream: NIL, extra: RequestExtra::default(), timeout: 60.0 });
+    m.ret_u32(this);
+}
+
 fn init_request(m: &mut Machine) {
     let (this, _sel, url): (Id, Sel, Id) = m.args();
     let url = objc::retain(m, url);
@@ -1146,6 +1152,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("requestWithURL:cachePolicy:timeoutInterval:", request_with_url_cache),
         ],
         instance_methods: &[
+            ("init", init_empty_request),
             ("initWithURL:", init_request),
             ("initWithURL:cachePolicy:timeoutInterval:", init_request_cache),
             ("URL", request_url),
@@ -1477,5 +1484,30 @@ mod relative_tests {
             assert_eq!(resolve_relative(r, base), want, "{r}");
         }
         assert_eq!(resolve_relative("api/v1", "http://host.com"), "http://host.com/api/v1");
+    }
+}
+
+#[cfg(test)]
+mod request_tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn plain_init_request_keeps_later_settings() {
+        let mut b = Bench::new();
+        let r = b.class_msg("NSMutableURLRequest", "alloc", &[]);
+        let r = b.msg(r, "init", &[]);
+        assert_eq!(b.msg(r, "URL", &[]), 0);
+        let m = b.msg(r, "HTTPMethod", &[]);
+        assert_eq!(b.to_string(m).unwrap(), "GET");
+        let s = b.string("http://example.com/a?b=1");
+        let u = b.class_msg("NSURL", "URLWithString:", &[s]);
+        b.msg(r, "setURL:", &[u]);
+        let post = b.string("POST");
+        b.msg(r, "setHTTPMethod:", &[post]);
+        let got = b.msg(r, "URL", &[]);
+        let text = b.msg(got, "absoluteString", &[]);
+        assert_eq!(b.to_string(text).unwrap(), "http://example.com/a?b=1");
+        let m = b.msg(r, "HTTPMethod", &[]);
+        assert_eq!(b.to_string(m).unwrap(), "POST");
     }
 }
