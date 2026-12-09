@@ -259,6 +259,7 @@ fn view_dealloc(m: &mut Machine) {
     super::gesture::view_forget(m, this);
     super::view::view_forget(m, this);
     super::controls::button_forget(m, this);
+    super::tint::forget(m, this);
     super::ext_forget(m, this);
     free_object(m, this);
 }
@@ -851,6 +852,11 @@ fn responder_is_first(m: &mut Machine) {
     m.ret_bool(r);
 }
 
+fn responder_bool_yes(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(true);
+}
+
 fn responder_bool_no(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     m.ret_bool(false);
@@ -1229,6 +1235,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("touchesEnded:withEvent:", responder_forward),
             ("touchesCancelled:withEvent:", responder_forward),
             ("canBecomeFirstResponder", responder_bool_no),
+            ("canResignFirstResponder", responder_bool_yes),
             ("becomeFirstResponder", responder_become),
             ("resignFirstResponder", responder_resign),
             ("isFirstResponder", responder_is_first),
@@ -1516,6 +1523,15 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         ("convertRect:toWindow:", convert_rect_to_window),
     ],
 },
+    CategoryTemplate {
+    class: "UIWindow",
+    class_methods: &[],
+    instance_methods: &[
+        ("convertRect:fromWindow:", convert_rect_from_window),
+        ("convertPoint:toWindow:", convert_point_to_window),
+        ("convertPoint:fromWindow:", convert_point_from_window),
+    ],
+},
     CategoryTemplate { class: "UIView", class_methods: &[], instance_methods: &[("isDescendantOfView:", view_is_descendant)] },
     CategoryTemplate { class: "UIView", class_methods: &[], instance_methods: &[("contentStretch", view_content_stretch), ("setContentStretch:", view_set_content_stretch)] },
 ];
@@ -1662,6 +1678,29 @@ fn convert_rect_to_window(m: &mut Machine) {
     let sel = objc::sel(m, "convertRect:toView:");
     let imp = m.objc.lookup_imp(objc::isa(m, this), sel).unwrap_or(0);
     objc::call_imp(m, imp, &[dest, this, sel, r.x.to_bits(), r.y.to_bits(), r.w.to_bits(), r.h.to_bits(), win]);
+}
+
+fn forward_stret(m: &mut Machine, dest: GuestPtr, this: Id, sel: &str, args: &[u32]) {
+    let sel = objc::sel(m, sel);
+    let imp = m.objc.lookup_imp(objc::isa(m, this), sel).unwrap_or(0);
+    let mut all = vec![dest, this, sel];
+    all.extend_from_slice(args);
+    objc::call_imp(m, imp, &all);
+}
+
+fn convert_rect_from_window(m: &mut Machine) {
+    let (dest, (this, _sel, r, win)): (GuestPtr, (Id, Sel, Rect, Id)) = m.args_stret();
+    forward_stret(m, dest, this, "convertRect:fromView:", &[r.x.to_bits(), r.y.to_bits(), r.w.to_bits(), r.h.to_bits(), win]);
+}
+
+fn convert_point_to_window(m: &mut Machine) {
+    let (dest, (this, _sel, p, win)): (GuestPtr, (Id, Sel, Point, Id)) = m.args_stret();
+    forward_stret(m, dest, this, "convertPoint:toView:", &[p.x.to_bits(), p.y.to_bits(), win]);
+}
+
+fn convert_point_from_window(m: &mut Machine) {
+    let (dest, (this, _sel, p, win)): (GuestPtr, (Id, Sel, Point, Id)) = m.args_stret();
+    forward_stret(m, dest, this, "convertPoint:fromView:", &[p.x.to_bits(), p.y.to_bits(), win]);
 }
 
 fn view_is_descendant(m: &mut Machine) {

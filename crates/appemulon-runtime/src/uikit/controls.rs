@@ -679,7 +679,18 @@ fn tvc_dealloc(m: &mut Machine) {
     super_call(m, "UIViewController", this, "dealloc", &[]);
 }
 
-pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate { class: "UIControl", class_methods: &[], instance_methods: &[("sendActionsForControlEvents:", send_actions_for), ("actionsForTarget:forControlEvent:", actions_for_target)] },
+pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate { class: "UIControl", class_methods: &[], instance_methods: &[("sendActionsForControlEvents:", send_actions_for), ("actionsForTarget:forControlEvent:", actions_for_target), ("allControlEvents", control_all_events)] },
+    CategoryTemplate {
+        class: "UIButton",
+        class_methods: &[],
+        instance_methods: &[
+            ("setAttributedTitle:forState:", button_set_attributed_title),
+            ("attributedTitleForState:", button_attributed_title_for_state),
+            ("currentAttributedTitle", button_current_attributed_title),
+            ("buttonType", button_type),
+            ("titleColorForState:", button_title_color_for_state),
+        ],
+    },
     CategoryTemplate {
         class: "UIButton",
         class_methods: &[],
@@ -1851,8 +1862,18 @@ fn button_draw_rect(m: &mut Machine) {
         msg_send(m, bg, s, &[b.x.to_bits(), b.y.to_bits(), b.w.to_bits(), b.h.to_bits(), 0, fade.to_bits()]);
     }
     let (iw, ih) = if img != NIL { image_points(m, img) } else { (0.0, 0.0) };
-    let text = if title != NIL { to_rust(m, title) } else { String::new() };
-    let font = if label != NIL { label_font_of(m, label) } else { NIL };
+    let attributed = attributed_title_pick(m, this, state);
+    let (attr_font, attr_color) = attributed_style(m, attributed);
+    let text = if attributed != NIL {
+        let s = msg(m, attributed, "string", &[]);
+        if s == NIL { String::new() } else { to_rust(m, s) }
+    } else if title != NIL {
+        to_rust(m, title)
+    } else {
+        String::new()
+    };
+    let tcolor = if attributed != NIL { attr_color } else { tcolor };
+    let font = if attr_font != NIL { attr_font } else if label != NIL { label_font_of(m, label) } else { NIL };
     let font = if font == NIL { bold_font(m, 15.0) } else { font };
     let ts = if text.is_empty() { super::geometry::Size::default() } else { super::strings::text_size(m, &text, font) };
     let total = iw + ts.w;
@@ -1877,7 +1898,13 @@ fn button_draw_rect(m: &mut Machine) {
         msg_send(m, img, s, &[x.to_bits(), y.to_bits(), iw.to_bits(), ih.to_bits(), 0, fade.to_bits()]);
     }
     if !text.is_empty() {
-        let c = if tcolor != NIL { color_of(m, tcolor) } else { default_title_color(ty, highlighted) };
+        let c = if tcolor != NIL {
+            color_of(m, tcolor)
+        } else if attributed != NIL {
+            ColorData { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
+        } else {
+            default_title_color(ty, highlighted)
+        };
         let r = Rect::new(x0 + iw + title_dx, place(ts.h) + title_dy, ts.w + 1.0, ts.h);
         let shadow = state_pick(&lay.shadow_colors, state);
         if shadow != NIL {
@@ -1890,6 +1917,71 @@ fn button_draw_rect(m: &mut Machine) {
         crate::frameworks::cg::set_fill_rgba(m, ctx, [c.r, c.g, c.b, c.a * fade]);
         super::strings::draw_text_block(m, ctx, &text, font, r, 0, 1, true);
     }
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct AttributedTitles(Vec<(u32, Id)>);
+
+fn attributed_title_pick(m: &Machine, this: Id, state: u32) -> Id {
+    super::ext_get::<AttributedTitles>(m, this).map(|a| state_pick(&a.0, state)).unwrap_or(NIL)
+}
+
+fn attributed_style(m: &mut Machine, attributed: Id) -> (Id, Id) {
+    if attributed == NIL || msg(m, attributed, "length", &[]) == 0 {
+        return (NIL, NIL);
+    }
+    let attrs = msg(m, attributed, "attributesAtIndex:effectiveRange:", &[0, 0]);
+    (super::text_attributes::font_of(m, attrs), super::text_attributes::color_of(m, attrs))
+}
+
+fn button_set_attributed_title(m: &mut Machine) {
+    let (this, _sel, title, state): (Id, Sel, Id, u32) = m.args();
+    let title = if title == NIL { NIL } else { msg(m, title, "copy", &[]) };
+    let old = set_state_value(&mut super::ext::<AttributedTitles>(m, this).0, state, title);
+    if let Some(o) = old {
+        objc::release(m, o);
+    }
+    super::view::set_needs_display(m, this);
+}
+
+fn button_attributed_title_for_state(m: &mut Machine) {
+    let (this, _sel, state): (Id, Sel, u32) = m.args();
+    let r = super::ext_get::<AttributedTitles>(m, this).and_then(|a| a.0.iter().find(|(s, _)| *s == state).map(|x| x.1)).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn button_current_attributed_title(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let state = control_state(m, this);
+    let r = attributed_title_pick(m, this, state);
+    m.ret_u32(r);
+}
+
+fn button_type(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = control_data(m, this).button_type;
+    m.ret_i32(r);
+}
+
+fn button_title_color_for_state(m: &mut Machine) {
+    let (this, _sel, state): (Id, Sel, u32) = m.args();
+    let (picked, ty) = {
+        let d = control_data(m, this);
+        (state_pick(&d.title_colors, state), d.button_type)
+    };
+    let r = if picked != NIL {
+        picked
+    } else {
+        let cls = objc::class_named(m, "UIColor");
+        make_color(m, cls, default_title_color(ty, state == 1))
+    };
+    m.ret_u32(r);
+}
+
+fn control_all_events(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = control_data(m, this).targets.iter().fold(0, |acc, t| acc | t.2);
+    m.ret_u32(r);
 }
 
 fn bold_font(m: &mut Machine, size: f32) -> Id {
@@ -1978,6 +2070,9 @@ fn control_dealloc(m: &mut Machine) {
         all.extend(d.title_colors.iter().map(|x| x.1));
         all.push(d.title_label);
         all.push(d.image_view);
+        if let Some(a) = super::ext_take::<AttributedTitles>(m, this) {
+            all.extend(a.0.iter().map(|x| x.1));
+        }
         crate::foundation::util::release_all(m, &all);
     }
     let s = objc::sel(m, "dealloc");

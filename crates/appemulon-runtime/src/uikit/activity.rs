@@ -26,6 +26,8 @@ struct ActivityData {
     excluded: Id,
     handler: GuestPtr,
     copy_index: Option<i32>,
+    #[serde(default)]
+    items_handler: GuestPtr,
 }
 
 fn vc_super(m: &mut Machine, this: Id, sel: &str, args: &[u32]) -> u32 {
@@ -136,6 +138,21 @@ fn did_appear(m: &mut Machine) {
     objc::release(m, sheet);
 }
 
+fn items_handler(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<ActivityData>(m, this).items_handler;
+    m.ret_u32(r);
+}
+
+fn set_items_handler(m: &mut Machine) {
+    let (this, _sel, b): (Id, Sel, GuestPtr) = m.args();
+    let b = if b == 0 { 0 } else { copy_block(m, b) };
+    let old = std::mem::replace(&mut ext::<ActivityData>(m, this).items_handler, b);
+    if old != 0 {
+        release_block(m, old);
+    }
+}
+
 fn clicked(m: &mut Machine) {
     let (this, _sel, _sheet, index): (Id, Sel, Id, i32) = m.args();
     let copy = ext_get::<ActivityData>(m, this).and_then(|d| d.copy_index) == Some(index);
@@ -155,6 +172,11 @@ fn clicked(m: &mut Machine) {
         let invoke = m.mem().read_u32(h + 12);
         m.call_guest(invoke, &[h, kind, copy as u32]);
     }
+    let ih = ext_get::<ActivityData>(m, this).map(|d| d.items_handler).unwrap_or(0);
+    if ih != 0 {
+        let invoke = m.mem().read_u32(ih + 12);
+        m.call_guest(invoke, &[ih, kind, copy as u32, NIL, NIL]);
+    }
     objc::release(m, this);
 }
 
@@ -165,6 +187,9 @@ fn dealloc(m: &mut Machine) {
         objc::release(m, d.excluded);
         if d.handler != 0 {
             release_block(m, d.handler);
+        }
+        if d.items_handler != 0 {
+            release_block(m, d.items_handler);
         }
     }
     vc_super(m, this, "dealloc", &[]);
@@ -220,6 +245,8 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("setExcludedActivityTypes:", set_excluded),
         ("completionHandler", handler),
         ("setCompletionHandler:", set_handler),
+        ("completionWithItemsHandler", items_handler),
+        ("setCompletionWithItemsHandler:", set_items_handler),
         ("loadView", load_view),
         ("viewDidAppear:", did_appear),
         ("actionSheet:clickedButtonAtIndex:", clicked),

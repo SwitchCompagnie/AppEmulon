@@ -14,6 +14,10 @@ pub(crate) struct Accessibility {
     pub(crate) element: Option<bool>,
     pub(crate) traits: u64,
     pub(crate) language: Id,
+    #[serde(default)]
+    pub(crate) elements_hidden: bool,
+    #[serde(default)]
+    pub(crate) view_is_modal: bool,
 }
 
 fn acc(m: &mut Machine, this: Id) -> &mut Accessibility {
@@ -75,6 +79,28 @@ fn set_acc_element(m: &mut Machine) {
     acc(m, this).element = Some(v);
 }
 
+fn set_elements_hidden(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    acc(m, this).elements_hidden = v;
+}
+
+fn elements_hidden(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<Accessibility>(m, this).is_some_and(|a| a.elements_hidden);
+    m.ret_bool(r);
+}
+
+fn set_view_is_modal(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    acc(m, this).view_is_modal = v;
+}
+
+fn view_is_modal(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<Accessibility>(m, this).is_some_and(|a| a.view_is_modal);
+    m.ret_bool(r);
+}
+
 fn acc_element(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let explicit = super::ext_get::<Accessibility>(m, this).and_then(|a| a.element);
@@ -110,6 +136,10 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("isAccessibilityElement", acc_element),
             ("setAccessibilityTraits:", set_acc_traits),
             ("accessibilityTraits", acc_traits),
+            ("setAccessibilityElementsHidden:", set_elements_hidden),
+            ("accessibilityElementsHidden", elements_hidden),
+            ("setAccessibilityViewIsModal:", set_view_is_modal),
+            ("accessibilityViewIsModal", view_is_modal),
         ],
     },
 ];

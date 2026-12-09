@@ -54,6 +54,14 @@ pub struct Geom {
     pub compositing_filter: Id,
     #[serde(default)]
     pub actions: Id,
+    #[serde(default)]
+    pub anchor_z: f32,
+    #[serde(default)]
+    pub draws_async: bool,
+    #[serde(default)]
+    pub needs_layout: bool,
+    #[serde(default)]
+    pub presents_with_transaction: bool,
 }
 
 pub const UNIT_RECT: Rect = Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
@@ -136,8 +144,208 @@ impl Default for Geom {
             background_filters: NIL,
             compositing_filter: NIL,
             actions: NIL,
+            anchor_z: 0.0,
+            draws_async: false,
+            needs_layout: false,
+            presents_with_transaction: false,
         }
     }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct TextLayer {
+    string: Id,
+    font: Id,
+    size: f32,
+    color: Id,
+    alignment: String,
+    wrapped: bool,
+    truncation: String,
+}
+
+impl Default for TextLayer {
+    fn default() -> Self {
+        TextLayer { string: NIL, font: NIL, size: 36.0, color: NIL, alignment: "natural".to_string(), wrapped: false, truncation: "none".to_string() }
+    }
+}
+
+fn text_layer(m: &mut Machine, layer: Id) -> &mut TextLayer {
+    ext::<TextLayer>(m, layer)
+}
+
+fn text_changed(m: &mut Machine, layer: Id) {
+    msg(m, layer, "setNeedsDisplay", &[]);
+}
+
+pub fn alignment_of_mode(mode: &str) -> i32 {
+    match mode {
+        "center" => 1,
+        "right" => 2,
+        _ => 0,
+    }
+}
+
+fn text_string(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = text_layer(m, this).string;
+    m.ret_u32(r);
+}
+
+fn text_set_string(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = if v == NIL { NIL } else { msg(m, v, "copy", &[]) };
+    let old = std::mem::replace(&mut text_layer(m, this).string, v);
+    objc::release(m, old);
+    text_changed(m, this);
+}
+
+fn text_font(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = text_layer(m, this).font;
+    m.ret_u32(r);
+}
+
+fn text_set_font(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = objc::retain(m, v);
+    let old = std::mem::replace(&mut text_layer(m, this).font, v);
+    objc::release(m, old);
+    text_changed(m, this);
+}
+
+fn text_font_size(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = text_layer(m, this).size;
+    m.ret_f32(r);
+}
+
+fn text_set_font_size(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    text_layer(m, this).size = v;
+    text_changed(m, this);
+}
+
+fn text_foreground(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = text_layer(m, this).color;
+    m.ret_u32(r);
+}
+
+fn text_set_foreground(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = objc::retain(m, v);
+    let old = std::mem::replace(&mut text_layer(m, this).color, v);
+    objc::release(m, old);
+    text_changed(m, this);
+}
+
+fn string_property(m: &mut Machine, v: Id) -> Option<String> {
+    if v == NIL {
+        None
+    } else {
+        Some(crate::foundation::string::to_rust(m, v))
+    }
+}
+
+fn text_alignment(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = text_layer(m, this).alignment.clone();
+    let r = crate::foundation::string::new_autoreleased(m, &s);
+    m.ret_u32(r);
+}
+
+fn text_set_alignment(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let s = string_property(m, v).unwrap_or_else(|| "natural".to_string());
+    text_layer(m, this).alignment = s;
+    text_changed(m, this);
+}
+
+fn text_wrapped(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = text_layer(m, this).wrapped;
+    m.ret_bool(r);
+}
+
+fn text_set_wrapped(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    text_layer(m, this).wrapped = v;
+    text_changed(m, this);
+}
+
+fn text_truncation(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = text_layer(m, this).truncation.clone();
+    let r = crate::foundation::string::new_autoreleased(m, &s);
+    m.ret_u32(r);
+}
+
+fn text_set_truncation(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let s = string_property(m, v).unwrap_or_else(|| "none".to_string());
+    text_layer(m, this).truncation = s;
+    text_changed(m, this);
+}
+
+fn font_name_of(m: &mut Machine, font: Id) -> String {
+    if font == NIL {
+        return "Helvetica".to_string();
+    }
+    if objc::is_kind_of(m, font, "NSString") {
+        return crate::foundation::string::to_rust(m, font);
+    }
+    if let Some(f) = m.objc.host::<super::font::FontData>(font) {
+        return f.name.clone();
+    }
+    "Helvetica".to_string()
+}
+
+fn text_draw(m: &mut Machine) {
+    let (this, _sel, ctx): (Id, Sel, Id) = m.args();
+    let (string, font, size, color, alignment, wrapped) = {
+        let t = text_layer(m, this);
+        (t.string, t.font, t.size, t.color, t.alignment.clone(), t.wrapped)
+    };
+    if string == NIL || ctx == NIL {
+        return;
+    }
+    let attributed = objc::is_kind_of(m, string, "NSAttributedString");
+    let (text, run_font, run_color) = if attributed {
+        let s = msg(m, string, "string", &[]);
+        let text = if s == NIL { String::new() } else { crate::foundation::string::to_rust(m, s) };
+        let attrs = if msg(m, string, "length", &[]) > 0 { msg(m, string, "attributesAtIndex:effectiveRange:", &[0, 0]) } else { NIL };
+        (text, super::text_attributes::font_of(m, attrs), super::text_attributes::color_of(m, attrs))
+    } else {
+        (crate::foundation::string::to_rust(m, string), NIL, NIL)
+    };
+    let ui_font = if run_font != NIL {
+        run_font
+    } else {
+        let name = font_name_of(m, font);
+        let n = crate::foundation::string::new_autoreleased(m, &name);
+        msg_class(m, "UIFont", "fontWithName:size:", &[n, size.to_bits()])
+    };
+    let c = if run_color != NIL {
+        super::color::color_of(m, run_color)
+    } else if color != NIL {
+        super::color::color_of(m, color)
+    } else {
+        super::color::ColorData { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    };
+    crate::frameworks::cg::set_fill_rgba(m, ctx, [c.r, c.g, c.b, c.a]);
+    let b = geom(m, this).map(|g| g.bounds).unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
+    super::strings::draw_text_block(m, ctx, &text, ui_font, b, alignment_of_mode(&alignment), if wrapped { 0 } else { 1 }, false);
+}
+
+fn text_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(t) = super::ext_take::<TextLayer>(m, this) {
+        crate::foundation::util::release_all(m, &[t.string, t.font, t.color]);
+    }
+    let s = objc::sel(m, "dealloc");
+    let cls = objc::class_named(m, "CALayer");
+    let imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
+    objc::call_imp(m, imp, &[this, s]);
 }
 
 pub fn geom(m: &Machine, layer: Id) -> Option<&Geom> {
@@ -437,6 +645,107 @@ fn set_double_sided(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, bool) = m.args();
     g(m, this).double_sided = v;
     redisplay_owner(m, this);
+}
+
+fn anchor_z(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = g(m, this).anchor_z;
+    m.ret_f32(r);
+}
+
+fn set_anchor_z(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    g(m, this).anchor_z = v;
+    redisplay_owner(m, this);
+}
+
+fn draws_async(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = g(m, this).draws_async;
+    m.ret_bool(r);
+}
+
+fn set_draws_async(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    g(m, this).draws_async = v;
+}
+
+fn presents_with_transaction(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = g(m, this).presents_with_transaction;
+    m.ret_bool(r);
+}
+
+fn set_presents_with_transaction(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    g(m, this).presents_with_transaction = v;
+}
+
+fn contents_are_flipped(m: &mut Machine) {
+    m.ret_bool(false);
+}
+
+fn needs_layout(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let v = view_of(m, this);
+    let r = if v != NIL { super::view::view_data(m, v).is_some_and(|d| d.needs_layout) } else { g(m, this).needs_layout };
+    m.ret_bool(r);
+}
+
+fn set_needs_layout(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let v = view_of(m, this);
+    if v != NIL {
+        super::view::set_needs_layout(m, v);
+    } else {
+        g(m, this).needs_layout = true;
+    }
+}
+
+pub fn layout_layer_tree(m: &mut Machine, layer: Id) {
+    let v = view_of(m, layer);
+    if v != NIL {
+        super::view::layout_tree(m, v);
+        return;
+    }
+    if std::mem::take(&mut g(m, layer).needs_layout) {
+        msg(m, layer, "layoutSublayers", &[]);
+    }
+    let subs: Vec<Id> = g(m, layer).sublayers.iter().map(|(c, _)| *c).collect();
+    for s in subs {
+        layout_layer_tree(m, s);
+    }
+}
+
+fn layout_if_needed(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    layout_layer_tree(m, this);
+}
+
+fn layout_sublayers(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let d = if view_of(m, this) != NIL { NIL } else { g(m, this).delegate };
+    if d != NIL && objc::responds_to(m, d, "layoutSublayersOfLayer:") {
+        msg(m, d, "layoutSublayersOfLayer:", &[this]);
+    }
+}
+
+fn set_sublayers(m: &mut Machine) {
+    let (this, _sel, arr): (Id, Sel, Id) = m.args();
+    ensure(m, this);
+    let new = if arr == NIL { Vec::new() } else { crate::foundation::array::items_of(m, arr) };
+    for c in &new {
+        objc::retain(m, *c);
+    }
+    let cur = msg(m, this, "sublayers", &[]);
+    let old = if cur == NIL { Vec::new() } else { crate::foundation::array::items_of(m, cur) };
+    for c in old {
+        msg(m, c, "removeFromSuperlayer", &[]);
+    }
+    for c in new {
+        insert(m, this, c, None);
+        objc::release(m, c);
+    }
 }
 
 fn sublayer_transform(m: &mut Machine) {
@@ -920,6 +1229,21 @@ pub const METHODS: &[(&str, crate::HostFn)] = &[
     ("setCompositingFilter:", set_compositing_filter),
     ("actions", actions),
     ("setActions:", set_actions),
+    ("anchorPointZ", anchor_z),
+    ("setAnchorPointZ:", set_anchor_z),
+    ("drawsAsynchronously", draws_async),
+    ("setDrawsAsynchronously:", set_draws_async),
+    ("contentsAreFlipped", contents_are_flipped),
+    ("needsLayout", needs_layout),
+    ("setNeedsLayout", set_needs_layout),
+    ("layoutIfNeeded", layout_if_needed),
+    ("layoutSublayers", layout_sublayers),
+    ("setSublayers:", set_sublayers),
+];
+
+pub const EAGL_METHODS: &[(&str, crate::HostFn)] = &[
+    ("presentsWithTransaction", presents_with_transaction),
+    ("setPresentsWithTransaction:", set_presents_with_transaction),
 ];
 
 pub const CLASS_METHODS: &[(&str, crate::HostFn)] = &[("layer", class_layer)];
@@ -940,7 +1264,30 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("setEndPoint:", gr_set_end),
     ],
 },
-    ClassTemplate { name: "CATextLayer", superclass: Some("CALayer"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate {
+        name: "CATextLayer",
+        superclass: Some("CALayer"),
+        class_methods: &[],
+        instance_methods: &[
+            ("string", text_string),
+            ("setString:", text_set_string),
+            ("font", text_font),
+            ("setFont:", text_set_font),
+            ("fontSize", text_font_size),
+            ("setFontSize:", text_set_font_size),
+            ("foregroundColor", text_foreground),
+            ("setForegroundColor:", text_set_foreground),
+            ("alignmentMode", text_alignment),
+            ("setAlignmentMode:", text_set_alignment),
+            ("isWrapped", text_wrapped),
+            ("wrapped", text_wrapped),
+            ("setWrapped:", text_set_wrapped),
+            ("truncationMode", text_truncation),
+            ("setTruncationMode:", text_set_truncation),
+            ("drawInContext:", text_draw),
+            ("dealloc", text_dealloc),
+        ],
+    },
 ];
 
 

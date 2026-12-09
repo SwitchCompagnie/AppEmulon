@@ -89,11 +89,17 @@ pub const CLASSES: &[crate::objc::ClassTemplate] = &[
 }
 ];
 
+fn maximum_frames_per_second(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_i32(60);
+}
+
 pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate {
         class: "UIScreen",
         class_methods: &[],
         instance_methods: &[
+            ("maximumFramesPerSecond", maximum_frames_per_second),
             ("currentMode", screen_current_mode),
             ("setCurrentMode:", screen_set_mode),
             ("preferredMode", screen_current_mode),

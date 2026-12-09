@@ -131,6 +131,10 @@ fn present(m: &mut Machine, this: Id, vc: Id, animated: bool, completion: GuestP
         crate::foundation::runloop::call_block_later(m, completion, &[]);
         return;
     }
+    if links(m, vc).presentation == 7 && super::popover::present_adapted(m, this, vc) {
+        crate::foundation::runloop::call_block_later(m, completion, &[]);
+        return;
+    }
     let mine = loaded_view(m, this);
     let win = if mine != NIL { window_of(m, mine) } else { NIL };
     let win = if win == NIL { m.fw.uikit.key_window } else { win };
@@ -168,6 +172,10 @@ fn dismiss(m: &mut Machine, this: Id, animated: bool, completion: GuestPtr) {
     }
     if links(m, p).presented != NIL {
         dismiss(m, p, false, 0);
+    }
+    if super::popover::dismiss_adapted(m, p) {
+        crate::foundation::runloop::call_block_later(m, completion, &[]);
+        return;
     }
     if objc::is_kind_of(m, p, "UIAlertController") {
         super::alert_dialog::remove(m, p);
@@ -394,13 +402,23 @@ macro_rules! link_int {
 
 link_bool!(wants_full_screen, set_wants_full_screen, full_screen);
 link_bool!(hides_bottom, set_hides_bottom, hides_bottom);
-link_bool!(is_editing, set_editing_plain, editing);
+fn is_editing(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = links(m, this).editing;
+    m.ret_bool(r);
+}
+
+fn set_editing_forward(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    msg(m, this, "setEditing:animated:", &[v as u32, 0]);
+}
 link_int!(transition_style, set_transition_style, transition);
 link_int!(presentation_style, set_presentation_style, presentation);
 
 fn set_editing(m: &mut Machine) {
     let (this, _sel, v, _animated): (Id, Sel, bool, bool) = m.args();
     links(m, this).editing = v;
+    editing_changed(m, this, v);
 }
 
 pub fn title_changed(m: &mut Machine, vc: Id, title: Id) {
@@ -489,7 +507,7 @@ pub const METHODS: &[(&str, crate::HostFn)] = &[
     ("hidesBottomBarWhenPushed", hides_bottom),
     ("setHidesBottomBarWhenPushed:", set_hides_bottom),
     ("isEditing", is_editing),
-    ("setEditing:", set_editing_plain),
+    ("setEditing:", set_editing_forward),
     ("setEditing:animated:", set_editing),
     ("modalTransitionStyle", transition_style),
     ("setModalTransitionStyle:", set_transition_style),
@@ -501,12 +519,161 @@ pub const METHODS: &[(&str, crate::HostFn)] = &[
 struct ControllerExtras {
     toolbar_items: Id,
     popover_size: Option<(f32, f32)>,
+    #[serde(default)]
+    preferred_size: Option<(f32, f32)>,
+    #[serde(default)]
+    edit_item: Id,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PresentationFlags {
+    extended_opaque: bool,
+    defines_context: bool,
+    provides_transition_style: bool,
+    adjusts_insets: bool,
+    moving_from: bool,
+    moving_to: bool,
+}
+
+impl Default for PresentationFlags {
+    fn default() -> Self {
+        PresentationFlags { extended_opaque: false, defines_context: false, provides_transition_style: false, adjusts_insets: true, moving_from: false, moving_to: false }
+    }
+}
+
+fn flags(m: &mut Machine, vc: Id) -> &mut PresentationFlags {
+    super::ext::<PresentationFlags>(m, vc)
+}
+
+pub fn set_moving(m: &mut Machine, vc: Id, from: bool, to: bool) {
+    if vc != NIL {
+        let f = flags(m, vc);
+        f.moving_from = from;
+        f.moving_to = to;
+    }
 }
 
 pub fn controller_forget(m: &mut Machine, vc: Id) {
+    super::popover::forget_controller(m, vc);
     if let Some(c) = super::ext_take::<ControllerExtras>(m, vc) {
         objc::release(m, c.toolbar_items);
+        if c.edit_item != NIL {
+            msg(m, c.edit_item, "setTarget:", &[NIL]);
+            objc::release(m, c.edit_item);
+        }
     }
+}
+
+macro_rules! flag_accessors {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = flags(m, this).$field;
+            m.ret_bool(r);
+        }
+
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, bool) = m.args();
+            flags(m, this).$field = v;
+        }
+    };
+}
+
+flag_accessors!(extended_opaque, set_extended_opaque, extended_opaque);
+flag_accessors!(defines_context, set_defines_context, defines_context);
+flag_accessors!(provides_transition_style, set_provides_transition_style, provides_transition_style);
+flag_accessors!(adjusts_insets, set_adjusts_insets, adjusts_insets);
+
+fn moving_from_parent(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = flags(m, this).moving_from;
+    m.ret_bool(r);
+}
+
+fn moving_to_parent(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = flags(m, this).moving_to;
+    m.ret_bool(r);
+}
+
+fn preferred_content_size(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let (w, h) = super::ext_get::<ControllerExtras>(m, this).and_then(|c| c.preferred_size).unwrap_or((0.0, 0.0));
+    m.mem_mut().write_f32(dest, w);
+    m.mem_mut().write_f32(dest + 4, h);
+}
+
+fn set_preferred_content_size(m: &mut Machine) {
+    let (this, _sel, w, h): (Id, Sel, f32, f32) = m.args();
+    let e = super::ext::<ControllerExtras>(m, this);
+    let changed = e.preferred_size != Some((w, h));
+    e.preferred_size = Some((w, h));
+    e.popover_size = Some((w, h));
+    let parent = ext_get::<VcLinks>(m, this).map(|l| l.parent).unwrap_or(NIL);
+    if changed && parent != NIL && objc::responds_to(m, parent, "preferredContentSizeDidChangeForChildContentContainer:") {
+        msg(m, parent, "preferredContentSizeDidChangeForChildContentContainer:", &[this]);
+    }
+}
+
+fn edit_item_title(m: &mut Machine, editing: bool) -> Id {
+    crate::foundation::string::get_or_constant(m, if editing { "Done" } else { "Edit" })
+}
+
+fn edit_button_item(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let existing = super::ext_get::<ControllerExtras>(m, this).map(|c| c.edit_item).unwrap_or(NIL);
+    if existing != NIL {
+        m.ret_u32(existing);
+        return;
+    }
+    let editing = links(m, this).editing;
+    let title = edit_item_title(m, editing);
+    let action = objc::sel(m, "_toggleEditing:");
+    let item = msg_class(m, "UIBarButtonItem", "alloc", &[]);
+    let item = msg(m, item, "initWithTitle:style:target:action:", &[title, if editing { 2 } else { 1 }, this, action]);
+    super::ext::<ControllerExtras>(m, this).edit_item = item;
+    m.ret_u32(item);
+}
+
+fn toggle_editing(m: &mut Machine) {
+    let (this, _sel, _sender): (Id, Sel, Id) = m.args();
+    let editing = links(m, this).editing;
+    msg(m, this, "setEditing:animated:", &[(!editing) as u32, 1]);
+}
+
+pub fn editing_changed(m: &mut Machine, vc: Id, editing: bool) {
+    let item = super::ext_get::<ControllerExtras>(m, vc).map(|c| c.edit_item).unwrap_or(NIL);
+    if item != NIL {
+        let title = edit_item_title(m, editing);
+        msg(m, item, "setTitle:", &[title]);
+        msg(m, item, "setStyle:", &[if editing { 2 } else { 1 }]);
+    }
+}
+
+fn transition_between(m: &mut Machine) {
+    let (this, _sel, from, to, duration, options, animations, completion): (Id, Sel, Id, Id, f64, u32, GuestPtr, GuestPtr) = m.args();
+    let is_child = |m: &mut Machine, c: Id| c != NIL && ext_get::<VcLinks>(m, c).is_some_and(|l| l.parent == this);
+    if !is_child(m, from) || !is_child(m, to) {
+        objc::raise_exception(m, "NSInvalidArgumentException", "Children view controllers must have a common parent view controller when calling -[UIViewController transitionFromViewController:toViewController:duration:options:animations:completion:]");
+    }
+    let fv = view_of(m, from);
+    let container = super::view::view_data(m, fv).map(|d| d.superview).unwrap_or(NIL);
+    let tv = view_of(m, to);
+    let visible = container != NIL && window_of(m, container) != NIL;
+    if visible {
+        appear(m, to, true, duration > 0.0);
+        disappear(m, from, true, duration > 0.0);
+    }
+    if container != NIL {
+        msg(m, container, "insertSubview:aboveSubview:", &[tv, fv]);
+    }
+    super::animation::run_block_animations(m, duration, 0.0, options, animations, 0);
+    remove_from_superview(m, fv);
+    if visible {
+        disappear(m, from, false, duration > 0.0);
+        appear(m, to, false, duration > 0.0);
+    }
+    super::animation::schedule_completion(m, duration, completion);
 }
 
 fn set_toolbar_items_inner(m: &mut Machine, this: Id, items: Id) {
@@ -584,6 +751,27 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         ],
     },
     CategoryTemplate { class: "UIViewController", class_methods: &[], instance_methods: &[("nibName", vc_nib_name), ("nibBundle", vc_nib_bundle)] },
+    CategoryTemplate {
+        class: "UIViewController",
+        class_methods: &[],
+        instance_methods: &[
+            ("extendedLayoutIncludesOpaqueBars", extended_opaque),
+            ("setExtendedLayoutIncludesOpaqueBars:", set_extended_opaque),
+            ("definesPresentationContext", defines_context),
+            ("setDefinesPresentationContext:", set_defines_context),
+            ("providesPresentationContextTransitionStyle", provides_transition_style),
+            ("setProvidesPresentationContextTransitionStyle:", set_provides_transition_style),
+            ("automaticallyAdjustsScrollViewInsets", adjusts_insets),
+            ("setAutomaticallyAdjustsScrollViewInsets:", set_adjusts_insets),
+            ("isMovingFromParentViewController", moving_from_parent),
+            ("isMovingToParentViewController", moving_to_parent),
+            ("preferredContentSize", preferred_content_size),
+            ("setPreferredContentSize:", set_preferred_content_size),
+            ("editButtonItem", edit_button_item),
+            ("_toggleEditing:", toggle_editing),
+            ("transitionFromViewController:toViewController:duration:options:animations:completion:", transition_between),
+        ],
+    },
 ];
 
 fn vc_nib_name(m: &mut Machine) {

@@ -4,6 +4,7 @@ use super::view::{add_subview, bounds_of, set_frame, to_window, view_data, windo
 use super::{ext, ext_get, ext_take};
 use crate::objc::{self, msg, CategoryTemplate, ClassTemplate, Id, Sel, NIL};
 use crate::Machine;
+use appemulon_cpu::GuestPtr;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Guide {
@@ -193,6 +194,46 @@ pub fn release(m: &mut Machine, vc: Id) {
     }
 }
 
+fn owning_controller(m: &Machine, v: Id) -> Id {
+    let mut cur = v;
+    while cur != NIL {
+        match view_data(m, cur) {
+            Some(d) if d.controller != NIL => return d.controller,
+            Some(d) => cur = d.superview,
+            None => return NIL,
+        }
+    }
+    NIL
+}
+
+pub fn safe_area_insets(m: &mut Machine, v: Id) -> (f32, f32, f32, f32) {
+    if v == NIL || window_of(m, v) == NIL {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+    let r = interface_rect_of(m, v);
+    let vc = owning_controller(m, v);
+    let (top_edge, bottom_edge) = if vc != NIL && loaded_view(m, vc) != NIL {
+        let host = interface_rect_of(m, loaded_view(m, vc));
+        let top = length(m, vc, true);
+        let bottom = length(m, vc, false);
+        (host.y + top, host.y + host.h - bottom)
+    } else {
+        let top = if m.fw.uikit.status_bar_hidden { 0.0 } else { 20.0 };
+        (top, interface_height(m))
+    };
+    let top = (top_edge - r.y).clamp(0.0, r.h.max(0.0));
+    let bottom = (r.y + r.h - bottom_edge).clamp(0.0, r.h.max(0.0));
+    (top, 0.0, bottom, 0.0)
+}
+
+fn view_safe_area_insets(m: &mut Machine) {
+    let (dest, (this, _sel)): (appemulon_cpu::GuestPtr, (Id, Sel)) = m.args_stret();
+    let (t, l, b, r) = safe_area_insets(m, this);
+    for (k, x) in [t, l, b, r].into_iter().enumerate() {
+        m.mem_mut().write_f32(dest + 4 * k as u32, x);
+    }
+}
+
 pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
     name: "_UILayoutGuide",
     superclass: Some("UIView"),
@@ -200,11 +241,78 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
     instance_methods: &[("length", guide_length)],
 }];
 
-pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate {
-    class: "UIViewController",
-    class_methods: &[],
-    instance_methods: &[("topLayoutGuide", top_layout_guide), ("bottomLayoutGuide", bottom_layout_guide)],
-}];
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Margins {
+    insets: [f32; 4],
+    preserves: bool,
+}
+
+impl Default for Margins {
+    fn default() -> Self {
+        Margins { insets: [8.0; 4], preserves: false }
+    }
+}
+
+fn write_insets(m: &mut Machine, dest: GuestPtr, v: [f32; 4]) {
+    for (i, x) in v.into_iter().enumerate() {
+        m.mem_mut().write_f32(dest + 4 * i as u32, x);
+    }
+}
+
+fn layout_margins(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let v = super::ext_get::<Margins>(m, this).map(|d| d.insets).unwrap_or([8.0; 4]);
+    write_insets(m, dest, v);
+}
+
+fn set_layout_margins(m: &mut Machine) {
+    let (this, _sel, t, l, b, r): (Id, Sel, f32, f32, f32, f32) = m.args();
+    super::ext::<Margins>(m, this).insets = [t, l, b, r];
+    msg(m, this, "layoutMarginsDidChange", &[]);
+    super::view::set_needs_layout(m, this);
+}
+
+fn preserves_superview_margins(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<Margins>(m, this).is_some_and(|d| d.preserves);
+    m.ret_bool(r);
+}
+
+fn set_preserves_superview_margins(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    super::ext::<Margins>(m, this).preserves = v;
+    super::view::set_needs_layout(m, this);
+}
+
+fn layout_margins_did_change(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+}
+
+fn alignment_rect_insets(m: &mut Machine) {
+    let (dest, (_this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    write_insets(m, dest, [0.0; 4]);
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "UIViewController",
+        class_methods: &[],
+        instance_methods: &[("topLayoutGuide", top_layout_guide), ("bottomLayoutGuide", bottom_layout_guide)],
+    },
+    CategoryTemplate {
+        class: "UIView",
+        class_methods: &[],
+        instance_methods: &[
+            ("safeAreaInsets", view_safe_area_insets),
+            ("layoutMargins", layout_margins),
+            ("setLayoutMargins:", set_layout_margins),
+            ("preservesSuperviewLayoutMargins", preserves_superview_margins),
+            ("setPreservesSuperviewLayoutMargins:", set_preserves_superview_margins),
+            ("layoutMarginsDidChange", layout_margins_did_change),
+            ("alignmentRectInsets", alignment_rect_insets),
+        ],
+    },
+];
 
 #[cfg(test)]
 mod tests {

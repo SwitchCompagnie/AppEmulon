@@ -1604,6 +1604,11 @@ const STRING_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
         crate::uikit::strings::draw_at_point_for_width_min_size,
     ),
     ("drawAtPoint:withFont:", crate::uikit::strings::draw_at_point_with_font),
+    ("drawAtPoint:forWidth:withFont:lineBreakMode:", crate::uikit::strings::draw_at_point_for_width),
+    (
+        "drawAtPoint:forWidth:withFont:fontSize:lineBreakMode:baselineAdjustment:",
+        crate::uikit::strings::draw_at_point_for_width_font_size,
+    ),
     ("sizeWithAttributes:", crate::uikit::strings::size_with_attributes),
     ("boundingRectWithSize:options:attributes:context:", crate::uikit::strings::bounding_rect_with_size),
     ("drawAtPoint:withAttributes:", crate::uikit::strings::draw_at_point_with_attributes),

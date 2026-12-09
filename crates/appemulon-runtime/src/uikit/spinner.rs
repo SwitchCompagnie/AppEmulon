@@ -33,9 +33,15 @@ pub fn spinner_hides(m: &mut Machine, this: Id) -> bool {
     spinner(m, this).hides_when_stopped
 }
 
+fn spinner_style(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = spinner(m, this).style;
+    m.ret_i32(r);
+}
+
 fn spinner(m: &mut Machine, this: Id) -> &mut SpinnerData {
     if !m.fw.uikit.spinner_data.contains_key(&this) {
-        m.fw.uikit.spinner_data.insert(this, SpinnerData { animating: false, hides_when_stopped: true, style: 0, color: NIL });
+        m.fw.uikit.spinner_data.insert(this, SpinnerData { animating: false, hides_when_stopped: true, style: 1, color: NIL });
     }
     m.fw.uikit.spinner_data.get_mut(&this).expect("spinner")
 }
@@ -182,5 +188,9 @@ fn spinner_hides_when_stopped(m: &mut Machine) {
 }
 
 pub const CATEGORIES: &[CategoryTemplate] = &[
-    CategoryTemplate { class: "UIActivityIndicatorView", class_methods: &[], instance_methods: &[("hidesWhenStopped", spinner_hides_when_stopped)] },
+    CategoryTemplate {
+        class: "UIActivityIndicatorView",
+        class_methods: &[],
+        instance_methods: &[("hidesWhenStopped", spinner_hides_when_stopped), ("activityIndicatorViewStyle", spinner_style)],
+    },
 ];

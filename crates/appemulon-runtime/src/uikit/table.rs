@@ -676,18 +676,293 @@ fn layout_subviews(m: &mut Machine) {
     layout_cells(m, this);
 }
 
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+enum CellSource {
+    Class(Class),
+    Nib(Id),
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct CellRegistry(HashMap<String, CellSource>);
+
+fn register_cell(m: &mut Machine, this: Id, ident: Id, src: Option<CellSource>) {
+    let key = to_rust(m, ident);
+    if let Some(CellSource::Nib(n)) = src {
+        objc::retain(m, n);
+    }
+    let old = match src {
+        Some(src) => ext::<CellRegistry>(m, this).0.insert(key, src),
+        None => ext::<CellRegistry>(m, this).0.remove(&key),
+    };
+    if let Some(CellSource::Nib(n)) = old {
+        objc::release(m, n);
+    }
+}
+
+fn register_cell_class(m: &mut Machine) {
+    let (this, _sel, cls, ident): (Id, Sel, Class, Id) = m.args();
+    register_cell(m, this, ident, (cls != NIL).then_some(CellSource::Class(cls)));
+}
+
+fn register_cell_nib(m: &mut Machine) {
+    let (this, _sel, nib, ident): (Id, Sel, Id, Id) = m.args();
+    register_cell(m, this, ident, (nib != NIL).then_some(CellSource::Nib(nib)));
+}
+
+fn take_reusable(m: &mut Machine, this: Id, key: &str) -> Option<Id> {
+    let c = table(m, this).reuse.get_mut(key).and_then(|v| v.pop())?;
+    msg(m, c, "prepareForReuse", &[]);
+    Some(c)
+}
+
+fn make_registered(m: &mut Machine, this: Id, key: &str, ident: Id) -> Option<Id> {
+    let src = ext_get::<CellRegistry>(m, this).and_then(|r| r.0.get(key).copied())?;
+    let c = match src {
+        CellSource::Class(cls) => {
+            let o = msg(m, cls, "alloc", &[]);
+            msg(m, o, "initWithStyle:reuseIdentifier:", &[0, ident])
+        }
+        CellSource::Nib(nib) => {
+            let arr = msg(m, nib, "instantiateWithOwner:options:", &[NIL, NIL]);
+            let objs = if arr == NIL { Vec::new() } else { crate::foundation::array::items_of(m, arr) };
+            let cells: Vec<Id> = objs.into_iter().filter(|o| objc::is_kind_of(m, *o, "UITableViewCell")).collect();
+            if cells.len() != 1 {
+                let reason = format!("invalid nib registered for identifier ({key}) - nib must contain exactly one top level object which must be a UITableViewCell instance");
+                objc::raise_exception(m, "NSInternalInconsistencyException", &reason);
+            }
+            objc::retain(m, cells[0])
+        }
+    };
+    if c != NIL && cell_data(m, c).reuse.is_none() {
+        cell_data(m, c).reuse = Some(key.to_string());
+    }
+    Some(c)
+}
+
 fn dequeue(m: &mut Machine) {
     let (this, _sel, ident): (Id, Sel, Id) = m.args();
     let key = to_rust(m, ident);
-    let cell = table(m, this).reuse.get_mut(&key).and_then(|v| v.pop());
+    let cell = match take_reusable(m, this, &key) {
+        Some(c) => Some(c),
+        None => make_registered(m, this, &key, ident),
+    };
     let r = match cell {
-        Some(c) => {
-            msg(m, c, "prepareForReuse", &[]);
-            autorelease(m, c)
+        Some(c) => autorelease(m, c),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn dequeue_for_index_path(m: &mut Machine) {
+    let (this, _sel, ident, ip): (Id, Sel, Id, Id) = m.args();
+    let key = to_rust(m, ident);
+    let cell = match take_reusable(m, this, &key) {
+        Some(c) => Some(c),
+        None => make_registered(m, this, &key, ident),
+    };
+    let Some(c) = cell else {
+        let reason = format!("unable to dequeue a cell with identifier {key} - must register a nib or a class for the identifier or connect a prototype cell in a storyboard");
+        objc::raise_exception(m, "NSInternalInconsistencyException", &reason);
+    };
+    if ip != NIL {
+        let (sec, row) = path_of(m, ip);
+        if let Some(r) = row_rect(m, this, sec, row) {
+            set_frame(m, c, Rect::new(0.0, 0.0, r.w, r.h));
+        }
+    }
+    let r = autorelease(m, c);
+    m.ret_u32(r);
+}
+
+fn rows_in_rect(m: &mut Machine, this: Id, area: Rect) -> Vec<(u32, u32)> {
+    let w = bounds_of(m, this).w;
+    let (th, secs) = {
+        let t = table(m, this);
+        (t.table_header, t.sections.clone())
+    };
+    let mut out = Vec::new();
+    let mut y = header_height_of(m, th);
+    for (si, s) in secs.iter().enumerate() {
+        y += s.header;
+        for (ri, h) in s.heights.iter().enumerate() {
+            let r = Rect::new(0.0, y, w, *h);
+            if r.x < area.x + area.w && area.x < r.x + r.w && r.y < area.y + area.h && area.y < r.y + r.h {
+                out.push((si as u32, ri as u32));
+            }
+            y += h;
+        }
+        y += s.footer;
+    }
+    out
+}
+
+fn index_paths_in_rect(m: &mut Machine) {
+    let (this, _sel, area): (Id, Sel, Rect) = m.args();
+    let keys = rows_in_rect(m, this, area);
+    if keys.is_empty() {
+        m.ret_u32(NIL);
+        return;
+    }
+    let paths: Vec<Id> = keys.iter().map(|k| index_path(m, k.0, k.1)).collect();
+    let r = crate::foundation::array::new_array_autoreleased(m, &paths);
+    m.ret_u32(r);
+}
+
+fn selected_paths(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = match table(m, this).selected {
+        Some(k) => {
+            let ip = index_path(m, k.0, k.1);
+            crate::foundation::array::new_array_autoreleased(m, &[ip])
         }
         None => NIL,
     };
     m.ret_u32(r);
+}
+
+fn move_row(m: &mut Machine) {
+    let (this, _sel, from, to): (Id, Sel, Id, Id) = m.args();
+    let (f, t) = (path_of(m, from), path_of(m, to));
+    let sel = table(m, this).selected;
+    reload(m, this);
+    if sel == Some(f) {
+        select_row(m, this, Some(t));
+    }
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct TableExtras {
+    selection_during_editing: bool,
+    separator_inset: Option<[f32; 4]>,
+    index_color: Id,
+    index_background: Id,
+    index_tracking_background: Id,
+}
+
+fn extras(m: &mut Machine, this: Id) -> &mut TableExtras {
+    ext::<TableExtras>(m, this)
+}
+
+fn allows_selection_during_editing(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = extras(m, this).selection_during_editing;
+    m.ret_bool(r);
+}
+
+fn set_allows_selection_during_editing(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    extras(m, this).selection_during_editing = v;
+}
+
+fn write_insets(m: &mut Machine, dest: GuestPtr, v: [f32; 4]) {
+    for (k, x) in v.into_iter().enumerate() {
+        m.mem_mut().write_f32(dest + 4 * k as u32, x);
+    }
+}
+
+fn separator_inset_of(m: &Machine, v: Id) -> Option<[f32; 4]> {
+    ext_get::<TableExtras>(m, v).and_then(|e| e.separator_inset)
+}
+
+fn effective_separator_inset(m: &Machine, cell: Id) -> [f32; 4] {
+    if let Some(i) = separator_inset_of(m, cell) {
+        return i;
+    }
+    let sup = m.objc.host::<ViewData>(cell).map(|d| d.superview).unwrap_or(NIL);
+    separator_inset_of(m, sup).unwrap_or([0.0; 4])
+}
+
+fn separator_inset(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let v = if objc::is_kind_of(m, this, "UITableViewCell") { effective_separator_inset(m, this) } else { separator_inset_of(m, this).unwrap_or([0.0; 4]) };
+    write_insets(m, dest, v);
+}
+
+fn set_separator_inset(m: &mut Machine) {
+    let (this, _sel, t, l, b, r): (Id, Sel, f32, f32, f32, f32) = m.args();
+    extras(m, this).separator_inset = Some([t, l, b, r]);
+    if objc::is_kind_of(m, this, "UITableViewCell") {
+        set_needs_display(m, this);
+    } else {
+        let cells: Vec<Id> = table(m, this).visible.iter().map(|x| x.1).collect();
+        for c in cells {
+            set_needs_display(m, c);
+        }
+    }
+}
+
+macro_rules! index_color {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = extras(m, this).$field;
+            m.ret_u32(r);
+        }
+
+        fn $set(m: &mut Machine) {
+            let (this, _sel, c): (Id, Sel, Id) = m.args();
+            let c = objc::retain(m, c);
+            let old = std::mem::replace(&mut extras(m, this).$field, c);
+            objc::release(m, old);
+        }
+    };
+}
+
+index_color!(section_index_color, set_section_index_color, index_color);
+index_color!(section_index_background, set_section_index_background, index_background);
+index_color!(section_index_tracking_background, set_section_index_tracking_background, index_tracking_background);
+
+fn forget_extras(m: &mut Machine, this: Id) {
+    if let Some(e) = ext_take::<TableExtras>(m, this) {
+        crate::foundation::util::release_all(m, &[e.index_color, e.index_background, e.index_tracking_background]);
+    }
+    if let Some(r) = ext_take::<CellRegistry>(m, this) {
+        for src in r.0.into_values() {
+            if let CellSource::Nib(n) = src {
+                objc::release(m, n);
+            }
+        }
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Indentation {
+    level: i32,
+    width: f32,
+}
+
+impl Default for Indentation {
+    fn default() -> Self {
+        Indentation { level: 0, width: 10.0 }
+    }
+}
+
+fn indentation_level(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<Indentation>(m, this).level;
+    m.ret_i32(r);
+}
+
+fn set_indentation_level(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    ext::<Indentation>(m, this).level = v;
+    m.objc.host_mut::<ViewData>(this).map(|d| d.needs_layout = true);
+}
+
+fn indentation_width(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<Indentation>(m, this).width;
+    m.ret_f32(r);
+}
+
+fn set_indentation_width(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    ext::<Indentation>(m, this).width = v;
+    m.objc.host_mut::<ViewData>(this).map(|d| d.needs_layout = true);
+}
+
+fn indentation_of(m: &Machine, cell: Id) -> f32 {
+    ext_get::<Indentation>(m, cell).map(|i| i.level.max(0) as f32 * i.width).unwrap_or(0.0)
 }
 
 fn cell_for_row(m: &mut Machine) {
@@ -923,6 +1198,7 @@ fn style(m: &mut Machine) {
 
 fn table_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
+    forget_extras(m, this);
     if let Some(t) = ext_take::<TableData>(m, this) {
         let mut all: Vec<Id> = t.visible.iter().map(|x| x.1).collect();
         for v in t.reuse.values() {
@@ -1134,7 +1410,7 @@ fn cell_layout(m: &mut Machine) {
     if content != NIL {
         set_frame(m, content, Rect::new(0.0, 0.0, cw, b.h));
     }
-    let mut x = 10.0;
+    let mut x = 10.0 + indentation_of(m, this);
     if iv != NIL {
         let img = msg(m, iv, "image", &[]);
         if img != NIL {
@@ -1216,7 +1492,9 @@ fn cell_draw(m: &mut Machine) {
         super::strings::draw_text_block(m, ctx, g, font, Rect::new(b.w - 28.0, b.y, 20.0, b.h), 1, 1, true);
     }
     if sep {
-        crate::frameworks::cg::fill_rect_rgba(m, ctx, Rect::new(b.x, b.y + b.h - 1.0, b.w, 1.0), [0.88, 0.88, 0.88, 1.0]);
+        let inset = effective_separator_inset(m, this);
+        let w = (b.w - inset[1] - inset[3]).max(0.0);
+        crate::frameworks::cg::fill_rect_rgba(m, ctx, Rect::new(b.x + inset[1], b.y + b.h - 1.0, w, 1.0), [0.88, 0.88, 0.88, 1.0]);
     }
 }
 
@@ -1696,7 +1974,38 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate {
         class: "UITableViewCell",
         class_methods: &[],
-        instance_methods: &[("setAccessoryAction:", cell_set_accessory_action), ("accessoryAction", cell_accessory_action)],
+        instance_methods: &[
+            ("setAccessoryAction:", cell_set_accessory_action),
+            ("accessoryAction", cell_accessory_action),
+            ("separatorInset", separator_inset),
+            ("setSeparatorInset:", set_separator_inset),
+            ("indentationLevel", indentation_level),
+            ("setIndentationLevel:", set_indentation_level),
+            ("indentationWidth", indentation_width),
+            ("setIndentationWidth:", set_indentation_width),
+        ],
+    },
+    CategoryTemplate {
+        class: "UITableView",
+        class_methods: &[],
+        instance_methods: &[
+            ("registerClass:forCellReuseIdentifier:", register_cell_class),
+            ("registerNib:forCellReuseIdentifier:", register_cell_nib),
+            ("dequeueReusableCellWithIdentifier:forIndexPath:", dequeue_for_index_path),
+            ("indexPathsForRowsInRect:", index_paths_in_rect),
+            ("indexPathsForSelectedRows", selected_paths),
+            ("moveRowAtIndexPath:toIndexPath:", move_row),
+            ("allowsSelectionDuringEditing", allows_selection_during_editing),
+            ("setAllowsSelectionDuringEditing:", set_allows_selection_during_editing),
+            ("separatorInset", separator_inset),
+            ("setSeparatorInset:", set_separator_inset),
+            ("sectionIndexColor", section_index_color),
+            ("setSectionIndexColor:", set_section_index_color),
+            ("sectionIndexBackgroundColor", section_index_background),
+            ("setSectionIndexBackgroundColor:", set_section_index_background),
+            ("sectionIndexTrackingBackgroundColor", section_index_tracking_background),
+            ("setSectionIndexTrackingBackgroundColor:", set_section_index_tracking_background),
+        ],
     },
 ];
 
@@ -1714,5 +2023,21 @@ mod tests {
         assert_eq!((head.y, head.h), (170.0, 22.0));
         assert_eq!((foot.y, foot.h), (222.0, 0.0));
         assert!(section_rects(0.0, &secs, 2).is_none());
+    }
+
+    #[test]
+    fn registered_cell_classes_are_dequeued_by_identifier() {
+        let mut b = crate::testbench::Bench::new();
+        let t = b.class_msg("UITableView", "alloc", &[]);
+        let t = b.msg(t, "initWithFrame:style:", &[0, 0, 320f32.to_bits(), 480f32.to_bits(), 0]);
+        let ident = b.string("cell");
+        assert_eq!(b.msg(t, "dequeueReusableCellWithIdentifier:", &[ident]), NIL);
+        let cls = objc::class_named(&b.m, "UITableViewCell");
+        b.msg(t, "registerClass:forCellReuseIdentifier:", &[cls, ident]);
+        let c = b.msg(t, "dequeueReusableCellWithIdentifier:", &[ident]);
+        assert!(objc::is_kind_of(&b.m, c, "UITableViewCell"));
+        let rid = b.msg(c, "reuseIdentifier", &[]);
+        assert_eq!(b.to_string(rid).as_deref(), Some("cell"));
+        assert_eq!(b.msg(t, "indexPathsForSelectedRows", &[]), NIL);
     }
 }

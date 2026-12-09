@@ -55,7 +55,23 @@ fn unregister_remote(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
 }
 
+fn background_refresh_status(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_i32(2);
+}
+
+fn preferred_content_size_category(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let r = crate::foundation::string::get_or_constant(m, "UICTContentSizeCategoryL");
+    m.ret_u32(r);
+}
+
 pub const CATEGORIES: &[CategoryTemplate] = &[
+    CategoryTemplate {
+        class: "UIApplication",
+        class_methods: &[],
+        instance_methods: &[("backgroundRefreshStatus", background_refresh_status), ("preferredContentSizeCategory", preferred_content_size_category)],
+    },
     CategoryTemplate {
         class: "UIApplication",
         class_methods: &[],
@@ -187,7 +203,255 @@ fn settings_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct NotificationAction {
+    identifier: Id,
+    title: Id,
+    activation: u32,
+    authentication: bool,
+    destructive: bool,
+    behavior: u32,
+    parameters: Id,
+}
+
+fn action_data(m: &mut Machine, this: Id) -> &mut NotificationAction {
+    if m.objc.host::<NotificationAction>(this).is_none() {
+        m.objc.set_host(this, NotificationAction::default());
+    }
+    m.objc.host_mut::<NotificationAction>(this).expect("notification action")
+}
+
+fn copied(m: &mut Machine, v: Id) -> Id {
+    if v == NIL {
+        NIL
+    } else {
+        msg(m, v, "copy", &[])
+    }
+}
+
+macro_rules! action_object {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = action_data(m, this).$field;
+            m.ret_u32(r);
+        }
+
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, Id) = m.args();
+            let v = copied(m, v);
+            let old = std::mem::replace(&mut action_data(m, this).$field, v);
+            objc::release(m, old);
+        }
+    };
+}
+
+action_object!(action_identifier, action_set_identifier, identifier);
+action_object!(action_title, action_set_title, title);
+
+fn action_parameters(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = action_data(m, this).parameters;
+    let r = if r == NIL {
+        let d = crate::foundation::dictionary::new_dict(m, &[]);
+        autorelease(m, d)
+    } else {
+        r
+    };
+    m.ret_u32(r);
+}
+
+fn action_set_parameters(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = copied(m, v);
+    let old = std::mem::replace(&mut action_data(m, this).parameters, v);
+    objc::release(m, old);
+}
+
+macro_rules! action_word {
+    ($get:ident, $set:ident, $field:ident, $ty:ty, $ret:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = action_data(m, this).$field;
+            m.$ret(r);
+        }
+
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, $ty) = m.args();
+            action_data(m, this).$field = v;
+        }
+    };
+}
+
+action_word!(action_activation, action_set_activation, activation, u32, ret_u32);
+action_word!(action_behavior, action_set_behavior, behavior, u32, ret_u32);
+action_word!(action_authentication, action_set_authentication, authentication, bool, ret_bool);
+action_word!(action_destructive, action_set_destructive, destructive, bool, ret_bool);
+
+fn action_copy_as(m: &mut Machine, this: Id, class: &str) -> Id {
+    let d = action_data(m, this).clone();
+    for o in [d.identifier, d.title, d.parameters] {
+        objc::retain(m, o);
+    }
+    let cls = objc::class_named(m, class);
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, d);
+    o
+}
+
+fn action_copy(m: &mut Machine) {
+    let (this, _sel, _zone): (Id, Sel, Id) = m.args();
+    let r = action_copy_as(m, this, "UIUserNotificationAction");
+    m.ret_u32(r);
+}
+
+fn action_mutable_copy(m: &mut Machine) {
+    let (this, _sel, _zone): (Id, Sel, Id) = m.args();
+    let r = action_copy_as(m, this, "UIMutableUserNotificationAction");
+    m.ret_u32(r);
+}
+
+fn action_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host::<NotificationAction>(this).cloned() {
+        crate::foundation::util::release_all(m, &[d.identifier, d.title, d.parameters]);
+    }
+    free_object(m, this);
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct NotificationCategory {
+    identifier: Id,
+    default_actions: Id,
+    minimal_actions: Id,
+}
+
+fn category_data(m: &mut Machine, this: Id) -> &mut NotificationCategory {
+    if m.objc.host::<NotificationCategory>(this).is_none() {
+        m.objc.set_host(this, NotificationCategory::default());
+    }
+    m.objc.host_mut::<NotificationCategory>(this).expect("notification category")
+}
+
+fn category_identifier(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = category_data(m, this).identifier;
+    m.ret_u32(r);
+}
+
+fn category_set_identifier(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = copied(m, v);
+    let old = std::mem::replace(&mut category_data(m, this).identifier, v);
+    objc::release(m, old);
+}
+
+fn category_actions(m: &mut Machine) {
+    let (this, _sel, context): (Id, Sel, u32) = m.args();
+    let d = category_data(m, this);
+    let r = match context {
+        0 => d.default_actions,
+        1 => d.minimal_actions,
+        _ => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn category_set_actions(m: &mut Machine) {
+    let (this, _sel, actions, context): (Id, Sel, Id, u32) = m.args();
+    if context > 1 {
+        return;
+    }
+    let v = copied(m, actions);
+    let d = category_data(m, this);
+    let slot = if context == 0 { &mut d.default_actions } else { &mut d.minimal_actions };
+    let old = std::mem::replace(slot, v);
+    objc::release(m, old);
+}
+
+fn category_copy_as(m: &mut Machine, this: Id, class: &str) -> Id {
+    let d = category_data(m, this).clone();
+    for o in [d.identifier, d.default_actions, d.minimal_actions] {
+        objc::retain(m, o);
+    }
+    let cls = objc::class_named(m, class);
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, d);
+    o
+}
+
+fn category_copy(m: &mut Machine) {
+    let (this, _sel, _zone): (Id, Sel, Id) = m.args();
+    let r = category_copy_as(m, this, "UIUserNotificationCategory");
+    m.ret_u32(r);
+}
+
+fn category_mutable_copy(m: &mut Machine) {
+    let (this, _sel, _zone): (Id, Sel, Id) = m.args();
+    let r = category_copy_as(m, this, "UIMutableUserNotificationCategory");
+    m.ret_u32(r);
+}
+
+fn category_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host::<NotificationCategory>(this).cloned() {
+        crate::foundation::util::release_all(m, &[d.identifier, d.default_actions, d.minimal_actions]);
+    }
+    free_object(m, this);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "UIUserNotificationAction",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("identifier", action_identifier),
+            ("title", action_title),
+            ("activationMode", action_activation),
+            ("isAuthenticationRequired", action_authentication),
+            ("authenticationRequired", action_authentication),
+            ("isDestructive", action_destructive),
+            ("destructive", action_destructive),
+            ("behavior", action_behavior),
+            ("parameters", action_parameters),
+            ("copyWithZone:", action_copy),
+            ("mutableCopyWithZone:", action_mutable_copy),
+            ("dealloc", action_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "UIMutableUserNotificationAction",
+        superclass: Some("UIUserNotificationAction"),
+        class_methods: &[],
+        instance_methods: &[
+            ("setIdentifier:", action_set_identifier),
+            ("setTitle:", action_set_title),
+            ("setActivationMode:", action_set_activation),
+            ("setAuthenticationRequired:", action_set_authentication),
+            ("setDestructive:", action_set_destructive),
+            ("setBehavior:", action_set_behavior),
+            ("setParameters:", action_set_parameters),
+        ],
+    },
+    ClassTemplate {
+        name: "UIUserNotificationCategory",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("identifier", category_identifier),
+            ("actionsForContext:", category_actions),
+            ("copyWithZone:", category_copy),
+            ("mutableCopyWithZone:", category_mutable_copy),
+            ("dealloc", category_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "UIMutableUserNotificationCategory",
+        superclass: Some("UIUserNotificationCategory"),
+        class_methods: &[],
+        instance_methods: &[("setIdentifier:", category_set_identifier), ("setActions:forContext:", category_set_actions)],
+    },
     ClassTemplate {
         name: "UIUserNotificationSettings",
         superclass: Some("NSObject"),

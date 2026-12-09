@@ -1004,9 +1004,16 @@ fn upload(m: &mut Machine, v: Id, rgba: &[u8], w: u32, h: u32, source: Id, size:
     tex
 }
 
+fn template_tint(m: &Machine, v: Id, img: Id) -> Option<ColorData> {
+    (super::image::rendering_mode_of(m, img) == super::image::RENDERING_ALWAYS_TEMPLATE).then(|| super::tint::effective_color(m, v))
+}
+
 fn displayed_image(m: &mut Machine, v: Id, layer: Id) -> Option<(Id, f32)> {
     if let Some(img) = super::imageview::displayed_image(m, v) {
         let ui = super::image::cg_and_scale(m, img)?;
+        if let Some(c) = template_tint(m, v, img) {
+            return Some((super::image::template_cg(m, img, c)?, ui.1));
+        }
         return Some(ui);
     }
     let l = m.objc.host::<LayerData>(layer)?;
@@ -1045,12 +1052,21 @@ fn content(m: &mut Machine, v: Id, s: &Snapshot) -> Option<(u32, Rect, (f32, f32
     let b = s.bounds;
     if s.content_mode == 0 {
         if let Some(ui) = super::imageview::displayed_image(m, v).filter(|i| super::image::caps_of(m, *i).is_some()) {
-            let cached = m.fw.uikit.compositor.views.get(&v).filter(|c| c.source == ui && c.size == (b.w, b.h)).map(|c| c.tex);
+            let tint = template_tint(m, v, ui);
+            let key = match tint {
+                Some(c) => super::image::template_cg(m, ui, c).unwrap_or(ui),
+                None => ui,
+            };
+            let cached = m.fw.uikit.compositor.views.get(&v).filter(|c| c.source == key && c.size == (b.w, b.h)).map(|c| c.tex);
             if let Some(t) = cached {
                 return Some((t, b, (b.w, b.h)));
             }
             let px = super::raster_scale(b.w, b.h);
-            let d = super::image::stretched(m, ui, (b.w * px).round().max(1.0) as u32, (b.h * px).round().max(1.0) as u32)?;
+            let mut d = super::image::stretched(m, ui, (b.w * px).round().max(1.0) as u32, (b.h * px).round().max(1.0) as u32)?;
+            if let Some(c) = tint {
+                super::image::tint_pixels(&mut d.rgba, d.has_alpha, super::image::color_bytes(c));
+                d.has_alpha = true;
+            }
             let rgba: Vec<u8> = d
                 .rgba
                 .chunks_exact(4)
@@ -1060,7 +1076,7 @@ fn content(m: &mut Machine, v: Id, s: &Snapshot) -> Option<(u32, Rect, (f32, f32
                     [f(p[0]), f(p[1]), f(p[2]), a as u8]
                 })
                 .collect();
-            let tex = upload(m, v, &rgba, d.width, d.height, ui, (b.w, b.h));
+            let tex = upload(m, v, &rgba, d.width, d.height, key, (b.w, b.h));
             return Some((tex, b, (b.w, b.h)));
         }
     }

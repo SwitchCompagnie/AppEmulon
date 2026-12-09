@@ -6,6 +6,7 @@ use crate::foundation::string::{new_autoreleased, to_rust};
 use crate::objc::{self, autorelease, msg, msg_class, msg_send, responds_to, ClassTemplate, Id, Sel, NIL};
 use crate::foundation::coder;
 use crate::Machine;
+use appemulon_cpu::GuestPtr;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct BarItemData {
@@ -333,8 +334,120 @@ fn first_responder_for(m: &mut Machine, action: Sel) -> Id {
     NIL
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ItemExtras {
+    landscape_image: Id,
+    backgrounds: Vec<((u32, i32), Id)>,
+    image_insets: [f32; 4],
+}
+
+fn item_image_for_metrics(m: &Machine, item: Id, image: Id) -> Id {
+    let landscape = super::ext_get::<ItemExtras>(m, item).map(|e| e.landscape_image).unwrap_or(NIL);
+    if landscape != NIL && bar_metrics(m) == 1 && super::device() != super::Device::IPad {
+        landscape
+    } else {
+        image
+    }
+}
+
+fn apply_item_extras(m: &mut Machine, item: Id, button: Id) {
+    let Some((insets, backgrounds)) = super::ext_get::<ItemExtras>(m, item).map(|e| (e.image_insets, e.backgrounds.clone())) else {
+        return;
+    };
+    if insets != [0.0; 4] {
+        let words: Vec<u32> = insets.iter().map(|v| v.to_bits()).collect();
+        msg(m, button, "setImageEdgeInsets:", &words);
+    }
+    let metrics = bar_metrics(m);
+    for state in [0u32, 1, 2, 4] {
+        let find = |k: i32| backgrounds.iter().find(|((s, x), _)| *s == state && *x == k).map(|(_, v)| *v);
+        if let Some(img) = find(metrics).or_else(|| find(0)) {
+            msg(m, button, "setBackgroundImage:forState:", &[img, state]);
+        }
+    }
+}
+
+fn item_init_with_landscape_image(m: &mut Machine) {
+    let (this, _sel, image, landscape, style, target, action): (Id, Sel, Id, Id, i32, Id, Sel) = m.args();
+    init_item(m, this, NIL, image, style, target, action, -1);
+    let landscape = objc::retain(m, landscape);
+    let old = std::mem::replace(&mut ext::<ItemExtras>(m, this).landscape_image, landscape);
+    objc::release(m, old);
+    m.ret_u32(this);
+}
+
+fn item_landscape_image(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<ItemExtras>(m, this).map(|e| e.landscape_image).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn item_set_landscape_image(m: &mut Machine) {
+    let (this, _sel, image): (Id, Sel, Id) = m.args();
+    let image = objc::retain(m, image);
+    let old = std::mem::replace(&mut ext::<ItemExtras>(m, this).landscape_image, image);
+    objc::release(m, old);
+    item_changed(m, this);
+}
+
+fn item_background_image(m: &mut Machine) {
+    let (this, _sel, state, metrics): (Id, Sel, u32, i32) = m.args();
+    let r = super::ext_get::<ItemExtras>(m, this)
+        .and_then(|e| e.backgrounds.iter().find(|(k, _)| *k == (state, metrics)).map(|(_, v)| *v))
+        .unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn item_set_background_image(m: &mut Machine) {
+    let (this, _sel, image, state, metrics): (Id, Sel, Id, u32, i32) = m.args();
+    let image = objc::retain(m, image);
+    let d = ext::<ItemExtras>(m, this);
+    let old: Vec<Id> = d.backgrounds.iter().filter(|(k, _)| *k == (state, metrics)).map(|(_, v)| *v).collect();
+    d.backgrounds.retain(|(k, _)| *k != (state, metrics));
+    if image != NIL {
+        d.backgrounds.push(((state, metrics), image));
+    }
+    crate::foundation::util::release_all(m, &old);
+    item_changed(m, this);
+}
+
+fn item_image_insets(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let v = super::ext_get::<ItemExtras>(m, this).map(|e| e.image_insets).unwrap_or([0.0; 4]);
+    for (i, x) in v.into_iter().enumerate() {
+        m.mem_mut().write_f32(dest + 4 * i as u32, x);
+    }
+}
+
+fn item_set_image_insets(m: &mut Machine) {
+    let (this, _sel, t, l, b, r): (Id, Sel, f32, f32, f32, f32) = m.args();
+    ext::<ItemExtras>(m, this).image_insets = [t, l, b, r];
+    item_changed(m, this);
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ShadowImage(Id);
+
+fn bar_shadow_image(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<ShadowImage>(m, this).map(|s| s.0).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn bar_set_shadow_image(m: &mut Machine) {
+    let (this, _sel, image): (Id, Sel, Id) = m.args();
+    let image = objc::retain(m, image);
+    let old = std::mem::replace(&mut ext::<ShadowImage>(m, this).0, image);
+    objc::release(m, old);
+}
+
 fn item_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
+    if let Some(e) = ext_take::<ItemExtras>(m, this) {
+        let mut all: Vec<Id> = e.backgrounds.iter().map(|(_, v)| *v).collect();
+        all.push(e.landscape_image);
+        crate::foundation::util::release_all(m, &all);
+    }
     if let Some(d) = ext_take::<BarItemData>(m, this) {
         crate::foundation::util::release_all(m, &[d.title, d.image, d.custom_view, d.badge]);
     }
@@ -388,6 +501,8 @@ fn button_for_item(m: &mut Machine, item: Id, frame_h: f32) -> Option<(Id, f32)>
     let ts = super::strings::text_size(m, &text, font);
     let mut w = if width > 0.0 { width } else { (ts.w + 20.0).max(32.0) };
     let b = msg_class(m, "UIButton", "buttonWithType:", &[1]);
+    let image = item_image_for_metrics(m, item, image);
+    apply_item_extras(m, item, b);
     if image != NIL {
         msg(m, b, "setImage:forState:", &[image, 0]);
         if width <= 0.0 {
@@ -1146,6 +1261,9 @@ fn bar_dealloc(m: &mut Machine) {
         objc::release(m, d.tint);
         objc::release(m, d.bar_tint);
     }
+    if let Some(s) = ext_take::<ShadowImage>(m, this) {
+        objc::release(m, s.0);
+    }
     if let Some(t) = ext_take::<BarAppearance>(m, this) {
         objc::release(m, t.attributes);
         for (_, img) in t.backgrounds {
@@ -1477,6 +1595,7 @@ fn push(m: &mut Machine, this: Id, vc: Id, animated: bool) {
     } else {
         NIL
     };
+    controller::set_moving(m, vc, false, true);
     if visible {
         delegate_show(m, this, vc, true, animated);
         if prev != NIL {
@@ -1493,6 +1612,7 @@ fn push(m: &mut Machine, this: Id, vc: Id, animated: bool) {
         msg(m, vc, "viewDidAppear:", &[animated as u32]);
         delegate_show(m, this, vc, false, animated);
     }
+    controller::set_moving(m, vc, false, false);
     super::orientation::reorient_root(m, this);
 }
 
@@ -1519,6 +1639,7 @@ fn pop_to(m: &mut Machine, this: Id, keep: usize, animated: bool) -> Vec<Id> {
     } else {
         NIL
     };
+    controller::set_moving(m, old_top, true, false);
     if visible {
         delegate_show(m, this, new_top, true, animated);
         msg(m, old_top, "viewWillDisappear:", &[animated as u32]);
@@ -1538,6 +1659,7 @@ fn pop_to(m: &mut Machine, this: Id, keep: usize, animated: bool) -> Vec<Id> {
         msg(m, new_top, "viewDidAppear:", &[animated as u32]);
         delegate_show(m, this, new_top, false, animated);
     }
+    controller::set_moving(m, old_top, false, false);
     super::orientation::reorient_root(m, this);
     popped.into_iter().map(|p| autorelease(m, p)).collect()
 }
@@ -1949,6 +2071,8 @@ pub const CLASSES: &[ClassTemplate] = &[
         superclass: Some("NSObject"),
         class_methods: &[],
         instance_methods: &[
+            ("imageInsets", item_image_insets),
+            ("setImageInsets:", item_set_image_insets),
             ("init", item_init),
             ("title", item_title),
             ("setTitle:", item_set_title),
@@ -1968,6 +2092,11 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("initWithTitle:style:target:action:", item_init_with_title),
             ("initWithImage:style:target:action:", item_init_with_image),
+            ("initWithImage:landscapeImagePhone:style:target:action:", item_init_with_landscape_image),
+            ("landscapeImagePhone", item_landscape_image),
+            ("setLandscapeImagePhone:", item_set_landscape_image),
+            ("backgroundImageForState:barMetrics:", item_background_image),
+            ("setBackgroundImage:forState:barMetrics:", item_set_background_image),
             ("initWithBarButtonSystemItem:target:action:", item_init_with_system),
             ("initWithCustomView:", item_init_with_custom_view),
             ("initWithCoder:", item_init_with_coder),
@@ -2063,6 +2192,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setTitleVerticalPositionAdjustment:forBarMetrics:", bar_set_title_adjustment),
             ("backgroundImageForBarMetrics:", bar_background_image),
             ("setBackgroundImage:forBarMetrics:", bar_set_background_image),
+            ("shadowImage", bar_shadow_image),
+            ("setShadowImage:", bar_set_shadow_image),
             ("layoutSubviews", bar_layout_subviews),
             ("_appemulonBack:", nav_bar_back),
             ("dealloc", bar_dealloc),

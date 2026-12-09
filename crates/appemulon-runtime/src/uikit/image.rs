@@ -450,6 +450,7 @@ fn dealloc(m: &mut Machine) {
         objc::release(m, c);
     }
     super::image::forget_orientation(m, this);
+    forget_rendering(m, this);
     super::ext_take::<ImageCaps>(m, this);
     if let Some(c) = super::ext_take::<CiSource>(m, this) {
         objc::release(m, c.0);
@@ -863,6 +864,85 @@ fn init_with_cg_scale(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+pub const RENDERING_ALWAYS_TEMPLATE: i32 = 2;
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Rendering {
+    mode: i32,
+    tinted: Option<([u8; 4], Id)>,
+}
+
+pub fn rendering_mode_of(m: &Machine, img: Id) -> i32 {
+    super::ext_get::<Rendering>(m, img).map(|r| r.mode).unwrap_or(0)
+}
+
+pub fn tint_pixels(rgba: &mut [u8], has_alpha: bool, color: [u8; 4]) {
+    for p in rgba.chunks_exact_mut(4) {
+        let a = if has_alpha { p[3] as u32 } else { 255 };
+        p[0] = color[0];
+        p[1] = color[1];
+        p[2] = color[2];
+        p[3] = ((a * color[3] as u32 + 127) / 255) as u8;
+    }
+}
+
+pub fn color_bytes(c: super::color::ColorData) -> [u8; 4] {
+    let q = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+    [q(c.r), q(c.g), q(c.b), q(c.a)]
+}
+
+pub fn template_cg(m: &mut Machine, img: Id, color: super::color::ColorData) -> Option<Id> {
+    let key = color_bytes(color);
+    if let Some((k, cg)) = super::ext_get::<Rendering>(m, img).and_then(|r| r.tinted) {
+        if k == key {
+            return Some(cg);
+        }
+    }
+    let (cgi, _) = cg_and_scale(m, img)?;
+    let src = cg::image_of(m, cgi)?;
+    let mut rgba = src.rgba.clone();
+    let (width, height, has_alpha) = (src.width, src.height, src.has_alpha);
+    tint_pixels(&mut rgba, has_alpha, key);
+    let tinted = cg::new_image(m, super::png::Decoded { width, height, rgba, has_alpha: true, gray: false });
+    let old = super::ext::<Rendering>(m, img).tinted.replace((key, tinted));
+    if let Some((_, o)) = old {
+        objc::release(m, o);
+    }
+    Some(tinted)
+}
+
+fn forget_rendering(m: &mut Machine, img: Id) {
+    if let Some(Rendering { tinted: Some((_, cg)), .. }) = super::ext_take::<Rendering>(m, img) {
+        objc::release(m, cg);
+    }
+}
+
+fn image_with_rendering_mode(m: &mut Machine) {
+    let (this, _sel, mode): (Id, Sel, i32) = m.args();
+    let Some((cgi, scale)) = m.objc.host::<UIImageData>(this).map(|d| (d.cg, d.scale)) else {
+        m.ret_u32(NIL);
+        return;
+    };
+    let cgi = objc::retain(m, cgi);
+    let cls = objc::isa(m, this);
+    let o = make_uiimage(m, cls, cgi, scale);
+    if let Some(c) = super::ext_get::<ImageCaps>(m, this).copied() {
+        *super::ext::<ImageCaps>(m, o) = c;
+    }
+    if let Some((original, orientation)) = orientation_of(m, this) {
+        attach_orientation(m, o, original, orientation);
+    }
+    super::ext::<Rendering>(m, o).mode = mode.clamp(0, RENDERING_ALWAYS_TEMPLATE);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn rendering_mode(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = rendering_mode_of(m, this);
+    m.ret_i32(r);
+}
+
 fn image_orientation(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = orientation_of(m, this).map(|o| o.1).unwrap_or(0);
@@ -876,6 +956,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         instance_methods: &[("initWithCGImage:", init_with_cg), ("initWithCGImage:scale:orientation:", init_with_cg_scale), ("imageOrientation", image_orientation)],
     },
     CategoryTemplate { class: "UIImage", class_methods: &[("imageWithData:scale:", image_with_data_scale)], instance_methods: &[("initWithData:scale:", image_init_with_data_scale)] },
+    CategoryTemplate { class: "UIImage", class_methods: &[], instance_methods: &[("imageWithRenderingMode:", image_with_rendering_mode), ("renderingMode", rendering_mode)] },
     CategoryTemplate {
         class: "UIImage",
         class_methods: &[("imageWithCIImage:", image_with_ci), ("imageWithCIImage:scale:orientation:", image_with_ci_scale)],

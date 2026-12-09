@@ -23,12 +23,47 @@ struct PopoverData {
     arrow: u32,
     container: Id,
     catcher: Id,
+    #[serde(default)]
+    presentation: Id,
 }
 
 impl Default for PopoverData {
     fn default() -> Self {
-        PopoverData { content: NIL, delegate: NIL, size: None, passthrough: NIL, arrow: ARROW_UNKNOWN, container: NIL, catcher: NIL }
+        PopoverData { content: NIL, delegate: NIL, size: None, passthrough: NIL, arrow: ARROW_UNKNOWN, container: NIL, catcher: NIL, presentation: NIL }
     }
+}
+
+const ARROW_ANY: u32 = ARROW_UP | ARROW_DOWN | ARROW_LEFT | ARROW_RIGHT;
+const STYLE_FULL_SCREEN: i32 = 0;
+const STYLE_POPOVER: i32 = 7;
+const STYLE_NONE: i32 = -1;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PresentationData {
+    presented: Id,
+    presenting: Id,
+    delegate: Id,
+    source_view: Id,
+    source_rect: Rect,
+    bar_item: Id,
+    arrows: u32,
+    arrow: u32,
+    passthrough: Id,
+    background: Id,
+    popover: Id,
+}
+
+impl Default for PresentationData {
+    fn default() -> Self {
+        PresentationData { presented: NIL, presenting: NIL, delegate: NIL, source_view: NIL, source_rect: Rect::default(), bar_item: NIL, arrows: ARROW_ANY, arrow: ARROW_UNKNOWN, passthrough: NIL, background: NIL, popover: NIL }
+    }
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct PresentationOf(Id);
+
+fn pres(m: &mut Machine, this: Id) -> &mut PresentationData {
+    ext::<PresentationData>(m, this)
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -292,7 +327,287 @@ fn dismiss(m: &mut Machine, this: Id, notify: bool) {
     if notify && delegate != NIL && objc::responds_to(m, delegate, "popoverControllerDidDismissPopover:") {
         msg(m, delegate, "popoverControllerDidDismissPopover:", &[this]);
     }
+    let ppc = std::mem::replace(&mut data(m, this).presentation, NIL);
+    if ppc != NIL {
+        end_presentation(m, ppc, this, notify);
+    }
 }
+
+fn end_presentation(m: &mut Machine, ppc: Id, popover: Id, notify: bool) {
+    let (presented, presenting, delegate) = {
+        let d = pres(m, ppc);
+        d.popover = NIL;
+        d.arrow = ARROW_UNKNOWN;
+        (d.presented, d.presenting, d.delegate)
+    };
+    if presenting != NIL {
+        super::controller::links(m, presenting).presented = NIL;
+    }
+    if presented != NIL {
+        super::controller::links(m, presented).presenting = NIL;
+    }
+    if notify && delegate != NIL && objc::responds_to(m, delegate, "popoverPresentationControllerDidDismissPopover:") {
+        msg(m, delegate, "popoverPresentationControllerDidDismissPopover:", &[ppc]);
+    }
+    objc::release(m, popover);
+    objc::release(m, presented);
+}
+
+pub fn presentation_controller_of(m: &mut Machine, vc: Id) -> Id {
+    let existing = ext_get::<PresentationOf>(m, vc).map(|p| p.0).unwrap_or(NIL);
+    if existing != NIL {
+        return existing;
+    }
+    let cls = objc::class_named(m, "UIPopoverPresentationController");
+    let ppc = objc::alloc_object(m, cls);
+    pres(m, ppc).presented = vc;
+    ext::<PresentationOf>(m, vc).0 = ppc;
+    ppc
+}
+
+pub fn forget_controller(m: &mut Machine, vc: Id) {
+    if let Some(p) = ext_take::<PresentationOf>(m, vc) {
+        if p.0 != NIL {
+            pres(m, p.0).presented = NIL;
+            objc::release(m, p.0);
+        }
+    }
+}
+
+fn adaptive_style(m: &mut Machine, ppc: Id) -> i32 {
+    if super::device() == super::Device::IPad {
+        return STYLE_POPOVER;
+    }
+    let d = pres(m, ppc).delegate;
+    if d != NIL && objc::responds_to(m, d, "adaptivePresentationStyleForPresentationController:traitCollection:") {
+        let t = super::traits::current_screen_traits(m);
+        let tc = super::traits::new_collection(m, t);
+        return msg(m, d, "adaptivePresentationStyleForPresentationController:traitCollection:", &[ppc, tc]) as i32;
+    }
+    if d != NIL && objc::responds_to(m, d, "adaptivePresentationStyleForPresentationController:") {
+        return msg(m, d, "adaptivePresentationStyleForPresentationController:", &[ppc]) as i32;
+    }
+    STYLE_FULL_SCREEN
+}
+
+fn item_anchor(m: &mut Machine, item: Id) -> Rect {
+    let v = ext_get::<super::navigation::BarItemData>(m, item).map(|d| d.custom_view).unwrap_or(NIL);
+    if v == NIL {
+        m.crash("presenting a popover from a UIBarButtonItem without a custom view is not implemented yet");
+    }
+    let f = frame_of(m, v);
+    let sup = super::view::view_data(m, v).map(|d| d.superview).unwrap_or(NIL);
+    let p = if sup == NIL { Point { x: f.x, y: f.y } } else { to_window(m, sup, Point { x: f.x, y: f.y }) };
+    Rect::new(p.x, p.y, f.w, f.h)
+}
+
+pub fn present_adapted(m: &mut Machine, presenting: Id, vc: Id) -> bool {
+    let ppc = presentation_controller_of(m, vc);
+    pres(m, ppc).presenting = presenting;
+    let style = adaptive_style(m, ppc);
+    if style != STYLE_POPOVER && style != STYLE_NONE {
+        return false;
+    }
+    let delegate = pres(m, ppc).delegate;
+    if delegate != NIL && objc::responds_to(m, delegate, "prepareForPopoverPresentation:") {
+        msg(m, delegate, "prepareForPopoverPresentation:", &[ppc]);
+    }
+    let (source, rect, item, arrows) = {
+        let d = pres(m, ppc);
+        (d.source_view, d.source_rect, d.bar_item, d.arrows)
+    };
+    if source == NIL && item == NIL {
+        let desc = format!("UIPopoverPresentationController ({ppc:#x}) should have a non-nil sourceView or barButtonItem set before the presentation occurs.");
+        objc::raise_exception(m, "NSGenericException", &desc);
+    }
+    let anchor = if item != NIL {
+        item_anchor(m, item)
+    } else {
+        let p = to_window(m, source, Point { x: rect.x, y: rect.y });
+        Rect::new(p.x, p.y, rect.w, rect.h)
+    };
+    let cls = objc::class_named(m, "UIPopoverController");
+    let pc = objc::alloc_object(m, cls);
+    let content = objc::retain(m, vc);
+    {
+        let d = data(m, pc);
+        d.content = content;
+        d.presentation = ppc;
+    }
+    let passthrough = pres(m, ppc).passthrough;
+    if passthrough != NIL {
+        let pv = msg(m, passthrough, "copy", &[]);
+        data(m, pc).passthrough = pv;
+    }
+    present(m, pc, anchor, if arrows == 0 { ARROW_ANY } else { arrows });
+    let arrow = data(m, pc).arrow;
+    let d = pres(m, ppc);
+    d.popover = pc;
+    d.arrow = arrow;
+    true
+}
+
+pub fn dismiss_adapted(m: &mut Machine, vc: Id) -> bool {
+    let ppc = ext_get::<PresentationOf>(m, vc).map(|p| p.0).unwrap_or(NIL);
+    if ppc == NIL {
+        return false;
+    }
+    let pc = pres(m, ppc).popover;
+    if pc == NIL {
+        return false;
+    }
+    dismiss(m, pc, false);
+    true
+}
+
+fn pc_init(m: &mut Machine) {
+    let (this, _sel, presented, presenting): (Id, Sel, Id, Id) = m.args();
+    let d = pres(m, this);
+    d.presented = presented;
+    d.presenting = presenting;
+    m.ret_u32(this);
+}
+
+fn pc_presented(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pres(m, this).presented;
+    m.ret_u32(r);
+}
+
+fn pc_presenting(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pres(m, this).presenting;
+    m.ret_u32(r);
+}
+
+fn pc_presented_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let vc = pres(m, this).presented;
+    let r = if vc == NIL { NIL } else { super::controller::loaded_view(m, vc) };
+    m.ret_u32(r);
+}
+
+fn pc_delegate(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pres(m, this).delegate;
+    m.ret_u32(r);
+}
+
+fn pc_set_delegate(m: &mut Machine) {
+    let (this, _sel, d): (Id, Sel, Id) = m.args();
+    pres(m, this).delegate = d;
+}
+
+fn pc_style(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let vc = pres(m, this).presented;
+    let r = if vc == NIL { STYLE_FULL_SCREEN } else { msg(m, vc, "modalPresentationStyle", &[]) as i32 };
+    m.ret_i32(r);
+}
+
+fn pc_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = ext_take::<PresentationData>(m, this) {
+        objc::release(m, d.source_view);
+        objc::release(m, d.bar_item);
+        objc::release(m, d.passthrough);
+        objc::release(m, d.background);
+    }
+    objc::free_object(m, this);
+}
+
+fn ppc_source_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pres(m, this).source_view;
+    m.ret_u32(r);
+}
+
+fn ppc_set_source_view(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = objc::retain(m, v);
+    let old = std::mem::replace(&mut pres(m, this).source_view, v);
+    objc::release(m, old);
+}
+
+fn ppc_source_rect(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let r = pres(m, this).source_rect;
+    m.ret_struct(dest, r);
+}
+
+fn ppc_set_source_rect(m: &mut Machine) {
+    let (this, _sel, r): (Id, Sel, Rect) = m.args();
+    pres(m, this).source_rect = r;
+}
+
+fn ppc_bar_item(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pres(m, this).bar_item;
+    m.ret_u32(r);
+}
+
+fn ppc_set_bar_item(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = objc::retain(m, v);
+    let old = std::mem::replace(&mut pres(m, this).bar_item, v);
+    objc::release(m, old);
+}
+
+fn ppc_arrows(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pres(m, this).arrows;
+    m.ret_u32(r);
+}
+
+fn ppc_set_arrows(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, u32) = m.args();
+    pres(m, this).arrows = v;
+}
+
+fn ppc_arrow(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pres(m, this).arrow;
+    m.ret_u32(r);
+}
+
+fn ppc_passthrough(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pres(m, this).passthrough;
+    m.ret_u32(r);
+}
+
+fn ppc_set_passthrough(m: &mut Machine) {
+    let (this, _sel, views): (Id, Sel, Id) = m.args();
+    let v = if views == NIL { NIL } else { msg(m, views, "copy", &[]) };
+    let old = std::mem::replace(&mut pres(m, this).passthrough, v);
+    objc::release(m, old);
+}
+
+fn ppc_background(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = pres(m, this).background;
+    m.ret_u32(r);
+}
+
+fn ppc_set_background(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    let c = objc::retain(m, c);
+    let old = std::mem::replace(&mut pres(m, this).background, c);
+    objc::release(m, old);
+}
+
+fn vc_popover_presentation_controller(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let style = msg(m, this, "modalPresentationStyle", &[]) as i32;
+    let r = if style == STYLE_POPOVER { presentation_controller_of(m, this) } else { NIL };
+    m.ret_u32(r);
+}
+
+pub const CATEGORIES: &[crate::objc::CategoryTemplate] = &[crate::objc::CategoryTemplate {
+    class: "UIViewController",
+    class_methods: &[],
+    instance_methods: &[("popoverPresentationController", vc_popover_presentation_controller)],
+}];
 
 fn dismiss_animated(m: &mut Machine) {
     let (this, _sel, _animated): (Id, Sel, bool) = m.args();
@@ -316,6 +631,13 @@ fn catcher_touches_began(m: &mut Machine) {
 fn catcher_touches_ended(m: &mut Machine) {
     let (this, _sel, _touches, _event): (Id, Sel, Id, Id) = m.args();
     let Some(popover) = ext_get::<CatcherData>(m, this).map(|c| c.popover) else { return };
+    let ppc = data(m, popover).presentation;
+    if ppc != NIL {
+        let d = pres(m, ppc).delegate;
+        if d != NIL && objc::responds_to(m, d, "popoverPresentationControllerShouldDismissPopover:") && msg(m, d, "popoverPresentationControllerShouldDismissPopover:", &[ppc]) & 0xff == 0 {
+            return;
+        }
+    }
     let delegate = data(m, popover).delegate;
     if delegate != NIL && objc::responds_to(m, delegate, "popoverControllerShouldDismissPopover:") && msg(m, delegate, "popoverControllerShouldDismissPopover:", &[popover]) & 0xff == 0 {
         return;
@@ -358,6 +680,41 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("presentPopoverFromBarButtonItem:permittedArrowDirections:animated:", present_from_item),
             ("dismissPopoverAnimated:", dismiss_animated),
             ("dealloc", dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "UIPresentationController",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithPresentedViewController:presentingViewController:", pc_init),
+            ("presentedViewController", pc_presented),
+            ("presentingViewController", pc_presenting),
+            ("presentedView", pc_presented_view),
+            ("delegate", pc_delegate),
+            ("setDelegate:", pc_set_delegate),
+            ("presentationStyle", pc_style),
+            ("dealloc", pc_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "UIPopoverPresentationController",
+        superclass: Some("UIPresentationController"),
+        class_methods: &[],
+        instance_methods: &[
+            ("sourceView", ppc_source_view),
+            ("setSourceView:", ppc_set_source_view),
+            ("sourceRect", ppc_source_rect),
+            ("setSourceRect:", ppc_set_source_rect),
+            ("barButtonItem", ppc_bar_item),
+            ("setBarButtonItem:", ppc_set_bar_item),
+            ("permittedArrowDirections", ppc_arrows),
+            ("setPermittedArrowDirections:", ppc_set_arrows),
+            ("arrowDirection", ppc_arrow),
+            ("passthroughViews", ppc_passthrough),
+            ("setPassthroughViews:", ppc_set_passthrough),
+            ("backgroundColor", ppc_background),
+            ("setBackgroundColor:", ppc_set_background),
         ],
     },
     ClassTemplate {

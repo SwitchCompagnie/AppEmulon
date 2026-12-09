@@ -374,6 +374,57 @@ fn formatter_dealloc(m: &mut Machine) {
 
 pub const VIEW_METHODS: &[(&str, crate::HostFn)] = &[("viewPrintFormatter", view_print_formatter)];
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ItemProvider(Id);
+
+fn operation_super(m: &mut Machine, this: Id, sel: &str) -> u32 {
+    let s = objc::sel(m, sel);
+    let cls = objc::class_named(m, "NSOperation");
+    let imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
+    objc::call_imp(m, imp, &[this, s]).0
+}
+
+fn provider_init(m: &mut Machine) {
+    let (this, _sel, placeholder): (Id, Sel, Id) = m.args();
+    let r = operation_super(m, this, "init");
+    if r != NIL {
+        let p = objc::retain(m, placeholder);
+        let old = std::mem::replace(&mut ext::<ItemProvider>(m, r).0, p);
+        objc::release(m, old);
+    }
+    m.ret_u32(r);
+}
+
+fn provider_placeholder(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<ItemProvider>(m, this).0;
+    m.ret_u32(r);
+}
+
+fn provider_placeholder_for(m: &mut Machine) {
+    let (this, _sel, _controller): (Id, Sel, Id) = m.args();
+    let r = ext::<ItemProvider>(m, this).0;
+    m.ret_u32(r);
+}
+
+fn provider_item(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn provider_activity_type(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn provider_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(p) = ext_take::<ItemProvider>(m, this) {
+        objc::release(m, p.0);
+    }
+    operation_super(m, this, "dealloc");
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "UIPrintFormatter",
@@ -449,7 +500,19 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("dealloc", info_dealloc),
         ],
     },
-    ClassTemplate { name: "UIActivityItemProvider", superclass: Some("NSOperation"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate {
+        name: "UIActivityItemProvider",
+        superclass: Some("NSOperation"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithPlaceholderItem:", provider_init),
+            ("placeholderItem", provider_placeholder),
+            ("activityViewControllerPlaceholderItem:", provider_placeholder_for),
+            ("item", provider_item),
+            ("activityType", provider_activity_type),
+            ("dealloc", provider_dealloc),
+        ],
+    },
     ClassTemplate { name: "UIActivity", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "UIDocumentInteractionController", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
 ];

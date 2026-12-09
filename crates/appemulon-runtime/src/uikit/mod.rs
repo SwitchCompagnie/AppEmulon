@@ -63,6 +63,9 @@ pub mod view;
 pub mod storyboard;
 pub mod glkit;
 pub mod coordinate_space;
+pub mod traits;
+pub mod tint;
+pub mod textkit;
 pub mod render;
 
 use crate::frameworks::DataFn;
@@ -246,6 +249,8 @@ pub struct State {
     pub overscan: u32,
     #[serde(default)]
     pub appearance: appearance::Proxies,
+    #[serde(default)]
+    pub web_decision_fn: GuestPtr,
 }
 
 pub fn schedule_animation_stop(m: &mut Machine, delegate: Id, s: Sel, anim_id: Id, finished: Id, context: GuestPtr, delay: f64) {
@@ -365,6 +370,15 @@ notification_symbols! {
     pasteboard_find => "com.apple.UIKit.pboard.find",
     font_style_body => "UICTFontTextStyleBody",
     font_style_headline => "UICTFontTextStyleHeadline",
+    font_style_subheadline => "UICTFontTextStyleSubhead",
+    font_style_footnote => "UICTFontTextStyleFootnote",
+    font_style_caption1 => "UICTFontTextStyleCaption1",
+    font_style_caption2 => "UICTFontTextStyleCaption2",
+    font_style_callout => "UICTFontTextStyleCallout",
+    font_style_title1 => "UICTFontTextStyleTitle1",
+    font_style_title2 => "UICTFontTextStyleTitle2",
+    font_style_title3 => "UICTFontTextStyleTitle3",
+    font_style_large_title => "UICTFontTextStyleLargeTitle",
     document_state_changed => "UIDocumentStateChangedNotification",
     collection_section_footer => "UICollectionElementKindSectionFooter",
     ca_transition => "transition",
@@ -469,6 +483,15 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_UIPasteboardNameFind", pasteboard_find),
     ("_UIFontTextStyleBody", font_style_body),
     ("_UIFontTextStyleHeadline", font_style_headline),
+    ("_UIFontTextStyleSubheadline", font_style_subheadline),
+    ("_UIFontTextStyleFootnote", font_style_footnote),
+    ("_UIFontTextStyleCaption1", font_style_caption1),
+    ("_UIFontTextStyleCaption2", font_style_caption2),
+    ("_UIFontTextStyleCallout", font_style_callout),
+    ("_UIFontTextStyleTitle1", font_style_title1),
+    ("_UIFontTextStyleTitle2", font_style_title2),
+    ("_UIFontTextStyleTitle3", font_style_title3),
+    ("_UIFontTextStyleLargeTitle", font_style_large_title),
 ];
 
 fn no_intrinsic_metric(m: &mut Machine) -> GuestPtr {
@@ -536,6 +559,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     pasteboard::CLASSES,
     spinner::CLASSES,
     webview::CLASSES,
+    textkit::CLASSES,
     alertview::CLASSES,
     application::CLASSES,
     framework_classes::CLASSES,
@@ -576,6 +600,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     glkit::CLASSES,
     alertcontroller::CLASSES,
     coordinate_space::CLASSES,
+    traits::CLASSES,
 ];
 
 fn ui_rect_fill(m: &mut Machine) {
@@ -732,6 +757,7 @@ pub const CATEGORIES: &[objc::CategoryTemplate] = &[
     objc::CategoryTemplate { class: "UIViewController", class_methods: &[], instance_methods: controller::METHODS },
     objc::CategoryTemplate { class: "UIView", class_methods: &[], instance_methods: textinput::VIEW_CATEGORY },
     objc::CategoryTemplate { class: "CALayer", class_methods: layer::CLASS_METHODS, instance_methods: layer::METHODS },
+    objc::CategoryTemplate { class: "CAEAGLLayer", class_methods: &[], instance_methods: layer::EAGL_METHODS },
     objc::CategoryTemplate { class: "UIViewController", class_methods: &[], instance_methods: storyboard::VC_METHODS },
     objc::CategoryTemplate { class: "UIView", class_methods: &[], instance_methods: sharing::VIEW_METHODS },
 ];

@@ -247,7 +247,13 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("colorWithCGColor:", color_with_cgcolor),
             ("colorWithPatternImage:", color_with_pattern),
         ],
-        instance_methods: &[("initWithPatternImage:", init_with_pattern), ("dealloc", color_dealloc)],
+        instance_methods: &[
+            ("initWithPatternImage:", init_with_pattern),
+            ("dealloc", color_dealloc),
+            ("initWithCGColor:", init_with_cgcolor),
+            ("getHue:saturation:brightness:alpha:", color_get_hsba),
+            ("getWhite:alpha:", color_get_white),
+        ],
     },
 ];
 
@@ -309,6 +315,70 @@ fn color_with_cgcolor(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn init_with_cgcolor(m: &mut Machine) {
+    let (this, _sel, cg): (Id, Sel, Id) = m.args();
+    if let Some(p) = m.objc.host::<PatternColor>(cg).map(|p| p.image) {
+        let img = objc::retain(m, p);
+        m.objc.set_host(this, PatternColor { image: img });
+    } else {
+        let c = super::color::color_of(m, cg);
+        m.objc.set_host(this, c);
+    }
+    m.ret_u32(this);
+}
+
+pub fn rgb_to_hsb(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    let s = if max > 0.0 { delta / max } else { 0.0 };
+    if delta <= 0.0 {
+        return (0.0, s, max);
+    }
+    let h = if max == r {
+        (g - b) / delta
+    } else if max == g {
+        2.0 + (b - r) / delta
+    } else {
+        4.0 + (r - g) / delta
+    };
+    ((h / 6.0).rem_euclid(1.0), s, max)
+}
+
+fn color_get_hsba(m: &mut Machine) {
+    let (this, _sel, hp, sp, bp, ap): (Id, Sel, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    if m.objc.host::<ColorData>(this).is_none() {
+        m.ret_bool(false);
+        return;
+    }
+    let c = color_of(m, this);
+    let (h, s, v) = rgb_to_hsb(c.r, c.g, c.b);
+    for (p, x) in [(hp, h), (sp, s), (bp, v), (ap, c.a)] {
+        if p != 0 {
+            m.mem_mut().write_f32(p, x);
+        }
+    }
+    m.ret_bool(true);
+}
+
+fn color_get_white(m: &mut Machine) {
+    let (this, _sel, wp, ap): (Id, Sel, GuestPtr, GuestPtr) = m.args();
+    let Some(c) = m.objc.host::<ColorData>(this).copied() else {
+        m.ret_bool(false);
+        return;
+    };
+    if c.r != c.g || c.g != c.b {
+        m.ret_bool(false);
+        return;
+    }
+    for (p, x) in [(wp, c.r), (ap, c.a)] {
+        if p != 0 {
+            m.mem_mut().write_f32(p, x);
+        }
+    }
+    m.ret_bool(true);
+}
+
 fn color_with_pattern(m: &mut Machine) {
     let (cls, _sel, img): (Class, Sel, Id) = m.args();
     let o = alloc_object(m, cls);
@@ -336,7 +406,18 @@ fn color_dealloc(m: &mut Machine) {
 
 #[cfg(test)]
 mod tests {
-    use super::hsb_to_rgb;
+    use super::{hsb_to_rgb, rgb_to_hsb};
+
+    #[test]
+    fn rgb_to_hue_saturation_brightness() {
+        assert_eq!(rgb_to_hsb(1.0, 0.0, 0.0), (0.0, 1.0, 1.0));
+        let (h, s, v) = rgb_to_hsb(0.0, 0.5, 0.5);
+        assert!((h - 0.5).abs() < 1e-5 && (s - 1.0).abs() < 1e-5 && (v - 0.5).abs() < 1e-5);
+        assert_eq!(rgb_to_hsb(0.25, 0.25, 0.25), (0.0, 0.0, 0.25));
+        let (r, g, b) = hsb_to_rgb(0.7, 0.4, 0.9);
+        let (h2, s2, v2) = rgb_to_hsb(r, g, b);
+        assert!((h2 - 0.7).abs() < 1e-4 && (s2 - 0.4).abs() < 1e-4 && (v2 - 0.9).abs() < 1e-4);
+    }
 
     #[test]
     fn hue_saturation_brightness_to_rgb() {

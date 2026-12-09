@@ -177,6 +177,7 @@ pub fn drag_to(m: &mut Machine, v: Id, p: Point) -> bool {
         }
         data(m, v).dragging = true;
         data(m, v).moved = true;
+        dismiss_keyboard_on_drag(m, v);
         delegate_call(m, v, "scrollViewWillBeginDragging:", &[]);
     }
     let (min, max) = limits(m, v);
@@ -622,9 +623,78 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate {
         class: "UIScrollView",
         class_methods: &[],
-        instance_methods: &[("setScrollIndicatorInsets:", set_indicator_insets), ("scrollIndicatorInsets", indicator_insets)],
+        instance_methods: &[
+            ("setScrollIndicatorInsets:", set_indicator_insets),
+            ("scrollIndicatorInsets", indicator_insets),
+            ("bouncesZoom", bounces_zoom),
+            ("setBouncesZoom:", set_bounces_zoom),
+            ("keyboardDismissMode", keyboard_dismiss_mode),
+            ("setKeyboardDismissMode:", set_keyboard_dismiss_mode),
+            ("contentInsetAdjustmentBehavior", inset_adjustment),
+            ("setContentInsetAdjustmentBehavior:", set_inset_adjustment),
+        ],
     },
 ];
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ScrollExtras {
+    bounces_zoom: bool,
+    keyboard_dismiss: i32,
+    inset_adjustment: i32,
+}
+
+impl Default for ScrollExtras {
+    fn default() -> Self {
+        ScrollExtras { bounces_zoom: true, keyboard_dismiss: 0, inset_adjustment: 0 }
+    }
+}
+
+fn extras(m: &mut Machine, v: Id) -> &mut ScrollExtras {
+    ext::<ScrollExtras>(m, v)
+}
+
+fn dismiss_keyboard_on_drag(m: &mut Machine, v: Id) {
+    if ext_get::<ScrollExtras>(m, v).map(|e| e.keyboard_dismiss).unwrap_or(0) == 0 {
+        return;
+    }
+    let responder = m.fw.uikit.first_responder;
+    if responder != NIL {
+        msg(m, responder, "resignFirstResponder", &[]);
+    }
+}
+
+fn bounces_zoom(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = extras(m, this).bounces_zoom;
+    m.ret_bool(r);
+}
+
+fn set_bounces_zoom(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    extras(m, this).bounces_zoom = v;
+}
+
+fn keyboard_dismiss_mode(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = extras(m, this).keyboard_dismiss;
+    m.ret_i32(r);
+}
+
+fn set_keyboard_dismiss_mode(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    extras(m, this).keyboard_dismiss = v;
+}
+
+fn inset_adjustment(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = extras(m, this).inset_adjustment;
+    m.ret_i32(r);
+}
+
+fn set_inset_adjustment(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    extras(m, this).inset_adjustment = v;
+}
 
 
 

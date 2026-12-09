@@ -503,6 +503,119 @@ fn set_collection_layout_animated(m: &mut Machine) {
     attach_layout(m, this, l);
 }
 
+fn set_collection_layout_completion(m: &mut Machine) {
+    let (this, _sel, l, _animated, completion): (Id, Sel, Id, bool, GuestPtr) = m.args();
+    attach_layout(m, this, l);
+    super::animation::schedule_completion(m, 0.0, completion);
+}
+
+fn perform_batch_updates(m: &mut Machine) {
+    let (this, _sel, updates, completion): (Id, Sel, GuestPtr, GuestPtr) = m.args();
+    if updates != 0 {
+        let invoke = m.mem().read_u32(updates + 12);
+        m.call_guest(invoke, &[updates]);
+    }
+    reload(m, this);
+    super::animation::schedule_completion(m, 0.0, completion);
+}
+
+fn reload_parts(m: &mut Machine) {
+    let (this, _sel, _what): (Id, Sel, Id) = m.args();
+    reload(m, this);
+}
+
+fn super_call(m: &mut Machine, class: &str, this: Id, sel: &str, args: &[u32]) -> u32 {
+    let s = objc::sel(m, sel);
+    let cls = objc::class_named(m, class);
+    let imp = m.objc.lookup_imp(cls, s).unwrap_or_else(|| m.crash(&format!("{class} does not implement {sel}")));
+    let mut all = vec![this, s];
+    all.extend_from_slice(args);
+    objc::call_imp(m, imp, &all).0
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct CollectionVcData {
+    layout: Id,
+    collection: Id,
+}
+
+fn cvc(m: &mut Machine, this: Id) -> &mut CollectionVcData {
+    ext::<CollectionVcData>(m, this)
+}
+
+fn cvc_init_with_layout(m: &mut Machine) {
+    let (this, _sel, l): (Id, Sel, Id) = m.args();
+    let r = msg(m, this, "initWithNibName:bundle:", &[NIL, NIL]);
+    if r != NIL {
+        let l = objc::retain(m, l);
+        let old = std::mem::replace(&mut cvc(m, r).layout, l);
+        objc::release(m, old);
+    }
+    m.ret_u32(r);
+}
+
+fn cvc_load_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let has_nib = m.objc.host::<super::view::ControllerData>(this).is_some_and(|c| c.nib_name != NIL) || super::nib::controller_nib_name(m, this).is_some();
+    if has_nib {
+        super_call(m, "UIViewController", this, "loadView", &[]);
+        let v = m.objc.host::<super::view::ControllerData>(this).map(|c| c.view).unwrap_or(NIL);
+        if v != NIL && objc::is_kind_of(m, v, "UICollectionView") && cvc(m, this).collection == NIL {
+            let v = objc::retain(m, v);
+            cvc(m, this).collection = v;
+        }
+        return;
+    }
+    let l = cvc(m, this).layout;
+    if l == NIL {
+        objc::raise_exception(m, "NSInvalidArgumentException", "UICollectionView must be initialized with a non-nil layout parameter");
+    }
+    let frame = crate::uikit::screen_application_frame(m);
+    let c = msg_class(m, "UICollectionView", "alloc", &[]);
+    let mut args = rect_words(frame).to_vec();
+    args.push(l);
+    let c = msg(m, c, "initWithFrame:collectionViewLayout:", &args);
+    msg(m, c, "setDataSource:", &[this]);
+    msg(m, c, "setDelegate:", &[this]);
+    msg(m, c, "setAutoresizingMask:", &[18]);
+    msg(m, this, "setView:", &[c]);
+    let old = std::mem::replace(&mut cvc(m, this).collection, c);
+    objc::release(m, old);
+}
+
+fn cvc_collection_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if cvc(m, this).collection == NIL {
+        msg(m, this, "view", &[]);
+    }
+    let r = cvc(m, this).collection;
+    m.ret_u32(r);
+}
+
+fn cvc_set_collection_view(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    let c = objc::retain(m, c);
+    let old = std::mem::replace(&mut cvc(m, this).collection, c);
+    objc::release(m, old);
+    msg(m, this, "setView:", &[c]);
+}
+
+fn cvc_layout(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let c = cvc(m, this).collection;
+    let r = if c != NIL { msg(m, c, "collectionViewLayout", &[]) } else { cvc(m, this).layout };
+    m.ret_u32(r);
+}
+
+fn cvc_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = ext_take::<CollectionVcData>(m, this) {
+        objc::release(m, d.collection);
+        objc::release(m, d.layout);
+    }
+    super_call(m, "UIViewController", this, "dealloc", &[]);
+}
+
 fn data_source(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = cv(m, this).data_source;
@@ -1284,6 +1397,14 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("collectionViewLayout", collection_layout),
             ("setCollectionViewLayout:", set_collection_layout),
             ("setCollectionViewLayout:animated:", set_collection_layout_animated),
+            ("setCollectionViewLayout:animated:completion:", set_collection_layout_completion),
+            ("performBatchUpdates:completion:", perform_batch_updates),
+            ("reloadItemsAtIndexPaths:", reload_parts),
+            ("reloadSections:", reload_parts),
+            ("insertItemsAtIndexPaths:", reload_parts),
+            ("deleteItemsAtIndexPaths:", reload_parts),
+            ("insertSections:", reload_parts),
+            ("deleteSections:", reload_parts),
             ("dataSource", data_source),
             ("setDataSource:", set_data_source),
             ("delegate", delegate),
@@ -1409,7 +1530,19 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("dealloc", attrs_dealloc),
         ],
     },
-    ClassTemplate { name: "UICollectionViewController", superclass: Some("UIViewController"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate {
+        name: "UICollectionViewController",
+        superclass: Some("UIViewController"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithCollectionViewLayout:", cvc_init_with_layout),
+            ("loadView", cvc_load_view),
+            ("collectionView", cvc_collection_view),
+            ("setCollectionView:", cvc_set_collection_view),
+            ("collectionViewLayout", cvc_layout),
+            ("dealloc", cvc_dealloc),
+        ],
+    },
 ];
 
 #[cfg(test)]

@@ -651,6 +651,23 @@ fn camera_available(m: &mut Machine) {
     m.ret_bool(false);
 }
 
+fn flash_available(m: &mut Machine) {
+    let (_cls, _sel, _device): (Class, Sel, i32) = m.args();
+    m.ret_bool(false);
+}
+
+fn capture_modes(m: &mut Machine) {
+    let (_cls, _sel, _device): (Class, Sel, i32) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn ip_camera_only(m: &mut Machine) {
+    let (_this, sel): (Id, Sel) = m.args();
+    let name = objc::sel_name(m, sel);
+    let reason = format!("*** -[UIImagePickerController {name}]: Source type must be UIImagePickerControllerSourceTypeCamera");
+    objc::raise_exception(m, "NSInvalidArgumentException", &reason);
+}
+
 fn available_media_types(m: &mut Machine) {
     let (_cls, _sel, source): (Class, Sel, i32) = m.args();
     let r = if source == 0 || source == 2 {
@@ -828,6 +845,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isSourceTypeAvailable:", source_available),
             ("isCameraDeviceAvailable:", camera_available),
             ("availableMediaTypesForSourceType:", available_media_types),
+            ("isFlashAvailableForCameraDevice:", flash_available),
+            ("availableCaptureModesForCameraDevice:", capture_modes),
         ],
         instance_methods: &[
             ("init", ip_init),
@@ -839,6 +858,17 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setAllowsImageEditing:", ip_set_allows_editing),
             ("mediaTypes", ip_media_types),
             ("setMediaTypes:", ip_set_media_types),
+            ("cameraDevice", ip_camera_only),
+            ("setCameraDevice:", ip_camera_only),
+            ("cameraCaptureMode", ip_camera_only),
+            ("setCameraCaptureMode:", ip_camera_only),
+            ("cameraFlashMode", ip_camera_only),
+            ("setCameraFlashMode:", ip_camera_only),
+            ("showsCameraControls", ip_camera_only),
+            ("setShowsCameraControls:", ip_camera_only),
+            ("cameraOverlayView", ip_camera_only),
+            ("setCameraOverlayView:", ip_camera_only),
+            ("takePicture", ip_camera_only),
             ("_appemulonCancel:", ip_cancel),
             ("dealloc", ip_dealloc),
         ],

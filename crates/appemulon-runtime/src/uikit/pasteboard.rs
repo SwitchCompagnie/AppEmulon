@@ -86,6 +86,19 @@ fn pasteboard_with_name(m: &mut Machine) {
     m.ret_u32(o);
 }
 
+fn pasteboard_with_unique_name(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let uuid = objc::msg_class(m, "NSUUID", "UUID", &[]);
+    let text = objc::msg(m, uuid, "UUIDString", &[]);
+    let n = format!("com.apple.UIKit.pboard.{}", to_rust(m, text));
+    let name = crate::foundation::string::new_string(m, &n);
+    let o = alloc_object(m, cls);
+    m.objc.refcounts.remove(&o);
+    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0 });
+    m.fw.uikit.pasteboards.insert(n, o);
+    m.ret_u32(o);
+}
+
 fn general_pasteboard(m: &mut Machine) {
     let (cls, _sel): (Class, Sel) = m.args();
     let name = crate::foundation::string::get_or_constant(m, "com.apple.UIKit.pboard.general");
@@ -216,6 +229,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("pasteboardWithName:create:", pasteboard_with_name),
             ("removePasteboardWithName:", remove_pasteboard_with_name),
             ("generalPasteboard", general_pasteboard),
+            ("pasteboardWithUniqueName", pasteboard_with_unique_name),
         ],
         instance_methods: &[
             ("setData:forPasteboardType:", pasteboard_set_data),

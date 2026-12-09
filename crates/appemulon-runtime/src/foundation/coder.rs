@@ -574,6 +574,14 @@ fn decode_edge_insets_for_key(m: &mut Machine) {
     m.ret_words(dest, &words);
 }
 
+fn decode_offset_for_key(m: &mut Machine) {
+    let (dest, (this, _sel, key)): (GuestPtr, (Id, Sel, Id)) = m.args_stret();
+    let k = key_arg(m, key);
+    let v = decode_floats(m, this, &k, 2);
+    let words: Vec<u32> = v.iter().map(|f| f.to_bits()).collect();
+    m.ret_words(dest, &words);
+}
+
 fn allows_keyed(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     m.ret_bool(true);
@@ -854,6 +862,7 @@ const CODER_METHODS: &[(&str, crate::HostFn)] = &[
     ("decodeCGRectForKey:", decode_rect_for_key),
     ("decodeCGAffineTransformForKey:", decode_transform_for_key),
     ("decodeUIEdgeInsetsForKey:", decode_edge_insets_for_key),
+    ("decodeUIOffsetForKey:", decode_offset_for_key),
     ("allowsKeyedCoding", allows_keyed),
     ("requiresSecureCoding", bool_no),
     ("decodeObject", decode_object_unkeyed),

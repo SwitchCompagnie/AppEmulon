@@ -339,7 +339,8 @@ fn fitted_font(m: &mut Machine, this: Id, text: &str, font: Id, width: f32) -> I
         return font;
     }
     let (size, bold) = font_metrics(m, font);
-    let target = (size * width / w).floor().max(min_font).min(size);
+    let scale = super::ext_get::<MinimumScale>(m, this).map(|s| s.0).unwrap_or(0.0);
+    let target = (size * width / w).floor().max(min_font).max(size * scale).min(size);
     let name = m.objc.host::<FontData>(font).map(|f| f.name.clone()).unwrap_or_else(|| "Helvetica".to_string());
     let cls = objc::isa(m, font);
     make_font(m, cls, target, bold, &name)
@@ -417,9 +418,24 @@ fn line_break(m: &mut Machine) {
 pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate { class: "UILabel", class_methods: &[], instance_methods: &[("setBaselineAdjustment:", set_baseline), ("baselineAdjustment", baseline)] },
     CategoryTemplate { class: "UILabel", class_methods: &[], instance_methods: &[("setLineBreakMode:", set_line_break), ("lineBreakMode", line_break)] },
-    CategoryTemplate { class: "UILabel", class_methods: &[], instance_methods: &[("setMinimumScaleFactor:", label_set_min_scale)] },
+    CategoryTemplate {
+        class: "UILabel",
+        class_methods: &[],
+        instance_methods: &[("setMinimumScaleFactor:", label_set_min_scale), ("minimumScaleFactor", label_min_scale)],
+    },
 ];
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct MinimumScale(f32);
+
 fn label_set_min_scale(m: &mut Machine) {
-    let (_this, _sel, _v): (Id, Sel, f32) = m.args();
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    super::ext::<MinimumScale>(m, this).0 = v;
+    super::view::set_needs_display(m, this);
+}
+
+fn label_min_scale(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<MinimumScale>(m, this).map(|s| s.0).unwrap_or(0.0);
+    m.ret_f32(r);
 }

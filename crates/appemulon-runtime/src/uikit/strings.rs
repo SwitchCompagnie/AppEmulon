@@ -120,6 +120,30 @@ pub fn draw_at_point_for_width_min_size(m: &mut Machine) {
     m.ret_struct(dest, r);
 }
 
+fn draw_single_line(m: &mut Machine, this: Id, p: Point, w: f32, size: f32, bold: bool) -> Size {
+    let first = first_line(&to_rust(m, this));
+    let line = fit_line(&first, size, bold, w, false);
+    let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
+    if ctx != NIL {
+        crate::frameworks::cg::draw_text_line(m, ctx, &line, size, bold, p);
+    }
+    Size { w: width_of(&line, size, bold).min(w).ceil(), h: line_height(size, bold).ceil() }
+}
+
+pub fn draw_at_point_for_width(m: &mut Machine) {
+    let (dest, (this, _sel, p, w, font, _mode)): (GuestPtr, (Id, Sel, Point, f32, Id, i32)) = m.args_stret();
+    let (size, bold) = font_metrics(m, font);
+    let r = draw_single_line(m, this, p, w, size, bold);
+    m.ret_struct(dest, r);
+}
+
+pub fn draw_at_point_for_width_font_size(m: &mut Machine) {
+    let (dest, (this, _sel, p, w, font, size, _mode, _baseline)): (GuestPtr, (Id, Sel, Point, f32, Id, f32, i32, i32)) = m.args_stret();
+    let (_, bold) = font_metrics(m, font);
+    let r = draw_single_line(m, this, p, w, size, bold);
+    m.ret_struct(dest, r);
+}
+
 fn draw_lines(m: &mut Machine, text: &str, font: Id, rect: Rect, align: i32) -> Size {
     let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
     let (size, bold) = font_metrics(m, font);

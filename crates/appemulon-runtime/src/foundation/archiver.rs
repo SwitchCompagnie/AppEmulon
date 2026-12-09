@@ -424,6 +424,11 @@ fn encode_rect(m: &mut Machine) {
     put(m, this, key, Value::String(geometry(&[x, y, w, h])));
 }
 
+fn encode_edge_insets(m: &mut Machine) {
+    let (this, _sel, t, l, b, r, key): (Id, Sel, f32, f32, f32, f32, Id) = m.args();
+    put(m, this, key, Value::String(geometry(&[t, l, b, r])));
+}
+
 fn allows_keyed(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     m.ret_bool(true);
@@ -463,6 +468,8 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("encodeCGPoint:forKey:", encode_point),
         ("encodeCGSize:forKey:", encode_point),
         ("encodeCGRect:forKey:", encode_rect),
+        ("encodeUIEdgeInsets:forKey:", encode_edge_insets),
+        ("encodeUIOffset:forKey:", encode_point),
         ("allowsKeyedCoding", allows_keyed),
         ("dealloc", dealloc),
     ],

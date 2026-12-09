@@ -362,6 +362,23 @@ fn touch_azimuth(m: &mut Machine) {
     m.ret_f32(0.0);
 }
 
+const FINGER_RADIUS_STEP: f32 = 10.416_667;
+
+fn touch_major_radius(m: &mut Machine) {
+    m.ret_f32(FINGER_RADIUS_STEP * 2.0);
+}
+
+fn touch_major_radius_tolerance(m: &mut Machine) {
+    m.ret_f32(FINGER_RADIUS_STEP / 2.0);
+}
+
+fn event_coalesced_touches(m: &mut Machine) {
+    let (this, _sel, t): (Id, Sel, Id) = m.args();
+    let member = t != NIL && m.objc.host::<EventData>(this).is_some_and(|e| e.touches.contains(&t));
+    let r = if member { crate::foundation::array::new_array_autoreleased(m, &[t]) } else { NIL };
+    m.ret_u32(r);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "UITouch",
@@ -370,6 +387,10 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("locationInView:", location_in_view),
             ("previousLocationInView:", previous_location_in_view),
+            ("preciseLocationInView:", location_in_view),
+            ("precisePreviousLocationInView:", previous_location_in_view),
+            ("majorRadius", touch_major_radius),
+            ("majorRadiusTolerance", touch_major_radius_tolerance),
             ("phase", phase),
             ("view", view),
             ("window", window),
@@ -392,6 +413,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("allTouches", event_all_touches),
             ("touchesForView:", event_touches_for_view),
             ("touchesForWindow:", event_touches_for_window),
+            ("coalescedTouchesForTouch:", event_coalesced_touches),
             ("timestamp", event_timestamp),
             ("type", event_type),
             ("dealloc", event_dealloc),

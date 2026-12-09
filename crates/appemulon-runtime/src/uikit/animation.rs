@@ -264,6 +264,54 @@ fn run_animations(m: &mut Machine, duration: f64, delay: f64, options: u32, anim
     }
 }
 
+pub fn run_block_animations(m: &mut Machine, duration: f64, delay: f64, options: u32, animations: GuestPtr, completion: GuestPtr) {
+    run_animations(m, duration, delay, options, animations, completion);
+}
+
+pub fn schedule_completion(m: &mut Machine, duration: f64, completion: GuestPtr) {
+    if completion == 0 {
+        return;
+    }
+    let b = copy_block(m, completion);
+    let wait = if m.fw.uikit.animations.disabled { 0.0 } else { duration.max(0.0) };
+    let at = m.now_seconds() + wait;
+    m.fw.uikit.animations.completions.push((at, b));
+}
+
+fn perform_without_animation(m: &mut Machine) {
+    let (_cls, _sel, actions): (Class, Sel, GuestPtr) = m.args();
+    if actions == 0 {
+        return;
+    }
+    let was = std::mem::replace(&mut m.fw.uikit.animations.disabled, true);
+    let invoke = m.mem().read_u32(actions + 12);
+    m.call_guest(invoke, &[actions]);
+    m.fw.uikit.animations.disabled = was;
+}
+
+const SHOW_HIDE_TRANSITION_VIEWS: u32 = 1 << 8;
+
+fn transition_from_view(m: &mut Machine) {
+    let (_cls, _sel, from, to, duration, options, completion): (Class, Sel, Id, Id, f64, u32, GuestPtr) = m.args();
+    if options & SHOW_HIDE_TRANSITION_VIEWS != 0 {
+        if from != NIL {
+            crate::objc::msg(m, from, "setHidden:", &[1]);
+        }
+        if to != NIL {
+            crate::objc::msg(m, to, "setHidden:", &[0]);
+        }
+    } else {
+        let parent = if from == NIL { NIL } else { crate::objc::msg(m, from, "superview", &[]) };
+        if parent != NIL && to != NIL {
+            crate::objc::msg(m, parent, "insertSubview:aboveSubview:", &[to, from]);
+        }
+        if from != NIL {
+            crate::objc::msg(m, from, "removeFromSuperview", &[]);
+        }
+    }
+    run_animations(m, duration, 0.0, options, 0, completion);
+}
+
 fn animating_with(a: &Option<super::Animation>) -> bool {
     a.as_ref().is_some_and(|a| a.duration > 0.0)
 }
@@ -353,6 +401,8 @@ pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate {
         ("animateWithDuration:delay:options:animations:completion:", animate_full),
         ("animateWithDuration:delay:usingSpringWithDamping:initialSpringVelocity:options:animations:completion:", animate_spring),
         ("transitionWithView:duration:options:animations:completion:", transition_with_view),
+        ("transitionFromView:toView:duration:options:completion:", transition_from_view),
+        ("performWithoutAnimation:", perform_without_animation),
         ("setAnimationsEnabled:", set_enabled),
         ("areAnimationsEnabled", are_enabled),
         ("setAnimationCurve:", set_curve),

@@ -547,7 +547,14 @@ fn field_draw(m: &mut Machine) {
     let tr = Rect::new(b.x + lx, b.y, (b.w - lx - rx).max(0.0), b.h);
     if text.is_empty() {
         if let Some(p) = placeholder {
-            crate::frameworks::cg::set_fill_rgba(m, ctx, [0.7, 0.7, 0.7, 1.0]);
+            let custom = ext_get::<AttributedPlaceholder>(m, this).map(|a| a.color).unwrap_or(NIL);
+            let pc = if custom != NIL {
+                let c = super::color::color_of(m, custom);
+                [c.r, c.g, c.b, c.a]
+            } else {
+                [0.7, 0.7, 0.7, 1.0]
+            };
+            crate::frameworks::cg::set_fill_rgba(m, ctx, pc);
             super::strings::draw_text_block(m, ctx, &p, font, tr, align, 1, true);
         }
     } else {
@@ -596,7 +603,8 @@ fn view_draw(m: &mut Machine) {
     let c = if color == NIL { super::color::ColorData { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } } else { super::color::color_of(m, color) };
     crate::frameworks::cg::set_fill_rgba(m, ctx, [c.r, c.g, c.b, c.a]);
     let content = super::scroll::data(m, this).content;
-    let r = Rect::new(8.0, 8.0, (b.w - 16.0).max(0.0), content.h.max(b.h));
+    let i = super::textkit::text_insets(m, this).unwrap_or([8.0; 4]);
+    let r = Rect::new(i[1], i[0], (b.w - i[1] - i[3]).max(0.0), content.h.max(b.h));
     let shown = if editing && caret_visible(m) {
         let at = caret_of(m, this) as usize;
         let units: Vec<u16> = text.encode_utf16().collect();
@@ -615,10 +623,79 @@ fn update_content_size(m: &mut Machine, v: Id) {
     let font = font_or_default(m, v);
     let text = data(m, v).text.clone();
     let (size, bold) = super::label::font_metrics(m, font);
-    let lines = super::strings::layout(&text, size, bold, (b.w - 16.0).max(1.0));
+    let i = super::textkit::text_insets(m, v).unwrap_or([8.0; 4]);
+    let lines = super::strings::layout(&text, size, bold, (b.w - i[1] - i[3]).max(1.0));
     let lh = super::strings::text_size(m, "Ag", font).h;
-    let h = lines.len() as f32 * lh + 16.0;
+    let h = lines.len() as f32 * lh + i[0] + i[2];
     super::scroll::data(m, v).content = Size { w: b.w, h };
+}
+
+pub fn text_geometry_changed(m: &mut Machine, v: Id) {
+    if data(m, v).is_view {
+        update_content_size(m, v);
+    }
+    set_needs_display(m, v);
+}
+
+pub fn font_and_color(m: &mut Machine, v: Id) -> (Id, Id) {
+    let font = font_or_default(m, v);
+    let color = data(m, v).color;
+    let color = if color == NIL { msg_class(m, "UIColor", "blackColor", &[]) } else { color };
+    (font, color)
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct AttributedPlaceholder {
+    text: Id,
+    color: Id,
+}
+
+fn attributed_placeholder(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let stored = ext_get::<AttributedPlaceholder>(m, this).map(|a| a.text).unwrap_or(NIL);
+    let r = if stored != NIL {
+        stored
+    } else {
+        match data(m, this).placeholder.clone() {
+            Some(p) => {
+                let s = new_autoreleased(m, &p);
+                let a = msg_class(m, "NSAttributedString", "alloc", &[]);
+                let a = msg(m, a, "initWithString:", &[s]);
+                objc::autorelease(m, a)
+            }
+            None => NIL,
+        }
+    };
+    m.ret_u32(r);
+}
+
+fn set_attributed_placeholder(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let copy = if v == NIL { NIL } else { msg(m, v, "copy", &[]) };
+    let (text, color) = if copy == NIL {
+        (None, NIL)
+    } else {
+        let s = msg(m, copy, "string", &[]);
+        let text = if s == NIL { String::new() } else { to_rust(m, s) };
+        let color = if msg(m, copy, "length", &[]) > 0 {
+            let attrs = msg(m, copy, "attributesAtIndex:effectiveRange:", &[0, 0]);
+            super::text_attributes::color_of(m, attrs)
+        } else {
+            NIL
+        };
+        (Some(text), objc::retain(m, color))
+    };
+    data(m, this).placeholder = text;
+    let a = ext::<AttributedPlaceholder>(m, this);
+    let old = [std::mem::replace(&mut a.text, copy), std::mem::replace(&mut a.color, color)];
+    crate::foundation::util::release_all(m, &old);
+    set_needs_display(m, this);
+}
+
+fn forget_attributed_placeholder(m: &mut Machine, this: Id) {
+    if let Some(a) = ext_take::<AttributedPlaceholder>(m, this) {
+        crate::foundation::util::release_all(m, &[a.text, a.color]);
+    }
 }
 
 fn edit_tick(m: &mut Machine) {
@@ -727,6 +804,7 @@ fn placeholder(m: &mut Machine) {
 fn set_placeholder(m: &mut Machine) {
     let (this, _sel, t): (Id, Sel, Id) = m.args();
     let s = if t == NIL { None } else { Some(to_rust(m, t)) };
+    forget_attributed_placeholder(m, this);
     data(m, this).placeholder = s;
     set_needs_display(m, this);
 }
@@ -1077,12 +1155,14 @@ fn field_layout_subviews(m: &mut Machine) {
 
 fn field_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
+    forget_attributed_placeholder(m, this);
     release_text(m, this);
     call_super(m, "UIControl", this, "dealloc", &[]);
 }
 
 fn text_view_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
+    super::textkit::forget(m, this);
     release_text(m, this);
     call_super(m, "UIScrollView", this, "dealloc", &[]);
 }
@@ -1158,6 +1238,8 @@ const FIELD: &[(&str, crate::HostFn)] = &[
     ("initWithCoder:", field_init_with_coder),
     ("placeholder", placeholder),
     ("setPlaceholder:", set_placeholder),
+    ("attributedPlaceholder", attributed_placeholder),
+    ("setAttributedPlaceholder:", set_attributed_placeholder),
     ("borderStyle", border),
     ("setBorderStyle:", set_border),
     ("clearButtonMode", clear_mode),

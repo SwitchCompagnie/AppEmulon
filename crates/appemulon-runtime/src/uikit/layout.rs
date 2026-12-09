@@ -708,7 +708,146 @@ fn resistance(m: &mut Machine) {
     m.ret_f32(r);
 }
 
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct AnchorData {
+    item: Id,
+    attribute: i32,
+}
+
+fn new_anchor(m: &mut Machine, item: Id, attribute: i32) -> Id {
+    let class = match attribute {
+        3 | 4 | 10 | 11 | 12 => "NSLayoutYAxisAnchor",
+        7 | 8 => "NSLayoutDimension",
+        _ => "NSLayoutXAxisAnchor",
+    };
+    let cls = objc::class_named(m, class);
+    let a = alloc_object(m, cls);
+    m.objc.set_host(a, AnchorData { item, attribute });
+    objc::autorelease(m, a)
+}
+
+fn anchor_of(m: &Machine, a: Id) -> Option<AnchorData> {
+    m.objc.host::<AnchorData>(a).copied()
+}
+
+macro_rules! view_anchor {
+    ($name:ident, $attr:expr) => {
+        fn $name(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = new_anchor(m, this, $attr);
+            m.ret_u32(r);
+        }
+    };
+}
+
+view_anchor!(left_anchor, 1);
+view_anchor!(right_anchor, 2);
+view_anchor!(top_anchor, 3);
+view_anchor!(bottom_anchor, 4);
+view_anchor!(leading_anchor, 5);
+view_anchor!(trailing_anchor, 6);
+view_anchor!(width_anchor, 7);
+view_anchor!(height_anchor, 8);
+view_anchor!(center_x_anchor, 9);
+view_anchor!(center_y_anchor, 10);
+view_anchor!(last_baseline_anchor, 11);
+view_anchor!(first_baseline_anchor, 12);
+
+fn anchor_constraint(m: &mut Machine, this: Id, other: Id, relation: i32, multiplier: f32, constant: f32) -> Id {
+    let Some(a) = anchor_of(m, this) else {
+        return NIL;
+    };
+    let (second, second_attr) = match anchor_of(m, other) {
+        Some(b) => (b.item, b.attribute),
+        None => (NIL, 0),
+    };
+    let cls = objc::class_named(m, "NSLayoutConstraint");
+    let c = new_constraint(
+        m,
+        cls,
+        ConstraintData { first: a.item, first_attr: a.attribute, relation, second, second_attr, multiplier, constant, priority: 1000.0, identifier: NIL, holder: NIL },
+    );
+    objc::autorelease(m, c)
+}
+
+macro_rules! anchor_relation {
+    ($plain:ident, $with_constant:ident, $relation:expr) => {
+        fn $plain(m: &mut Machine) {
+            let (this, _sel, other): (Id, Sel, Id) = m.args();
+            let r = anchor_constraint(m, this, other, $relation, 1.0, 0.0);
+            m.ret_u32(r);
+        }
+
+        fn $with_constant(m: &mut Machine) {
+            let (this, _sel, other, k): (Id, Sel, Id, f32) = m.args();
+            let r = anchor_constraint(m, this, other, $relation, 1.0, k);
+            m.ret_u32(r);
+        }
+    };
+}
+
+anchor_relation!(anchor_equal, anchor_equal_constant, 0);
+anchor_relation!(anchor_at_least, anchor_at_least_constant, 1);
+anchor_relation!(anchor_at_most, anchor_at_most_constant, -1);
+
+macro_rules! dimension_relation {
+    ($to_constant:ident, $multiplier:ident, $multiplier_constant:ident, $relation:expr) => {
+        fn $to_constant(m: &mut Machine) {
+            let (this, _sel, k): (Id, Sel, f32) = m.args();
+            let r = anchor_constraint(m, this, NIL, $relation, 1.0, k);
+            m.ret_u32(r);
+        }
+
+        fn $multiplier(m: &mut Machine) {
+            let (this, _sel, other, mul): (Id, Sel, Id, f32) = m.args();
+            let r = anchor_constraint(m, this, other, $relation, mul, 0.0);
+            m.ret_u32(r);
+        }
+
+        fn $multiplier_constant(m: &mut Machine) {
+            let (this, _sel, other, mul, k): (Id, Sel, Id, f32, f32) = m.args();
+            let r = anchor_constraint(m, this, other, $relation, mul, k);
+            m.ret_u32(r);
+        }
+    };
+}
+
+dimension_relation!(dimension_equal_constant, dimension_equal_multiplier, dimension_equal_multiplier_constant, 0);
+dimension_relation!(dimension_at_least_constant, dimension_at_least_multiplier, dimension_at_least_multiplier_constant, 1);
+dimension_relation!(dimension_at_most_constant, dimension_at_most_multiplier, dimension_at_most_multiplier_constant, -1);
+
 pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "NSLayoutAnchor",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("constraintEqualToAnchor:", anchor_equal),
+            ("constraintEqualToAnchor:constant:", anchor_equal_constant),
+            ("constraintGreaterThanOrEqualToAnchor:", anchor_at_least),
+            ("constraintGreaterThanOrEqualToAnchor:constant:", anchor_at_least_constant),
+            ("constraintLessThanOrEqualToAnchor:", anchor_at_most),
+            ("constraintLessThanOrEqualToAnchor:constant:", anchor_at_most_constant),
+        ],
+    },
+    ClassTemplate { name: "NSLayoutXAxisAnchor", superclass: Some("NSLayoutAnchor"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "NSLayoutYAxisAnchor", superclass: Some("NSLayoutAnchor"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate {
+        name: "NSLayoutDimension",
+        superclass: Some("NSLayoutAnchor"),
+        class_methods: &[],
+        instance_methods: &[
+            ("constraintEqualToConstant:", dimension_equal_constant),
+            ("constraintGreaterThanOrEqualToConstant:", dimension_at_least_constant),
+            ("constraintLessThanOrEqualToConstant:", dimension_at_most_constant),
+            ("constraintEqualToAnchor:multiplier:", dimension_equal_multiplier),
+            ("constraintEqualToAnchor:multiplier:constant:", dimension_equal_multiplier_constant),
+            ("constraintGreaterThanOrEqualToAnchor:multiplier:", dimension_at_least_multiplier),
+            ("constraintGreaterThanOrEqualToAnchor:multiplier:constant:", dimension_at_least_multiplier_constant),
+            ("constraintLessThanOrEqualToAnchor:multiplier:", dimension_at_most_multiplier),
+            ("constraintLessThanOrEqualToAnchor:multiplier:constant:", dimension_at_most_multiplier_constant),
+        ],
+    },
     ClassTemplate {
         name: "NSLayoutConstraint",
         superclass: Some("NSObject"),
@@ -760,6 +899,18 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("contentHuggingPriorityForAxis:", hugging),
             ("setContentCompressionResistancePriority:forAxis:", set_resistance),
             ("contentCompressionResistancePriorityForAxis:", resistance),
+            ("leftAnchor", left_anchor),
+            ("rightAnchor", right_anchor),
+            ("topAnchor", top_anchor),
+            ("bottomAnchor", bottom_anchor),
+            ("leadingAnchor", leading_anchor),
+            ("trailingAnchor", trailing_anchor),
+            ("widthAnchor", width_anchor),
+            ("heightAnchor", height_anchor),
+            ("centerXAnchor", center_x_anchor),
+            ("centerYAnchor", center_y_anchor),
+            ("firstBaselineAnchor", first_baseline_anchor),
+            ("lastBaselineAnchor", last_baseline_anchor),
         ],
     },
     CategoryTemplate { class: "UILabel", class_methods: &[], instance_methods: &[("intrinsicContentSize", fitting_intrinsic_size)] },
@@ -770,6 +921,25 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn anchors_build_constraints_between_items() {
+        let mut b = crate::testbench::Bench::new();
+        let v = b.class_msg("UIView", "new", &[]);
+        let w = b.class_msg("UIView", "new", &[]);
+        let top = b.msg(v, "topAnchor", &[]);
+        let other = b.msg(w, "bottomAnchor", &[]);
+        let c = b.msg(top, "constraintEqualToAnchor:constant:", &[other, 8f32.to_bits()]);
+        assert_eq!(b.msg(c, "firstItem", &[]), v);
+        assert_eq!(b.msg(c, "secondItem", &[]), w);
+        assert_eq!(b.msg(c, "firstAttribute", &[]), 3);
+        assert_eq!(b.msg(c, "secondAttribute", &[]), 4);
+        let width = b.msg(v, "widthAnchor", &[]);
+        assert!(objc::is_kind_of(&b.m, width, "NSLayoutDimension"));
+        let k = b.msg(width, "constraintGreaterThanOrEqualToConstant:", &[40f32.to_bits()]);
+        assert_eq!(b.msg(k, "secondItem", &[]), NIL);
+        assert_eq!(b.msg(k, "relation", &[]) as i32, 1);
+    }
     use super::*;
     use crate::testbench::Bench;
 

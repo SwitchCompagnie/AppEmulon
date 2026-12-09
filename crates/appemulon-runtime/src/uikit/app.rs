@@ -498,6 +498,13 @@ fn app_open_url(m: &mut Machine) {
     m.ret_bool(true);
 }
 
+fn app_open_url_options(m: &mut Machine) {
+    let (this, _sel, url, _options, completion): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let s = objc::sel(m, "openURL:");
+    let opened = objc::msg_send(m, this, s, &[url]).0 & 0xff != 0;
+    crate::foundation::runloop::call_block_later_raw(m, completion, &[opened as u32], &[]);
+}
+
 fn app_register_remote(m: &mut Machine) {
     let (this, _sel, _types): (Id, Sel, u32) = m.args();
     fail_remote_registration(m, this);
@@ -576,6 +583,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("isIdleTimerDisabled", app_idle_timer_disabled),
         ("applicationState", app_application_state),
         ("openURL:", app_open_url),
+        ("openURL:options:completionHandler:", app_open_url_options),
         ("canOpenURL:", app_can_open_url),
         ("registerForRemoteNotificationTypes:", app_register_remote),
         ("setApplicationIconBadgeNumber:", app_set_badge),
