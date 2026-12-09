@@ -1335,15 +1335,6 @@ frames = 600
 missing = ["@selector(dateWithNaturalLanguageString:)", "@selector(proxyForJson)"]
 
 [[game]]
-name = "BMW Motorsport Magazine"
-bundle_id = "com.bmw.bmw-motorsport-2011-ipad"
-version = "1.1"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "BMW Motorsport 1.1.ipa"
-frames = 600
-
-[[game]]
 name = "Bongo Touch"
 bundle_id = "com.jpnsoft.bongotouch"
 version = "1.12"
@@ -1352,24 +1343,6 @@ status = "Reaches its title or menus"
 ipa = "Bongo Touch v 1.12.ipa"
 frames = 600
 missing = ["@selector(batchNodeInitialization)", "@selector(controlBot)", "@selector(drawInRect:withZFont:lineBreakMode:alignment:)", "@selector(hudWasHidden:)", "@selector(proxyForJson)", "@selector(sizeWithZFont:)", "@selector(totalParticles)", "@selector(updateProjection)", "@selector(updateWithNoTime)"]
-
-[[game]]
-name = "Bloons TD Battles"
-bundle_id = "com.ninjakiwi.bloonstdbattles"
-version = "1.1"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "BTD Battles 1.1.ipa"
-frames = 600
-
-[[game]]
-name = "Bubble Birds HD 2.0"
-bundle_id = "com.artm.bubblebirds2"
-version = "1.0"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "Bubble Birds 1.0.ipa"
-frames = 600
 
 [[game]]
 name = "Call of Duty: Black Ops Zombies 1.0.0"
@@ -1420,15 +1393,6 @@ ipa = "com.ea.themepark.inc-iOS5.1.1-(Clutch-2.0.4).ipa"
 frames = 600
 missing = ["@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(HOOK_touchesEnded:withEvent:)", "@selector(OverWriteOperation)", "@selector(OverWriteOperation:)", "@selector(adManager:adWasClicked:)", "@selector(adManager:attemptingToLoadAdOfNetwork:)", "@selector(adManagerRequestThrottled:)", "@selector(adMobInfo)", "@selector(adWidget:modifyAdContent:)", "@selector(adWidget:modifyAdCss:)", "@selector(adWidget:modifyAdJs:)", "@selector(adWidget:modifyAdUrl:)", "@selector(authorizeRequest:)", "@selector(baseUrl:)", "@selector(burstlyBannerAdView:wasClicked:)", "@selector(burstlyInterstitial:wasClicked:)", "@selector(defaultCollector)", "@selector(disableCollectorForPointer:)", "@selector(getLoginButton:)", "@selector(initWithAdType:)", "@selector(initWithDirectory:limitSizeTo:limitOperationsTo:limitFileTTLTo:workerThread:)", "@selector(initWithPubliher:publisher:)", "@selector(initWithURL:filePath:workerThread:userInfo:)", "@selector(interstitialAd)", "@selector(interstitialInterval:)", "@selector(message:)", "@selector(pauseFetching)", "@selector(popupMessageClosePressed)", "@selector(protocolVersion:)"]
 missing_total = 38
-
-[[game]]
-name = "Real Racing GTI"
-bundle_id = "com.firemint.realracinggti"
-version = "1.0"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "com.firemint.realracinggti_1.0_ios-2.2_r.racing-gti_c939965f.ipa"
-frames = 600
 
 [[game]]
 name = "Kingdoms"
@@ -1613,15 +1577,6 @@ frames = 600
 missing = ["@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)", "@selector(application:pw_didFinishLaunchingWithOptions:)", "@selector(application:pw_didReceiveRemoteNotification:)", "@selector(application:pw_didRegisterForRemoteNotificationsWithDeviceToken:)", "@selector(onPushAccepted:withNotification:)", "@selector(onPushReceived:withNotification:onStart:)", "@selector(onTagsFailedToReceive:)", "@selector(onTagsReceived:)", "@selector(proxyForJson)", "@selector(requestWithGraphPath:andDelegate:)"]
 
 [[game]]
-name = "WATCH_DOGS Live"
-bundle_id = "com.ubisoft.watch-dogs.live-cad"
-version = "1.0.4"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "com.ubisoft.watch-dogs.live-cad_1.0.4_ios-5.0_wd%5flive_e07944ed.ipa"
-frames = 600
-
-[[game]]
 name = "ZombiU"
 bundle_id = "com.ubisoft.zombie.zombiU"
 version = "1.1.1"
@@ -1683,15 +1638,6 @@ frames = 600
 missing = ["@selector(allocBatch:withEntity:count:)", "@selector(allocWithEntity:)", "@selector(fastIndexForKnownKey:)", "@selector(indexForKey:)"]
 
 [[game]]
-name = "FarmVille 2: Country Escape"
-bundle_id = "com.zynga.FarmVille2CountryEscape"
-version = "1.5.46"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "FarmVille 2 1.5.46.ipa"
-frames = 600
-
-[[game]]
 name = "FINAL FANTASY DIMENSIONS II"
 bundle_id = "com.square-enix.ffl2w"
 version = "1.0.1"
@@ -1708,15 +1654,6 @@ version = "1.0.4"
 score = 0
 status = "64-bit only"
 ipa = "FINAL FANTASY_1.0.4-user_hidden.bfi2.ipa"
-frames = 600
-
-[[game]]
-name = "FINAL FANTASY Ⅸ"
-bundle_id = "com.square-enix.final-fantasy-ix-ww"
-version = "1.4.9"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "FinalFantasy9 1.4.9.ipa"
 frames = 600
 
 [[game]]
@@ -1740,15 +1677,6 @@ frames = 600
 verified = true
 missing = ["@selector(addCompletedHandler:)", "@selector(allocBatch:withEntity:count:)", "@selector(allocWithEntity:)", "@selector(attributes)", "@selector(blitCommandEncoder)", "@selector(colorAttachments)", "@selector(commandBuffer)", "@selector(contentInformationRequest)", "@selector(convertToMessage:)", "@selector(convertToString:)", "@selector(copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:)", "@selector(createUnityViewImpl)", "@selector(createViewHierarchy)", "@selector(createViewHierarchyImpl)", "@selector(currentOffset)", "@selector(dataRequest)", "@selector(defaultRepresentation)", "@selector(drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:)", "@selector(drawPrimitives:vertexStart:vertexCount:)", "@selector(endEncoding)", "@selector(evaluateForOperation:completion:)", "@selector(evaluateScript:)", "@selector(fastIndexForKnownKey:)", "@selector(finishLoading)", "@selector(finishLoadingWithError:)", "@selector(generateMipmapsForTexture:)", "@selector(getBytes:bytesPerRow:fromRegion:mipmapLevel:)", "@selector(getBytes:fromOffset:length:error:)", "@selector(indexForKey:)", "@selector(initWithAdType:)"]
 missing_total = 153
-
-[[game]]
-name = "Game of Thrones - A Telltale Games Series"
-bundle_id = "com.telltalegames.GOT100"
-version = "1.0"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "Game of Thrones [Telltale Inc] (No Data) (1.0).ipa"
-frames = 600
 
 [[game]]
 name = "Gameloft Action Pack"
@@ -1779,15 +1707,6 @@ ipa = "Geometry+Dash+Meltdown+v1.0.ipa"
 frames = 600
 missing = ["@selector(accessTokenData)", "@selector(addCompletedHandler:)", "@selector(allocBatch:withEntity:count:)", "@selector(allocWithEntity:)", "@selector(animateKeyframesWithDuration:delay:options:animations:completion:)", "@selector(audioBufferList)", "@selector(audioChannels)", "@selector(averagePowerLevel)", "@selector(cachingQueueEmpty)", "@selector(cancelledCaching:forCampaign:)", "@selector(colorAttachments)", "@selector(commandBuffer)", "@selector(commandBufferWithUnretainedReferences)", "@selector(createTokenFromString:permissions:expirationDate:loginType:refreshDate:)", "@selector(drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:)", "@selector(drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:)", "@selector(drawPrimitives:vertexStart:vertexCount:)", "@selector(drawPrimitives:vertexStart:vertexCount:instanceCount:)", "@selector(enableRate)", "@selector(endEncoding)", "@selector(failedCaching:forCampaign:)", "@selector(fastIndexForKnownKey:)", "@selector(finishedCaching:forCampaign:)", "@selector(foo:bar:baz:)", "@selector(framebufferOnly)", "@selector(handleOpenURL:)", "@selector(handleWebViewEvent:)", "@selector(indexForKey:)", "@selector(initWithAppID:permissions:defaultAudience:urlSchemeSuffix:tokenCacheStrategy:)", "@selector(insertDebugSignpost:)"]
 missing_total = 108
-
-[[game]]
-name = "Ghost Recon Network (featuring GunSmith)"
-bundle_id = "com.ubisoft.grnetwork"
-version = "1.2"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "GR Network 1.2.ipa"
-frames = 600
 
 [[game]]
 name = "Guitar Hero"
@@ -1892,15 +1811,6 @@ frames = 600
 missing = ["@selector(TWconnectionFinished:)", "@selector(TWimageReceived:forRequest:)", "@selector(TWmiscInfoReceived:forRequest:)", "@selector(TWsearchResultsReceived:forRequest:)", "@selector(autoUpdated:)", "@selector(existNextPage)", "@selector(existPrevPage)", "@selector(proxyForJson)", "@selector(requestNextPage)", "@selector(requestPrevPage)", "@selector(tokenManager:failedCall:withError:)", "@selector(tokenManager:failedCall:withProblem:)", "@selector(tokenManagerNeedsToken:)"]
 
 [[game]]
-name = "McDonald's"
-bundle_id = "com.mcdonalds.gma"
-version = "5.5.0"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "McDonald's 5.5.0.ipa"
-frames = 600
-
-[[game]]
 name = "Micro Machines"
 bundle_id = "com.chillingo.micromachines"
 version = "1.0.0"
@@ -1931,15 +1841,6 @@ ipa = "Minecraft Pocket Edition v0.16.1 (iOS 8.0) (2016-11-04).ipa"
 frames = 600
 
 [[game]]
-name = "Monster Life - Collect and battle cute mini monsters!"
-bundle_id = "com.gameloft.MonsterKeeper"
-version = "1.1.1"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "Monster Life - Below IOS 7.ipa"
-frames = 600
-
-[[game]]
 name = "Mr. Robot:1.51exfiltrati0n.ipa"
 bundle_id = "com.telltalegames.mrr100"
 version = "1.0.6"
@@ -1949,15 +1850,6 @@ ipa = "Mr_Robot_v1_0_6.ipa"
 frames = 600
 missing = ["@selector(adType)", "@selector(addCompletedHandler:)", "@selector(allocBatch:withEntity:count:)", "@selector(allocWithEntity:)", "@selector(allowAutomaticFetchingForNewFeedbackForManager:)", "@selector(applicationLogForCrashManager:)", "@selector(attachmentForCrashManager:)", "@selector(attributes)", "@selector(blitCommandEncoder)", "@selector(cancelLoading)", "@selector(colorAttachments)", "@selector(commandBuffer)", "@selector(considerAppNotTerminatedCleanlyReportForCrashManager:)", "@selector(copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:)", "@selector(createUnityViewImpl)", "@selector(createViewHierarchy)", "@selector(createViewHierarchyImpl)", "@selector(defaultRepresentation)", "@selector(detectedUpdateFromStoreUpdateManager:newVersion:storeURL:)", "@selector(drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:)", "@selector(drawPrimitives:vertexStart:vertexCount:)", "@selector(endEncoding)", "@selector(enumerateAssetsWithOptions:usingBlock:)", "@selector(fastIndexForKnownKey:)", "@selector(fullScreenImage)", "@selector(generateMipmapsForTexture:)", "@selector(getBytes:bytesPerRow:fromRegion:mipmapLevel:)", "@selector(icons)", "@selector(indexForKey:)", "@selector(initWithAdType:)"]
 missing_total = 134
-
-[[game]]
-name = "NCIS: Hidden Crimes"
-bundle_id = "com.ubisoft.ncis"
-version = "2.0.6"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "NCIS  Hidden Crimes 2.0.6.ipa"
-frames = 600
 
 [[game]]
 name = "NOVA"
@@ -1979,15 +1871,6 @@ ipa = "Peanuts Snoopy Town Tale.ipa"
 frames = 600
 
 [[game]]
-name = "Pinball Arcade"
-bundle_id = "com.farsightstudios.pinballarcadefree"
-version = "3.2.0"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "Pinball Arcade Free 3.2.0.ipa"
-frames = 600
-
-[[game]]
 name = "RabbidsAppisodes"
 bundle_id = "com.ubisoft.rabbids.invasion"
 version = "1.18"
@@ -2003,15 +1886,6 @@ version = "4.0"
 score = 0
 status = "64-bit only"
 ipa = "Rayman Mini (v1.14).ipa"
-frames = 600
-
-[[game]]
-name = "Rider"
-bundle_id = "com.ketchapp.rider"
-version = "1.2.1"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "Rider_1.2.1_AppOnly.ipa"
 frames = 600
 
 [[game]]
@@ -2080,48 +1954,12 @@ missing = ["@selector(ErrorMessage)", "@selector(ErrorMessage:)", "@selector(Ove
 missing_total = 66
 
 [[game]]
-name = "Street Racing"
-bundle_id = "com.zynga.streetracing.0"
-version = "1.72"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "Street Racing 1.72 (com.zynga.streetracing.0).ipa"
-frames = 600
-
-[[game]]
-name = "Geometry Dash SubZero"
-bundle_id = "com.robtop.geometrydashsubzero"
-version = "1.0"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "SubZero 1.0.ipa"
-frames = 600
-
-[[game]]
 name = "太鼓の達人"
 bundle_id = "NBGI0001"
 version = "1.1.0"
 score = 3
 status = "Reaches its title or menus"
 ipa = "Taiko_no_Tatsujin_v1.1.0_os312.ipa"
-frames = 600
-
-[[game]]
-name = "Talking Tom & Ben News for iPad"
-bundle_id = "com.outfit7.talkingtombennewsipad"
-version = "1.0.1"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "Talking News 1.0.1.ipa"
-frames = 600
-
-[[game]]
-name = "Talking Tom Cat 2 for iPad"
-bundle_id = "com.outfit7.talkingtom2ipad"
-version = "4.7"
-score = 0
-status = "Encrypted (FairPlay)"
-ipa = "Talking Tom 2_4.7_AppDoc.ipa"
 frames = 600
 
 [[game]]

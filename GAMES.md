@@ -204,32 +204,14 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Kingdoms | 1.0.4 | 1/10 | Stops: message retain sent to invalid object 0x1067dde0 (isa 0x1314e520) | by hand | 30: `@selector(HandleMaintenanceNotification:okBtn:optional:)`, `@selector(allocBatch:withEntity:count:)`, … |
 | Spooky Pop | 0.2.10 | 1/10 | Needs its online service | auto | 31: `@selector(applicationLogForCrashManager:)`, `@selector(facebookViewControllerCancelWasPressed:)`, … |
 | Geometry Dash Meltdown | 1.00 | 1/10 | Stops: uncaught exception 'NSInvalidArgumentException', reason: '*** -[AVAssetWriter addInput:]… | auto | 108: `@selector(accessTokenData)`, `@selector(addCompletedHandler:)`, … |
-| BMW Motorsport Magazine | 1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Bloons TD Battles | 1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Bubble Birds HD 2.0 | 1.0 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Real Racing GTI | 1.0 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Beatbox | 1.0.1 | 0/10 | Crashes at start: READ_UNMAPPED | auto | 6: `@selector(onCloseDialog)`, `@selector(proxyForJson)`, … |
-| WATCH_DOGS Live | 1.0.4 | 0/10 | Encrypted (FairPlay) | auto |  |
-| FarmVille 2: Country Escape | 1.5.46 | 0/10 | Encrypted (FairPlay) | auto |  |
 | FF1 | 1.0.4 | 0/10 | 64-bit only | auto |  |
-| FINAL FANTASY Ⅸ | 1.4.9 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Game of Thrones - A Telltale Games Series | 1.0 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Ghost Recon Network (featuring GunSmith) | 1.2 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Tom Clancy's H.A.W.X | 1.1.3 | 0/10 | Crashes at start: READ_UNMAPPED | auto |  |
-| McDonald's | 5.5.0 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Minecraft: Pocket Edition | 0.16.1 | 0/10 | Missing: TCUILaunchDelegate, TCUIManager, XBLCll and 5 more | auto |  |
-| Monster Life - Collect and battle cute mini monsters! | 1.1.1 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Mr. Robot:1.51exfiltrati0n.ipa | 1.0.6 | 0/10 | Draws nothing in 65 s | auto | 134: `@selector(adType)`, `@selector(addCompletedHandler:)`, … |
-| NCIS: Hidden Crimes | 2.0.6 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Snoopy's Town | 4.3.8 | 0/10 | 64-bit only | auto |  |
-| Pinball Arcade | 3.2.0 | 0/10 | Encrypted (FairPlay) | auto |  |
 | RabbidsAppisodes | 1.18 | 0/10 | 64-bit only | auto |  |
 | Rayman | 4.0 | 0/10 | 64-bit only | auto |  |
-| Rider | 1.2.1 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Street Racing | 1.72 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Geometry Dash SubZero | 1.0 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Talking Tom & Ben News for iPad | 1.0.1 | 0/10 | Encrypted (FairPlay) | auto |  |
-| Talking Tom Cat 2 for iPad | 4.7 | 0/10 | Encrypted (FairPlay) | auto |  |
 | Valiant Hearts: The Great War | 1.0.2 | 0/10 | Crashes at start: WRITE_UNMAPPED | auto | 66: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | スパロボDD | 4.10.1 | 0/10 | 64-bit only | auto |  |
 | Akinator | 4.8 | 0/10 | Missing: CAEmitterCell, CAEmitterLayer, NSMappingModel and 2 more | auto |  |
