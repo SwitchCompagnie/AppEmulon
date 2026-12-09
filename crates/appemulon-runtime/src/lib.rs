@@ -203,16 +203,22 @@ impl Machine {
                 image.cpu
             )));
         }
+        let (libraries, main_deps) = dyld::load_libraries(&bundle.root, &image).map_err(RuntimeError::Msg)?;
         let mut cpu = Cpu::new()?;
         clock::restart();
-        let taken: Vec<(u64, u64)> = image.segments.iter().filter(|s| s.vmsize > 0).map(|s| (s.vmaddr, s.vmaddr + s.vmsize)).collect();
+        let mut taken: Vec<(u64, u64)> = image.segments.iter().filter(|s| s.vmsize > 0).map(|s| (s.vmaddr, s.vmaddr + s.vmsize)).collect();
+        taken.extend(libraries.iter().map(|l| l.image.vm_range()));
         let (heap_base, heap_end) = heap_range(&taken);
         let heap = Allocator::new(heap_base, heap_end, cpu.mem_mut());
         let fs = fs::Fs::new(&bundle);
         let mut m = Machine {
             cpu,
             heap,
-            dyld: Dyld::new(image),
+            dyld: {
+                let mut d = Dyld::new(image);
+                d.attach_libraries(libraries, main_deps);
+                d
+            },
             objc: ObjC::default(),
             fw: frameworks::State::default(),
             bundle,
@@ -235,7 +241,7 @@ impl Machine {
     }
 
     fn dyld_init(&mut self) -> Result<(), RuntimeError> {
-        dyld::map_image(self);
+        dyld::map_image(self).map_err(RuntimeError::Msg)?;
         dyld::install_return_trampoline(self);
         objc::register_host_classes(self);
         dyld::bind_all(self).map_err(RuntimeError::Msg)?;
@@ -792,10 +798,11 @@ impl Machine {
 
     pub fn run_entry(&mut self) -> ! {
         let (argv, envp, apple, argc) = self.setup_main_stack();
-        objc::run_load_methods(self);
-        let inits = self.dyld.initializers(self.mem());
-        for init in inits {
-            self.call_guest(init, &[argc, argv, envp, apple]);
+        for sections in self.dyld.image_sections() {
+            objc::run_load_methods(self, &sections);
+            for init in dyld::initializers_in(&sections, self.mem()) {
+                self.call_guest(init, &[argc, argv, envp, apple]);
+            }
         }
         let entry = self.dyld.image.entry_pc as u32;
         for (i, v) in [argc, argv, envp, apple].iter().enumerate() {

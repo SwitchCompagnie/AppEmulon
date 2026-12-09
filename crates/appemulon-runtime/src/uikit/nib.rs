@@ -10,6 +10,8 @@ use crate::Machine;
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct NibData {
     pub bytes: Vec<u8>,
+    #[serde(default)]
+    pub strings: Option<(Id, String)>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -63,12 +65,29 @@ fn nib_bytes_under(m: &Machine, base: &str, name: &str, dir: &str) -> Option<Vec
     None
 }
 
-pub fn instantiate(m: &mut Machine, bytes: &[u8], owner: Id, externals: Vec<(String, Id)>) -> Vec<Id> {
+pub fn strings_table(m: &mut Machine, bundle: Id, name: &str, dir: &str) -> Option<(Id, String)> {
+    let bundle = if bundle != NIL { bundle } else { objc::msg_class(m, "NSBundle", "mainBundle", &[]) };
+    let last = dir.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    let table = match last.strip_suffix(".storyboardc") {
+        Some(storyboard) => storyboard.to_string(),
+        None => {
+            let file = name.rsplit('/').next().unwrap_or(name);
+            let file = file.strip_suffix(".nib").unwrap_or(file);
+            file.split('~').next().unwrap_or(file).to_string()
+        }
+    };
+    (bundle != NIL && !table.is_empty()).then_some((bundle, table))
+}
+
+pub fn instantiate(m: &mut Machine, bytes: &[u8], owner: Id, externals: Vec<(String, Id)>, strings: Option<(Id, String)>) -> Vec<Id> {
     let archive = match coder::parse_archive(bytes) {
         Ok(a) => a,
         Err(e) => m.crash(&format!("cannot load nib: {e}")),
     };
     let c = coder::new_coder(m, "UINibDecoder", archive, owner, externals.clone());
+    if let Some((bundle, table)) = &strings {
+        coder::set_strings_table(m, c, *bundle, table);
+    }
     let objects_arr = coder::decode_object(m, c, "UINibObjectsKey");
     let objects = crate::foundation::array::items_of(m, objects_arr);
     let top_arr = coder::decode_object(m, c, "UINibTopLevelObjectsKey");
@@ -134,12 +153,13 @@ fn autoreleased_array(m: &mut Machine, items: Vec<Id>) -> Id {
     a
 }
 
-pub fn load_into_owner_from(m: &mut Machine, bundle: Id, name: &str, dir: &str, owner: Id) -> bool {
+pub fn load_into_owner_from(m: &mut Machine, bundle: Id, name: &str, dir: &str, owner: Id, externals: Vec<(String, Id)>) -> bool {
     let base = crate::foundation::bundle::resource_root(m, bundle);
     let Some(bytes) = nib_bytes_under(m, &base, name, dir) else {
         return false;
     };
-    let objs = instantiate(m, &bytes, owner, Vec::new());
+    let strings = strings_table(m, bundle, name, dir);
+    let objs = instantiate(m, &bytes, owner, externals, strings);
     for o in objs {
         objc::release(m, o);
     }
@@ -151,7 +171,8 @@ pub fn load_main_nib(m: &mut Machine, name: &str, owner: Id) {
     let Some(bytes) = nib_bytes(m, name) else {
         m.crash(&format!("main nib {name} (NSMainNibFile) was not found in the bundle"));
     };
-    let objs = instantiate(m, &bytes, owner, Vec::new());
+    let strings = strings_table(m, NIL, name, "");
+    let objs = instantiate(m, &bytes, owner, Vec::new(), strings);
     m.fw.uikit.main_nib_objects.extend(objs);
 }
 
@@ -164,7 +185,8 @@ pub fn bundle_load_nib(m: &mut Machine) {
         objc::raise_exception(m, "NSInternalInconsistencyException", &reason);
     };
     let ext = externals_of(m, options);
-    let objs = instantiate(m, &bytes, owner, ext);
+    let strings = strings_table(m, this, &n, "");
+    let objs = instantiate(m, &bytes, owner, ext, strings);
     let r = autoreleased_array(m, objs);
     m.ret_u32(r);
 }
@@ -177,8 +199,9 @@ fn nib_with_name(m: &mut Machine) {
         m.ret_u32(NIL);
         return;
     };
+    let strings = strings_table(m, bundle, &n, "");
     let o = objc::alloc_object(m, cls);
-    m.objc.set_host(o, NibData { bytes });
+    m.objc.set_host(o, NibData { bytes, strings });
     let r = objc::autorelease(m, o);
     m.ret_u32(r);
 }
@@ -187,18 +210,18 @@ fn nib_with_data(m: &mut Machine) {
     let (cls, _sel, data, _bundle): (Id, Sel, Id, Id) = m.args();
     let bytes = crate::foundation::data::bytes_of(m, data);
     let o = objc::alloc_object(m, cls);
-    m.objc.set_host(o, NibData { bytes });
+    m.objc.set_host(o, NibData { bytes, strings: None });
     let r = objc::autorelease(m, o);
     m.ret_u32(r);
 }
 
 fn nib_instantiate(m: &mut Machine) {
     let (this, _sel, owner, options): (Id, Sel, Id, Id) = m.args();
-    let Some(bytes) = m.objc.host::<NibData>(this).map(|d| d.bytes.clone()) else {
+    let Some((bytes, strings)) = m.objc.host::<NibData>(this).map(|d| (d.bytes.clone(), d.strings.clone())) else {
         m.crash("-[UINib instantiateWithOwner:options:] on an uninitialised UINib");
     };
     let ext = externals_of(m, options);
-    let objs = instantiate(m, &bytes, owner, ext);
+    let objs = instantiate(m, &bytes, owner, ext, strings);
     let r = autoreleased_array(m, objs);
     m.ret_u32(r);
 }
@@ -428,6 +451,7 @@ fn class_swapper_init_with_coder(m: &mut Machine) {
         None => m.crash(&format!("nib references class {name} (originally {original}) which does not exist")),
     };
     let o = msg(m, cls, "alloc", &[]);
+    coder::replace_current(m, c, o);
     let r = if original == "UICustomObject" { msg(m, o, "init", &[]) } else { msg(m, o, "initWithCoder:", &[c]) };
     m.ret_u32(r);
 }
@@ -487,6 +511,7 @@ pub fn vc_init_with_coder(m: &mut Machine) {
     let title = coder::decode_object(m, c, "UITitle");
     let title = if title == NIL { NIL } else { msg(m, title, "copy", &[]) };
     m.objc.set_host(this, view::ControllerData { view: NIL, nib_name: nib, title, nib_bundle: NIL });
+    super::storyboard::decode_controller(m, this, c);
     let v = coder::decode_object(m, c, "UIView");
     if v != NIL {
         view::set_vc_view(m, this, v);

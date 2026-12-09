@@ -1681,6 +1681,12 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
     ClassTemplate {
+        name: "NSLocalizableString",
+        superclass: Some("NSString"),
+        class_methods: &[],
+        instance_methods: &[("initWithCoder:", super::coder::localizable_string_init_with_coder)],
+    },
+    ClassTemplate {
         name: "__NSCFConstantString",
         superclass: Some("NSString"),
         class_methods: &[],

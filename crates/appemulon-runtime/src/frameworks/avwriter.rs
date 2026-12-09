@@ -1,3 +1,4 @@
+use super::aacenc;
 use super::audiofile::{Asbd, LPCM};
 use super::coremedia::{self, add, string_cell, CmTime};
 use super::mp4mux::{self, Kind, Muxer};
@@ -33,6 +34,50 @@ const ERR_ENCODER_NOT_FOUND: i32 = -11834;
 struct Live {
     muxer: Muxer,
     encoders: HashMap<Id, openh264::encoder::Encoder>,
+    aac: HashMap<Id, AacTrack>,
+}
+
+struct AacTrack {
+    encoder: aacenc::Encoder,
+    resampler: Resampler,
+}
+
+struct Resampler {
+    step: f64,
+    pos: f64,
+    last: Vec<f32>,
+}
+
+impl Resampler {
+    fn new(from: f64, to: u32, channels: usize) -> Resampler {
+        Resampler { step: from / to as f64, pos: 1.0, last: vec![0.0; channels] }
+    }
+
+    fn run(&mut self, input: &[f32]) -> Vec<f32> {
+        let ch = self.last.len();
+        if (self.step - 1.0).abs() < 1e-9 {
+            return input.to_vec();
+        }
+        let n = input.len() / ch;
+        if n == 0 {
+            return Vec::new();
+        }
+        let frame = |i: usize, c: usize| if i == 0 { self.last[c] } else { input[(i - 1) * ch + c] };
+        let mut out = Vec::new();
+        while self.pos <= n as f64 {
+            let idx = self.pos.floor() as usize;
+            let frac = (self.pos - idx as f64) as f32;
+            for c in 0..ch {
+                let a = frame(idx, c);
+                let b = if idx < n { frame(idx + 1, c) } else { a };
+                out.push(a + (b - a) * frac);
+            }
+            self.pos += self.step;
+        }
+        self.pos -= n as f64;
+        self.last = input[(n - 1) * ch..n * ch].to_vec();
+        out
+    }
 }
 
 crate::unsaveable!(Live, "a movie file is being written");
@@ -48,7 +93,12 @@ enum Codec {
     H264 { width: u32, height: u32, bitrate: u32, keyframes: u32 },
     Jpeg { width: u32, height: u32, quality: u8 },
     Pcm { channels: u32, rate: u32, bits: u32, big_endian: bool },
-    Aac { channels: u32, rate: u32 },
+    Aac {
+        channels: u32,
+        rate: u32,
+        #[serde(default)]
+        bitrate: u32,
+    },
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -153,7 +203,14 @@ fn parse_codec(m: &mut Machine, media: &str, settings: Id) -> Codec {
                     }
                     Codec::Pcm { channels, rate, bits, big_endian }
                 }
-                AAC => Codec::Aac { channels, rate },
+                AAC => {
+                    if !aacenc::supported(rate, channels) {
+                        invalid_argument(m, &format!("*** -[AVAssetWriterInput initWithMediaType:outputSettings:] Cannot encode AAC audio with {channels} channels at {rate} Hz"));
+                    }
+                    let per_channel = number(m, settings, "AVEncoderBitRatePerChannelKey").map(|b| b as u32 * channels);
+                    let bitrate = number(m, settings, "AVEncoderBitRateKey").map(|b| b as u32).or(per_channel).unwrap_or(64000 * channels).clamp(8000 * channels, 320_000);
+                    Codec::Aac { channels, rate, bitrate }
+                }
                 f => invalid_argument(m, &format!("*** -[AVAssetWriterInput initWithMediaType:outputSettings:] Cannot encode audio with format '{}'", String::from_utf8_lossy(&f.to_be_bytes()))),
             }
         }
@@ -291,9 +348,8 @@ fn writer_set_movie_time_scale(m: &mut Machine) {
 
 fn codec_allowed(c: &Codec, quicktime: bool) -> bool {
     match c {
-        Codec::Aac { .. } => false,
+        Codec::Aac { .. } | Codec::H264 { .. } => true,
         Codec::Jpeg { .. } | Codec::Pcm { .. } => quicktime,
-        Codec::H264 { .. } => true,
     }
 }
 
@@ -318,11 +374,7 @@ fn writer_can_add_input(m: &mut Machine) {
 fn writer_add_input(m: &mut Machine) {
     let (this, _sel, i): (Id, Sel, Id) = m.args();
     if i == NIL || !can_add(m, this, i) {
-        let why = match input(m, i).codec {
-            Codec::Aac { .. } => "AAC audio encoding is not available",
-            _ => "the input cannot be added to this writer",
-        };
-        invalid_argument(m, &format!("*** -[AVAssetWriter addInput:] Cannot add input: {why}"));
+        invalid_argument(m, "*** -[AVAssetWriter addInput:] Cannot add input: the input cannot be added to this writer");
     }
     let i = objc::retain(m, i);
     writer(m, this).inputs.push(i);
@@ -343,7 +395,9 @@ fn writer_can_apply(m: &mut Machine) {
             let format = number(m, settings, "AVFormatIDKey").map(|f| f as u32).unwrap_or(0);
             let bits = number(m, settings, "AVLinearPCMBitDepthKey").unwrap_or(16.0) as u32;
             let float = number(m, settings, "AVLinearPCMIsFloatKey").unwrap_or(0.0) != 0.0;
-            quicktime && format == LPCM && !float && (bits == 8 || bits == 16)
+            let rate = number(m, settings, "AVSampleRateKey").unwrap_or(44100.0) as u32;
+            let channels = number(m, settings, "AVNumberOfChannelsKey").unwrap_or(1.0) as u32;
+            (format == AAC && aacenc::supported(rate, channels)) || (quicktime && format == LPCM && !float && (bits == 8 || bits == 16))
         }
         _ => false,
     };
@@ -364,7 +418,7 @@ fn track_kind(codec: &Codec) -> (Kind, u32) {
         Codec::H264 { width, height, .. } => (Kind::H264 { width, height, avcc: Vec::new() }, VIDEO_TIMESCALE),
         Codec::Jpeg { width, height, .. } => (Kind::Jpeg { width, height }, VIDEO_TIMESCALE),
         Codec::Pcm { channels, rate, bits, big_endian } => (Kind::Pcm { channels, rate, bits, big_endian }, rate),
-        Codec::Aac { channels, rate } => (Kind::Aac { channels, rate, esds: Vec::new() }, rate),
+        Codec::Aac { channels, rate, bitrate } => (Kind::Aac { channels, rate, esds: super::audiofile::aac_cookie(&aacenc::audio_specific_config(rate, channels), bitrate) }, rate),
     }
 }
 
@@ -407,6 +461,7 @@ fn writer_start(m: &mut Machine) {
         muxer.set_movie_timescale(movie_time_scale as u32);
     }
     let mut encoders = HashMap::new();
+    let mut aac = HashMap::new();
     for i in inputs {
         let (codec, t) = {
             let d = input(m, i);
@@ -416,6 +471,19 @@ fn writer_start(m: &mut Machine) {
         let track = muxer.add_track(kind, timescale);
         muxer.set_matrix(track, [t[0] as f64, t[1] as f64, t[2] as f64, t[3] as f64, t[4] as f64, t[5] as f64]);
         input(m, i).track = track;
+        if let Codec::Aac { channels, rate, bitrate } = codec {
+            match aacenc::Encoder::new(rate, channels, bitrate) {
+                Ok(encoder) => {
+                    aac.insert(i, AacTrack { encoder, resampler: Resampler::new(rate as f64, rate, channels as usize) });
+                }
+                Err(e) => {
+                    let _ = std::fs::remove_file(&path);
+                    fail(m, this, ERR_ENCODER_NOT_FOUND, &e);
+                    m.ret_bool(false);
+                    return;
+                }
+            }
+        }
         match new_encoder(&codec) {
             Ok(Some(e)) => {
                 encoders.insert(i, e);
@@ -429,7 +497,7 @@ fn writer_start(m: &mut Machine) {
             }
         }
     }
-    m.fw.avwriter.live.insert(this, Live { muxer, encoders });
+    m.fw.avwriter.live.insert(this, Live { muxer, encoders, aac });
     writer(m, this).status = STATUS_WRITING;
     m.ret_bool(true);
 }
@@ -475,6 +543,19 @@ fn finish(m: &mut Machine, w: Id) -> bool {
         return status == STATUS_COMPLETED;
     }
     let Some(mut live) = m.fw.avwriter.live.remove(&w) else { return false };
+    let mut flushed = Ok(());
+    for i in &inputs {
+        let track = input(m, *i).track;
+        if let Some(t) = live.aac.get_mut(i) {
+            for frame in t.encoder.finish() {
+                flushed = flushed.and(live.muxer.write_sample(track, &frame, aacenc::FRAME as u32, 0, true));
+            }
+        }
+    }
+    if flushed.is_err() {
+        fail(m, w, ERR_UNKNOWN, "The operation could not be completed");
+        return false;
+    }
     for i in inputs {
         let (track, last, codec) = {
             let d = input(m, i);
@@ -835,12 +916,19 @@ fn append_audio(m: &mut Machine, i: Id, sb: Id) -> bool {
         let d = input(m, i);
         (d.codec, d.track)
     };
-    let Codec::Pcm { channels, rate, bits, big_endian } = codec else {
-        invalid_argument(m, "*** -[AVAssetWriterInput appendSampleBuffer:] audio appended to a video input");
-    };
     let format = coremedia::sample(m, sb).format;
     let Some(f) = coremedia::audio_format(m, format) else {
         invalid_argument(m, "*** -[AVAssetWriterInput appendSampleBuffer:] the sample buffer has no audio format");
+    };
+    if let Codec::Aac { rate, .. } = codec {
+        let pts = coremedia::presentation_time(m, sb);
+        if relative_ticks(session, pts, rate).is_some_and(|r| r < 0) {
+            return true;
+        }
+        return append_aac(m, w, i, sb, &f, track);
+    }
+    let Codec::Pcm { channels, rate, bits, big_endian } = codec else {
+        invalid_argument(m, "*** -[AVAssetWriterInput appendSampleBuffer:] audio appended to a video input");
     };
     let src_big = f.flags & 2 != 0;
     if f.format != LPCM || f.flags & 1 != 0 || f.bits != bits || f.channels != channels || f.rate.round() as u32 != rate {
@@ -862,6 +950,80 @@ fn append_audio(m: &mut Machine, i: Id, sb: Id) -> bool {
     if live.muxer.write_frames(track, &data, frame).is_err() {
         fail(m, w, ERR_UNKNOWN, "The operation could not be completed");
         return false;
+    }
+    true
+}
+
+fn pcm_samples(f: &Asbd, data: &[u8]) -> Option<Vec<f32>> {
+    let big = f.flags & 2 != 0;
+    let float = f.flags & 1 != 0;
+    let width = (f.bits / 8) as usize;
+    if f.format != LPCM || width == 0 || (float && f.bits != 32 && f.bits != 64) || f.bits > 64 {
+        return None;
+    }
+    Some(
+        data.chunks_exact(width)
+            .map(|b| {
+                let mut raw = [0u8; 8];
+                if big {
+                    for (k, x) in b.iter().rev().enumerate() {
+                        raw[k] = *x;
+                    }
+                } else {
+                    raw[..width].copy_from_slice(b);
+                }
+                let v = u64::from_le_bytes(raw);
+                match (float, f.bits) {
+                    (true, 32) => f32::from_bits(v as u32),
+                    (true, _) => f64::from_bits(v) as f32,
+                    (false, 8) if f.flags & 4 == 0 => (v as u8 as f32 - 128.0) / 128.0,
+                    (false, bits) => {
+                        let shift = 64 - bits;
+                        ((v << shift) as i64 >> shift) as f32 / (1u64 << (bits - 1)) as f32
+                    }
+                }
+            })
+            .collect(),
+    )
+}
+
+fn remix(samples: &[f32], from: usize, to: usize) -> Vec<f32> {
+    if from == to {
+        return samples.to_vec();
+    }
+    samples
+        .chunks_exact(from)
+        .flat_map(|fr| {
+            let v: Vec<f32> = match (from, to) {
+                (1, _) => vec![fr[0]; to],
+                (_, 1) => vec![fr.iter().take(2).sum::<f32>() / 2.0],
+                _ => (0..to).map(|c| fr[c.min(from - 1)]).collect(),
+            };
+            v
+        })
+        .collect()
+}
+
+fn append_aac(m: &mut Machine, w: Id, i: Id, sb: Id, f: &Asbd, track: usize) -> bool {
+    let buffers = coremedia::sample(m, sb).audio.clone();
+    let data = interleave(f, &buffers);
+    let Some(samples) = pcm_samples(f, &data) else {
+        m.crash(&format!("AVAssetWriterInput AAC encoding from '{}' {}-bit audio is not implemented yet", String::from_utf8_lossy(&f.format.to_be_bytes()), f.bits));
+    };
+    let Some(live) = m.fw.avwriter.live.get_mut(&w) else { return false };
+    let Some(t) = live.aac.get_mut(&i) else { return false };
+    let channels = t.encoder.channels() as usize;
+    if (t.resampler.step - f.rate / t.encoder.rate() as f64).abs() > 1e-9 {
+        t.resampler = Resampler::new(f.rate, t.encoder.rate(), channels);
+    }
+    let mixed = remix(&samples, (f.channels as usize).max(1), channels);
+    let resampled = t.resampler.run(&mixed);
+    let frames = t.encoder.push(&resampled);
+    for frame in frames {
+        if live.muxer.write_sample(track, &frame, aacenc::FRAME as u32, 0, true).is_err() {
+            fail(m, w, ERR_UNKNOWN, "The operation could not be completed");
+            return false;
+        }
     }
     true
 }
@@ -1686,6 +1848,68 @@ pub const CLASSES: &[ClassTemplate] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testbench::Bench;
+
+    fn settings(b: &mut Bench, pairs: &[(&str, u32)]) -> Id {
+        let d = b.class_msg("NSMutableDictionary", "dictionary", &[]);
+        for (k, v) in pairs {
+            let n = b.class_msg("NSNumber", "numberWithUnsignedInt:", &[*v]);
+            let k = b.string(k);
+            b.msg(d, "setObject:forKey:", &[n, k]);
+        }
+        d
+    }
+
+    fn writer(b: &mut Bench, name: &str, file_type: &str) -> Id {
+        let home = b.call_u32("_NSHomeDirectory", &[]);
+        let home = b.to_string(home).unwrap();
+        let p = b.string(&format!("{home}/{name}"));
+        let url = b.class_msg("NSURL", "fileURLWithPath:", &[p]);
+        let t = b.string(file_type);
+        b.class_msg("AVAssetWriter", "assetWriterWithURL:fileType:error:", &[url, t, 0])
+    }
+
+    fn input(b: &mut Bench, media: &str, pairs: &[(&str, u32)]) -> Id {
+        let s = settings(b, pairs);
+        let media = b.string(media);
+        b.class_msg("AVAssetWriterInput", "assetWriterInputWithMediaType:outputSettings:", &[media, s])
+    }
+
+    #[test]
+    fn writers_accept_inputs_their_container_can_hold() {
+        let mut b = Bench::new();
+        let aac = [("AVFormatIDKey", AAC), ("AVNumberOfChannelsKey", 2), ("AVSampleRateKey", 44100), ("AVEncoderBitRateKey", 64000)];
+        let pcm = [("AVFormatIDKey", LPCM), ("AVNumberOfChannelsKey", 2), ("AVSampleRateKey", 44100), ("AVLinearPCMBitDepthKey", 16)];
+        let mp4 = writer(&mut b, "a.mp4", "public.mpeg-4");
+        let mov = writer(&mut b, "a.mov", "com.apple.quicktime-movie");
+        let audio = input(&mut b, "soun", &aac);
+        assert_eq!(b.msg(mp4, "canAddInput:", &[audio]) & 0xff, 1);
+        b.msg(mp4, "addInput:", &[audio]);
+        let inputs = b.msg(mp4, "inputs", &[]);
+        assert_eq!(b.msg(inputs, "count", &[]), 1);
+        let raw = input(&mut b, "soun", &pcm);
+        assert_eq!(b.msg(mp4, "canAddInput:", &[raw]) & 0xff, 0);
+        assert_eq!(b.msg(mov, "canAddInput:", &[raw]) & 0xff, 1);
+        let soun = b.string("soun");
+        let good = settings(&mut b, &aac);
+        assert_eq!(b.msg(mp4, "canApplyOutputSettings:forMediaType:", &[good, soun]) & 0xff, 1);
+        let surround = settings(&mut b, &[("AVFormatIDKey", AAC), ("AVNumberOfChannelsKey", 6), ("AVSampleRateKey", 44100)]);
+        assert_eq!(b.msg(mp4, "canApplyOutputSettings:forMediaType:", &[surround, soun]) & 0xff, 0);
+    }
+
+    #[test]
+    fn pcm_input_is_converted_for_the_encoder() {
+        let f = Asbd { rate: 44100.0, format: LPCM, flags: 4 | 8, bytes_per_packet: 4, frames_per_packet: 1, bytes_per_frame: 4, channels: 2, bits: 16 };
+        let data: Vec<u8> = [16384i16, -32768, 0, 32767].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let s = pcm_samples(&f, &data).unwrap();
+        assert_eq!(s, vec![0.5, -1.0, 0.0, 32767.0 / 32768.0]);
+        assert_eq!(remix(&[0.25, 0.75], 2, 1), vec![0.5]);
+        assert_eq!(remix(&[0.5], 1, 2), vec![0.5, 0.5]);
+        let mut r = Resampler::new(22050.0, 44100, 1);
+        let out = r.run(&[0.0, 1.0, 0.0, 1.0]);
+        assert!(out.len() >= 6 && out.len() <= 8, "{}", out.len());
+        assert!(out.iter().all(|x| (0.0..=1.0).contains(x)));
+    }
 
     #[test]
     fn encoded_h264_movie_decodes() {

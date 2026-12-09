@@ -29,6 +29,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_getsectbynamefromheader", getsectbynamefromheader),
     ("_getsectdatafromheader", getsectdatafromheader),
     ("__dyld_get_image_vmaddr_slide", dyld_vmaddr_slide),
+    ("_getsectiondata", getsectiondata),
 ];
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -71,7 +72,8 @@ fn dlopen(m: &mut Machine) {
     let p = m.mem().cstr(path);
     let p = if p.contains('/') { p } else { format!("/usr/lib/{p}") };
     let file = p.rsplit('/').next().unwrap_or("").to_string();
-    let linked = m.dyld.image.dylibs.iter().any(|d| d.name == p);
+    let embedded = m.dyld.libraries.iter().any(|l| p.ends_with(&format!("/{}", l.path)) || l.image.install_name.as_deref() == Some(p.as_str()));
+    let linked = embedded || m.dyld.image.dylibs.iter().any(|d| d.name == p);
     let known = linked
         || (p.starts_with("/usr/lib/") && USR_LIBS.contains(&file.as_str()))
         || (p.starts_with("/System/Library/Frameworks/") && SYSTEM_FRAMEWORKS.contains(&file.as_str()));
@@ -287,6 +289,28 @@ fn find_section(m: &Machine, mh: GuestPtr, seg: GuestPtr, sect: GuestPtr) -> Opt
 }
 
 fn dyld_vmaddr_slide(m: &mut Machine) {
-    let (_i,): (u32,) = m.args();
-    m.ret_u32(0);
+    let (i,): (u32,) = m.args();
+    let r = crate::dyld::image_headers(m).get(i as usize).map(|h| h.1).unwrap_or(0);
+    m.ret_u32(r);
+}
+
+fn getsectiondata(m: &mut Machine) {
+    let (mh, seg, sect, size): (GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let slide = crate::dyld::image_slide_for_header(m, mh);
+    match find_section(m, mh, seg, sect) {
+        Some(s) => {
+            let addr = m.mem().read_u32(s + 32).wrapping_add(slide);
+            let len = m.mem().read_u32(s + 36);
+            if size != 0 {
+                m.mem_mut().write_u32(size, len);
+            }
+            m.ret_u32(addr);
+        }
+        None => {
+            if size != 0 {
+                m.mem_mut().write_u32(size, 0);
+            }
+            m.ret_u32(0);
+        }
+    }
 }

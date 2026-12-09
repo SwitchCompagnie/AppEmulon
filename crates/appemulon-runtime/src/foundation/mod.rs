@@ -5,6 +5,7 @@ pub mod metadata;
 pub mod archiver;
 pub mod charset;
 pub mod coredata;
+pub mod coredata_migration;
 pub mod coredata_relationship;
 pub mod coder;
 pub mod data;
@@ -194,7 +195,7 @@ fn ns_selector_from_string(m: &mut Machine) {
 }
 
 pub fn class_in_app(m: &Machine, cls: u32) -> bool {
-    m.dyld.image.segments.iter().any(|g| (g.vmaddr..g.vmaddr + g.vmsize).contains(&(cls as u64)))
+    crate::dyld::image_containing(m, cls).is_some()
 }
 
 pub fn class_for_name(m: &Machine, n: &str) -> u32 {
@@ -717,6 +718,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     urlprotocol::CLASSES,
     coredata::CLASSES,
     coredata_relationship::CLASSES,
+    coredata_migration::CLASSES,
     filecoord::CLASSES,
     fetched::CLASSES,
 ];

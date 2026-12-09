@@ -443,6 +443,27 @@ fn quad(m: &Machine, mx: &Affine, r: Rect, tex: u32, color: [f32; 4], uv: [f32; 
     }
 }
 
+pub fn draw_quad(m: &Machine, mx: &Affine, r: Rect, tex: u32, color: [f32; 4], uv: [f32; 4]) {
+    quad(m, mx, r, tex, color, uv, false);
+}
+
+pub fn set_additive(m: &Machine, on: bool) {
+    let g = host_gl(m);
+    unsafe {
+        if on {
+            g.BlendFuncSeparate(gl::ONE, gl::ONE, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+        } else {
+            g.BlendFuncSeparate(gl::ONE, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE_MINUS_SRC_ALPHA);
+        }
+    }
+}
+
+pub fn contents_texture(m: &mut Machine, owner: Id, img: Id) -> Option<(u32, u32, u32)> {
+    let (w, h) = cg::image_of(m, img).map(|i| (i.width, i.height))?;
+    let tex = layer_image_texture(m, owner, img, Rect::new(0.0, 0.0, w as f32, h as f32))?;
+    Some((tex, w, h))
+}
+
 fn pixel_bbox(m: &Machine, mx: &Affine, r: Rect, px: (f32, f32)) -> [i32; 4] {
     let (dw, dh) = super::display_size(m);
     let pts = [(r.x, r.y), (r.x + r.w, r.y), (r.x, r.y + r.h), (r.x + r.w, r.y + r.h)];
@@ -562,6 +583,7 @@ fn draw_view(m: &mut Machine, v: Id, parent: &Affine, alpha: f32, clip: Option<[
     let facing = geom.as_ref().is_none_or(|g| g.double_sided || mx.a * mx.d - mx.b * mx.c >= 0.0);
     if facing {
         draw_view_content(m, v, &s, &mx, a);
+        super::emitter::draw(m, s.layer, &mx, a);
     }
     if let Some(g) = geom.as_ref().filter(|_| facing) {
         draw_border(m, &mx, b, g, a);
@@ -880,6 +902,8 @@ fn draw_layer_content(m: &mut Machine, layer: Id, g: &super::layer::Geom, mx: &A
         apply_clip(m, clip);
         quad(m, mx, b, tex, [a, a, a, a], uv, false);
     }
+    apply_clip(m, clip);
+    super::emitter::draw(m, layer, mx, a);
     draw_border(m, mx, b, g, a);
 }
 

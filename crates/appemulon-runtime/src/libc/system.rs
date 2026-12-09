@@ -19,6 +19,8 @@ pub struct State {
     pub raw_allocs: HashMap<GuestPtr, GuestPtr>,
     pub exe_name: GuestPtr,
     pub all_image_infos: GuestPtr,
+    #[serde(default)]
+    pub library_names: Vec<GuestPtr>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -648,19 +650,44 @@ fn backtrace_symbols(m: &mut Machine) {
 }
 
 fn image_base(m: &Machine) -> u32 {
-    m.dyld.image.segments.iter().find(|s| s.name == "__TEXT").map(|s| s.vmaddr as u32).unwrap_or(0x1000)
+    crate::dyld::text_base(&m.dyld.image)
+}
+
+fn image_path(m: &Machine, library: Option<usize>) -> String {
+    match library {
+        None => m.fs.guest_executable_path(),
+        Some(i) => format!("{}/{}", m.fs.guest_bundle_path().trim_end_matches('/'), m.dyld.libraries[i].path),
+    }
+}
+
+fn image_name_ptr(m: &mut Machine, i: u32) -> GuestPtr {
+    if i == 0 {
+        return exe_name_ptr(m);
+    }
+    let idx = i as usize - 1;
+    if idx >= m.dyld.libraries.len() {
+        return 0;
+    }
+    while m.fw.libc.system.library_names.len() <= idx {
+        let n = m.fw.libc.system.library_names.len();
+        let p = image_path(m, Some(n));
+        let ptr = m.alloc_static_cstr(&p);
+        m.fw.libc.system.library_names.push(ptr);
+    }
+    m.fw.libc.system.library_names[idx]
 }
 
 fn dladdr(m: &mut Machine) {
     let (addr, info): (GuestPtr, GuestPtr) = m.args();
-    let text_end = m.dyld.image.segments.iter().map(|s| (s.vmaddr + s.vmsize) as u32).max().unwrap_or(0);
-    let base = image_base(m);
-    if addr < base || addr >= text_end {
+    let Some(which) = crate::dyld::image_containing(m, addr) else {
         m.ret_i32(0);
         return;
-    }
-    let path = m.fs.guest_executable_path();
-    let fname = m.alloc_static_cstr(&path);
+    };
+    let base = match which {
+        None => image_base(m),
+        Some(i) => crate::dyld::text_base(&m.dyld.libraries[i].image),
+    };
+    let fname = image_name_ptr(m, which.map(|i| i as u32 + 1).unwrap_or(0));
     let (sname, saddr) = match m.dyld.symbol_at(addr) {
         Some((a, n)) => {
             let s = m.alloc_static_cstr(n.trim_start_matches('_'));
@@ -690,39 +717,41 @@ pub fn all_image_infos(m: &mut Machine) -> GuestPtr {
     if m.fw.libc.system.all_image_infos != 0 {
         return m.fw.libc.system.all_image_infos;
     }
-    let name = exe_name_ptr(m);
-    let base = image_base(m);
-    let images = m.alloc_static(12);
+    let headers = crate::dyld::image_headers(m);
+    let count = headers.len() as u32;
+    let images = m.alloc_static(12 * count);
+    for (i, (base, _, _)) in headers.into_iter().enumerate() {
+        let name = image_name_ptr(m, i as u32);
+        let e = images + i as u32 * 12;
+        let mem = m.mem_mut();
+        mem.write_u32(e, base);
+        mem.write_u32(e + 4, name);
+        mem.write_u32(e + 8, 0);
+    }
     let infos = m.alloc_static(ALL_IMAGE_INFOS_SIZE);
     let mem = m.mem_mut();
-    mem.write_u32(images, base);
-    mem.write_u32(images + 4, name);
-    mem.write_u32(images + 8, 0);
     mem.fill(infos, 0, ALL_IMAGE_INFOS_SIZE);
     mem.write_u32(infos, 1);
-    mem.write_u32(infos + 4, 1);
+    mem.write_u32(infos + 4, count);
     mem.write_u32(infos + 8, images);
     m.fw.libc.system.all_image_infos = infos;
     infos
 }
 
 fn dyld_image_count(m: &mut Machine) {
-    m.ret_u32(1);
+    let r = 1 + m.dyld.libraries.len() as u32;
+    m.ret_u32(r);
 }
 
 fn dyld_image_header(m: &mut Machine) {
     let (i,): (u32,) = m.args();
-    let r = if i == 0 { image_base(m) } else { 0 };
+    let r = crate::dyld::image_headers(m).get(i as usize).map(|h| h.0).unwrap_or(0);
     m.ret_u32(r);
 }
 
 fn dyld_image_name(m: &mut Machine) {
     let (i,): (u32,) = m.args();
-    if i != 0 {
-        m.ret_u32(0);
-        return;
-    }
-    let r = exe_name_ptr(m);
+    let r = image_name_ptr(m, i);
     m.ret_u32(r);
 }
 

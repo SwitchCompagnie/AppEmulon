@@ -1,7 +1,8 @@
 use crate::{frameworks, HostFn, Machine, TRAMPOLINE_BASE, TRAMPOLINE_SIZE};
 use appemulon_cpu::{GuestPtr, Memory};
-use appemulon_macho::{BindAction, MachOImage};
+use appemulon_macho::{BindAction, MachOImage, Section};
 use std::collections::HashMap;
+use std::path::Path;
 
 const SVC_ARM: u32 = 0xef00_0000;
 const BX_LR: u32 = 0xe12f_ff1e;
@@ -13,8 +14,18 @@ pub struct HostFnEntry {
     pub f: HostFn,
 }
 
+pub struct Library {
+    pub path: String,
+    pub image: MachOImage,
+    pub slide: u32,
+    pub deps: Vec<Option<usize>>,
+    pub exports: HashMap<String, GuestPtr>,
+}
+
 pub struct Dyld {
     pub image: MachOImage,
+    pub libraries: Vec<Library>,
+    pub main_deps: Vec<Option<usize>>,
     pub host_fns: Vec<HostFnEntry>,
     pub return_trampoline: GuestPtr,
     pub(crate) symbols: HashMap<String, GuestPtr>,
@@ -62,6 +73,8 @@ impl Dyld {
         }
         Dyld {
             image,
+            libraries: Vec::new(),
+            main_deps: Vec::new(),
             host_fns: Vec::new(),
             return_trampoline: 0,
             symbols: HashMap::new(),
@@ -108,18 +121,43 @@ impl Dyld {
         format!("{addr:#x}")
     }
 
-    pub fn initializers(&self, mem: &Memory) -> Vec<GuestPtr> {
-        let mut out = Vec::new();
-        for s in &self.image.sections {
-            if s.section_type() == 0x9 {
-                for i in 0..(s.size / 4) as u32 {
-                    out.push(mem.read_u32(s.addr as u32 + i * 4));
-                }
-            }
+    pub fn attach_libraries(&mut self, libraries: Vec<Library>, main_deps: Vec<Option<usize>>) {
+        for lib in &libraries {
+            let defined = lib.image.symbols.iter().filter(|s| s.is_defined_sect() && !s.name.is_empty() && (s.n_type & 0xe0) == 0);
+            self.defined.extend(defined.map(|s| ((s.n_value as u32) | ((s.n_desc & 0x0008) != 0) as u32, s.name.clone())));
         }
-        out
+        self.defined.sort();
+        self.libraries = libraries;
+        self.main_deps = main_deps;
     }
 
+    pub fn describe_image(&self, addr: GuestPtr) -> String {
+        let inside = |img: &MachOImage| img.segments.iter().any(|s| s.name != "__PAGEZERO" && (s.vmaddr..s.vmaddr + s.vmsize).contains(&(addr as u64)));
+        match self.libraries.iter().find(|l| inside(&l.image)) {
+            Some(l) => l.path.clone(),
+            None => "the main executable".to_string(),
+        }
+    }
+
+    pub fn image_sections(&self) -> Vec<Vec<Section>> {
+        self.libraries.iter().map(|l| l.image.sections.clone()).chain(std::iter::once(self.image.sections.clone())).collect()
+    }
+
+}
+
+pub fn initializers_in(sections: &[Section], mem: &Memory) -> Vec<GuestPtr> {
+    let mut out = Vec::new();
+    for s in sections {
+        if s.section_type() == 0x9 {
+            for i in 0..(s.size / 4) as u32 {
+                out.push(mem.read_u32(s.addr as u32 + i * 4));
+            }
+        }
+    }
+    out
+}
+
+impl Dyld {
     pub fn symbol_at(&self, addr: GuestPtr) -> Option<(u32, String)> {
         let a = addr & !1;
         let idx = self.defined.partition_point(|(v, _)| (*v & !1) <= a);
@@ -135,19 +173,19 @@ impl Dyld {
     }
 }
 
-pub fn map_image(m: &mut Machine) {
-    let segs = m.dyld.image.segments.clone();
-    for seg in &segs {
-        if seg.name == "__PAGEZERO" || seg.vmsize == 0 {
-            continue;
-        }
-        let start = seg.fileoff as usize;
-        let end = (start + seg.filesize as usize).min(m.dyld.image.slice_data.len());
-        if end > start {
-            let bytes = m.dyld.image.slice_data[start..end].to_vec();
-            m.mem_mut().write_bytes(seg.vmaddr as u32, &bytes);
-        }
+pub fn map_image(m: &mut Machine) -> Result<(), String> {
+    let data = std::mem::take(&mut m.dyld.image.slice_data);
+    let segments = m.dyld.image.segments.clone();
+    map_segments(m, &segments, &data);
+    m.dyld.image.slice_data = data;
+    for i in 0..m.dyld.libraries.len() {
+        let data = std::mem::take(&mut m.dyld.libraries[i].image.slice_data);
+        let segments = m.dyld.libraries[i].image.segments.clone();
+        map_segments(m, &segments, &data);
+        m.dyld.libraries[i].image.slice_data = data;
+        rebase_library(m, i)?;
     }
+    Ok(())
 }
 
 pub fn install_return_trampoline(m: &mut Machine) {
@@ -205,6 +243,7 @@ fn unimplemented_function(m: &mut Machine) {
 
 pub fn lookup_existing(m: &mut Machine, name: &str) -> Option<GuestPtr> {
     let known = m.dyld.symbols.contains_key(name)
+        || flat_library_export(m, name).is_some()
         || m.dyld.fn_table.contains_key(name)
         || m.dyld.data_table.contains_key(name)
         || m.dyld.local.contains_key(name)
@@ -231,7 +270,9 @@ pub fn resolve_symbol(m: &mut Machine, name: &str) -> Result<GuestPtr, String> {
     if let Some(a) = m.dyld.symbols.get(name) {
         return Ok(*a);
     }
-    let addr = if let Some(class) = name.strip_prefix("_OBJC_CLASS_$_") {
+    let addr = if let Some(p) = flat_library_export(m, name) {
+        p
+    } else if let Some(class) = name.strip_prefix("_OBJC_CLASS_$_") {
         crate::objc::class_symbol(m, class, false)
             .ok_or_else(|| format!("missing Objective-C class {class}"))?
     } else if let Some(class) = name.strip_prefix("_OBJC_METACLASS_$_") {
@@ -471,19 +512,13 @@ fn only_declared(m: &Machine, name: &str) -> bool {
     empty(cls) && empty(m.objc.metaclass_of(cls))
 }
 
-fn apply_bind(m: &mut Machine, b: &BindAction) -> Result<(), String> {
-    let seg = m
-        .dyld
-        .image
-        .segments
-        .get(b.segment_index as usize)
-        .ok_or_else(|| format!("bind to bad segment {}", b.segment_index))?;
-    let addr = (seg.vmaddr + b.segment_offset) as u32;
+fn apply_bind(m: &mut Machine, who: Option<usize>, b: &BindAction) -> Result<(), String> {
+    let addr = segment_base(m, who, b.segment_index)? + b.segment_offset as u32;
     if b.weak_import && absent_on_ios5(m, &b.symbol) {
         m.mem_mut().write_u32(addr, 0);
         return Ok(());
     }
-    let target = match resolve_symbol(m, &b.symbol) {
+    let target = match resolve_import(m, who, b.dylib_ordinal, &b.symbol) {
         Ok(t) => t,
         Err(e) if b.weak_import => weak_class_fallback(m, &b.symbol).ok_or_else(|| format!("{e} (weak import)"))?,
         Err(e) => return Err(e),
@@ -514,16 +549,22 @@ fn is_mov_high(word: u32) -> bool {
     (word & 0xfbf0) == 0xf2c0 || (word & 0x0ff0_0000) == 0x0340_0000
 }
 
-fn apply_weak_bind(m: &mut Machine, b: &BindAction) -> Result<(), String> {
-    let seg = m
-        .dyld
-        .image
-        .segments
-        .get(b.segment_index as usize)
-        .ok_or_else(|| format!("weak bind to bad segment {}", b.segment_index))?;
-    let addr = (seg.vmaddr + b.segment_offset) as u32;
-    let own = local_definition(m, &b.symbol);
-    let target = resolve_symbol(m, &b.symbol)?;
+fn weak_definition(m: &mut Machine, who: Option<usize>, symbol: &str) -> Result<(Option<GuestPtr>, GuestPtr), String> {
+    let Some(i) = who else {
+        let own = local_definition(m, symbol);
+        return Ok((own, resolve_symbol(m, symbol)?));
+    };
+    let own = m.dyld.libraries[i].exports.get(symbol).copied();
+    let earlier = m.dyld.local.get(symbol).copied().or_else(|| m.dyld.libraries.iter().find_map(|l| l.exports.get(symbol).copied()));
+    match earlier.or(own) {
+        Some(t) => Ok((own, t)),
+        None => Ok((own, resolve_symbol(m, symbol)?)),
+    }
+}
+
+fn apply_weak_bind(m: &mut Machine, who: Option<usize>, b: &BindAction) -> Result<(), String> {
+    let addr = segment_base(m, who, b.segment_index)? + b.segment_offset as u32;
+    let (own, target) = weak_definition(m, who, &b.symbol)?;
     if own == Some(target) {
         return Ok(());
     }
@@ -544,28 +585,33 @@ fn apply_weak_bind(m: &mut Machine, b: &BindAction) -> Result<(), String> {
     }
 }
 
+fn bind_compressed(m: &mut Machine, who: Option<usize>, errors: &mut Vec<String>) {
+    let image = match who {
+        None => &m.dyld.image,
+        Some(i) => &m.dyld.libraries[i].image,
+    };
+    let binds: Vec<BindAction> = image.binds.iter().chain(image.lazy_binds.iter()).cloned().collect();
+    let weak = image.weak_binds.clone();
+    let prefix = who.map(|i| format!("{}: ", m.dyld.libraries[i].path)).unwrap_or_default();
+    for b in &binds {
+        if let Err(e) = apply_bind(m, who, b) {
+            errors.push(format!("{prefix}{e}"));
+        }
+    }
+    for b in &weak {
+        if let Err(e) = apply_weak_bind(m, who, b) {
+            errors.push(format!("{prefix}{e}"));
+        }
+    }
+}
+
 pub fn bind_all(m: &mut Machine) -> Result<(), String> {
     let mut errors = Vec::new();
+    for i in 0..m.dyld.libraries.len() {
+        bind_compressed(m, Some(i), &mut errors);
+    }
     if m.dyld.image.dyld_info.is_some() {
-        let binds: Vec<BindAction> = m
-            .dyld
-            .image
-            .binds
-            .iter()
-            .chain(m.dyld.image.lazy_binds.iter())
-            .cloned()
-            .collect();
-        for b in &binds {
-            if let Err(e) = apply_bind(m, b) {
-                errors.push(e);
-            }
-        }
-        let weak = m.dyld.image.weak_binds.clone();
-        for b in &weak {
-            if let Err(e) = apply_weak_bind(m, b) {
-                errors.push(e);
-            }
-        }
+        bind_compressed(m, None, &mut errors);
     } else {
         let sections = m.dyld.image.sections.clone();
         let indirect = m.dyld.image.indirect_syms.clone();
@@ -586,8 +632,9 @@ pub fn bind_all(m: &mut Machine) -> Result<(), String> {
                 };
                 let name = sym.name.clone();
                 let weak = sym.n_desc & 0x40 != 0;
+                let ordinal = (sym.n_desc >> 8) as i8 as i32;
                 let slot = (sect.addr + i * 4) as u32;
-                match resolve_symbol(m, &name) {
+                match resolve_import(m, None, ordinal, &name) {
                     Ok(target) => m.mem_mut().write_u32(slot, target),
                     Err(_) if weak && absent_on_ios5(m, &name) => m.mem_mut().write_u32(slot, 0),
                     Err(e) => match if weak { weak_class_fallback(m, &name) } else { None } {
@@ -613,8 +660,9 @@ pub fn bind_all(m: &mut Machine) -> Result<(), String> {
             };
             let name = sym.name.clone();
             let weak = sym.n_desc & 0x40 != 0;
+            let ordinal = (sym.n_desc >> 8) as i8 as i32;
             let slot = base.wrapping_add(r.address);
-            match resolve_symbol(m, &name) {
+            match resolve_import(m, None, ordinal, &name) {
                 Ok(target) => {
                     let v = m.mem().read_u32(slot).wrapping_add(target);
                     m.mem_mut().write_u32(slot, v);
@@ -630,5 +678,277 @@ pub fn bind_all(m: &mut Machine) -> Result<(), String> {
         errors.sort();
         errors.dedup();
         Err(format!("unresolved imports:\n  {}", errors.join("\n  ")))
+    }
+}
+
+const LIBRARY_ALIGN: u64 = 0x1_0000;
+
+fn join_path(dir: &str, rest: &str) -> String {
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for p in rest.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
+}
+
+fn parent_dir(path: &str) -> String {
+    path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default()
+}
+
+pub fn expand_rpath(rpath: &str, loader_dir: &str) -> Option<String> {
+    if let Some(rest) = rpath.strip_prefix("@executable_path") {
+        Some(join_path("", rest))
+    } else if let Some(rest) = rpath.strip_prefix("@loader_path") {
+        Some(join_path(loader_dir, rest))
+    } else {
+        None
+    }
+}
+
+pub fn resolve_install_path(name: &str, loader_dir: &str, rpaths: &[String], exists: &dyn Fn(&str) -> bool) -> Option<String> {
+    if let Some(rest) = name.strip_prefix("@executable_path/") {
+        return Some(join_path("", rest)).filter(|p| exists(p));
+    }
+    if let Some(rest) = name.strip_prefix("@loader_path/") {
+        return Some(join_path(loader_dir, rest)).filter(|p| exists(p));
+    }
+    if let Some(rest) = name.strip_prefix("@rpath/") {
+        return rpaths.iter().map(|r| join_path(r, rest)).find(|p| exists(p));
+    }
+    None
+}
+
+fn is_embedded_reference(name: &str) -> bool {
+    name.starts_with('@')
+}
+
+struct Loader<'a> {
+    root: &'a Path,
+    loaded: Vec<(String, MachOImage, Vec<Option<usize>>)>,
+    visiting: Vec<String>,
+}
+
+impl Loader<'_> {
+    fn exists(&self, rel: &str) -> bool {
+        !rel.is_empty() && self.root.join(rel).is_file()
+    }
+
+    fn deps(&mut self, image: &MachOImage, path: &str, inherited: &[String]) -> Result<Vec<Option<usize>>, String> {
+        let dir = parent_dir(path);
+        let mut rpaths: Vec<String> = image.rpaths.iter().filter_map(|r| expand_rpath(r, &dir)).collect();
+        rpaths.extend(inherited.iter().cloned());
+        let mut out = Vec::new();
+        for d in &image.dylibs {
+            if !is_embedded_reference(&d.name) {
+                out.push(None);
+                continue;
+            }
+            let found = resolve_install_path(&d.name, &dir, &rpaths, &|p| self.exists(p));
+            let Some(rel) = found else {
+                if d.weak {
+                    out.push(None);
+                    continue;
+                }
+                let who = if path.is_empty() { "the main executable".to_string() } else { path.to_string() };
+                return Err(format!("Library not loaded: {}\n  Referenced from: {who}\n  Reason: image not found", d.name));
+            };
+            out.push(Some(self.load(&rel, &rpaths)?));
+        }
+        Ok(out)
+    }
+
+    fn load(&mut self, rel: &str, inherited: &[String]) -> Result<usize, String> {
+        if let Some(i) = self.loaded.iter().position(|(p, _, _)| p == rel) {
+            return Ok(i);
+        }
+        if self.visiting.iter().any(|p| p == rel) {
+            return Err(format!("embedded libraries depend on each other in a cycle through {rel}"));
+        }
+        let image = MachOImage::load_file(&self.root.join(rel)).map_err(|e| format!("cannot load embedded library {rel}: {e}"))?;
+        image.ensure_decrypted().map_err(|e| format!("cannot load embedded library {rel}: {e}"))?;
+        if !image.cpu.is_arm32() || !image.is_dylib() {
+            return Err(format!("embedded library {rel} has no 32-bit ARM dynamic library slice"));
+        }
+        if image.dyld_info.is_none() && !image.rebases.is_empty() {
+            return Err(format!("embedded library {rel} has no compressed dyld info and cannot be relocated"));
+        }
+        self.visiting.push(rel.to_string());
+        let deps = self.deps(&image, rel, inherited)?;
+        self.visiting.pop();
+        self.loaded.push((rel.to_string(), image, deps));
+        Ok(self.loaded.len() - 1)
+    }
+}
+
+pub fn exports_of(image: &MachOImage) -> HashMap<String, GuestPtr> {
+    let mut out = HashMap::new();
+    for s in &image.symbols {
+        if s.is_defined_sect() && s.is_external() && s.n_type & 0x10 == 0 && !s.name.is_empty() {
+            out.entry(s.name.clone()).or_insert(s.n_value as u32 | ((s.n_desc & 0x0008) != 0) as u32);
+        }
+    }
+    out
+}
+
+pub fn load_libraries(root: &Path, main: &MachOImage) -> Result<(Vec<Library>, Vec<Option<usize>>), String> {
+    let mut loader = Loader { root, loaded: Vec::new(), visiting: Vec::new() };
+    let main_deps = loader.deps(main, "", &[])?;
+    let mut next = main.vm_range().1.div_ceil(LIBRARY_ALIGN) * LIBRARY_ALIGN;
+    let mut libraries = Vec::new();
+    for (path, mut image, deps) in loader.loaded {
+        let (lo, hi) = image.vm_range();
+        let slide = next.wrapping_sub(lo);
+        let end = next + (hi - lo);
+        if end > crate::TRAMPOLINE_BASE as u64 {
+            return Err(format!("embedded library {path} does not fit below {:#x}", crate::TRAMPOLINE_BASE));
+        }
+        image.slide(slide);
+        next = end.div_ceil(LIBRARY_ALIGN) * LIBRARY_ALIGN;
+        let exports = exports_of(&image);
+        libraries.push(Library { path, image, slide: slide as u32, deps, exports });
+    }
+    Ok((libraries, main_deps))
+}
+
+fn map_segments(m: &mut Machine, segments: &[appemulon_macho::Segment], data: &[u8]) {
+    for seg in segments {
+        if seg.name == "__PAGEZERO" || seg.vmsize == 0 {
+            continue;
+        }
+        let start = seg.fileoff as usize;
+        let end = (start + seg.filesize as usize).min(data.len());
+        if end > start {
+            m.mem_mut().write_bytes(seg.vmaddr as u32, &data[start..end]);
+        }
+    }
+}
+
+fn rebase_library(m: &mut Machine, index: usize) -> Result<(), String> {
+    let lib = &m.dyld.libraries[index];
+    let slide = lib.slide;
+    let mut fixups = Vec::new();
+    for r in &lib.image.rebases {
+        let seg = lib.image.segments.get(r.segment_index as usize).ok_or_else(|| format!("{}: rebase in bad segment {}", lib.path, r.segment_index))?;
+        if !matches!(r.rebase_type, 1 | 2) {
+            return Err(format!("{}: rebase type {} is not supported", lib.path, r.rebase_type));
+        }
+        fixups.push((seg.vmaddr + r.segment_offset) as u32);
+    }
+    for addr in fixups {
+        let v = m.mem().read_u32(addr).wrapping_add(slide);
+        m.mem_mut().write_u32(addr, v);
+    }
+    Ok(())
+}
+
+fn segment_base(m: &Machine, who: Option<usize>, index: u8) -> Result<u32, String> {
+    let image = match who {
+        None => &m.dyld.image,
+        Some(i) => &m.dyld.libraries[i].image,
+    };
+    image.segments.get(index as usize).map(|s| s.vmaddr as u32).ok_or_else(|| format!("bind to bad segment {index}"))
+}
+
+fn library_export(m: &Machine, index: usize, symbol: &str) -> Result<GuestPtr, String> {
+    let lib = &m.dyld.libraries[index];
+    lib.exports.get(symbol).copied().ok_or_else(|| format!("Symbol not found: {symbol} (expected in {})", lib.path))
+}
+
+fn resolve_import(m: &mut Machine, who: Option<usize>, ordinal: i32, symbol: &str) -> Result<GuestPtr, String> {
+    let deps = match who {
+        None => &m.dyld.main_deps,
+        Some(i) => &m.dyld.libraries[i].deps,
+    };
+    let target = match ordinal {
+        0 => who,
+        n if n > 0 => deps.get(n as usize - 1).copied().flatten(),
+        _ => None,
+    };
+    if let Some(i) = target {
+        return library_export(m, i, symbol);
+    }
+    if ordinal == -1 && who.is_some() {
+        return m.dyld.local.get(symbol).copied().ok_or_else(|| format!("Symbol not found: {symbol} (expected in the main executable)"));
+    }
+    resolve_symbol(m, symbol)
+}
+
+fn flat_library_export(m: &Machine, symbol: &str) -> Option<GuestPtr> {
+    m.dyld.libraries.iter().find_map(|l| l.exports.get(symbol).copied())
+}
+
+pub fn library_for_header(m: &Machine, header: GuestPtr) -> Option<usize> {
+    m.dyld.libraries.iter().position(|l| l.image.segments.iter().any(|s| s.name == "__TEXT" && s.vmaddr as u32 == header))
+}
+
+pub fn image_slide_for_header(m: &Machine, header: GuestPtr) -> u32 {
+    library_for_header(m, header).map(|i| m.dyld.libraries[i].slide).unwrap_or(0)
+}
+
+pub fn text_base(image: &MachOImage) -> GuestPtr {
+    image.segments.iter().find(|s| s.name == "__TEXT").map(|s| s.vmaddr as u32).unwrap_or(0x1000)
+}
+
+pub fn image_headers(m: &Machine) -> Vec<(GuestPtr, u32, String)> {
+    let mut out = vec![(text_base(&m.dyld.image), 0, String::new())];
+    for l in &m.dyld.libraries {
+        out.push((text_base(&l.image), l.slide, l.path.clone()));
+    }
+    out
+}
+
+pub fn image_containing(m: &Machine, addr: GuestPtr) -> Option<Option<usize>> {
+    let inside = |img: &MachOImage| img.segments.iter().any(|s| s.name != "__PAGEZERO" && (s.vmaddr..s.vmaddr + s.vmsize).contains(&(addr as u64)));
+    if inside(&m.dyld.image) {
+        return Some(None);
+    }
+    m.dyld.libraries.iter().position(|l| inside(&l.image)).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_names_resolve_inside_the_bundle() {
+        let files = ["Frameworks/A.framework/A", "Frameworks/libswiftCore.dylib", "Frameworks/A.framework/Frameworks/libInner.dylib"];
+        let exists = |p: &str| files.contains(&p);
+        let main_rpaths: Vec<String> = ["@executable_path/Frameworks"].iter().filter_map(|r| expand_rpath(r, "")).collect();
+        assert_eq!(main_rpaths, vec!["Frameworks".to_string()]);
+        assert_eq!(resolve_install_path("@rpath/A.framework/A", "", &main_rpaths, &exists).as_deref(), Some("Frameworks/A.framework/A"));
+        assert_eq!(resolve_install_path("@executable_path/Frameworks/libswiftCore.dylib", "", &[], &exists).as_deref(), Some("Frameworks/libswiftCore.dylib"));
+        let a_dir = "Frameworks/A.framework";
+        let mut a_rpaths: Vec<String> = ["@loader_path/Frameworks", "@executable_path/Frameworks"].iter().filter_map(|r| expand_rpath(r, a_dir)).collect();
+        a_rpaths.extend(main_rpaths.iter().cloned());
+        assert_eq!(resolve_install_path("@rpath/libInner.dylib", a_dir, &a_rpaths, &exists).as_deref(), Some("Frameworks/A.framework/Frameworks/libInner.dylib"));
+        assert_eq!(resolve_install_path("@rpath/libswiftCore.dylib", a_dir, &a_rpaths, &exists).as_deref(), Some("Frameworks/libswiftCore.dylib"));
+        assert_eq!(resolve_install_path("@loader_path/../libswiftCore.dylib", a_dir, &[], &exists).as_deref(), Some("Frameworks/libswiftCore.dylib"));
+        assert_eq!(resolve_install_path("@rpath/Missing.dylib", "", &main_rpaths, &exists), None);
+        assert_eq!(resolve_install_path("/usr/lib/libobjc.A.dylib", "", &main_rpaths, &exists), None);
+        assert!(is_embedded_reference("@rpath/A"));
+        assert!(!is_embedded_reference("/System/Library/Frameworks/UIKit.framework/UIKit"));
+    }
+
+    #[test]
+    fn slid_images_export_their_public_symbols() {
+        let mut image = crate::testbench::empty_image();
+        image.filetype = 6;
+        image.segments.push(appemulon_macho::Segment { name: "__TEXT".into(), vmaddr: 0, vmsize: 0x2000, fileoff: 0, filesize: 0, prot: 5 });
+        let sym = |name: &str, n_type: u8, n_value: u64, n_desc: u16| appemulon_macho::Symbol { name: name.into(), n_type, n_sect: 1, n_desc, n_value };
+        image.symbols.push(sym("_public", 0x0f, 0x100, 0x0008));
+        image.symbols.push(sym("_hidden", 0x1f, 0x200, 0));
+        image.symbols.push(sym("_local", 0x0e, 0x300, 0));
+        image.slide(0x0200_0000);
+        assert_eq!(image.vm_range(), (0x0200_0000, 0x0200_2000));
+        let e = exports_of(&image);
+        assert_eq!(e.get("_public").copied(), Some(0x0200_0101));
+        assert!(!e.contains_key("_hidden"));
+        assert!(!e.contains_key("_local"));
     }
 }

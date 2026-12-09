@@ -16,8 +16,13 @@ const LC_SYMTAB: u32 = 0x2;
 const LC_DYSYMTAB: u32 = 0xb;
 const LC_UNIXTHREAD: u32 = 0x5;
 const LC_LOAD_DYLIB: u32 = 0xc;
-const LC_LOAD_WEAK_DYLIB: u32 = 0x18;
-const LC_REEXPORT_DYLIB: u32 = 0x1f;
+const LC_LOAD_WEAK_DYLIB: u32 = 0x80000018;
+const LC_REEXPORT_DYLIB: u32 = 0x8000001f;
+const LC_LAZY_LOAD_DYLIB: u32 = 0x20;
+const LC_LOAD_UPWARD_DYLIB: u32 = 0x80000023;
+const LC_ID_DYLIB: u32 = 0xd;
+const LC_RPATH: u32 = 0x8000001c;
+const MH_DYLIB: u32 = 0x6;
 const LC_ENCRYPTION_INFO: u32 = 0x21;
 const LC_ENCRYPTION_INFO_64: u32 = 0x2c;
 const LC_DYLD_INFO: u32 = 0x22;
@@ -127,6 +132,7 @@ impl Section {
 pub struct DylibRef {
     pub name: String,
     pub current_version: u32,
+    pub weak: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -181,6 +187,8 @@ pub struct MachOImage {
     pub sections: Vec<Section>,
     pub indirect_syms: Vec<u32>,
     pub ext_relocs: Vec<ExtReloc>,
+    pub rpaths: Vec<String>,
+    pub install_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -272,6 +280,36 @@ impl MachOImage {
         self.segments.get(index).map(|s| s.vmaddr)
     }
 
+    pub fn is_dylib(&self) -> bool {
+        self.filetype == MH_DYLIB
+    }
+
+    pub fn vm_range(&self) -> (u64, u64) {
+        let mapped = self.segments.iter().filter(|s| s.vmsize > 0 && s.name != "__PAGEZERO");
+        let lo = mapped.clone().map(|s| s.vmaddr).min().unwrap_or(0);
+        let hi = mapped.map(|s| s.vmaddr + s.vmsize).max().unwrap_or(0);
+        (lo, hi)
+    }
+
+    pub fn slide(&mut self, delta: u64) {
+        for s in &mut self.segments {
+            if s.name != "__PAGEZERO" {
+                s.vmaddr = s.vmaddr.wrapping_add(delta);
+            }
+        }
+        for s in &mut self.sections {
+            s.addr = s.addr.wrapping_add(delta);
+        }
+        for s in &mut self.symbols {
+            if s.is_defined_sect() {
+                s.n_value = s.n_value.wrapping_add(delta);
+            }
+        }
+        if self.entry_pc != 0 {
+            self.entry_pc = self.entry_pc.wrapping_add(delta);
+        }
+    }
+
     fn parse_thin(data: &[u8]) -> Result<Self, MachoError> {
         if data.len() < 28 {
             return Err(MachoError::Truncated);
@@ -303,6 +341,8 @@ impl MachOImage {
         let mut ext_rel: Option<(u32, u32)> = None;
         let mut indirect_syms = Vec::new();
         let mut dysym_indirect: Option<(u32, u32)> = None;
+        let mut rpaths = Vec::new();
+        let mut install_name = None;
         let mut off = hdr;
 
         for _ in 0..ncmds {
@@ -400,12 +440,24 @@ impl MachOImage {
                         so += 80;
                     }
                 }
-                LC_LOAD_DYLIB | LC_LOAD_WEAK_DYLIB | LC_REEXPORT_DYLIB => {
+                LC_LOAD_DYLIB | LC_LOAD_WEAK_DYLIB | LC_REEXPORT_DYLIB | LC_LAZY_LOAD_DYLIB | LC_LOAD_UPWARD_DYLIB => {
                     let stroff = read_u32(data, off + 8, !le)? as usize;
                     if stroff < cmdsize {
                         let name = read_cstring(data, off + stroff, off + cmdsize);
                         let current_version = read_u32(data, off + 16, !le)?;
-                        dylibs.push(DylibRef { name, current_version });
+                        dylibs.push(DylibRef { name, current_version, weak: cmd == LC_LOAD_WEAK_DYLIB });
+                    }
+                }
+                LC_ID_DYLIB => {
+                    let stroff = read_u32(data, off + 8, !le)? as usize;
+                    if stroff < cmdsize {
+                        install_name = Some(read_cstring(data, off + stroff, off + cmdsize));
+                    }
+                }
+                LC_RPATH => {
+                    let stroff = read_u32(data, off + 8, !le)? as usize;
+                    if stroff < cmdsize {
+                        rpaths.push(read_cstring(data, off + stroff, off + cmdsize));
                     }
                 }
                 LC_ENCRYPTION_INFO | LC_ENCRYPTION_INFO_64 => {
@@ -583,7 +635,11 @@ impl MachOImage {
             segments,
             dylibs,
             encryption,
-            entry_pc: entry_pc.ok_or(MachoError::NoEntry)?,
+            entry_pc: match entry_pc {
+                Some(pc) => pc,
+                None if filetype == MH_DYLIB => 0,
+                None => return Err(MachoError::NoEntry),
+            },
             is_64,
             slice_offset: 0,
             slice_data: data.to_vec(),
@@ -596,6 +652,8 @@ impl MachOImage {
             sections,
             indirect_syms,
             ext_relocs,
+            rpaths,
+            install_name,
         })
     }
 }

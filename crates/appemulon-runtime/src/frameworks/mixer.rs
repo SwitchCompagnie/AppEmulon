@@ -303,13 +303,12 @@ impl Mixer {
 }
 
 pub fn decode(bytes: Vec<u8>, ext: &str) -> Result<Sound, String> {
-    if bytes.len() >= 12 && &bytes[0..4] == b"FORM" && (&bytes[8..12] == b"AIFF" || &bytes[8..12] == b"AIFC") {
+    let aiff = bytes.len() >= 12 && &bytes[0..4] == b"FORM" && (&bytes[8..12] == b"AIFF" || &bytes[8..12] == b"AIFC");
+    if aiff || (bytes.len() >= 8 && &bytes[0..4] == b"caff") {
         let Some(af) = super::audiofile::parse(bytes)? else {
-            return Err("unsupported audio file: unreadable AIFF".into());
+            return Err("unsupported audio file: unreadable AIFF or CAF".into());
         };
-        let end = (af.data_offset + af.data_len).min(af.bytes.len());
-        let frames = super::audiofile::pcm_to_stereo(&af.format, &af.bytes[af.data_offset..end]);
-        return Ok(Sound { frames, rate: af.format.rate as u32, mono: af.format.channels == 1 });
+        return decode_parsed(&af);
     }
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
         let tracks = super::movie::parse(&bytes)?;
@@ -359,6 +358,68 @@ pub fn decode(bytes: Vec<u8>, ext: &str) -> Result<Sound, String> {
     Ok(Sound { frames, rate, mono: false })
 }
 
+fn decode_parsed(af: &super::audiofile::AudioFile) -> Result<Sound, String> {
+    use super::audiofile::{AAC, IMA4, LPCM};
+    let f = &af.format;
+    let channels = f.channels.max(1);
+    let mono = channels == 1;
+    let rate = f.rate as u32;
+    let end = (af.data_offset + af.data_len).min(af.bytes.len());
+    let data = &af.bytes[af.data_offset.min(end)..end];
+    match f.format {
+        LPCM => Ok(Sound { frames: super::audiofile::pcm_to_stereo(f, data), rate, mono }),
+        IMA4 => {
+            let pcm = super::audiofile::decode_ima4(data, channels as usize);
+            let frames = super::audiofile::pcm_to_stereo(&super::audiofile::Asbd::lpcm(rate, channels, 16, false, false), &pcm);
+            Ok(Sound { frames, rate, mono })
+        }
+        AAC => decode_aac_packets(af, data, rate, channels),
+        other => Err(format!("unsupported audio file: data format {} is not implemented yet", String::from_utf8_lossy(&other.to_be_bytes()))),
+    }
+}
+
+fn decode_aac_packets(af: &super::audiofile::AudioFile, data: &[u8], rate: u32, channels: u32) -> Result<Sound, String> {
+    use symphonia::core::codecs::{CodecParameters, CODEC_TYPE_AAC};
+    use symphonia::core::formats::Packet;
+    let config = super::movie::cookie_config(&af.cookie)
+        .or_else(|| super::audiofile::aac_config(af.format.flags, rate, channels))
+        .ok_or("unsupported audio file: AAC data without a codec configuration")?;
+    let mut params = CodecParameters::new();
+    params.for_codec(CODEC_TYPE_AAC).with_sample_rate(rate.max(1)).with_extra_data(config.into_boxed_slice());
+    let mut decoder = symphonia::default::get_codecs().make(&params, &DecoderOptions::default()).map_err(|e| format!("AAC decoder: {e}"))?;
+    let mut frames = Vec::new();
+    let mut out_rate = rate.max(1);
+    let fpp = af.format.frames_per_packet.max(1) as u64;
+    for (i, &(off, size)) in af.packets.iter().enumerate() {
+        let Some(bytes) = data.get(off..off + size as usize) else {
+            return Err("AAC packet lies outside the audio data".into());
+        };
+        let packet = Packet::new_from_slice(0, i as u64 * fpp, fpp, bytes);
+        let decoded = match decoder.decode(&packet) {
+            Ok(d) => d,
+            Err(symphonia::core::errors::Error::DecodeError(_)) => continue,
+            Err(e) => return Err(format!("AAC decode: {e}")),
+        };
+        let spec = *decoded.spec();
+        out_rate = spec.rate;
+        let ch = spec.channels.count().max(1);
+        let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+        buf.copy_interleaved_ref(decoded);
+        for s in buf.samples().chunks(ch) {
+            frames.push(s[0]);
+            frames.push(if ch > 1 { s[1] } else { s[0] });
+        }
+    }
+    if let Some((valid, priming, _)) = af.packet_table {
+        let skip = (priming.max(0) as usize * 2).min(frames.len());
+        frames.drain(..skip);
+        if valid > 0 {
+            frames.truncate(valid as usize * 2);
+        }
+    }
+    Ok(Sound { frames, rate: out_rate, mono: channels == 1 })
+}
+
 pub fn from_pcm(data: &[u8], channels: u32, bits: u32, rate: u32) -> Sound {
     let mut frames = Vec::new();
     let bytes_per = (bits / 8) as usize;
@@ -377,4 +438,37 @@ pub fn from_pcm(data: &[u8], channels: u32, bits: u32, rate: u32) -> Sound {
         frames.push(r);
     }
     Sound { frames, rate, mono: channels == 1 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chunk(out: &mut Vec<u8>, id: &[u8; 4], body: &[u8]) {
+        out.extend_from_slice(id);
+        out.extend_from_slice(&(body.len() as i64).to_be_bytes());
+        out.extend_from_slice(body);
+    }
+
+    #[test]
+    fn decodes_little_endian_pcm_caf_files() {
+        let mut file = b"caff".to_vec();
+        file.extend_from_slice(&[0, 1, 0, 0]);
+        let mut desc = 11025f64.to_be_bytes().to_vec();
+        desc.extend_from_slice(b"lpcm");
+        for v in [2u32, 4, 1, 2, 16] {
+            desc.extend_from_slice(&v.to_be_bytes());
+        }
+        chunk(&mut file, b"desc", &desc);
+        chunk(&mut file, b"free", &[0; 16]);
+        let mut data = vec![0, 0, 0, 0];
+        for s in [16384i16, -16384, 8192, -8192] {
+            data.extend_from_slice(&s.to_le_bytes());
+        }
+        chunk(&mut file, b"data", &data);
+        let sound = decode(file, "caf").unwrap();
+        assert_eq!(sound.rate, 11025);
+        assert!(!sound.mono);
+        assert_eq!(sound.frames, vec![0.5, -0.5, 0.25, -0.25]);
+    }
 }

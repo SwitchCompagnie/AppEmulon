@@ -1,19 +1,18 @@
 use super::{register_sel, register_sel_at, Class, ClassInfo, Ivar, Method, Sel};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
+use appemulon_macho::Section;
 use std::collections::{HashMap, HashSet};
 
-fn section(m: &Machine, name: &str) -> Option<(GuestPtr, u32)> {
-    m.dyld
-        .image
-        .sections
+fn section(sections: &[Section], name: &str) -> Option<(GuestPtr, u32)> {
+    sections
         .iter()
-        .find(|s| s.name == name && (s.segname == "__DATA" || s.segname == "__OBJC"))
+        .find(|s| s.name == name && (s.segname == "__DATA" || s.segname == "__OBJC" || s.segname == "__DATA_CONST"))
         .map(|s| (s.addr as u32, s.size as u32))
 }
 
-fn pointers(m: &Machine, name: &str) -> Vec<(GuestPtr, GuestPtr)> {
-    let Some((addr, size)) = section(m, name) else {
+fn pointers(m: &Machine, sections: &[Section], name: &str) -> Vec<(GuestPtr, GuestPtr)> {
+    let Some((addr, size)) = section(sections, name) else {
         return Vec::new();
     };
     (0..size / 4)
@@ -200,7 +199,11 @@ fn realize_class(
     m.objc.class_of_meta.insert(meta, cls);
     if let Some(prev) = m.objc.class_by_name.insert(name.clone(), cls) {
         if !m.objc.classes.get(&prev).is_some_and(|c| c.host) {
-            m.crash(&format!("duplicate class definition {name}"));
+            m.objc.class_by_name.insert(name.clone(), prev);
+            let place = |m: &Machine, c: Class| m.dyld.describe_image(c);
+            let msg = format!("objc: Class {name} is implemented in both {} ({prev:#x}) and {} ({cls:#x}). One of the two will be used. Which one is undefined.
+", place(m, prev), place(m, cls));
+            crate::libc::write_stderr(msg.as_bytes());
         }
     }
 }
@@ -247,7 +250,8 @@ pub fn unimplemented_selectors(m: &Machine) -> Vec<String> {
             }
         }
     }
-    let mut out: Vec<String> = pointers(m, "__objc_selrefs")
+    let refs: Vec<(GuestPtr, GuestPtr)> = m.dyld.image_sections().iter().flat_map(|secs| pointers(m, secs, "__objc_selrefs")).collect();
+    let mut out: Vec<String> = refs
         .into_iter()
         .filter(|(_, sel)| *sel != 0 && !implemented.contains(sel))
         .filter_map(|(_, sel)| m.objc.sel_name(sel).map(str::to_string))
@@ -259,25 +263,31 @@ pub fn unimplemented_selectors(m: &Machine) -> Vec<String> {
 }
 
 pub fn load_image(m: &mut Machine) {
-    for (slot, ptr) in pointers(m, "__objc_selrefs") {
+    for secs in m.dyld.image_sections() {
+        load_sections(m, &secs);
+    }
+}
+
+fn load_sections(m: &mut Machine, secs: &[Section]) {
+    for (slot, ptr) in pointers(m, secs, "__objc_selrefs") {
         if ptr != 0 {
             let s = read_sel_ref(m, ptr);
             m.mem_mut().write_u32(slot, s);
         }
     }
-    for (slot, ptr) in pointers(m, "__objc_protolist") {
+    for (slot, ptr) in pointers(m, secs, "__objc_protolist") {
         let c = canonical_protocol(m, ptr);
         m.mem_mut().write_u32(slot, c);
     }
-    for (slot, ptr) in pointers(m, "__objc_protorefs") {
+    for (slot, ptr) in pointers(m, secs, "__objc_protorefs") {
         let c = canonical_protocol(m, ptr);
         m.mem_mut().write_u32(slot, c);
     }
-    let mut class_list: Vec<Class> = pointers(m, "__objc_classlist")
+    let mut class_list: Vec<Class> = pointers(m, secs, "__objc_classlist")
         .into_iter()
         .map(|(_, p)| p)
         .collect();
-    for (_, p) in pointers(m, "__objc_nlclslist") {
+    for (_, p) in pointers(m, secs, "__objc_nlclslist") {
         if !class_list.contains(&p) {
             class_list.push(p);
         }
@@ -287,7 +297,7 @@ pub fn load_image(m: &mut Machine) {
     for cls in &class_list {
         realize_class(m, *cls, &guest, &mut in_progress);
     }
-    for (_, cat) in pointers(m, "__objc_catlist") {
+    for (_, cat) in pointers(m, secs, "__objc_catlist") {
         attach_category(m, cat);
     }
     crate::objc::invalidate_caches(m);
@@ -332,9 +342,9 @@ fn attach_category(m: &mut Machine, cat: GuestPtr) {
         .extend(class_m);
 }
 
-pub fn run_load_methods(m: &mut Machine) {
+pub fn run_load_methods(m: &mut Machine, secs: &[Section]) {
     let load = register_sel(m, "load");
-    let mut classes: Vec<Class> = pointers(m, "__objc_nlclslist")
+    let mut classes: Vec<Class> = pointers(m, secs, "__objc_nlclslist")
         .into_iter()
         .map(|(_, p)| p)
         .collect();
@@ -353,7 +363,7 @@ pub fn run_load_methods(m: &mut Machine) {
             }
         }
     }
-    let nl: HashSet<Class> = pointers(m, "__objc_nlclslist")
+    let nl: HashSet<Class> = pointers(m, secs, "__objc_nlclslist")
         .into_iter()
         .map(|(_, p)| p)
         .collect();
@@ -369,7 +379,7 @@ pub fn run_load_methods(m: &mut Machine) {
             m.call_guest(meth.imp, &[cls, load]);
         }
     }
-    for (_, cat) in pointers(m, "__objc_nlcatlist") {
+    for (_, cat) in pointers(m, secs, "__objc_nlcatlist") {
         let cls = m.mem().read_u32(cat + 4);
         let list = m.mem().read_u32(cat + 12);
         if cls == 0 || list == 0 {

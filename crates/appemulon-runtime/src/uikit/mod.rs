@@ -8,6 +8,7 @@ pub mod color;
 pub mod containers;
 pub mod device;
 pub mod displaylink;
+pub mod emitter;
 pub mod font;
 pub mod foundation_classes;
 pub mod framework_classes;
@@ -597,6 +598,8 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     layer::CLASSES,
     layer_space::CLASSES,
     storyboard::CLASSES,
+    storyboard::SEGUE_CLASSES,
+    emitter::CLASSES,
     glkit::CLASSES,
     alertcontroller::CLASSES,
     coordinate_space::CLASSES,
@@ -759,6 +762,8 @@ pub const CATEGORIES: &[objc::CategoryTemplate] = &[
     objc::CategoryTemplate { class: "CALayer", class_methods: layer::CLASS_METHODS, instance_methods: layer::METHODS },
     objc::CategoryTemplate { class: "CAEAGLLayer", class_methods: &[], instance_methods: layer::EAGL_METHODS },
     objc::CategoryTemplate { class: "UIViewController", class_methods: &[], instance_methods: storyboard::VC_METHODS },
+    objc::CategoryTemplate { class: "UIViewController", class_methods: &[], instance_methods: storyboard::SEGUE_VC_METHODS },
+    objc::CategoryTemplate { class: "UINavigationController", class_methods: &[], instance_methods: storyboard::SEGUE_NAV_METHODS },
     objc::CategoryTemplate { class: "UIView", class_methods: &[], instance_methods: sharing::VIEW_METHODS },
 ];
 

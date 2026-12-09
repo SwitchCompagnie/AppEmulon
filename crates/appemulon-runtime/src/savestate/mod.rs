@@ -147,7 +147,8 @@ pub fn at_safe_point(m: &mut Machine) {
 }
 
 fn image_end(m: &Machine) -> GuestPtr {
-    m.dyld.image.segments.iter().map(|s| (s.vmaddr + s.vmsize).min(crate::TRAMPOLINE_BASE as u64) as u32).max().unwrap_or(PAGE).max(PAGE)
+    let libraries = m.dyld.libraries.iter().map(|l| l.image.vm_range().1);
+    m.dyld.image.segments.iter().map(|s| s.vmaddr + s.vmsize).chain(libraries).map(|e| e.min(crate::TRAMPOLINE_BASE as u64) as u32).max().unwrap_or(PAGE).max(PAGE)
 }
 
 fn ranges(image_end: GuestPtr, data_bump: GuestPtr, heap_top: GuestPtr, stack_top: GuestPtr) -> Vec<(GuestPtr, GuestPtr)> {

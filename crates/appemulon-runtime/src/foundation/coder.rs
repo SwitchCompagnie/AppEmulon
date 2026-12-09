@@ -45,6 +45,8 @@ pub struct CoderData {
     generic: std::collections::HashMap<usize, u32>,
     #[serde(default)]
     secure: bool,
+    #[serde(default)]
+    strings: Option<(Id, String)>,
 }
 
 pub fn adopts_secure_coding(m: &mut Machine, cls: Class) -> bool {
@@ -254,7 +256,7 @@ pub fn new_coder(m: &mut Machine, class: &str, archive: Archive, owner: Id, exte
     let o = objc::alloc_object(m, cls);
     m.objc.set_host(
         o,
-        CoderData { archive, decoded: vec![None; n], stack: vec![root], owner, externals, extra: Vec::new(), buffers: Vec::new(), delegate: NIL, generic: Default::default(), secure: false },
+        CoderData { archive, decoded: vec![None; n], stack: vec![root], owner, externals, extra: Vec::new(), buffers: Vec::new(), delegate: NIL, generic: Default::default(), secure: false, strings: None },
     );
     o
 }
@@ -333,6 +335,17 @@ fn prim_object(m: &mut Machine, v: &Val) -> Id {
             a
         }
         Val::Nil | Val::Obj(_) => NIL,
+    }
+}
+
+pub fn set_strings_table(m: &mut Machine, c: Id, bundle: Id, table: &str) {
+    data(m, c).strings = Some((bundle, table.to_string()));
+}
+
+pub fn replace_current(m: &mut Machine, c: Id, obj: Id) {
+    let d = data(m, c);
+    if let Some(i) = d.stack.last().copied() {
+        d.decoded[i] = Some(obj);
     }
 }
 
@@ -806,7 +819,7 @@ fn init_for_reading(m: &mut Machine) {
             let root = archive.root;
             m.objc.set_host(
                 this,
-                CoderData { archive, decoded: vec![None; n], stack: vec![root], owner: NIL, externals: Vec::new(), extra: Vec::new(), buffers: Vec::new(), delegate: NIL, generic: Default::default(), secure: false },
+                CoderData { archive, decoded: vec![None; n], stack: vec![root], owner: NIL, externals: Vec::new(), extra: Vec::new(), buffers: Vec::new(), delegate: NIL, generic: Default::default(), secure: false, strings: None },
             );
             m.ret_u32(this);
         }
@@ -843,6 +856,29 @@ pub fn string_init_with_coder(m: &mut Machine) {
         Some(Val::Data(b)) => String::from_utf8_lossy(&b).into_owned(),
         Some(Val::Str(s)) => s,
         _ => String::new(),
+    };
+    m.objc.set_host(this, super::string::StringData { s, cstr: None });
+    m.ret_u32(this);
+}
+
+pub fn localizable_string_init_with_coder(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    let own = match value(m, c, "NS.bytes").or_else(|| value(m, c, "NS.string")) {
+        Some(Val::Data(b)) => Some(String::from_utf8_lossy(&b).into_owned()),
+        Some(Val::Str(s)) => Some(s),
+        _ => None,
+    };
+    let dev = decode_string(m, c, "NSDev").or(own).unwrap_or_default();
+    let key = decode_object(m, c, "NSKey");
+    let table = data(m, c).strings.clone();
+    let s = match table {
+        Some((bundle, table)) if key != NIL && bundle != NIL => {
+            let value = super::string::new_autoreleased(m, &dev);
+            let table = super::string::new_autoreleased(m, &table);
+            let r = msg(m, bundle, "localizedStringForKey:value:table:", &[key, value, table]);
+            if r == NIL { dev } else { super::string::to_rust(m, r) }
+        }
+        _ => dev,
     };
     m.objc.set_host(this, super::string::StringData { s, cstr: None });
     m.ret_u32(this);
@@ -1003,3 +1039,36 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     },
     CategoryTemplate { class: "NSObject", class_methods: &[], instance_methods: &[("awakeAfterUsingCoder:", awake_after_using_coder)] },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testbench::Bench;
+
+    fn string_entry(s: &str) -> Entry {
+        Entry { classes: vec!["NSString".into()], values: vec![("NS.bytes".into(), Val::Data(s.as_bytes().to_vec()))], prim: None }
+    }
+
+    fn localizable(own: &str, key: usize, dev: usize) -> Entry {
+        let values = vec![("NS.bytes".into(), Val::Data(own.as_bytes().to_vec())), ("NSKey".into(), Val::Obj(key)), ("NSDev".into(), Val::Obj(dev))];
+        Entry { classes: vec!["NSLocalizableString".into(), "NSString".into()], values, prim: None }
+    }
+
+    #[test]
+    fn localizable_strings_come_from_the_nib_strings_table() {
+        let mut b = Bench::new();
+        let lproj = b.m.bundle.root.join("en.lproj");
+        std::fs::create_dir_all(&lproj).unwrap();
+        std::fs::write(lproj.join("Main.strings"), "\"abc-12-xyz.text\" = \"Play\";\n").unwrap();
+        let entries = vec![localizable("Start", 1, 2), string_entry("abc-12-xyz.text"), string_entry("Start"), localizable("Quit", 4, 5), string_entry("def-34-uvw.text"), string_entry("Quit")];
+        let archive = Archive { nib: true, entries, root: 0 };
+        let c = new_coder(&mut b.m, "UINibDecoder", archive, NIL, Vec::new());
+        let plain = decode_index(&mut b.m, c, 3);
+        assert_eq!(b.to_string(plain).as_deref(), Some("Quit"));
+        let bundle = b.class_msg("NSBundle", "mainBundle", &[]);
+        set_strings_table(&mut b.m, c, bundle, "Main");
+        let localized = decode_index(&mut b.m, c, 0);
+        assert!(objc::is_kind_of(&b.m, localized, "NSString"));
+        assert_eq!(b.to_string(localized).as_deref(), Some("Play"));
+    }
+}

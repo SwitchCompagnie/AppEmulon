@@ -59,6 +59,8 @@ pub fn empty_image() -> MachOImage {
         sections: Vec::new(),
         indirect_syms: Vec::new(),
         ext_relocs: Vec::new(),
+        rpaths: Vec::new(),
+        install_name: None,
     }
 }
 

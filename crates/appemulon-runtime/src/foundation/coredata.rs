@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 const TRANSFORMABLE: u32 = 1800;
 const BINARY_DATA: u32 = 1000;
-const STORE_ID: &str = "$id";
-const STORE_LINKS: &str = "$relationships";
+pub(super) const STORE_ID: &str = "$id";
+pub(super) const STORE_LINKS: &str = "$relationships";
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Bag {
@@ -33,7 +33,7 @@ pub(super) fn bag_num(m: &Machine, o: Id, k: &str, def: f64) -> f64 {
     m.objc.host::<Bag>(o).and_then(|b| b.nums.iter().find(|(x, _)| x == k).map(|(_, v)| *v)).unwrap_or(def)
 }
 
-fn set_bag_obj(m: &mut Machine, o: Id, k: &str, v: Id, copy: bool) {
+pub(super) fn set_bag_obj(m: &mut Machine, o: Id, k: &str, v: Id, copy: bool) {
     let v = if v == NIL { NIL } else if copy { msg(m, v, "copy", &[]) } else { objc::retain(m, v) };
     let b = bag(m, o);
     let old = b.objs.iter().position(|(x, _)| x == k).map(|i| b.objs.remove(i).1);
@@ -43,13 +43,13 @@ fn set_bag_obj(m: &mut Machine, o: Id, k: &str, v: Id, copy: bool) {
     }
 }
 
-fn set_bag_num(m: &mut Machine, o: Id, k: &str, v: f64) {
+pub(super) fn set_bag_num(m: &mut Machine, o: Id, k: &str, v: f64) {
     let b = bag(m, o);
     b.nums.retain(|(x, _)| x != k);
     b.nums.push((k.to_string(), v));
 }
 
-fn bag_dealloc(m: &mut Machine) {
+pub(super) fn bag_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let objs = m.objc.host_mut::<Bag>(this).map(|b| std::mem::take(&mut b.objs)).unwrap_or_default();
     for (_, v) in objs {
@@ -766,7 +766,7 @@ fn psc_model(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-fn store_path(m: &mut Machine, url: Id) -> Option<String> {
+pub(super) fn store_path(m: &mut Machine, url: Id) -> Option<String> {
     if url == NIL {
         return None;
     }

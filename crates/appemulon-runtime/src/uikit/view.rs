@@ -730,7 +730,14 @@ pub fn layout_tree(m: &mut Machine, v: Id) {
             msg(m, v, "updateConstraints", &[]);
         }
         super::layout::apply(m, v);
+        let vc = view_data(m, v).map(|d| d.controller).unwrap_or(NIL);
+        if vc != NIL {
+            msg(m, vc, "viewWillLayoutSubviews", &[]);
+        }
         msg(m, v, "layoutSubviews", &[]);
+        if vc != NIL {
+            msg(m, vc, "viewDidLayoutSubviews", &[]);
+        }
         if let Some(d) = m.objc.host_mut::<ViewData>(v) {
             d.needs_layout = false;
         }
@@ -875,16 +882,14 @@ fn window_make_key_and_visible(m: &mut Machine) {
         return;
     }
     let v = super::controller::loaded_view(m, vc);
-    if v == NIL || view_data(m, v).map(|d| d.superview) == Some(this) {
+    if v != NIL && view_data(m, v).map(|d| d.superview) == Some(this) {
         return;
     }
     let old = m.fw.uikit.root_views.get(&this).copied().unwrap_or(NIL);
     if old != NIL && old != v && view_data(m, old).map(|d| d.superview) == Some(this) {
         remove_from_superview(m, old);
     }
-    super::controller::fit_to_window(m, vc, this);
-    add_subview(m, this, v);
-    m.fw.uikit.root_views.insert(this, v);
+    super::controller::install_root(m, this, vc);
 }
 
 fn window_init_with_frame(m: &mut Machine) {
@@ -925,7 +930,7 @@ fn window_set_root_vc(m: &mut Machine) {
         }
         objc::release(m, old);
     }
-    if vc != NIL {
+    if vc != NIL && m.fw.uikit.windows.contains(&this) {
         super::controller::install_root(m, this, vc);
     }
 }
@@ -994,7 +999,8 @@ fn vc_load_view(m: &mut Machine) {
     if let Some(n) = name {
         let dir = super::storyboard::nib_dir_of(m, this).unwrap_or_default();
         let bundle = vc_data(m, this).nib_bundle;
-        if !super::nib::load_into_owner_from(m, bundle, &n, &dir, this) {
+        let externals = super::storyboard::view_externals(m, this);
+        if !super::nib::load_into_owner_from(m, bundle, &n, &dir, this, externals) {
             let reason = format!("Could not load NIB in bundle with name '{n}'");
             objc::raise_exception(m, "NSInternalInconsistencyException", &reason);
         }
@@ -1350,6 +1356,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isViewLoaded", vc_is_view_loaded),
             ("viewDidLoad", noop),
             ("viewDidUnload", noop),
+            ("viewWillLayoutSubviews", noop),
+            ("viewDidLayoutSubviews", noop),
             ("viewWillAppear:", noop1),
             ("viewDidAppear:", noop1),
             ("viewWillDisappear:", noop1),

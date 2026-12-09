@@ -1440,7 +1440,8 @@ fn nav_load_view(m: &mut Machine) {
     msg(m, v, "setAutoresizingMask:", &[18]);
     msg(m, this, "setView:", &[v]);
     objc::release(m, v);
-    nav_layout(m, this);
+    place_children(m, this, false);
+    super::view::set_needs_layout(m, v);
 }
 
 fn bar_view_hidden(m: &Machine, bar: Id) -> bool {
@@ -1456,6 +1457,10 @@ pub fn relayout_container(m: &mut Machine, vc: Id) {
 }
 
 pub fn nav_layout(m: &mut Machine, this: Id) {
+    place_children(m, this, true);
+}
+
+fn place_children(m: &mut Machine, this: Id, load: bool) {
     let v = controller::loaded_view(m, this);
     if v == NIL {
         return;
@@ -1493,7 +1498,7 @@ pub fn nav_layout(m: &mut Machine, this: Id) {
         nav(m, this).shown = top;
     }
     if top != NIL {
-        let tv = controller::view_of(m, top);
+        let tv = if load { controller::view_of(m, top) } else { controller::loaded_view(m, top) };
         if tv != NIL {
             set_frame(m, tv, content);
             if let Some(d) = m.objc.host_mut::<ViewData>(tv) {
@@ -1828,6 +1833,9 @@ fn nav_should_autorotate(m: &mut Machine) {
 
 fn nav_appearance(m: &mut Machine) {
     let (this, s, animated): (Id, Sel, bool) = m.args();
+    if s == objc::sel(m, "viewWillAppear:") {
+        nav_layout(m, this);
+    }
     let top = nav(m, this).stack.last().copied().unwrap_or(NIL);
     if top != NIL {
         msg_send(m, top, s, &[animated as u32]);

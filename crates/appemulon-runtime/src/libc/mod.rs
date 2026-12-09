@@ -382,15 +382,9 @@ fn dyld_register_func_for_remove_image(m: &mut Machine) {
 
 fn dyld_register_func_for_add_image(m: &mut Machine) {
     let (f,): (GuestPtr,) = m.args();
-    let header = m
-        .dyld
-        .image
-        .segments
-        .iter()
-        .find(|s| s.name == "__TEXT")
-        .map(|s| s.vmaddr as u32)
-        .unwrap_or(0x1000);
-    m.call_guest(f, &[header, 0]);
+    for (header, slide, _) in crate::dyld::image_headers(m) {
+        m.call_guest(f, &[header, slide]);
+    }
 }
 
 fn localeconv(m: &mut Machine) {

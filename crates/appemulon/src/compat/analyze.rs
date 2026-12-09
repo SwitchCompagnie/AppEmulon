@@ -240,6 +240,30 @@ fn section_text(img: &MachOImage, out: &mut String) {
     }
 }
 
+fn is_macho(bytes: &[u8]) -> bool {
+    matches!(bytes.get(..4), Some([0xce, 0xfa, 0xed, 0xfe] | [0xca, 0xfe, 0xba, 0xbe] | [0xcf, 0xfa, 0xed, 0xfe]))
+}
+
+fn extract_libraries<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, names: &[String], prefix: &str, root: &Path) -> Result<(), String> {
+    let frameworks = format!("{prefix}Frameworks/");
+    for n in names.iter().filter(|n| n.starts_with(&frameworks) && !n.ends_with('/')) {
+        let file = n.rsplit('/').next().unwrap_or_default();
+        if file.contains('.') && !file.ends_with(".dylib") {
+            continue;
+        }
+        let bytes = ipa::read_entry(zip, n)?;
+        if !is_macho(&bytes) {
+            continue;
+        }
+        let dest = root.join(&n[prefix.len()..]);
+        if let Some(dir) = dest.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("cannot extract {n}: {e}"))?;
+        }
+        std::fs::write(&dest, &bytes).map_err(|e| format!("cannot extract {n}: {e}"))?;
+    }
+    Ok(())
+}
+
 fn load(dict: plist::Dictionary, exe_name: &str, image: MachOImage, scratch: &Path) -> Result<Vec<String>, LoadError> {
     let root = scratch.join("app");
     let bundle = Bundle { executable: root.join(exe_name), root, info: dict, sandbox: scratch.join("sandbox") };
@@ -283,6 +307,7 @@ fn fill(path: &Path, scratch: &Path, a: &mut Analysis) -> Result<(), LoadError> 
         .ok_or_else(|| fail("Info.plist is not a dictionary".into()))?;
     let exe_name = dict.get("CFBundleExecutable").and_then(|v| v.as_string()).ok_or_else(|| fail("Info.plist has no CFBundleExecutable".into()))?.to_string();
     let exe = ipa::read_entry(&mut zip, &format!("{prefix}{exe_name}")).map_err(fail)?;
+    extract_libraries(&mut zip, &names, &prefix, &scratch.join("app")).map_err(fail)?;
     drop(zip);
     let image = MachOImage::parse(&exe).map_err(|e| fail(format!("the executable cannot be read: {e}")))?;
     drop(exe);

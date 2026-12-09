@@ -76,6 +76,7 @@ pub mod movie;
 pub mod nativevideo;
 pub mod capture;
 pub mod coreimage;
+pub mod aacenc;
 pub mod avwriter;
 pub mod coremedia;
 pub mod facedetect;
@@ -314,6 +315,7 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     eventkit::DATA,
     uikit::DATA,
     uikit::activity::DATA,
+    uikit::emitter::DATA,
     gles::DATA,
     cf::DATA,
     cg::DATA,

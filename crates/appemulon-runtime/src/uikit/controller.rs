@@ -34,8 +34,16 @@ pub fn loaded_view(m: &Machine, vc: Id) -> Id {
     m.objc.host::<super::view::ControllerData>(vc).map(|c| c.view).unwrap_or(NIL)
 }
 
+fn overrides(m: &mut Machine, vc: Id, name: &str) -> bool {
+    let s = objc::sel(m, name);
+    let cls = objc::class_of_receiver(m, vc);
+    let base = objc::class_named(m, "UIViewController");
+    let own = m.objc.lookup_imp(cls, s);
+    own.is_some() && own != m.objc.lookup_imp(base, s)
+}
+
 pub fn supports(m: &mut Machine, vc: Id, o: i32) -> bool {
-    if objc::responds_to(m, vc, "supportedInterfaceOrientations") {
+    if overrides(m, vc, "supportedInterfaceOrientations") {
         return msg(m, vc, "supportedInterfaceOrientations", &[]) & (1 << o) != 0;
     }
     msg(m, vc, "shouldAutorotateToInterfaceOrientation:", &[o as u32]) & 0xff != 0
@@ -320,6 +328,11 @@ fn interface_orientation(m: &mut Machine) {
     m.ret_i32(r);
 }
 
+fn supported_orientations(m: &mut Machine) {
+    let r = if super::device() == super::Device::IPad { 30 } else { 26 };
+    m.ret_u32(r);
+}
+
 fn should_autorotate(m: &mut Machine) {
     let (_this, _sel, o): (Id, Sel, i32) = m.args();
     m.ret_bool(o == 1);
@@ -492,6 +505,7 @@ pub const METHODS: &[(&str, crate::HostFn)] = &[
     ("setTabBarItem:", set_tab_bar_item),
     ("interfaceOrientation", interface_orientation),
     ("shouldAutorotateToInterfaceOrientation:", should_autorotate),
+    ("supportedInterfaceOrientations", supported_orientations),
     ("willRotateToInterfaceOrientation:duration:", noop3),
     ("willAnimateRotationToInterfaceOrientation:duration:", noop3),
     ("didRotateFromInterfaceOrientation:", noop1),
