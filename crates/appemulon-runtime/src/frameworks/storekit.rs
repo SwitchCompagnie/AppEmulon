@@ -346,6 +346,40 @@ fn product_downloadable(m: &mut Machine) {
     m.ret_bool(false);
 }
 
+fn product_no_hosted_content(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn download_nil(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn download_content_length(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u64(0);
+}
+
+fn download_progress(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_f32(0.0);
+}
+
+fn download_state(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_i32(0);
+}
+
+fn download_time_remaining(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_f64(-1.0);
+}
+
+fn queue_downloads(m: &mut Machine) {
+    let (_queue, _sel, _downloads): (Id, Sel, Id) = m.args();
+}
+
 fn product_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.objc.host::<ProductData>(this).map(|d| [d.identifier, d.title, d.description, d.price, d.locale]) {
@@ -367,6 +401,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("priceLocale", product_locale),
             ("downloadable", product_downloadable),
             ("isDownloadable", product_downloadable),
+            ("downloadContentLengths", product_no_hosted_content),
+            ("downloadContentVersion", product_no_hosted_content),
             ("dealloc", product_dealloc),
         ],
     },
@@ -381,6 +417,10 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("finishTransaction:", finish_transaction),
             ("restoreCompletedTransactions", restore_completed),
             ("transactions", queue_transactions),
+            ("startDownloads:", queue_downloads),
+            ("cancelDownloads:", queue_downloads),
+            ("pauseDownloads:", queue_downloads),
+            ("resumeDownloads:", queue_downloads),
         ],
     },
     ClassTemplate {
@@ -414,7 +454,26 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("transactionIdentifier", transaction_nil),
             ("transactionDate", transaction_nil),
             ("originalTransaction", transaction_nil),
+            ("downloads", transaction_nil),
             ("dealloc", transaction_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "SKDownload",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("contentIdentifier", download_nil),
+            ("contentLength", download_content_length),
+            ("expectedContentLength", download_content_length),
+            ("contentVersion", download_nil),
+            ("contentURL", download_nil),
+            ("error", download_nil),
+            ("progress", download_progress),
+            ("downloadState", download_state),
+            ("state", download_state),
+            ("timeRemaining", download_time_remaining),
+            ("transaction", download_nil),
         ],
     },
     ClassTemplate {

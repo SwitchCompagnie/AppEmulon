@@ -960,6 +960,37 @@ pub fn set_ctm(m: &mut Machine, c: Id, ctm: Affine) {
     ctx_mut(m, c).g_mut().ctm = ctm;
 }
 
+pub fn ctm_of(m: &Machine, c: Id) -> Affine {
+    m.objc.host::<ContextData>(c).map(|x| x.g().ctm).unwrap_or(Affine::IDENTITY)
+}
+
+pub fn is_context(m: &Machine, c: Id) -> bool {
+    m.objc.host::<ContextData>(c).is_some()
+}
+
+pub fn push_gstate(m: &mut Machine, c: Id) {
+    let ctx = ctx_mut(m, c);
+    let top = ctx.g().clone();
+    ctx.gstack.push(top);
+}
+
+pub fn pop_gstate(m: &mut Machine, c: Id) {
+    let ctx = ctx_mut(m, c);
+    if ctx.gstack.len() > 1 {
+        ctx.gstack.pop();
+    }
+}
+
+pub fn concat_ctm_with(m: &mut Machine, c: Id, t: Affine) {
+    let g = ctx_mut(m, c).g_mut();
+    g.ctm = t.concat(&g.ctm);
+}
+
+pub fn multiply_alpha(m: &mut Machine, c: Id, a: f32) {
+    let g = ctx_mut(m, c).g_mut();
+    g.alpha = (g.alpha * a).clamp(0.0, 1.0);
+}
+
 pub fn context_premultiplied_rgba(m: &Machine, c: Id) -> Option<(Vec<u8>, u32, u32)> {
     let x = m.objc.host::<ContextData>(c)?;
     if x.bytes_per_pixel() != 4 || x.components != 3 {

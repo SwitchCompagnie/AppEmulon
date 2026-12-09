@@ -27,6 +27,7 @@ pub mod cfuuid;
 pub mod constants;
 pub mod reachability;
 pub mod storekit;
+pub mod passkit;
 pub mod audio;
 pub mod audiofile;
 pub mod audiofilestream;
@@ -348,7 +349,7 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
 ];
 
 pub fn category_lists() -> Vec<&'static [objc::CategoryTemplate]> {
-    vec![foundation::io::CATEGORIES, foundation::kvc::CATEGORIES, foundation::indexset::CATEGORIES, foundation::array::CATEGORIES, foundation::dictionary::CATEGORIES, foundation::string::CATEGORIES, foundation::bundle::CATEGORIES, foundation::data::CATEGORIES, foundation::date::CATEGORIES, foundation::timer::CATEGORIES, foundation::formatter::CATEGORIES, foundation::number::CATEGORIES, foundation::set::CATEGORIES, foundation::timezone::CATEGORIES, foundation::url::CATEGORIES, foundation::object::CATEGORIES, foundation::fileman::CATEGORIES, foundation::locale::CATEGORIES, foundation::orderedset::CATEGORIES, foundation::coder::CATEGORIES, foundation::charset::CATEGORIES, foundation::error::CATEGORIES, foundation::urlparts::CATEGORIES, foundation::urlresponse::CATEGORIES, foundation::fileman::EXTRA_CATEGORIES, uikit::CATEGORIES, uikit::quartz::CATEGORIES, uikit::textinput::CATEGORIES, uikit::gesture::CATEGORIES, uikit::animation::CATEGORIES, uikit::controls::CATEGORIES, uikit::accessibility::CATEGORIES, uikit::application::CATEGORIES, uikit::scroll::CATEGORIES, uikit::controller::CATEGORIES, uikit::label::CATEGORIES, uikit::view::CATEGORIES, uikit::font::CATEGORIES, uikit::image::CATEGORIES, uikit::window::CATEGORIES, uikit::appearance::CATEGORIES, uikit::device::CATEGORIES, uikit::color::CATEGORIES, uikit::spinner::CATEGORIES, uikit::webview::CATEGORIES, uikit::table::CATEGORIES, uikit::framework_classes::CATEGORIES, uikit::screen::CATEGORIES, uikit::layout::CATEGORIES, uikit::layer_space::CATEGORIES, uikit::appearance::PROXY_CATEGORIES, uikit::transition::CATEGORIES, uikit::layout_guide::CATEGORIES, uikit::text_attributes::CATEGORIES, uikit::refresh::CATEGORIES, uikit::searchbar::CATEGORIES, movieplayer::CATEGORIES]
+    vec![foundation::io::CATEGORIES, foundation::kvc::CATEGORIES, foundation::indexset::CATEGORIES, foundation::array::CATEGORIES, foundation::dictionary::CATEGORIES, foundation::string::CATEGORIES, foundation::bundle::CATEGORIES, foundation::data::CATEGORIES, foundation::date::CATEGORIES, foundation::timer::CATEGORIES, foundation::formatter::CATEGORIES, foundation::number::CATEGORIES, foundation::set::CATEGORIES, foundation::timezone::CATEGORIES, foundation::url::CATEGORIES, foundation::object::CATEGORIES, foundation::fileman::CATEGORIES, foundation::locale::CATEGORIES, foundation::orderedset::CATEGORIES, foundation::coder::CATEGORIES, foundation::charset::CATEGORIES, foundation::error::CATEGORIES, foundation::urlparts::CATEGORIES, foundation::urlresponse::CATEGORIES, foundation::fileman::EXTRA_CATEGORIES, uikit::CATEGORIES, uikit::quartz::CATEGORIES, uikit::textinput::CATEGORIES, uikit::gesture::CATEGORIES, uikit::animation::CATEGORIES, uikit::controls::CATEGORIES, uikit::accessibility::CATEGORIES, uikit::application::CATEGORIES, uikit::scroll::CATEGORIES, uikit::controller::CATEGORIES, uikit::label::CATEGORIES, uikit::view::CATEGORIES, uikit::font::CATEGORIES, uikit::image::CATEGORIES, uikit::window::CATEGORIES, uikit::appearance::CATEGORIES, uikit::device::CATEGORIES, uikit::color::CATEGORIES, uikit::spinner::CATEGORIES, uikit::webview::CATEGORIES, uikit::table::CATEGORIES, uikit::framework_classes::CATEGORIES, uikit::screen::CATEGORIES, uikit::layout::CATEGORIES, uikit::layer_space::CATEGORIES, uikit::appearance::PROXY_CATEGORIES, uikit::transition::CATEGORIES, uikit::layout_guide::CATEGORIES, uikit::text_attributes::CATEGORIES, uikit::refresh::CATEGORIES, uikit::searchbar::CATEGORIES, uikit::coordinate_space::CATEGORIES, uikit::render::CATEGORIES, movieplayer::CATEGORIES]
 }
 
 pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
@@ -374,6 +375,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(localnet::CLASSES);
     v.push(cfheap::CLASSES);
     v.push(storekit::CLASSES);
+    v.push(passkit::CLASSES);
     v.push(reachability::CLASSES);
     v.push(cfsocket::CLASSES);
     v.push(cfrunloop::CLASSES);

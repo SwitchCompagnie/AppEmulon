@@ -567,8 +567,27 @@ pub fn to_window(m: &Machine, mut v: Id, mut p: Point) -> Point {
             break;
         }
         v = d.superview;
+        if let Some(st) = sublayer_affine_of_view(m, v) {
+            let (x, y) = st.apply(p.x, p.y);
+            p = Point { x, y };
+        }
     }
     p
+}
+
+fn sublayer_affine_of_view(m: &Machine, v: Id) -> Option<Affine> {
+    let layer = view_data(m, v)?.layer;
+    super::layer::sublayer_affine_of(m, layer)
+}
+
+fn from_sublayer_space(m: &Machine, v: Id, p: Point) -> Point {
+    match sublayer_affine_of_view(m, v).and_then(|a| a.invert()) {
+        Some(inv) => {
+            let (x, y) = inv.apply(p.x, p.y);
+            Point { x, y }
+        }
+        None => p,
+    }
 }
 
 pub fn from_window(m: &Machine, v: Id, p: Point) -> Point {
@@ -584,6 +603,7 @@ pub fn from_window(m: &Machine, v: Id, p: Point) -> Point {
         let Some(d) = view_data(m, c) else {
             continue;
         };
+        p = from_sublayer_space(m, d.superview, p);
         if d.superview == NIL && m.objc.is_subclass(isa(m, c), win_cls) && d.center.x == d.bounds.w / 2.0 && d.center.y == d.bounds.h / 2.0 && d.transform.is_identity() {
             p = Point { x: p.x + d.bounds.x, y: p.y + d.bounds.y };
             continue;
@@ -634,12 +654,13 @@ pub fn hit_test(m: &mut Machine, v: Id, p: Point, event: Id) -> Id {
     if msg(m, v, "pointInside:withEvent:", &[p.x.to_bits(), p.y.to_bits(), event]) & 0xff == 0 {
         return NIL;
     }
+    let inner = from_sublayer_space(m, v, p);
     for s in subs.iter().rev() {
         let Some(sd) = view_data(m, *s) else {
             continue;
         };
         let inv = sd.transform.invert().unwrap_or(Affine::IDENTITY);
-        let (lx, ly) = inv.apply(p.x - sd.center.x, p.y - sd.center.y);
+        let (lx, ly) = inv.apply(inner.x - sd.center.x, inner.y - sd.center.y);
         let sp = Point { x: lx + sd.bounds.x + sd.bounds.w / 2.0, y: ly + sd.bounds.y + sd.bounds.h / 2.0 };
         let r = msg(m, *s, "hitTest:withEvent:", &[sp.x.to_bits(), sp.y.to_bits(), event]);
         if r != NIL {

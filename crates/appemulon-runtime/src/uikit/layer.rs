@@ -40,6 +40,67 @@ pub struct Geom {
     pub needs_display_on_bounds: bool,
     pub min_filter: Id,
     pub mag_filter: Id,
+    #[serde(default = "unit_rect")]
+    pub contents_rect: Rect,
+    #[serde(default = "identity3d")]
+    pub sublayer_transform: [f32; 16],
+    #[serde(default = "double_sided_default")]
+    pub double_sided: bool,
+    #[serde(default)]
+    pub filters: Id,
+    #[serde(default)]
+    pub background_filters: Id,
+    #[serde(default)]
+    pub compositing_filter: Id,
+    #[serde(default)]
+    pub actions: Id,
+}
+
+pub const UNIT_RECT: Rect = Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
+
+pub const IDENTITY3D: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+
+fn unit_rect() -> Rect {
+    UNIT_RECT
+}
+
+fn identity3d() -> [f32; 16] {
+    IDENTITY3D
+}
+
+fn double_sided_default() -> bool {
+    true
+}
+
+pub fn affine_of_3d(t: &[f32; 16]) -> Affine {
+    Affine { a: t[0], b: t[1], c: t[4], d: t[5], tx: t[12], ty: t[13] }
+}
+
+pub fn sublayer_affine(bounds: Rect, anchor: Point, t: &[f32; 16]) -> Option<Affine> {
+    if *t == IDENTITY3D {
+        return None;
+    }
+    let ax = bounds.x + anchor.x * bounds.w;
+    let ay = bounds.y + anchor.y * bounds.h;
+    Some(Affine::translate(-ax, -ay).concat(&affine_of_3d(t)).concat(&Affine::translate(ax, ay)))
+}
+
+pub fn sublayer_affine_of(m: &Machine, layer: Id) -> Option<Affine> {
+    let gm = geom(m, layer)?;
+    if gm.sublayer_transform == IDENTITY3D {
+        return None;
+    }
+    let v = view_of(m, layer);
+    let bounds = if v != NIL { super::view::bounds_of(m, v) } else { gm.bounds };
+    sublayer_affine(bounds, gm.anchor, &gm.sublayer_transform)
+}
+
+pub fn contents_uv(r: Rect) -> [f32; 4] {
+    [r.x, r.y, r.x + r.w, r.y + r.h]
+}
+
+pub fn contents_rect_of(m: &Machine, layer: Id) -> Rect {
+    geom(m, layer).map(|g| g.contents_rect).unwrap_or(UNIT_RECT)
 }
 
 impl Default for Geom {
@@ -68,6 +129,13 @@ impl Default for Geom {
             needs_display_on_bounds: false,
             min_filter: NIL,
             mag_filter: NIL,
+            contents_rect: UNIT_RECT,
+            sublayer_transform: IDENTITY3D,
+            double_sided: true,
+            filters: NIL,
+            background_filters: NIL,
+            compositing_filter: NIL,
+            actions: NIL,
         }
     }
 }
@@ -325,6 +393,70 @@ obj_prop!(mask, set_mask, mask);
 obj_prop!(gravity, set_gravity, gravity);
 obj_prop!(min_filter, set_min_filter, min_filter);
 obj_prop!(mag_filter, set_mag_filter, mag_filter);
+obj_prop!(compositing_filter, set_compositing_filter, compositing_filter);
+
+macro_rules! copied_prop {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = g(m, this).$field;
+            m.ret_u32(r);
+        }
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, Id) = m.args();
+            let v = if v == NIL { NIL } else { msg(m, v, "copy", &[]) };
+            let old = std::mem::replace(&mut g(m, this).$field, v);
+            objc::release(m, old);
+        }
+    };
+}
+
+copied_prop!(filters, set_filters, filters);
+copied_prop!(background_filters, set_background_filters, background_filters);
+copied_prop!(actions, set_actions, actions);
+
+fn contents_rect(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let r = g(m, this).contents_rect;
+    m.ret_struct(dest, r);
+}
+
+fn set_contents_rect(m: &mut Machine) {
+    let (this, _sel, r): (Id, Sel, Rect) = m.args();
+    g(m, this).contents_rect = r;
+    redisplay_owner(m, this);
+}
+
+fn double_sided(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = g(m, this).double_sided;
+    m.ret_bool(r);
+}
+
+fn set_double_sided(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    g(m, this).double_sided = v;
+    redisplay_owner(m, this);
+}
+
+fn sublayer_transform(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let t = g(m, this).sublayer_transform;
+    for (i, f) in t.iter().enumerate() {
+        m.mem_mut().write_f32(dest + i as u32 * 4, *f);
+    }
+}
+
+fn set_sublayer_transform(m: &mut Machine) {
+    let w = words(m, 2, 16);
+    let this = m.cpu.reg(0);
+    let mut t = [0f32; 16];
+    for (i, x) in w.iter().enumerate() {
+        t[i] = f32::from_bits(*x);
+    }
+    g(m, this).sublayer_transform = t;
+    redisplay_owner(m, this);
+}
 
 fn masks(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
@@ -574,11 +706,6 @@ fn class_layer(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-fn render_in_context(m: &mut Machine) {
-    let (_this, _sel, _ctx): (Id, Sel, Id) = m.args();
-    m.crash("-[CALayer renderInContext:] is not implemented yet");
-}
-
 fn gradient(m: &mut Machine, this: Id) -> &mut Gradient {
     let d = g(m, this);
     if d.gradient.is_none() {
@@ -680,7 +807,7 @@ pub fn release_geom(m: &mut Machine, layer: Id) {
         crate::foundation::util::release_all(m, &ids);
     }
     let Some(d) = super::ext_take::<Geom>(m, layer) else { return };
-    let mut all = vec![d.background, d.border_color, d.name, d.mask, d.gravity, d.shadow.0, d.min_filter, d.mag_filter];
+    let mut all = vec![d.background, d.border_color, d.name, d.mask, d.gravity, d.shadow.0, d.min_filter, d.mag_filter, d.filters, d.background_filters, d.compositing_filter, d.actions];
     if let Some(gr) = &d.gradient {
         all.push(gr.colors);
         all.push(gr.locations);
@@ -777,7 +904,22 @@ pub const METHODS: &[(&str, crate::HostFn)] = &[
     ("sublayers", sublayers),
     ("superlayer", superlayer),
     ("setDelegate:", set_delegate),
-    ("renderInContext:", render_in_context),
+    ("renderInContext:", super::render::render_in_context),
+    ("contentsRect", contents_rect),
+    ("setContentsRect:", set_contents_rect),
+    ("sublayerTransform", sublayer_transform),
+    ("setSublayerTransform:", set_sublayer_transform),
+    ("isDoubleSided", double_sided),
+    ("doubleSided", double_sided),
+    ("setDoubleSided:", set_double_sided),
+    ("filters", filters),
+    ("setFilters:", set_filters),
+    ("backgroundFilters", background_filters),
+    ("setBackgroundFilters:", set_background_filters),
+    ("compositingFilter", compositing_filter),
+    ("setCompositingFilter:", set_compositing_filter),
+    ("actions", actions),
+    ("setActions:", set_actions),
 ];
 
 pub const CLASS_METHODS: &[(&str, crate::HostFn)] = &[("layer", class_layer)];

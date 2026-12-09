@@ -276,7 +276,127 @@ fn info_dealloc(m: &mut Machine) {
     object_dealloc(m, this, sel);
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct PrintFormatter {
+    view: Id,
+    start_page: i32,
+    max_height: f32,
+    max_width: f32,
+    insets: super::geometry::Insets,
+}
+
+fn formatter(m: &mut Machine, this: Id) -> &mut PrintFormatter {
+    ext::<PrintFormatter>(m, this)
+}
+
+fn view_print_formatter(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let cls = objc::class_named(m, "UIViewPrintFormatter");
+    let f = msg(m, cls, "alloc", &[]);
+    let f = msg(m, f, "init", &[]);
+    let view = objc::retain(m, this);
+    formatter(m, f).view = view;
+    let r = objc::autorelease(m, f);
+    m.ret_u32(r);
+}
+
+fn formatter_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = formatter(m, this).view;
+    m.ret_u32(r);
+}
+
+fn formatter_start_page(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = formatter(m, this).start_page;
+    m.ret_i32(r);
+}
+
+fn formatter_set_start_page(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    formatter(m, this).start_page = v;
+}
+
+fn formatter_max_height(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = formatter(m, this).max_height;
+    m.ret_f32(r);
+}
+
+fn formatter_set_max_height(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    formatter(m, this).max_height = v;
+}
+
+fn formatter_max_width(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = formatter(m, this).max_width;
+    m.ret_f32(r);
+}
+
+fn formatter_set_max_width(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    formatter(m, this).max_width = v;
+}
+
+fn formatter_insets(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let r = formatter(m, this).insets;
+    m.ret_struct(dest, r);
+}
+
+fn formatter_set_insets(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, super::geometry::Insets) = m.args();
+    formatter(m, this).insets = v;
+}
+
+fn formatter_renderer(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn formatter_page_count(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_i32(0);
+}
+
+fn formatter_remove_from_renderer(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+}
+
+fn formatter_dealloc(m: &mut Machine) {
+    let (this, sel): (Id, Sel) = m.args();
+    if let Some(d) = ext_take::<PrintFormatter>(m, this) {
+        objc::release(m, d.view);
+    }
+    object_dealloc(m, this, sel);
+}
+
+pub const VIEW_METHODS: &[(&str, crate::HostFn)] = &[("viewPrintFormatter", view_print_formatter)];
+
 pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "UIPrintFormatter",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("startPage", formatter_start_page),
+            ("setStartPage:", formatter_set_start_page),
+            ("maximumContentHeight", formatter_max_height),
+            ("setMaximumContentHeight:", formatter_set_max_height),
+            ("maximumContentWidth", formatter_max_width),
+            ("setMaximumContentWidth:", formatter_set_max_width),
+            ("contentInsets", formatter_insets),
+            ("setContentInsets:", formatter_set_insets),
+            ("perPageContentInsets", formatter_insets),
+            ("setPerPageContentInsets:", formatter_set_insets),
+            ("printPageRenderer", formatter_renderer),
+            ("pageCount", formatter_page_count),
+            ("removeFromPrintPageRenderer", formatter_remove_from_renderer),
+            ("dealloc", formatter_dealloc),
+        ],
+    },
+    ClassTemplate { name: "UIViewPrintFormatter", superclass: Some("UIPrintFormatter"), class_methods: &[], instance_methods: &[("view", formatter_view)] },
     ClassTemplate {
         name: "UIPrintInteractionController",
         superclass: Some("NSObject"),

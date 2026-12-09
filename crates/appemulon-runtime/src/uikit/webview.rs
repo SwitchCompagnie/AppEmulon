@@ -210,6 +210,179 @@ fn webview_noop1(m: &mut Machine) {
     let (_this, _sel, _v): (Id, Sel, u32) = m.args();
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct UserContent {
+    scripts: Vec<Id>,
+    handlers: Vec<(String, Id)>,
+}
+
+fn user_content(m: &mut Machine, this: Id) -> &mut UserContent {
+    if m.objc.host::<UserContent>(this).is_none() {
+        m.objc.set_host(this, UserContent::default());
+    }
+    m.objc.host_mut::<UserContent>(this).expect("user content controller")
+}
+
+fn content_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    user_content(m, this);
+    m.ret_u32(this);
+}
+
+fn content_scripts(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let list = user_content(m, this).scripts.clone();
+    let r = crate::foundation::array::new_array_autoreleased(m, &list);
+    m.ret_u32(r);
+}
+
+fn content_add_script(m: &mut Machine) {
+    let (this, _sel, script): (Id, Sel, Id) = m.args();
+    if script == NIL {
+        objc::raise_exception(m, "NSInvalidArgumentException", "-[WKUserContentController addUserScript:]: userScript cannot be nil");
+    }
+    let script = objc::retain(m, script);
+    user_content(m, this).scripts.push(script);
+}
+
+fn content_remove_scripts(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let old = std::mem::take(&mut user_content(m, this).scripts);
+    crate::foundation::util::release_all(m, &old);
+}
+
+fn content_add_handler(m: &mut Machine) {
+    let (this, _sel, handler, name): (Id, Sel, Id, Id) = m.args();
+    let key = if name == NIL { String::new() } else { crate::foundation::string::to_rust(m, name) };
+    if user_content(m, this).handlers.iter().any(|(n, _)| *n == key) {
+        objc::raise_exception(m, "NSInvalidArgumentException", &format!("Attempt to add script message handler with name '{key}' when one already exists."));
+    }
+    let handler = objc::retain(m, handler);
+    user_content(m, this).handlers.push((key, handler));
+}
+
+fn content_remove_handler(m: &mut Machine) {
+    let (this, _sel, name): (Id, Sel, Id) = m.args();
+    let key = if name == NIL { String::new() } else { crate::foundation::string::to_rust(m, name) };
+    let d = user_content(m, this);
+    let gone: Vec<Id> = d.handlers.iter().filter(|(n, _)| *n == key).map(|(_, h)| *h).collect();
+    d.handlers.retain(|(n, _)| *n != key);
+    crate::foundation::util::release_all(m, &gone);
+}
+
+fn content_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host::<UserContent>(this) {
+        let mut all = d.scripts.clone();
+        all.extend(d.handlers.iter().map(|(_, h)| *h));
+        crate::foundation::util::release_all(m, &all);
+    }
+    objc::free_object(m, this);
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct UserScript {
+    source: Id,
+    injection_time: i32,
+    main_frame_only: bool,
+}
+
+fn script_init(m: &mut Machine) {
+    let (this, _sel, source, time, main_only): (Id, Sel, Id, i32, bool) = m.args();
+    let source = if source == NIL { NIL } else { msg(m, source, "copy", &[]) };
+    m.objc.set_host(this, UserScript { source, injection_time: time, main_frame_only: main_only });
+    m.ret_u32(this);
+}
+
+fn script_source(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<UserScript>(this).map(|s| s.source).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn script_injection_time(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<UserScript>(this).map(|s| s.injection_time).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn script_main_frame_only(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<UserScript>(this).is_some_and(|s| s.main_frame_only);
+    m.ret_bool(r);
+}
+
+fn script_copy(m: &mut Machine) {
+    let (this, _sel, _zone): (Id, Sel, Id) = m.args();
+    let r = objc::retain(m, this);
+    m.ret_u32(r);
+}
+
+fn script_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(src) = m.objc.host::<UserScript>(this).map(|s| s.source) {
+        objc::release(m, src);
+    }
+    objc::free_object(m, this);
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct WebConfiguration {
+    content: Id,
+}
+
+fn configuration_content(m: &mut Machine, this: Id) -> Id {
+    if m.objc.host::<WebConfiguration>(this).is_none() {
+        m.objc.set_host(this, WebConfiguration::default());
+    }
+    let current = m.objc.host::<WebConfiguration>(this).map(|c| c.content).unwrap_or(NIL);
+    if current != NIL {
+        return current;
+    }
+    let cls = objc::class_named(m, "WKUserContentController");
+    let c = msg(m, cls, "alloc", &[]);
+    let c = msg(m, c, "init", &[]);
+    if let Some(d) = m.objc.host_mut::<WebConfiguration>(this) {
+        d.content = c;
+    }
+    c
+}
+
+fn configuration_user_content(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = configuration_content(m, this);
+    m.ret_u32(r);
+}
+
+fn configuration_set_user_content(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    let c = objc::retain(m, c);
+    if m.objc.host::<WebConfiguration>(this).is_none() {
+        m.objc.set_host(this, WebConfiguration::default());
+    }
+    let old = m.objc.host_mut::<WebConfiguration>(this).map(|d| std::mem::replace(&mut d.content, c)).unwrap_or(NIL);
+    objc::release(m, old);
+}
+
+fn configuration_copy(m: &mut Machine) {
+    let (this, _sel, _zone): (Id, Sel, Id) = m.args();
+    let content = configuration_content(m, this);
+    let cls = objc::isa(m, this);
+    let copy = msg(m, cls, "alloc", &[]);
+    let copy = msg(m, copy, "init", &[]);
+    let content = objc::retain(m, content);
+    m.objc.set_host(copy, WebConfiguration { content });
+    m.ret_u32(copy);
+}
+
+fn configuration_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(c) = m.objc.host::<WebConfiguration>(this).map(|d| d.content) {
+        objc::release(m, c);
+    }
+    objc::free_object(m, this);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "UIWebView",
@@ -233,12 +406,48 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isLoading", webview_is_loading),
             ("scrollView", webview_scroll_view),
             ("stopLoading", webview_stop),
-            ("setScalesPageToFit:", webview_noop1),
             ("setDataDetectorTypes:", webview_noop1),
         ],
     },
     ClassTemplate { name: "WKWebView", superclass: Some("UIView"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "WKWebViewConfiguration", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate {
+        name: "WKWebViewConfiguration",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("userContentController", configuration_user_content),
+            ("setUserContentController:", configuration_set_user_content),
+            ("copyWithZone:", configuration_copy),
+            ("dealloc", configuration_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "WKUserContentController",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", content_init),
+            ("userScripts", content_scripts),
+            ("addUserScript:", content_add_script),
+            ("removeAllUserScripts", content_remove_scripts),
+            ("addScriptMessageHandler:name:", content_add_handler),
+            ("removeScriptMessageHandlerForName:", content_remove_handler),
+            ("dealloc", content_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "WKUserScript",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithSource:injectionTime:forMainFrameOnly:", script_init),
+            ("source", script_source),
+            ("injectionTime", script_injection_time),
+            ("isForMainFrameOnly", script_main_frame_only),
+            ("copyWithZone:", script_copy),
+            ("dealloc", script_dealloc),
+        ],
+    },
     ClassTemplate { name: "WKWebsiteDataStore", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
 ];
 
@@ -246,6 +455,12 @@ pub const CLASSES: &[ClassTemplate] = &[
 pub struct WebHistory {
     pub request: Id,
     pub detects_phone: bool,
+    #[serde(default)]
+    pub scales_to_fit: bool,
+    #[serde(default)]
+    pub keyboard_free: bool,
+    #[serde(default)]
+    pub suppresses_incremental: bool,
 }
 
 fn web_can_go(m: &mut Machine) {
@@ -300,6 +515,39 @@ fn web_detects(m: &mut Machine) {
     m.ret_bool(r);
 }
 
+fn web_scales_to_fit(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<WebHistory>(m, this).is_some_and(|h| h.scales_to_fit);
+    m.ret_bool(r);
+}
+
+fn web_set_scales_to_fit(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    ext::<WebHistory>(m, this).scales_to_fit = v;
+}
+
+fn web_keyboard_requires_action(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = !ext_get::<WebHistory>(m, this).is_some_and(|h| h.keyboard_free);
+    m.ret_bool(r);
+}
+
+fn web_set_keyboard_requires_action(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    ext::<WebHistory>(m, this).keyboard_free = !v;
+}
+
+fn web_suppresses_incremental(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<WebHistory>(m, this).is_some_and(|h| h.suppresses_incremental);
+    m.ret_bool(r);
+}
+
+fn web_set_suppresses_incremental(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    ext::<WebHistory>(m, this).suppresses_incremental = v;
+}
+
 pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate {
         class: "UIWebView",
@@ -313,6 +561,12 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("request", web_request),
             ("setDetectsPhoneNumbers:", web_set_detects),
             ("detectsPhoneNumbers", web_detects),
+            ("scalesPageToFit", web_scales_to_fit),
+            ("setScalesPageToFit:", web_set_scales_to_fit),
+            ("keyboardDisplayRequiresUserAction", web_keyboard_requires_action),
+            ("setKeyboardDisplayRequiresUserAction:", web_set_keyboard_requires_action),
+            ("suppressesIncrementalRendering", web_suppresses_incremental),
+            ("setSuppressesIncrementalRendering:", web_set_suppresses_incremental),
             ("dealloc", web_dealloc),
         ],
     },

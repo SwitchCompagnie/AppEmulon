@@ -283,11 +283,7 @@ fn compose(m: &mut Machine) {
     ensure_gl(m);
     super::spinner::animate_spinners(m);
     m.fw.uikit.compositor.last_compose = m.now_seconds();
-    if m.fw.uikit.compositor.view_draw_imp == 0 {
-        let cls = objc::class_named(m, "UIView");
-        let s = objc::sel(m, "drawRect:");
-        m.fw.uikit.compositor.view_draw_imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
-    }
+    remember_view_draw_imp(m);
     let (hw, hh) = m.fw.uikit.host.as_ref().map(|h| h.framebuffer_size()).unwrap_or((0, 0));
     let c = &m.fw.uikit.compositor;
     let (program, vao, vbo, ut) = (c.program, c.vao, c.vbo, c.u_tex);
@@ -546,38 +542,20 @@ fn draw_view(m: &mut Machine, v: Id, parent: &Affine, alpha: f32, clip: Option<[
             _ => after_shot = Some((shot, (-pvx * p, -pvy * p), alpha)),
         }
     }
-    let white = m.fw.uikit.compositor.white;
-    let animated_bg = s.color.map(|c| ColorData { r: c[0], g: c[1], b: c[2], a: c[3] });
-    if let Some(c) = animated_bg.or_else(|| m.objc.host::<ColorData>(s.background).copied()) {
-        if c.a > 0.0 {
-            quad(m, &mx, b, white, premultiplied(&c, a), [0.0, 0.0, 1.0, 1.0], false);
-        }
-    } else if let Some((tex, tw, th)) = pattern(m, s.background) {
-        quad(m, &mx, b, tex, [a, a, a, a], [b.x / tw, b.y / th, (b.x + b.w) / tw, (b.y + b.h) / th], false);
-    }
-    if let Some((tex, w, h, mode)) = m.fw.uikit.compositor.videos.get(&v).or_else(|| m.fw.uikit.compositor.videos.get(&s.layer)).copied() {
-        quad(m, &mx, content_rect(mode, b, w as f32, h as f32), tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], true);
-    }
-    if let Some(gl_layer) = m.fw.uikit.compositor.gl_layers.get(&s.layer).map(|l| l.tex) {
-        let opaque = m.objc.host::<LayerData>(s.layer).map(|l| l.opaque).unwrap_or(false);
-        quad(m, &mx, b, gl_layer, [a, a, a, a], [0.0, 1.0, 1.0, 0.0], opaque);
-    } else if is_gl_layer(m, s.layer) {
-    } else if let Some((tex, r, natural)) = content(m, v, &s) {
-        let stretch = super::view::content_stretch(m, v);
-        if s.content_mode == 0 && natural != (r.w, r.h) && stretch != super::view::FULL_STRETCH {
-            for (piece, uv) in stretch_slices(r, natural, stretch) {
-                quad(m, &mx, piece, tex, [a, a, a, a], uv, false);
-            }
-        } else {
-            quad(m, &mx, r, tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], false);
-        }
-    }
     let geom = super::layer::geom(m, s.layer).cloned();
-    if let Some(g) = &geom {
+    let facing = geom.as_ref().is_none_or(|g| g.double_sided || mx.a * mx.d - mx.b * mx.c >= 0.0);
+    if facing {
+        draw_view_content(m, v, &s, &mx, a);
+    }
+    if let Some(g) = geom.as_ref().filter(|_| facing) {
         draw_border(m, &mx, b, g, a);
     }
     let masks = geom.as_ref().is_some_and(|g| g.masks);
     let child_clip = if s.clips || masks { Some(intersect(clip, pixel_bbox(m, &mx, b, px))) } else { clip };
+    let mx = match geom.as_ref().and_then(|g| super::layer::sublayer_affine(b, g.anchor, &g.sublayer_transform)) {
+        Some(st) => st.concat(&mx),
+        None => mx,
+    };
     let mut extra: Vec<(Id, usize, f32)> = Vec::new();
     if let Some(g) = &geom {
         for (l, pos) in &g.sublayers {
@@ -603,6 +581,37 @@ fn draw_view(m: &mut Machine, v: Id, parent: &Affine, alpha: f32, clip: Option<[
     if let Some((shot, offset, shot_alpha)) = after_shot {
         apply_clip(m, clip);
         draw_shot(m, shot, offset, shot_alpha, px);
+    }
+}
+
+fn draw_view_content(m: &mut Machine, v: Id, s: &Snapshot, mx: &Affine, a: f32) {
+    let b = s.bounds;
+    let white = m.fw.uikit.compositor.white;
+    let animated_bg = s.color.map(|c| ColorData { r: c[0], g: c[1], b: c[2], a: c[3] });
+    if let Some(c) = animated_bg.or_else(|| m.objc.host::<ColorData>(s.background).copied()) {
+        if c.a > 0.0 {
+            quad(m, mx, b, white, premultiplied(&c, a), [0.0, 0.0, 1.0, 1.0], false);
+        }
+    } else if let Some((tex, tw, th)) = pattern(m, s.background) {
+        quad(m, mx, b, tex, [a, a, a, a], [b.x / tw, b.y / th, (b.x + b.w) / tw, (b.y + b.h) / th], false);
+    }
+    if let Some((tex, w, h, mode)) = m.fw.uikit.compositor.videos.get(&v).or_else(|| m.fw.uikit.compositor.videos.get(&s.layer)).copied() {
+        quad(m, mx, content_rect(mode, b, w as f32, h as f32), tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], true);
+    }
+    if let Some(gl_layer) = m.fw.uikit.compositor.gl_layers.get(&s.layer).map(|l| l.tex) {
+        let opaque = m.objc.host::<LayerData>(s.layer).map(|l| l.opaque).unwrap_or(false);
+        quad(m, mx, b, gl_layer, [a, a, a, a], [0.0, 1.0, 1.0, 0.0], opaque);
+    } else if is_gl_layer(m, s.layer) {
+    } else if let Some((tex, r, natural)) = content(m, v, s) {
+        let stretch = super::view::content_stretch(m, v);
+        if s.content_mode == 0 && natural != (r.w, r.h) && stretch != super::view::FULL_STRETCH {
+            for (piece, uv) in stretch_slices(r, natural, stretch) {
+                quad(m, mx, piece, tex, [a, a, a, a], uv, false);
+            }
+        } else {
+            let uv = super::layer::contents_uv(super::layer::contents_rect_of(m, s.layer));
+            quad(m, mx, r, tex, [a, a, a, a], uv, false);
+        }
     }
 }
 
@@ -637,6 +646,30 @@ fn gradient_texture(m: &mut Machine, layer: Id, g: &super::layer::Gradient, b: R
             return Some(tex);
         }
     }
+    let straight = gradient_pixels(m, g, w, h)?;
+    let rgba: Vec<u8> = straight
+        .chunks_exact(4)
+        .flat_map(|p| {
+            let f = |x: u8| ((x as u32 * p[3] as u32 + 127) / 255) as u8;
+            [f(p[0]), f(p[1]), f(p[2]), p[3]]
+        })
+        .collect();
+    let old = m.fw.uikit.compositor.gradients.get(&layer).map(|x| x.0).unwrap_or(0);
+    let gl = host_gl(m);
+    let mut t = old;
+    unsafe {
+        if t == 0 {
+            t = appemulon_host::reserved_texture(gl);
+        }
+        gl.BindTexture(gl::TEXTURE_2D, t);
+        gl.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, rgba.as_ptr().cast());
+        set_filters(gl);
+    }
+    m.fw.uikit.compositor.gradients.insert(layer, (t, g.generation, w, h));
+    Some(t)
+}
+
+pub fn gradient_pixels(m: &mut Machine, g: &super::layer::Gradient, w: u32, h: u32) -> Option<Vec<u8>> {
     let mut stops = super::layer::gradient_stops(m, g);
     if stops.is_empty() {
         return None;
@@ -663,26 +696,33 @@ fn gradient_texture(m: &mut Machine, layer: Id, g: &super::layer::Gradient, b: R
                 [c0[0] + (c1[0] - c0[0]) * f, c0[1] + (c1[1] - c0[1]) * f, c0[2] + (c1[2] - c0[2]) * f, c0[3] + (c1[3] - c0[3]) * f]
             };
             let o = ((j * w + i) * 4) as usize;
-            let al = c[3].clamp(0.0, 1.0);
-            rgba[o] = (c[0].clamp(0.0, 1.0) * al * 255.0 + 0.5) as u8;
-            rgba[o + 1] = (c[1].clamp(0.0, 1.0) * al * 255.0 + 0.5) as u8;
-            rgba[o + 2] = (c[2].clamp(0.0, 1.0) * al * 255.0 + 0.5) as u8;
-            rgba[o + 3] = (al * 255.0 + 0.5) as u8;
+            for k in 0..4 {
+                rgba[o + k] = (c[k].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            }
         }
     }
-    let old = m.fw.uikit.compositor.gradients.get(&layer).map(|x| x.0).unwrap_or(0);
-    let gl = host_gl(m);
-    let mut t = old;
+    Some(rgba)
+}
+
+pub fn gl_layer_pixels(m: &mut Machine, layer: Id) -> Option<(Vec<u8>, u32, u32)> {
+    let (fbo, w, h) = m.fw.uikit.compositor.gl_layers.get(&layer).map(|l| (l.fbo, l.w, l.h))?;
+    if m.fw.uikit.host.is_none() || w <= 0 || h <= 0 {
+        return None;
+    }
+    let g = host_gl(m);
+    let saved = save(g);
+    let row = (w * 4) as usize;
+    let mut px = vec![0u8; row * h as usize];
     unsafe {
-        if t == 0 {
-            t = appemulon_host::reserved_texture(gl);
-        }
-        gl.BindTexture(gl::TEXTURE_2D, t);
-        gl.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, rgba.as_ptr().cast());
-        set_filters(gl);
+        g.BindFramebuffer(gl::READ_FRAMEBUFFER, fbo);
+        g.ReadPixels(0, 0, w, h, gl::RGBA, gl::UNSIGNED_BYTE, px.as_mut_ptr().cast());
     }
-    m.fw.uikit.compositor.gradients.insert(layer, (t, g.generation, w, h));
-    Some(t)
+    restore(g, &saved);
+    let mut out = Vec::with_capacity(px.len());
+    for line in px.chunks_exact(row).rev() {
+        out.extend_from_slice(line);
+    }
+    Some((out, w as u32, h as u32))
 }
 
 fn layer_image_texture(m: &mut Machine, layer: Id, img: Id, b: Rect) -> Option<u32> {
@@ -765,37 +805,15 @@ fn draw_layer(m: &mut Machine, layer: Id, parent: &Affine, alpha: f32, clip: Opt
     let local = Affine::translate(-(b.x + g.anchor.x * b.w), -(b.y + g.anchor.y * b.h)).concat(&g.transform).concat(&Affine::translate(g.position.x, g.position.y));
     let mx = local.concat(parent);
     apply_clip(m, clip);
-    let white = m.fw.uikit.compositor.white;
-    if g.background != NIL {
-        let c = super::color::color_of(m, g.background);
-        if c.a > 0.0 {
-            quad(m, &mx, b, white, premultiplied(&c, a), [0.0, 0.0, 1.0, 1.0], false);
-        }
+    let facing = g.double_sided || mx.a * mx.d - mx.b * mx.c >= 0.0;
+    if facing {
+        draw_layer_content(m, layer, &g, &mx, a, clip);
     }
-    if let Some(gr) = &g.gradient {
-        if let Some(tex) = gradient_texture(m, layer, gr, b) {
-            apply_clip(m, clip);
-            quad(m, &mx, b, tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], false);
-        }
-    }
-    if let Some((tex, w, h, mode)) = m.fw.uikit.compositor.videos.get(&layer).copied() {
-        apply_clip(m, clip);
-        quad(m, &mx, content_rect(mode, b, w as f32, h as f32), tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], true);
-    }
-    let contents = m.objc.host::<LayerData>(layer).map(|l| l.contents).unwrap_or(NIL);
-    if contents != NIL {
-        if let Some(tex) = layer_image_texture(m, layer, contents, b) {
-            apply_clip(m, clip);
-            let r = gravity_rect(m, layer, contents, b);
-            apply_layer_filters(m, layer, tex);
-            quad(m, &mx, r, tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], false);
-        }
-    } else if let Some(tex) = custom_layer_texture(m, layer, b) {
-        apply_clip(m, clip);
-        quad(m, &mx, b, tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], false);
-    }
-    draw_border(m, &mx, b, &g, a);
     let child_clip = if g.masks { Some(intersect(clip, pixel_bbox(m, &mx, b, px))) } else { clip };
+    let mx = match super::layer::sublayer_affine(b, g.anchor, &g.sublayer_transform) {
+        Some(st) => st.concat(&mx),
+        None => mx,
+    };
     let mut subs: Vec<(Id, f32)> = Vec::new();
     for (l, _) in &g.sublayers {
         let z = super::layer::geom(m, *l).map(|x| x.z).unwrap_or(0.0);
@@ -805,6 +823,41 @@ fn draw_layer(m: &mut Machine, layer: Id, parent: &Affine, alpha: f32, clip: Opt
     for (l, _) in subs {
         draw_layer(m, l, &mx, a, child_clip, px, depth + 1);
     }
+}
+
+fn draw_layer_content(m: &mut Machine, layer: Id, g: &super::layer::Geom, mx: &Affine, a: f32, clip: Option<[i32; 4]>) {
+    let b = g.bounds;
+    let white = m.fw.uikit.compositor.white;
+    if g.background != NIL {
+        let c = super::color::color_of(m, g.background);
+        if c.a > 0.0 {
+            quad(m, mx, b, white, premultiplied(&c, a), [0.0, 0.0, 1.0, 1.0], false);
+        }
+    }
+    if let Some(gr) = &g.gradient {
+        if let Some(tex) = gradient_texture(m, layer, gr, b) {
+            apply_clip(m, clip);
+            quad(m, mx, b, tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], false);
+        }
+    }
+    if let Some((tex, w, h, mode)) = m.fw.uikit.compositor.videos.get(&layer).copied() {
+        apply_clip(m, clip);
+        quad(m, mx, content_rect(mode, b, w as f32, h as f32), tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], true);
+    }
+    let contents = m.objc.host::<LayerData>(layer).map(|l| l.contents).unwrap_or(NIL);
+    let uv = super::layer::contents_uv(g.contents_rect);
+    if contents != NIL {
+        if let Some(tex) = layer_image_texture(m, layer, contents, b) {
+            apply_clip(m, clip);
+            let r = gravity_rect(m, layer, contents, b);
+            apply_layer_filters(m, layer, tex);
+            quad(m, mx, r, tex, [a, a, a, a], uv, false);
+        }
+    } else if let Some(tex) = custom_layer_texture(m, layer, b) {
+        apply_clip(m, clip);
+        quad(m, mx, b, tex, [a, a, a, a], uv, false);
+    }
+    draw_border(m, mx, b, g, a);
 }
 
 fn apply_layer_filters(m: &mut Machine, layer: Id, tex: u32) {
@@ -823,7 +876,7 @@ fn apply_layer_filters(m: &mut Machine, layer: Id, tex: u32) {
     }
 }
 
-fn gravity_rect(m: &mut Machine, layer: Id, img: Id, b: Rect) -> Rect {
+pub fn gravity_rect(m: &mut Machine, layer: Id, img: Id, b: Rect) -> Rect {
     let gravity = super::layer::geom(m, layer).map(|g| g.gravity).unwrap_or(NIL);
     let scale = m.objc.host::<LayerData>(layer).map(|l| l.contents_scale.max(0.01)).unwrap_or(1.0);
     if gravity == NIL {
@@ -849,7 +902,8 @@ fn gravity_rect(m: &mut Machine, layer: Id, img: Id, b: Rect) -> Rect {
     let Some((iw, ih)) = cg::image_of(m, img).map(|i| (i.width as f32 / scale, i.height as f32 / scale)) else {
         return b;
     };
-    content_rect(mode, b, iw, ih)
+    let cr = super::layer::contents_rect_of(m, layer);
+    content_rect(mode, b, iw * cr.w, ih * cr.h)
 }
 
 fn stretch_axis(start: f32, len: f32, natural: f32, s0: f32, slen: f32) -> Vec<(f32, f32, f32, f32)> {
@@ -877,7 +931,7 @@ pub fn stretch_slices(dest: Rect, natural: (f32, f32), stretch: Rect) -> Vec<(Re
     out
 }
 
-fn content_rect(mode: i32, b: Rect, iw: f32, ih: f32) -> Rect {
+pub fn content_rect(mode: i32, b: Rect, iw: f32, ih: f32) -> Rect {
     let cx = b.x + (b.w - iw) / 2.0;
     let cy = b.y + (b.h - ih) / 2.0;
     let right = b.x + b.w - iw;
@@ -939,7 +993,7 @@ fn displayed_image(m: &mut Machine, v: Id, layer: Id) -> Option<(Id, f32)> {
     Some((l.contents, l.contents_scale.max(0.01)))
 }
 
-fn is_gl_layer(m: &mut Machine, layer: Id) -> bool {
+pub fn is_gl_layer(m: &mut Machine, layer: Id) -> bool {
     if layer == NIL {
         return false;
     }
@@ -948,7 +1002,16 @@ fn is_gl_layer(m: &mut Machine, layer: Id) -> bool {
     m.objc.is_subclass(cls, eagl)
 }
 
-fn draws(m: &mut Machine, v: Id) -> bool {
+fn remember_view_draw_imp(m: &mut Machine) {
+    if m.fw.uikit.compositor.view_draw_imp == 0 {
+        let cls = objc::class_named(m, "UIView");
+        let s = objc::sel(m, "drawRect:");
+        m.fw.uikit.compositor.view_draw_imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
+    }
+}
+
+pub fn draws(m: &mut Machine, v: Id) -> bool {
+    remember_view_draw_imp(m);
     let cls = objc::isa(m, v);
     let s = objc::sel(m, "drawRect:");
     let imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
@@ -1002,7 +1065,8 @@ fn content(m: &mut Machine, v: Id, s: &Snapshot) -> Option<(u32, Rect, (f32, f32
                 upload(m, v, &rgba, iw, ih, img, (b.w, b.h))
             }
         };
-        let natural = (iw as f32 / scale, ih as f32 / scale);
+        let cr = super::layer::contents_rect_of(m, s.layer);
+        let natural = (iw as f32 / scale * cr.w, ih as f32 / scale * cr.h);
         return Some((tex, content_rect(s.content_mode, b, natural.0, natural.1), natural));
     }
     if !draws(m, v) {

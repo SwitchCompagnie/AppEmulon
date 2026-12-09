@@ -28,12 +28,16 @@ pub struct AlarmData {
 pub struct StoreData {
     events: Vec<Id>,
     calendar: Id,
+    #[serde(default)]
+    reminders: Id,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct CalendarData {
     title: Id,
     identifier: Id,
+    #[serde(default)]
+    entity: u32,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -68,18 +72,70 @@ fn store_init(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+const ENTITY_EVENT: u32 = 0;
+const ENTITY_REMINDER: u32 = 1;
+
+fn new_calendar(m: &mut Machine, title: &str, ident: &str, entity: u32) -> Id {
+    let cls = objc::class_named(m, "EKCalendar");
+    let c = alloc_object(m, cls);
+    let title = new_autoreleased(m, title);
+    let title = objc::retain(m, title);
+    let ident = new_autoreleased(m, ident);
+    let ident = objc::retain(m, ident);
+    m.objc.set_host(c, CalendarData { title, identifier: ident, entity });
+    c
+}
+
 fn default_calendar(m: &mut Machine, this: Id) -> Id {
     if store(m, this).calendar == NIL {
-        let cls = objc::class_named(m, "EKCalendar");
-        let c = alloc_object(m, cls);
-        let title = new_autoreleased(m, "Calendar");
-        let title = objc::retain(m, title);
-        let ident = new_autoreleased(m, "A1B2C3D4-CA1E-4DA2-8000-00000000CA1E");
-        let ident = objc::retain(m, ident);
-        m.objc.set_host(c, CalendarData { title, identifier: ident });
+        let c = new_calendar(m, "Calendar", "A1B2C3D4-CA1E-4DA2-8000-00000000CA1E", ENTITY_EVENT);
         store(m, this).calendar = c;
     }
     store(m, this).calendar
+}
+
+fn reminders_calendar(m: &mut Machine, this: Id) -> Id {
+    if store(m, this).reminders == NIL {
+        let c = new_calendar(m, "Reminders", "A1B2C3D4-CA1E-4DA2-8000-0000000E3A1D", ENTITY_REMINDER);
+        store(m, this).reminders = c;
+    }
+    store(m, this).reminders
+}
+
+fn store_default_reminders_calendar(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = reminders_calendar(m, this);
+    m.ret_u32(r);
+}
+
+fn store_calendars_for_entity(m: &mut Machine) {
+    let (this, _sel, kind): (Id, Sel, u32) = m.args();
+    let list = match kind {
+        ENTITY_EVENT => vec![default_calendar(m, this)],
+        ENTITY_REMINDER => vec![reminders_calendar(m, this)],
+        _ => Vec::new(),
+    };
+    let r = crate::foundation::array::new_array_autoreleased(m, &list);
+    m.ret_u32(r);
+}
+
+fn store_calendar_with_identifier(m: &mut Machine) {
+    let (this, _sel, ident): (Id, Sel, Id) = m.args();
+    if ident == NIL {
+        m.ret_u32(NIL);
+        return;
+    }
+    let want = to_rust(m, ident);
+    let all = [default_calendar(m, this), reminders_calendar(m, this)];
+    let mut r = NIL;
+    for c in all {
+        let id = m.objc.host::<CalendarData>(c).map(|d| d.identifier).unwrap_or(NIL);
+        if id != NIL && to_rust(m, id) == want {
+            r = c;
+            break;
+        }
+    }
+    m.ret_u32(r);
 }
 
 fn store_default_calendar(m: &mut Machine) {
@@ -191,6 +247,7 @@ fn store_dealloc(m: &mut Machine) {
     if let Some(d) = m.objc.host::<StoreData>(this) {
         let mut all = d.events.clone();
         all.push(d.calendar);
+        all.push(d.reminders);
         crate::foundation::util::release_all(m, &all);
     }
     free_object(m, this);
@@ -339,6 +396,12 @@ fn cal_identifier(m: &mut Machine) {
 fn cal_type(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     m.ret_i32(0);
+}
+
+fn cal_entity_types(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let entity = m.objc.host::<CalendarData>(this).map(|c| c.entity).unwrap_or(ENTITY_EVENT);
+    m.ret_u32(1 << entity);
 }
 
 fn cal_modifiable(m: &mut Machine) {
@@ -590,6 +653,9 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("init", store_init),
             ("defaultCalendarForNewEvents", store_default_calendar),
+            ("defaultCalendarForNewReminders", store_default_reminders_calendar),
+            ("calendarsForEntityType:", store_calendars_for_entity),
+            ("calendarWithIdentifier:", store_calendar_with_identifier),
             ("calendars", store_calendars),
             ("saveEvent:span:error:", store_save),
             ("removeEvent:span:error:", store_remove),
@@ -650,6 +716,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("calendarIdentifier", cal_identifier),
             ("type", cal_type),
             ("allowsContentModifications", cal_modifiable),
+            ("allowedEntityTypes", cal_entity_types),
             ("CGColor", cal_color),
         ],
     },

@@ -9,7 +9,7 @@ use appemulon_cpu::GuestPtr;
 
 const MAX_DEPTH: usize = 256;
 
-pub fn to_parent(m: &Machine, layer: Id) -> (Id, Affine) {
+fn local_to_parent(m: &Machine, layer: Id) -> (Id, Affine) {
     let v = view_of(m, layer);
     if v != NIL {
         let Some(d) = m.objc.host::<ViewData>(v) else { return (NIL, Affine::IDENTITY) };
@@ -22,6 +22,14 @@ pub fn to_parent(m: &Machine, layer: Id) -> (Id, Affine) {
     let b = gm.bounds;
     let a = Affine::translate(-(b.x + gm.anchor.x * b.w), -(b.y + gm.anchor.y * b.h)).concat(&gm.transform).concat(&Affine::translate(gm.position.x, gm.position.y));
     (gm.superlayer, a)
+}
+
+pub fn to_parent(m: &Machine, layer: Id) -> (Id, Affine) {
+    let (parent, a) = local_to_parent(m, layer);
+    match super::layer::sublayer_affine_of(m, parent) {
+        Some(s) => (parent, a.concat(&s)),
+        None => (parent, a),
+    }
 }
 
 pub fn to_root(m: &Machine, layer: Id) -> Affine {
@@ -103,6 +111,39 @@ fn visible_rect(m: &mut Machine) {
     let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
     let r = visible_rect_of(m, this).unwrap_or_else(null_rect);
     m.ret_struct(dest, r);
+}
+
+fn hit_test(m: &mut Machine) {
+    let (this, _sel, p): (Id, Sel, Point) = m.args();
+    let r = hit_layer(m, this, p);
+    m.ret_u32(r);
+}
+
+fn hit_layer(m: &mut Machine, layer: Id, p: Point) -> Id {
+    if msg(m, layer, "isHidden", &[]) & 0xff != 0 {
+        return NIL;
+    }
+    let (_, a) = to_parent(m, layer);
+    let Some(inv) = a.invert() else { return NIL };
+    let (x, y) = inv.apply(p.x, p.y);
+    let local = Point { x, y };
+    if msg(m, layer, "containsPoint:", &[local.x.to_bits(), local.y.to_bits()]) & 0xff == 0 {
+        return NIL;
+    }
+    let subs = msg(m, layer, "sublayers", &[]);
+    let mut list = if subs == NIL { Vec::new() } else { crate::foundation::array::items_of(m, subs) };
+    list.sort_by(|x, y| layer_z(m, *x).total_cmp(&layer_z(m, *y)));
+    for sub in list.into_iter().rev() {
+        let r = msg(m, sub, "hitTest:", &[local.x.to_bits(), local.y.to_bits()]);
+        if r != NIL {
+            return r;
+        }
+    }
+    layer
+}
+
+fn layer_z(m: &Machine, layer: Id) -> f32 {
+    geom(m, layer).map(|g| g.z).unwrap_or(0.0)
 }
 
 fn contains_point(m: &mut Machine) {
@@ -212,7 +253,7 @@ fn presented_geom(m: &mut Machine, layer: Id) -> Geom {
 }
 
 fn adopt(m: &mut Machine, to: Id, src: &Geom) {
-    let objects = [src.background, src.border_color, src.name, src.gravity, src.shadow.0, src.min_filter, src.mag_filter];
+    let objects = [src.background, src.border_color, src.name, src.gravity, src.shadow.0, src.min_filter, src.mag_filter, src.filters, src.background_filters, src.compositing_filter, src.actions];
     for id in objects {
         objc::retain(m, id);
     }
@@ -222,7 +263,7 @@ fn adopt(m: &mut Machine, to: Id, src: &Geom) {
         objc::retain(m, gr.locations);
     }
     let d = ext::<Geom>(m, to);
-    let old = [d.background, d.border_color, d.name, d.gravity, d.shadow.0, d.min_filter, d.mag_filter];
+    let old = [d.background, d.border_color, d.name, d.gravity, d.shadow.0, d.min_filter, d.mag_filter, d.filters, d.background_filters, d.compositing_filter, d.actions];
     let old_gradient = d.gradient.take();
     d.bounds = src.bounds;
     d.position = src.position;
@@ -235,6 +276,9 @@ fn adopt(m: &mut Machine, to: Id, src: &Geom) {
     d.z = src.z;
     d.transform = src.transform;
     d.needs_display_on_bounds = src.needs_display_on_bounds;
+    d.contents_rect = src.contents_rect;
+    d.sublayer_transform = src.sublayer_transform;
+    d.double_sided = src.double_sided;
     d.background = objects[0];
     d.border_color = objects[1];
     d.name = objects[2];
@@ -242,6 +286,10 @@ fn adopt(m: &mut Machine, to: Id, src: &Geom) {
     d.shadow = (objects[4], src.shadow.1, src.shadow.2, src.shadow.3);
     d.min_filter = objects[5];
     d.mag_filter = objects[6];
+    d.filters = objects[7];
+    d.background_filters = objects[8];
+    d.compositing_filter = objects[9];
+    d.actions = objects[10];
     d.gradient = gradient;
     crate::foundation::util::release_all(m, &old);
     if let Some(gr) = old_gradient {
@@ -434,6 +482,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate {
         ("convertRect:fromLayer:", convert_rect_from),
         ("convertRect:toLayer:", convert_rect_to),
         ("containsPoint:", contains_point),
+        ("hitTest:", hit_test),
         ("visibleRect", visible_rect),
         ("scrollPoint:", scroll_point),
         ("scrollRectToVisible:", scroll_rect_to_visible),
@@ -454,6 +503,30 @@ pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn layer_at(b: &mut crate::testbench::Bench, parent: Id, r: Rect) -> Id {
+        let l = b.class_msg("CALayer", "layer", &[]);
+        b.msg(l, "setFrame:", &[r.x.to_bits(), r.y.to_bits(), r.w.to_bits(), r.h.to_bits()]);
+        if parent != NIL {
+            b.msg(parent, "addSublayer:", &[l]);
+        }
+        l
+    }
+
+    #[test]
+    fn hit_test_returns_the_deepest_layer_under_the_point() {
+        let mut b = crate::testbench::Bench::new();
+        let root = layer_at(&mut b, NIL, Rect::new(0.0, 0.0, 100.0, 100.0));
+        let child = layer_at(&mut b, root, Rect::new(10.0, 10.0, 20.0, 20.0));
+        let leaf = layer_at(&mut b, child, Rect::new(5.0, 5.0, 5.0, 5.0));
+        let hit = |b: &mut crate::testbench::Bench, x: f32, y: f32| b.msg(root, "hitTest:", &[x.to_bits(), y.to_bits()]);
+        assert_eq!(hit(&mut b, 17.0, 17.0), leaf);
+        assert_eq!(hit(&mut b, 12.0, 12.0), child);
+        assert_eq!(hit(&mut b, 50.0, 50.0), root);
+        assert_eq!(hit(&mut b, 150.0, 150.0), NIL);
+        b.msg(child, "setHidden:", &[1]);
+        assert_eq!(hit(&mut b, 17.0, 17.0), root);
+    }
 
     #[test]
     fn scroll_modes_limit_axes() {

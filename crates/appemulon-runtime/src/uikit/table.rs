@@ -953,6 +953,10 @@ pub struct CellData {
     background_view: Id,
     selected_background_view: Id,
     separator: bool,
+    #[serde(default)]
+    editing_accessory_type: i32,
+    #[serde(default)]
+    editing_accessory_view: Id,
 }
 
 fn cell_data(m: &mut Machine, c: Id) -> &mut CellData {
@@ -1234,6 +1238,7 @@ macro_rules! cell_int {
 
 cell_int!(accessory_type, set_accessory_type, accessory_type);
 cell_int!(selection_style, set_selection_style, selection_style);
+cell_int!(editing_accessory_type, set_editing_accessory_type, editing_accessory_type);
 
 macro_rules! cell_obj {
     ($get:ident, $set:ident, $field:ident) => {
@@ -1258,6 +1263,7 @@ macro_rules! cell_obj {
 cell_obj!(accessory_view, set_accessory_view, accessory_view);
 cell_obj!(background_view, set_background_view, background_view);
 cell_obj!(selected_background_view, set_selected_background_view, selected_background_view);
+cell_obj!(editing_accessory_view, set_editing_accessory_view, editing_accessory_view);
 
 fn cell_reuse_identifier(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
@@ -1313,7 +1319,7 @@ fn cell_prepare_for_reuse(m: &mut Machine) {
 fn cell_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = ext_take::<CellData>(m, this) {
-        let all = [d.content_view, d.text_label, d.detail_label, d.image_view, d.accessory_view, d.background_view, d.selected_background_view];
+        let all = [d.content_view, d.text_label, d.detail_label, d.image_view, d.accessory_view, d.background_view, d.selected_background_view, d.editing_accessory_view];
         crate::foundation::util::release_all(m, &all);
     }
     scroll::call_view(m, this, "dealloc", &[]);
@@ -1360,6 +1366,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setEditing:animated:", table_set_editing_animated),
             ("setEditing:", table_set_editing),
             ("isEditing", table_is_editing),
+            ("sectionIndexMinimumDisplayRowCount", table_section_index_minimum),
+            ("setSectionIndexMinimumDisplayRowCount:", table_set_section_index_minimum),
             ("editing", table_is_editing),
             ("reloadData", reload_data),
             ("reloadSections:withRowAnimation:", reload_with_animation),
@@ -1447,6 +1455,10 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setSelectionStyle:", set_selection_style),
             ("accessoryView", accessory_view),
             ("setAccessoryView:", set_accessory_view),
+            ("editingAccessoryType", editing_accessory_type),
+            ("setEditingAccessoryType:", set_editing_accessory_type),
+            ("editingAccessoryView", editing_accessory_view),
+            ("setEditingAccessoryView:", set_editing_accessory_view),
             ("backgroundView", background_view),
             ("setBackgroundView:", set_background_view),
             ("selectedBackgroundView", selected_background_view),
@@ -1497,6 +1509,20 @@ fn table_set_editing_animated(m: &mut Machine) {
 fn table_set_editing(m: &mut Machine) {
     let (this, _sel, on): (Id, Sel, bool) = m.args();
     apply_editing(m, this, on);
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct SectionIndexMinimum(i32);
+
+fn table_section_index_minimum(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<SectionIndexMinimum>(m, this).map(|s| s.0).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn table_set_section_index_minimum(m: &mut Machine) {
+    let (this, _sel, n): (Id, Sel, i32) = m.args();
+    super::ext::<SectionIndexMinimum>(m, this).0 = n;
 }
 
 fn table_is_editing(m: &mut Machine) {

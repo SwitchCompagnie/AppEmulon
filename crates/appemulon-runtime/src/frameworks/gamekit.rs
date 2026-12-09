@@ -286,6 +286,12 @@ fn ach_reset(m: &mut Machine) {
     call_block_later(m, handler, &[e]);
 }
 
+fn ach_report_many(m: &mut Machine) {
+    let (_cls, _sel, _achievements, handler): (Class, Sel, Id, GuestPtr) = m.args();
+    let e = gk_error(m, NOT_AUTHENTICATED);
+    call_block_later(m, handler, &[e]);
+}
+
 fn ach_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.objc.host::<AchievementData>(this) {
@@ -376,6 +382,12 @@ fn board_load_categories(m: &mut Machine) {
     let (_cls, _sel, handler): (Class, Sel, GuestPtr) = m.args();
     let e = gk_error(m, NOT_AUTHENTICATED);
     call_block_later(m, handler, &[NIL, NIL, e]);
+}
+
+fn board_load_leaderboards(m: &mut Machine) {
+    let (_cls, _sel, handler): (Class, Sel, GuestPtr) = m.args();
+    let e = gk_error(m, NOT_AUTHENTICATED);
+    call_block_later(m, handler, &[NIL, e]);
 }
 
 fn board_dealloc(m: &mut Machine) {
@@ -1061,7 +1073,11 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "GKAchievement",
         superclass: Some("NSObject"),
-        class_methods: &[("loadAchievementsWithCompletionHandler:", ach_load), ("resetAchievementsWithCompletionHandler:", ach_reset)],
+        class_methods: &[
+            ("loadAchievementsWithCompletionHandler:", ach_load),
+            ("resetAchievementsWithCompletionHandler:", ach_reset),
+            ("reportAchievements:withCompletionHandler:", ach_report_many),
+        ],
         instance_methods: &[
             ("init", ach_init),
             ("initWithIdentifier:", ach_init_with_identifier),
@@ -1085,12 +1101,14 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "GKLeaderboard",
         superclass: Some("NSObject"),
-        class_methods: &[("loadCategoriesWithCompletionHandler:", board_load_categories)],
+        class_methods: &[("loadCategoriesWithCompletionHandler:", board_load_categories), ("loadLeaderboardsWithCompletionHandler:", board_load_leaderboards)],
         instance_methods: &[
             ("init", board_init),
             ("initWithPlayerIDs:", board_init_with_players),
             ("category", board_category),
             ("setCategory:", board_set_category),
+            ("identifier", board_category),
+            ("setIdentifier:", board_set_category),
             ("timeScope", board_time_scope),
             ("setTimeScope:", board_set_time_scope),
             ("playerScope", board_player_scope),

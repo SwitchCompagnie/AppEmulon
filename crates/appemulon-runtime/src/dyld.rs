@@ -290,6 +290,7 @@ const ABSENT_ON_IOS5: &[(&str, u32)] = &[
     ("PKPass", 6),
     ("PKPassLibrary", 6),
     ("PKAddPassesViewController", 6),
+    ("SKDownload", 6),
     ("GKGameCenterViewController", 6),
     ("SKStoreProductViewController", 6),
     ("SKReceiptRefreshRequest", 7),
@@ -316,6 +317,8 @@ const ABSENT_ON_IOS5: &[(&str, u32)] = &[
     ("UIAlertAction", 8),
     ("WKWebView", 8),
     ("WKWebViewConfiguration", 8),
+    ("WKUserContentController", 8),
+    ("WKUserScript", 8),
     ("UIUserNotificationSettings", 8),
     ("UIPercentDrivenInteractiveTransition", 7),
     ("_CTRadioAccessTechnologyDidChangeNotification", 7),
@@ -410,7 +413,7 @@ fn weak_class_fallback(m: &mut Machine, symbol: &str) -> Option<GuestPtr> {
     Some(addr)
 }
 
-fn minimum_os_major(m: &Machine) -> u32 {
+pub fn minimum_os_major(m: &Machine) -> u32 {
     m.bundle.string("MinimumOSVersion").and_then(|v| v.split('.').next()?.parse().ok()).unwrap_or(3)
 }
 

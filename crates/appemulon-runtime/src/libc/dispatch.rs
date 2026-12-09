@@ -97,6 +97,10 @@ pub struct DispatchState {
     pub datas: HashMap<GuestPtr, super::dispatch_data::DispatchData>,
     #[serde(default)]
     pub data_symbols: HashMap<String, GuestPtr>,
+    #[serde(default)]
+    pub sync_trampoline: GuestPtr,
+    #[serde(default)]
+    pub sync_returns: HashMap<u32, Vec<(GuestPtr, Option<GuestPtr>)>>,
 }
 
 fn tag(m: &mut Machine, p: GuestPtr, class: &str) {
@@ -546,6 +550,26 @@ fn dispatch_async_f(m: &mut Machine) {
 }
 
 fn dispatch_sync(m: &mut Machine) {
+    sync_block(m, true);
+}
+
+fn sync_done(m: &mut Machine) {
+    let tid = thread::current_id(m);
+    let Some((lr, previous)) = m.fw.libc.dispatch.sync_returns.get_mut(&tid).and_then(|v| v.pop()) else {
+        m.crash("dispatch_sync block returned without a pending dispatch_sync");
+    };
+    match previous {
+        Some(p) => {
+            m.fw.libc.dispatch.thread_queue.insert(tid, p);
+        }
+        None => {
+            m.fw.libc.dispatch.thread_queue.remove(&tid);
+        }
+    }
+    m.cpu.set_pc_with_thumb(lr);
+}
+
+fn sync_block(m: &mut Machine, may_return_to_guest: bool) {
     let (q, block): (GuestPtr, GuestPtr) = m.args();
     let main = m.fw.libc.dispatch.queues.get(&q).is_some_and(|x| x.main);
     if main && !thread::is_main(m) && m.guest_levels.is_empty() {
@@ -571,6 +595,18 @@ fn dispatch_sync(m: &mut Machine) {
     let tid = thread::current_id(m);
     let previous = if main { None } else { Some(m.fw.libc.dispatch.thread_queue.insert(tid, q)) };
     let invoke = m.mem().read_u32(block + 12);
+    if let Some(previous) = previous.filter(|_| may_return_to_guest && !thread::is_main(m)) {
+        if m.fw.libc.dispatch.sync_trampoline == 0 {
+            m.fw.libc.dispatch.sync_trampoline = host_fn_trampoline(m, "<dispatch_sync done>", sync_done);
+        }
+        let lr = m.cpu.lr();
+        m.fw.libc.dispatch.sync_returns.entry(tid).or_default().push((lr, previous));
+        let done = m.fw.libc.dispatch.sync_trampoline;
+        m.cpu.set_reg(14, done);
+        m.cpu.set_reg(0, block);
+        m.cpu.set_pc_with_thumb(invoke);
+        return;
+    }
     m.call_guest(invoke, &[block]);
     match previous {
         Some(Some(p)) => {
@@ -604,7 +640,7 @@ fn dispatch_barrier_sync(m: &mut Machine) {
         return;
     }
     m.fw.libc.dispatch.suspended.insert(q, 1);
-    dispatch_sync(m);
+    sync_block(m, false);
     release_pending(m, q);
 }
 

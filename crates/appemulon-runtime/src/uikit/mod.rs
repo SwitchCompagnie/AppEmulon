@@ -62,6 +62,8 @@ pub mod touch;
 pub mod view;
 pub mod storyboard;
 pub mod glkit;
+pub mod coordinate_space;
+pub mod render;
 
 use crate::frameworks::DataFn;
 use crate::objc::{self, ClassTemplate, Id, Sel, NIL};
@@ -573,6 +575,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     storyboard::CLASSES,
     glkit::CLASSES,
     alertcontroller::CLASSES,
+    coordinate_space::CLASSES,
 ];
 
 fn ui_rect_fill(m: &mut Machine) {
@@ -730,6 +733,7 @@ pub const CATEGORIES: &[objc::CategoryTemplate] = &[
     objc::CategoryTemplate { class: "UIView", class_methods: &[], instance_methods: textinput::VIEW_CATEGORY },
     objc::CategoryTemplate { class: "CALayer", class_methods: layer::CLASS_METHODS, instance_methods: layer::METHODS },
     objc::CategoryTemplate { class: "UIViewController", class_methods: &[], instance_methods: storyboard::VC_METHODS },
+    objc::CategoryTemplate { class: "UIView", class_methods: &[], instance_methods: sharing::VIEW_METHODS },
 ];
 
 pub fn game_framebuffer(m: &mut Machine) -> u32 {

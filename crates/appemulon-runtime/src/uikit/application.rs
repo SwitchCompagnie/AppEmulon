@@ -87,6 +87,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("endBackgroundTask:", end_background_task),
             ("backgroundTimeRemaining", background_time_remaining),
             ("enabledRemoteNotificationTypes", enabled_remote_types),
+            ("isRegisteredForRemoteNotifications", registered_for_remote),
             ("setStatusBarOrientation:", set_status_bar_orientation),
             ("statusBarFrame", status_bar_frame),
             ("isNetworkActivityIndicatorVisible", network_indicator),
@@ -226,6 +227,11 @@ fn background_time_remaining(m: &mut Machine) {
 fn enabled_remote_types(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     m.ret_u32(0);
+}
+
+fn registered_for_remote(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(false);
 }
 
 fn set_status_bar_orientation(m: &mut Machine) {
