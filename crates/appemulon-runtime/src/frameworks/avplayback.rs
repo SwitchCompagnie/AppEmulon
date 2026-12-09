@@ -108,6 +108,8 @@ struct ItemData {
     tracks: Vec<Id>,
     #[serde(default)]
     tap: Option<TapStream>,
+    #[serde(default)]
+    pitch_algorithm: Id,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -181,6 +183,8 @@ struct PlayerData {
     observers: Vec<TimeObserver>,
     #[serde(default = "external_default")]
     allows_external: bool,
+    #[serde(default = "external_default")]
+    waits_to_minimize_stalling: bool,
 }
 
 fn external_default() -> bool {
@@ -443,6 +447,138 @@ fn asset_dealloc(m: &mut Machine) {
     objc::free_object(m, this);
 }
 
+const AUDIOVISUAL_MIME_TYPES: &[&str] = &[
+    "video/mp4",
+    "video/quicktime",
+    "video/x-m4v",
+    "video/3gpp",
+    "video/3gpp2",
+    "audio/mp4",
+    "audio/x-m4a",
+    "audio/aac",
+    "audio/x-aac",
+    "audio/mpeg",
+    "audio/mp3",
+    "audio/mpeg3",
+    "audio/x-mp3",
+    "audio/x-mpeg",
+    "audio/wav",
+    "audio/x-wav",
+    "audio/wave",
+    "audio/aiff",
+    "audio/x-aiff",
+    "audio/x-caf",
+    "audio/3gpp",
+    "audio/3gpp2",
+];
+
+fn codec_playable(codec: &str) -> bool {
+    let c = codec.trim().trim_matches(|ch| ch == '"' || ch == '\'').to_ascii_lowercase();
+    let mut parts = c.split('.');
+    match parts.next().unwrap_or("") {
+        "avc1" | "mp4v" => true,
+        "mp4a" => match parts.next() {
+            None => true,
+            Some("40") => matches!(parts.next(), None | Some("2")),
+            Some(_) => false,
+        },
+        _ => false,
+    }
+}
+
+pub fn extended_mime_playable(t: &str) -> bool {
+    let mut parts = t.split(';');
+    let base = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+    if !AUDIOVISUAL_MIME_TYPES.contains(&base.as_str()) {
+        return false;
+    }
+    for p in parts {
+        let Some((k, v)) = p.split_once('=') else { continue };
+        if k.trim().eq_ignore_ascii_case("codecs") && !v.split(',').all(codec_playable) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_playable_extended_mime(m: &mut Machine) {
+    let (_cls, _sel, t): (Class, Sel, Id) = m.args();
+    let r = t != NIL && {
+        let s = crate::foundation::string::to_rust(m, t);
+        extended_mime_playable(&s)
+    };
+    m.ret_bool(r);
+}
+
+fn audiovisual_mime_types(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    let list: Vec<Id> = AUDIOVISUAL_MIME_TYPES.iter().map(|t| get_or_constant(m, t)).collect();
+    let r = crate::foundation::array::new_array_autoreleased(m, &list);
+    m.ret_u32(r);
+}
+
+fn track_format_description(m: &mut Machine, t: &Track) -> Option<Id> {
+    let fourcc = |b: [u8; 4]| u32::from_be_bytes(b);
+    match &t.handler {
+        b"vide" => Some(super::coremedia::new_video_format_of(m, fourcc(t.format), t.width as i32, t.height as i32)),
+        b"soun" => {
+            let rate = t.rate as f64;
+            let channels = t.channels.max(1);
+            let asbd = match &t.format {
+                b"mp4a" => {
+                    let object = t.config.first().map(|b| (b >> 3) as u32).unwrap_or(0);
+                    super::audiofile::Asbd { rate, format: fourcc(*b"aac "), flags: object, bytes_per_packet: 0, frames_per_packet: 1024, bytes_per_frame: 0, channels, bits: 0 }
+                }
+                b"sowt" | b"twos" | b"lpcm" | b"raw " => {
+                    let bits = if t.sample_bits == 0 { 16 } else { t.sample_bits };
+                    let big = if &t.format == b"twos" { 2 } else { 0 };
+                    let frame = channels * bits.div_ceil(8);
+                    super::audiofile::Asbd { rate, format: fourcc(*b"lpcm"), flags: 4 | 8 | big, bytes_per_packet: frame, frames_per_packet: 1, bytes_per_frame: frame, channels, bits }
+                }
+                b"fl32" => {
+                    let frame = channels * 4;
+                    super::audiofile::Asbd { rate, format: fourcc(*b"lpcm"), flags: 1 | 8, bytes_per_packet: frame, frames_per_packet: 1, bytes_per_frame: frame, channels, bits: 32 }
+                }
+                f => super::audiofile::Asbd { rate, format: fourcc(*f), flags: 0, bytes_per_packet: 0, frames_per_packet: 0, bytes_per_frame: 0, channels, bits: 0 },
+            };
+            Some(super::coremedia::new_audio_format_of(m, asbd))
+        }
+        _ => None,
+    }
+}
+
+fn track_format_descriptions(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let mut list = Vec::new();
+    if let Some((_, media, i)) = track_handler(m, this) {
+        let t = &media.tracks[i];
+        if t.format != DECODED {
+            if let Some(f) = track_format_description(m, t) {
+                list.push(f);
+            }
+        } else {
+            let frame = t.channels.max(1) * 4;
+            let asbd = super::audiofile::Asbd { rate: t.rate as f64, format: u32::from_be_bytes(*b"lpcm"), flags: 1 | 8, bytes_per_packet: frame, frames_per_packet: 1, bytes_per_frame: frame, channels: t.channels.max(1), bits: 32 };
+            list.push(super::coremedia::new_audio_format_of(m, asbd));
+        }
+    }
+    let r = crate::foundation::array::new_array_autoreleased(m, &list);
+    crate::foundation::util::release_all(m, &list);
+    m.ret_u32(r);
+}
+
+fn track_natural_time_scale(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = track_handler(m, this).map(|(_, media, i)| media.tracks[i].timescale as i32).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn track_total_sample_data_length(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r: u64 = track_handler(m, this).map(|(_, media, i)| media.tracks[i].samples.iter().map(|s| s.size as u64).sum()).unwrap_or(0);
+    m.ret_u64(r);
+}
+
 fn track_media_type(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let h = track_handler(m, this).map(|(h, _, _)| h).unwrap_or(*b"vide");
@@ -547,6 +683,7 @@ fn item(m: &mut Machine, i: Id) -> &mut ItemData {
                 player_gain: 1.0,
                 tracks: Vec::new(),
                 tap: None,
+                pitch_algorithm: NIL,
             },
         );
     }
@@ -862,6 +999,66 @@ fn item_seek(m: &mut Machine) {
     if !t.is_nan() {
         seek_item(m, this, t);
     }
+}
+
+fn item_pitch_algorithm(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let a = item(m, this).pitch_algorithm;
+    let r = if a == NIL { get_or_constant(m, "AVAudioTimePitchAlgorithmLowQualityZeroLatency") } else { a };
+    m.ret_u32(r);
+}
+
+fn item_set_pitch_algorithm(m: &mut Machine) {
+    let (this, _sel, a): (Id, Sel, Id) = m.args();
+    let a = if a == NIL { NIL } else { msg(m, a, "copy", &[]) };
+    let old = std::mem::replace(&mut item(m, this).pitch_algorithm, a);
+    objc::release(m, old);
+}
+
+fn item_seek_handler(m: &mut Machine) {
+    let (this, _sel, value, timescale, flags, _epoch, handler): (Id, Sel, i64, i32, u32, i64, GuestPtr) = m.args();
+    let t = seconds_of(value, timescale, flags);
+    if !t.is_nan() {
+        seek_item(m, this, t);
+    }
+    crate::foundation::runloop::call_block_later_raw(m, handler, &[!t.is_nan() as u32], &[]);
+}
+
+fn seek_words(m: &Machine) -> (f64, GuestPtr) {
+    let w = crate::foundation::value::struct_arg_words(m, 19);
+    let t = super::coremedia::CmTime::from_words(&w[0..6]);
+    (seconds_of(t.value, t.timescale, t.flags), w[18])
+}
+
+fn item_seek_tolerance_handler(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let (t, handler) = seek_words(m);
+    if !t.is_nan() {
+        seek_item(m, this, t);
+    }
+    crate::foundation::runloop::call_block_later_raw(m, handler, &[!t.is_nan() as u32], &[]);
+}
+
+fn player_seek_tolerance_handler(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let (t, handler) = seek_words(m);
+    let it = player(m, this).item;
+    let ok = it != NIL && !t.is_nan();
+    if ok {
+        seek_item(m, it, t);
+    }
+    crate::foundation::runloop::call_block_later_raw(m, handler, &[ok as u32], &[]);
+}
+
+fn player_waits_to_minimize_stalling(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = player(m, this).waits_to_minimize_stalling;
+    m.ret_bool(r);
+}
+
+fn player_set_waits_to_minimize_stalling(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    player(m, this).waits_to_minimize_stalling = v;
 }
 
 fn cancel_pending_seeks(m: &mut Machine) {
@@ -1240,7 +1437,8 @@ fn item_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     stop_tap(m, this);
     if let Some(d) = m.objc.host::<ItemData>(this) {
-        let (asset, outputs, voice, error, mix, tracks) = (d.asset, d.outputs.clone(), d.voice, d.error, d.audio_mix, d.tracks.clone());
+        let (asset, outputs, voice, error, mix, tracks, pitch) = (d.asset, d.outputs.clone(), d.voice, d.error, d.audio_mix, d.tracks.clone(), d.pitch_algorithm);
+        objc::release(m, pitch);
         for t in tracks {
             if let Some(td) = m.objc.host_mut::<ItemTrackData>(t) {
                 td.item = NIL;
@@ -1265,7 +1463,7 @@ fn item_dealloc(m: &mut Machine) {
 
 fn player(m: &mut Machine, p: Id) -> &mut PlayerData {
     if m.objc.host::<PlayerData>(p).is_none() {
-        m.objc.set_host(p, PlayerData { item: NIL, rate: 0.0, status: STATUS_UNKNOWN, status_pending: true, volume: 1.0, muted: false, action_at_end: 1, observers: Vec::new(), allows_external: true });
+        m.objc.set_host(p, PlayerData { item: NIL, rate: 0.0, status: STATUS_UNKNOWN, status_pending: true, volume: 1.0, muted: false, action_at_end: 1, observers: Vec::new(), allows_external: true, waits_to_minimize_stalling: true });
     }
     m.objc.host_mut::<PlayerData>(p).expect("player")
 }
@@ -2394,7 +2592,169 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_AVMakeRectWithAspectRatioInsideRect", make_rect_with_aspect_ratio),
 ];
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct PlayerVcData {
+    player: Id,
+    view: Id,
+    overlay: Id,
+    gravity: Id,
+    hides_controls: bool,
+    disallows_pip: bool,
+}
+
+fn player_view_layer_class(m: &mut Machine) {
+    let c = objc::class_named(m, "AVPlayerLayer");
+    m.ret_u32(c);
+}
+
+fn vc_super(m: &mut Machine, this: Id, sel: &str, args: &[u32]) -> u32 {
+    let s = objc::sel(m, sel);
+    let cls = objc::class_named(m, "UIViewController");
+    let imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
+    let mut all = vec![this, s];
+    all.extend_from_slice(args);
+    objc::call_imp(m, imp, &all).0
+}
+
+fn pvc_load_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let b = crate::uikit::screen_bounds();
+    let frame = [0, 0, b.w.to_bits(), b.h.to_bits()];
+    let v = objc::msg_class(m, "AVPlayerLayerView", "alloc", &[]);
+    let v = msg(m, v, "initWithFrame:", &frame);
+    msg(m, v, "setAutoresizingMask:", &[18]);
+    let black = objc::msg_class(m, "UIColor", "blackColor", &[]);
+    msg(m, v, "setBackgroundColor:", &[black]);
+    let o = objc::msg_class(m, "UIView", "alloc", &[]);
+    let o = msg(m, o, "initWithFrame:", &frame);
+    msg(m, o, "setAutoresizingMask:", &[18]);
+    let clear = objc::msg_class(m, "UIColor", "clearColor", &[]);
+    msg(m, o, "setBackgroundColor:", &[clear]);
+    msg(m, v, "addSubview:", &[o]);
+    let (p, g) = {
+        let d = crate::uikit::ext::<PlayerVcData>(m, this);
+        d.view = v;
+        d.overlay = o;
+        (d.player, d.gravity)
+    };
+    let layer = msg(m, v, "layer", &[]);
+    msg(m, layer, "setPlayer:", &[p]);
+    if g != NIL {
+        msg(m, layer, "setVideoGravity:", &[g]);
+    }
+    msg(m, this, "setView:", &[v]);
+    objc::release(m, v);
+}
+
+fn pvc_layer(m: &mut Machine, this: Id) -> Id {
+    let v = crate::uikit::ext_get::<PlayerVcData>(m, this).map(|d| d.view).unwrap_or(NIL);
+    if v == NIL {
+        NIL
+    } else {
+        msg(m, v, "layer", &[])
+    }
+}
+
+fn pvc_player(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = crate::uikit::ext::<PlayerVcData>(m, this).player;
+    m.ret_u32(r);
+}
+
+fn pvc_set_player(m: &mut Machine) {
+    let (this, _sel, p): (Id, Sel, Id) = m.args();
+    let p = objc::retain(m, p);
+    let old = std::mem::replace(&mut crate::uikit::ext::<PlayerVcData>(m, this).player, p);
+    objc::release(m, old);
+    let layer = pvc_layer(m, this);
+    if layer != NIL {
+        msg(m, layer, "setPlayer:", &[p]);
+    }
+}
+
+fn pvc_gravity(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let g = crate::uikit::ext::<PlayerVcData>(m, this).gravity;
+    let r = if g == NIL { get_or_constant(m, "AVLayerVideoGravityResizeAspect") } else { g };
+    m.ret_u32(r);
+}
+
+fn pvc_set_gravity(m: &mut Machine) {
+    let (this, _sel, g): (Id, Sel, Id) = m.args();
+    let g = if g == NIL { NIL } else { msg(m, g, "copy", &[]) };
+    let old = std::mem::replace(&mut crate::uikit::ext::<PlayerVcData>(m, this).gravity, g);
+    objc::release(m, old);
+    let layer = pvc_layer(m, this);
+    if layer != NIL {
+        msg(m, layer, "setVideoGravity:", &[g]);
+    }
+}
+
+fn pvc_ready(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let layer = pvc_layer(m, this);
+    let r = layer != NIL && msg(m, layer, "isReadyForDisplay", &[]) & 0xff != 0;
+    m.ret_bool(r);
+}
+
+fn pvc_overlay(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    msg(m, this, "view", &[]);
+    let r = crate::uikit::ext::<PlayerVcData>(m, this).overlay;
+    m.ret_u32(r);
+}
+
+fn pvc_shows_controls(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = !crate::uikit::ext::<PlayerVcData>(m, this).hides_controls;
+    m.ret_bool(r);
+}
+
+fn pvc_set_shows_controls(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    crate::uikit::ext::<PlayerVcData>(m, this).hides_controls = !v;
+}
+
+fn pvc_allows_pip(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = !crate::uikit::ext::<PlayerVcData>(m, this).disallows_pip;
+    m.ret_bool(r);
+}
+
+fn pvc_set_allows_pip(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    crate::uikit::ext::<PlayerVcData>(m, this).disallows_pip = !v;
+}
+
+fn pvc_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = crate::uikit::ext_take::<PlayerVcData>(m, this) {
+        crate::foundation::util::release_all(m, &[d.player, d.overlay, d.gravity]);
+    }
+    vc_super(m, this, "dealloc", &[]);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate { name: "AVPlayerLayerView", superclass: Some("UIView"), class_methods: &[("layerClass", player_view_layer_class)], instance_methods: &[] },
+    ClassTemplate {
+        name: "AVPlayerViewController",
+        superclass: Some("UIViewController"),
+        class_methods: &[],
+        instance_methods: &[
+            ("loadView", pvc_load_view),
+            ("player", pvc_player),
+            ("setPlayer:", pvc_set_player),
+            ("videoGravity", pvc_gravity),
+            ("setVideoGravity:", pvc_set_gravity),
+            ("isReadyForDisplay", pvc_ready),
+            ("contentOverlayView", pvc_overlay),
+            ("showsPlaybackControls", pvc_shows_controls),
+            ("setShowsPlaybackControls:", pvc_set_shows_controls),
+            ("allowsPictureInPicturePlayback", pvc_allows_pip),
+            ("setAllowsPictureInPicturePlayback:", pvc_set_allows_pip),
+            ("dealloc", pvc_dealloc),
+        ],
+    },
     ClassTemplate {
         name: "AVAsset",
         superclass: Some("NSObject"),
@@ -2413,7 +2773,7 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "AVURLAsset",
         superclass: Some("AVAsset"),
-        class_methods: &[("URLAssetWithURL:options:", url_asset_with_url)],
+        class_methods: &[("URLAssetWithURL:options:", url_asset_with_url), ("isPlayableExtendedMIMEType:", is_playable_extended_mime), ("audiovisualMIMETypes", audiovisual_mime_types)],
         instance_methods: &[("initWithURL:options:", asset_init_with_url), ("URL", asset_url)],
     },
     ClassTemplate {
@@ -2429,6 +2789,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("preferredTransform", track_transform),
             ("asset", track_asset),
             ("estimatedDataRate", track_data_rate),
+            ("formatDescriptions", track_format_descriptions),
+            ("naturalTimeScale", track_natural_time_scale),
+            ("totalSampleDataLength", track_total_sample_data_length),
         ],
     },
     ClassTemplate {
@@ -2448,6 +2811,10 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("outputs", item_outputs),
             ("seekToTime:", item_seek),
             ("seekToTime:toleranceBefore:toleranceAfter:", item_seek),
+            ("seekToTime:completionHandler:", item_seek_handler),
+            ("audioTimePitchAlgorithm", item_pitch_algorithm),
+            ("setAudioTimePitchAlgorithm:", item_set_pitch_algorithm),
+            ("seekToTime:toleranceBefore:toleranceAfter:completionHandler:", item_seek_tolerance_handler),
             ("cancelPendingSeeks", cancel_pending_seeks),
             ("loadedTimeRanges", item_loaded_ranges),
             ("presentationSize", item_presentation_size),
@@ -2485,6 +2852,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("seekToTime:toleranceBefore:toleranceAfter:", player_seek),
             ("cancelPendingSeeks", cancel_pending_seeks),
             ("seekToTime:completionHandler:", player_seek_handler),
+            ("seekToTime:toleranceBefore:toleranceAfter:completionHandler:", player_seek_tolerance_handler),
+            ("automaticallyWaitsToMinimizeStalling", player_waits_to_minimize_stalling),
+            ("setAutomaticallyWaitsToMinimizeStalling:", player_set_waits_to_minimize_stalling),
             ("volume", player_volume),
             ("setVolume:", player_set_volume),
             ("isMuted", player_muted),
@@ -2630,6 +3000,36 @@ mod tests {
         assert_eq!(f32::from_bits(b.read_u32(data[1])), 0.4);
         assert_eq!(b.read_u32(abl + 8), 8);
         assert_eq!(b.m.fw.avplayback.tap_source.pos, 3.0);
+    }
+
+    #[test]
+    fn player_view_controller_hosts_a_player_layer() {
+        let mut b = Bench::new();
+        let vc = b.class_msg("AVPlayerViewController", "alloc", &[]);
+        let vc = b.msg(vc, "init", &[]);
+        assert_eq!(b.msg(vc, "showsPlaybackControls", &[]) & 0xff, 1);
+        b.msg(vc, "setShowsPlaybackControls:", &[0]);
+        assert_eq!(b.msg(vc, "showsPlaybackControls", &[]) & 0xff, 0);
+        let p = b.class_msg("AVPlayer", "alloc", &[]);
+        let p = b.msg(p, "init", &[]);
+        b.msg(vc, "setPlayer:", &[p]);
+        let v = b.msg(vc, "view", &[]);
+        let layer = b.msg(v, "layer", &[]);
+        assert_eq!(b.msg(layer, "player", &[]), p);
+        assert_ne!(b.msg(vc, "contentOverlayView", &[]), 0);
+        let g = b.msg(vc, "videoGravity", &[]);
+        assert_eq!(b.to_string(g).as_deref(), Some("AVLayerVideoGravityResizeAspect"));
+        assert_eq!(b.msg(vc, "isReadyForDisplay", &[]) & 0xff, 0);
+    }
+
+    #[test]
+    fn extended_mime_types() {
+        assert!(extended_mime_playable("video/mp4"));
+        assert!(extended_mime_playable("video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\""));
+        assert!(!extended_mime_playable("video/mp4; codecs=\"hvc1.1.6.L93.B0\""));
+        assert!(!extended_mime_playable("video/webm"));
+        assert!(extended_mime_playable("Audio/MPEG"));
+        assert!(!extended_mime_playable("audio/mp4; codecs=\"mp4a.40.5\""));
     }
 
     #[test]

@@ -1050,6 +1050,9 @@ impl Host {
             g.GetIntegerv(gl::VIEWPORT, viewport.as_mut_ptr());
             g.ActiveTexture(gl::TEXTURE0);
             g.GetIntegerv(gl::TEXTURE_BINDING_2D, &mut bound);
+            let mut sampler = 0i32;
+            g.GetIntegerv(gl::SAMPLER_BINDING, &mut sampler);
+            g.BindSampler(0, 0);
             let caps: Vec<bool> = FILTER_CAPS.iter().map(|c| g.IsEnabled(*c) != 0).collect();
             for c in FILTER_CAPS {
                 g.Disable(c);
@@ -1067,6 +1070,7 @@ impl Host {
                 }
             }
             g.BindTexture(gl::TEXTURE_2D, bound as u32);
+            g.BindSampler(0, sampler as u32);
             g.ActiveTexture(active as u32);
             g.BindVertexArray(vao as u32);
             g.UseProgram(program as u32);

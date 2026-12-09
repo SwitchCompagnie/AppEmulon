@@ -675,7 +675,7 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "MPMusicPlayerController",
         superclass: Some("NSObject"),
-        class_methods: &[("iPodMusicPlayer", ipod_player), ("applicationMusicPlayer", application_player)],
+        class_methods: &[("iPodMusicPlayer", ipod_player), ("systemMusicPlayer", ipod_player), ("applicationMusicPlayer", application_player)],
         instance_methods: &[
             ("playbackState", zero_i32),
             ("repeatMode", repeat_mode),

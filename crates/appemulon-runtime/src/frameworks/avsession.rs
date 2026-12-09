@@ -13,6 +13,8 @@ pub struct State {
     mode: String,
     preferred_rate: f64,
     preferred_buffer: f64,
+    #[serde(default)]
+    speaker_override: bool,
 }
 
 impl Default for State {
@@ -25,6 +27,7 @@ impl Default for State {
             mode: "AVAudioSessionModeDefault".into(),
             preferred_rate: 0.0,
             preferred_buffer: 0.0,
+            speaker_override: false,
         }
     }
 }
@@ -77,6 +80,7 @@ fn apply_category(m: &mut Machine, cat: Id, options: u32, err: GuestPtr) {
     m.fw.audio.properties.insert(u32::from_be_bytes(*b"acat"), u32::from_be_bytes(**code).to_le_bytes().to_vec());
     m.fw.avsession.category = c;
     m.fw.avsession.category_options = options;
+    m.fw.avsession.speaker_override = false;
     m.ret_bool(true);
 }
 
@@ -168,7 +172,7 @@ fn current_route(m: &mut Machine) {
     }
     let mut outputs = Vec::new();
     if category != "AVAudioSessionCategoryRecord" {
-        let receiver = category == "AVAudioSessionCategoryPlayAndRecord" && m.fw.avsession.category_options & DEFAULT_TO_SPEAKER == 0 && !ipad;
+        let receiver = category == "AVAudioSessionCategoryPlayAndRecord" && m.fw.avsession.category_options & DEFAULT_TO_SPEAKER == 0 && !m.fw.avsession.speaker_override && !ipad;
         outputs.push(if receiver { new_port(m, "Receiver", "Receiver", "Built-In Receiver") } else { new_port(m, "Speaker", "Speaker", "Speaker") });
     }
     let inputs = crate::foundation::array::new_array(m, &inputs);
@@ -231,6 +235,24 @@ fn port_dealloc(m: &mut Machine) {
         objc::release(m, u);
     }
     objc::free_object(m, this);
+}
+
+const PORT_OVERRIDE_NONE: u32 = 0;
+const PORT_OVERRIDE_SPEAKER: u32 = u32::from_be_bytes(*b"spkr");
+
+fn override_output_port(m: &mut Machine) {
+    let (_this, _sel, port, err): (Id, Sel, u32, GuestPtr) = m.args();
+    let valid = port == PORT_OVERRIDE_NONE || port == PORT_OVERRIDE_SPEAKER;
+    if !valid || m.fw.avsession.category != "AVAudioSessionCategoryPlayAndRecord" {
+        if err != 0 {
+            let e = crate::foundation::error::new_error(m, "NSOSStatusErrorDomain", -50, "The operation couldn't be completed.");
+            m.mem_mut().write_u32(err, e);
+        }
+        m.ret_bool(false);
+        return;
+    }
+    m.fw.avsession.speaker_override = port == PORT_OVERRIDE_SPEAKER;
+    m.ret_bool(true);
 }
 
 fn set_active(m: &mut Machine) {
@@ -667,6 +689,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("availableInputs", available_inputs),
             ("secondaryAudioShouldBeSilencedHint", other_audio_playing),
             ("setActive:withFlags:error:", set_active_flags),
+            ("setActive:withOptions:error:", set_active_flags),
+            ("overrideOutputAudioPort:error:", override_output_port),
             ("setDelegate:", set_delegate),
             ("delegate", delegate),
             ("setPreferredHardwareSampleRate:error:", set_preferred_rate),

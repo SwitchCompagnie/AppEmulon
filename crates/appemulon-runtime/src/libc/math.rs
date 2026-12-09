@@ -536,6 +536,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("___floatundisf", floatundisf),
     ("_lrintf", lrintf),
     ("_lrint", lrint),
+    ("_llrint", llrint),
+    ("_llrintl", llrint),
+    ("_llrintf", llrintf),
     ("_sinhf", sinhf),
     ("_coshf", coshf),
     ("_tanhf", tanhf),
@@ -905,6 +908,32 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn llrint_uses_the_current_rounding_mode() {
+        let mut b = crate::testbench::Bench::new();
+        let words = |x: f64| [x.to_bits() as u32, (x.to_bits() >> 32) as u32];
+        let call = |b: &mut crate::testbench::Bench, x: f64| {
+            let (lo, hi) = b.call("_llrint", &words(x));
+            ((hi as u64) << 32 | lo as u64) as i64
+        };
+        assert_eq!(call(&mut b, 2.5), 2);
+        assert_eq!(call(&mut b, 3.5), 4);
+        assert_eq!(call(&mut b, -2.5), -2);
+        assert_eq!(call(&mut b, 1e12 + 0.75), 1_000_000_000_001);
+        assert_eq!(call(&mut b, -5_000_000_000.4), -5_000_000_000);
+        b.m.cpu.set_fpscr(0x0040_0000);
+        assert_eq!(call(&mut b, 2.1), 3);
+        assert_eq!(call(&mut b, -2.9), -2);
+        b.m.cpu.set_fpscr(0x0080_0000);
+        assert_eq!(call(&mut b, 2.9), 2);
+        assert_eq!(call(&mut b, -2.1), -3);
+        b.m.cpu.set_fpscr(0x00c0_0000);
+        assert_eq!(call(&mut b, -2.9), -2);
+        let (lo, hi) = b.call("_llrintf", &[7.5f32.to_bits()]);
+        assert_eq!(((hi as u64) << 32 | lo as u64) as i64, 7);
+        b.m.cpu.set_fpscr(0);
+    }
 }
 
 fn lrintf(m: &mut Machine) {
@@ -916,6 +945,27 @@ fn lrintf(m: &mut Machine) {
 fn lrint(m: &mut Machine) {
     let (v,): (f64,) = m.args();
     m.ret_i32(v.round_ties_even() as i32);
+}
+
+fn round_in_mode(x: f64, fpscr: u32) -> f64 {
+    match (fpscr >> 22) & 3 {
+        1 => x.ceil(),
+        2 => x.floor(),
+        3 => x.trunc(),
+        _ => x.round_ties_even(),
+    }
+}
+
+fn llrint(m: &mut Machine) {
+    let (v,): (f64,) = m.args();
+    let r = round_in_mode(v, m.cpu.fpscr());
+    m.ret_u64(r as i64 as u64);
+}
+
+fn llrintf(m: &mut Machine) {
+    let (v,): (f32,) = m.args();
+    let r = round_in_mode(v as f64, m.cpu.fpscr());
+    m.ret_u64(r as i64 as u64);
 }
 
 fn sinhf(m: &mut Machine) {

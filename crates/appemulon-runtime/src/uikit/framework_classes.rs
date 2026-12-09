@@ -61,13 +61,10 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[("advertisingIdentifier", advertising_identifier), ("isAdvertisingTrackingEnabled", advertising_tracking_enabled)],
     },
     ClassTemplate { name: "TWRequest", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "EKStructuredLocation", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "EKReminder", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "MPVolumeView", superclass: Some("UIView"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "QLPreviewController", superclass: Some("UIViewController"), class_methods: &[("canPreviewItem:", ql_can_preview)], instance_methods: &[] },
     ClassTemplate { name: "CBCentralManager", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "CLBeacon", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "GKNotificationBanner", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
 ];
 
 fn music_set_time(m: &mut Machine) {

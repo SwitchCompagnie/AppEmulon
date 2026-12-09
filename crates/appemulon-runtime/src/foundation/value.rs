@@ -42,7 +42,7 @@ fn value_with_edge_insets(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-fn struct_arg_words(m: &Machine, n: usize) -> Vec<u32> {
+pub(crate) fn struct_arg_words(m: &Machine, n: usize) -> Vec<u32> {
     let sp = m.cpu.sp();
     (0..n).map(|i| if i < 2 { m.cpu.reg(2 + i) } else { m.mem().read_u32(sp + (i as u32 - 2) * 4) }).collect()
 }

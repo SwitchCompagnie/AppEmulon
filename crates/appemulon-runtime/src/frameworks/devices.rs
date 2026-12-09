@@ -43,6 +43,10 @@ pub struct MotionData {
     motion_active: bool,
     motion_handler: GuestPtr,
     motion_next: f64,
+    #[serde(default)]
+    mag_interval: f64,
+    #[serde(default)]
+    reference_frame: u32,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -854,6 +858,79 @@ fn mm_device_motion(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+const FRAME_ARBITRARY_Z_VERTICAL: u32 = 1;
+const FRAME_ARBITRARY_CORRECTED_Z_VERTICAL: u32 = 2;
+const AVAILABLE_FRAMES: u32 = FRAME_ARBITRARY_Z_VERTICAL | FRAME_ARBITRARY_CORRECTED_Z_VERTICAL;
+
+fn frame_available(frame: u32) -> bool {
+    frame.count_ones() == 1 && frame & AVAILABLE_FRAMES != 0
+}
+
+fn mm_available_frames(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    m.ret_u32(AVAILABLE_FRAMES);
+}
+
+fn mm_reference_frame(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let f = motion(m, this).reference_frame;
+    m.ret_u32(if f == 0 { FRAME_ARBITRARY_Z_VERTICAL } else { f });
+}
+
+fn mm_start_motion_frame(m: &mut Machine) {
+    let (this, _sel, frame): (Id, Sel, u32) = m.args();
+    if frame_available(frame) {
+        let d = motion(m, this);
+        d.reference_frame = frame;
+        d.motion_active = true;
+    }
+}
+
+fn mm_start_motion_frame_queue(m: &mut Machine) {
+    let (this, _sel, frame, _queue, h): (Id, Sel, u32, Id, GuestPtr) = m.args();
+    if !frame_available(frame) {
+        return;
+    }
+    let nb = if h == 0 { 0 } else { copy_block(m, h) };
+    let d = motion(m, this);
+    d.reference_frame = frame;
+    d.motion_active = true;
+    let old = std::mem::replace(&mut d.motion_handler, nb);
+    if old != 0 {
+        release_block(m, old);
+    }
+}
+
+fn mm_mag_interval(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = motion(m, this).mag_interval;
+    m.ret_f64(r);
+}
+
+fn mm_set_mag_interval(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f64) = m.args();
+    motion(m, this).mag_interval = v;
+}
+
+fn mm_mag_idle(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+}
+
+fn mm_start_mag_queue(m: &mut Machine) {
+    let (_this, _sel, _queue, _h): (Id, Sel, Id, GuestPtr) = m.args();
+}
+
+fn mm_mag_data(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn dm_magnetic_field(m: &mut Machine) {
+    let (dest, (_this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    write_vec3(m, dest, (0.0, 0.0, 0.0));
+    m.mem_mut().write_u32(dest + 24, (-1i32) as u32);
+}
+
 fn mm_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     m.fw.devices.motion.retain(|x| *x != this);
@@ -1127,6 +1204,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("regionMonitoringAvailable", lm_no),
             ("regionMonitoringEnabled", lm_no),
             ("isMonitoringAvailableForClass:", lm_monitoring_available_for_class),
+            ("deferredLocationUpdatesAvailable", lm_no),
+            ("isRangingAvailable", lm_no),
         ],
         instance_methods: &[
             ("init", lm_init),
@@ -1216,7 +1295,7 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "CMMotionManager",
         superclass: Some("NSObject"),
-        class_methods: &[],
+        class_methods: &[("availableAttitudeReferenceFrames", mm_available_frames)],
         instance_methods: &[
             ("init", mm_init),
             ("isAccelerometerAvailable", mm_yes),
@@ -1244,6 +1323,16 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("stopDeviceMotionUpdates", mm_stop_motion),
             ("isDeviceMotionActive", mm_motion_active),
             ("deviceMotion", mm_device_motion),
+            ("attitudeReferenceFrame", mm_reference_frame),
+            ("startDeviceMotionUpdatesUsingReferenceFrame:", mm_start_motion_frame),
+            ("startDeviceMotionUpdatesUsingReferenceFrame:toQueue:withHandler:", mm_start_motion_frame_queue),
+            ("magnetometerUpdateInterval", mm_mag_interval),
+            ("setMagnetometerUpdateInterval:", mm_set_mag_interval),
+            ("startMagnetometerUpdates", mm_mag_idle),
+            ("startMagnetometerUpdatesToQueue:withHandler:", mm_start_mag_queue),
+            ("stopMagnetometerUpdates", mm_mag_idle),
+            ("isMagnetometerActive", mm_no),
+            ("magnetometerData", mm_mag_data),
             ("dealloc", mm_dealloc),
         ],
     },
@@ -1257,6 +1346,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("rotationRate", dm_rotation_rate),
             ("userAcceleration", dm_user_acceleration),
             ("timestamp", dm_timestamp),
+            ("magneticField", dm_magnetic_field),
             ("dealloc", dm_dealloc),
         ],
     },

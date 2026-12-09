@@ -44,6 +44,10 @@ pub struct MovieData {
     allows_airplay: bool,
     #[serde(default)]
     thumbnail_requests: Vec<(f64, bool)>,
+    #[serde(default)]
+    source_type: i32,
+    #[serde(default)]
+    media_types: u32,
 }
 
 fn airplay_default() -> bool {
@@ -79,6 +83,8 @@ fn movie(m: &mut Machine, this: Id) -> &mut MovieData {
                 playback: None,
                 allows_airplay: true,
                 thumbnail_requests: Vec::new(),
+                source_type: 0,
+                media_types: 0,
             },
         );
     }
@@ -284,11 +290,21 @@ fn prepare(m: &mut Machine, this: Id) -> bool {
     let video_duration = video.as_ref().map(|v| v.duration()).unwrap_or(0.0);
     let audio_rate = sound.as_ref().map(|s| s.rate as f64).unwrap_or(0.0);
     let natural = video.as_ref().map(|v| (v.width as f32, v.height as f32)).unwrap_or((0.0, 0.0));
+    let media_types = video.is_some() as u32 | (sound.is_some() as u32) << 1;
     let voice = sound.map(|s| super::audio::mixer(m).add(Arc::new(s)));
     let d = movie(m, this);
+    let source_found = d.source_type == 0;
+    if source_found {
+        d.source_type = 1;
+    }
+    d.media_types = media_types;
     d.natural = natural;
     d.load_state = 3;
     d.playback = Some(Box::new(Playback { file, video, voice, audio_rate, duration: audio_duration.max(video_duration), frame: Vec::new() }));
+    if source_found {
+        post(m, this, "MPMovieSourceTypeAvailableNotification", NIL);
+    }
+    post(m, this, "MPMovieMediaTypesAvailableNotification", NIL);
     post(m, this, "MPMovieNaturalSizeAvailableNotification", NIL);
     post(m, this, "MPMovieDurationAvailableNotification", NIL);
     post(m, this, "MPMoviePlayerLoadStateDidChangeNotification", NIL);
@@ -562,6 +578,7 @@ fn release_playback(m: &mut Machine, this: Id) {
         crate::uikit::compositor::forget_video(m, v);
     }
     movie(m, this).load_state = 0;
+    movie(m, this).media_types = 0;
 }
 
 macro_rules! movie_int {
@@ -581,6 +598,13 @@ macro_rules! movie_int {
 movie_int!(control_mode, set_control_mode, control_mode);
 movie_int!(control_style, set_control_style, control_style);
 movie_int!(repeat_mode, set_repeat_mode, repeat_mode);
+movie_int!(source_type, set_source_type, source_type);
+
+fn media_types(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = movie(m, this).media_types;
+    m.ret_u32(r);
+}
 
 fn scaling_mode(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
@@ -907,6 +931,9 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("setControlStyle:", set_control_style),
         ("repeatMode", repeat_mode),
         ("setRepeatMode:", set_repeat_mode),
+        ("movieSourceType", source_type),
+        ("setMovieSourceType:", set_source_type),
+        ("movieMediaTypes", media_types),
         ("scalingMode", scaling_mode),
         ("setScalingMode:", set_scaling_mode),
         ("shouldAutoplay", autoplay),
@@ -966,5 +993,9 @@ mod tests {
         b.msg(p, "requestThumbnailImagesAtTimes:timeOption:", &[times, 0]);
         b.msg(p, "cancelAllThumbnailImageRequests", &[]);
         assert_eq!(b.m.objc.host::<super::MovieData>(p).map(|d| d.thumbnail_requests.len()), Some(0));
+        assert_eq!(b.msg(p, "movieSourceType", &[]), 0);
+        b.msg(p, "setMovieSourceType:", &[2]);
+        assert_eq!(b.msg(p, "movieSourceType", &[]), 2);
+        assert_eq!(b.msg(p, "movieMediaTypes", &[]), 0);
     }
 }

@@ -606,7 +606,7 @@ fn memset_pattern16(m: &mut Machine) {
     m.mem_mut().write_bytes(dst, &out);
 }
 
-fn fnmatch_impl(p: &[u8], s: &[u8], flags: i32, start: bool) -> bool {
+pub(crate) fn fnmatch_impl(p: &[u8], s: &[u8], flags: i32, start: bool) -> bool {
     let noescape = flags & 1 != 0;
     let pathname = flags & 2 != 0;
     let period = flags & 4 != 0;

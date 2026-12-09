@@ -288,7 +288,94 @@ fn vc_dealloc(m: &mut Machine) {
     nav_super(m, this, "dealloc", &[]);
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct BannerData {
+    view: Id,
+    handler: GuestPtr,
+}
+
+const BANNER_SECONDS: f64 = 3.0;
+
+fn banner_label(m: &mut Machine, parent: Id, text: Id, y: f32, w: f32, size: f32, bold: bool, color: &str) {
+    let l = msg_class(m, "UILabel", "alloc", &[]);
+    let l = msg(m, l, "initWithFrame:", &[12f32.to_bits(), y.to_bits(), (w - 24.0).to_bits(), 20f32.to_bits()]);
+    msg(m, l, "setText:", &[text]);
+    let font = msg_class(m, "UIFont", if bold { "boldSystemFontOfSize:" } else { "systemFontOfSize:" }, &[size.to_bits()]);
+    msg(m, l, "setFont:", &[font]);
+    let c = msg_class(m, "UIColor", color, &[]);
+    msg(m, l, "setTextColor:", &[c]);
+    let clear = msg_class(m, "UIColor", "clearColor", &[]);
+    msg(m, l, "setBackgroundColor:", &[clear]);
+    msg(m, parent, "addSubview:", &[l]);
+    objc::release(m, l);
+}
+
+fn show_banner(m: &mut Machine, cls: Class, title: Id, message: Id, seconds: f64, handler: GuestPtr) {
+    let b = crate::uikit::screen_bounds();
+    let w = b.w - 16.0;
+    let v = msg_class(m, "UIView", "alloc", &[]);
+    let v = msg(m, v, "initWithFrame:", &[8f32.to_bits(), 24f32.to_bits(), w.to_bits(), 56f32.to_bits()]);
+    let bg = msg_class(m, "UIColor", "colorWithWhite:alpha:", &[0.12f32.to_bits(), 0.92f32.to_bits()]);
+    msg(m, v, "setBackgroundColor:", &[bg]);
+    let layer = msg(m, v, "layer", &[]);
+    msg(m, layer, "setCornerRadius:", &[10f32.to_bits()]);
+    banner_label(m, v, title, 8.0, w, 15.0, true, "whiteColor");
+    banner_label(m, v, message, 28.0, w, 13.0, false, "lightGrayColor");
+    let app = msg_class(m, "UIApplication", "sharedApplication", &[]);
+    let win = msg(m, app, "keyWindow", &[]);
+    if win != NIL {
+        msg(m, win, "addSubview:", &[v]);
+    }
+    let handler = if handler == 0 { 0 } else { copy_block(m, handler) };
+    let banner = objc::alloc_object(m, cls);
+    m.objc.set_host(banner, BannerData { view: v, handler });
+    let s = objc::sel(m, "_appemulonDismiss:");
+    let delay = if seconds > 0.0 { seconds } else { BANNER_SECONDS };
+    crate::foundation::runloop::schedule_perform(m, banner, s, NIL, delay);
+    objc::release(m, banner);
+}
+
+fn banner_show(m: &mut Machine) {
+    let (cls, _sel, title, message, handler): (Class, Sel, Id, Id, GuestPtr) = m.args();
+    show_banner(m, cls, title, message, BANNER_SECONDS, handler);
+}
+
+fn banner_show_duration(m: &mut Machine) {
+    let (cls, _sel, title, message, seconds, handler): (Class, Sel, Id, Id, f64, GuestPtr) = m.args();
+    show_banner(m, cls, title, message, seconds, handler);
+}
+
+fn banner_dismiss(m: &mut Machine) {
+    let (this, _sel, _arg): (Id, Sel, Id) = m.args();
+    let Some(d) = m.objc.host_mut::<BannerData>(this).map(std::mem::take) else { return };
+    if d.view != NIL {
+        msg(m, d.view, "removeFromSuperview", &[]);
+        objc::release(m, d.view);
+    }
+    if d.handler != 0 {
+        crate::foundation::runloop::call_block_later_raw(m, d.handler, &[], &[]);
+        crate::libc::blocks::release_block(m, d.handler);
+    }
+}
+
+fn banner_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host_mut::<BannerData>(this).map(std::mem::take) {
+        objc::release(m, d.view);
+        if d.handler != 0 {
+            crate::libc::blocks::release_block(m, d.handler);
+        }
+    }
+    objc::free_object(m, this);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "GKNotificationBanner",
+        superclass: Some("NSObject"),
+        class_methods: &[("showBannerWithTitle:message:completionHandler:", banner_show), ("showBannerWithTitle:message:duration:completionHandler:", banner_show_duration)],
+        instance_methods: &[("_appemulonDismiss:", banner_dismiss), ("dealloc", banner_dealloc)],
+    },
     ClassTemplate {
         name: "GKAchievementDescription",
         superclass: Some("NSObject"),

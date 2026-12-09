@@ -91,6 +91,8 @@ pub struct State {
     pub sso: sso::Sso,
     #[serde(default)]
     pub ranges: HashMap<u32, RangeMap>,
+    #[serde(default)]
+    pub samplers: HashMap<u32, u32>,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
@@ -105,6 +107,7 @@ pub enum Kind {
     Shader,
     Query,
     TransformFeedback,
+    Sampler,
 }
 
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -154,11 +157,13 @@ pub struct Snapshot {
     guest_scissor: Option<[i32; 4]>,
     #[serde(default)]
     pipeline: u32,
+    #[serde(default)]
+    samplers: HashMap<u32, u32>,
 }
 
 impl Default for Snapshot {
     fn default() -> Self {
-        Snapshot { array_buffer: 0, vao: 0, active_unit: 0, bound_2d: [0; MAX_UNITS], unpack_alignment: 4, framebuffer: 0, renderbuffer: 0, program: 0, viewport: [0, 0, 0, 0], guest_viewport: None, guest_scissor: None, pipeline: 0 }
+        Snapshot { array_buffer: 0, vao: 0, active_unit: 0, bound_2d: [0; MAX_UNITS], unpack_alignment: 4, framebuffer: 0, renderbuffer: 0, program: 0, viewport: [0, 0, 0, 0], guest_viewport: None, guest_scissor: None, pipeline: 0, samplers: HashMap::new() }
     }
 }
 
@@ -175,13 +180,19 @@ fn save_snapshot(m: &Machine) -> Snapshot {
         g.GetIntegerv(gl::VIEWPORT, vp.as_mut_ptr());
     }
     let st = &m.fw.gles;
-    Snapshot { array_buffer: st.array_buffer, vao: st.vao, active_unit: st.active_unit, bound_2d: st.bound_2d, unpack_alignment: st.unpack_alignment, framebuffer: fb, renderbuffer: rb, program: prog, viewport: vp, guest_viewport: st.viewport, guest_scissor: st.scissor, pipeline: st.sso.bound }
+    Snapshot { array_buffer: st.array_buffer, vao: st.vao, active_unit: st.active_unit, bound_2d: st.bound_2d, unpack_alignment: st.unpack_alignment, framebuffer: fb, renderbuffer: rb, program: prog, viewport: vp, guest_viewport: st.viewport, guest_scissor: st.scissor, pipeline: st.sso.bound, samplers: st.samplers.clone() }
 }
 
 fn restore_snapshot(m: &mut Machine, s: &Snapshot) {
     {
+        let mut units: Vec<u32> = m.fw.gles.samplers.keys().chain(s.samplers.keys()).copied().collect();
+        units.sort_unstable();
+        units.dedup();
         let g = host_gl(m);
         unsafe {
+            for u in units {
+                g.BindSampler(u, s.samplers.get(&u).copied().unwrap_or(0));
+            }
             g.BindVertexArray(s.vao);
             g.BindBuffer(gl::ARRAY_BUFFER, s.array_buffer);
             for (i, t) in s.bound_2d.iter().enumerate() {
@@ -208,6 +219,7 @@ fn restore_snapshot(m: &mut Machine, s: &Snapshot) {
     st.scissor = s.guest_scissor;
     st.program = s.program as u32;
     st.sso.bound = s.pipeline;
+    st.samplers = s.samplers.clone();
     scale::apply_draw_scale(m);
 }
 
@@ -1412,6 +1424,146 @@ fn delete_sync(m: &mut Machine) {
     }
 }
 
+fn wait_sync(m: &mut Machine) {
+    let (id, flags, timeout): (u32, u32, u64) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let Some(s) = m.fw.gles.syncs.get(&id).copied() else {
+        set_error(m, gl::INVALID_VALUE);
+        return;
+    };
+    unsafe { host_gl(m).WaitSync(s as gl::types::GLsync, flags, timeout) };
+}
+
+unsafe fn gl_gen_samplers(g: &gl::Gles2, n: GLsizei, p: *mut GLuint) {
+    g.GenSamplers(n, p)
+}
+
+fn gen_samplers(m: &mut Machine) {
+    gen_names(m, gl_gen_samplers, Kind::Sampler)
+}
+
+fn delete_samplers(m: &mut Machine) {
+    let v = read_names(m);
+    if v.is_empty() {
+        return;
+    }
+    unsafe { host_gl(m).DeleteSamplers(v.len() as i32, v.as_ptr()) };
+    m.fw.gles.samplers.retain(|_, s| !v.contains(s));
+    for s in v {
+        untrack(m, Kind::Sampler, s);
+    }
+}
+
+fn bind_sampler(m: &mut Machine) {
+    let (unit, s): (u32, u32) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let units = current_binding(m, gl::MAX_COMBINED_TEXTURE_IMAGE_UNITS).max(0) as u32;
+    unsafe { host_gl(m).BindSampler(unit, s) };
+    if unit >= units || (s != 0 && unsafe { host_gl(m).IsSampler(s) } == 0) {
+        return;
+    }
+    if s == 0 {
+        m.fw.gles.samplers.remove(&unit);
+    } else {
+        m.fw.gles.samplers.insert(unit, s);
+    }
+    track(m, Kind::Sampler, s);
+}
+
+gl_fn_ret!(is_sampler, (s: u32), IsSampler);
+gl_fn!(sampler_parameteri, (s: u32, pname: u32, v: i32), SamplerParameteri);
+gl_fn!(sampler_parameterf, (s: u32, pname: u32, v: f32), SamplerParameterf);
+
+fn sampler_parameteriv(m: &mut Machine) {
+    let (s, pname, p): (u32, u32, GuestPtr) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let v = m.mem().read_i32(p);
+    unsafe { host_gl(m).SamplerParameteriv(s, pname, &v) };
+}
+
+fn sampler_parameterfv(m: &mut Machine) {
+    let (s, pname, p): (u32, u32, GuestPtr) = m.args();
+    if !require_context(m) {
+        return;
+    }
+    let v = f32::from_bits(m.mem().read_u32(p));
+    unsafe { host_gl(m).SamplerParameterfv(s, pname, &v) };
+}
+
+fn get_sampler_parameteriv(m: &mut Machine) {
+    let (s, pname, out): (u32, u32, GuestPtr) = m.args();
+    if !require_context(m) || out == 0 {
+        return;
+    }
+    let mut v = 0i32;
+    unsafe { host_gl(m).GetSamplerParameteriv(s, pname, &mut v) };
+    m.mem_mut().write_u32(out, v as u32);
+}
+
+fn get_sampler_parameterfv(m: &mut Machine) {
+    let (s, pname, out): (u32, u32, GuestPtr) = m.args();
+    if !require_context(m) || out == 0 {
+        return;
+    }
+    let mut v = 0f32;
+    unsafe { host_gl(m).GetSamplerParameterfv(s, pname, &mut v) };
+    m.mem_mut().write_f32(out, v);
+}
+
+fn clear_buffer_len(buffer: u32) -> Option<u32> {
+    match buffer {
+        gl::COLOR => Some(4),
+        gl::DEPTH | gl::STENCIL => Some(1),
+        _ => None,
+    }
+}
+
+fn clear_buffer_words(m: &mut Machine, buffer: u32, p: GuestPtr) -> Option<[u32; 4]> {
+    if !require_context(m) {
+        return None;
+    }
+    let Some(n) = clear_buffer_len(buffer) else {
+        set_error(m, gl::INVALID_ENUM);
+        return None;
+    };
+    let mut v = [0u32; 4];
+    for i in 0..n {
+        v[i as usize] = m.mem().read_u32(p + i * 4);
+    }
+    Some(v)
+}
+
+fn clear_bufferfv(m: &mut Machine) {
+    let (buffer, draw, p): (u32, i32, GuestPtr) = m.args();
+    if let Some(w) = clear_buffer_words(m, buffer, p) {
+        let v = w.map(f32::from_bits);
+        unsafe { host_gl(m).ClearBufferfv(buffer, draw, v.as_ptr()) };
+    }
+}
+
+fn clear_bufferiv(m: &mut Machine) {
+    let (buffer, draw, p): (u32, i32, GuestPtr) = m.args();
+    if let Some(w) = clear_buffer_words(m, buffer, p) {
+        let v = w.map(|x| x as i32);
+        unsafe { host_gl(m).ClearBufferiv(buffer, draw, v.as_ptr()) };
+    }
+}
+
+fn clear_bufferuiv(m: &mut Machine) {
+    let (buffer, draw, p): (u32, i32, GuestPtr) = m.args();
+    if let Some(v) = clear_buffer_words(m, buffer, p) {
+        unsafe { host_gl(m).ClearBufferuiv(buffer, draw, v.as_ptr()) };
+    }
+}
+
+gl_fn!(clear_bufferfi, (buffer: u32, draw: i32, depth: f32, stencil: i32), ClearBufferfi);
+
 fn bind_buffer_range(m: &mut Machine) {
     let (target, index, b, offset, size): (u32, u32, u32, i32, i32) = m.args();
     if !require_context(m) {
@@ -2143,6 +2295,22 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_glVertexAttribIPointer", vertex_attrib_i_pointer),
     ("_glMapBufferRangeEXT", map_buffer_range),
     ("_glUnmapBuffer", unmap_buffer),
+    ("_glWaitSync", wait_sync),
+    ("_glWaitSyncAPPLE", wait_sync),
+    ("_glGenSamplers", gen_samplers),
+    ("_glDeleteSamplers", delete_samplers),
+    ("_glBindSampler", bind_sampler),
+    ("_glIsSampler", is_sampler),
+    ("_glSamplerParameteri", sampler_parameteri),
+    ("_glSamplerParameterf", sampler_parameterf),
+    ("_glSamplerParameteriv", sampler_parameteriv),
+    ("_glSamplerParameterfv", sampler_parameterfv),
+    ("_glGetSamplerParameteriv", get_sampler_parameteriv),
+    ("_glGetSamplerParameterfv", get_sampler_parameterfv),
+    ("_glClearBufferfv", clear_bufferfv),
+    ("_glClearBufferiv", clear_bufferiv),
+    ("_glClearBufferuiv", clear_bufferuiv),
+    ("_glClearBufferfi", clear_bufferfi),
 ];
 
 pub const DATA: &[(&str, DataFn)] = eagl::DATA;

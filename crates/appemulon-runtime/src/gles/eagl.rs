@@ -113,8 +113,12 @@ fn renderbuffer_storage_from_drawable(m: &mut Machine) {
     let mut fmt = gl::RGBA8;
     if props != NIL {
         let v = crate::foundation::dictionary::get_str(m, props, "EAGLDrawablePropertyColorFormat");
-        if v != NIL && crate::foundation::string::to_rust(m, v) == "EAGLColorFormatRGB565" {
-            fmt = gl::RGB565;
+        if v != NIL {
+            match crate::foundation::string::to_rust(m, v).as_str() {
+                "EAGLColorFormatRGB565" => fmt = gl::RGB565,
+                "EAGLColorFormatSRGBA8" => fmt = gl::SRGB8_ALPHA8,
+                _ => {}
+            }
         }
     }
     let s = super::render_scale();
@@ -238,11 +242,16 @@ fn k_rgb565(m: &mut Machine) -> GuestPtr {
     string_cell(m, "EAGLColorFormatRGB565")
 }
 
+fn k_srgba8(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "EAGLColorFormatSRGBA8")
+}
+
 pub const DATA: &[(&str, DataFn)] = &[
     ("_kEAGLDrawablePropertyColorFormat", k_color_format),
     ("_kEAGLDrawablePropertyRetainedBacking", k_retained_backing),
     ("_kEAGLColorFormatRGBA8", k_rgba8),
     ("_kEAGLColorFormatRGB565", k_rgb565),
+    ("_kEAGLColorFormatSRGBA8", k_srgba8),
 ];
 
 pub const CLASSES: &[ClassTemplate] = &[

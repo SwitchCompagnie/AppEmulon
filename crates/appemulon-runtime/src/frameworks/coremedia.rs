@@ -1,7 +1,7 @@
 use super::audiofile::Asbd;
 use super::DataFn;
 use crate::foundation::string::{get_or_constant, new_string};
-use crate::objc::{self, alloc_object, ClassTemplate, Id, Sel, NIL};
+use crate::objc::{self, alloc_object, Class, ClassTemplate, Id, Sel, NIL};
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 use std::collections::HashMap;
@@ -402,6 +402,14 @@ fn new_video_format(m: &mut Machine, width: i32, height: i32) -> Id {
 pub fn new_video_format_of(m: &mut Machine, subtype: u32, width: i32, height: i32) -> Id {
     let f = alloc_object(m, format_class(m));
     m.objc.set_host(f, FormatData { media: MEDIA_VIDEO, subtype, width, height, asbd: 0, layout: 0, layout_size: 0, extensions: NIL, richest: 0 });
+    f
+}
+
+pub fn new_audio_format_of(m: &mut Machine, asbd: Asbd) -> Id {
+    let a = m.heap.alloc(40);
+    asbd.write(m, a);
+    let f = alloc_object(m, format_class(m));
+    m.objc.set_host(f, FormatData { media: MEDIA_AUDIO, subtype: asbd.format, width: 0, height: 0, asbd: a, layout: 0, layout_size: 0, extensions: NIL, richest: 0 });
     f
 }
 
@@ -1532,6 +1540,43 @@ fn pool_dealloc(m: &mut Machine) {
     objc::free_object(m, this);
 }
 
+const TIME_TYPE: &str = "{?=qiIq}";
+const RANGE_TYPE: &str = "{?={?=qiIq}{?=qiIq}}";
+const MAPPING_TYPE: &str = "{?={?={?=qiIq}{?=qiIq}}{?={?=qiIq}{?=qiIq}}}";
+
+fn value_with_time_words(m: &mut Machine, words: usize, ty: &str) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    let w = crate::foundation::value::struct_arg_words(m, words);
+    let bytes: Vec<u8> = w.iter().flat_map(|x| x.to_le_bytes()).collect();
+    let r = crate::foundation::value::new_value_bytes(m, bytes, ty);
+    m.ret_u32(r);
+}
+
+fn value_with_cmtime(m: &mut Machine) {
+    value_with_time_words(m, 6, TIME_TYPE);
+}
+
+fn value_with_cmtime_range(m: &mut Machine) {
+    value_with_time_words(m, 12, RANGE_TYPE);
+}
+
+fn value_with_cmtime_mapping(m: &mut Machine) {
+    value_with_time_words(m, 24, MAPPING_TYPE);
+}
+
+fn cmtime_mapping_value(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let mut b = m.objc.host::<crate::foundation::value::ValueData>(this).map(|d| d.bytes.clone()).unwrap_or_default();
+    b.resize(96, 0);
+    m.mem_mut().write_bytes(dest, &b);
+}
+
+pub const CATEGORIES: &[objc::CategoryTemplate] = &[objc::CategoryTemplate {
+    class: "NSValue",
+    class_methods: &[("valueWithCMTime:", value_with_cmtime), ("valueWithCMTimeRange:", value_with_cmtime_range), ("valueWithCMTimeMapping:", value_with_cmtime_mapping)],
+    instance_methods: &[("CMTimeMappingValue", cmtime_mapping_value)],
+}];
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "CVPixelBufferPool", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", pool_dealloc)] },
     ClassTemplate { name: "CMSampleBuffer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", sample_dealloc)] },
@@ -1666,6 +1711,31 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn values_hold_times_and_ranges() {
+        let mut b = crate::testbench::Bench::new();
+        let t = CmTime { value: 1234, timescale: 600, flags: VALID, epoch: 7 };
+        let words: Vec<u32> = t.bytes().chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+        let v = b.class_msg("NSValue", "valueWithCMTime:", &words);
+        let ty = b.msg(v, "objCType", &[]);
+        assert_eq!(b.read_cstr(ty), "{?=qiIq}");
+        let dest = b.alloc(24);
+        let sel = objc::sel(&mut b.m, "CMTimeValue");
+        objc::msg_send_stret(&mut b.m, dest, v, sel, &[]);
+        assert_eq!(CmTime::read(&b.m, dest), t);
+        let d = CmTime::new(30, 1);
+        let mut range = words.clone();
+        range.extend(d.bytes().chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())));
+        let r = b.class_msg("NSValue", "valueWithCMTimeRange:", &range);
+        let out = b.alloc(48);
+        let sel = objc::sel(&mut b.m, "CMTimeRangeValue");
+        objc::msg_send_stret(&mut b.m, out, r, sel, &[]);
+        assert_eq!(CmTime::read(&b.m, out), t);
+        assert_eq!(CmTime::read(&b.m, out + 24), d);
+        let same = b.class_msg("NSValue", "valueWithCMTime:", &words);
+        assert_eq!(b.msg(v, "isEqualToValue:", &[same]) & 0xff, 1);
+    }
 
     #[test]
     fn timebase_drives_timer_dispatch_sources() {

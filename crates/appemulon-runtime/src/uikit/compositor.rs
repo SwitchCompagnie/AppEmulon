@@ -9,7 +9,7 @@ use appemulon_host::gl;
 use std::collections::HashMap;
 
 const VS: &str = "attribute vec2 a_pos; attribute vec2 a_uv; varying vec2 v_uv; void main() { v_uv = a_uv; gl_Position = vec4(a_pos, 0.0, 1.0); }";
-const FS: &str = "precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform vec4 u_color; uniform float u_opaque; void main() { vec4 t = texture2D(u_tex, v_uv); t.a = mix(t.a, 1.0, u_opaque); gl_FragColor = t * u_color; }";
+const FS: &str = "precision mediump float; varying vec2 v_uv; uniform sampler2D u_tex; uniform vec4 u_color; uniform float u_opaque; uniform float u_srgb; void main() { vec4 t = texture2D(u_tex, v_uv); vec3 lo = t.rgb * 12.92; vec3 hi = 1.055 * pow(t.rgb, vec3(1.0 / 2.4)) - 0.055; t.rgb = mix(t.rgb, mix(lo, hi, step(vec3(0.0031308), t.rgb)), u_srgb); t.a = mix(t.a, 1.0, u_opaque); gl_FragColor = t * u_color; }";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Content {
@@ -26,6 +26,8 @@ pub struct GlLayer {
     fbo: u32,
     w: i32,
     h: i32,
+    #[serde(default)]
+    srgb: bool,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -44,6 +46,8 @@ pub struct Compositor {
     u_opaque: i32,
     #[serde(skip)]
     u_tex: i32,
+    #[serde(skip)]
+    u_srgb: i32,
     #[serde(skip)]
     views: HashMap<Id, Content>,
     #[serde(skip)]
@@ -81,7 +85,7 @@ fn ensure_gl(m: &mut Machine) {
         return;
     }
     let g = host_gl(m);
-    let (program, vao, vbo, white, uc, uo, ut) = unsafe {
+    let (program, vao, vbo, white, uc, uo, ut, us) = unsafe {
         let vs = compile(g, gl::VERTEX_SHADER, VS);
         let fs = compile(g, gl::FRAGMENT_SHADER, FS);
         let p = g.CreateProgram();
@@ -95,6 +99,7 @@ fn ensure_gl(m: &mut Machine) {
         let uc = g.GetUniformLocation(p, c"u_color".as_ptr());
         let uo = g.GetUniformLocation(p, c"u_opaque".as_ptr());
         let ut = g.GetUniformLocation(p, c"u_tex".as_ptr());
+        let us = g.GetUniformLocation(p, c"u_srgb".as_ptr());
         let mut vao = 0;
         g.GenVertexArrays(1, &mut vao);
         let mut vbo = 0;
@@ -110,7 +115,7 @@ fn ensure_gl(m: &mut Machine) {
         let px = [255u8; 4];
         g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as i32, 1, 1, 0, gl::RGBA, gl::UNSIGNED_BYTE, px.as_ptr().cast());
         set_filters(g);
-        (p, vao, vbo, white, uc, uo, ut)
+        (p, vao, vbo, white, uc, uo, ut, us)
     };
     let c = &mut m.fw.uikit.compositor;
     c.program = program;
@@ -120,6 +125,7 @@ fn ensure_gl(m: &mut Machine) {
     c.u_color = uc;
     c.u_opaque = uo;
     c.u_tex = ut;
+    c.u_srgb = us;
 }
 
 unsafe fn set_filters(g: &gl::Gles2) {
@@ -159,6 +165,7 @@ const SAVED_CAPS: &[u32] = &[gl::BLEND, gl::SCISSOR_TEST, gl::DEPTH_TEST, gl::ST
 fn save(g: &gl::Gles2) -> Saved {
     let mut ints = Vec::new();
     let mut tex0 = [0i32; 4];
+    let mut sampler0 = [0i32; 4];
     unsafe {
         for p in SAVED_INTS {
             let mut v = [0i32; 4];
@@ -167,8 +174,10 @@ fn save(g: &gl::Gles2) -> Saved {
         }
         g.ActiveTexture(gl::TEXTURE0);
         g.GetIntegerv(gl::TEXTURE_BINDING_2D, tex0.as_mut_ptr());
+        g.GetIntegerv(gl::SAMPLER_BINDING, sampler0.as_mut_ptr());
     }
     ints.push((gl::TEXTURE_BINDING_2D, tex0));
+    ints.push((gl::SAMPLER_BINDING, sampler0));
     let caps = SAVED_CAPS.iter().map(|c| (*c, unsafe { g.IsEnabled(*c) } != 0)).collect();
     let mut clear = [0f32; 4];
     unsafe { g.GetFloatv(gl::COLOR_CLEAR_VALUE, clear.as_mut_ptr()) };
@@ -190,6 +199,7 @@ fn restore(g: &gl::Gles2, s: &Saved) {
         g.BindBuffer(gl::ARRAY_BUFFER, get(gl::ARRAY_BUFFER_BINDING)[0] as u32);
         g.ActiveTexture(gl::TEXTURE0);
         g.BindTexture(gl::TEXTURE_2D, get(gl::TEXTURE_BINDING_2D)[0] as u32);
+        g.BindSampler(0, get(gl::SAMPLER_BINDING)[0] as u32);
         g.ActiveTexture(get(gl::ACTIVE_TEXTURE)[0] as u32);
         g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, get(gl::DRAW_FRAMEBUFFER_BINDING)[0] as u32);
         g.BindFramebuffer(gl::READ_FRAMEBUFFER, get(gl::READ_FRAMEBUFFER_BINDING)[0] as u32);
@@ -220,21 +230,26 @@ pub fn present_gl(m: &mut Machine, rb: u32, fbo: u32, w: i32, h: i32) -> bool {
     let Some(layer) = m.fw.uikit.compositor.rb_layer.get(&rb).copied() else {
         return false;
     };
-    let existing = m.fw.uikit.compositor.gl_layers.get(&layer).map(|l| (l.tex, l.fbo, l.w, l.h));
+    let existing = m.fw.uikit.compositor.gl_layers.get(&layer).map(|l| (l.tex, l.fbo, l.w, l.h, l.srgb));
     let g = host_gl(m);
     let saved = save(g);
     let entry = unsafe {
+        g.BindFramebuffer(gl::READ_FRAMEBUFFER, fbo);
+        let mut encoding = 0i32;
+        g.GetFramebufferAttachmentParameteriv(gl::READ_FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &mut encoding);
+        let srgb = encoding as u32 == gl::SRGB;
         let (tex, fbo_dst) = match existing {
-            Some((t, f, lw, lh)) if lw == w && lh == h => (t, f),
+            Some((t, f, lw, lh, ls)) if lw == w && lh == h && ls == srgb => (t, f),
             other => {
-                let (mut t, mut f) = other.map(|(t, f, _, _)| (t, f)).unwrap_or((0, 0));
+                let (mut t, mut f) = other.map(|(t, f, _, _, _)| (t, f)).unwrap_or((0, 0));
                 if t == 0 {
                     t = appemulon_host::reserved_texture(g);
                     g.GenFramebuffers(1, &mut f);
                 }
                 g.ActiveTexture(gl::TEXTURE0);
                 g.BindTexture(gl::TEXTURE_2D, t);
-                g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, w, h, 0, gl::RGBA, gl::UNSIGNED_BYTE, std::ptr::null());
+                let internal = if srgb { gl::SRGB8_ALPHA8 } else { gl::RGBA8 };
+                g.TexImage2D(gl::TEXTURE_2D, 0, internal as i32, w, h, 0, gl::RGBA, gl::UNSIGNED_BYTE, std::ptr::null());
                 set_filters(g);
                 g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, f);
                 g.FramebufferTexture2D(gl::DRAW_FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, t, 0);
@@ -246,7 +261,7 @@ pub fn present_gl(m: &mut Machine, rb: u32, fbo: u32, w: i32, h: i32) -> bool {
         g.BindFramebuffer(gl::READ_FRAMEBUFFER, fbo);
         g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, fbo_dst);
         g.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, gl::COLOR_BUFFER_BIT, gl::NEAREST);
-        GlLayer { tex, fbo: fbo_dst, w, h }
+        GlLayer { tex, fbo: fbo_dst, w, h, srgb }
     };
     restore(g, &saved);
     m.fw.uikit.compositor.gl_layers.insert(layer, entry);
@@ -306,6 +321,7 @@ fn compose(m: &mut Machine) {
         g.BindVertexArray(vao);
         g.BindBuffer(gl::ARRAY_BUFFER, vbo);
         g.ActiveTexture(gl::TEXTURE0);
+        g.BindSampler(0, 0);
         g.PixelStorei(gl::UNPACK_ALIGNMENT, 1);
     }
     let windows = m.fw.uikit.windows.clone();
@@ -598,9 +614,16 @@ fn draw_view_content(m: &mut Machine, v: Id, s: &Snapshot, mx: &Affine, a: f32) 
     if let Some((tex, w, h, mode)) = m.fw.uikit.compositor.videos.get(&v).or_else(|| m.fw.uikit.compositor.videos.get(&s.layer)).copied() {
         quad(m, mx, content_rect(mode, b, w as f32, h as f32), tex, [a, a, a, a], [0.0, 0.0, 1.0, 1.0], true);
     }
-    if let Some(gl_layer) = m.fw.uikit.compositor.gl_layers.get(&s.layer).map(|l| l.tex) {
+    if let Some((gl_layer, srgb)) = m.fw.uikit.compositor.gl_layers.get(&s.layer).map(|l| (l.tex, l.srgb)) {
         let opaque = m.objc.host::<LayerData>(s.layer).map(|l| l.opaque).unwrap_or(false);
+        let us = m.fw.uikit.compositor.u_srgb;
+        if srgb {
+            unsafe { host_gl(m).Uniform1f(us, 1.0) };
+        }
         quad(m, mx, b, gl_layer, [a, a, a, a], [0.0, 1.0, 1.0, 0.0], opaque);
+        if srgb {
+            unsafe { host_gl(m).Uniform1f(us, 0.0) };
+        }
     } else if is_gl_layer(m, s.layer) {
     } else if let Some((tex, r, natural)) = content(m, v, s) {
         let stretch = super::view::content_stretch(m, v);

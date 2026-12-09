@@ -107,13 +107,17 @@ fn queue_transactions(m: &mut Machine) {
 pub struct PaymentData {
     pub product_id: Id,
     pub quantity: i32,
+    #[serde(default)]
+    pub username: Id,
+    #[serde(default)]
+    pub request_data: Id,
 }
 
 fn payment_with_product_identifier(m: &mut Machine) {
     let (cls, _sel, pid): (Class, Sel, Id) = m.args();
     let o = alloc_object(m, cls);
     let pid = objc::msg(m, pid, "copy", &[]);
-    m.objc.set_host(o, PaymentData { product_id: pid, quantity: 1 });
+    m.objc.set_host(o, PaymentData { product_id: pid, quantity: 1, username: NIL, request_data: NIL });
     let r = autorelease(m, o);
     m.ret_u32(r);
 }
@@ -123,7 +127,7 @@ fn payment_with_product(m: &mut Machine) {
     let pid = objc::msg(m, product, "productIdentifier", &[]);
     let o = alloc_object(m, cls);
     let pid = objc::msg(m, pid, "copy", &[]);
-    m.objc.set_host(o, PaymentData { product_id: pid, quantity: 1 });
+    m.objc.set_host(o, PaymentData { product_id: pid, quantity: 1, username: NIL, request_data: NIL });
     let r = autorelease(m, o);
     m.ret_u32(r);
 }
@@ -146,7 +150,7 @@ fn payment_set_product_identifier(m: &mut Machine) {
     let old = m.objc.host::<PaymentData>(this).map(|p| p.product_id).unwrap_or(NIL);
     match m.objc.host_mut::<PaymentData>(this) {
         Some(p) => p.product_id = pid,
-        None => m.objc.set_host(this, PaymentData { product_id: pid, quantity: 1 }),
+        None => m.objc.set_host(this, PaymentData { product_id: pid, quantity: 1, username: NIL, request_data: NIL }),
     }
     objc::release(m, old);
 }
@@ -155,16 +159,49 @@ fn payment_set_quantity(m: &mut Machine) {
     let (this, _sel, q): (Id, Sel, i32) = m.args();
     match m.objc.host_mut::<PaymentData>(this) {
         Some(p) => p.quantity = q,
-        None => m.objc.set_host(this, PaymentData { product_id: NIL, quantity: q }),
+        None => m.objc.set_host(this, PaymentData { product_id: NIL, quantity: q, username: NIL, request_data: NIL }),
     }
 }
 
 fn payment_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some(p) = m.objc.host::<PaymentData>(this).map(|p| p.product_id) {
-        objc::release(m, p);
+    if let Some(p) = m.objc.host::<PaymentData>(this) {
+        let all = [p.product_id, p.username, p.request_data];
+        crate::foundation::util::release_all(m, &all);
     }
     free_object(m, this);
+}
+
+fn payment_username(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<PaymentData>(this).map(|p| p.username).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn payment_request_data(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<PaymentData>(this).map(|p| p.request_data).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn payment_set_copied(m: &mut Machine, this: Id, v: Id, username: bool) {
+    let v = if v == NIL { NIL } else { objc::msg(m, v, "copy", &[]) };
+    if m.objc.host::<PaymentData>(this).is_none() {
+        m.objc.set_host(this, PaymentData { product_id: NIL, quantity: 1, username: NIL, request_data: NIL });
+    }
+    let p = m.objc.host_mut::<PaymentData>(this).expect("payment");
+    let old = if username { std::mem::replace(&mut p.username, v) } else { std::mem::replace(&mut p.request_data, v) };
+    objc::release(m, old);
+}
+
+fn payment_set_username(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    payment_set_copied(m, this, v, true);
+}
+
+fn payment_set_request_data(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    payment_set_copied(m, this, v, false);
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -430,6 +467,8 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("productIdentifier", payment_product_identifier),
             ("quantity", payment_quantity),
+            ("applicationUsername", payment_username),
+            ("requestData", payment_request_data),
             ("dealloc", payment_dealloc),
         ],
     },
@@ -440,6 +479,8 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("setProductIdentifier:", payment_set_product_identifier),
             ("setQuantity:", payment_set_quantity),
+            ("setApplicationUsername:", payment_set_username),
+            ("setRequestData:", payment_set_request_data),
         ],
     },
     ClassTemplate {

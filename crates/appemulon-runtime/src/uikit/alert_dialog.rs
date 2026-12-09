@@ -581,6 +581,8 @@ pub fn draw(m: &mut Machine) {
             }
             g.GetIntegerv(*n, &mut saved[i]);
         }
+        let mut sampler0 = 0i32;
+        g.GetIntegerv(gl::SAMPLER_BINDING, &mut sampler0);
         let mut viewport = [0i32; 4];
         g.GetIntegerv(gl::VIEWPORT, viewport.as_mut_ptr());
         let caps = [gl::BLEND, gl::DEPTH_TEST, gl::CULL_FACE, gl::STENCIL_TEST, gl::SCISSOR_TEST];
@@ -595,6 +597,7 @@ pub fn draw(m: &mut Machine) {
         g.UseProgram(program);
         g.ActiveTexture(gl::TEXTURE0);
         g.BindTexture(gl::TEXTURE_2D, tex);
+        g.BindSampler(0, 0);
         if let Some(px) = &pixels {
             g.PixelStorei(gl::UNPACK_ALIGNMENT, 1);
             g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, px.as_ptr().cast());
@@ -617,6 +620,7 @@ pub fn draw(m: &mut Machine) {
         g.BindVertexArray(saved[2] as u32);
         g.BindBuffer(gl::ARRAY_BUFFER, saved[3] as u32);
         g.BindTexture(gl::TEXTURE_2D, saved[10] as u32);
+        g.BindSampler(0, sampler0 as u32);
         g.ActiveTexture(saved[1] as u32);
         g.UseProgram(saved[0] as u32);
         g.BlendFuncSeparate(saved[4] as u32, saved[5] as u32, saved[6] as u32, saved[7] as u32);

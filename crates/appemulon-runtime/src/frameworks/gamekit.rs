@@ -13,6 +13,10 @@ pub struct ScoreData {
     value: i64,
     context: u64,
     date: Id,
+    #[serde(default)]
+    player_id: Id,
+    #[serde(default)]
+    player: Id,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -21,6 +25,10 @@ pub struct AchievementData {
     percent: f64,
     date: Id,
     shows_banner: bool,
+    #[serde(default)]
+    player_id: Id,
+    #[serde(default)]
+    player: Id,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -30,6 +38,8 @@ pub struct LeaderboardData {
     time_scope: i32,
     player_scope: i32,
     range: (u32, u32),
+    #[serde(default)]
+    players: Id,
 }
 
 fn gk_error(m: &mut Machine, code: i32) -> Id {
@@ -96,6 +106,24 @@ fn load_friends(m: &mut Machine) {
     call_block_later(m, handler, &[NIL, e]);
 }
 
+fn load_friend_players(m: &mut Machine) {
+    let (_this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    let e = gk_error(m, NOT_AUTHENTICATED);
+    call_block_later(m, handler, &[NIL, e]);
+}
+
+fn player_id_of(m: &mut Machine, player: Id) -> Id {
+    if player == NIL {
+        return NIL;
+    }
+    let id = objc::msg(m, player, "playerID", &[]);
+    if id == NIL {
+        NIL
+    } else {
+        objc::msg(m, id, "copy", &[])
+    }
+}
+
 fn load_photo(m: &mut Machine) {
     let (_this, _sel, _size, handler): (Id, Sel, u32, GuestPtr) = m.args();
     let e = gk_error(m, NOT_AUTHENTICATED);
@@ -132,6 +160,60 @@ fn score_init_with_category(m: &mut Machine) {
     s.date = d;
     s.category = cat;
     m.ret_u32(this);
+}
+
+fn score_init_with_leaderboard(m: &mut Machine, this: Id, board: Id, player_id: Id, player: Id) {
+    let now = crate::foundation::date::now_reference();
+    let d = crate::foundation::date::new_date(m, now);
+    let board = if board == NIL { NIL } else { objc::msg(m, board, "copy", &[]) };
+    let s = score(m, this);
+    s.date = d;
+    s.category = board;
+    s.player_id = player_id;
+    s.player = player;
+    m.ret_u32(this);
+}
+
+fn score_init_with_identifier(m: &mut Machine) {
+    let (this, _sel, board): (Id, Sel, Id) = m.args();
+    score_init_with_leaderboard(m, this, board, NIL, NIL);
+}
+
+fn score_init_for_player_id(m: &mut Machine) {
+    let (this, _sel, board, player_id): (Id, Sel, Id, Id) = m.args();
+    let player_id = if player_id == NIL { NIL } else { objc::msg(m, player_id, "copy", &[]) };
+    score_init_with_leaderboard(m, this, board, player_id, NIL);
+}
+
+fn score_init_for_player(m: &mut Machine) {
+    let (this, _sel, board, player): (Id, Sel, Id, Id) = m.args();
+    let player_id = player_id_of(m, player);
+    let player = objc::retain(m, player);
+    score_init_with_leaderboard(m, this, board, player_id, player);
+}
+
+fn score_player_id(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = score(m, this).player_id;
+    m.ret_u32(r);
+}
+
+fn score_player(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = score(m, this).player;
+    m.ret_u32(r);
+}
+
+fn report_scores(m: &mut Machine) {
+    let (_cls, _sel, _scores, handler): (Class, Sel, Id, GuestPtr) = m.args();
+    let e = gk_error(m, NOT_AUTHENTICATED);
+    call_block_later(m, handler, &[e]);
+}
+
+fn report_scores_with_challenges(m: &mut Machine) {
+    let (_cls, _sel, _scores, _challenges, handler): (Class, Sel, Id, Id, GuestPtr) = m.args();
+    let e = gk_error(m, NOT_AUTHENTICATED);
+    call_block_later(m, handler, &[e]);
 }
 
 fn score_category(m: &mut Machine) {
@@ -196,7 +278,7 @@ fn report_with_handler(m: &mut Machine) {
 fn score_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.objc.host::<ScoreData>(this) {
-        let all = [d.category, d.date];
+        let all = [d.category, d.date, d.player_id, d.player];
         crate::foundation::util::release_all(m, &all);
     }
     free_object(m, this);
@@ -220,6 +302,40 @@ fn ach_init_with_identifier(m: &mut Machine) {
     let ident = objc::msg(m, ident, "copy", &[]);
     ach(m, this).identifier = ident;
     m.ret_u32(this);
+}
+
+fn ach_init_for_player_id(m: &mut Machine) {
+    let (this, _sel, ident, player_id): (Id, Sel, Id, Id) = m.args();
+    let ident = if ident == NIL { NIL } else { objc::msg(m, ident, "copy", &[]) };
+    let player_id = if player_id == NIL { NIL } else { objc::msg(m, player_id, "copy", &[]) };
+    let a = ach(m, this);
+    a.identifier = ident;
+    a.player_id = player_id;
+    m.ret_u32(this);
+}
+
+fn ach_init_for_player(m: &mut Machine) {
+    let (this, _sel, ident, player): (Id, Sel, Id, Id) = m.args();
+    let ident = if ident == NIL { NIL } else { objc::msg(m, ident, "copy", &[]) };
+    let player_id = player_id_of(m, player);
+    let player = objc::retain(m, player);
+    let a = ach(m, this);
+    a.identifier = ident;
+    a.player_id = player_id;
+    a.player = player;
+    m.ret_u32(this);
+}
+
+fn ach_player_id(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ach(m, this).player_id;
+    m.ret_u32(r);
+}
+
+fn ach_player(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ach(m, this).player;
+    m.ret_u32(r);
 }
 
 fn ach_identifier(m: &mut Machine) {
@@ -295,7 +411,7 @@ fn ach_report_many(m: &mut Machine) {
 fn ach_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.objc.host::<AchievementData>(this) {
-        let all = [d.identifier, d.date];
+        let all = [d.identifier, d.date, d.player_id, d.player];
         crate::foundation::util::release_all(m, &all);
     }
     free_object(m, this);
@@ -319,6 +435,30 @@ fn board_init_with_players(m: &mut Machine) {
     let ids = objc::retain(m, ids);
     board(m, this).player_ids = ids;
     m.ret_u32(this);
+}
+
+fn board_init_with_player_objects(m: &mut Machine) {
+    let (this, _sel, players): (Id, Sel, Id) = m.args();
+    let list = if players == NIL { Vec::new() } else { crate::foundation::array::items_of(m, players) };
+    let mut ids = Vec::new();
+    for p in list {
+        let id = objc::msg(m, p, "playerID", &[]);
+        if id != NIL {
+            ids.push(id);
+        }
+    }
+    let ids = if players == NIL { NIL } else { crate::foundation::array::new_array(m, &ids) };
+    let players = if players == NIL { NIL } else { objc::msg(m, players, "copy", &[]) };
+    let b = board(m, this);
+    b.player_ids = ids;
+    b.players = players;
+    m.ret_u32(this);
+}
+
+fn board_player_ids(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = board(m, this).player_ids;
+    m.ret_u32(r);
 }
 
 fn board_category(m: &mut Machine) {
@@ -393,7 +533,7 @@ fn board_load_leaderboards(m: &mut Machine) {
 fn board_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.objc.host::<LeaderboardData>(this) {
-        let all = [d.category, d.player_ids];
+        let all = [d.category, d.player_ids, d.players];
         crate::foundation::util::release_all(m, &all);
     }
     free_object(m, this);
@@ -1044,24 +1184,31 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setAuthenticateHandler:", set_authenticate_handler),
             ("generateIdentityVerificationSignatureWithCompletionHandler:", identity_signature),
             ("loadFriendsWithCompletionHandler:", load_friends),
+            ("loadFriendPlayersWithCompletionHandler:", load_friend_players),
         ],
     },
     ClassTemplate {
         name: "GKScore",
         superclass: Some("NSObject"),
-        class_methods: &[],
+        class_methods: &[("reportScores:withCompletionHandler:", report_scores), ("reportScores:withEligibleChallenges:withCompletionHandler:", report_scores_with_challenges)],
         instance_methods: &[
             ("init", score_init),
             ("initWithCategory:", score_init_with_category),
+            ("initWithLeaderboardIdentifier:", score_init_with_identifier),
+            ("initWithLeaderboardIdentifier:forPlayer:", score_init_for_player_id),
+            ("initWithLeaderboardIdentifier:player:", score_init_for_player),
             ("category", score_category),
             ("setCategory:", score_set_category),
+            ("leaderboardIdentifier", score_category),
+            ("setLeaderboardIdentifier:", score_set_category),
+            ("player", score_player),
             ("value", score_value),
             ("setValue:", score_set_value),
             ("context", score_context),
             ("setContext:", score_set_context),
             ("date", score_date),
             ("formattedValue", score_formatted),
-            ("playerID", nil_getter),
+            ("playerID", score_player_id),
             ("rank", score_rank),
             ("reportScoreWithCompletionHandler:", report_with_handler),
             ("issueChallengeToPlayers:message:", issue_challenge),
@@ -1081,6 +1228,10 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("init", ach_init),
             ("initWithIdentifier:", ach_init_with_identifier),
+            ("initWithIdentifier:forPlayer:", ach_init_for_player_id),
+            ("initWithIdentifier:player:", ach_init_for_player),
+            ("playerID", ach_player_id),
+            ("player", ach_player),
             ("identifier", ach_identifier),
             ("setIdentifier:", ach_set_identifier),
             ("percentComplete", ach_percent),
@@ -1105,6 +1256,8 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("init", board_init),
             ("initWithPlayerIDs:", board_init_with_players),
+            ("initWithPlayers:", board_init_with_player_objects),
+            ("playerIDs", board_player_ids),
             ("category", board_category),
             ("setCategory:", board_set_category),
             ("identifier", board_category),
@@ -1182,6 +1335,31 @@ mod tests {
         let e = b.read_u32(err);
         assert_eq!(b.msg(e, "code", &[]) as i32, NOT_AUTHENTICATED);
         assert_eq!(b.msg(mtch, "voiceChatWithName:", &[0]), 0);
+    }
+
+    #[test]
+    fn scores_and_achievements_for_players() {
+        let mut b = Bench::new();
+        let board = b.string("com.game.best");
+        let pid = b.string("G:42");
+        let s = b.class_msg("GKScore", "alloc", &[]);
+        let s = b.msg(s, "initWithLeaderboardIdentifier:forPlayer:", &[board, pid]);
+        let ident = b.msg(s, "leaderboardIdentifier", &[]);
+        assert_eq!(b.to_string(ident).as_deref(), Some("com.game.best"));
+        let cat = b.msg(s, "category", &[]);
+        assert_eq!(b.to_string(cat).as_deref(), Some("com.game.best"));
+        let got = b.msg(s, "playerID", &[]);
+        assert_eq!(b.to_string(got).as_deref(), Some("G:42"));
+        assert_ne!(b.msg(s, "date", &[]), 0);
+        let a = b.class_msg("GKAchievement", "alloc", &[]);
+        let a = b.msg(a, "initWithIdentifier:forPlayer:", &[board, pid]);
+        let got = b.msg(a, "playerID", &[]);
+        assert_eq!(b.to_string(got).as_deref(), Some("G:42"));
+        let players = b.class_msg("NSArray", "array", &[]);
+        let l = b.class_msg("GKLeaderboard", "alloc", &[]);
+        let l = b.msg(l, "initWithPlayers:", &[players]);
+        let ids = b.msg(l, "playerIDs", &[]);
+        assert_eq!(b.msg(ids, "count", &[]), 0);
     }
 
     #[test]
