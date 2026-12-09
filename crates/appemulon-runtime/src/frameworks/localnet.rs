@@ -367,6 +367,18 @@ fn ns_addresses(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn ns_get_streams(m: &mut Machine) {
+    let (_this, _sel, input, output): (Id, Sel, GuestPtr, GuestPtr) = m.args();
+    let (r, w) = super::cfsocket::socket_pair(m, input, output, None);
+    let failure = ("kCFErrorDomainCFNetwork".to_string(), NS_NET_SERVICES_NOT_FOUND, format!("The operation couldn’t be completed. (kCFErrorDomainCFNetwork error {NS_NET_SERVICES_NOT_FOUND}.)"));
+    for s in [r, w] {
+        if let Some(st) = m.objc.host_mut::<super::cfsocket::ReadStream>(s) {
+            st.open_error = Some(failure.clone());
+        }
+    }
+    m.ret_bool(true);
+}
+
 fn ns_run_loop(m: &mut Machine) {
     let (_this, _sel, _rl, _mode): (Id, Sel, Id, Id) = m.args();
 }
@@ -661,6 +673,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("publish", ns_publish),
             ("publishWithOptions:", ns_publish_options),
             ("resolveWithTimeout:", ns_resolve),
+            ("getInputStream:outputStream:", ns_get_streams),
             ("stop", ns_stop),
             ("dealloc", ns_dealloc),
         ],
@@ -760,6 +773,19 @@ fn cf_service_create(m: &mut Machine) {
     let cls = objc::class_named(m, "__CFNetService");
     let o = alloc_object(m, cls);
     m.objc.set_host(o, CfNetService { name, kind, domain, client: CfClient::default(), txt: NIL });
+    m.ret_u32(o);
+}
+
+fn cf_service_create_copy(m: &mut Machine) {
+    let (_alloc, s): (GuestPtr, Id) = m.args();
+    let (name, kind, domain, txt) = {
+        let src = cf_service(m, s);
+        (src.name, src.kind, src.domain, src.txt)
+    };
+    let (name, kind, domain, txt) = (copy_or_nil(m, name), copy_or_nil(m, kind), copy_or_nil(m, domain), copy_or_nil(m, txt));
+    let cls = objc::class_named(m, "__CFNetService");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, CfNetService { name, kind, domain, client: CfClient::default(), txt });
     m.ret_u32(o);
 }
 
@@ -1047,6 +1073,7 @@ pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[
     ("_DNSServiceProcessResult", dns_sd_process_result),
     ("_DNSServiceRefDeallocate", dns_sd_ref_deallocate),
     ("_CFNetServiceCreate", cf_service_create),
+    ("_CFNetServiceCreateCopy", cf_service_create_copy),
     ("_CFNetServiceSetClient", cf_service_set_client),
     ("_CFNetServiceRegisterWithOptions", cf_service_register),
     ("_CFNetServiceResolveWithTimeout", cf_service_resolve),

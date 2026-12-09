@@ -46,6 +46,9 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCFNumberFormatterPositiveSuffix", c_kcfnumberformatterpositivesuffix),
     ("_kCFNumberFormatterRoundingIncrement", c_kcfnumberformatterroundingincrement),
     ("_kCFNumberFormatterSecondaryGroupingSize", c_kcfnumberformattersecondarygroupingsize),
+    ("_kCFNumberFormatterUseGroupingSeparator", c_kcfnumberformatterusegroupingseparator),
+    ("_kCFNumberFormatterZeroSymbol", c_kcfnumberformatterzerosymbol),
+    ("_kCFNumberFormatterInternationalCurrencySymbol", c_kcfnumberformatterinternationalcurrencysymbol),
     ("_PHImageResultRequestIDKey", c_phimageresultrequestidkey),
     ("_PHImageManagerMaximumSize", c_phimagemanagermaximumsize),
     ("_kABPersonInstantMessageServiceAIM", c_kabpersoninstantmessageserviceaim),
@@ -846,6 +849,18 @@ fn c_kcfnumberformattergroupingseparator(m: &mut Machine) -> GuestPtr {
 
 fn c_kcfnumberformattergroupingsize(m: &mut Machine) -> GuestPtr {
     string_cell(m, "kCFNumberFormatterGroupingSizeKey")
+}
+
+fn c_kcfnumberformatterusegroupingseparator(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterUseGroupingSeparatorKey")
+}
+
+fn c_kcfnumberformatterzerosymbol(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterZeroSymbolKey")
+}
+
+fn c_kcfnumberformatterinternationalcurrencysymbol(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "kCFNumberFormatterInternationalCurrencySymbolKey")
 }
 
 fn c_kcfnumberformattermaxfractiondigits(m: &mut Machine) -> GuestPtr {

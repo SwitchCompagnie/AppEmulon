@@ -144,6 +144,10 @@ impl Allocator {
         }
     }
 
+    pub fn base(&self) -> GuestPtr {
+        self.base
+    }
+
     pub fn high_water(&self) -> GuestPtr {
         self.bump
     }

@@ -81,11 +81,13 @@ pub struct ReadStream {
     pub tid: u32,
     #[serde(default)]
     pub net: Option<super::cfstream::NetStream>,
+    #[serde(default)]
+    pub open_error: Option<(String, i32, String)>,
 }
 
 impl ReadStream {
     pub(crate) fn new(request: Id, net: Option<super::cfstream::NetStream>) -> ReadStream {
-        ReadStream { request, status: 0, client: None, scheduled: false, error: NIL, pending_error: false, props: Vec::new(), delegate: NIL, tid: 0, net }
+        ReadStream { request, status: 0, client: None, scheduled: false, error: NIL, pending_error: false, props: Vec::new(), delegate: NIL, tid: 0, net, open_error: None }
     }
 }
 
@@ -643,7 +645,10 @@ pub(crate) fn stream_open(m: &mut Machine) {
         m.ret_bool(r);
         return;
     }
-    let e = offline_error(m);
+    let e = match stream(m, s).and_then(|st| st.open_error.clone()) {
+        Some((domain, code, desc)) => crate::foundation::error::new_error(m, &domain, code, &desc),
+        None => offline_error(m),
+    };
     let e = objc::retain(m, e);
     let ok = match stream(m, s) {
         Some(st) => {

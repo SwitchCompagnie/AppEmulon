@@ -575,6 +575,42 @@ fn copy_proxies_for_url(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn pac_result_perform(m: &mut Machine) {
+    let (info,): (GuestPtr,) = m.args();
+    let (cb, client) = (m.mem().read_u32(info), m.mem().read_u32(info + 4));
+    if cb == 0 {
+        return;
+    }
+    let list = no_proxy_list(m);
+    m.call_guest(cb, &[client, list, NIL]);
+    objc::release(m, list);
+}
+
+fn pac_result_release(m: &mut Machine) {
+    let (info,): (GuestPtr,) = m.args();
+    let (client, release) = (m.mem().read_u32(info + 4), m.mem().read_u32(info + 8));
+    if release != 0 && client != 0 {
+        m.call_guest(release, &[client]);
+    }
+    m.heap.free(info);
+}
+
+fn execute_proxy_auto_configuration_url(m: &mut Machine) {
+    let (_pac, _target, cb, ctx): (Id, Id, GuestPtr, GuestPtr) = m.args();
+    let (mut client, retain, release) = if ctx == 0 { (0, 0, 0) } else { (m.mem().read_u32(ctx + 4), m.mem().read_u32(ctx + 8), m.mem().read_u32(ctx + 12)) };
+    if retain != 0 && client != 0 {
+        client = m.call_guest(retain, &[client]).0;
+    }
+    let info = m.heap.alloc(12);
+    for (i, v) in [cb, client, release].into_iter().enumerate() {
+        m.mem_mut().write_u32(info + i as u32 * 4, v);
+    }
+    let perform = super::cfrunloop::callout(m, "CFNetwork PAC result callout", pac_result_perform);
+    let rel = super::cfrunloop::callout(m, "CFNetwork PAC result release", pac_result_release);
+    let src = super::cfrunloop::new_signaled_source(m, info, perform, rel);
+    m.ret_u32(src);
+}
+
 fn copy_proxies_for_pac(m: &mut Machine) {
     let (_script, _url): (Id, Id) = m.args();
     let r = no_proxy_list(m);
@@ -856,6 +892,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFNetworkCopySystemProxySettings", copy_system_proxy_settings),
     ("_CFNetworkCopyProxiesForURL", copy_proxies_for_url),
     ("_CFNetworkCopyProxiesForAutoConfigurationScript", copy_proxies_for_pac),
+    ("_CFNetworkExecuteProxyAutoConfigurationURL", execute_proxy_auto_configuration_url),
     ("_CFHTTPMessageGetTypeID", http_message_type_id),
 ];
 

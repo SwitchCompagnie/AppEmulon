@@ -894,6 +894,16 @@ fn decode_object_of_class(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn awake_after_using_coder(m: &mut Machine) {
+    let (this, _sel, _coder): (Id, Sel, Id) = m.args();
+    m.ret_u32(this);
+}
+
 pub const CATEGORIES: &[CategoryTemplate] = &[
-    CategoryTemplate { class: "NSCoder", class_methods: &[], instance_methods: &[("decodeObjectOfClass:forKey:", decode_object_of_class)] },
+    CategoryTemplate {
+        class: "NSCoder",
+        class_methods: &[],
+        instance_methods: &[("decodeObjectOfClass:forKey:", decode_object_of_class), ("decodeObjectOfClasses:forKey:", decode_object_of_class)],
+    },
+    CategoryTemplate { class: "NSObject", class_methods: &[], instance_methods: &[("awakeAfterUsingCoder:", awake_after_using_coder)] },
 ];

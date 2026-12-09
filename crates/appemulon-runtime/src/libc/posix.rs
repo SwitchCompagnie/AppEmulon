@@ -217,12 +217,20 @@ fn open_path(m: &mut Machine, path: GuestPtr, flags: i32) -> i32 {
     if m.fs.is_dir(&path) && !f.write {
         if let Some(hp) = m.fs.resolve(&path) {
             if let Ok(file) = File::open(&hp.host) {
-                return alloc_fd(m, Fd::File(file));
+                let fd = alloc_fd(m, Fd::File(file));
+                m.fw.libc.fd_paths.insert(fd, hp.host);
+                return fd;
             }
         }
     }
     match open_host(m, &path, &f) {
-        Ok(file) => alloc_fd(m, Fd::File(file)),
+        Ok(file) => {
+            let fd = alloc_fd(m, Fd::File(file));
+            if let Some(hp) = m.fs.resolve(&path) {
+                m.fw.libc.fd_paths.insert(fd, hp.host);
+            }
+            fd
+        }
         Err(e) => {
             set_errno(m, e);
             -1
@@ -233,6 +241,7 @@ fn open_path(m: &mut Machine, path: GuestPtr, flags: i32) -> i32 {
 fn close(m: &mut Machine) {
     let (fd,): (i32,) = m.args();
     if let Some(f) = m.fw.libc.fds.remove(&fd) {
+        m.fw.libc.fd_paths.remove(&fd);
         if let Fd::Socket(SocketState { host: Some(h), .. }) = &f {
             crate::net::sock::close(h);
         }
@@ -308,6 +317,31 @@ fn read(m: &mut Machine) {
         m.mem_mut().write_bytes(buf, &tmp[..r as usize]);
     }
     m.ret_i32(r);
+}
+
+pub fn read_file_range(m: &mut Machine, fd: i32, off: u64, len: Option<u64>) -> Result<Vec<u8>, i32> {
+    match m.fw.libc.fds.get_mut(&fd) {
+        Some(Fd::File(f)) => {
+            let result = (|| -> std::io::Result<Vec<u8>> {
+                let saved = f.stream_position()?;
+                f.seek(SeekFrom::Start(off))?;
+                let mut out = Vec::new();
+                match len {
+                    Some(n) => {
+                        Read::by_ref(f).take(n).read_to_end(&mut out)?;
+                    }
+                    None => {
+                        f.read_to_end(&mut out)?;
+                    }
+                }
+                f.seek(SeekFrom::Start(saved))?;
+                Ok(out)
+            })();
+            result.map_err(|_| 5)
+        }
+        Some(_) => Err(45),
+        None => Err(9),
+    }
 }
 
 fn pread(m: &mut Machine) {

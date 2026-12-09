@@ -12,6 +12,7 @@ const ENOTSOCK: i32 = 38;
 const ENOTCONN: i32 = 57;
 
 const EAGAIN: i32 = 35;
+const EINVAL: i32 = 22;
 
 fn sockaddr_in(m: &mut Machine, ip: [u8; 4]) -> GuestPtr {
     let p = m.heap.alloc(16);
@@ -160,6 +161,75 @@ fn send(m: &mut Machine) {
     m.ret_i32(-1);
 }
 
+fn iovec_bytes(m: &Machine, iov: GuestPtr, count: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    for i in 0..count {
+        let base = m.mem().read_u32(iov + i * 8);
+        let len = m.mem().read_u32(iov + i * 8 + 4);
+        out.extend_from_slice(m.mem().bytes(base, len));
+    }
+    out
+}
+
+fn sendfile(m: &mut Machine) {
+    let (fd, s, offset, len_ptr, hdtr, _flags): (i32, i32, i64, GuestPtr, GuestPtr, i32) = m.args();
+    let fail = |m: &mut Machine, e: i32| {
+        set_errno(m, e);
+        m.ret_i32(-1);
+    };
+    if len_ptr == 0 || offset < 0 {
+        fail(m, EINVAL);
+        return;
+    }
+    let host = crate::net::sock::is_host(m, s);
+    let pair = super::posix::is_socket_pair(m, s);
+    if !host && !pair {
+        let e = if socket_of(m, s).is_some() { ENOTCONN } else { ENOTSOCK };
+        fail(m, e);
+        return;
+    }
+    let want = m.mem().read_u64(len_ptr);
+    let body = match super::posix::read_file_range(m, fd, offset as u64, (want != 0).then_some(want)) {
+        Ok(b) => b,
+        Err(e) => {
+            m.mem_mut().write_u64(len_ptr, 0);
+            fail(m, e);
+            return;
+        }
+    };
+    let mut data = Vec::new();
+    if hdtr != 0 {
+        let (h, hc) = (m.mem().read_u32(hdtr), m.mem().read_u32(hdtr + 4));
+        data.extend(iovec_bytes(m, h, hc));
+    }
+    data.extend_from_slice(&body);
+    if hdtr != 0 {
+        let (t, tc) = (m.mem().read_u32(hdtr + 8), m.mem().read_u32(hdtr + 12));
+        data.extend(iovec_bytes(m, t, tc));
+    }
+    if pair {
+        let r = super::posix::write_fd(m, s, &data);
+        m.mem_mut().write_u64(len_ptr, r.max(0) as u64);
+        m.ret_i32(if r < 0 { -1 } else { 0 });
+        return;
+    }
+    let mut sent = 0usize;
+    while sent < data.len() {
+        let flags = if sent > 0 { MSG_DONTWAIT } else { 0 };
+        match crate::net::sock::send_result(m, s, &data[sent..], flags, None) {
+            Some(Ok(n)) => sent += n,
+            Some(Err(e)) => {
+                m.mem_mut().write_u64(len_ptr, sent as u64);
+                fail(m, e);
+                return;
+            }
+            None => return,
+        }
+    }
+    m.mem_mut().write_u64(len_ptr, sent as u64);
+    m.ret_i32(0);
+}
+
 fn recv(m: &mut Machine) {
     let (fd, buf, len, flags): (i32, GuestPtr, u32, i32) = m.args();
     if crate::net::sock::is_host(m, fd) {
@@ -178,6 +248,7 @@ fn recv(m: &mut Machine) {
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_sendfile", sendfile),
     ("_getifaddrs", getifaddrs),
     ("_freeifaddrs", freeifaddrs),
     ("_bind", bind),

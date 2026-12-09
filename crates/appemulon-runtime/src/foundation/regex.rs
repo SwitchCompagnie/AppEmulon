@@ -34,11 +34,18 @@ struct ResultData {
     kind: u32,
     #[serde(default)]
     payload: Id,
+    #[serde(default)]
+    time_zone: Id,
+    #[serde(default)]
+    duration: f64,
 }
 
-const KIND_ADDRESS: u32 = 1 << 4;
-const KIND_LINK: u32 = 1 << 5;
-const KIND_PHONE: u32 = 1 << 11;
+struct Match {
+    ranges: Vec<(u32, u32)>,
+    detail: Option<super::detector::Detail>,
+}
+
+use super::detector::{KIND_ADDRESS, KIND_DATE, KIND_LINK, KIND_PHONE};
 const KIND_REGEX: u32 = 1 << 10;
 
 fn regex_kind() -> u32 {
@@ -154,7 +161,7 @@ fn text_of(s: String) -> Text {
     Text { s, byte_to_unit, unit_to_byte }
 }
 
-fn find_all(m: &mut Machine, this: Id, string: Id, opts: u32, loc: u32, len: u32, limit: usize) -> Vec<Vec<(u32, u32)>> {
+fn find_all(m: &mut Machine, this: Id, string: Id, opts: u32, loc: u32, len: u32, limit: usize) -> Vec<Match> {
     if string == NIL {
         objc::raise_exception(m, "NSInvalidArgumentException", "-[NSRegularExpression enumerateMatchesInString:options:range:usingBlock:]: nil argument");
     }
@@ -170,6 +177,22 @@ fn find_all(m: &mut Machine, this: Id, string: Id, opts: u32, loc: u32, len: u32
     let b0 = t.unit_to_byte[loc as usize];
     let b1 = t.unit_to_byte[(loc + len) as usize];
     let slice = &t.s[b0..b1];
+    if let Some(types) = super::detector::types_of(m, this) {
+        let (now, offset) = super::detector::context(m);
+        let mut out = Vec::new();
+        for f in super::detector::scan(slice, types, now, offset) {
+            let s = t.byte_to_unit[b0 + f.start];
+            let e = t.byte_to_unit[b0 + f.end];
+            if opts & MATCH_ANCHORED != 0 && s != loc {
+                break;
+            }
+            out.push(Match { ranges: vec![(s, e - s)], detail: Some(f.detail) });
+            if out.len() >= limit {
+                break;
+            }
+        }
+        return out;
+    }
     let Some(d) = m.objc.host::<RegexData>(this) else { return Vec::new() };
     let re = d.re.clone();
     let mut out = Vec::new();
@@ -192,7 +215,7 @@ fn find_all(m: &mut Machine, this: Id, string: Id, opts: u32, loc: u32, len: u32
         if opts & MATCH_ANCHORED != 0 && ranges[0].0 != loc {
             break;
         }
-        out.push(ranges);
+        out.push(Match { ranges, detail: None });
         if out.len() >= limit {
             break;
         }
@@ -200,11 +223,20 @@ fn find_all(m: &mut Machine, this: Id, string: Id, opts: u32, loc: u32, len: u32
     out
 }
 
-fn new_result(m: &mut Machine, regex: Id, ranges: Vec<(u32, u32)>) -> Id {
+fn new_result(m: &mut Machine, regex: Id, mt: Match) -> Id {
     let cls = objc::class_named(m, "NSTextCheckingResult");
     let o = alloc_object(m, cls);
-    let regex = objc::retain(m, regex);
-    m.objc.set_host(o, ResultData { ranges, regex, kind: KIND_REGEX, payload: NIL });
+    let data = match mt.detail {
+        None => {
+            let regex = objc::retain(m, regex);
+            ResultData { ranges: mt.ranges, regex, kind: KIND_REGEX, payload: NIL, time_zone: NIL, duration: 0.0 }
+        }
+        Some(d) => {
+            let (payload, time_zone) = super::detector::payload(m, &d);
+            ResultData { ranges: mt.ranges, regex: NIL, kind: d.kind(), payload, time_zone, duration: 0.0 }
+        }
+    };
+    m.objc.set_host(o, data);
     autorelease(m, o)
 }
 
@@ -232,7 +264,7 @@ fn i_number_of_matches(m: &mut Machine) {
 fn i_range_of_first(m: &mut Machine) {
     let (dest, (this, _sel, s, opts, loc, len)): (GuestPtr, (Id, Sel, Id, u32, u32, u32)) = m.args_stret();
     let all = find_all(m, this, s, opts, loc, len, 1);
-    let (a, b) = all.first().map(|r| r[0]).unwrap_or((NOT_FOUND, 0));
+    let (a, b) = all.first().map(|r| r.ranges[0]).unwrap_or((NOT_FOUND, 0));
     m.mem_mut().write_u32(dest, a);
     m.mem_mut().write_u32(dest + 4, b);
 }
@@ -295,9 +327,9 @@ fn replaced(m: &mut Machine, this: Id, s: Id, opts: u32, loc: u32, len: u32, tem
     let mut out = Vec::new();
     let mut pos = 0usize;
     for r in &all {
-        let (ms, ml) = r[0];
+        let (ms, ml) = r.ranges[0];
         out.extend_from_slice(&units[pos..ms as usize]);
-        out.extend(expand_template(&units, r, &tpl));
+        out.extend(expand_template(&units, &r.ranges, &tpl));
         pos = (ms + ml) as usize;
     }
     out.extend_from_slice(&units[pos..]);
@@ -390,14 +422,47 @@ fn r_number_of_ranges(m: &mut Machine) {
 fn r_type(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let k = m.objc.host::<ResultData>(this).map(|d| d.kind).unwrap_or(KIND_REGEX);
-    m.ret_u32(k);
+    m.ret_u64(k as u64);
 }
 
 fn typed_result(m: &mut Machine, cls: Class, kind: u32, loc: u32, len: u32, payload: Id) -> Id {
     let o = alloc_object(m, cls);
     let copied = if payload == NIL { NIL } else { objc::msg(m, payload, "copy", &[]) };
-    m.objc.set_host(o, ResultData { ranges: vec![(loc, len)], regex: NIL, kind, payload: copied });
+    m.objc.set_host(o, ResultData { ranges: vec![(loc, len)], regex: NIL, kind, payload: copied, time_zone: NIL, duration: 0.0 });
     autorelease(m, o)
+}
+
+fn c_date_result(m: &mut Machine) {
+    let (cls, _sel, loc, len, date): (Class, Sel, u32, u32, Id) = m.args();
+    let r = typed_result(m, cls, KIND_DATE, loc, len, date);
+    m.ret_u32(r);
+}
+
+fn c_date_result_full(m: &mut Machine) {
+    let (cls, _sel, loc, len, date, zone, duration): (Class, Sel, u32, u32, Id, Id, f64) = m.args();
+    let r = typed_result(m, cls, KIND_DATE, loc, len, date);
+    let zone = if zone == NIL { NIL } else { msg(m, zone, "copy", &[]) };
+    if let Some(d) = m.objc.host_mut::<ResultData>(r) {
+        d.time_zone = zone;
+        d.duration = duration;
+    }
+    m.ret_u32(r);
+}
+
+fn r_date(m: &mut Machine) {
+    payload_of(m, KIND_DATE);
+}
+
+fn r_time_zone(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ResultData>(this).map(|d| d.time_zone).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn r_duration(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ResultData>(this).map(|d| d.duration).unwrap_or(0.0);
+    m.ret_f64(r);
 }
 
 fn c_address_result(m: &mut Machine) {
@@ -444,9 +509,10 @@ fn r_regex(m: &mut Machine) {
 
 fn r_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some((r, p)) = m.objc.host::<ResultData>(this).map(|d| (d.regex, d.payload)) {
+    if let Some((r, p, z)) = m.objc.host::<ResultData>(this).map(|d| (d.regex, d.payload, d.time_zone)) {
         objc::release(m, r);
         objc::release(m, p);
+        objc::release(m, z);
     }
     free_object(m, this);
 }
@@ -484,6 +550,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("addressCheckingResultWithRange:components:", c_address_result),
             ("linkCheckingResultWithRange:URL:", c_link_result),
             ("phoneNumberCheckingResultWithRange:phoneNumber:", c_phone_result),
+            ("dateCheckingResultWithRange:date:", c_date_result),
+            ("dateCheckingResultWithRange:date:timeZone:duration:", c_date_result_full),
         ],
         instance_methods: &[
             ("range", r_range),
@@ -494,6 +562,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("addressComponents", r_address_components),
             ("URL", r_url),
             ("phoneNumber", r_phone_number),
+            ("date", r_date),
+            ("timeZone", r_time_zone),
+            ("duration", r_duration),
             ("copyWithZone:", copy_retain),
             ("dealloc", r_dealloc),
         ],

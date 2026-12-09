@@ -32,6 +32,11 @@ fn locale_copy_preferred_languages(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn locale_copy_available_identifiers(m: &mut Machine) {
+    let r = crate::foundation::locale::available_identifiers(m);
+    m.ret_u32(r);
+}
+
 fn locale_get_value(m: &mut Machine) {
     let (locale, key): (Id, Id) = m.args();
     let r = msg(m, locale, "objectForKey:", &[key]);
@@ -80,6 +85,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFLocaleGetValue", locale_get_value),
     ("_CFLocaleGetIdentifier", locale_get_identifier),
     ("_CFLocaleCopyPreferredLanguages", locale_copy_preferred_languages),
+    ("_CFLocaleCopyAvailableLocaleIdentifiers", locale_copy_available_identifiers),
     ("_CFLocaleCreate", locale_create),
 ];
 

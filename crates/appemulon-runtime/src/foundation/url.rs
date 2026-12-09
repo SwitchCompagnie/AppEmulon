@@ -54,22 +54,115 @@ fn url_with_string(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-fn url_with_string_relative(m: &mut Machine) {
-    let (_cls, _sel, s, base): (Class, Sel, Id, Id) = m.args();
+struct Parts<'a> {
+    scheme: Option<&'a str>,
+    authority: Option<&'a str>,
+    path: &'a str,
+    query: Option<&'a str>,
+    fragment: Option<&'a str>,
+}
+
+fn split_url(s: &str) -> Parts<'_> {
+    let (s, fragment) = match s.split_once('#') {
+        Some((a, f)) => (a, Some(f)),
+        None => (s, None),
+    };
+    let (s, query) = match s.split_once('?') {
+        Some((a, q)) => (a, Some(q)),
+        None => (s, None),
+    };
+    let scheme_ok = |x: &str| x.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && x.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+    let (scheme, rest) = match s.find(':') {
+        Some(i) if scheme_ok(&s[..i]) => (Some(&s[..i]), &s[i + 1..]),
+        _ => (None, s),
+    };
+    let (authority, path) = match rest.strip_prefix("//") {
+        Some(r) => {
+            let end = r.find('/').unwrap_or(r.len());
+            (Some(&r[..end]), &r[end..])
+        }
+        None => (None, rest),
+    };
+    Parts { scheme, authority, path, query, fragment }
+}
+
+pub fn resolve_relative(reference: &str, base: &str) -> String {
+    if base.is_empty() {
+        return reference.to_string();
+    }
+    let r = split_url(reference);
+    let b = split_url(base);
+    let (scheme, authority, path, query) = if r.scheme.is_some() {
+        (r.scheme, r.authority, remove_dot_segments(r.path), r.query)
+    } else if r.authority.is_some() {
+        (b.scheme, r.authority, remove_dot_segments(r.path), r.query)
+    } else if r.path.is_empty() {
+        (b.scheme, b.authority, b.path.to_string(), r.query.or(b.query))
+    } else if r.path.starts_with('/') {
+        (b.scheme, b.authority, remove_dot_segments(r.path), r.query)
+    } else {
+        let merged = if b.authority.is_some() && b.path.is_empty() {
+            format!("/{}", r.path)
+        } else {
+            match b.path.rfind('/') {
+                Some(i) => format!("{}{}", &b.path[..=i], r.path),
+                None => r.path.to_string(),
+            }
+        };
+        (b.scheme, b.authority, remove_dot_segments(&merged), r.query)
+    };
+    let mut out = String::new();
+    if let Some(s) = scheme {
+        out.push_str(s);
+        out.push(':');
+    }
+    if let Some(a) = authority {
+        out.push_str("//");
+        out.push_str(a);
+    }
+    out.push_str(&path);
+    if let Some(q) = query {
+        out.push('?');
+        out.push_str(q);
+    }
+    if let Some(f) = r.fragment {
+        out.push('#');
+        out.push_str(f);
+    }
+    out
+}
+
+fn relative_string(m: &mut Machine, s: Id, base: Id) -> Option<String> {
     let text = to_rust(m, s);
     let b = if base == NIL { String::new() } else { url_string(m, base) };
-    let full = if text.contains("://") || b.is_empty() {
-        text
-    } else if text.starts_with('/') {
-        match b.find("://").and_then(|i| b[i + 3..].find('/').map(|j| i + 3 + j)) {
-            Some(end) => format!("{}{text}", &b[..end]),
-            None => format!("{b}{text}"),
-        }
-    } else {
-        format!("{}/{text}", b.rsplit_once('/').map(|x| x.0).unwrap_or(&b))
+    let full = resolve_relative(&text, &b);
+    valid_url(&full).then_some(full)
+}
+
+fn url_with_string_relative(m: &mut Machine) {
+    let (_cls, _sel, s, base): (Class, Sel, Id, Id) = m.args();
+    let r = match relative_string(m, s, base) {
+        Some(full) => new_url(m, &full),
+        None => NIL,
     };
-    let r = if valid_url(&full) { new_url(m, &full) } else { NIL };
     m.ret_u32(r);
+}
+
+fn init_with_string_relative(m: &mut Machine) {
+    let (this, _sel, s, base): (Id, Sel, Id, Id) = m.args();
+    if s == NIL {
+        objc::raise_exception(m, "NSInvalidArgumentException", "*** -[NSURL initWithString:relativeToURL:]: nil string parameter");
+    }
+    match relative_string(m, s, base) {
+        Some(full) => {
+            m.objc.set_host(this, UrlData { s: full });
+            m.ret_u32(this);
+        }
+        None => {
+            free_object(m, this);
+            m.ret_u32(NIL);
+        }
+    }
 }
 
 fn file_url_with_path(m: &mut Machine) {
@@ -1016,6 +1109,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
         instance_methods: &[
             ("initWithString:", init_with_string),
+            ("initWithString:relativeToURL:", init_with_string_relative),
             ("initFileURLWithPath:", init_file_url),
             ("initFileURLWithPath:isDirectory:", init_file_url_dir),
             ("absoluteURL", absolute_url),
@@ -1305,4 +1399,33 @@ fn url_check_reachable(m: &mut Machine) {
         set_error(m, err, 260, "The file couldn't be opened because there is no such file.");
     }
     m.ret_bool(ok);
+}
+
+#[cfg(test)]
+mod relative_tests {
+    use super::resolve_relative;
+
+    #[test]
+    fn resolves_rfc3986_references() {
+        let base = "http://a/b/c/d;p?q";
+        for (r, want) in [
+            ("g", "http://a/b/c/g"),
+            ("./g", "http://a/b/c/g"),
+            ("g/", "http://a/b/c/g/"),
+            ("/g", "http://a/g"),
+            ("//g", "http://g"),
+            ("?y", "http://a/b/c/d;p?y"),
+            ("g?y", "http://a/b/c/g?y"),
+            ("#s", "http://a/b/c/d;p?q#s"),
+            ("", "http://a/b/c/d;p?q"),
+            ("..", "http://a/b/"),
+            ("../g", "http://a/b/g"),
+            ("../../g", "http://a/g"),
+            ("../../../g", "http://a/g"),
+            ("https://x.org/y", "https://x.org/y"),
+        ] {
+            assert_eq!(resolve_relative(r, base), want, "{r}");
+        }
+        assert_eq!(resolve_relative("api/v1", "http://host.com"), "http://host.com/api/v1");
+    }
 }

@@ -152,6 +152,15 @@ fn value_with_bytes_objc_type(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn init_with_bytes_objc_type(m: &mut Machine) {
+    let (this, _sel, p, ty): (Id, Sel, GuestPtr, GuestPtr) = m.args();
+    let t = m.mem().cstr(ty);
+    let size = type_size(t.as_bytes()).max(4);
+    let bytes = m.mem().bytes(p, size).to_vec();
+    m.objc.set_host(this, ValueData { bytes, objc_type: t });
+    m.ret_u32(this);
+}
+
 fn get_value(m: &mut Machine) {
     let (this, _sel, dest): (Id, Sel, GuestPtr) = m.args();
     let b = m.objc.host::<ValueData>(this).map(|d| d.bytes.clone()).unwrap_or_default();
@@ -292,6 +301,7 @@ pub const VALUE_CLASS_METHODS: &[(&str, crate::HostFn)] = &[
 ];
 
 pub const VALUE_INSTANCE_METHODS: &[(&str, crate::HostFn)] = &[
+    ("initWithBytes:objCType:", init_with_bytes_objc_type),
     ("getValue:", get_value),
     ("CGPointValue", cgpoint_value),
     ("CGSizeValue", cgpoint_value),

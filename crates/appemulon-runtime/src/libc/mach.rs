@@ -214,15 +214,152 @@ fn vm_map_page_query(m: &mut Machine) {
     m.ret_i32(KERN_SUCCESS);
 }
 
-fn region_at(m: &Machine, addr: GuestPtr) -> Option<(GuestPtr, u32, u32)> {
-    if let Some(s) = m.dyld.image.segments.iter().find(|s| s.vmsize > 0 && (s.vmaddr..s.vmaddr + s.vmsize).contains(&(addr as u64))) {
-        return Some((s.vmaddr as GuestPtr, s.vmsize as u32, s.prot));
+const VM_MEMORY_MALLOC: u32 = 1;
+const VM_MEMORY_STACK: u32 = 30;
+const SM_COW: u32 = 1;
+const SM_PRIVATE: u32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Region {
+    pub start: GuestPtr,
+    pub end: GuestPtr,
+    pub prot: u32,
+    pub tag: u32,
+    pub image: bool,
+}
+
+fn carve(list: &mut Vec<Region>, s: GuestPtr, e: GuestPtr, f: impl Fn(Region) -> Region) {
+    let mut out = Vec::new();
+    for r in list.drain(..) {
+        if r.end <= s || r.start >= e {
+            out.push(r);
+            continue;
+        }
+        if r.start < s {
+            out.push(Region { end: s, ..r });
+        }
+        out.push(f(Region { start: r.start.max(s), end: r.end.min(e), ..r }));
+        if r.end > e {
+            out.push(Region { start: e, ..r });
+        }
     }
-    if let Some((start, (_, len))) = m.fw.libc.mach.vm_regions.iter().find(|(start, (_, len))| addr >= **start && addr < **start + *len) {
-        return Some((*start, *len, 3));
+    *list = out;
+}
+
+pub fn region_list(base: &[Region], allocations: &[(GuestPtr, GuestPtr)], applied: &[(u32, u32, u32)]) -> Vec<Region> {
+    let mut list: Vec<Region> = base.iter().copied().filter(|r| r.end > r.start).collect();
+    for &(s, e) in allocations {
+        carve(&mut list, s, e, |r| Region { tag: 0, ..r });
     }
-    let page = addr & !(PAGE - 1);
-    m.mem().is_valid(page, PAGE).then_some((page, PAGE, 3))
+    for &(s, e, p) in applied {
+        carve(&mut list, s, e, |r| Region { prot: p, ..r });
+    }
+    list.sort_by_key(|r| r.start);
+    let mut merged: Vec<Region> = Vec::new();
+    for r in list {
+        match merged.last_mut() {
+            Some(l) if l.end == r.start && l.prot == r.prot && l.tag == r.tag && l.image == r.image && !l.image => l.end = r.end,
+            _ => merged.push(r),
+        }
+    }
+    merged
+}
+
+fn memory_map(m: &Machine) -> Vec<Region> {
+    let round = |a: GuestPtr| a.div_ceil(PAGE) * PAGE;
+    let mut base: Vec<Region> = m
+        .dyld
+        .image
+        .segments
+        .iter()
+        .filter(|s| s.vmsize > 0 && s.vmaddr >= PAGE as u64 && s.vmaddr + s.vmsize <= crate::TRAMPOLINE_BASE as u64)
+        .map(|s| Region { start: s.vmaddr as GuestPtr, end: round((s.vmaddr + s.vmsize) as GuestPtr), prot: s.prot, tag: 0, image: true })
+        .collect();
+    base.push(Region { start: crate::TRAMPOLINE_BASE, end: crate::TRAMPOLINE_BASE + crate::TRAMPOLINE_SIZE, prot: 5, tag: 0, image: false });
+    base.push(Region { start: crate::DATA_BASE, end: round(m.data_bump).min(crate::DATA_END), prot: 3, tag: 0, image: false });
+    base.push(Region { start: m.heap.base(), end: round(m.heap.high_water()), prot: 3, tag: VM_MEMORY_MALLOC, image: false });
+    base.push(Region { start: crate::STACK_REGION_BASE, end: round(thread::stack_extent(m)), prot: 3, tag: VM_MEMORY_STACK, image: false });
+    base.push(Region { start: crate::STACK_REGION_END - crate::MAIN_STACK_SIZE - PAGE, end: crate::STACK_REGION_END, prot: 3, tag: VM_MEMORY_STACK, image: false });
+    let allocations: Vec<(GuestPtr, GuestPtr)> = m.fw.libc.mach.vm_regions.iter().map(|(s, (_, len))| (*s, *s + *len)).collect();
+    region_list(&base, &allocations, &m.fw.libc.mach.applied)
+}
+
+fn region_at(m: &Machine, addr: GuestPtr) -> Option<Region> {
+    memory_map(m).into_iter().find(|r| r.end > addr)
+}
+
+fn vm_region_recurse_64(m: &mut Machine) {
+    let (_task, address, size, depth, info, count): (u32, GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let words = m.mem().read_u32(count);
+    if words < 16 {
+        m.ret_i32(KERN_INVALID_ARGUMENT);
+        return;
+    }
+    let addr = m.mem().read_u32(address);
+    let Some(r) = region_at(m, addr) else {
+        m.ret_i32(KERN_INVALID_ADDRESS);
+        return;
+    };
+    let pages = (r.end - r.start) / PAGE;
+    let mut b = [0u8; 76];
+    let mut put = |off: usize, v: u32| b[off..off + 4].copy_from_slice(&v.to_le_bytes());
+    put(0, r.prot);
+    put(4, 7);
+    put(8, 1);
+    put(20, r.tag);
+    put(24, pages);
+    put(40, 1);
+    put(56, r.start >> 12);
+    b[47] = if r.image { SM_COW as u8 } else { SM_PRIVATE as u8 };
+    let n = words.min(19);
+    m.mem_mut().write_bytes(info, &b[..n as usize * 4]);
+    m.mem_mut().write_u32(address, r.start);
+    m.mem_mut().write_u32(size, r.end - r.start);
+    if depth != 0 {
+        m.mem_mut().write_u32(depth, 0);
+    }
+    m.mem_mut().write_u32(count, n);
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn vm_read(m: &mut Machine) {
+    let (_task, addr, size, data, data_count): (u32, GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+    if size == 0 || !m.mem().is_valid(addr, size) {
+        m.ret_i32(KERN_INVALID_ADDRESS);
+        return;
+    }
+    let p = vm_reserve(m, size);
+    m.mem_mut().copy_within(addr, p, size);
+    m.mem_mut().write_u32(data, p);
+    m.mem_mut().write_u32(data_count, size);
+    m.ret_i32(KERN_SUCCESS);
+}
+
+fn vm_remap(m: &mut Machine) {
+    let (_target, target_addr, size, _mask, flags, _src_task, src, copy, cur, max, _inherit): (u32, GuestPtr, u32, u32, u32, u32, GuestPtr, u32, GuestPtr, GuestPtr, u32) = m.args();
+    if flags & 1 == 0 {
+        m.crash("vm_remap at a fixed address (without VM_FLAGS_ANYWHERE) is not implemented");
+    }
+    if copy == 0 {
+        m.crash("vm_remap sharing the source pages (copy = FALSE) is not implemented: guest memory cannot alias two addresses");
+    }
+    let start = src & !(PAGE - 1);
+    let end = (src + size).div_ceil(PAGE) * PAGE;
+    if size == 0 || !m.mem().is_valid(start, end - start) {
+        m.ret_i32(KERN_INVALID_ADDRESS);
+        return;
+    }
+    let prot = region_at(m, start).filter(|r| r.start <= start).map(|r| r.prot).unwrap_or(3);
+    let p = vm_reserve(m, end - start);
+    m.mem_mut().copy_within(start, p, end - start);
+    m.mem_mut().write_u32(target_addr, p + (src - start));
+    if cur != 0 {
+        m.mem_mut().write_u32(cur, prot);
+    }
+    if max != 0 {
+        m.mem_mut().write_u32(max, 7);
+    }
+    m.ret_i32(KERN_SUCCESS);
 }
 
 fn vm_region(m: &mut Machine) {
@@ -237,11 +374,12 @@ fn vm_region(m: &mut Machine) {
         return;
     }
     let addr = m.mem().read_u32(address);
-    let Some((start, len, prot)) = region_at(m, addr) else {
+    let Some(r) = region_at(m, addr) else {
         m.ret_i32(KERN_INVALID_ADDRESS);
         return;
     };
-    let mut v = vec![prot, 7, 1, 0, 0, 0, 0, 0];
+    let (start, len) = (r.start, r.end - r.start);
+    let mut v = vec![r.prot, 7, 1, 0, 0, 0, 0, 0];
     if flavor == VM_REGION_BASIC_INFO_64 {
         v.push(0);
     }
@@ -773,6 +911,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_vm_allocate", vm_allocate),
     ("_vm_map_page_query", vm_map_page_query),
     ("_vm_region", vm_region),
+    ("_vm_region_64", vm_region),
+    ("_vm_region_recurse_64", vm_region_recurse_64),
+    ("_vm_read", vm_read),
+    ("_vm_remap", vm_remap),
     ("_mach_port_type", mach_port_type),
     ("_vm_deallocate", vm_deallocate),
     ("_vm_protect", vm_protect),
@@ -801,6 +943,32 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_task_info", task_info),
     ("_NXGetArchInfoFromCpuType", arch_info_from_cputype),
 ];
+
+#[cfg(test)]
+mod region_tests {
+    use super::{region_list, Region};
+
+    #[test]
+    fn allocations_and_protections_split_regions() {
+        let heap = Region { start: 0x1000_0000, end: 0x1010_0000, prot: 3, tag: 1, image: false };
+        let text = Region { start: 0x4000, end: 0x8000, prot: 5, tag: 0, image: true };
+        let data = Region { start: 0x8000, end: 0x9000, prot: 3, tag: 0, image: true };
+        let list = region_list(&[heap, data, text], &[(0x1002_0000, 0x1003_0000)], &[(0x1004_0000, 0x1004_1000, 1)]);
+        let spans: Vec<(u32, u32, u32, u32)> = list.iter().map(|r| (r.start, r.end, r.prot, r.tag)).collect();
+        assert_eq!(
+            spans,
+            vec![
+                (0x4000, 0x8000, 5, 0),
+                (0x8000, 0x9000, 3, 0),
+                (0x1000_0000, 0x1002_0000, 3, 1),
+                (0x1002_0000, 0x1003_0000, 3, 0),
+                (0x1003_0000, 0x1004_0000, 3, 1),
+                (0x1004_0000, 0x1004_1000, 1, 1),
+                (0x1004_1000, 0x1010_0000, 3, 1),
+            ]
+        );
+    }
+}
 
 #[cfg(test)]
 mod tests {

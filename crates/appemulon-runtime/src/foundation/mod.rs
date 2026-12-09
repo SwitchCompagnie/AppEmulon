@@ -47,6 +47,7 @@ pub mod kvc;
 pub mod orderedset;
 pub mod json;
 pub mod regex;
+pub mod detector;
 pub mod tables;
 pub mod attributed;
 pub mod urlprotocol;
@@ -702,6 +703,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     orderedset::CLASSES,
     json::CLASSES,
     regex::CLASSES,
+    detector::CLASSES,
     tables::CLASSES,
     attributed::CLASSES,
     urlprotocol::CLASSES,

@@ -268,8 +268,34 @@ fn removexattr(m: &mut Machine) {
     }
 }
 
+const ENOTTY: i32 = 25;
+const FSIOC_SYNC_VOLUME: u32 = 0x8004_4101;
+
+fn fsctl(m: &mut Machine) {
+    let (path, request, _data, _options): (GuestPtr, u32, GuestPtr, u32) = m.args();
+    let Some(p) = user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    if !m.fs.is_dir(&p) && !m.fs.resolve(&p).is_some_and(|h| h.host.exists()) {
+        set_errno(m, ENOENT);
+        m.ret_i32(-1);
+        return;
+    }
+    let group = (request >> 8) & 0xff;
+    if request == FSIOC_SYNC_VOLUME {
+        m.ret_i32(0);
+    } else if group == b'h' as u32 || group == b'A' as u32 {
+        m.crash(&format!("fsctl request {request:#x} on {p} is not implemented yet"));
+    } else {
+        set_errno(m, ENOTTY);
+        m.ret_i32(-1);
+    }
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_statfs", statfs),
+    ("_fsctl", fsctl),
     ("_getattrlist", getattrlist),
     ("_fstatfs", fstatfs),
     ("_getfsstat", getfsstat),

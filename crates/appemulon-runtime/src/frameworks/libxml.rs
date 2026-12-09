@@ -5,6 +5,8 @@ use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::collections::HashMap;
 
+pub mod sax;
+
 pub const ELEMENT: u32 = 1;
 pub const ATTRIBUTE: u32 = 2;
 pub const TEXT: u32 = 3;
@@ -72,6 +74,8 @@ pub struct State {
     no_empty_cell: GuestPtr,
     #[serde(default)]
     schema_handlers: HashMap<GuestPtr, (GuestPtr, GuestPtr)>,
+    #[serde(default)]
+    push: HashMap<GuestPtr, sax::PushCtxt>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -2192,6 +2196,14 @@ fn init_parser(_m: &mut Machine) {}
 
 fn reset_last_error(m: &mut Machine) {
     m.fw.libxml.has_error = false;
+    let e = m.fw.libxml.error;
+    if e != 0 {
+        let msg = rd(m, e, 8);
+        if msg != 0 {
+            m.heap.free(msg);
+        }
+        m.mem_mut().fill(e, 0, 52);
+    }
 }
 
 fn get_last_error(m: &mut Machine) {
@@ -2635,6 +2647,9 @@ fn html_parse_document(m: &mut Machine) {
 
 fn html_free_ctxt(m: &mut Machine) {
     let (c,): (GuestPtr,) = m.args();
+    if sax::free_ctxt(m, c) {
+        return;
+    }
     if m.fw.libxml.html_ctxts.remove(&c).is_some() {
         m.heap.free(c);
     }
@@ -2989,7 +3004,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_xmlFreeDtd", free_node_fn),
 ];
 
-pub const DATA: &[(&str, DataFn)] = &[("_xmlFree", free_cell), ("_xmlIndentTreeOutput", indent_tree_output_cell), ("_xmlGenericErrorContext", generic_error_context_cell), ("_xmlSaveNoEmptyTags", no_empty_tags_cell)];
+pub const DATA: &[(&str, DataFn)] = &[("_xmlFree", free_cell), ("_xmlIndentTreeOutput", indent_tree_output_cell), ("_xmlGenericErrorContext", generic_error_context_cell), ("_xmlSaveNoEmptyTags", no_empty_tags_cell), ("_xmlLastError", sax::last_error_cell)];
 
 #[cfg(test)]
 mod tests {

@@ -41,6 +41,12 @@ pub struct Attr {
     pub stack_size: u32,
     pub policy: i32,
     pub priority: i32,
+    #[serde(default = "default_guard_size")]
+    pub guard_size: u32,
+}
+
+fn default_guard_size() -> u32 {
+    0x1000
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -432,7 +438,7 @@ fn once(m: &mut Machine) {
 }
 
 fn attr(m: &mut Machine, a: GuestPtr) -> &mut Attr {
-    m.fw.libc.sync.attrs.entry(a).or_insert(Attr { detached: false, stack_top: 0, stack_size: crate::THREAD_STACK_SIZE, policy: 1, priority: 31 })
+    m.fw.libc.sync.attrs.entry(a).or_insert(Attr { detached: false, stack_top: 0, stack_size: crate::THREAD_STACK_SIZE, policy: 1, priority: 31, guard_size: default_guard_size() })
 }
 
 pub fn attr_of(m: &Machine, a: GuestPtr) -> Option<Attr> {
@@ -525,6 +531,23 @@ fn attr_getstack(m: &mut Machine) {
     let at = *attr(m, a);
     m.mem_mut().write_u32(addr_out, if at.stack_top == 0 { 0 } else { at.stack_top - at.stack_size });
     m.mem_mut().write_u32(size_out, at.stack_size);
+    m.ret_i32(0);
+}
+
+fn attr_setguardsize(m: &mut Machine) {
+    let (a, n): (GuestPtr, u32) = m.args();
+    if n % 0x1000 != 0 {
+        m.ret_i32(EINVAL);
+        return;
+    }
+    attr(m, a).guard_size = n;
+    m.ret_i32(0);
+}
+
+fn attr_getguardsize(m: &mut Machine) {
+    let (a, out): (GuestPtr, GuestPtr) = m.args();
+    let n = attr(m, a).guard_size;
+    m.mem_mut().write_u32(out, n);
     m.ret_i32(0);
 }
 
@@ -800,6 +823,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_pthread_attr_setstackaddr", attr_setstackaddr),
     ("_pthread_attr_getstackaddr", attr_getstackaddr),
     ("_pthread_attr_getstacksize", attr_getstacksize),
+    ("_pthread_attr_setguardsize", attr_setguardsize),
+    ("_pthread_attr_getguardsize", attr_getguardsize),
     ("_pthread_attr_setstack", attr_setstack),
     ("_pthread_attr_getstack", attr_getstack),
     ("_pthread_attr_setschedpolicy", attr_setschedpolicy),

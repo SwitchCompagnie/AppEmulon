@@ -288,6 +288,57 @@ fn get_bytes_range(m: &mut Machine) {
     m.mem_mut().copy_within(p + loc, buf, len);
 }
 
+pub fn find_bytes(hay: &[u8], needle: &[u8], backwards: bool, anchored: bool) -> Option<usize> {
+    if needle.is_empty() || needle.len() > hay.len() {
+        return None;
+    }
+    let last = hay.len() - needle.len();
+    let at = |i: usize| hay[i..i + needle.len()] == *needle;
+    match (backwards, anchored) {
+        (false, true) => at(0).then_some(0),
+        (true, true) => at(last).then_some(last),
+        (false, false) => (0..=last).find(|&i| at(i)),
+        (true, false) => (0..=last).rev().find(|&i| at(i)),
+    }
+}
+
+fn range_of_data(m: &mut Machine) {
+    let (dest, (this, _sel, other, opts, loc, len)): (GuestPtr, (Id, Sel, Id, u32, u32, u32)) = m.args_stret();
+    if other == NIL {
+        objc::raise_exception(m, "NSInvalidArgumentException", "-[NSData rangeOfData:options:range:]: nil data argument");
+    }
+    let (p, l) = ptr_len(m, this);
+    if loc.checked_add(len).is_none_or(|e| e > l) {
+        objc::raise_exception(m, "NSRangeException", &format!("-[NSData rangeOfData:options:range:]: range {{{loc}, {len}}} exceeds data length {l}"));
+    }
+    let hay = m.mem().bytes(p + loc, len).to_vec();
+    let needle = bytes_of(m, other);
+    let (rl, rn) = match find_bytes(&hay, &needle, opts & 1 != 0, opts & 2 != 0) {
+        Some(i) => (loc + i as u32, needle.len() as u32),
+        None => (0x7fff_ffff, 0),
+    };
+    m.mem_mut().write_u32(dest, rl);
+    m.mem_mut().write_u32(dest + 4, rn);
+}
+
+fn enumerate_byte_ranges(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let (p, l) = ptr_len(m, this);
+    let (p, l) = if m.objc.host::<DataData>(this).is_some() {
+        (p, l)
+    } else {
+        (msg(m, this, "bytes", &[]), msg(m, this, "length", &[]))
+    };
+    if l == 0 {
+        return;
+    }
+    let stop = m.heap.alloc(4);
+    m.mem_mut().write_u32(stop, 0);
+    let invoke = m.mem().read_u32(block + 12);
+    m.call_guest(invoke, &[block, p, 0, l, stop]);
+    m.heap.free(stop);
+}
+
 fn subdata_with_range(m: &mut Machine) {
     let (this, _sel, loc, len): (Id, Sel, u32, u32) = m.args();
     let (p, l) = ptr_len(m, this);
@@ -531,6 +582,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("getBytes:length:", get_bytes_length),
             ("getBytes:range:", get_bytes_range),
             ("subdataWithRange:", subdata_with_range),
+            ("rangeOfData:options:range:", range_of_data),
+            ("enumerateByteRangesUsingBlock:", enumerate_byte_ranges),
             ("isEqual:", is_equal),
             ("isEqualToData:", is_equal),
             ("hash", hash),

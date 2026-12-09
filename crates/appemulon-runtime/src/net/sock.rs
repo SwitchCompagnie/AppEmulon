@@ -578,9 +578,16 @@ fn send_now(slot: &Slot, data: &[u8], to: Option<SocketAddr>) -> io::Result<usiz
 }
 
 pub fn send(m: &mut Machine, fd: i32, data: &[u8], flags: i32, to: Option<SocketAddr>) {
+    match send_result(m, fd, data, flags, to) {
+        Some(Ok(n)) => m.ret_i32(n as i32),
+        Some(Err(e)) => fail(m, e),
+        None => {}
+    }
+}
+
+pub fn send_result(m: &mut Machine, fd: i32, data: &[u8], flags: i32, to: Option<SocketAddr>) -> Option<Result<usize, i32>> {
     let Some(h) = host(m, fd) else {
-        fail(m, ENOTSOCK);
-        return;
+        return Some(Err(ENOTSOCK));
     };
     let nonblocking = guest_nonblocking(m, fd) || flags & MSG_DONTWAIT != 0;
     loop {
@@ -597,19 +604,13 @@ pub fn send(m: &mut Machine, fd: i32, data: &[u8], flags: i32, to: Option<Socket
             Err(_) => Err(EBADF),
         };
         match r {
-            Ok(n) => {
-                m.ret_i32(n as i32);
-                return;
-            }
+            Ok(n) => return Some(Ok(n)),
             Err(EAGAIN) if !nonblocking => {
                 if !super::retry_later(m, "send()") {
-                    return;
+                    return None;
                 }
             }
-            Err(e) => {
-                fail(m, e);
-                return;
-            }
+            Err(e) => return Some(Err(e)),
         }
     }
 }

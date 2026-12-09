@@ -23,6 +23,8 @@ pub struct GuestFile {
     pub error: bool,
     pub unget: Vec<u8>,
     pub fd: i32,
+    #[serde(default)]
+    pub orientation: i32,
 }
 
 fn attach_fd(m: &mut Machine, f: GuestPtr, file: &File) -> i32 {
@@ -42,7 +44,7 @@ fn detach_fd(m: &mut Machine, fd: i32) {
 
 fn insert_disk_file(m: &mut Machine, f: GuestPtr, file: File) {
     let fd = attach_fd(m, f, &file);
-    m.fw.libc.files.insert(f, GuestFile { stream: Stream::Disk(file), eof: false, error: false, unget: Vec::new(), fd });
+    m.fw.libc.files.insert(f, GuestFile { stream: Stream::Disk(file), eof: false, error: false, unget: Vec::new(), fd, orientation: 0 });
 }
 
 pub fn ensure_std_files(m: &mut Machine) {
@@ -66,6 +68,7 @@ pub fn ensure_std_files(m: &mut Machine) {
                 error: false,
                 unget: Vec::new(),
                 fd,
+                orientation: 0,
             },
         );
         f
@@ -144,6 +147,7 @@ pub fn replace_stream(m: &mut Machine, f: GuestPtr, file: File) {
     g.eof = false;
     g.error = false;
     g.unget.clear();
+    g.orientation = 0;
 }
 
 pub fn parse_mode(mode: &str) -> Option<OpenFlags> {
@@ -242,7 +246,7 @@ fn fdopen(m: &mut Machine) {
     };
     let f = alloc_file_struct(m);
     m.mem_mut().write_u16(f + 14, fd as u16);
-    m.fw.libc.files.insert(f, GuestFile { stream, eof: false, error: false, unget: Vec::new(), fd });
+    m.fw.libc.files.insert(f, GuestFile { stream, eof: false, error: false, unget: Vec::new(), fd, orientation: 0 });
     m.ret_u32(f);
 }
 
@@ -309,6 +313,7 @@ fn fclose(m: &mut Machine) {
 }
 
 pub fn stream_write(gf: &mut GuestFile, data: &[u8]) -> usize {
+    orient(gf, -1);
     match &mut gf.stream {
         Stream::Disk(file) => match file.write_all(data) {
             Ok(()) => data.len(),
@@ -333,7 +338,24 @@ pub fn stream_write(gf: &mut GuestFile, data: &[u8]) -> usize {
     }
 }
 
+fn orient(gf: &mut GuestFile, o: i32) {
+    if gf.orientation == 0 {
+        gf.orientation = o;
+    }
+}
+
+fn fwide(m: &mut Machine) {
+    let (f, mode): (GuestPtr, i32) = m.args();
+    let gf = file(m, f);
+    if mode != 0 {
+        orient(gf, mode.signum());
+    }
+    let r = gf.orientation;
+    m.ret_i32(r);
+}
+
 fn stream_read(gf: &mut GuestFile, buf: &mut [u8]) -> usize {
+    orient(gf, -1);
     let mut n = 0;
     while n < buf.len() {
         if let Some(b) = gf.unget.pop() {
@@ -651,7 +673,9 @@ fn wprintf(m: &mut Machine) {
     let out = printf::format(m, f.as_bytes(), &mut va, false);
     ensure_std_files(m);
     let sf = m.fw.libc.stdout_file;
-    stream_write(file(m, sf), &out);
+    let gf = file(m, sf);
+    orient(gf, 1);
+    stream_write(gf, &out);
     let n = String::from_utf8_lossy(&out).chars().count();
     m.ret_i32(n as i32);
 }
@@ -804,7 +828,10 @@ fn remove(m: &mut Machine) {
                 std::fs::remove_file(&hp.host)
             };
             match res {
-                Ok(()) => 0,
+                Ok(()) => {
+                    super::dispatch::vnode_event(m, &hp.host, super::dispatch::VNODE_DELETE, None);
+                    0
+                }
                 Err(_) => {
                     super::set_errno(m, 2);
                     -1
@@ -922,7 +949,12 @@ fn rename(m: &mut Machine) {
     };
     let r = match (m.fs.resolve(&a), m.fs.resolve(&b)) {
         (Some(x), Some(y)) if x.writable && y.writable => {
+            let replaced = y.host.exists();
             if std::fs::rename(&x.host, &y.host).is_ok() {
+                if replaced {
+                    super::dispatch::vnode_event(m, &y.host, super::dispatch::VNODE_DELETE, None);
+                }
+                super::dispatch::vnode_event(m, &x.host, super::dispatch::VNODE_RENAME, Some(&y.host));
                 0
             } else {
                 super::set_errno(m, 2);
@@ -945,6 +977,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_fread", fread),
     ("_fwrite", fwrite),
     ("_fputs", fputs),
+    ("_fwide", fwide),
     ("_fputc", fputc),
     ("_putc", fputc),
     ("_puts", puts),
@@ -1020,6 +1053,25 @@ mod wprintf_tests {
         let fmt: Vec<u8> = "\u{e9}=%d\n".chars().chain(std::iter::once('\0')).flat_map(|c| (c as u32).to_le_bytes()).collect();
         let f = b.bytes(&fmt);
         assert_eq!(b.call_u32("_wprintf", &[f, 42]), 5);
+    }
+
+    #[test]
+    fn fwide_reports_and_locks_orientation() {
+        let mut b = Bench::new();
+        let p = format!("{}/tmp/fwide.txt", b.m.fs.guest_home());
+        let path = b.cstr(&p);
+        let w = b.cstr("w");
+        let f = b.call_u32("_fopen", &[path, w]);
+        assert_ne!(f, 0);
+        assert_eq!(b.call_u32("_fwide", &[f, 0]), 0);
+        assert_eq!(b.call_u32("_fwide", &[f, 5]), 1);
+        assert_eq!(b.call_u32("_fwide", &[f, (-1i32) as u32]), 1);
+        assert_eq!(b.call_u32("_fclose", &[f]), 0);
+        let g = b.call_u32("_fopen", &[path, w]);
+        let text = b.cstr("x");
+        b.call_u32("_fputs", &[text, g]);
+        assert_eq!(b.call_u32("_fwide", &[g, 1]) as i32, -1);
+        assert_eq!(b.call_u32("_fclose", &[g]), 0);
     }
 }
 

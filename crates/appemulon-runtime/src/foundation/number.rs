@@ -232,6 +232,10 @@ ctor!(number_with_double, f64, NumberData::Double);
 initer!(init_with_bool, bool, NumberData::Bool);
 initer!(init_with_int, i32, |v| NumberData::Int(v as i64));
 initer!(init_with_uint, u32, |v| NumberData::UInt(v as u64));
+initer!(init_with_char, i8, |v| NumberData::Int(v as i64));
+initer!(init_with_uchar, u8, |v| NumberData::UInt(v as u64));
+initer!(init_with_short, i16, |v| NumberData::Int(v as i64));
+initer!(init_with_ushort, u16, |v| NumberData::UInt(v as u64));
 initer!(init_with_long_long, i64, NumberData::Int);
 initer!(init_with_ulong_long, u64, NumberData::UInt);
 initer!(init_with_float, f32, NumberData::Float);
@@ -534,6 +538,11 @@ const NUMBER_INSTANCE: &[(&str, crate::HostFn)] = &[
     ("initWithInteger:", init_with_int),
     ("initWithUnsignedInt:", init_with_uint),
     ("initWithUnsignedInteger:", init_with_uint),
+    ("initWithUnsignedLong:", init_with_uint),
+    ("initWithChar:", init_with_char),
+    ("initWithUnsignedChar:", init_with_uchar),
+    ("initWithShort:", init_with_short),
+    ("initWithUnsignedShort:", init_with_ushort),
     ("initWithLongLong:", init_with_long_long),
     ("initWithUnsignedLongLong:", init_with_ulong_long),
     ("initWithFloat:", init_with_float),

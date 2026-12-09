@@ -27,6 +27,130 @@ pub struct Source {
     data: u32,
     descriptor: Option<(DescriptorEvent, i32)>,
     level: u32,
+    #[serde(default)]
+    vnode: Option<Vnode>,
+}
+
+pub const VNODE_DELETE: u32 = 0x1;
+const VNODE_WRITE: u32 = 0x2;
+const VNODE_EXTEND: u32 = 0x4;
+const VNODE_ATTRIB: u32 = 0x8;
+const VNODE_LINK: u32 = 0x10;
+pub const VNODE_RENAME: u32 = 0x20;
+const VNODE_REVOKE: u32 = 0x40;
+const VNODE_FUNLOCK: u32 = 0x100;
+const VNODE_POLL: f64 = 0.05;
+
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Snapshot {
+    exists: bool,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    readonly: bool,
+    entries: Option<Vec<String>>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Vnode {
+    fd: i32,
+    path: Option<std::path::PathBuf>,
+    mask: u32,
+    snapshot: Option<Snapshot>,
+    pending: u32,
+    polled: f64,
+}
+
+fn snapshot_of(m: &Machine, v: &Vnode) -> Option<Snapshot> {
+    let meta = match &v.path {
+        Some(p) => std::fs::metadata(p).ok(),
+        None => match m.fw.libc.fds.get(&v.fd) {
+            Some(super::posix::Fd::File(f)) => f.metadata().ok(),
+            _ => None,
+        },
+    };
+    let Some(meta) = meta else {
+        return Some(Snapshot { exists: false, len: 0, modified: None, readonly: false, entries: None });
+    };
+    let entries = match (&v.path, meta.is_dir()) {
+        (Some(p), true) => {
+            let mut names: Vec<String> = std::fs::read_dir(p).ok()?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            Some(names)
+        }
+        _ => None,
+    };
+    Some(Snapshot { exists: true, len: meta.len(), modified: meta.modified().ok(), readonly: meta.permissions().readonly(), entries })
+}
+
+fn snapshot_changes(old: &Snapshot, new: &Snapshot) -> u32 {
+    if old.exists && !new.exists {
+        return VNODE_DELETE;
+    }
+    let mut bits = 0;
+    if new.len > old.len && new.entries.is_none() {
+        bits |= VNODE_WRITE | VNODE_EXTEND;
+    } else if new.len != old.len || new.modified != old.modified || new.entries != old.entries {
+        bits |= VNODE_WRITE;
+    }
+    if new.readonly != old.readonly {
+        bits |= VNODE_ATTRIB;
+    }
+    bits
+}
+
+pub fn vnode_event(m: &mut Machine, host: &std::path::Path, bits: u32, moved_to: Option<&std::path::Path>) {
+    for v in m.fw.libc.dispatch.sources.values_mut().filter_map(|s| s.vnode.as_mut()) {
+        if v.path.as_deref() == Some(host) {
+            v.pending |= bits;
+            if let Some(to) = moved_to {
+                v.path = Some(to.to_path_buf());
+            }
+            if bits & VNODE_DELETE != 0 {
+                v.snapshot = Some(Snapshot { exists: false, len: 0, modified: None, readonly: false, entries: None });
+            }
+        }
+    }
+}
+
+fn poll_vnodes(m: &mut Machine) {
+    let now = m.now_seconds();
+    let watched: Vec<GuestPtr> = m
+        .fw
+        .libc
+        .dispatch
+        .sources
+        .iter()
+        .filter(|(_, x)| !x.cancelled && x.vnode.as_ref().is_some_and(|v| v.pending != 0 || now - v.polled >= VNODE_POLL))
+        .map(|(s, _)| *s)
+        .collect();
+    for s in watched {
+        let due = m.fw.libc.dispatch.sources.get(&s).and_then(|x| x.vnode.as_ref()).is_some_and(|v| now - v.polled >= VNODE_POLL && v.snapshot.as_ref().is_none_or(|o| o.exists));
+        let snap = if due { m.fw.libc.dispatch.sources.get(&s).and_then(|x| x.vnode.as_ref()).and_then(|v| snapshot_of(m, v)) } else { None };
+        let (q, h) = {
+            let Some(x) = m.fw.libc.dispatch.sources.get_mut(&s) else { continue };
+            let ready = x.suspended == 0 && x.handler != 0;
+            let Some(v) = x.vnode.as_mut() else { continue };
+            if due {
+                v.polled = now;
+            }
+            if let Some(new) = snap {
+                if let Some(old) = &v.snapshot {
+                    v.pending |= snapshot_changes(old, &new);
+                }
+                v.snapshot = Some(new);
+            }
+            let fire = v.pending & v.mask;
+            if !ready || fire == 0 {
+                v.pending &= v.mask;
+                continue;
+            }
+            v.pending = 0;
+            x.data = fire;
+            (x.queue, x.handler)
+        };
+        let b = copy_block(m, h);
+        enqueue(m, q, Work::Block(b));
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -84,6 +208,8 @@ pub struct DispatchState {
     pub timer_type: GuestPtr,
     pub read_type: GuestPtr,
     pub write_type: GuestPtr,
+    #[serde(default)]
+    pub vnode_type: GuestPtr,
     pub group_waits: HashMap<u32, f64>,
     pub semaphores: HashMap<GuestPtr, Semaphore>,
     pub sema_waits: HashMap<u32, (GuestPtr, Option<f64>)>,
@@ -970,17 +1096,37 @@ fn write_type(m: &mut Machine) -> GuestPtr {
     m.fw.libc.dispatch.write_type
 }
 
+fn vnode_type(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.dispatch.vnode_type == 0 {
+        m.fw.libc.dispatch.vnode_type = m.alloc_static(16);
+    }
+    m.fw.libc.dispatch.vnode_type
+}
+
 fn source_create(m: &mut Machine) {
-    let (ty, handle, _mask, q): (GuestPtr, u32, u32, GuestPtr) = m.args();
+    let (ty, handle, mask, q): (GuestPtr, u32, u32, GuestPtr) = m.args();
     let d = &m.fw.libc.dispatch;
-    let descriptor = if ty != 0 && ty == d.timer_type {
+    let mut vnode = None;
+    let descriptor = if ty != 0 && ty == d.vnode_type {
+        let fd = handle as i32;
+        let valid = VNODE_DELETE | VNODE_WRITE | VNODE_EXTEND | VNODE_ATTRIB | VNODE_LINK | VNODE_RENAME | VNODE_REVOKE | VNODE_FUNLOCK;
+        if mask & !valid != 0 || !m.fw.libc.fds.contains_key(&fd) {
+            m.ret_u32(0);
+            return;
+        }
+        let mut v = Vnode { fd, path: m.fw.libc.fd_paths.get(&fd).cloned(), mask, snapshot: None, pending: 0, polled: f64::NEG_INFINITY };
+        v.snapshot = snapshot_of(m, &v);
+        v.polled = m.now_seconds();
+        vnode = Some(v);
+        None
+    } else if ty != 0 && ty == d.timer_type {
         None
     } else if ty != 0 && ty == d.read_type {
         Some((DescriptorEvent::Read, handle as i32))
     } else if ty != 0 && ty == d.write_type {
         Some((DescriptorEvent::Write, handle as i32))
     } else {
-        m.crash(&format!("dispatch_source_create with source type {ty:#x} (only TIMER, READ and WRITE sources are implemented)"));
+        m.crash(&format!("dispatch_source_create with source type {ty:#x} (only TIMER, READ, WRITE and VNODE sources are implemented)"));
     };
     if let Some((_, fd)) = descriptor {
         if !m.fw.libc.fds.contains_key(&fd) {
@@ -1004,7 +1150,7 @@ fn source_create(m: &mut Machine) {
     let s = m.alloc_static(16);
     m.mem_mut().fill(s, 0, 16);
     tag(m, s, "OS_dispatch_source");
-    m.fw.libc.dispatch.sources.insert(s, Source { queue: q, handler: 0, next_fire: None, interval: None, suspended: 1, cancelled: false, refcount: 1, cancel_handler: 0, data: 0, descriptor, level: 0 });
+    m.fw.libc.dispatch.sources.insert(s, Source { queue: q, handler: 0, next_fire: None, interval: None, suspended: 1, cancelled: false, refcount: 1, cancel_handler: 0, data: 0, descriptor, level: 0, vnode });
     m.ret_u32(s);
 }
 
@@ -1106,6 +1252,7 @@ fn release_pending(m: &mut Machine, o: GuestPtr) {
 }
 
 pub fn pump(m: &mut Machine) {
+    poll_vnodes(m);
     let now = m.now_seconds();
     let mut i = 0;
     while i < m.fw.libc.dispatch.delayed.len() {
@@ -1276,5 +1423,27 @@ pub const DATA: &[(&str, crate::frameworks::DataFn)] = &[
     ("__dispatch_source_type_timer", timer_type),
     ("__dispatch_source_type_read", read_type),
     ("__dispatch_source_type_write", write_type),
+    ("__dispatch_source_type_vnode", vnode_type),
     ("__dispatch_queue_attr_concurrent", queue_attr_concurrent),
 ];
+
+#[cfg(test)]
+mod vnode_tests {
+    use super::{snapshot_changes, Snapshot, VNODE_ATTRIB, VNODE_DELETE, VNODE_EXTEND, VNODE_WRITE};
+    use std::time::{Duration, SystemTime};
+
+    fn snap(len: u64, secs: u64, readonly: bool, entries: Option<&[&str]>) -> Snapshot {
+        Snapshot { exists: true, len, modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)), readonly, entries: entries.map(|e| e.iter().map(|s| s.to_string()).collect()) }
+    }
+
+    #[test]
+    fn classifies_file_and_directory_changes() {
+        assert_eq!(snapshot_changes(&snap(4, 1, false, None), &snap(9, 2, false, None)), VNODE_WRITE | VNODE_EXTEND);
+        assert_eq!(snapshot_changes(&snap(4, 1, false, None), &snap(4, 2, false, None)), VNODE_WRITE);
+        assert_eq!(snapshot_changes(&snap(4, 1, false, None), &snap(4, 1, true, None)), VNODE_ATTRIB);
+        assert_eq!(snapshot_changes(&snap(4, 1, false, None), &snap(4, 1, false, None)), 0);
+        assert_eq!(snapshot_changes(&snap(0, 1, false, Some(&["a"])), &snap(0, 1, false, Some(&["a", "b"]))), VNODE_WRITE);
+        let gone = Snapshot { exists: false, len: 0, modified: None, readonly: false, entries: None };
+        assert_eq!(snapshot_changes(&snap(4, 1, false, None), &gone), VNODE_DELETE);
+    }
+}

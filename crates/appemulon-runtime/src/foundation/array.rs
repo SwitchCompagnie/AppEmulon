@@ -922,6 +922,30 @@ fn array_objects_at_indexes(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn observed_items(m: &mut Machine, this: Id, set: Id, what: &str) -> Vec<Id> {
+    let items = super::array::items_of(m, this);
+    let s = indexes(m, set);
+    if let Some(bad) = s.iter().find(|i| **i as usize >= items.len()) {
+        let msg_text = format!("-[NSArray {what}]: index {bad} beyond bounds [0 .. {}]", items.len() as i64 - 1);
+        objc::raise_exception(m, "NSRangeException", &msg_text);
+    }
+    s.iter().map(|i| items[*i as usize]).collect()
+}
+
+fn array_add_observer_at_indexes(m: &mut Machine) {
+    let (this, _sel, observer, set, path, options, context): (Id, Sel, Id, Id, Id, u32, u32) = m.args();
+    for o in observed_items(m, this, set, "addObserver:toObjectsAtIndexes:forKeyPath:options:context:") {
+        msg(m, o, "addObserver:forKeyPath:options:context:", &[observer, path, options, context]);
+    }
+}
+
+fn array_remove_observer_at_indexes(m: &mut Machine) {
+    let (this, _sel, observer, set, path): (Id, Sel, Id, Id, Id) = m.args();
+    for o in observed_items(m, this, set, "removeObserver:fromObjectsAtIndexes:forKeyPath:") {
+        msg(m, o, "removeObserver:forKeyPath:", &[observer, path]);
+    }
+}
+
 fn mutable_remove_at_indexes(m: &mut Machine) {
     let (this, _sel, set): (Id, Sel, Id) = m.args();
     let s = indexes(m, set);
@@ -965,6 +989,8 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         class_methods: &[],
         instance_methods: &[
             ("objectsAtIndexes:", array_objects_at_indexes),
+            ("addObserver:toObjectsAtIndexes:forKeyPath:options:context:", array_add_observer_at_indexes),
+            ("removeObserver:fromObjectsAtIndexes:forKeyPath:", array_remove_observer_at_indexes),
             ("initWithArray:copyItems:", array_init_copy_items),
             ("descriptionWithLocale:indent:", description_locale_indent),
         ],

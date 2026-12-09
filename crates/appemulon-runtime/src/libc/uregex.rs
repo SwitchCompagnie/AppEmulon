@@ -486,6 +486,73 @@ fn u_error_name(m: &mut Machine) {
     m.ret_u32(p);
 }
 
+const UTF8_ERROR_VALUES: [i32; 6] = [0x15, 0x9f, 0xffff, 0x10ffff, 0x3ff_ffff, 0x7fff_ffff];
+const UTF8_MIN_LEGAL: [i32; 4] = [0, 0x80, 0x800, 0x10000];
+
+fn is_trail(b: u8) -> bool {
+    b & 0xc0 == 0x80
+}
+
+pub fn utf8_next_safe(s: &[u8], start: usize, lead: i32, strict: i8) -> (i32, usize) {
+    let lb = lead as u8;
+    let count = if lb < 0xf0 {
+        (lb >= 0xc0) as usize + (lb >= 0xe0) as usize
+    } else if lb < 0xfe {
+        3 + (lb >= 0xf8) as usize + (lb >= 0xfc) as usize
+    } else {
+        0
+    };
+    let mut i = start;
+    if start + count > s.len() {
+        while i < s.len() && is_trail(s[i]) {
+            i += 1;
+        }
+        return (if strict >= 0 { UTF8_ERROR_VALUES[i - start] } else { -1 }, i);
+    }
+    if count == 0 {
+        return (if strict >= 0 { UTF8_ERROR_VALUES[0] } else { -1 }, i);
+    }
+    let mut c = lead & ((1 << (6 - count.min(5))) - 1);
+    let mut illegal = count > 3;
+    if !illegal {
+        for k in 0..count {
+            let t = s[i];
+            i += 1;
+            c = (c << 6) | (t & 0x3f) as i32;
+            if k == 0 && count == 3 && c >= 0x110 {
+                illegal = true;
+                break;
+            }
+            illegal |= !is_trail(t);
+        }
+    }
+    let surrogate = (0xd800..=0xdfff).contains(&c);
+    if illegal || (count <= 3 && c < UTF8_MIN_LEGAL[count]) || (surrogate && strict != -2) {
+        let mut left = count;
+        i = start;
+        while left > 0 && i < s.len() && is_trail(s[i]) {
+            i += 1;
+            left -= 1;
+        }
+        return (if strict >= 0 { UTF8_ERROR_VALUES[count - left] } else { -1 }, i);
+    }
+    let nonchar = (0xfdd0..=0xfdef).contains(&c) || (c & 0xfffe == 0xfffe && c <= 0x10ffff);
+    if strict > 0 && nonchar {
+        return (UTF8_ERROR_VALUES[count], i);
+    }
+    (c, i)
+}
+
+fn utf8_next_char_safe_body(m: &mut Machine) {
+    let (s, pi, length, c, strict): (GuestPtr, GuestPtr, i32, i32, i32) = m.args();
+    let i = m.mem().read_u32(pi) as i32;
+    let len = length.max(i).max(0) as u32;
+    let bytes = m.mem().bytes(s, len).to_vec();
+    let (r, next) = utf8_next_safe(&bytes, i.max(0) as usize, c, strict as i8);
+    m.mem_mut().write_u32(pi, next as u32);
+    m.ret_i32(r);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_uregex_open", uregex_open),
     ("_uregex_clone", uregex_clone),
@@ -501,4 +568,25 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_uregex_appendTail", uregex_append_tail),
     ("_u_strlen", u_strlen),
     ("_u_errorName", u_error_name),
+    ("_utf8_nextCharSafeBody", utf8_next_char_safe_body),
 ];
+
+#[cfg(test)]
+mod utf8_tests {
+    use super::utf8_next_safe;
+
+    #[test]
+    fn decodes_and_rejects_like_icu() {
+        let s = "a\u{e9}\u{20ac}\u{1f600}".as_bytes();
+        assert_eq!(utf8_next_safe(s, 2, s[1] as i32, -1), (0xe9, 3));
+        assert_eq!(utf8_next_safe(s, 4, s[3] as i32, -1), (0x20ac, 6));
+        assert_eq!(utf8_next_safe(s, 7, s[6] as i32, -1), (0x1f600, 10));
+        assert_eq!(utf8_next_safe(&[0xc0, 0x80], 1, 0xc0, -1), (-1, 2));
+        assert_eq!(utf8_next_safe(&[0xe2, 0x82], 1, 0xe2, 0), (0x9f, 2));
+        assert_eq!(utf8_next_safe(&[0xed, 0xa0, 0x80], 1, 0xed, -1), (-1, 3));
+        assert_eq!(utf8_next_safe(&[0xed, 0xa0, 0x80], 1, 0xed, -2), (0xd800, 3));
+        assert_eq!(utf8_next_safe(&[0xef, 0xbf, 0xbf], 1, 0xef, 1), (0xffff, 3));
+        assert_eq!(utf8_next_safe(&[0x80, 0x41], 1, 0x80, -1), (-1, 1));
+        assert_eq!(utf8_next_safe(&[0xe2, 0x41, 0x41], 1, 0xe2, -1), (-1, 1));
+    }
+}

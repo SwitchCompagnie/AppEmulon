@@ -88,6 +88,24 @@ pub struct State {
     pub(crate) streams: Vec<Id>,
     pub(crate) sockets: Vec<Id>,
     pub stopped_threads: std::collections::HashSet<u32>,
+    #[serde(default, with = "crate::savestate::static_keys")]
+    pub(crate) tramps: HashMap<&'static str, GuestPtr>,
+}
+
+pub fn callout(m: &mut Machine, name: &'static str, f: HostFn) -> GuestPtr {
+    if let Some(p) = m.fw.cf3.tramps.get(name) {
+        return *p;
+    }
+    let p = crate::dyld::host_fn_trampoline(m, name, f);
+    m.fw.cf3.tramps.insert(name, p);
+    p
+}
+
+pub fn new_signaled_source(m: &mut Machine, info: GuestPtr, perform: GuestPtr, release: GuestPtr) -> Id {
+    let cls = objc::class_named(m, "__CFRunLoopSource");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, SourceData { info, perform, schedule: 0, cancel: 0, release, signaled: true, valid: true, scheduled: Vec::new() });
+    o
 }
 
 fn source_create(m: &mut Machine) {

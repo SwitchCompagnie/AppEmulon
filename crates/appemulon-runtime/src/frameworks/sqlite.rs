@@ -147,6 +147,10 @@ pub struct State {
     pub values: HashMap<GuestPtr, *mut ffi::sqlite3_value>,
     #[serde(skip)]
     pub value_bufs: Vec<Vec<GuestPtr>>,
+    #[serde(default)]
+    pub traces: HashMap<GuestPtr, (GuestPtr, GuestPtr)>,
+    #[serde(skip)]
+    pub traced: std::collections::HashSet<GuestPtr>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -309,6 +313,8 @@ fn sqlite3_close(m: &mut Machine) {
         m.ret_i32(ffi::SQLITE_MISUSE);
         return;
     };
+    m.fw.sqlite.traces.remove(&h);
+    m.fw.sqlite.traced.remove(&h);
     let rc = {
         let _active = vfs::enter(m);
         unsafe { ffi::sqlite3_close(db.raw) }
@@ -399,6 +405,9 @@ fn sqlite3_step(m: &mut Machine) {
     if m.fw.sqlite.stmts.get(&h).is_some_and(|s| s.needs_reset) {
         m.ret_i32(ffi::SQLITE_MISUSE);
         return;
+    }
+    if let Some(db) = m.fw.sqlite.stmts.get(&h).map(|s| s.db) {
+        arm_trace(m, db);
     }
     let rc = {
         let _active = vfs::enter(m);
@@ -492,6 +501,44 @@ fn sqlite3_sql(m: &mut Machine) {
 
 fn db_raw(m: &Machine, h: GuestPtr) -> Option<*mut ffi::sqlite3> {
     m.fw.sqlite.dbs.get(&h).map(|d| d.raw)
+}
+
+unsafe extern "C" fn trace_trampoline(arg: *mut std::os::raw::c_void, sql: *const std::os::raw::c_char) {
+    let Some(m) = vfs::machine() else { return };
+    let db = arg as usize as GuestPtr;
+    let Some(&(callback, user)) = m.fw.sqlite.traces.get(&db) else { return };
+    let text = if sql.is_null() { Vec::new() } else { CStr::from_ptr(sql).to_bytes().to_vec() };
+    let buf = m.heap.alloc(text.len() as u32 + 1);
+    m.mem_mut().write_cstr(buf, &text);
+    m.call_guest(callback, &[user, buf]);
+    m.heap.free(buf);
+}
+
+fn arm_trace(m: &mut Machine, h: GuestPtr) {
+    if !m.fw.sqlite.traces.contains_key(&h) || m.fw.sqlite.traced.contains(&h) {
+        return;
+    }
+    if let Some(raw) = db_raw(m, h) {
+        unsafe { ffi::sqlite3_trace(raw, Some(trace_trampoline), h as usize as *mut std::os::raw::c_void) };
+        m.fw.sqlite.traced.insert(h);
+    }
+}
+
+fn sqlite3_trace(m: &mut Machine) {
+    let (h, callback, user): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let Some(raw) = db_raw(m, h) else {
+        m.ret_u32(0);
+        return;
+    };
+    let previous = if callback == 0 { m.fw.sqlite.traces.remove(&h) } else { m.fw.sqlite.traces.insert(h, (callback, user)) };
+    if callback == 0 {
+        unsafe { ffi::sqlite3_trace(raw, None, std::ptr::null_mut()) };
+        m.fw.sqlite.traced.remove(&h);
+    } else {
+        m.fw.sqlite.traced.remove(&h);
+        arm_trace(m, h);
+    }
+    m.ret_u32(previous.map(|p| p.1).unwrap_or(0));
 }
 
 fn sqlite3_bind_int64(m: &mut Machine) {
@@ -734,6 +781,7 @@ fn sqlite3_exec(m: &mut Machine) {
     };
     let s = CString::new(m.mem().cstr_bytes(sql).to_vec()).unwrap_or_default();
     let mut err: *mut std::os::raw::c_char = std::ptr::null_mut();
+    arm_trace(m, h);
     let _active = vfs::enter(m);
     let rc = if callback == 0 {
         unsafe { ffi::sqlite3_exec(raw, s.as_ptr(), None, std::ptr::null_mut(), &mut err) }
@@ -1030,6 +1078,7 @@ fn sqlite3_get_table(m: &mut Machine) {
         return;
     };
     let s = CString::new(m.mem().cstr_bytes(sql).to_vec()).unwrap_or_default();
+    arm_trace(m, h);
     let mut table: *mut *mut std::os::raw::c_char = std::ptr::null_mut();
     let mut rows = 0;
     let mut cols = 0;
@@ -1127,6 +1176,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_sqlite3_open_v2", sqlite3_open_v2),
     ("_sqlite3_open", sqlite3_open),
     ("_sqlite3_busy_timeout", sqlite3_busy_timeout),
+    ("_sqlite3_trace", sqlite3_trace),
     ("_sqlite3_last_insert_rowid", sqlite3_last_insert_rowid),
     ("_sqlite3_bind_blob", sqlite3_bind_blob),
     ("_sqlite3_column_bytes", sqlite3_column_bytes),

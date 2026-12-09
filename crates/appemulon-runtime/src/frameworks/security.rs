@@ -10,6 +10,12 @@ const ERR_SUCCESS: i32 = 0;
 const ERR_PARAM: i32 = -50;
 const ERR_DUPLICATE: i32 = -25299;
 const ERR_NOT_FOUND: i32 = -25300;
+const ERR_AUTH_FAILED: i32 = -25293;
+const ERR_BAD_REQ: i32 = -909;
+const ACCESSIBILITIES: &[&str] = &["dk", "ak", "ck", "dku", "aku", "cku", "akpu"];
+const AC_USER_AUTH: u32 = 1 | 2 | 8 | 16 | 1 << 31;
+const AC_VALID: u32 = AC_USER_AUTH | 1 << 14 | 1 << 15 | 1 << 30;
+const ASSOCIATED_DOMAINS: &str = "com.apple.developer.associated-domains";
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
@@ -50,11 +56,34 @@ fn is_control(key: &str) -> bool {
     key.starts_with("r_") || key.starts_with("m_") || key.starts_with("u_")
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct AccessControlData {
+    protection: String,
+    flags: u32,
+}
+
 fn dict_arg(m: &mut Machine, d: Id) -> Option<Dictionary> {
-    if d == NIL {
+    if d == NIL || !objc::is_kind_of(m, d, "NSDictionary") {
         return None;
     }
-    to_plist(m, d).and_then(|v| v.into_dictionary())
+    let mut out = Dictionary::new();
+    for (k, v) in crate::foundation::dictionary::entries(m, d) {
+        if !objc::is_kind_of(m, k, "NSString") {
+            return None;
+        }
+        let key = to_rust(m, k);
+        let val = match m.objc.host::<AccessControlData>(v) {
+            Some(a) => Value::Dictionary(Dictionary::from_iter([("prot".to_string(), Value::String(a.protection.clone())), ("flags".to_string(), Value::Integer(a.flags.into()))])),
+            None => to_plist(m, v)?,
+        };
+        out.insert(key, val);
+    }
+    Some(out)
+}
+
+fn access_control_parts(v: &Value) -> Option<(String, u32)> {
+    let d = v.as_dictionary()?;
+    Some((d.get("prot")?.as_string()?.to_string(), d.get("flags")?.as_unsigned_integer()? as u32))
 }
 
 fn primary_keys(class: &str) -> &'static [&'static str] {
@@ -519,6 +548,17 @@ fn item_add(m: &mut Machine) {
         }
     };
     let mut d = d;
+    if let Some(ac) = d.get("accc") {
+        let Some((prot, flags)) = access_control_parts(ac).filter(|_| !d.contains_key("pdmn")) else {
+            m.ret_i32(ERR_PARAM);
+            return;
+        };
+        if flags & AC_USER_AUTH != 0 {
+            m.ret_i32(ERR_AUTH_FAILED);
+            return;
+        }
+        d.insert("pdmn".to_string(), Value::String(prot));
+    }
     if !d.contains_key("agrp") {
         if let Some(g) = m.bundle.keychain_access_group() {
             d.insert("agrp".to_string(), Value::String(g));
@@ -782,6 +822,38 @@ sec_constants! {
     k_auth_html_form => "form",
     k_protocol_afp => "afp ",
     k_protocol_appletalk => "atlk",
+    k_protocol_ftp => "ftp ",
+    k_protocol_ftp_account => "ftpa",
+    k_protocol_http => "http",
+    k_protocol_irc => "irc ",
+    k_protocol_nntp => "nntp",
+    k_protocol_pop3 => "pop3",
+    k_protocol_smtp => "smtp",
+    k_protocol_socks => "sox ",
+    k_protocol_imap => "imap",
+    k_protocol_ldap => "ldap",
+    k_protocol_telnet => "teln",
+    k_protocol_ssh => "ssh ",
+    k_protocol_ftps => "ftps",
+    k_protocol_https => "htps",
+    k_protocol_http_proxy => "htpx",
+    k_protocol_https_proxy => "htsx",
+    k_protocol_ftp_proxy => "ftpx",
+    k_protocol_smb => "smb ",
+    k_protocol_rtsp => "rtsp",
+    k_protocol_rtsp_proxy => "rtsx",
+    k_protocol_daap => "daap",
+    k_protocol_eppc => "eppc",
+    k_protocol_ipp => "ipp ",
+    k_protocol_nntps => "ntps",
+    k_protocol_ldaps => "ldps",
+    k_protocol_telnets => "tels",
+    k_protocol_imaps => "imps",
+    k_protocol_ircs => "ircs",
+    k_protocol_pop3s => "pops",
+    k_protocol_cifs => "cifs",
+    k_access_control => "accc",
+    k_shared_password => "spwd",
     k_import_passphrase => "passphrase",
     k_import_identity => "identity",
 }
@@ -989,7 +1061,119 @@ fn key_generate_pair(m: &mut Machine) {
     m.ret_i32(ERR_SUCCESS);
 }
 
+fn osstatus_error(m: &mut Machine, code: i32, desc: &str) -> Id {
+    crate::foundation::error::new_error(m, "NSOSStatusErrorDomain", code, desc)
+}
+
+fn access_control_create(m: &mut Machine) {
+    let (_alloc, protection, flags, error): (GuestPtr, Id, u32, GuestPtr) = m.args();
+    let prot = if protection != NIL && objc::is_kind_of(m, protection, "NSString") { Some(to_rust(m, protection)) } else { None };
+    let failure = match &prot {
+        Some(p) if ACCESSIBILITIES.contains(&p.as_str()) => (flags & !AC_VALID != 0).then(|| format!("SecAccessControl: invalid flags {flags:#x}")),
+        Some(p) => Some(format!("SecAccessControl: invalid protection {p}")),
+        None => Some("SecAccessControl: invalid protection".to_string()),
+    };
+    if let Some(desc) = failure {
+        if error != 0 {
+            let e = osstatus_error(m, ERR_PARAM, &desc);
+            let e = objc::retain(m, e);
+            m.mem_mut().write_u32(error, e);
+        }
+        m.ret_u32(NIL);
+        return;
+    }
+    let cls = objc::class_named(m, "SecAccessControl");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, AccessControlData { protection: prot.unwrap_or_default(), flags });
+    m.ret_u32(o);
+}
+
+fn web_credential_domains(m: &Machine) -> Vec<(String, Option<u16>)> {
+    let Some(e) = m.bundle.entitlements() else {
+        return Vec::new();
+    };
+    let Some(Value::Array(list)) = e.get(ASSOCIATED_DOMAINS) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|v| v.as_string())
+        .filter_map(|s| s.strip_prefix("webcredentials:"))
+        .map(|s| s.split('?').next().unwrap_or(s))
+        .map(|s| match s.rsplit_once(':') {
+            Some((h, p)) if p.parse::<u16>().is_ok() => (h.to_ascii_lowercase(), p.parse().ok()),
+            _ => (s.to_ascii_lowercase(), None),
+        })
+        .collect()
+}
+
+fn entitled_for(domains: &[(String, Option<u16>)], fqdn: &str) -> bool {
+    let (host, port) = match fqdn.rsplit_once(':') {
+        Some((h, p)) if p.parse::<u16>().is_ok() => (h.to_ascii_lowercase(), p.parse().ok()),
+        _ => (fqdn.to_ascii_lowercase(), None),
+    };
+    domains.iter().any(|(d, p)| {
+        let host_ok = match d.strip_prefix("*.") {
+            Some(base) => host == base || host.ends_with(&format!(".{base}")),
+            None => *d == host,
+        };
+        host_ok && *p == port
+    })
+}
+
+fn web_credential_error(m: &mut Machine, fqdn: Option<&str>) -> Id {
+    let domains = web_credential_domains(m);
+    match fqdn {
+        Some(f) if !entitled_for(&domains, f) => osstatus_error(m, ERR_BAD_REQ, &format!("{f} not found in {ASSOCIATED_DOMAINS} entitlement")),
+        None if domains.is_empty() => osstatus_error(m, ERR_BAD_REQ, &format!("no webcredentials domains in {ASSOCIATED_DOMAINS} entitlement")),
+        Some(f) => osstatus_error(m, ERR_AUTH_FAILED, &format!("{f} is not an approved web credentials domain for this app")),
+        None => osstatus_error(m, ERR_NOT_FOUND, "no matching shared web credentials"),
+    }
+}
+
+fn add_shared_web_credential(m: &mut Machine) {
+    let (fqdn, _account, _password, completion): (Id, Id, Id, GuestPtr) = m.args();
+    let f = if fqdn == NIL { None } else { Some(to_rust(m, fqdn)) };
+    let err = match f {
+        None => osstatus_error(m, ERR_PARAM, "No fqdn present"),
+        Some(f) => web_credential_error(m, Some(&f)),
+    };
+    crate::foundation::runloop::call_block_later(m, completion, &[err]);
+}
+
+fn request_shared_web_credential(m: &mut Machine) {
+    let (fqdn, _account, completion): (Id, Id, GuestPtr) = m.args();
+    let f = if fqdn == NIL { None } else { Some(to_rust(m, fqdn)) };
+    let err = web_credential_error(m, f.as_deref());
+    crate::foundation::runloop::call_block_later(m, completion, &[NIL, err]);
+}
+
+pub fn shared_web_password(mut next: impl FnMut() -> u32) -> String {
+    const LOWER: &[u8] = b"abcdefghkmnopqrstuvwxyz";
+    const UPPER: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const DIGITS: &[u8] = b"3456789";
+    let all: Vec<u8> = [LOWER, UPPER, DIGITS].concat();
+    let mut chars: Vec<u8> = (0..12).map(|_| all[next() as usize % all.len()]).collect();
+    let upper = next() as usize % 12;
+    let mut digit = next() as usize % 11;
+    if digit >= upper {
+        digit += 1;
+    }
+    chars[upper] = UPPER[next() as usize % UPPER.len()];
+    chars[digit] = DIGITS[next() as usize % DIGITS.len()];
+    chars.chunks(3).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("-")
+}
+
+fn create_shared_web_credential_password(m: &mut Machine) {
+    let pw = shared_web_password(|| crate::libc::stdlib::arc4_next(m));
+    let r = new_string(m, &pw);
+    m.ret_u32(r);
+}
+
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_SecAccessControlCreateWithFlags", access_control_create),
+    ("_SecAddSharedWebCredential", add_shared_web_credential),
+    ("_SecRequestSharedWebCredential", request_shared_web_credential),
+    ("_SecCreateSharedWebCredentialPassword", create_shared_web_credential_password),
     ("_SecCertificateCopySubjectSummary", certificate_copy_subject_summary),
     ("_SecKeyGeneratePair", key_generate_pair),
     ("_SecKeyEncrypt", key_encrypt),
@@ -1088,10 +1272,78 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kSecAttrAuthenticationTypeHTMLForm", k_auth_html_form),
     ("_kSecAttrProtocolAFP", k_protocol_afp),
     ("_kSecAttrProtocolAppleTalk", k_protocol_appletalk),
+    ("_kSecAttrProtocolFTP", k_protocol_ftp),
+    ("_kSecAttrProtocolFTPAccount", k_protocol_ftp_account),
+    ("_kSecAttrProtocolHTTP", k_protocol_http),
+    ("_kSecAttrProtocolIRC", k_protocol_irc),
+    ("_kSecAttrProtocolNNTP", k_protocol_nntp),
+    ("_kSecAttrProtocolPOP3", k_protocol_pop3),
+    ("_kSecAttrProtocolSMTP", k_protocol_smtp),
+    ("_kSecAttrProtocolSOCKS", k_protocol_socks),
+    ("_kSecAttrProtocolIMAP", k_protocol_imap),
+    ("_kSecAttrProtocolLDAP", k_protocol_ldap),
+    ("_kSecAttrProtocolTelnet", k_protocol_telnet),
+    ("_kSecAttrProtocolSSH", k_protocol_ssh),
+    ("_kSecAttrProtocolFTPS", k_protocol_ftps),
+    ("_kSecAttrProtocolHTTPS", k_protocol_https),
+    ("_kSecAttrProtocolHTTPProxy", k_protocol_http_proxy),
+    ("_kSecAttrProtocolHTTPSProxy", k_protocol_https_proxy),
+    ("_kSecAttrProtocolFTPProxy", k_protocol_ftp_proxy),
+    ("_kSecAttrProtocolSMB", k_protocol_smb),
+    ("_kSecAttrProtocolRTSP", k_protocol_rtsp),
+    ("_kSecAttrProtocolRTSPProxy", k_protocol_rtsp_proxy),
+    ("_kSecAttrProtocolDAAP", k_protocol_daap),
+    ("_kSecAttrProtocolEPPC", k_protocol_eppc),
+    ("_kSecAttrProtocolIPP", k_protocol_ipp),
+    ("_kSecAttrProtocolNNTPS", k_protocol_nntps),
+    ("_kSecAttrProtocolLDAPS", k_protocol_ldaps),
+    ("_kSecAttrProtocolTelnetS", k_protocol_telnets),
+    ("_kSecAttrProtocolIMAPS", k_protocol_imaps),
+    ("_kSecAttrProtocolIRCS", k_protocol_ircs),
+    ("_kSecAttrProtocolPOP3S", k_protocol_pop3s),
+    ("_kSecAttrProtocolCIFS", k_protocol_cifs),
+    ("_kSecAttrAccessControl", k_access_control),
+    ("_kSecSharedPassword", k_shared_password),
     ("_kSecImportExportPassphrase", k_import_passphrase),
     ("_kSecImportItemIdentity", k_import_identity),
 ];
 
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "SecKey", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "SecAccessControl", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::shared_web_password;
+
+    #[test]
+    fn shared_password_has_four_groups_with_upper_and_digit() {
+        let mut n = 0u32;
+        let pw = shared_web_password(|| {
+            n = n.wrapping_mul(1103515245).wrapping_add(12345);
+            n >> 8
+        });
+        assert_eq!(pw.len(), 15);
+        assert_eq!(pw.split('-').count(), 4);
+        assert!(pw.split('-').all(|g| g.len() == 3));
+        assert!(pw.chars().any(|c| c.is_ascii_uppercase()));
+        assert!(pw.chars().any(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn access_control_validates_protection_and_flags() {
+        let mut b = crate::testbench::Bench::new();
+        let err = b.alloc(4);
+        let ak = b.string("ak");
+        let ac = b.call_u32("_SecAccessControlCreateWithFlags", &[0, ak, 1, err]);
+        assert_ne!(ac, 0);
+        let bogus = b.string("nope");
+        b.write(err, &[0; 4]);
+        assert_eq!(b.call_u32("_SecAccessControlCreateWithFlags", &[0, bogus, 0, err]), 0);
+        let e = b.read_u32(err);
+        assert_ne!(e, 0);
+        assert_eq!(b.msg(e, "code", &[]) as i32, -50);
+        assert_eq!(b.call_u32("_SecAccessControlCreateWithFlags", &[0, ak, 1 << 5, 0]), 0);
+    }
+}

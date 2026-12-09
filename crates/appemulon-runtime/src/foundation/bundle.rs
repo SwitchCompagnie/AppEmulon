@@ -405,6 +405,12 @@ fn url_for_resource(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn url_for_resource_subdirectory(m: &mut Machine) {
+    let (this, _sel, name, ext, dir): (Id, Sel, Id, Id, Id) = m.args();
+    let r = resource_url(m, this, name, ext, dir);
+    m.ret_u32(r);
+}
+
 pub fn resource_url(m: &mut Machine, bundle: Id, name: Id, ext: Id, dir: Id) -> Id {
     if name == NIL {
         return NIL;
@@ -680,6 +686,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("pathForResource:ofType:inDirectory:forLocalization:", path_for_resource_for_localization),
         ("pathsForResourcesOfType:inDirectory:", paths_for_resources_of_type),
         ("URLForResource:withExtension:", url_for_resource),
+        ("URLForResource:withExtension:subdirectory:", url_for_resource_subdirectory),
         ("infoDictionary", info_dictionary_m),
         ("localizedInfoDictionary", info_dictionary_m),
         ("objectForInfoDictionaryKey:", object_for_info_key),

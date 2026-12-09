@@ -34,6 +34,38 @@ fn response_init(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+pub fn content_type_parts(value: &str) -> (Option<String>, Option<String>) {
+    let mut parts = value.split(';');
+    let mime = parts.next().map(|t| t.trim().to_ascii_lowercase()).filter(|t| !t.is_empty());
+    let charset = parts.find_map(|p| {
+        let (k, v) = p.split_once('=')?;
+        k.trim().eq_ignore_ascii_case("charset").then(|| v.trim().trim_matches('"').to_string())
+    });
+    (mime, charset)
+}
+
+fn http_response_init(m: &mut Machine) {
+    let (this, _sel, url, status, _version, fields): (Id, Sel, Id, i32, Id, Id) = m.args();
+    let pairs = if fields == NIL { Vec::new() } else { super::dictionary::entries(m, fields) };
+    let mut content_type = None;
+    let mut length = -1i64;
+    for (k, v) in pairs {
+        let key = to_rust(m, k);
+        if key.eq_ignore_ascii_case("Content-Type") {
+            content_type = Some(to_rust(m, v));
+        } else if key.eq_ignore_ascii_case("Content-Length") {
+            length = to_rust(m, v).trim().parse().unwrap_or(-1);
+        }
+    }
+    let (mime, charset) = content_type.as_deref().map(content_type_parts).unwrap_or((None, None));
+    let url = objc::retain(m, url);
+    let mime = mime.map(|t| super::string::new_string(m, &t)).unwrap_or(NIL);
+    let encoding = charset.map(|t| super::string::new_string(m, &t)).unwrap_or(NIL);
+    let headers = if fields == NIL { super::dictionary::new_dict(m, &[]) } else { msg(m, fields, "copy", &[]) };
+    m.objc.set_host(this, ResponseData { url, mime, length, encoding, status, headers });
+    m.ret_u32(this);
+}
+
 fn response_url(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = response(m, this).map(|d| d.url).unwrap_or(NIL);
@@ -178,7 +210,22 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate {
         class: "NSHTTPURLResponse",
         class_methods: &[("localizedStringForStatusCode:", localized_status)],
-        instance_methods: &[("statusCode", http_status), ("allHeaderFields", http_headers)],
+        instance_methods: &[
+            ("statusCode", http_status),
+            ("allHeaderFields", http_headers),
+            ("initWithURL:statusCode:HTTPVersion:headerFields:", http_response_init),
+        ],
     },
     CategoryTemplate { class: "NSMutableURLRequest", class_methods: &[], instance_methods: &[("setAllHTTPHeaderFields:", set_all_headers)] },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::content_type_parts;
+
+    #[test]
+    fn splits_content_type() {
+        assert_eq!(content_type_parts("Text/HTML; charset=\"UTF-8\""), (Some("text/html".into()), Some("UTF-8".into())));
+        assert_eq!(content_type_parts("application/json"), (Some("application/json".into()), None));
+    }
+}

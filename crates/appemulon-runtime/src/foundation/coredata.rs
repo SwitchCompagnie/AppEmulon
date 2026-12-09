@@ -115,6 +115,7 @@ num_prop!(fr_limit, fr_set_limit, "fetchLimit", 0);
 num_prop!(fr_offset, fr_set_offset, "fetchOffset", 0);
 num_prop!(fr_faults, fr_set_faults, "returnsObjectsAsFaults", 1);
 num_prop!(fr_batch, fr_set_batch, "fetchBatchSize", 0);
+num_prop!(fr_includes_values, fr_set_includes_values, "includesPropertyValues", 1);
 obj_prop!(ps_url, ps_set_url, "URL", true);
 obj_prop!(ps_type, ps_set_type, "type", true);
 obj_prop!(ps_options, ps_set_options, "options", true);
@@ -1447,6 +1448,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setReturnsObjectsAsFaults:", fr_set_faults),
             ("fetchBatchSize", fr_batch),
             ("setFetchBatchSize:", fr_set_batch),
+            ("includesPropertyValues", fr_includes_values),
+            ("setIncludesPropertyValues:", fr_set_includes_values),
             ("setEntityName:", fr_set_entity_name),
             ("dealloc", bag_dealloc),
         ],

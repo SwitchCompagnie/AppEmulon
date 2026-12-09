@@ -676,6 +676,11 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("stringWithFileSystemRepresentation:length:", string_with_fs_representation),
             ("URLForUbiquityContainerIdentifier:", fm_no_ubiquity),
             ("ubiquityIdentityToken", fm_no_ubiquity_token),
+            ("evictUbiquitousItemAtURL:error:", fm_evict_ubiquitous),
+            ("startDownloadingUbiquitousItemAtURL:error:", fm_start_downloading_ubiquitous),
+            ("setUbiquitous:itemAtURL:destinationURL:error:", fm_set_ubiquitous),
+            ("fileSystemAttributesAtPath:", fm_file_system_attributes),
+            ("movePath:toPath:handler:", fm_move_path_handler),
         ],
     },
 ];
@@ -739,6 +744,59 @@ fn fm_set_attributes(m: &mut Machine) {
 fn fm_no_ubiquity(m: &mut Machine) {
     let (_this, _sel, _ident): (Id, Sel, Id) = m.args();
     m.ret_u32(NIL);
+}
+
+fn ubiquity_failure(m: &mut Machine, url: Id, err: GuestPtr) {
+    let on_disk = url != NIL && msg(m, url, "isFileURL", &[]) & 0xff != 0 && {
+        let p = msg(m, url, "path", &[]);
+        let p = to_rust(m, p);
+        exists(m, &p).is_some()
+    };
+    if on_disk {
+        set_error(m, err, 4353, "The file isn't in iCloud: no iCloud account is available.");
+    } else {
+        set_error(m, err, 4, "The file doesn't exist.");
+    }
+    m.ret_bool(false);
+}
+
+fn fm_evict_ubiquitous(m: &mut Machine) {
+    let (_this, _sel, url, err): (Id, Sel, Id, GuestPtr) = m.args();
+    ubiquity_failure(m, url, err);
+}
+
+fn fm_start_downloading_ubiquitous(m: &mut Machine) {
+    let (_this, _sel, url, err): (Id, Sel, Id, GuestPtr) = m.args();
+    ubiquity_failure(m, url, err);
+}
+
+fn fm_set_ubiquitous(m: &mut Machine) {
+    let (_this, _sel, _flag, url, _dest, err): (Id, Sel, bool, Id, Id, GuestPtr) = m.args();
+    ubiquity_failure(m, url, err);
+}
+
+fn fm_file_system_attributes(m: &mut Machine) {
+    let (this, _sel, path): (Id, Sel, Id) = m.args();
+    let r = msg(m, this, "attributesOfFileSystemForPath:error:", &[path, 0]);
+    m.ret_u32(r);
+}
+
+fn fm_move_path_handler(m: &mut Machine) {
+    let (this, _sel, from, to, handler): (Id, Sel, Id, Id, Id) = m.args();
+    if objc::responds_to(m, handler, "fileManager:willProcessPath:") {
+        msg(m, handler, "fileManager:willProcessPath:", &[this, from]);
+    }
+    let ok = msg(m, this, "moveItemAtPath:toPath:error:", &[from, to, 0]) & 0xff != 0;
+    if !ok && objc::responds_to(m, handler, "fileManager:shouldProceedAfterError:") {
+        let path_key = super::string::get_or_constant(m, "Path");
+        let to_key = super::string::get_or_constant(m, "ToPath");
+        let error_key = super::string::get_or_constant(m, "Error");
+        let reason = new_autoreleased(m, "Move failed");
+        let info = super::dictionary::new_dict(m, &[(path_key, from), (to_key, to), (error_key, reason)]);
+        msg(m, handler, "fileManager:shouldProceedAfterError:", &[this, info]);
+        objc::release(m, info);
+    }
+    m.ret_bool(ok);
 }
 
 fn fm_no_ubiquity_token(m: &mut Machine) {

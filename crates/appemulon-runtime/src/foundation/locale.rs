@@ -52,6 +52,59 @@ fn preferred_languages(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+pub const AVAILABLE_LOCALES: &[&str] = &[
+    "af", "af_ZA", "am", "am_ET", "ar", "ar_AE", "ar_BH", "ar_DZ", "ar_EG", "ar_IQ", "ar_JO", "ar_KW", "ar_LB", "ar_LY", "ar_MA", "ar_OM", "ar_QA",
+    "ar_SA", "ar_SD", "ar_SY", "ar_TN", "ar_YE", "az", "az_AZ", "be", "be_BY", "bg", "bg_BG", "bn", "bn_BD", "bn_IN", "bs", "bs_BA", "ca", "ca_ES",
+    "cs", "cs_CZ", "cy", "cy_GB", "da", "da_DK", "de", "de_AT", "de_BE", "de_CH", "de_DE", "de_LI", "de_LU", "el", "el_CY", "el_GR", "en", "en_AU",
+    "en_BE", "en_BW", "en_BZ", "en_CA", "en_GB", "en_HK", "en_IE", "en_IN", "en_JM", "en_MT", "en_NA", "en_NZ", "en_PH", "en_PK", "en_SG", "en_TT",
+    "en_US", "en_US_POSIX", "en_ZA", "en_ZW", "es", "es_AR", "es_BO", "es_CL", "es_CO", "es_CR", "es_DO", "es_EC", "es_ES", "es_GT", "es_HN",
+    "es_MX", "es_NI", "es_PA", "es_PE", "es_PR", "es_PY", "es_SV", "es_US", "es_UY", "es_VE", "et", "et_EE", "eu", "eu_ES", "fa", "fa_AF", "fa_IR",
+    "fi", "fi_FI", "fil", "fil_PH", "fo", "fo_FO", "fr", "fr_BE", "fr_CA", "fr_CH", "fr_FR", "fr_LU", "fr_MC", "fr_SN", "ga", "ga_IE", "gl",
+    "gl_ES", "gu", "gu_IN", "he", "he_IL", "hi", "hi_IN", "hr", "hr_HR", "hu", "hu_HU", "hy", "hy_AM", "id", "id_ID", "is", "is_IS", "it", "it_CH",
+    "it_IT", "ja", "ja_JP", "ka", "ka_GE", "kk", "kk_KZ", "km", "km_KH", "kn", "kn_IN", "ko", "ko_KR", "lo", "lo_LA", "lt", "lt_LT", "lv", "lv_LV",
+    "mk", "mk_MK", "ml", "ml_IN", "mn", "mn_MN", "mr", "mr_IN", "ms", "ms_BN", "ms_MY", "mt", "mt_MT", "my", "my_MM", "nb", "nb_NO", "ne", "ne_NP",
+    "nl", "nl_BE", "nl_NL", "nn", "nn_NO", "pa", "pa_IN", "pl", "pl_PL", "ps", "ps_AF", "pt", "pt_AO", "pt_BR", "pt_MZ", "pt_PT", "ro", "ro_MD",
+    "ro_RO", "ru", "ru_RU", "ru_UA", "si", "si_LK", "sk", "sk_SK", "sl", "sl_SI", "sq", "sq_AL", "sr", "sr_Cyrl", "sr_Cyrl_RS", "sr_Latn",
+    "sr_Latn_RS", "sv", "sv_FI", "sv_SE", "sw", "sw_KE", "sw_TZ", "ta", "ta_IN", "ta_LK", "te", "te_IN", "th", "th_TH", "tr", "tr_TR", "uk", "uk_UA",
+    "ur", "ur_IN", "ur_PK", "uz", "uz_UZ", "vi", "vi_VN", "zh", "zh_Hans", "zh_Hans_CN", "zh_Hans_SG", "zh_Hant", "zh_Hant_HK", "zh_Hant_MO",
+    "zh_Hant_TW", "zu", "zu_ZA",
+];
+
+const RTL_LANGUAGES: &[&str] = &["ar", "he", "iw", "fa", "ur", "ps", "yi", "ji", "sd", "ug", "dv", "syr", "ckb", "ks"];
+
+pub fn language_direction(lang: &str) -> u32 {
+    let base = lang.split('@').next().unwrap_or("").replace('-', "_");
+    let mut parts = base.split('_');
+    let code = parts.next().unwrap_or("").to_ascii_lowercase();
+    let rtl = match parts.next().filter(|p| p.len() == 4) {
+        Some(script) => matches!(script, "Arab" | "Hebr" | "Thaa" | "Syrc" | "Nkoo" | "Adlm" | "Rohg"),
+        None => RTL_LANGUAGES.contains(&code.as_str()),
+    };
+    if rtl { 2 } else { 1 }
+}
+
+fn character_direction(m: &mut Machine) {
+    let (_cls, _sel, lang): (Class, Sel, Id) = m.args();
+    let l = if lang == NIL { String::new() } else { to_rust(m, lang) };
+    m.ret_u32(language_direction(&l));
+}
+
+fn line_direction(m: &mut Machine) {
+    let (_cls, _sel, _lang): (Class, Sel, Id) = m.args();
+    m.ret_u32(3);
+}
+
+pub fn available_identifiers(m: &mut Machine) -> Id {
+    let items: Vec<Id> = AVAILABLE_LOCALES.iter().map(|l| new_autoreleased(m, l)).collect();
+    super::array::new_array(m, &items)
+}
+
+fn available_locale_identifiers(m: &mut Machine) {
+    let a = available_identifiers(m);
+    let r = autorelease(m, a);
+    m.ret_u32(r);
+}
+
 fn identifier_components(id: &str) -> Vec<(&'static str, String)> {
     let base = id.split('@').next().unwrap_or("");
     let mut parts = base.split(['_', '-']).filter(|p| !p.is_empty());
@@ -432,6 +485,26 @@ pub struct FormatterData {
     positive: Option<(String, String)>,
     negative: Option<(String, String)>,
     padding: Option<(u32, char, usize)>,
+    #[serde(default)]
+    grouping_separator: Option<String>,
+    #[serde(default)]
+    grouping_size: Option<usize>,
+    #[serde(default)]
+    always_decimal: bool,
+    #[serde(default)]
+    international_symbol: Option<String>,
+    #[serde(default)]
+    zero_symbol: Option<String>,
+}
+
+impl FormatterData {
+    fn separator(&self) -> &str {
+        self.grouping_separator.as_deref().unwrap_or(",")
+    }
+
+    fn size(&self) -> usize {
+        self.grouping_size.unwrap_or(3)
+    }
 }
 
 pub fn cf_property(m: &mut Machine, f: Id, key: &str) -> Result<Id, String> {
@@ -441,14 +514,20 @@ pub fn cf_property(m: &mut Machine, f: Id, key: &str) -> Result<Id, String> {
     let int = |m: &mut Machine, v: i64| super::number::new_number(m, NumberData::Int(v));
     let text = |m: &mut Machine, s: &str| super::string::new_string(m, s);
     let (min_f, max_f, min_i, code, symbol, grouping, pos, neg) = (d.min_fraction, d.max_fraction, d.min_integer, d.currency_code.clone(), d.currency_symbol.clone(), d.uses_grouping, d.positive.clone(), d.negative.clone());
+    let (sep, size, zero, intl) = (d.separator().to_string(), d.size(), d.zero_symbol.clone(), d.international_symbol.clone().unwrap_or_else(|| d.currency_code.clone()));
     Ok(match key {
         "kCFNumberFormatterMinFractionDigitsKey" => int(m, min_f as i64),
         "kCFNumberFormatterMaxFractionDigitsKey" => int(m, max_f as i64),
         "kCFNumberFormatterMinIntegerDigitsKey" => int(m, min_i as i64),
-        "kCFNumberFormatterGroupingSizeKey" => int(m, 3),
+        "kCFNumberFormatterGroupingSizeKey" => int(m, size as i64),
         "kCFNumberFormatterSecondaryGroupingSizeKey" => int(m, 0),
         "kCFNumberFormatterDecimalSeparatorKey" | "kCFNumberFormatterCurrencyDecimalSeparatorKey" => text(m, "."),
-        "kCFNumberFormatterGroupingSeparatorKey" | "kCFNumberFormatterCurrencyGroupingSeparatorKey" => text(m, ","),
+        "kCFNumberFormatterGroupingSeparatorKey" | "kCFNumberFormatterCurrencyGroupingSeparatorKey" => text(m, &sep),
+        "kCFNumberFormatterZeroSymbolKey" => match zero {
+            Some(z) => text(m, &z),
+            None => NIL,
+        },
+        "kCFNumberFormatterInternationalCurrencySymbolKey" => text(m, &intl),
         "kCFNumberFormatterMinusSignKey" => text(m, "-"),
         "kCFNumberFormatterCurrencyCodeKey" => text(m, &code),
         "kCFNumberFormatterCurrencySymbolKey" => text(m, symbol.as_deref().unwrap_or("$")),
@@ -479,8 +558,10 @@ pub fn cf_set_property(m: &mut Machine, f: Id, key: &str, value: Id) -> Result<(
         ("kCFNumberFormatterNegativePrefixKey", _, Some(t)) => d.negative = Some((t, d.negative.clone().map(|p| p.1).unwrap_or_default())),
         ("kCFNumberFormatterNegativeSuffixKey", _, Some(t)) => d.negative = Some((d.negative.clone().map(|p| p.0).unwrap_or_else(|| "-".into()), t)),
         ("kCFNumberFormatterDecimalSeparatorKey" | "kCFNumberFormatterCurrencyDecimalSeparatorKey", _, Some(t)) if t == "." => {}
-        ("kCFNumberFormatterGroupingSeparatorKey" | "kCFNumberFormatterCurrencyGroupingSeparatorKey", _, Some(t)) if t == "," => {}
-        ("kCFNumberFormatterGroupingSizeKey", Some(v), _) if v == 3.0 => {}
+        ("kCFNumberFormatterGroupingSeparatorKey" | "kCFNumberFormatterCurrencyGroupingSeparatorKey", _, Some(t)) => d.grouping_separator = Some(t),
+        ("kCFNumberFormatterGroupingSizeKey", Some(v), _) if v >= 0.0 => d.grouping_size = Some(v as usize),
+        ("kCFNumberFormatterZeroSymbolKey", _, t) => d.zero_symbol = t,
+        ("kCFNumberFormatterInternationalCurrencySymbolKey", _, Some(t)) => d.international_symbol = Some(t),
         (k, _, _) => return Err(format!("CFNumberFormatterSetProperty({k}) with this value is not implemented yet")),
     }
     Ok(())
@@ -502,6 +583,11 @@ fn formatter_init(m: &mut Machine) {
             positive: None,
             negative: None,
             padding: None,
+            grouping_separator: None,
+            grouping_size: None,
+            always_decimal: false,
+            international_symbol: None,
+            zero_symbol: None,
         },
     );
     m.ret_u32(this);
@@ -673,19 +759,124 @@ fn set_locale(m: &mut Machine) {
     let (_this, _sel, _loc): (Id, Sel, Id) = m.args();
 }
 
-fn group(int_part: &str) -> String {
+fn group(int_part: &str, sep: &str, size: usize) -> String {
+    if size == 0 {
+        return int_part.to_string();
+    }
     let mut out = String::new();
     let len = int_part.len();
     for (i, c) in int_part.chars().enumerate() {
-        if i > 0 && (len - i) % 3 == 0 {
-            out.push(',');
+        if i > 0 && (len - i) % size == 0 {
+            out.push_str(sep);
         }
         out.push(c);
     }
     out
 }
 
+fn positive_format(d: &FormatterData) -> String {
+    let size = d.size();
+    let int = if d.uses_grouping && size > 0 {
+        let n = (size + 1).max(d.min_integer);
+        let mut p: String = (0..n).map(|i| if i >= n - d.min_integer { '0' } else { '#' }).collect();
+        p.insert(n - size, ',');
+        p
+    } else if d.min_integer == 0 {
+        "#".to_string()
+    } else {
+        "0".repeat(d.min_integer)
+    };
+    let minf = d.min_fraction.max(0) as usize;
+    let maxf = (d.max_fraction.max(0) as usize).max(minf);
+    let frac = if maxf > 0 {
+        format!(".{}{}", "0".repeat(minf), "#".repeat(maxf - minf))
+    } else if d.always_decimal {
+        ".".to_string()
+    } else {
+        String::new()
+    };
+    let (pre, suf) = match (&d.positive, d.style) {
+        (Some((p, s)), _) => (p.clone(), s.clone()),
+        (None, 2) => ("\u{a4}".to_string(), String::new()),
+        (None, 3) => (String::new(), "%".to_string()),
+        _ => (String::new(), String::new()),
+    };
+    format!("{pre}{int}{frac}{suf}")
+}
+
+fn get_positive_format(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = m.objc.host::<FormatterData>(this).map(positive_format).unwrap_or_default();
+    let r = new_autoreleased(m, &s);
+    m.ret_u32(r);
+}
+
+fn formatter_text(m: &mut Machine, f: impl FnOnce(&FormatterData) -> Option<String>) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let s = m.objc.host::<FormatterData>(this).and_then(f);
+    let r = match s {
+        Some(s) => new_autoreleased(m, &s),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn get_international_currency_symbol(m: &mut Machine) {
+    formatter_text(m, |d| Some(d.international_symbol.clone().unwrap_or_else(|| d.currency_code.clone())));
+}
+
+fn set_international_currency_symbol(m: &mut Machine) {
+    let s: Id = crate::arg(m, 2);
+    let sym = if s == NIL { None } else { Some(to_rust(m, s)) };
+    with_formatter(m, |d| d.international_symbol = sym);
+}
+
+fn get_grouping_separator(m: &mut Machine) {
+    formatter_text(m, |d| Some(d.separator().to_string()));
+}
+
+fn set_grouping_separator(m: &mut Machine) {
+    let s: Id = crate::arg(m, 2);
+    let sep = if s == NIL { None } else { Some(to_rust(m, s)) };
+    with_formatter(m, |d| d.grouping_separator = sep);
+}
+
+fn get_grouping_size(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<FormatterData>(this).map(|d| d.size()).unwrap_or(3) as u32;
+    m.ret_u32(r);
+}
+
+fn set_grouping_size(m: &mut Machine) {
+    let v: u32 = crate::arg(m, 2);
+    with_formatter(m, |d| d.grouping_size = Some(v as usize));
+}
+
+fn get_always_shows_decimal(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<FormatterData>(this).is_some_and(|d| d.always_decimal);
+    m.ret_u32(r as u32);
+}
+
+fn set_always_shows_decimal(m: &mut Machine) {
+    let v: bool = crate::arg(m, 2);
+    with_formatter(m, |d| d.always_decimal = v);
+}
+
+fn get_zero_symbol(m: &mut Machine) {
+    formatter_text(m, |d| d.zero_symbol.clone());
+}
+
+fn set_zero_symbol(m: &mut Machine) {
+    let s: Id = crate::arg(m, 2);
+    let z = if s == NIL { None } else { Some(to_rust(m, s)) };
+    with_formatter(m, |d| d.zero_symbol = z);
+}
+
 fn format_number(d: &FormatterData, v: f64) -> String {
+    if let (Some(z), true) = (&d.zero_symbol, v == 0.0) {
+        return z.clone();
+    }
     let maxf = d.max_fraction.max(d.min_fraction).max(0) as usize;
     let mut s = format!("{:.*}", maxf, v.abs());
     if s.contains('.') {
@@ -702,7 +893,8 @@ fn format_number(d: &FormatterData, v: f64) -> String {
         None => (s.clone(), String::new()),
     };
     let ip = if ip == "0" && d.min_integer == 0 { String::new() } else { format!("{ip:0>width$}", width = d.min_integer) };
-    let ip = if d.uses_grouping { group(&ip) } else { ip };
+    let ip = if d.uses_grouping { group(&ip, d.separator(), d.size()) } else { ip };
+    let fp = if fp.is_empty() && d.always_decimal { ".".to_string() } else { fp };
     let body = format!("{ip}{fp}");
     let sign = if v < 0.0 { "-" } else { "" };
     if let Some((pre, suf)) = &d.positive {
@@ -722,7 +914,7 @@ fn format_number(d: &FormatterData, v: f64) -> String {
             });
             format!("{sign}{sym}{body}")
         }
-        3 => format!("{sign}{}%", group(&format!("{:.0}", v.abs() * 100.0))),
+        3 => format!("{sign}{}%", group(&format!("{:.0}", v.abs() * 100.0), d.separator(), d.size())),
         _ => format!("{sign}{body}"),
     }
 }
@@ -753,8 +945,9 @@ fn string_from_number(m: &mut Machine) {
 }
 
 fn number_from_string(m: &mut Machine) {
-    let (_this, _sel, s): (Id, Sel, Id) = m.args();
-    let t: String = to_rust(m, s).chars().filter(|c| *c != ',' && *c != '$').collect();
+    let (this, _sel, s): (Id, Sel, Id) = m.args();
+    let sep = m.objc.host::<FormatterData>(this).map(|d| d.separator().to_string()).unwrap_or_else(|| ",".into());
+    let t: String = to_rust(m, s).replace(&sep, "").chars().filter(|c| *c != '$').collect();
     let (v, n) = crate::libc::parse_float_prefix(t.trim().as_bytes());
     let r = if n == 0 || n != t.trim().len() {
         NIL
@@ -775,6 +968,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("systemLocale", current_locale),
             ("autoupdatingCurrentLocale", current_locale),
             ("preferredLanguages", preferred_languages),
+            ("characterDirectionForLanguage:", character_direction),
+            ("lineDirectionForLanguage:", line_direction),
+            ("availableLocaleIdentifiers", available_locale_identifiers),
             ("componentsFromLocaleIdentifier:", components_from_identifier),
             ("canonicalLocaleIdentifierFromString:", canonical_locale_identifier),
         ],
@@ -861,6 +1057,17 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setUsesGroupingSeparator:", set_uses_grouping),
             ("setCurrencyCode:", set_currency_code),
             ("setCurrencySymbol:", set_currency_symbol),
+            ("positiveFormat", get_positive_format),
+            ("internationalCurrencySymbol", get_international_currency_symbol),
+            ("setInternationalCurrencySymbol:", set_international_currency_symbol),
+            ("groupingSeparator", get_grouping_separator),
+            ("setGroupingSeparator:", set_grouping_separator),
+            ("groupingSize", get_grouping_size),
+            ("setGroupingSize:", set_grouping_size),
+            ("alwaysShowsDecimalSeparator", get_always_shows_decimal),
+            ("setAlwaysShowsDecimalSeparator:", set_always_shows_decimal),
+            ("zeroSymbol", get_zero_symbol),
+            ("setZeroSymbol:", set_zero_symbol),
             ("setLocale:", set_locale),
             ("stringFromNumber:", string_from_number),
             ("stringForObjectValue:", string_for_object_value),
@@ -880,3 +1087,59 @@ fn locale_with_identifier(m: &mut Machine) {
 pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate { class: "NSLocale", class_methods: &[("localeWithLocaleIdentifier:", locale_with_identifier)], instance_methods: &[] },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::{format_number, positive_format, FormatterData};
+
+    fn decimal() -> FormatterData {
+        FormatterData {
+            style: 1,
+            min_fraction: 0,
+            max_fraction: 3,
+            currency_code: "USD".into(),
+            currency_symbol: None,
+            uses_grouping: true,
+            behavior: 1040,
+            min_integer: 1,
+            positive: None,
+            negative: None,
+            padding: None,
+            grouping_separator: None,
+            grouping_size: None,
+            always_decimal: false,
+            international_symbol: None,
+            zero_symbol: None,
+        }
+    }
+
+    #[test]
+    fn grouping_separator_and_size() {
+        let mut d = decimal();
+        assert_eq!(format_number(&d, 1234567.5), "1,234,567.5");
+        assert_eq!(positive_format(&d), "#,##0.###");
+        d.grouping_separator = Some(" ".into());
+        d.grouping_size = Some(2);
+        assert_eq!(format_number(&d, -1234567.0), "-1 23 45 67");
+        assert_eq!(positive_format(&d), "#,#0.###");
+        d.grouping_size = Some(0);
+        assert_eq!(format_number(&d, 1234567.0), "1234567");
+    }
+
+    #[test]
+    fn decimal_separator_and_zero_symbol() {
+        let mut d = decimal();
+        d.max_fraction = 0;
+        d.always_decimal = true;
+        assert_eq!(format_number(&d, 12.0), "12.");
+        assert_eq!(positive_format(&d), "#,##0.");
+        d.zero_symbol = Some("none".into());
+        assert_eq!(format_number(&d, 0.0), "none");
+        assert_eq!(format_number(&d, 3.0), "3.");
+        d.style = 2;
+        d.min_fraction = 2;
+        d.max_fraction = 2;
+        d.always_decimal = false;
+        assert_eq!(positive_format(&d), "\u{a4}#,##0.00");
+    }
+}
