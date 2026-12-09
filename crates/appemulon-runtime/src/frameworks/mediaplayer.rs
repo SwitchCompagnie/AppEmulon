@@ -564,6 +564,66 @@ pub struct State {
     pub pickers: std::collections::HashMap<Id, PickerData>,
     pub tweet_sheets: std::collections::HashMap<Id, GuestPtr>,
     pub movies: Vec<Id>,
+    #[serde(default)]
+    pub volume_alert: Id,
+}
+
+fn volume_alert_visible(m: &mut Machine) -> bool {
+    let a = m.fw.media.volume_alert;
+    a != NIL && msg(m, a, "isVisible", &[]) != 0
+}
+
+fn volume_settings_alert_show(m: &mut Machine) {
+    if volume_alert_visible(m) {
+        return;
+    }
+    let old = std::mem::replace(&mut m.fw.media.volume_alert, NIL);
+    if old != NIL {
+        objc::release(m, old);
+    }
+    let a = msg_class(m, "UIAlertView", "alloc", &[]);
+    let title = get_or_constant(m, "Volume");
+    let done = get_or_constant(m, "Done");
+    let a = msg(m, a, "initWithTitle:message:delegate:cancelButtonTitle:otherButtonTitles:", &[title, NIL, NIL, done, NIL]);
+    m.fw.media.volume_alert = a;
+    msg(m, a, "show", &[]);
+}
+
+fn volume_settings_alert_hide(m: &mut Machine) {
+    if volume_alert_visible(m) {
+        let a = m.fw.media.volume_alert;
+        let index = msg(m, a, "cancelButtonIndex", &[]);
+        msg(m, a, "dismissWithClickedButtonIndex:animated:", &[index, 1]);
+    }
+}
+
+fn volume_settings_alert_is_visible(m: &mut Machine) {
+    let r = volume_alert_visible(m);
+    m.ret_bool(r);
+}
+
+pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[
+    ("_MPVolumeSettingsAlertShow", volume_settings_alert_show),
+    ("_MPVolumeSettingsAlertHide", volume_settings_alert_hide),
+    ("_MPVolumeSettingsAlertIsVisible", volume_settings_alert_is_visible),
+];
+
+#[cfg(test)]
+mod volume_alert_tests {
+    #[test]
+    fn volume_settings_alert_shows_and_hides() {
+        let mut b = crate::testbench::Bench::new();
+        assert_eq!(b.call_u32("_MPVolumeSettingsAlertIsVisible", &[]), 0);
+        b.call("_MPVolumeSettingsAlertShow", &[]);
+        assert_eq!(b.call_u32("_MPVolumeSettingsAlertIsVisible", &[]), 1);
+        let a = b.m.fw.media.volume_alert;
+        let title = crate::objc::msg(&mut b.m, a, "title", &[]);
+        assert_eq!(crate::foundation::string::to_rust(&mut b.m, title), "Volume");
+        b.call("_MPVolumeSettingsAlertShow", &[]);
+        assert_eq!(b.m.fw.media.volume_alert, a);
+        b.call("_MPVolumeSettingsAlertHide", &[]);
+        assert_eq!(b.call_u32("_MPVolumeSettingsAlertIsVisible", &[]), 0);
+    }
 }
 
 pub const DATA: &[(&str, DataFn)] = &[

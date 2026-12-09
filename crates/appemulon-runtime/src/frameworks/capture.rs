@@ -244,6 +244,15 @@ const INPUT_PRIORITY: &str = "AVCaptureSessionPresetInputPriority";
 #[derive(serde::Serialize, serde::Deserialize)]
 struct InputData {
     device: Id,
+    #[serde(default)]
+    ports: Vec<Id>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PortData {
+    input: Id,
+    media: Id,
+    enabled: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -273,6 +282,8 @@ struct ConnectionData {
     mirrored: bool,
     enabled: bool,
     min_frame: [u32; 6],
+    #[serde(default)]
+    ports: Vec<Id>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -667,7 +678,10 @@ fn input_init(m: &mut Machine, this: Id, device: Id, error: GuestPtr) -> Id {
         m.crash("AVCaptureDeviceInput created without a capture device");
     }
     let d = objc::retain(m, device);
-    m.objc.set_host(this, InputData { device: d });
+    let port = alloc_object(m, class(m, "AVCaptureInputPort"));
+    let media = get_or_constant(m, "vide");
+    m.objc.set_host(port, PortData { input: this, media, enabled: true });
+    m.objc.set_host(this, InputData { device: d, ports: vec![port] });
     if error != 0 {
         m.mem_mut().write_u32(error, NIL);
     }
@@ -695,17 +709,101 @@ fn input_device(m: &mut Machine) {
 }
 
 fn input_ports(m: &mut Machine) {
-    let (_this, _sel): (Id, Sel) = m.args();
-    let r = crate::foundation::array::new_array_autoreleased(m, &[]);
+    let (this, _sel): (Id, Sel) = m.args();
+    let ports = m.objc.host::<InputData>(this).map(|d| d.ports.clone()).unwrap_or_default();
+    let r = crate::foundation::array::new_array_autoreleased(m, &ports);
     m.ret_u32(r);
 }
 
 fn input_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some(d) = m.objc.host::<InputData>(this).map(|d| d.device) {
+    if let Some((d, ports)) = m.objc.host::<InputData>(this).map(|d| (d.device, d.ports.clone())) {
         objc::release(m, d);
+        for p in ports {
+            if let Some(x) = m.objc.host_mut::<PortData>(p) {
+                x.input = NIL;
+            }
+            objc::release(m, p);
+        }
     }
     objc::free_object(m, this);
+}
+
+fn port(m: &mut Machine, this: Id) -> &mut PortData {
+    if m.objc.host::<PortData>(this).is_none() {
+        m.crash("AVCaptureInputPort method on an object that is not a capture input port");
+    }
+    m.objc.host_mut::<PortData>(this).expect("input port")
+}
+
+fn port_input(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = port(m, this).input;
+    m.ret_u32(r);
+}
+
+fn port_media_type(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = port(m, this).media;
+    m.ret_u32(r);
+}
+
+fn port_format_description(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let input = port(m, this).input;
+    let device = m.objc.host::<InputData>(input).map(|d| d.device).unwrap_or(NIL);
+    if device == NIL {
+        m.ret_u32(NIL);
+        return;
+    }
+    let i = active_format_index(m, device);
+    let f = formats(m)[i];
+    let r = capture_format(m, f).2;
+    m.ret_u32(r);
+}
+
+fn port_is_enabled(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = port(m, this).enabled;
+    m.ret_bool(r);
+}
+
+fn port_set_enabled(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    port(m, this).enabled = v;
+}
+
+fn output_connection(m: &Machine, output: Id) -> Id {
+    m.objc.host::<OutputData>(output).map(|d| d.connection).or_else(|| m.objc.host::<StillData>(output).map(|d| d.connection)).unwrap_or(NIL)
+}
+
+fn input_ports_of(m: &Machine, inputs: &[Id]) -> Vec<Id> {
+    inputs.iter().filter_map(|i| m.objc.host::<InputData>(*i)).flat_map(|d| d.ports.iter().copied()).collect()
+}
+
+fn connect_ports(m: &mut Machine, conn: Id, ports: &[Id]) {
+    let fresh: Vec<Id> = match m.objc.host::<ConnectionData>(conn) {
+        Some(c) => ports.iter().copied().filter(|p| !c.ports.contains(p)).collect(),
+        None => return,
+    };
+    for p in &fresh {
+        objc::retain(m, *p);
+    }
+    if let Some(c) = m.objc.host_mut::<ConnectionData>(conn) {
+        c.ports.extend(fresh);
+    }
+}
+
+fn disconnect_ports(m: &mut Machine, conn: Id, ports: &[Id]) {
+    let gone: Vec<Id> = match m.objc.host_mut::<ConnectionData>(conn) {
+        Some(c) => {
+            let gone = c.ports.iter().copied().filter(|p| ports.contains(p)).collect();
+            c.ports.retain(|p| !ports.contains(p));
+            gone
+        }
+        None => return,
+    };
+    crate::foundation::util::release_all(m, &gone);
 }
 
 fn session(m: &mut Machine, this: Id) -> &mut SessionData {
@@ -767,6 +865,12 @@ fn session_add_input(m: &mut Machine) {
     }
     let i = objc::retain(m, input);
     session(m, this).inputs.push(i);
+    let ports = input_ports_of(m, &[input]);
+    let outputs = session(m, this).outputs.clone();
+    for o in outputs {
+        let c = output_connection(m, o);
+        connect_ports(m, c, &ports);
+    }
 }
 
 fn session_add_output(m: &mut Machine) {
@@ -781,10 +885,29 @@ fn session_add_output(m: &mut Machine) {
     }
     let o = objc::retain(m, output);
     session(m, this).outputs.push(o);
+    let inputs = session(m, this).inputs.clone();
+    let ports = input_ports_of(m, &inputs);
+    let c = output_connection(m, output);
+    connect_ports(m, c, &ports);
 }
 
 fn session_remove(m: &mut Machine) {
     let (this, _sel, o): (Id, Sel, Id) = m.args();
+    let (inputs, outputs) = {
+        let s = session(m, this);
+        (s.inputs.clone(), s.outputs.clone())
+    };
+    if inputs.contains(&o) {
+        let ports = input_ports_of(m, &[o]);
+        for out in outputs {
+            let c = output_connection(m, out);
+            disconnect_ports(m, c, &ports);
+        }
+    } else if outputs.contains(&o) {
+        let ports = input_ports_of(m, &inputs);
+        let c = output_connection(m, o);
+        disconnect_ports(m, c, &ports);
+    }
     let s = session(m, this);
     let before = s.inputs.len() + s.outputs.len();
     s.inputs.retain(|x| *x != o);
@@ -876,7 +999,7 @@ fn session_dealloc(m: &mut Machine) {
 fn output_data(m: &mut Machine, this: Id) -> &mut OutputData {
     if m.objc.host::<OutputData>(this).is_none() {
         let conn = alloc_object(m, class(m, "AVCaptureConnection"));
-        m.objc.set_host(conn, ConnectionData { orientation: 3, mirrored: false, enabled: true, min_frame: [0; 6] });
+        m.objc.set_host(conn, ConnectionData { orientation: 3, mirrored: false, enabled: true, min_frame: [0; 6], ports: Vec::new() });
         m.objc.set_host(this, OutputData { settings: NIL, discard: true, min_frame: [0; 6], delegate: NIL, queue: 0, connection: conn, last_seq: 0, last_time: 0.0, in_flight: 0 });
     }
     m.objc.host_mut::<OutputData>(this).expect("output")
@@ -1058,7 +1181,21 @@ fn conn_set_min_frame(m: &mut Machine) {
     conn(m, this).min_frame = [a, b, c, d, e, f];
 }
 
+fn conn_input_ports(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let ports = conn(m, this).ports.clone();
+    let r = crate::foundation::array::new_array_autoreleased(m, &ports);
+    m.ret_u32(r);
+}
+
 fn conn_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let ports = m.objc.host::<ConnectionData>(this).map(|c| c.ports.clone()).unwrap_or_default();
+    crate::foundation::util::release_all(m, &ports);
+    objc::free_object(m, this);
+}
+
+fn port_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     objc::free_object(m, this);
 }
@@ -1404,7 +1541,7 @@ fn preview_dealloc(m: &mut Machine) {
 fn still(m: &mut Machine, this: Id) -> &mut StillData {
     if m.objc.host::<StillData>(this).is_none() {
         let conn = alloc_object(m, class(m, "AVCaptureConnection"));
-        m.objc.set_host(conn, ConnectionData { orientation: 1, mirrored: false, enabled: true, min_frame: [0; 6] });
+        m.objc.set_host(conn, ConnectionData { orientation: 1, mirrored: false, enabled: true, min_frame: [0; 6], ports: Vec::new() });
         m.objc.set_host(this, StillData { settings: NIL, connection: conn, capturing: false });
     }
     m.objc.host_mut::<StillData>(this).expect("still image output")
@@ -1447,6 +1584,13 @@ fn still_set_settings(m: &mut Machine) {
     let s = if settings == NIL { NIL } else { msg(m, settings, "copy", &[]) };
     let old = std::mem::replace(&mut still(m, this).settings, s);
     objc::release(m, old);
+}
+
+fn still_pixel_formats(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let n = crate::foundation::number::new_number_autoreleased(m, NumberData::UInt(BGRA as u64));
+    let r = crate::foundation::array::new_array_autoreleased(m, &[n]);
+    m.ret_u32(r);
 }
 
 fn still_codecs(m: &mut Machine) {
@@ -1744,6 +1888,19 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[("initWithDevice:error:", input_init_with_device), ("device", input_device), ("ports", input_ports), ("dealloc", input_dealloc)],
     },
     ClassTemplate {
+        name: "AVCaptureInputPort",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("input", port_input),
+            ("mediaType", port_media_type),
+            ("formatDescription", port_format_description),
+            ("isEnabled", port_is_enabled),
+            ("setEnabled:", port_set_enabled),
+            ("dealloc", port_dealloc),
+        ],
+    },
+    ClassTemplate {
         name: "AVCaptureSession",
         superclass: Some("NSObject"),
         class_methods: &[],
@@ -1805,6 +1962,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("outputSettings", still_settings),
             ("setOutputSettings:", still_set_settings),
             ("availableImageDataCodecTypes", still_codecs),
+            ("availableImageDataCVPixelFormatTypes", still_pixel_formats),
             ("connections", still_connections),
             ("connectionWithMediaType:", still_connection_with_media),
             ("isCapturingStillImage", still_is_capturing),
@@ -1850,6 +2008,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isVideoMinFrameDurationSupported", yes),
             ("videoMinFrameDuration", conn_min_frame),
             ("setVideoMinFrameDuration:", conn_set_min_frame),
+            ("inputPorts", conn_input_ports),
             ("dealloc", conn_dealloc),
         ],
     },
@@ -1877,5 +2036,43 @@ mod tests {
         assert!(!frame_duration_supported(1.0 / 60.0));
         assert!(!frame_duration_supported(2.0));
         assert!(!frame_duration_supported(f64::NAN));
+    }
+
+    #[test]
+    fn connections_expose_the_session_input_ports() {
+        let mut b = crate::testbench::Bench::new();
+        let m = &mut b.m;
+        let device = alloc_object(m, class(m, "AVCaptureDevice"));
+        m.objc.set_host(device, DeviceData { index: 0, position: POSITION_BACK, active_format: Some(3), locked: false, min_frame: None, max_frame: None });
+        let input = objc::msg_class(m, "AVCaptureDeviceInput", "deviceInputWithDevice:error:", &[device, 0]);
+        let ports = msg(m, input, "ports", &[]);
+        assert_eq!(msg(m, ports, "count", &[]), 1);
+        let port = msg(m, ports, "objectAtIndex:", &[0]);
+        assert_eq!(msg(m, port, "input", &[]), input);
+        let media = msg(m, port, "mediaType", &[]);
+        assert_eq!(to_rust(m, media), "vide");
+        let desc = msg(m, port, "formatDescription", &[]);
+        assert_eq!(super::super::coremedia::video_size(m, desc), Some((640, 480)));
+        let s = objc::msg_class(m, "AVCaptureSession", "alloc", &[]);
+        let s = msg(m, s, "init", &[]);
+        let out = objc::msg_class(m, "AVCaptureVideoDataOutput", "alloc", &[]);
+        let out = msg(m, out, "init", &[]);
+        let still = objc::msg_class(m, "AVCaptureStillImageOutput", "alloc", &[]);
+        let still = msg(m, still, "init", &[]);
+        msg(m, s, "addOutput:", &[out]);
+        msg(m, s, "addInput:", &[input]);
+        msg(m, s, "addOutput:", &[still]);
+        for o in [out, still] {
+            let c = output_connection(m, o);
+            let p = msg(m, c, "inputPorts", &[]);
+            assert_eq!(msg(m, p, "count", &[]), 1);
+            assert_eq!(msg(m, p, "objectAtIndex:", &[0]), port);
+        }
+        let formats = msg(m, still, "availableImageDataCVPixelFormatTypes", &[]);
+        assert_eq!(msg(m, formats, "count", &[]), 1);
+        msg(m, s, "removeInput:", &[input]);
+        let c = output_connection(m, out);
+        let p = msg(m, c, "inputPorts", &[]);
+        assert_eq!(msg(m, p, "count", &[]), 0);
     }
 }

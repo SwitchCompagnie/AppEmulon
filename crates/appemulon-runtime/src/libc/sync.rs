@@ -128,6 +128,31 @@ pub fn forget_mutex(m: &mut Machine, mx: GuestPtr) {
     }
 }
 
+pub fn mutex_is_free(m: &Machine, mx: GuestPtr) -> bool {
+    mutex_free(m, mx)
+}
+
+pub fn mutex_holder_thread(m: &Machine, mx: GuestPtr) -> Option<u32> {
+    mutex_holder(m, mx)
+}
+
+pub fn release_for_wait(m: &mut Machine, mx: GuestPtr) -> u32 {
+    let s = mutex_state(m, mx);
+    s_release(m, mx);
+    s.depth
+}
+
+pub fn retake_after_wait(m: &mut Machine, mx: GuestPtr, depth: u32) {
+    mutex_take(m, mx, depth.max(1));
+}
+
+pub fn broadcast(m: &mut Machine, c: GuestPtr) {
+    if let Some(cond) = m.fw.libc.sync.conds.get_mut(&c) {
+        let all: Vec<u32> = cond.waiting.keys().copied().collect();
+        cond.signaled.extend(all);
+    }
+}
+
 pub fn forget_cond(m: &mut Machine, c: GuestPtr) {
     if m.fw.libc.sync.conds.get(&c).is_none_or(|x| x.waiting.is_empty()) {
         m.fw.libc.sync.conds.remove(&c);
@@ -380,10 +405,7 @@ fn cond_signal(m: &mut Machine) {
 
 fn cond_broadcast(m: &mut Machine) {
     let (c,): (GuestPtr,) = m.args();
-    if let Some(cond) = m.fw.libc.sync.conds.get_mut(&c) {
-        let all: Vec<u32> = cond.waiting.keys().copied().collect();
-        cond.signaled.extend(all);
-    }
+    broadcast(m, c);
     m.ret_i32(0);
 }
 

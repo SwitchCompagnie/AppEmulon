@@ -356,26 +356,67 @@ pub fn rethrow(m: &mut Machine, what: &str) -> ! {
     unwind(m, block)
 }
 
-pub fn ehtype_id(m: &mut Machine) -> GuestPtr {
+fn ehtype_noop(_m: &mut Machine) {}
+
+fn ehtype_false(m: &mut Machine) {
+    m.ret_bool(false);
+}
+
+fn ehtype_vtable_addr(m: &mut Machine) -> GuestPtr {
+    match crate::dyld::resolve_symbol(m, "_objc_ehtype_vtable") {
+        Ok(p) => p,
+        Err(e) => m.crash(&format!("_objc_ehtype_vtable: {e}")),
+    }
+}
+
+fn ehtype_do_catch(m: &mut Machine) {
+    let (catch_ti, throw_ti, throw_obj_p, _outer): (GuestPtr, GuestPtr, GuestPtr, u32) = m.args();
+    let vt = ehtype_vtable_addr(m);
+    if throw_ti == 0 || m.mem().read_u32(throw_ti) != vt + 8 {
+        m.ret_bool(false);
+        return;
+    }
+    let obj = m.mem().read_u32(throw_obj_p);
+    let cls = m.mem().read_u32(catch_ti + 8);
+    let caught = cls == 0 || {
+        let name = m.objc.class_name(cls).to_string();
+        obj != 0 && is_kind_of(m, obj, &name)
+    };
+    m.ret_bool(caught);
+}
+
+pub fn ehtype_vtable(m: &mut Machine) -> GuestPtr {
+    let noop = crate::dyld::host_fn_trampoline(m, "_objc_exception_noop", ehtype_noop);
+    let no = crate::dyld::host_fn_trampoline(m, "_objc_exception_false", ehtype_false);
+    let catch = crate::dyld::host_fn_trampoline(m, "_objc_exception_do_catch", ehtype_do_catch);
+    let words = [0, 0, noop, noop, no, no, catch, no, no, no];
+    let p = m.alloc_static(words.len() as u32 * 4);
+    for (i, w) in words.iter().enumerate() {
+        m.mem_mut().write_u32(p + i as u32 * 4, *w);
+    }
+    p
+}
+
+fn ehtype_for(m: &mut Machine, name: &str, cls: GuestPtr) -> GuestPtr {
+    let vt = ehtype_vtable_addr(m);
     let p = m.alloc_static(12);
-    let name = m.alloc_static_cstr("id");
-    let vt = m.alloc_static(16);
+    let name = m.alloc_static_cstr(name);
     m.mem_mut().write_u32(p, vt + 8);
     m.mem_mut().write_u32(p + 4, name);
-    m.mem_mut().write_u32(p + 8, 0);
+    m.mem_mut().write_u32(p + 8, cls);
     p
+}
+
+pub fn ehtype_id(m: &mut Machine) -> GuestPtr {
+    ehtype_for(m, "id", 0)
 }
 
 pub fn ehtype_symbol(m: &mut Machine, class: &str) -> Option<GuestPtr> {
     let cls = m.objc.class_named(class)?;
-    let p = m.alloc_static(12);
-    let name = m.alloc_static_cstr(class);
-    let vt = m.alloc_static(16);
-    m.mem_mut().write_u32(p, vt + 8);
-    m.mem_mut().write_u32(p + 4, name);
-    m.mem_mut().write_u32(p + 8, cls);
-    Some(p)
+    Some(ehtype_for(m, class, cls))
 }
+
+pub const DATA: &[(&str, crate::frameworks::DataFn)] = &[("_objc_ehtype_vtable", ehtype_vtable)];
 
 pub fn throw_objc_exception(m: &mut Machine, obj: Id) -> ! {
     let data = m.objc.host::<crate::foundation::exception::ExceptionData>(obj).map(|d| (d.name, d.reason));

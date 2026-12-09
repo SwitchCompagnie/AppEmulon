@@ -64,8 +64,13 @@ fn write_chars(m: &mut Machine, p: GuestPtr, chars: &[u32]) {
 
 fn create_rep(m: &mut Machine, len: u32, old_cap: u32) -> GuestPtr {
     let mut cap = len;
-    if cap > old_cap && cap < 2 * old_cap {
-        cap = 2 * old_cap;
+    if cap > old_cap && cap < old_cap.saturating_mul(2) {
+        cap = old_cap.saturating_mul(2);
+    }
+    let page = 4096u32;
+    let size = (cap.saturating_add(1)).saturating_mul(W).saturating_add(REP + 16);
+    if size > page && cap > old_cap {
+        cap = cap.saturating_add((page - size % page) / W);
     }
     if cap > 0x0fff_fff0 {
         super::except::throw_std(m, "St12length_error", "basic_string::_S_create");
@@ -143,7 +148,7 @@ fn grab(m: &mut Machine, src: GuestPtr) -> GuestPtr {
     }
 }
 
-fn assign_chars(m: &mut Machine, s: GuestPtr, chars: &[u32]) {
+pub fn assign_chars(m: &mut Machine, s: GuestPtr, chars: &[u32]) {
     let old = rep_of(m, s);
     let rep = make_rep_from(m, chars);
     m.mem_mut().write_u32(s, rep + REP);
@@ -483,6 +488,12 @@ fn leak_rep(m: &mut Machine, s: GuestPtr) {
     m.mem_mut().write_u32(rep + 8, u32::MAX);
 }
 
+fn rep_s_create(m: &mut Machine) {
+    let (cap, old, _alloc): (u32, u32, GuestPtr) = m.args();
+    let r = create_rep(m, cap, old);
+    m.ret_u32(r);
+}
+
 fn rep_destroy(m: &mut Machine) {
     let (rep, _alloc): (GuestPtr, GuestPtr) = m.args();
     let er = empty_rep(m);
@@ -660,6 +671,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSaIwED2Ev", allocator_ctor),
     ("__ZNSbIwSt11char_traitsIwESaIwEE12_M_leak_hardEv", leak_hard),
     ("__ZNSbIwSt11char_traitsIwESaIwEE4_Rep10_M_destroyERKS1_", rep_destroy),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE4_Rep9_S_createEmmRKS1_", rep_s_create),
     ("__ZNSbIwSt11char_traitsIwESaIwEE4swapERS2_", swap),
     ("__ZNSbIwSt11char_traitsIwESaIwEE6appendEPKwm", append_ptr_n),
     ("__ZNSbIwSt11char_traitsIwESaIwEE6appendERKS2_", append_str),

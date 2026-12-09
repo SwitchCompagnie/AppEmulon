@@ -65,6 +65,7 @@ const TI_ISTREAM: &str = "NSt3__113basic_istreamIcNS_11char_traitsIcEEEE";
 const TI_OSTREAM: &str = "NSt3__113basic_ostreamIcNS_11char_traitsIcEEEE";
 const TI_IOSTREAM: &str = "NSt3__114basic_iostreamIcNS_11char_traitsIcEEEE";
 const TI_STDOUTBUF: &str = "NSt3__111__stdoutbufIcEE";
+const TI_STDINBUF: &str = "NSt3__110__stdinbufIcEE";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 enum Facet {
@@ -76,6 +77,13 @@ enum Facet {
     CollateChar,
     NumGetChar,
     NumPutChar,
+    TimePutChar,
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Imp {
+    refs: u32,
+    facets: Vec<(u32, GuestPtr)>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -89,6 +97,14 @@ pub struct State {
     facets: HashMap<Facet, GuestPtr>,
     classic: GuestPtr,
     cout: GuestPtr,
+    #[serde(default)]
+    cerr: GuestPtr,
+    #[serde(default)]
+    cin: GuestPtr,
+    #[serde(default)]
+    imps: HashMap<GuestPtr, Imp>,
+    #[serde(default)]
+    next_id: u32,
 }
 
 fn tramp(m: &mut Machine, name: &'static str, f: HostFn) -> GuestPtr {
@@ -157,6 +173,120 @@ fn id_num_get_char(m: &mut Machine) -> GuestPtr {
 
 fn id_num_put_char(m: &mut Machine) -> GuestPtr {
     facet_id(m, Facet::NumPutChar)
+}
+
+fn id_time_put_char(m: &mut Machine) -> GuestPtr {
+    facet_id(m, Facet::TimePutChar)
+}
+
+fn id_index(m: &mut Machine, id: GuestPtr) -> u32 {
+    let cur = m.mem().read_i32(id + 4);
+    if cur > 0 {
+        return cur as u32 - 1;
+    }
+    m.fw.cxx.libcxx_io.next_id += 1;
+    let n = m.fw.cxx.libcxx_io.next_id;
+    m.mem_mut().write_u32(id, u32::MAX);
+    m.mem_mut().write_u32(id + 4, n);
+    n - 1
+}
+
+fn locale_id_get(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let r = id_index(m, this);
+    m.ret_u32(r);
+}
+
+fn is_standard_facet(m: &Machine, f: GuestPtr) -> bool {
+    m.fw.cxx.libcxx_io.facets.values().any(|p| *p == f)
+}
+
+fn facet_add_shared(m: &mut Machine, f: GuestPtr) {
+    if is_standard_facet(m, f) {
+        return;
+    }
+    let v = m.mem().read_i32(f + 4).wrapping_add(1);
+    m.mem_mut().write_u32(f + 4, v as u32);
+}
+
+fn facet_release_shared(m: &mut Machine, f: GuestPtr) {
+    if is_standard_facet(m, f) {
+        return;
+    }
+    let v = m.mem().read_i32(f + 4).wrapping_sub(1);
+    m.mem_mut().write_u32(f + 4, v as u32);
+    if v == -1 {
+        vcall(m, f, 2, &[]);
+    }
+}
+
+fn loc_retain(m: &mut Machine, imp: GuestPtr) {
+    if let Some(i) = m.fw.cxx.libcxx_io.imps.get_mut(&imp) {
+        i.refs += 1;
+    }
+}
+
+fn loc_release(m: &mut Machine, imp: GuestPtr) {
+    let Some(i) = m.fw.cxx.libcxx_io.imps.get_mut(&imp) else { return };
+    i.refs = i.refs.saturating_sub(1);
+    if i.refs > 0 {
+        return;
+    }
+    let Some(gone) = m.fw.cxx.libcxx_io.imps.remove(&imp) else { return };
+    m.heap.free(imp);
+    for (_, f) in gone.facets {
+        facet_release_shared(m, f);
+    }
+}
+
+fn installed_facet(m: &mut Machine, loc: GuestPtr, id: GuestPtr) -> Option<GuestPtr> {
+    let imp = m.mem().read_u32(loc);
+    if !m.fw.cxx.libcxx_io.imps.contains_key(&imp) {
+        return None;
+    }
+    let idx = id_index(m, id);
+    let i = m.fw.cxx.libcxx_io.imps.get(&imp)?;
+    i.facets.iter().find(|(k, _)| *k == idx).map(|(_, f)| *f)
+}
+
+fn lookup_facet(m: &mut Machine, loc: GuestPtr, id: GuestPtr) -> Option<GuestPtr> {
+    if let Some(f) = installed_facet(m, loc, id) {
+        return Some(f);
+    }
+    let f = m.fw.cxx.libcxx_io.ids.get(&id).copied()?;
+    Some(facet(m, f))
+}
+
+fn locale_install_ctor(m: &mut Machine) {
+    let (this, other, f, idx): (GuestPtr, GuestPtr, GuestPtr, i32) = m.args();
+    let base = m.mem().read_u32(other);
+    if f == 0 {
+        loc_retain(m, base);
+        m.mem_mut().write_u32(this, base);
+        m.ret_u32(this);
+        return;
+    }
+    let mut facets = m.fw.cxx.libcxx_io.imps.get(&base).map(|i| i.facets.clone()).unwrap_or_default();
+    for (_, g) in &facets {
+        facet_add_shared(m, *g);
+    }
+    facet_add_shared(m, f);
+    let idx = idx as u32;
+    match facets.iter().position(|(k, _)| *k == idx) {
+        Some(pos) => {
+            let old = facets[pos].1;
+            facets[pos].1 = f;
+            facet_release_shared(m, old);
+        }
+        None => facets.push((idx, f)),
+    }
+    let imp = m.heap.alloc(12);
+    m.mem_mut().write_u32(imp, 0);
+    m.mem_mut().write_u32(imp + 4, 0);
+    m.mem_mut().write_u32(imp + 8, imp);
+    m.fw.cxx.libcxx_io.imps.insert(imp, Imp { refs: 1, facets });
+    m.mem_mut().write_u32(this, imp);
+    m.ret_u32(this);
 }
 
 fn facet_dtor(m: &mut Machine) {
@@ -757,6 +887,85 @@ fn npt_pointer(m: &mut Machine) {
     put_formatted(m, sb, ios, fill, &body);
 }
 
+fn iter_put(m: &mut Machine, sb: GuestPtr, c: u8) -> GuestPtr {
+    if sb == 0 || sputc(m, sb, c) == EOF {
+        0
+    } else {
+        sb
+    }
+}
+
+const TIME_PUT_BUF: usize = 100;
+const SLOT_TIME_DO_PUT: u32 = 3;
+const SLOT_CTYPE_NARROW: u32 = 9;
+
+fn tp_do_put(m: &mut Machine) {
+    let (_this, s, _ios, _fill, tm, fmt, modifier): (GuestPtr, GuestPtr, GuestPtr, u32, GuestPtr, u32, u32) = m.args();
+    let mut pattern = vec![b'%'];
+    if modifier as u8 != 0 {
+        pattern.push(modifier as u8);
+    }
+    pattern.push(fmt as u8);
+    let out = crate::libc::time::strftime_tm(m, tm, &pattern);
+    let mut s = s;
+    if out.len() < TIME_PUT_BUF {
+        for c in out {
+            s = iter_put(m, s, c);
+        }
+    }
+    m.ret_u32(s);
+}
+
+fn narrow_with(m: &mut Machine, ct: GuestPtr, c: u8) -> u8 {
+    if is_standard_facet(m, ct) {
+        c
+    } else {
+        vcall(m, ct, SLOT_CTYPE_NARROW, &[c as u32, 0]) as u8
+    }
+}
+
+fn time_put_pattern(m: &mut Machine) {
+    let (this, s, ios, fill, tm, pb, pe): (GuestPtr, GuestPtr, GuestPtr, u32, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let ctype_id = facet_id(m, Facet::CtypeChar);
+    let Some(ct) = lookup_facet(m, ios + IOS_LOC, ctype_id) else {
+        m.crash("std::__1::time_put::put: the stream locale has no ctype<char> facet");
+    };
+    let mut s = s;
+    let mut p = pb;
+    while p < pe {
+        let c = m.mem().read_u8(p);
+        if narrow_with(m, ct, c) != b'%' {
+            s = iter_put(m, s, c);
+            p += 1;
+            continue;
+        }
+        p += 1;
+        if p == pe {
+            s = iter_put(m, s, c);
+            break;
+        }
+        let mut modifier = 0u8;
+        let raw = m.mem().read_u8(p);
+        let mut fmt = narrow_with(m, ct, raw);
+        if fmt == b'E' || fmt == b'O' {
+            p += 1;
+            if p == pe {
+                let a = m.mem().read_u8(p - 2);
+                let b = m.mem().read_u8(p - 1);
+                s = iter_put(m, s, a);
+                s = iter_put(m, s, b);
+                break;
+            }
+            modifier = fmt;
+            let raw = m.mem().read_u8(p);
+            fmt = narrow_with(m, ct, raw);
+        }
+        s = vcall(m, this, SLOT_TIME_DO_PUT, &[s, ios, fill, tm, fmt as u32, modifier as u32]);
+        p += 1;
+    }
+    m.ret_u32(s);
+}
+
 fn facet_vtable(m: &mut Machine, key: &'static str, fns: &[(&'static str, HostFn)]) -> GuestPtr {
     if let Some(v) = m.fw.cxx.libcxx_io.vtables.get(key) {
         return *v;
@@ -888,6 +1097,7 @@ fn make_facet(m: &mut Machine, f: Facet) -> GuestPtr {
             ],
             8,
         ),
+        Facet::TimePutChar => ("time_put<char>", &[("time_put<char>::do_put", tp_do_put)], 12),
     };
     let vt = facet_vtable(m, key, fns);
     let p = m.alloc_static(size);
@@ -944,12 +1154,25 @@ fn locale_named(m: &mut Machine) {
 fn locale_copy(m: &mut Machine) {
     let (this, other): (GuestPtr, GuestPtr) = m.args();
     let v = m.mem().read_u32(other);
+    loc_retain(m, v);
     m.mem_mut().write_u32(this, v);
+    m.ret_u32(this);
+}
+
+fn locale_assign(m: &mut Machine) {
+    let (this, other): (GuestPtr, GuestPtr) = m.args();
+    let new = m.mem().read_u32(other);
+    let old = m.mem().read_u32(this);
+    loc_retain(m, new);
+    m.mem_mut().write_u32(this, new);
+    loc_release(m, old);
     m.ret_u32(this);
 }
 
 fn locale_dtor(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
+    let imp = m.mem().read_u32(this);
+    loc_release(m, imp);
     m.ret_u32(this);
 }
 
@@ -984,21 +1207,20 @@ fn facet_on_zero_shared(m: &mut Machine) {
 }
 
 fn locale_has_facet(m: &mut Machine) {
-    let (_this, id): (GuestPtr, GuestPtr) = m.args();
-    let r = m.fw.cxx.libcxx_io.ids.contains_key(&id);
+    let (this, id): (GuestPtr, GuestPtr) = m.args();
+    let r = installed_facet(m, this, id).is_some() || m.fw.cxx.libcxx_io.ids.contains_key(&id);
     m.ret_bool(r);
 }
 
 fn locale_use_facet(m: &mut Machine) {
-    let (_this, id): (GuestPtr, GuestPtr) = m.args();
-    let Some(f) = m.fw.cxx.libcxx_io.ids.get(&id).copied() else {
+    let (this, id): (GuestPtr, GuestPtr) = m.args();
+    let Some(p) = lookup_facet(m, this, id) else {
         let obj = m.heap.alloc(4);
         let vt = super::except::bad_cast_vtable(m);
         m.mem_mut().write_u32(obj, vt + 8);
         let ti = type_info(m, "St8bad_cast");
         super::except::throw_object(m, obj, ti, 0)
     };
-    let p = facet(m, f);
     m.ret_u32(p);
 }
 
@@ -1052,11 +1274,36 @@ fn ios_badbit_rethrow(m: &mut Machine) {
 fn ios_getloc(m: &mut Machine) {
     let (dest, this): (GuestPtr, GuestPtr) = m.args();
     let l = m.mem().read_u32(this + IOS_LOC);
+    loc_retain(m, l);
     m.mem_mut().write_u32(dest, l);
     m.ret_u32(dest);
 }
 
+const IOS_EVENT_SIZE: u32 = 40;
+const IMBUE_EVENT: u32 = 1;
+
+fn ios_imbue(m: &mut Machine) {
+    let (dest, this, newloc): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let old = m.mem().read_u32(this + IOS_LOC);
+    let new = m.mem().read_u32(newloc);
+    loc_retain(m, new);
+    m.mem_mut().write_u32(this + IOS_LOC, new);
+    m.mem_mut().write_u32(dest, old);
+    let n = m.mem().read_u32(this + IOS_EVENT_SIZE);
+    for i in (0..n).rev() {
+        let fns = m.mem().read_u32(this + IOS_FN);
+        let index = m.mem().read_u32(this + IOS_INDEX);
+        let f = m.mem().read_u32(fns + i * 4);
+        let ix = m.mem().read_u32(index + i * 4);
+        m.call_guest(f, &[IMBUE_EVENT, this, ix]);
+    }
+    m.ret_u32(dest);
+}
+
 fn ios_destroy(m: &mut Machine, ios: GuestPtr) {
+    let loc = m.mem().read_u32(ios + IOS_LOC);
+    m.mem_mut().write_u32(ios + IOS_LOC, 0);
+    loc_release(m, loc);
     for off in [IOS_FN, IOS_INDEX, IOS_IARRAY, IOS_PARRAY] {
         let p = m.mem().read_u32(ios + off);
         if p != 0 {
@@ -1160,13 +1407,21 @@ fn sb_ctor(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn sb_release_locale(m: &mut Machine, sb: GuestPtr) {
+    let loc = m.mem().read_u32(sb + SB_LOC);
+    m.mem_mut().write_u32(sb + SB_LOC, 0);
+    loc_release(m, loc);
+}
+
 fn sb_dtor(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
+    sb_release_locale(m, this);
     m.ret_u32(this);
 }
 
 fn sb_dtor_deleting(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
+    sb_release_locale(m, this);
     m.heap.free(this);
 }
 
@@ -1296,6 +1551,92 @@ fn stdout_sync(m: &mut Machine) {
     m.ret_i32(if ok { 0 } else { -1 });
 }
 
+fn stderr_overflow(m: &mut Machine) {
+    let (_this, c): (GuestPtr, u32) = m.args();
+    if c == EOF {
+        m.ret_u32(0);
+        return;
+    }
+    crate::libc::stdio::write_stderr(&[c as u8]);
+    m.ret_u32(c);
+}
+
+fn stderr_xsputn(m: &mut Machine) {
+    let (_this, s, n): (GuestPtr, GuestPtr, i32) = m.args();
+    if n > 0 {
+        let data = m.mem().bytes(s, n as u32).to_vec();
+        crate::libc::stdio::write_stderr(&data);
+    }
+    m.ret_i32(n.max(0));
+}
+
+fn host_streambuf(m: &mut Machine, ti_key: &'static str, overrides: &[(u32, &'static str, HostFn)]) -> GuestPtr {
+    let ti = type_info(m, ti_key);
+    let mut slots = streambuf_slots(m);
+    for (slot, name, f) in overrides {
+        slots[*slot as usize] = tramp(m, name, *f);
+    }
+    let svt = write_vtable(m, ti, &slots);
+    let sb = m.alloc_static(SB_SIZE);
+    let c = classic(m);
+    m.mem_mut().fill(sb, 0, SB_SIZE);
+    m.mem_mut().write_u32(sb, svt + 8);
+    m.mem_mut().write_u32(sb + SB_LOC, c);
+    sb
+}
+
+fn standard_ostream(m: &mut Machine, sb: GuestPtr) -> GuestPtr {
+    let vt = ostream_vtable(m);
+    let os = m.alloc_static(4 + IOS_SIZE);
+    m.mem_mut().fill(os, 0, 4 + IOS_SIZE);
+    m.mem_mut().write_u32(os, vt + 12);
+    m.mem_mut().write_u32(os + 4, vt + 32);
+    ios_init(m, os + 4, sb);
+    m.mem_mut().write_u32(os + 4 + IOS_TIE, 0);
+    m.mem_mut().write_u32(os + 4 + IOS_FILL, EOF);
+    os
+}
+
+fn cerr_sym(m: &mut Machine) -> GuestPtr {
+    if m.fw.cxx.libcxx_io.cerr != 0 {
+        return m.fw.cxx.libcxx_io.cerr;
+    }
+    let cout = cout_sym(m);
+    let sb = host_streambuf(
+        m,
+        TI_STDOUTBUF,
+        &[
+            (SLOT_SYNC, "std::__1::__stdoutbuf<char>::sync (stderr)", sb_zero),
+            (SLOT_XSPUTN, "std::__1::__stdoutbuf<char>::xsputn (stderr)", stderr_xsputn),
+            (SLOT_OVERFLOW, "std::__1::__stdoutbuf<char>::overflow (stderr)", stderr_overflow),
+        ],
+    );
+    let os = standard_ostream(m, sb);
+    let flags = m.mem().read_u32(os + 4 + IOS_FLAGS) | F_UNITBUF;
+    m.mem_mut().write_u32(os + 4 + IOS_FLAGS, flags);
+    m.mem_mut().write_u32(os + 4 + IOS_TIE, cout);
+    m.fw.cxx.libcxx_io.cerr = os;
+    os
+}
+
+fn cin_sym(m: &mut Machine) -> GuestPtr {
+    if m.fw.cxx.libcxx_io.cin != 0 {
+        return m.fw.cxx.libcxx_io.cin;
+    }
+    let cout = cout_sym(m);
+    let sb = host_streambuf(m, TI_STDINBUF, &[]);
+    let vt = istream_vtable(m);
+    let is = m.alloc_static(8 + IOS_SIZE);
+    m.mem_mut().fill(is, 0, 8 + IOS_SIZE);
+    m.mem_mut().write_u32(is, vt + 12);
+    m.mem_mut().write_u32(is + 8, vt + 32);
+    ios_init(m, is + 8, sb);
+    m.mem_mut().write_u32(is + 8 + IOS_TIE, cout);
+    m.mem_mut().write_u32(is + 8 + IOS_FILL, EOF);
+    m.fw.cxx.libcxx_io.cin = is;
+    is
+}
+
 fn ios_vtables(m: &mut Machine, key: &'static str, ti_key: &'static str, vbase: i32, d1: (&'static str, HostFn), d0: (&'static str, HostFn), vd1: (&'static str, HostFn), vd0: (&'static str, HostFn)) -> GuestPtr {
     if let Some(v) = m.fw.cxx.libcxx_io.vtables.get(key) {
         return *v;
@@ -1355,27 +1696,22 @@ fn cout_sym(m: &mut Machine) -> GuestPtr {
     if m.fw.cxx.libcxx_io.cout != 0 {
         return m.fw.cxx.libcxx_io.cout;
     }
-    let ti = type_info(m, TI_STDOUTBUF);
-    let mut slots = streambuf_slots(m);
-    slots[SLOT_SYNC as usize] = tramp(m, "std::__1::__stdoutbuf<char>::sync", stdout_sync);
-    slots[SLOT_XSPUTN as usize] = tramp(m, "std::__1::__stdoutbuf<char>::xsputn", stdout_xsputn);
-    slots[SLOT_OVERFLOW as usize] = tramp(m, "std::__1::__stdoutbuf<char>::overflow", stdout_overflow);
-    let svt = write_vtable(m, ti, &slots);
-    let sb = m.alloc_static(SB_SIZE);
-    let c = classic(m);
-    m.mem_mut().fill(sb, 0, SB_SIZE);
-    m.mem_mut().write_u32(sb, svt + 8);
-    m.mem_mut().write_u32(sb + SB_LOC, c);
-    let vt = ostream_vtable(m);
-    let os = m.alloc_static(4 + IOS_SIZE);
-    m.mem_mut().fill(os, 0, 4 + IOS_SIZE);
-    m.mem_mut().write_u32(os, vt + 12);
-    m.mem_mut().write_u32(os + 4, vt + 32);
-    ios_init(m, os + 4, sb);
-    m.mem_mut().write_u32(os + 4 + IOS_TIE, 0);
-    m.mem_mut().write_u32(os + 4 + IOS_FILL, EOF);
+    let sb = host_streambuf(
+        m,
+        TI_STDOUTBUF,
+        &[
+            (SLOT_SYNC, "std::__1::__stdoutbuf<char>::sync", stdout_sync),
+            (SLOT_XSPUTN, "std::__1::__stdoutbuf<char>::xsputn", stdout_xsputn),
+            (SLOT_OVERFLOW, "std::__1::__stdoutbuf<char>::overflow", stdout_overflow),
+        ],
+    );
+    let os = standard_ostream(m, sb);
     m.fw.cxx.libcxx_io.cout = os;
     os
+}
+
+fn vt_ostream(m: &mut Machine) -> GuestPtr {
+    ostream_vtable(m)
 }
 
 fn ios_of(m: &Machine, p: GuestPtr) -> GuestPtr {
@@ -2140,7 +2476,7 @@ pub fn type_info_shape(key: &str) -> Option<(&'static str, Vec<(&'static str, i3
     let r = match key {
         TI_IOS_BASE | TI_STREAMBUF | "NSt3__114__shared_countE" => ("class", vec![], 0),
         "NSt3__19basic_iosIcNS_11char_traitsIcEEEE" => ("si", vec![(TI_IOS_BASE, 0)], 0),
-        TI_STDOUTBUF => ("si", vec![(TI_STREAMBUF, 0)], 0),
+        TI_STDOUTBUF | TI_STDINBUF => ("si", vec![(TI_STREAMBUF, 0)], 0),
         "NSt3__119__shared_weak_countE" => ("si", vec![("NSt3__114__shared_countE", 0)], 0),
         "NSt3__112bad_weak_ptrE" => ("si", vec![("St9exception", 0)], 0),
         "St14overflow_error" => ("si", vec![("St13runtime_error", 0)], 0),
@@ -2171,7 +2507,13 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__16localeC2Ev", locale_default),
     ("__ZNSt3__16localeD1Ev", locale_dtor),
     ("__ZNSt3__16localeD2Ev", locale_dtor),
-    ("__ZNSt3__16localeaSERKS0_", locale_copy),
+    ("__ZNSt3__16localeaSERKS0_", locale_assign),
+    ("__ZNSt3__16locale14__install_ctorERKS0_PNS0_5facetEl", locale_install_ctor),
+    ("__ZNSt3__16locale2id5__getEv", locale_id_get),
+    ("__ZNSt3__16locale5facetD1Ev", facet_dtor),
+    ("__ZNSt3__16locale5facetD2Ev", facet_dtor),
+    ("__ZNSt3__18ios_base5imbueERKNS_6localeE", ios_imbue),
+    ("__ZNKSt3__18time_putIcNS_19ostreambuf_iteratorIcNS_11char_traitsIcEEEEE3putES4_RNS_8ios_baseEcPK2tmPKcSC_", time_put_pattern),
     ("__ZNSt3__18ios_base33__set_badbit_and_consider_rethrowEv", ios_badbit_rethrow),
     ("__ZNSt3__18ios_base4initEPv", ios_base_init),
     ("__ZNSt3__18ios_base5clearEj", ios_base_clear),
@@ -2252,6 +2594,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 pub const DATA: &[(&str, DataFn)] = &[
     ("__ZTINSt3__18ios_baseE", ti_ios_base),
     ("__ZNSt3__14coutE", cout_sym),
+    ("__ZNSt3__14cerrE", cerr_sym),
+    ("__ZNSt3__13cinE", cin_sym),
+    ("__ZTVNSt3__113basic_ostreamIcNS_11char_traitsIcEEEE", vt_ostream),
+    ("__ZNSt3__18time_putIcNS_19ostreambuf_iteratorIcNS_11char_traitsIcEEEEE2idE", id_time_put_char),
     ("__ZNSt3__15ctypeIcE2idE", id_ctype_char),
     ("__ZNSt3__15ctypeIwE2idE", id_ctype_wchar),
     ("__ZNSt3__18numpunctIcE2idE", id_numpunct_char),

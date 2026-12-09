@@ -664,6 +664,123 @@ struct TimebaseData {
     rate: f64,
     anchor_time: f64,
     anchor_clock: f64,
+    #[serde(default)]
+    timers: Vec<TimebaseTimer>,
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct TimebaseTimer {
+    source: GuestPtr,
+    fire: Option<f64>,
+    armed: bool,
+}
+
+const ERR_TIMEBASE_MISSING_PARAMETER: i32 = -12748;
+const ERR_TIMEBASE_INVALID_PARAMETER: i32 = -12749;
+
+fn refresh_timebase_timers(m: &mut Machine, t: Id) {
+    let Some(cur) = timebase_seconds(m, t) else { return };
+    let Some((rate, timers)) = m.objc.host::<TimebaseData>(t).map(|d| (d.rate, d.timers.clone())) else { return };
+    let now = crate::clock::now();
+    let mut updated = Vec::with_capacity(timers.len());
+    for mut timer in timers {
+        if timer.armed && crate::libc::dispatch::timer_next_fire(m, timer.source).is_none() {
+            timer.fire = None;
+        }
+        let deadline = match timer.fire {
+            Some(f) if rate != 0.0 => Some(now + ((f - cur) / rate).max(0.0)).filter(|d| d.is_finite()),
+            _ => None,
+        };
+        crate::libc::dispatch::set_one_shot_timer(m, timer.source, deadline);
+        timer.armed = deadline.is_some();
+        updated.push(timer);
+    }
+    if let Some(d) = m.objc.host_mut::<TimebaseData>(t) {
+        d.timers = updated;
+    }
+}
+
+fn timebase_add_timer_source(m: &mut Machine) {
+    let (t, source): (Id, GuestPtr) = m.args();
+    if t == NIL || source == 0 || m.objc.host::<TimebaseData>(t).is_none() {
+        m.ret_i32(ERR_TIMEBASE_MISSING_PARAMETER);
+        return;
+    }
+    if !crate::libc::dispatch::is_timer_source(m, source) {
+        m.ret_i32(ERR_TIMEBASE_INVALID_PARAMETER);
+        return;
+    }
+    let present = m.objc.host::<TimebaseData>(t).is_some_and(|d| d.timers.iter().any(|x| x.source == source));
+    if !present {
+        crate::libc::dispatch::retain_obj(m, source);
+        crate::libc::dispatch::set_one_shot_timer(m, source, None);
+        if let Some(d) = m.objc.host_mut::<TimebaseData>(t) {
+            d.timers.push(TimebaseTimer { source, fire: None, armed: false });
+        }
+    }
+    m.ret_i32(0);
+}
+
+fn timebase_remove_timer_source(m: &mut Machine) {
+    let (t, source): (Id, GuestPtr) = m.args();
+    if t == NIL || source == 0 || m.objc.host::<TimebaseData>(t).is_none() {
+        m.ret_i32(ERR_TIMEBASE_MISSING_PARAMETER);
+        return;
+    }
+    let removed = m.objc.host_mut::<TimebaseData>(t).map(|d| {
+        let before = d.timers.len();
+        d.timers.retain(|x| x.source != source);
+        before != d.timers.len()
+    });
+    if removed == Some(true) {
+        crate::libc::dispatch::set_one_shot_timer(m, source, None);
+        crate::libc::dispatch::release_obj(m, source);
+    }
+    m.ret_i32(0);
+}
+
+fn timebase_set_timer_next_fire_time(m: &mut Machine) {
+    let (t, source, value, timescale, flags, epoch, _options): (Id, GuestPtr, i64, i32, u32, i64, u32) = m.args();
+    if t == NIL || source == 0 || m.objc.host::<TimebaseData>(t).is_none() {
+        m.ret_i32(ERR_TIMEBASE_MISSING_PARAMETER);
+        return;
+    }
+    let time = CmTime { value, timescale, flags, epoch };
+    let fire = if time.flags & VALID == 0 {
+        None
+    } else if time.flags & POSITIVE_INFINITY != 0 {
+        Some(f64::MAX)
+    } else if time.flags & NEGATIVE_INFINITY != 0 {
+        Some(f64::MIN)
+    } else if time.is_numeric() {
+        Some(time.seconds())
+    } else {
+        None
+    };
+    let Some(fire) = fire else {
+        m.ret_i32(ERR_TIMEBASE_INVALID_PARAMETER);
+        return;
+    };
+    let found = m.objc.host_mut::<TimebaseData>(t).and_then(|d| d.timers.iter_mut().find(|x| x.source == source)).map(|x| {
+        x.fire = Some(fire);
+        x.armed = false;
+    });
+    if found.is_none() {
+        m.ret_i32(ERR_TIMEBASE_INVALID_PARAMETER);
+        return;
+    }
+    refresh_timebase_timers(m, t);
+    m.ret_i32(0);
+}
+
+fn timebase_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let timers = m.objc.host::<TimebaseData>(this).map(|d| d.timers.clone()).unwrap_or_default();
+    for timer in timers {
+        crate::libc::dispatch::set_one_shot_timer(m, timer.source, None);
+        crate::libc::dispatch::release_obj(m, timer.source);
+    }
+    objc::free_object(m, this);
 }
 
 fn host_clock(m: &mut Machine) -> Id {
@@ -701,7 +818,7 @@ fn timebase_create_with_master_clock(m: &mut Machine) {
     let cls = objc::class_named(m, "CMTimebase");
     let t = alloc_object(m, cls);
     let now = crate::clock::now();
-    m.objc.set_host(t, TimebaseData { rate: 0.0, anchor_time: 0.0, anchor_clock: now });
+    m.objc.set_host(t, TimebaseData { rate: 0.0, anchor_time: 0.0, anchor_clock: now, timers: Vec::new() });
     m.mem_mut().write_u32(out, t);
     m.ret_i32(0);
 }
@@ -728,8 +845,11 @@ fn timebase_set_time(m: &mut Machine) {
         return;
     }
     let now = crate::clock::now();
-    let rate = m.objc.host::<TimebaseData>(t).map(|d| d.rate).unwrap_or(0.0);
-    m.objc.set_host(t, TimebaseData { rate, anchor_time: time.seconds(), anchor_clock: now });
+    if let Some(d) = m.objc.host_mut::<TimebaseData>(t) {
+        d.anchor_time = time.seconds();
+        d.anchor_clock = now;
+    }
+    refresh_timebase_timers(m, t);
     m.ret_i32(0);
 }
 
@@ -740,7 +860,12 @@ fn timebase_set_rate(m: &mut Machine) {
         return;
     };
     let now = crate::clock::now();
-    m.objc.set_host(t, TimebaseData { rate, anchor_time: current, anchor_clock: now });
+    if let Some(d) = m.objc.host_mut::<TimebaseData>(t) {
+        d.rate = rate;
+        d.anchor_time = current;
+        d.anchor_clock = now;
+    }
+    refresh_timebase_timers(m, t);
     m.ret_i32(0);
 }
 
@@ -1174,6 +1299,49 @@ fn video_format_create_for_image(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+const ERR_BRIDGE_INVALID_PARAMETER: i32 = -12712;
+
+fn video_format_create_from_h264(m: &mut Machine) {
+    let (_alloc, count, pointers, sizes, nal_length, out): (u32, u32, GuestPtr, GuestPtr, i32, GuestPtr) = m.args();
+    if count < 2 || pointers == 0 || sizes == 0 || out == 0 || ![1, 2, 4].contains(&nal_length) {
+        m.ret_i32(ERR_FORMAT_INVALID);
+        return;
+    }
+    let mut sets = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        let p = m.mem().read_u32(pointers + i * 4);
+        let n = m.mem().read_u32(sizes + i * 4);
+        if p == 0 || n == 0 {
+            m.ret_i32(ERR_FORMAT_INVALID);
+            return;
+        }
+        sets.push(m.mem().bytes(p, n).to_vec());
+    }
+    let of_type = |t: u8| sets.iter().filter(|s| super::h264::nal_type(s) == Some(t)).map(|s| s.as_slice()).collect::<Vec<_>>();
+    let (sps, pps, ext) = (of_type(super::h264::NAL_SPS), of_type(super::h264::NAL_PPS), of_type(super::h264::NAL_SPS_EXT));
+    if sps.is_empty() || pps.is_empty() || sps.len() + pps.len() + ext.len() != sets.len() {
+        m.ret_i32(ERR_BRIDGE_INVALID_PARAMETER);
+        return;
+    }
+    let (Some(info), Some(avcc)) = (super::h264::parse_sps(sps[0]), super::h264::avc_config(&sps, &pps, &ext, nal_length as u32)) else {
+        m.ret_i32(ERR_BRIDGE_INVALID_PARAMETER);
+        return;
+    };
+    let atoms_key = get_or_constant(m, "SampleDescriptionExtensionAtoms");
+    let avcc_key = get_or_constant(m, "avcC");
+    let avcc_data = crate::foundation::data::new_data(m, &avcc);
+    let atoms = crate::foundation::dictionary::new_dict(m, &[(avcc_key, avcc_data)]);
+    objc::release(m, avcc_data);
+    let extensions = crate::foundation::dictionary::new_dict(m, &[(atoms_key, atoms)]);
+    objc::release(m, atoms);
+    let f = new_video_format_of(m, u32::from_be_bytes(*b"avc1"), info.width as i32, info.height as i32);
+    if let Some(d) = m.objc.host_mut::<FormatData>(f) {
+        d.extensions = extensions;
+    }
+    m.mem_mut().write_u32(out, f);
+    m.ret_i32(0);
+}
+
 fn video_presentation_dimensions(m: &mut Machine) {
     let (dest, (d, _aspect, _aperture)): (GuestPtr, (Id, u32, u32)) = m.args_stret();
     let (w, h) = video_size(m, d).unwrap_or((0, 0));
@@ -1369,7 +1537,7 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate { name: "CMSampleBuffer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", sample_dealloc)] },
     ClassTemplate { name: "CMBlockBuffer", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", block_dealloc)] },
     ClassTemplate { name: "CMClock", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
-    ClassTemplate { name: "CMTimebase", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "CMTimebase", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", timebase_dealloc)] },
     ClassTemplate { name: "CMFormatDescription", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[("dealloc", format_dealloc)] },
 ];
 
@@ -1391,6 +1559,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CMTimebaseSetTime", timebase_set_time),
     ("_CMTimebaseSetRate", timebase_set_rate),
     ("_CMTimebaseGetRate", timebase_get_rate),
+    ("_CMTimebaseAddTimerDispatchSource", timebase_add_timer_source),
+    ("_CMTimebaseRemoveTimerDispatchSource", timebase_remove_timer_source),
+    ("_CMTimebaseSetTimerDispatchSourceNextFireTime", timebase_set_timer_next_fire_time),
+    ("_CMVideoFormatDescriptionCreateFromH264ParameterSets", video_format_create_from_h264),
     ("_CMBlockBufferIsEmpty", block_is_empty),
     ("_CMBlockBufferCopyDataBytes", block_copy_data_bytes),
     ("_CMBlockBufferGetDataPointer", block_get_data_pointer),
@@ -1494,6 +1666,63 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn timebase_drives_timer_dispatch_sources() {
+        let mut b = crate::testbench::Bench::new();
+        let out = b.alloc(4);
+        let clock = b.call_u32("_CMClockGetHostTimeClock", &[]);
+        assert_eq!(b.call_u32("_CMTimebaseCreateWithMasterClock", &[0, clock, out]), 0);
+        let tb = b.read_u32(out);
+        let timer_type = crate::dyld::lookup_existing(&mut b.m, "__dispatch_source_type_timer").unwrap();
+        let src = b.call_u32("_dispatch_source_create", &[timer_type, 0, 0, 0]);
+        assert_ne!(src, 0);
+        assert_eq!(b.call_u32("_CMTimebaseAddTimerDispatchSource", &[tb, src]) as i32, 0);
+        assert_eq!(b.call_u32("_CMTimebaseAddTimerDispatchSource", &[tb, 0]) as i32, ERR_TIMEBASE_MISSING_PARAMETER);
+        assert_eq!(b.call_u32("_CMTimebaseSetTimerDispatchSourceNextFireTime", &[tb, src, 4, 0, 1, VALID, 0, 0, 0]) as i32, 0);
+        assert_eq!(crate::libc::dispatch::timer_next_fire(&b.m, src), None);
+        let rate = 2.0f64.to_bits();
+        assert_eq!(b.call_u32("_CMTimebaseSetRate", &[tb, rate as u32, (rate >> 32) as u32]) as i32, 0);
+        let due = crate::libc::dispatch::timer_next_fire(&b.m, src).unwrap() - crate::clock::now();
+        assert!((1.9..=2.0).contains(&due), "{due}");
+        assert_eq!(b.call_u32("_CMTimebaseSetTime", &[tb, 6, 0, 1, VALID, 0, 0]) as i32, 0);
+        let due = crate::libc::dispatch::timer_next_fire(&b.m, src).unwrap() - crate::clock::now();
+        assert!(due <= 0.0, "{due}");
+        assert_eq!(b.call_u32("_CMTimebaseSetTimerDispatchSourceNextFireTime", &[tb, src, 0, 0, 0, 0, 0, 0, 0]) as i32, ERR_TIMEBASE_INVALID_PARAMETER);
+        assert_eq!(b.call_u32("_CMTimebaseRemoveTimerDispatchSource", &[tb, src]) as i32, 0);
+        assert_eq!(crate::libc::dispatch::timer_next_fire(&b.m, src), None);
+        assert_eq!(b.call_u32("_CMTimebaseSetTimerDispatchSourceNextFireTime", &[tb, src, 4, 0, 1, VALID, 0, 0, 0]) as i32, ERR_TIMEBASE_INVALID_PARAMETER);
+    }
+
+    #[test]
+    fn h264_parameter_sets_make_an_avc1_description() {
+        let mut b = crate::testbench::Bench::new();
+        let sps = [0x67u8, 0x42, 0xc0, 0x1e, 0xda, 0x02, 0x80, 0xf6, 0x40];
+        let pps = [0x68u8, 0xce, 0x3c, 0x80];
+        let s = b.alloc(sps.len() as u32);
+        b.write(s, &sps);
+        let p = b.alloc(pps.len() as u32);
+        b.write(p, &pps);
+        let ptrs = b.alloc(8);
+        b.write(ptrs, &[s.to_le_bytes(), p.to_le_bytes()].concat());
+        let sizes = b.alloc(8);
+        b.write(sizes, &[(sps.len() as u32).to_le_bytes(), (pps.len() as u32).to_le_bytes()].concat());
+        let out = b.alloc(4);
+        assert_eq!(b.call_u32("_CMVideoFormatDescriptionCreateFromH264ParameterSets", &[0, 2, ptrs, sizes, 3, out]) as i32, ERR_FORMAT_INVALID);
+        assert_eq!(b.call_u32("_CMVideoFormatDescriptionCreateFromH264ParameterSets", &[0, 1, ptrs, sizes, 4, out]) as i32, ERR_FORMAT_INVALID);
+        assert_eq!(b.call_u32("_CMVideoFormatDescriptionCreateFromH264ParameterSets", &[0, 2, ptrs, sizes, 4, out]), 0);
+        let d = b.read_u32(out);
+        assert_eq!(video_size(&b.m, d), Some((640, 480)));
+        assert_eq!(b.call_u32("_CMFormatDescriptionGetMediaSubType", &[d]), u32::from_be_bytes(*b"avc1"));
+        let key = get_or_constant(&mut b.m, "SampleDescriptionExtensionAtoms");
+        let atoms = b.call_u32("_CMFormatDescriptionGetExtension", &[d, key]);
+        assert_ne!(atoms, NIL);
+        let avcc_key = get_or_constant(&mut b.m, "avcC");
+        let avcc = objc::msg(&mut b.m, atoms, "objectForKey:", &[avcc_key]);
+        assert_eq!(objc::msg(&mut b.m, avcc, "length", &[]), 24);
+        b.write(ptrs, &[p.to_le_bytes(), p.to_le_bytes()].concat());
+        assert_eq!(b.call_u32("_CMVideoFormatDescriptionCreateFromH264ParameterSets", &[0, 2, ptrs, sizes, 4, out]) as i32, ERR_BRIDGE_INVALID_PARAMETER);
+    }
 
     #[test]
     fn richest_decodable_format_carries_the_layout_tag() {

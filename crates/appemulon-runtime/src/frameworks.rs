@@ -78,6 +78,7 @@ pub mod avwriter;
 pub mod coremedia;
 pub mod facedetect;
 pub mod mp4mux;
+pub mod h264;
 pub mod movieplayer;
 pub mod mic;
 pub mod recorder;
@@ -220,6 +221,9 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     cxx::stream::FUNCTIONS,
     cxx::except::FUNCTIONS,
     cxx::libcxx::FUNCTIONS,
+    cxx::system_error::FUNCTIONS,
+    cxx::future::FUNCTIONS,
+    cxx::codecvt::FUNCTIONS,
     cxx::thread::FUNCTIONS,
     cxx::algorithm::FUNCTIONS,
     cxx::regex::FUNCTIONS,
@@ -262,6 +266,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     commoncrypto::FUNCTIONS,
     capture::FUNCTIONS,
     coremedia::FUNCTIONS,
+    mediaplayer::FUNCTIONS,
     avplayback::FUNCTIONS,
     devices::FUNCTIONS,
 ];
@@ -282,8 +287,11 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     cxx::wstring::DATA,
     cxx::stream::DATA,
     cxx::except::DATA,
+    cxx::system_error::DATA,
+    cxx::future::DATA,
     cxx::libcxx::DATA,
     cxx::libcxx_io::DATA,
+    objc::exceptions::DATA,
     libc::sync::DATA,
     foundation::DATA,
     foundation::coredata::DATA,

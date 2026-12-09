@@ -1,10 +1,13 @@
 pub mod algorithm;
+pub mod codecvt;
 pub mod except;
+pub mod future;
 pub mod libcxx;
 pub mod libcxx_io;
 pub mod regex;
 pub mod stream;
 pub mod string;
+pub mod system_error;
 pub mod thread;
 pub mod wstring;
 pub(crate) mod tree;
@@ -27,6 +30,10 @@ pub struct State {
     pub default_terminate: GuestPtr,
     #[serde(default)]
     pub thread_local_data: GuestPtr,
+    #[serde(default)]
+    pub system_error: system_error::State,
+    #[serde(default)]
+    pub future: future::State,
 }
 
 fn op_new(m: &mut Machine) {

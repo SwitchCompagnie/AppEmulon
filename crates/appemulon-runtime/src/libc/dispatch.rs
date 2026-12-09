@@ -972,6 +972,21 @@ fn source_create(m: &mut Machine) {
     m.ret_u32(s);
 }
 
+pub fn is_timer_source(m: &Machine, s: GuestPtr) -> bool {
+    m.fw.libc.dispatch.sources.get(&s).is_some_and(|x| x.descriptor.is_none())
+}
+
+pub fn timer_next_fire(m: &Machine, s: GuestPtr) -> Option<f64> {
+    m.fw.libc.dispatch.sources.get(&s).and_then(|x| x.next_fire)
+}
+
+pub fn set_one_shot_timer(m: &mut Machine, s: GuestPtr, at: Option<f64>) {
+    if let Some(x) = m.fw.libc.dispatch.sources.get_mut(&s) {
+        x.next_fire = at;
+        x.interval = None;
+    }
+}
+
 fn source_set_timer(m: &mut Machine) {
     let (s, start, interval, _leeway): (GuestPtr, u64, u64, u64) = m.args();
     let first = time_to_secs(m, start);

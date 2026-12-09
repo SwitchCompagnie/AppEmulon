@@ -256,6 +256,20 @@ pub fn construct_wide(m: &mut Machine, s: GuestPtr, units: &[u32]) {
     init_raw(m, s, 4, &bytes, 0);
 }
 
+pub fn destroy(m: &mut Machine, s: GuestPtr) {
+    let i = info(m, s, 1);
+    if i.long {
+        m.heap.free(i.data);
+    }
+}
+
+fn concat_cstr_string(m: &mut Machine) {
+    let (dest, lhs, rhs): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let mut bytes = m.mem().cstr_bytes(lhs).to_vec();
+    bytes.extend_from_slice(&contents(m, rhs));
+    construct(m, dest, &bytes);
+}
+
 fn s_find(m: &mut Machine, w: u32) {
     let (s, c, pos): (GuestPtr, u32, u32) = m.args();
     let i = info(m, s, w);
@@ -1133,6 +1147,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSt3__119__shared_weak_count13__get_deleterERKSt9type_info", sw_get_deleter),
     ("__ZNSt3__112bad_weak_ptrD1Ev", bad_weak_ptr_dtor),
     ("__ZNSt3__112bad_weak_ptrD2Ev", bad_weak_ptr_dtor),
+    ("__ZNSt3__1plIcNS_11char_traitsIcEENS_9allocatorIcEEEENS_12basic_stringIT_T0_T1_EEPKS6_RKS9_", concat_cstr_string),
 ];
 
 pub const DATA: &[(&str, DataFn)] = &[

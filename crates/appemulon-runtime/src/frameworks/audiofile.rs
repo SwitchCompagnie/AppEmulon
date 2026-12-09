@@ -259,7 +259,8 @@ fn parse_aiff(b: Vec<u8>) -> Result<AudioFile, String> {
         return Ok(AudioFile { file_type: u32::from_be_bytes(*b"AIFC"), format, bytes: pcm, data_offset: 0, data_len: len, packets: Vec::new(), max_packet: format.bytes_per_packet, frames, cookie: Vec::new(), packet_table: None });
     }
     let frames = dlen as u64 / format.bytes_per_frame.max(1) as u64;
-    Ok(AudioFile { file_type: u32::from_be_bytes(*b"AIFF"), format, bytes: b, data_offset: doff, data_len: dlen, packets: Vec::new(), max_packet: format.bytes_per_packet, frames, cookie: Vec::new(), packet_table: None })
+    let file_type = u32::from_be_bytes(if compressed { *b"AIFC" } else { *b"AIFF" });
+    Ok(AudioFile { file_type, format, bytes: b, data_offset: doff, data_len: dlen, packets: Vec::new(), max_packet: format.bytes_per_packet, frames, cookie: Vec::new(), packet_table: None })
 }
 
 pub fn caf_format(desc: &[u8]) -> Asbd {
@@ -703,6 +704,514 @@ pub fn parse(b: Vec<u8>) -> Result<Option<AudioFile>, String> {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     pub files: std::collections::HashMap<GuestPtr, AudioFile>,
+    #[serde(default)]
+    writers: std::collections::HashMap<GuestPtr, Writer>,
+}
+
+const ERR_FORMAT: i32 = i32::from_be_bytes(*b"fmt?");
+const ERR_PACKET_OFFSET: i32 = i32::from_be_bytes(*b"pck?");
+const ERR_SIZE: i32 = i32::from_be_bytes(*b"!siz");
+const ERR_UNSPECIFIED: i32 = i32::from_be_bytes(*b"wht?");
+const ERR_OPERATION: i32 = i32::from_be_bytes(*b"op??");
+const ERR_PERMISSIONS: i32 = i32::from_be_bytes(*b"prm?");
+const ERR_PARAM: i32 = -50;
+const ERR_EXISTS: i32 = -48;
+const FLAG_ERASE_FILE: u32 = 1;
+const AIFC_VERSION: u32 = 0xA280_5140;
+const LAYOUT_USE_DESCRIPTIONS: u32 = 0;
+const LAYOUT_USE_BITMAP: u32 = 0x10000;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+enum Container {
+    Wave,
+    Aiff,
+    Aifc,
+    Caf,
+}
+
+impl Container {
+    fn of(type_id: u32) -> Option<Container> {
+        match &type_id.to_be_bytes() {
+            b"WAVE" => Some(Container::Wave),
+            b"AIFF" => Some(Container::Aiff),
+            b"AIFC" => Some(Container::Aifc),
+            b"caff" => Some(Container::Caf),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Writer {
+    host: std::path::PathBuf,
+    container: Container,
+    layout: Vec<u8>,
+    packet_info: Option<(i64, i32, i32)>,
+}
+
+fn packed_lpcm(f: &Asbd) -> bool {
+    let frame = f.channels * f.bits.div_ceil(8);
+    f.format == LPCM && f.rate > 0.0 && f.channels > 0 && f.bits > 0 && f.frames_per_packet == 1 && f.bytes_per_frame == frame && f.bytes_per_packet == frame
+}
+
+fn aifc_compression(f: &Asbd) -> Option<(&'static [u8; 4], &'static str)> {
+    if f.format == IMA4 {
+        return (f.channels > 0 && f.bytes_per_packet == 34 * f.channels && f.frames_per_packet == 64).then_some((b"ima4", "IMA 4:1"));
+    }
+    if !packed_lpcm(f) {
+        return None;
+    }
+    let float = f.flags & FLAG_FLOAT != 0;
+    let big = f.flags & FLAG_BIG_ENDIAN != 0;
+    let signed = f.flags & FLAG_SIGNED != 0;
+    match (float, big, f.bits) {
+        (true, true, 32) => Some((b"fl32", "32-bit floating point")),
+        (true, true, 64) => Some((b"fl64", "64-bit floating point")),
+        (false, true, 8 | 16 | 24 | 32) if signed => Some((b"NONE", "not compressed")),
+        (false, false, 16) if signed => Some((b"sowt", "")),
+        _ => None,
+    }
+}
+
+fn format_supported(c: Container, f: &Asbd) -> bool {
+    let float = f.flags & FLAG_FLOAT != 0;
+    let big = f.flags & FLAG_BIG_ENDIAN != 0;
+    let signed = f.flags & FLAG_SIGNED != 0;
+    match c {
+        Container::Wave => packed_lpcm(f) && !big && if float { matches!(f.bits, 32 | 64) } else if f.bits == 8 { !signed } else { signed && matches!(f.bits, 16 | 24 | 32) },
+        Container::Aiff => packed_lpcm(f) && big && !float && signed && matches!(f.bits, 8 | 16 | 24 | 32),
+        Container::Aifc => aifc_compression(f).is_some(),
+        Container::Caf => {
+            if f.format == LPCM {
+                packed_lpcm(f) && (!float || matches!(f.bits, 32 | 64))
+            } else {
+                f.rate > 0.0 && f.channels > 0 && f.frames_per_packet > 0
+            }
+        }
+    }
+}
+
+fn extended80_bytes(v: f64) -> [u8; 10] {
+    let mut out = [0u8; 10];
+    if v <= 0.0 || !v.is_normal() {
+        return out;
+    }
+    let bits = v.to_bits();
+    let exp = ((bits >> 52) & 0x7ff) as i32 - 1023 + 16383;
+    let mant = ((bits & ((1u64 << 52) - 1)) | (1u64 << 52)) << 11;
+    out[..2].copy_from_slice(&(exp as u16).to_be_bytes());
+    out[2..].copy_from_slice(&mant.to_be_bytes());
+    out
+}
+
+fn chunk_be32(out: &mut Vec<u8>, id: &[u8; 4], body: &[u8]) {
+    out.extend_from_slice(id);
+    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    out.extend_from_slice(body);
+}
+
+fn caf_chunk(out: &mut Vec<u8>, id: &[u8; 4], body: &[u8]) {
+    out.extend_from_slice(id);
+    out.extend_from_slice(&(body.len() as u64).to_be_bytes());
+    out.extend_from_slice(body);
+}
+
+fn caf_flags(f: &Asbd) -> u32 {
+    if f.format == LPCM {
+        (f.flags & FLAG_FLOAT) | if f.flags & FLAG_BIG_ENDIAN != 0 { 0 } else { 2 }
+    } else {
+        f.flags
+    }
+}
+
+fn layout_to_be(layout: &[u8]) -> Vec<u8> {
+    layout.chunks_exact(4).flat_map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]).to_be_bytes()).collect()
+}
+
+fn layout_channels(layout: &[u8]) -> u32 {
+    let tag = le32(layout, 0);
+    match tag {
+        LAYOUT_USE_DESCRIPTIONS => le32(layout, 8),
+        LAYOUT_USE_BITMAP => le32(layout, 4).count_ones(),
+        t => t & 0xffff,
+    }
+}
+
+fn file_frames(c: Container, f: &AudioFile) -> u64 {
+    match c {
+        Container::Wave | Container::Aiff => f.data_len as u64 / f.format.bytes_per_frame.max(1) as u64,
+        Container::Aifc | Container::Caf => f.frames,
+    }
+}
+
+fn caf_packet_info(w: &Writer, f: &AudioFile) -> (i64, i32, i32) {
+    w.packet_info.unwrap_or((f.frames as i64, 0, 0))
+}
+
+fn build_header(w: &Writer, f: &AudioFile, finished: bool) -> Vec<u8> {
+    let fmt = &f.format;
+    let pad = if finished { f.data_len & 1 } else { 0 };
+    let mut out = Vec::new();
+    match w.container {
+        Container::Wave => {
+            let tag: u16 = if fmt.flags & FLAG_FLOAT != 0 { 3 } else { 1 };
+            let mut body = Vec::new();
+            body.extend_from_slice(&tag.to_le_bytes());
+            body.extend_from_slice(&(fmt.channels as u16).to_le_bytes());
+            body.extend_from_slice(&(fmt.rate as u32).to_le_bytes());
+            body.extend_from_slice(&((fmt.rate as u32) * fmt.bytes_per_frame).to_le_bytes());
+            body.extend_from_slice(&(fmt.bytes_per_frame as u16).to_le_bytes());
+            body.extend_from_slice(&(fmt.bits as u16).to_le_bytes());
+            out.extend_from_slice(b"RIFF");
+            out.extend_from_slice(&((4 + 8 + body.len() + 8 + f.data_len + pad) as u32).to_le_bytes());
+            out.extend_from_slice(b"WAVE");
+            out.extend_from_slice(b"fmt ");
+            out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            out.extend_from_slice(&body);
+            out.extend_from_slice(b"data");
+            out.extend_from_slice(&(f.data_len as u32).to_le_bytes());
+        }
+        Container::Aiff | Container::Aifc => {
+            let mut chunks = Vec::new();
+            if w.container == Container::Aifc {
+                chunk_be32(&mut chunks, b"FVER", &AIFC_VERSION.to_be_bytes());
+            }
+            let mut comm = Vec::new();
+            comm.extend_from_slice(&(fmt.channels as u16).to_be_bytes());
+            comm.extend_from_slice(&(file_frames(w.container, f) as u32).to_be_bytes());
+            let bits = if fmt.format == IMA4 { 16 } else { fmt.bits };
+            comm.extend_from_slice(&(bits as u16).to_be_bytes());
+            comm.extend_from_slice(&extended80_bytes(fmt.rate));
+            if w.container == Container::Aifc {
+                if let Some((kind, name)) = aifc_compression(fmt) {
+                    comm.extend_from_slice(kind);
+                    comm.push(name.len() as u8);
+                    comm.extend_from_slice(name.as_bytes());
+                    if (name.len() + 1) & 1 != 0 {
+                        comm.push(0);
+                    }
+                }
+            }
+            chunk_be32(&mut chunks, b"COMM", &comm);
+            chunks.extend_from_slice(b"SSND");
+            chunks.extend_from_slice(&((8 + f.data_len) as u32).to_be_bytes());
+            chunks.extend_from_slice(&[0u8; 8]);
+            out.extend_from_slice(b"FORM");
+            out.extend_from_slice(&((4 + chunks.len() + f.data_len + pad) as u32).to_be_bytes());
+            out.extend_from_slice(if w.container == Container::Aifc { b"AIFC" } else { b"AIFF" });
+            out.extend_from_slice(&chunks);
+        }
+        Container::Caf => {
+            out.extend_from_slice(b"caff");
+            out.extend_from_slice(&1u16.to_be_bytes());
+            out.extend_from_slice(&0u16.to_be_bytes());
+            let mut desc = Vec::new();
+            desc.extend_from_slice(&fmt.rate.to_bits().to_be_bytes());
+            for v in [fmt.format, caf_flags(fmt), fmt.bytes_per_packet, fmt.frames_per_packet, fmt.channels, fmt.bits] {
+                desc.extend_from_slice(&v.to_be_bytes());
+            }
+            caf_chunk(&mut out, b"desc", &desc);
+            if !w.layout.is_empty() {
+                caf_chunk(&mut out, b"chan", &layout_to_be(&w.layout));
+            }
+            if !f.cookie.is_empty() {
+                caf_chunk(&mut out, b"kuki", &f.cookie);
+            }
+            out.extend_from_slice(b"data");
+            let size = if finished { (f.data_len + 4) as u64 } else { u64::MAX };
+            out.extend_from_slice(&size.to_be_bytes());
+            out.extend_from_slice(&0u32.to_be_bytes());
+        }
+    }
+    out
+}
+
+fn build_trailer(w: &Writer, f: &AudioFile) -> Vec<u8> {
+    match w.container {
+        Container::Wave | Container::Aiff | Container::Aifc => vec![0u8; f.data_len & 1],
+        Container::Caf if f.format.bytes_per_packet == 0 => {
+            let (valid, priming, remainder) = caf_packet_info(w, f);
+            let mut body = Vec::new();
+            body.extend_from_slice(&(f.packets.len() as u64).to_be_bytes());
+            body.extend_from_slice(&valid.to_be_bytes());
+            body.extend_from_slice(&priming.to_be_bytes());
+            body.extend_from_slice(&remainder.to_be_bytes());
+            for &(_, size) in &f.packets {
+                let mut groups = vec![(size & 0x7f) as u8];
+                let mut v = size >> 7;
+                while v != 0 {
+                    groups.push((v & 0x7f) as u8 | 0x80);
+                    v >>= 7;
+                }
+                body.extend(groups.iter().rev());
+            }
+            let mut out = Vec::new();
+            caf_chunk(&mut out, b"pakt", &body);
+            out
+        }
+        Container::Caf => Vec::new(),
+    }
+}
+
+fn finished_image(w: &Writer, f: &AudioFile) -> Vec<u8> {
+    let mut image = build_header(w, f, true);
+    image.extend_from_slice(f.data());
+    image.extend_from_slice(&build_trailer(w, f));
+    image
+}
+
+fn sync_writer(m: &mut Machine, h: GuestPtr, from: usize) -> bool {
+    use std::io::{Seek, SeekFrom, Write};
+    let Some(w) = m.fw.audiofile.writers.get(&h).cloned() else { return false };
+    let Some(f) = m.fw.audiofile.files.get_mut(&h) else { return false };
+    if w.container == Container::Caf {
+        f.packet_table = Some(caf_packet_info(&w, f));
+    }
+    let header = build_header(&w, f, false);
+    if header.len() != f.data_offset {
+        let data = f.data().to_vec();
+        f.bytes = header;
+        f.data_offset = f.bytes.len();
+        f.bytes.extend_from_slice(&data);
+        return std::fs::write(&w.host, &f.bytes).is_ok();
+    }
+    f.bytes[..header.len()].copy_from_slice(&header);
+    let Ok(mut file) = std::fs::OpenOptions::new().write(true).open(&w.host) else { return false };
+    let start = f.data_offset + from.min(f.data_len);
+    let end = f.data_offset + f.data_len;
+    file.write_all(&header).is_ok() && file.seek(SeekFrom::Start(start as u64)).is_ok() && file.write_all(&f.bytes[start..end]).is_ok()
+}
+
+fn create_with_url(m: &mut Machine) {
+    let (url, type_id, fmt_ptr, flags, out): (Id, u32, GuestPtr, u32, GuestPtr) = m.args();
+    if url == NIL || fmt_ptr == 0 || out == 0 {
+        m.ret_i32(ERR_PARAM);
+        return;
+    }
+    let path_obj = msg(m, url, "path", &[]);
+    if path_obj == NIL {
+        m.ret_i32(ERR_PARAM);
+        return;
+    }
+    let path = crate::foundation::string::to_rust(m, path_obj);
+    let Some(resolved) = m.fs.resolve(&path) else {
+        m.ret_i32(ERR_NOT_FOUND);
+        return;
+    };
+    if !resolved.writable {
+        m.ret_i32(ERR_PERMISSIONS);
+        return;
+    }
+    let Some(container) = Container::of(type_id) else {
+        m.ret_i32(ERR_TYPE);
+        return;
+    };
+    let format = Asbd::read(m, fmt_ptr);
+    if container == Container::Caf && format.format != LPCM && format.bytes_per_packet == 0 && format.frames_per_packet == 0 {
+        m.crash("AudioFileCreateWithURL: CAF files with a variable number of frames per packet are not implemented yet");
+    }
+    if !format_supported(container, &format) {
+        m.ret_i32(ERR_FORMAT);
+        return;
+    }
+    if resolved.host.exists() && flags & FLAG_ERASE_FILE == 0 {
+        m.ret_i32(ERR_EXISTS);
+        return;
+    }
+    let w = Writer { host: resolved.host, container, layout: Vec::new(), packet_info: None };
+    let mut f = AudioFile { file_type: type_id, format, bytes: Vec::new(), data_offset: 0, data_len: 0, packets: Vec::new(), max_packet: format.bytes_per_packet, frames: 0, cookie: Vec::new(), packet_table: None };
+    if container == Container::Caf {
+        f.packet_table = Some(caf_packet_info(&w, &f));
+    }
+    f.bytes = build_header(&w, &f, false);
+    f.data_offset = f.bytes.len();
+    if std::fs::write(&w.host, &f.bytes).is_err() {
+        m.ret_i32(if w.host.parent().is_some_and(|p| p.is_dir()) { ERR_UNSPECIFIED } else { ERR_NOT_FOUND });
+        return;
+    }
+    let h = m.alloc_static(4);
+    m.fw.audiofile.files.insert(h, f);
+    m.fw.audiofile.writers.insert(h, w);
+    m.mem_mut().write_u32(out, h);
+    m.ret_i32(0);
+}
+
+fn writable_property(c: Container, id: u32) -> bool {
+    match &id.to_be_bytes() {
+        b"dfmt" | b"cmap" => true,
+        b"mgic" | b"pnfo" => c == Container::Caf,
+        _ => false,
+    }
+}
+
+fn set_property(m: &mut Machine) {
+    let (h, id, size, data): (GuestPtr, u32, u32, GuestPtr) = m.args();
+    if !m.fw.audiofile.files.contains_key(&h) {
+        m.ret_i32(ERR_BAD_PARAM);
+        return;
+    }
+    let Some(w) = m.fw.audiofile.writers.get(&h).cloned() else {
+        m.ret_i32(ERR_PERMISSIONS);
+        return;
+    };
+    if data == 0 {
+        m.ret_i32(ERR_PARAM);
+        return;
+    }
+    let name = id.to_be_bytes();
+    if !writable_property(w.container, id) {
+        if known_property(id) {
+            m.ret_i32(ERR_PROPERTY);
+            return;
+        }
+        m.crash(&format!("AudioFileSetProperty: property '{}' is not implemented yet", String::from_utf8_lossy(&name)));
+    }
+    let Some(f) = m.fw.audiofile.files.get(&h) else { return };
+    let channels = f.format.channels;
+    let written = f.data_len > 0;
+    match &name {
+        b"dfmt" => {
+            if size < 40 {
+                m.ret_i32(ERR_SIZE);
+                return;
+            }
+            if written {
+                m.ret_i32(ERR_OPERATION);
+                return;
+            }
+            let format = Asbd::read(m, data);
+            if !format_supported(w.container, &format) {
+                m.ret_i32(ERR_FORMAT);
+                return;
+            }
+            if let Some(f) = m.fw.audiofile.files.get_mut(&h) {
+                f.format = format;
+                f.max_packet = format.bytes_per_packet;
+            }
+        }
+        b"mgic" => {
+            let cookie = m.mem().bytes(data, size).to_vec();
+            if let Some(f) = m.fw.audiofile.files.get_mut(&h) {
+                f.cookie = cookie;
+            }
+        }
+        b"pnfo" => {
+            if size < 16 {
+                m.ret_i32(ERR_SIZE);
+                return;
+            }
+            let info = (m.mem().read_u64(data) as i64, m.mem().read_i32(data + 8), m.mem().read_i32(data + 12));
+            if let Some(w) = m.fw.audiofile.writers.get_mut(&h) {
+                w.packet_info = Some(info);
+            }
+        }
+        _ => {
+            if size < 12 {
+                m.ret_i32(ERR_SIZE);
+                return;
+            }
+            let layout = m.mem().bytes(data, size).to_vec();
+            if layout_channels(&layout) != channels {
+                m.ret_i32(ERR_FORMAT);
+                return;
+            }
+            if w.container == Container::Caf {
+                if let Some(w) = m.fw.audiofile.writers.get_mut(&h) {
+                    w.layout = layout;
+                }
+            } else if channels > 2 {
+                m.crash("AudioFileSetProperty: channel layouts for WAVE/AIFF files with more than two channels are not implemented yet");
+            }
+        }
+    }
+    let len = m.fw.audiofile.files.get(&h).map(|f| f.data_len).unwrap_or(0);
+    let ok = sync_writer(m, h, len);
+    m.ret_i32(if ok { 0 } else { ERR_UNSPECIFIED });
+}
+
+fn write_packets(m: &mut Machine) {
+    let (h, _cache, num_bytes, descs, start, io_packets, buf): (GuestPtr, u32, u32, GuestPtr, i64, GuestPtr, GuestPtr) = m.args();
+    if !m.fw.audiofile.files.contains_key(&h) {
+        m.ret_i32(ERR_BAD_PARAM);
+        return;
+    }
+    if !m.fw.audiofile.writers.contains_key(&h) {
+        m.ret_i32(ERR_PERMISSIONS);
+        return;
+    }
+    if io_packets == 0 || buf == 0 {
+        m.ret_i32(ERR_PARAM);
+        return;
+    }
+    let want = m.mem().read_u32(io_packets);
+    let Some(f) = m.fw.audiofile.files.get(&h) else { return };
+    let fmt = f.format;
+    let data_len = f.data_len;
+    let have_packets = f.packets.len();
+    let (count, from, chunks): (u32, usize, Vec<(usize, Vec<u8>)>) = if fmt.bytes_per_packet > 0 {
+        let bpp = fmt.bytes_per_packet;
+        let count = want.min(num_bytes / bpp);
+        let at = start.max(0) as u64 * bpp as u64;
+        if start < 0 || at > data_len as u64 {
+            m.ret_i32(ERR_PACKET_OFFSET);
+            return;
+        }
+        let bytes = if count > 0 { m.mem().bytes(buf, count * bpp).to_vec() } else { Vec::new() };
+        (count, at as usize, vec![(at as usize, bytes)])
+    } else {
+        if descs == 0 {
+            m.ret_i32(ERR_PARAM);
+            return;
+        }
+        if start < 0 || start as usize != have_packets {
+            m.ret_i32(ERR_PACKET_OFFSET);
+            return;
+        }
+        let mut chunks = Vec::new();
+        let mut at = data_len;
+        for i in 0..want {
+            let d = descs + i * 16;
+            let off = m.mem().read_u64(d);
+            let size = m.mem().read_u32(d + 12);
+            if off + size as u64 > num_bytes as u64 {
+                m.ret_i32(ERR_PARAM);
+                return;
+            }
+            let bytes = if size > 0 { m.mem().bytes(buf + off as u32, size).to_vec() } else { Vec::new() };
+            chunks.push((at, bytes));
+            at += size as usize;
+        }
+        (want, data_len, chunks)
+    };
+    let Some(f) = m.fw.audiofile.files.get_mut(&h) else { return };
+    for (at, bytes) in chunks {
+        let s = f.data_offset + at;
+        let e = s + bytes.len();
+        if f.bytes.len() < e {
+            f.bytes.resize(e, 0);
+        }
+        f.bytes[s..e].copy_from_slice(&bytes);
+        f.data_len = f.data_len.max(at + bytes.len());
+        if fmt.bytes_per_packet == 0 {
+            f.packets.push((at, bytes.len() as u32));
+            f.max_packet = f.max_packet.max(bytes.len() as u32);
+        }
+    }
+    f.frames = if fmt.bytes_per_packet > 0 {
+        (f.data_len as u64 / fmt.bytes_per_packet as u64) * fmt.frames_per_packet as u64
+    } else {
+        f.packets.len() as u64 * fmt.frames_per_packet as u64
+    };
+    let ok = sync_writer(m, h, from);
+    m.mem_mut().write_u32(io_packets, count);
+    m.ret_i32(if ok { 0 } else { ERR_UNSPECIFIED });
+}
+
+fn finish_writer(m: &mut Machine, h: GuestPtr) -> bool {
+    let Some(w) = m.fw.audiofile.writers.remove(&h) else { return true };
+    let Some(f) = m.fw.audiofile.files.get(&h) else { return false };
+    let image = finished_image(&w, f);
+    std::fs::write(&w.host, image).is_ok()
 }
 
 pub fn url_host_path(m: &mut Machine, url: Id) -> Option<std::path::PathBuf> {
@@ -783,7 +1292,14 @@ fn open_with_callbacks(m: &mut Machine) {
 
 fn close(m: &mut Machine) {
     let (h,): (GuestPtr,) = m.args();
-    let r = if m.fw.audiofile.files.remove(&h).is_some() { 0 } else { ERR_BAD_PARAM };
+    let written = finish_writer(m, h);
+    let r = if m.fw.audiofile.files.remove(&h).is_none() {
+        ERR_BAD_PARAM
+    } else if written {
+        0
+    } else {
+        ERR_UNSPECIFIED
+    };
     m.ret_i32(r);
 }
 
@@ -821,8 +1337,9 @@ fn get_property_info(m: &mut Machine) {
     if size_out != 0 {
         m.mem_mut().write_u32(size_out, size);
     }
+    let can_write = m.fw.audiofile.writers.get(&h).is_some_and(|w| writable_property(w.container, id));
     if writable != 0 {
-        m.mem_mut().write_u32(writable, 0);
+        m.mem_mut().write_u32(writable, can_write as u32);
     }
     m.ret_i32(0);
 }
@@ -974,6 +1491,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_AudioFileReadBytes", read_bytes),
     ("_AudioFileReadPackets", read_packets),
     ("_AudioFileReadPacketData", read_packet_data),
+    ("_AudioFileCreateWithURL", create_with_url),
+    ("_AudioFileSetProperty", set_property),
+    ("_AudioFileWritePackets", write_packets),
 ];
 
 fn format_get_property(m: &mut Machine) {
@@ -995,5 +1515,81 @@ fn format_get_property(m: &mut Machine) {
             m.ret_i32(0);
         }
         _ => m.crash(&format!("AudioFormatGetProperty: property '{}' is not implemented yet", String::from_utf8_lossy(&id.to_be_bytes()))),
+    }
+}
+
+#[cfg(test)]
+mod writer_tests {
+    use super::*;
+
+    fn writer(container: Container) -> Writer {
+        Writer { host: std::path::PathBuf::new(), container, layout: Vec::new(), packet_info: None }
+    }
+
+    fn written(w: &Writer, format: Asbd, data: &[u8], packets: Vec<(usize, u32)>, frames: u64) -> AudioFile {
+        let mut f = AudioFile { file_type: 0, format, bytes: Vec::new(), data_offset: 0, data_len: 0, packets, max_packet: format.bytes_per_packet, frames, cookie: Vec::new(), packet_table: None };
+        f.bytes = build_header(w, &f, false);
+        f.data_offset = f.bytes.len();
+        f.bytes.extend_from_slice(data);
+        f.data_len = data.len();
+        f
+    }
+
+    #[test]
+    fn lpcm_files_round_trip_through_the_reader() {
+        let samples: Vec<u8> = (0..400u32).map(|i| (i * 7) as u8).collect();
+        let cases = [
+            (Container::Wave, Asbd::lpcm(44100, 2, 16, false, false), *b"WAVE"),
+            (Container::Aiff, Asbd::lpcm(22050, 1, 16, false, true), *b"AIFF"),
+            (Container::Aifc, Asbd::lpcm(48000, 2, 16, false, false), *b"AIFC"),
+            (Container::Caf, Asbd::lpcm(32000, 2, 32, true, false), *b"caff"),
+        ];
+        for (container, format, kind) in cases {
+            assert!(format_supported(container, &format), "{container:?}");
+            let w = writer(container);
+            let frames = samples.len() as u64 / format.bytes_per_frame as u64;
+            let mut f = written(&w, format, &samples, Vec::new(), frames);
+            f.frames = frames;
+            let back = parse(finished_image(&w, &f)).unwrap().unwrap();
+            assert_eq!(back.file_type.to_be_bytes(), kind);
+            assert_eq!(back.data(), &samples[..]);
+            assert_eq!(back.format.rate, format.rate);
+            assert_eq!(back.format.channels, format.channels);
+            assert_eq!(back.format.bits, format.bits);
+            assert_eq!(back.format.flags & FLAG_BIG_ENDIAN, format.flags & FLAG_BIG_ENDIAN);
+            assert_eq!(back.frames, frames);
+        }
+        assert!(!format_supported(Container::Wave, &Asbd::lpcm(44100, 2, 16, false, true)));
+        assert!(!format_supported(Container::Aiff, &Asbd::lpcm(44100, 2, 32, true, true)));
+    }
+
+    #[test]
+    fn variable_packet_caf_gets_a_packet_table() {
+        let format = Asbd { rate: 44100.0, format: AAC, flags: 2, bytes_per_packet: 0, frames_per_packet: 1024, bytes_per_frame: 0, channels: 2, bits: 0 };
+        assert!(format_supported(Container::Caf, &format));
+        let sizes = [300u32, 5, 200];
+        let mut data = Vec::new();
+        let mut packets = Vec::new();
+        for (i, n) in sizes.iter().enumerate() {
+            packets.push((data.len(), *n));
+            data.extend(std::iter::repeat_n(i as u8 + 1, *n as usize));
+        }
+        let mut w = writer(Container::Caf);
+        w.packet_info = Some((3000, 2112, 960));
+        let mut f = written(&w, format, &data, packets, 3 * 1024);
+        f.cookie = vec![3, 1, 2];
+        let back = parse(finished_image(&w, &f)).unwrap().unwrap();
+        assert_eq!(back.packets.iter().map(|p| p.1).collect::<Vec<_>>(), sizes.to_vec());
+        assert_eq!(back.packet_table, Some((3000, 2112, 960)));
+        assert_eq!(back.cookie, vec![3, 1, 2]);
+        assert_eq!(back.frames, 3 * 1024);
+        assert_eq!(back.data(), &data[..]);
+    }
+
+    #[test]
+    fn extended_float_encodes_sample_rates() {
+        for rate in [8000.0, 22050.0, 44100.0, 48000.0, 96000.0] {
+            assert_eq!(extended80(&extended80_bytes(rate)), rate);
+        }
     }
 }

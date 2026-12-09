@@ -85,7 +85,7 @@ pub fn type_info(m: &mut Machine, key: &'static str) -> GuestPtr {
             let b = type_info(m, "v");
             ("pointer", vec![0, b])
         }
-        _ => match super::libcxx_io::type_info_shape(key) {
+        _ => match super::libcxx_io::type_info_shape(key).or_else(|| super::system_error::type_info_shape(key)).or_else(|| super::future::type_info_shape(key)) {
             Some((kind, bases, flags)) => {
                 let mut extra = Vec::new();
                 if kind == "vmi" {
@@ -332,6 +332,21 @@ fn exception_ptr_assign(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+pub fn make_exception_ptr(m: &mut Machine, obj: GuestPtr, ti: GuestPtr, dtor: GuestPtr) -> GuestPtr {
+    let block = make_exception_object(m, Thrown::Cxx(obj));
+    m.mem_mut().write_u32(block + BLOCK_TYPE, ti);
+    m.mem_mut().write_u32(block + BLOCK_DTOR, dtor);
+    m.mem_mut().write_u32(block + BLOCK_ADJUSTED, obj);
+    m.fw.cxx.except.held.insert(obj, Held { block, refs: 1, finished: true });
+    obj
+}
+
+pub fn release_exception_ptr(m: &mut Machine, p: GuestPtr) {
+    let obj = m.mem().read_u32(p);
+    m.mem_mut().write_u32(p, 0);
+    unhold(m, obj);
+}
+
 fn exception_ptr_dtor(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     let obj = m.mem().read_u32(this);
@@ -442,7 +457,7 @@ fn demangle(m: &mut Machine) {
     m.ret_u32(out);
 }
 
-fn std_vtable(m: &mut Machine, ti_key: &'static str) -> GuestPtr {
+pub(crate) fn std_vtable(m: &mut Machine, ti_key: &'static str) -> GuestPtr {
     let key: &'static str = match ti_key {
         "St9exception" => "vt.exception",
         "St8bad_cast" => "vt.bad_cast",
@@ -455,6 +470,8 @@ fn std_vtable(m: &mut Machine, ti_key: &'static str) -> GuestPtr {
         "St16invalid_argument" => "vt.invalid_argument",
         "St14overflow_error" => "vt.overflow_error",
         "NSt3__111regex_errorE" => "vt.regex_error",
+        "NSt3__112system_errorE" => "vt.system_error",
+        "NSt3__112future_errorE" => "vt.future_error",
         _ => "vt.domain_error",
     };
     if let Some(v) = m.fw.cxx.except.vtables.get(key) {

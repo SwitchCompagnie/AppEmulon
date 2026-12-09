@@ -2427,24 +2427,203 @@ fn is_tellg(m: &mut Machine) {
     m.mem_mut().fill(dest + 8, 0, 128);
 }
 
-fn ifstream_dtor_base(m: &mut Machine) {
+fn fstream_dtor_base(m: &mut Machine, l: &Layout) {
     let (this, _vtt): (GuestPtr, GuestPtr) = m.args();
-    let ios = this + IFSTREAM.ios;
+    let ios = this + l.ios;
     if let Some(st) = m.fw.cxx.streams.by_ios.remove(&ios) {
         m.fw.cxx.streams.buf_to_ios.remove(&st.buf);
     }
     m.ret_u32(this);
 }
 
-fn ifstream_vtt(m: &mut Machine) -> GuestPtr {
-    let vt = vtable(m, IFSTREAM.key, IFSTREAM.ios as i32, 0);
-    let ios_vt = vtable(m, "ios", 0, -(IFSTREAM.ios as i32));
+fn ifstream_dtor_base(m: &mut Machine) {
+    fstream_dtor_base(m, &IFSTREAM)
+}
+
+fn ofstream_dtor_base(m: &mut Machine) {
+    fstream_dtor_base(m, &OFSTREAM)
+}
+
+fn single_base_vtt(m: &mut Machine, l: &Layout) -> GuestPtr {
+    let vt = vtable(m, l.key, l.ios as i32, 0);
+    let ios_vt = vtable(m, "ios", 0, -(l.ios as i32));
     let p = m.alloc_static(16);
     m.mem_mut().write_u32(p, vt);
     m.mem_mut().write_u32(p + 4, vt);
     m.mem_mut().write_u32(p + 8, ios_vt);
     m.mem_mut().write_u32(p + 12, ios_vt);
     p
+}
+
+fn ifstream_vtt(m: &mut Machine) -> GuestPtr {
+    single_base_vtt(m, &IFSTREAM)
+}
+
+fn ofstream_vtt(m: &mut Machine) -> GuestPtr {
+    single_base_vtt(m, &OFSTREAM)
+}
+
+fn ostream_ctor_default_base(m: &mut Machine) {
+    let (this, vtt): (GuestPtr, GuestPtr) = m.args();
+    ctor_from_vtt(m, this, vtt, 0);
+    m.ret_u32(this);
+}
+
+fn ti_basic_ios(m: &mut Machine) -> GuestPtr {
+    super::except::type_info(m, "St9basic_iosIcSt11char_traitsIcEE")
+}
+
+fn isstream_ztv(m: &mut Machine) -> GuestPtr {
+    vtable_group(m, "istringstream.ztv")
+}
+
+const WEOF: u32 = u32::MAX;
+
+fn wide_peek(m: &mut Machine, ios: GuestPtr) -> Option<u32> {
+    if !registered(m, ios) {
+        let buf = guest_buf(m, ios);
+        if buf == 0 {
+            return None;
+        }
+        let g = m.mem().read_u32(buf + SB_GPTR);
+        let e = m.mem().read_u32(buf + SB_EGPTR);
+        if g < e {
+            return Some(m.mem().read_u32(g));
+        }
+        let c = vcall(m, buf, SLOT_UNDERFLOW, &[]);
+        return (c != WEOF).then_some(c);
+    }
+    match m.fw.cxx.streams.by_ios.get(&ios).map(|s| &s.backing) {
+        Some(Backing::Text { data, read, .. }) => data.get(*read..*read + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+        _ => None,
+    }
+}
+
+fn wide_advance(m: &mut Machine, ios: GuestPtr) {
+    if !registered(m, ios) {
+        let buf = guest_buf(m, ios);
+        let g = m.mem().read_u32(buf + SB_GPTR);
+        let e = m.mem().read_u32(buf + SB_EGPTR);
+        if g < e {
+            m.mem_mut().write_u32(buf + SB_GPTR, g + 4);
+        } else {
+            vcall(m, buf, SLOT_UFLOW, &[]);
+        }
+        return;
+    }
+    if let Some(Backing::Text { read, .. }) = m.fw.cxx.streams.by_ios.get_mut(&ios).map(|s| &mut s.backing) {
+        *read += 4;
+    }
+}
+
+fn wide_space(c: u32) -> bool {
+    wide_class(c) & crate::libc::ctype::CTYPE_S != 0
+}
+
+fn wis_extract_wstring(m: &mut Machine) {
+    let (is, out): (GuestPtr, GuestPtr) = m.args();
+    let ios = ios_of(m, is);
+    if state(m, ios) & (BADBIT | FAILBIT | EOFBIT) != 0 {
+        add_state(m, ios, FAILBIT);
+        m.ret_u32(is);
+        return;
+    }
+    if m.mem().read_u32(ios + IOS_FLAGS) & F_SKIPWS != 0 {
+        loop {
+            match wide_peek(m, ios) {
+                None => {
+                    add_state(m, ios, EOFBIT | FAILBIT);
+                    m.ret_u32(is);
+                    return;
+                }
+                Some(c) if wide_space(c) => wide_advance(m, ios),
+                Some(_) => break,
+            }
+        }
+    }
+    let width = m.mem().read_i32(ios + IOS_WIDTH);
+    let limit = if width > 0 { width as usize } else { usize::MAX };
+    let mut tok = Vec::new();
+    let mut eof = false;
+    while tok.len() < limit {
+        match wide_peek(m, ios) {
+            None => {
+                eof = true;
+                break;
+            }
+            Some(c) if wide_space(c) => break,
+            Some(c) => {
+                tok.push(c);
+                wide_advance(m, ios);
+            }
+        }
+    }
+    super::wstring::assign_chars(m, out, &tok);
+    m.mem_mut().write_u32(ios + IOS_WIDTH, 0);
+    let mut bits = 0;
+    if eof {
+        bits |= EOFBIT;
+    }
+    if tok.is_empty() {
+        bits |= FAILBIT;
+    }
+    if bits != 0 {
+        add_state(m, ios, bits);
+    }
+    m.ret_u32(is);
+}
+
+fn sb_sgetc_raw(m: &mut Machine, buf: GuestPtr) -> i32 {
+    let g = m.mem().read_u32(buf + SB_GPTR);
+    let e = m.mem().read_u32(buf + SB_EGPTR);
+    if g < e {
+        m.mem().read_u8(g) as i32
+    } else {
+        vcall(m, buf, SLOT_UNDERFLOW, &[]) as i32
+    }
+}
+
+fn sb_sputc_raw(m: &mut Machine, buf: GuestPtr, c: u8) -> i32 {
+    let p = m.mem().read_u32(buf + SB_PPTR);
+    let e = m.mem().read_u32(buf + SB_EPPTR);
+    if p < e {
+        m.mem_mut().write_u8(p, c);
+        m.mem_mut().write_u32(buf + SB_PPTR, p + 1);
+        c as i32
+    } else {
+        vcall(m, buf, SLOT_OVERFLOW, &[c as u32]) as i32
+    }
+}
+
+fn copy_streambufs_eof(m: &mut Machine) {
+    let (sbin, sbout, ineof): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let mut ret: i32 = 0;
+    let mut at_eof = true;
+    let mut c = sb_sgetc_raw(m, sbin);
+    while c != EOF {
+        let g = m.mem().read_u32(sbin + SB_GPTR);
+        let e = m.mem().read_u32(sbin + SB_EGPTR);
+        let n = e.saturating_sub(g) as i32;
+        if n > 1 {
+            let wrote = vcall(m, sbout, SLOT_XSPUTN, &[g, n as u32]) as i32;
+            m.mem_mut().write_u32(sbin + SB_GPTR, g.wrapping_add(wrote.max(0) as u32));
+            ret += wrote.max(0);
+            if wrote < n {
+                at_eof = false;
+                break;
+            }
+            c = vcall(m, sbin, SLOT_UNDERFLOW, &[]) as i32;
+        } else {
+            if sb_sputc_raw(m, sbout, c as u8) == EOF {
+                at_eof = false;
+                break;
+            }
+            ret += 1;
+            c = if sb_bump(m, sbin) == EOF { EOF } else { sb_sgetc_raw(m, sbin) };
+        }
+    }
+    m.mem_mut().write_u8(ineof, at_eof as u8);
+    m.ret_i32(ret);
 }
 
 fn buf_is_open(m: &Machine, buf: GuestPtr) -> bool {
@@ -3114,6 +3293,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSdD2Ev", stream_d2),
     ("__ZNSoC1EPSt15basic_streambufIcSt11char_traitsIcEE", ostream_ctor_complete),
     ("__ZNSoC2EPSt15basic_streambufIcSt11char_traitsIcEE", ostream_ctor_base),
+    ("__ZNSoC2Ev", ostream_ctor_default_base),
+    ("__ZNSt14basic_ofstreamIcSt11char_traitsIcEED2Ev", ofstream_dtor_base),
+    ("__ZStrsIwSt11char_traitsIwESaIwEERSt13basic_istreamIT_T0_ES7_RSbIS4_S5_T1_E", wis_extract_wstring),
+    ("__ZSt21__copy_streambufs_eofIcSt11char_traitsIcEEiPSt15basic_streambufIT_T0_ES6_Rb", copy_streambufs_eof),
     ("__ZNSoD1Ev", istream_d1),
     ("__ZNSoD0Ev", istream_d0),
     ("__ZNSoD2Ev", stream_d2),
@@ -3177,6 +3360,9 @@ pub const DATA: &[(&str, crate::frameworks::DataFn)] =
     &[("__ZSt4cout", cout_sym), ("__ZSt3cin", cin_sym), ("__ZSt4cerr", cerr_sym), ("__ZNSt8ios_base5fixedE", ios_fixed), ("__ZNSt8ios_base10scientificE", ios_scientific), ("__ZTTSt14basic_ifstreamIcSt11char_traitsIcEE", ifstream_vtt),
     ("__ZTTSt19basic_ostringstreamIcSt11char_traitsIcESaIcEE", osstream_vtt),
     ("__ZTTSt19basic_istringstreamIcSt11char_traitsIcESaIcEE", isstream_vtt),
+    ("__ZTTSt14basic_ofstreamIcSt11char_traitsIcEE", ofstream_vtt),
+    ("__ZTVSt19basic_istringstreamIcSt11char_traitsIcESaIcEE", isstream_ztv),
+    ("__ZTISt9basic_iosIcSt11char_traitsIcEE", ti_basic_ios),
     ("__ZTTSt18basic_stringstreamIcSt11char_traitsIcESaIcEE", sstream_vtt),
     ("__ZTVSt15basic_streambufIcSt11char_traitsIcEE", streambuf_base_symbol),
     ("__ZTVSt15basic_stringbufIcSt11char_traitsIcESaIcEE", stringbuf_symbol),
@@ -3555,6 +3741,7 @@ type GroupPart = (&'static str, i32, i32, bool);
 
 const GROUPS: &[(&str, &[GroupPart])] = &[
     ("ostringstream.ztv", &[("ostringstream", OSSTREAM.ios as i32, 0, false), ("ostringstream.ios", -(OSSTREAM.ios as i32), -(OSSTREAM.ios as i32), true)]),
+    ("istringstream.ztv", &[("istringstream", ISSTREAM.ios as i32, 0, false), ("istringstream.ios", -(ISSTREAM.ios as i32), -(ISSTREAM.ios as i32), true)]),
     (
         "stringstream.ztv",
         &[

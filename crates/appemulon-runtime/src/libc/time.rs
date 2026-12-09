@@ -483,16 +483,20 @@ fn strftime_into(f: &[i32; 9], fmt: &[u8], zone: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
-fn strftime(m: &mut Machine) {
-    let (buf, max, fmt, tm): (GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
+pub fn strftime_tm(m: &Machine, tm: GuestPtr, fmt: &[u8]) -> Vec<u8> {
     let mut f = [0i32; 9];
     for (i, v) in f.iter_mut().enumerate() {
         *v = m.mem().read_i32(tm + i as u32 * 4);
     }
     let zp = m.mem().read_u32(tm + 40);
     let zone = if zp == 0 { "UTC".to_string() } else { m.mem().cstr(zp) };
+    strftime_into(&f, fmt, &zone)
+}
+
+fn strftime(m: &mut Machine) {
+    let (buf, max, fmt, tm): (GuestPtr, u32, GuestPtr, GuestPtr) = m.args();
     let fmt = m.mem().cstr_bytes(fmt).to_vec();
-    let out = strftime_into(&f, &fmt, &zone);
+    let out = strftime_tm(m, tm, &fmt);
     if out.len() as u32 + 1 > max {
         m.ret_u32(0);
         return;
