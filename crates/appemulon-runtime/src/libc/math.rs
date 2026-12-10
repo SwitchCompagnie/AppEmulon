@@ -132,6 +132,120 @@ f64_binary!(remainder, c_remainder);
 f32_binary!(hypotf, f32::hypot);
 f32_binary!(fminf, f32::min);
 f32_binary!(fmaxf, f32::max);
+f32_binary!(fdimf, libm::fdimf);
+f32_binary!(nextafterf, libm::nextafterf);
+
+f32_unary!(acoshf, libm::acoshf);
+f32_unary!(asinhf, libm::asinhf);
+f32_unary!(atanhf, libm::atanhf);
+f32_unary!(cbrtf, libm::cbrtf);
+f32_unary!(erff, libm::erff);
+f32_unary!(erfcf, libm::erfcf);
+f32_unary!(expm1f, libm::expm1f);
+f32_unary!(log1pf, libm::log1pf);
+f32_unary!(tgammaf, libm::tgammaf);
+f32_unary!(logbf, c_logbf);
+f64_unary!(j0, libm::j0);
+f64_unary!(j1, libm::j1);
+f64_unary!(y0, libm::y0);
+f64_unary!(y1, libm::y1);
+
+fn c_logbf(x: f32) -> f32 {
+    if x == 0.0 {
+        return f32::NEG_INFINITY;
+    }
+    if !x.is_finite() {
+        return x * x;
+    }
+    libm::ilogbf(x) as f32
+}
+
+fn fmaf(m: &mut Machine) {
+    let (x, y, z): (f32, f32, f32) = m.args();
+    m.ret_f32(libm::fmaf(x, y, z));
+}
+
+fn ilogb(m: &mut Machine) {
+    let (x,): (f64,) = m.args();
+    m.ret_i32(libm::ilogb(x));
+}
+
+fn ilogbf(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_i32(libm::ilogbf(x));
+}
+
+fn jn(m: &mut Machine) {
+    let (n, x): (i32, f64) = m.args();
+    m.ret_f64(libm::jn(n, x));
+}
+
+fn yn(m: &mut Machine) {
+    let (n, x): (i32, f64) = m.args();
+    m.ret_f64(libm::yn(n, x));
+}
+
+fn lgamma_r(m: &mut Machine) {
+    let (x, sign): (f64, GuestPtr) = m.args();
+    let (v, s) = libm::lgamma_r(x);
+    if sign != 0 {
+        m.mem_mut().write_u32(sign, s as u32);
+    }
+    m.ret_f64(v);
+}
+
+fn lgammaf_r(m: &mut Machine) {
+    let (x, sign): (f32, GuestPtr) = m.args();
+    let (v, s) = libm::lgammaf_r(x);
+    if sign != 0 {
+        m.mem_mut().write_u32(sign, s as u32);
+    }
+    m.ret_f32(v);
+}
+
+fn remquo(m: &mut Machine) {
+    let (x, y, quo): (f64, f64, GuestPtr) = m.args();
+    let (r, q) = libm::remquo(x, y);
+    if quo != 0 {
+        m.mem_mut().write_u32(quo, q as u32);
+    }
+    m.ret_f64(r);
+}
+
+fn remquof(m: &mut Machine) {
+    let (x, y, quo): (f32, f32, GuestPtr) = m.args();
+    let (r, q) = libm::remquof(x, y);
+    if quo != 0 {
+        m.mem_mut().write_u32(quo, q as u32);
+    }
+    m.ret_f32(r);
+}
+
+fn nan_payload(tag: &[u8]) -> u64 {
+    let (digits, radix) = match tag {
+        [b'0', b'x' | b'X', rest @ ..] => (rest, 16),
+        [b'0', rest @ ..] => (rest, 8),
+        _ => (tag, 10),
+    };
+    digits.iter().map_while(|c| (*c as char).to_digit(radix)).fold(0u64, |v, d| v.wrapping_mul(radix as u64).wrapping_add(d as u64))
+}
+
+fn nanf(m: &mut Machine) {
+    let (tag,): (GuestPtr,) = m.args();
+    let payload = if tag == 0 { 0 } else { nan_payload(m.mem().cstr_bytes(tag)) };
+    m.ret_f32(f32::from_bits(0x7fc0_0000 | (payload as u32 & 0x003f_ffff)));
+}
+
+fn nearbyintf(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    let r = round_in_mode(x as f64, m.cpu.fpscr());
+    m.ret_f32(r as f32);
+}
+
+fn signbitf(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_i32(x.is_sign_negative() as i32);
+}
 
 fn lround(m: &mut Machine) {
     let (x,): (f64,) = m.args();
@@ -481,6 +595,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_atan2", atan2),
     ("_pow", pow),
     ("_fmod", fmod),
+    ("_fmodl", fmod),
     ("_hypot", hypot),
     ("_nextafter", nextafter),
     ("_fmin", fmin),
@@ -511,6 +626,32 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_hypotf", hypotf),
     ("_fminf", fminf),
     ("_fmaxf", fmaxf),
+    ("_fdimf", fdimf),
+    ("_fmaf", fmaf),
+    ("_nextafterf", nextafterf),
+    ("_acoshf", acoshf),
+    ("_asinhf", asinhf),
+    ("_atanhf", atanhf),
+    ("_cbrtf", cbrtf),
+    ("_erff", erff),
+    ("_erfcf", erfcf),
+    ("_expm1f", expm1f),
+    ("_log1pf", log1pf),
+    ("_logbf", logbf),
+    ("_ilogb", ilogb),
+    ("_ilogbf", ilogbf),
+    ("_tgammaf", tgammaf),
+    ("_lgamma_r", lgamma_r),
+    ("_lgammaf_r", lgammaf_r),
+    ("_remquo", remquo),
+    ("_remquof", remquof),
+    ("_j0", j0),
+    ("_j1", j1),
+    ("_jn", jn),
+    ("_y0", y0),
+    ("_y1", y1),
+    ("_yn", yn),
+    ("_nanf", nanf),
     ("_lround", lround),
     ("_llround", llround),
     ("_lroundf", lroundf),
@@ -546,6 +687,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_modff", modff),
     ("_rint", rint),
     ("_nearbyint", rint),
+    ("_nearbyintf", nearbyintf),
     ("_rintf", rintf),
     ("___exp10", exp10),
     ("___exp10f", exp10f),
@@ -555,6 +697,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("___isnanf", isnanf),
     ("___isinff", isinff),
     ("___isfinitef", isfinitef),
+    ("___signbitf", signbitf),
     ("___sincos_stret", sincos_stret),
     ("___sincosf_stret", sincosf_stret),
 ];
@@ -933,6 +1076,63 @@ mod tests {
         let (lo, hi) = b.call("_llrintf", &[7.5f32.to_bits()]);
         assert_eq!(((hi as u64) << 32 | lo as u64) as i64, 7);
         b.m.cpu.set_fpscr(0);
+    }
+
+    #[test]
+    fn single_precision_and_special_functions() {
+        use crate::testbench::Bench;
+        let mut b = Bench::new();
+        let f = |b: &mut Bench, name: &str, args: &[f32]| f32::from_bits(b.call_u32(name, &args.iter().map(|x| x.to_bits()).collect::<Vec<_>>()));
+        let d = |b: &mut Bench, name: &str, args: &[u32]| f64::from_bits(join(b.call(name, args)));
+        let w = |x: f64| [x.to_bits() as u32, (x.to_bits() >> 32) as u32];
+        let close = |a: f64, e: f64| assert!((a - e).abs() <= 1e-6 * e.abs().max(1.0), "{a} != {e}");
+        assert_eq!(f(&mut b, "_acoshf", &[1.0]), 0.0);
+        close(f(&mut b, "_asinhf", &[1.0]) as f64, 0.881373587);
+        close(f(&mut b, "_atanhf", &[0.5]) as f64, 0.549306144);
+        assert_eq!(f(&mut b, "_cbrtf", &[-27.0]), -3.0);
+        close(f(&mut b, "_erff", &[1.0]) as f64, 0.842700793);
+        close(f(&mut b, "_erfcf", &[1.0]) as f64, 0.157299207);
+        close(f(&mut b, "_expm1f", &[1e-10]) as f64 * 1e10, 1.0);
+        close(f(&mut b, "_log1pf", &[1e-10]) as f64 * 1e10, 1.0);
+        assert_eq!(f(&mut b, "_tgammaf", &[5.0]), 24.0);
+        assert_eq!(f(&mut b, "_logbf", &[8.5]), 3.0);
+        assert_eq!(f(&mut b, "_logbf", &[0.0]), f32::NEG_INFINITY);
+        assert_eq!(f(&mut b, "_fdimf", &[5.0, 3.0]), 2.0);
+        assert_eq!(f(&mut b, "_fdimf", &[3.0, 5.0]), 0.0);
+        assert_eq!(f(&mut b, "_fmaf", &[2.0, 3.0, 4.0]), 10.0);
+        assert_eq!(f(&mut b, "_nextafterf", &[1.0, 2.0]).to_bits(), 0x3f80_0001);
+        assert_eq!(b.call_u32("_ilogb", &w(1024.0)) as i32, 10);
+        assert_eq!(b.call_u32("_ilogb", &w(0.0)) as i32, i32::MIN);
+        assert_eq!(b.call_u32("_ilogbf", &[0.5f32.to_bits()]) as i32, -1);
+        assert_eq!(d(&mut b, "_fmodl", &[w(7.5), w(2.0)].concat()), 1.5);
+        assert_eq!(d(&mut b, "_j0", &w(0.0)), 1.0);
+        assert_eq!(d(&mut b, "_j1", &w(0.0)), 0.0);
+        close(d(&mut b, "_jn", &[&[0u32][..], &w(1.0)].concat()), 0.765197686557966);
+        close(d(&mut b, "_jn", &[&[2u32][..], &w(1.0)].concat()), 0.114903484931900);
+        close(d(&mut b, "_y0", &w(1.0)), 0.088256964215677);
+        close(d(&mut b, "_y1", &w(1.0)), -0.781212821300289);
+        close(d(&mut b, "_yn", &[&[2u32][..], &w(1.0)].concat()), -1.650682606816255);
+        let out = b.alloc(4);
+        close(d(&mut b, "_lgamma_r", &[&w(-0.5)[..], &[out]].concat()), 1.265512123484645);
+        assert_eq!(b.read_u32(out) as i32, -1);
+        close(f32::from_bits(b.call_u32("_lgammaf_r", &[3.0f32.to_bits(), out])) as f64, std::f64::consts::LN_2);
+        assert_eq!(b.read_u32(out) as i32, 1);
+        assert_eq!(d(&mut b, "_remquo", &[&w(10.0)[..], &w(3.0), &[out]].concat()), 1.0);
+        assert_eq!(b.read_u32(out) as i32, 3);
+        assert_eq!(f32::from_bits(b.call_u32("_remquof", &[(-7.0f32).to_bits(), 2.0f32.to_bits(), out])), 1.0);
+        assert_eq!(b.read_u32(out) as i32 & 7, -4 & 7);
+        assert!((b.read_u32(out) as i32) < 0);
+        let empty = b.cstr("");
+        let tagged = b.cstr("0x5");
+        assert_eq!(b.call_u32("_nanf", &[empty]), 0x7fc0_0000);
+        assert_eq!(b.call_u32("_nanf", &[tagged]), 0x7fc0_0005);
+        assert_eq!(f(&mut b, "_nearbyintf", &[2.5]), 2.0);
+        assert_eq!(f(&mut b, "_nearbyintf", &[-3.5]), -4.0);
+        b.m.cpu.set_fpscr(0x0040_0000);
+        assert_eq!(f(&mut b, "_nearbyintf", &[2.1]), 3.0);
+        b.m.cpu.set_fpscr(0);
+        assert_eq!(b.call_u32("___signbitf", &[(-0.0f32).to_bits()]), 1);
+        assert_eq!(b.call_u32("___signbitf", &[1.0f32.to_bits()]), 0);
     }
 }
 

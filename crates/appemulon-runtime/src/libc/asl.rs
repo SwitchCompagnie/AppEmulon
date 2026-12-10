@@ -7,6 +7,7 @@ use super::stdlib::exe_name;
 const TYPE_MSG: u32 = 0;
 const TYPE_QUERY: u32 = 1;
 const OP_MASK: u32 = 0x7;
+const OP_EQUAL: u32 = 0x1;
 const OP_CASEFOLD: u32 = 0x10;
 const OP_PREFIX: u32 = 0x20;
 const OP_SUFFIX: u32 = 0x40;
@@ -18,6 +19,8 @@ const OP_REGEX: u32 = 0x100;
 struct Msg {
     pairs: Vec<(String, String, u32)>,
     strings: Vec<GuestPtr>,
+    #[serde(default)]
+    query: bool,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -86,6 +89,10 @@ fn asl_open(m: &mut Machine) {
 
 fn asl_close(m: &mut Machine) {
     let (client,): (GuestPtr,) = m.args();
+    close_client(m, client);
+}
+
+fn close_client(m: &mut Machine, client: GuestPtr) {
     m.fw.libc.asl.filters.remove(&client);
     m.fw.libc.asl.outputs.remove(&client);
     if m.fw.libc.asl.clients.remove(&client).is_some() {
@@ -281,9 +288,9 @@ fn asl_remove_output_file(m: &mut Machine) {
     m.ret_i32(if removed { 0 } else { -1 });
 }
 
-fn new_msg(m: &mut Machine, pairs: Vec<(String, String, u32)>) -> GuestPtr {
+fn new_msg(m: &mut Machine, pairs: Vec<(String, String, u32)>, query: bool) -> GuestPtr {
     let h = m.heap.alloc(4);
-    m.fw.libc.asl.msgs.insert(h, Msg { pairs, strings: Vec::new() });
+    m.fw.libc.asl.msgs.insert(h, Msg { pairs, strings: Vec::new(), query });
     h
 }
 
@@ -302,7 +309,7 @@ fn asl_new(m: &mut Machine) {
         m.ret_u32(0);
         return;
     }
-    let h = new_msg(m, Vec::new());
+    let h = new_msg(m, Vec::new(), kind == TYPE_QUERY);
     m.ret_u32(h);
 }
 
@@ -313,9 +320,20 @@ fn asl_free(m: &mut Machine) {
 
 fn asl_set_query(m: &mut Machine) {
     let (h, key, value, op): (GuestPtr, GuestPtr, GuestPtr, u32) = m.args();
+    let r = set_pair(m, h, key, value, op);
+    m.ret_i32(r);
+}
+
+fn asl_set(m: &mut Machine) {
+    let (h, key, value): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let op = if m.fw.libc.asl.msgs.get(&h).is_some_and(|msg| msg.query) { OP_EQUAL } else { 0 };
+    let r = set_pair(m, h, key, value, op);
+    m.ret_i32(r);
+}
+
+fn set_pair(m: &mut Machine, h: GuestPtr, key: GuestPtr, value: GuestPtr, op: u32) -> i32 {
     if key == 0 || !m.fw.libc.asl.msgs.contains_key(&h) {
-        m.ret_i32(-1);
-        return;
+        return -1;
     }
     if op & OP_REGEX != 0 {
         m.crash("asl_set_query with ASL_QUERY_OP_REGEX is not implemented yet");
@@ -326,7 +344,7 @@ fn asl_set_query(m: &mut Machine) {
         msg.pairs.retain(|(pk, _, _)| *pk != k);
         msg.pairs.push((k, v, op));
     }
-    m.ret_i32(0);
+    0
 }
 
 fn matches(entry: &[(String, String)], query: &[(String, String, u32)]) -> bool {
@@ -384,30 +402,56 @@ fn asl_search(m: &mut Machine) {
     let mut handles = Vec::with_capacity(hits.len());
     for e in hits {
         let pairs = e.into_iter().map(|(k, v)| (k, v, 0)).collect();
-        handles.push(new_msg(m, pairs));
+        handles.push(new_msg(m, pairs, false));
     }
     let r = m.heap.alloc(4);
     m.fw.libc.asl.responses.insert(r, (handles, 0));
     m.ret_u32(r);
 }
 
-fn response_next(m: &mut Machine) {
-    let (r,): (GuestPtr,) = m.args();
+fn advance_response(m: &mut Machine, r: GuestPtr) -> GuestPtr {
     let next = m.fw.libc.asl.responses.get_mut(&r).and_then(|(list, pos)| {
         let h = list.get(*pos).copied();
         *pos += 1;
         h
     });
-    m.ret_u32(next.unwrap_or(0));
+    next.unwrap_or(0)
 }
 
-fn response_free(m: &mut Machine) {
+fn response_next(m: &mut Machine) {
     let (r,): (GuestPtr,) = m.args();
+    let next = advance_response(m, r);
+    m.ret_u32(next);
+}
+
+fn free_response(m: &mut Machine, r: GuestPtr) {
     if let Some((list, _)) = m.fw.libc.asl.responses.remove(&r) {
         for h in list {
             free_msg(m, h);
         }
         m.heap.free(r);
+    }
+}
+
+fn response_free(m: &mut Machine) {
+    let (r,): (GuestPtr,) = m.args();
+    free_response(m, r);
+}
+
+fn asl_next(m: &mut Machine) {
+    let (obj,): (GuestPtr,) = m.args();
+    let next = advance_response(m, obj);
+    m.ret_u32(next);
+}
+
+fn asl_release(m: &mut Machine) {
+    let (obj,): (GuestPtr,) = m.args();
+    if m.fw.libc.asl.msgs.contains_key(&obj) {
+        free_msg(m, obj);
+    } else if m.fw.libc.asl.responses.contains_key(&obj) {
+        free_response(m, obj);
+    } else if m.fw.libc.asl.clients.contains_key(&obj) {
+        close_client(m, obj);
     }
 }
 
@@ -456,6 +500,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_asl_add_log_file", asl_add_log_file),
     ("_asl_remove_output_file", asl_remove_output_file),
     ("_asl_free", asl_free),
+    ("_asl_release", asl_release),
+    ("_asl_set", asl_set),
+    ("_asl_next", asl_next),
     ("_asl_set_query", asl_set_query),
     ("_asl_search", asl_search),
     ("_aslresponse_next", response_next),
@@ -488,4 +535,45 @@ fn syslog(m: &mut Machine) {
         line.push(b'\n');
     }
     super::write_stderr(&line);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn set_next_and_release_follow_the_asl_object_api() {
+        let mut b = crate::testbench::Bench::new();
+        let msg = b.call_u32("_asl_new", &[0]);
+        let key = b.cstr("Key");
+        let (v, w) = (b.cstr("v"), b.cstr("w"));
+        assert_eq!(b.call_u32("_asl_set", &[msg, key, v]), 0);
+        assert_eq!(b.call_u32("_asl_set", &[msg, key, w]), 0);
+        let got = b.call_u32("_asl_get", &[msg, key]);
+        assert_eq!(b.read_cstr(got), "w");
+        let first = b.call_u32("_asl_key", &[msg, 0]);
+        assert_eq!(b.read_cstr(first), "Key");
+        assert_eq!(b.call_u32("_asl_key", &[msg, 1]), 0);
+        assert_eq!(b.call_u32("_asl_set", &[0, key, v]) as i32, -1);
+        let fmt = b.cstr("hello %d");
+        b.call_u32("_asl_log", &[0, 0, 3, fmt, 7]);
+        b.call_u32("_asl_log", &[0, 0, 3, fmt, 8]);
+        let query = b.call_u32("_asl_new", &[1]);
+        let field = b.cstr("Message");
+        let wanted = b.cstr("hello 7");
+        assert_eq!(b.call_u32("_asl_set", &[query, field, wanted]), 0);
+        let response = b.call_u32("_asl_search", &[0, query]);
+        let hit = b.call_u32("_asl_next", &[response]);
+        assert_ne!(hit, 0);
+        let text = b.call_u32("_asl_get", &[hit, field]);
+        assert_eq!(b.read_cstr(text), "hello 7");
+        assert_eq!(b.call_u32("_asl_next", &[response]), 0);
+        assert_eq!(b.call_u32("_asl_next", &[msg]), 0);
+        b.call_u32("_asl_release", &[response]);
+        b.call_u32("_asl_release", &[query]);
+        b.call_u32("_asl_release", &[msg]);
+        assert!(b.m.fw.libc.asl.msgs.is_empty() && b.m.fw.libc.asl.responses.is_empty());
+        let client = b.call_u32("_asl_open", &[0, 0, 0]);
+        assert!(b.m.fw.libc.asl.clients.contains_key(&client));
+        b.call_u32("_asl_release", &[client]);
+        assert!(!b.m.fw.libc.asl.clients.contains_key(&client));
+    }
 }

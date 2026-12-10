@@ -143,6 +143,7 @@ pub fn seek_fd(m: &mut Machine, fd: i32, to: SeekFrom) -> Result<u64, i32> {
 pub fn close_fd(m: &mut Machine, fd: i32) -> bool {
     let Some(f) = m.fw.libc.fds.remove(&fd) else { return false };
     m.fw.libc.fd_paths.remove(&fd);
+    m.fw.libc.fd_guest_paths.remove(&fd);
     if let Fd::Socket(SocketState { host: Some(h), .. }) = &f {
         crate::net::sock::close(h);
     }
@@ -282,10 +283,54 @@ fn open_dprotected_np(m: &mut Machine) {
     m.ret_i32(r);
 }
 
+const AT_FDCWD: i32 = -2;
+
+fn openat(m: &mut Machine) {
+    let (dirfd, path, flags, _mode): (i32, GuestPtr, i32, u32) = m.args();
+    let Some(path) = super::user_path(m, path) else {
+        m.ret_i32(-1);
+        return;
+    };
+    let r = match at_path(m, dirfd, &path) {
+        Ok(full) => open_guest(m, &full, flags),
+        Err(e) => {
+            set_errno(m, e);
+            -1
+        }
+    };
+    m.ret_i32(r);
+}
+
+fn at_path(m: &Machine, dirfd: i32, path: &str) -> Result<String, i32> {
+    if path.starts_with('/') || dirfd == AT_FDCWD {
+        return Ok(path.to_string());
+    }
+    if path.is_empty() {
+        return Err(ENOENT);
+    }
+    match m.fw.libc.fd_guest_paths.get(&dirfd) {
+        Some(dir) if m.fs.is_dir(dir) => Ok(format!("{}/{path}", dir.trim_end_matches('/'))),
+        Some(_) => Err(ENOTDIR),
+        None if m.fw.libc.fds.contains_key(&dirfd) || (0..3).contains(&dirfd) => Err(ENOTDIR),
+        None => Err(EBADF),
+    }
+}
+
 fn open_path(m: &mut Machine, path: GuestPtr, flags: i32) -> i32 {
     let Some(path) = super::user_path(m, path) else {
         return -1;
     };
+    open_guest(m, &path, flags)
+}
+
+fn remember_path(m: &mut Machine, fd: i32, guest: &str, host: std::path::PathBuf) {
+    let norm = m.fs.normalize(guest);
+    m.fw.libc.fd_guest_paths.insert(fd, norm);
+    m.fw.libc.fd_paths.insert(fd, host);
+}
+
+fn open_guest(m: &mut Machine, path: &str, flags: i32) -> i32 {
+    let path = path.to_string();
     if path == "/dev/urandom" || path == "/dev/random" {
         return alloc_fd(m, Fd::Random);
     }
@@ -300,9 +345,9 @@ fn open_path(m: &mut Machine, path: GuestPtr, flags: i32) -> i32 {
     };
     if m.fs.is_dir(&path) && !f.write {
         if let Some(hp) = m.fs.resolve(&path) {
-            if let Ok(file) = File::open(&hp.host) {
+            if let Ok(file) = open_host_dir(&hp.host) {
                 let fd = alloc_fd(m, Fd::File(file));
-                m.fw.libc.fd_paths.insert(fd, hp.host);
+                remember_path(m, fd, &path, hp.host);
                 return fd;
             }
         }
@@ -311,7 +356,7 @@ fn open_path(m: &mut Machine, path: GuestPtr, flags: i32) -> i32 {
         Ok(file) => {
             let fd = alloc_fd(m, Fd::File(file));
             if let Some(hp) = m.fs.resolve(&path) {
-                m.fw.libc.fd_paths.insert(fd, hp.host);
+                remember_path(m, fd, &path, hp.host);
             }
             fd
         }
@@ -592,6 +637,17 @@ pub(crate) fn path_stat(path: &Path) -> Option<(std::fs::Metadata, Option<(u32, 
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         _ => std::fs::metadata(path).ok().map(|meta| (meta, None)),
     }
+}
+
+#[cfg(windows)]
+fn open_host_dir(path: &Path) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().read(true).custom_flags(0x0200_0000).open(path)
+}
+
+#[cfg(unix)]
+fn open_host_dir(path: &Path) -> std::io::Result<File> {
+    File::open(path)
 }
 
 #[cfg(unix)]
@@ -1404,6 +1460,7 @@ fn getservbyname(m: &mut Machine) {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_open", open),
+    ("_openat", openat),
     ("_open_dprotected_np", open_dprotected_np),
     ("_close", close),
     ("_pipe", pipe),
@@ -1870,10 +1927,25 @@ fn duplicate(m: &mut Machine, old: i32) -> Option<Fd> {
     Some(copy)
 }
 
+fn copy_paths(m: &mut Machine, old: i32, new: i32) {
+    match m.fw.libc.fd_guest_paths.get(&old).cloned() {
+        Some(p) => m.fw.libc.fd_guest_paths.insert(new, p),
+        None => m.fw.libc.fd_guest_paths.remove(&new),
+    };
+    match m.fw.libc.fd_paths.get(&old).cloned() {
+        Some(p) => m.fw.libc.fd_paths.insert(new, p),
+        None => m.fw.libc.fd_paths.remove(&new),
+    };
+}
+
 fn dup(m: &mut Machine) {
     let (old,): (i32,) = m.args();
     let r = match duplicate(m, old) {
-        Some(copy) => alloc_fd(m, copy),
+        Some(copy) => {
+            let fd = alloc_fd(m, copy);
+            copy_paths(m, old, fd);
+            fd
+        }
         None => -1,
     };
     m.ret_i32(r);
@@ -1897,6 +1969,7 @@ fn dup2(m: &mut Machine) {
         pipe_ref(m, &old_fd, -1);
         super::kqueue::fd_closed(m, new, &old_fd);
     }
+    copy_paths(m, old, new);
     m.ret_i32(new);
 }
 
@@ -2241,5 +2314,38 @@ mod tests {
         assert_eq!(b.call_u32("_getdomainname", &[buf, 64]), 0);
         let host = crate::uikit::device_model();
         assert_eq!(b.read_cstr(buf), host.split_once('.').map(|(_, d)| d).unwrap_or(""));
+    }
+
+    #[test]
+    fn openat_resolves_relative_paths_against_a_directory_descriptor() {
+        let mut b = crate::testbench::Bench::new();
+        let home = b.m.fs.guest_home().to_string();
+        let dir = b.cstr(&format!("{home}/tmp/at"));
+        assert_eq!(b.call_u32("_mkdir", &[dir, 0o755]), 0);
+        let dirfd = b.call_u32("_open", &[dir, 0]);
+        assert!(dirfd as i32 >= 3);
+        let name = b.cstr("inner.txt");
+        let fd = b.call_u32("_openat", &[dirfd, name, 0x601, 0o644]);
+        assert!(fd as i32 >= 3);
+        let data = b.cstr("at!");
+        assert_eq!(b.call_u32("_write", &[fd, data, 3]), 3);
+        b.call_u32("_close", &[fd]);
+        let full = b.cstr(&format!("{home}/tmp/at/inner.txt"));
+        let again = b.call_u32("_openat", &[-2i32 as u32, full, 0, 0]);
+        let buf = b.alloc(8);
+        assert_eq!(b.call_u32("_read", &[again, buf, 8]), 3);
+        assert_eq!(b.read(buf, 3), b"at!".to_vec());
+        let dup = b.call_u32("_dup", &[dirfd]);
+        let viadup = b.call_u32("_openat", &[dup, name, 0, 0]);
+        assert!(viadup as i32 >= 3);
+        let missing = b.cstr("x");
+        assert_eq!(b.call_u32("_openat", &[again, missing, 0, 0]) as i32, -1);
+        let errno = b.call_u32("___error", &[]);
+        assert_eq!(b.read_u32(errno), 20);
+        assert_eq!(b.call_u32("_openat", &[999, missing, 0, 0]) as i32, -1);
+        assert_eq!(b.read_u32(errno), 9);
+        for f in [again, viadup, dup, dirfd] {
+            b.call_u32("_close", &[f]);
+        }
     }
 }

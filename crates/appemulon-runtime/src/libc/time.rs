@@ -376,6 +376,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_localtime_r", gmtime_r),
     ("_mktime", mktime),
     ("_strptime", strptime),
+    ("_strptime_l", strptime),
     ("_timegm", mktime),
     ("_nanosleep", nanosleep),
     ("_usleep", usleep),
@@ -384,6 +385,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_mach_timebase_info", mach_timebase_info),
     ("_difftime", difftime),
     ("_strftime", strftime),
+    ("_strftime_l", strftime),
     ("_asctime", asctime),
     ("_ctime", ctime),
 ];
@@ -547,4 +549,24 @@ fn asctime_at(m: &mut Machine, tm: GuestPtr) -> GuestPtr {
     bytes.push(0);
     m.mem_mut().write_bytes(buf, &bytes);
     buf
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn locale_variants_parse_and_format_in_the_c_locale() {
+        let mut b = crate::testbench::Bench::new();
+        let tm = b.alloc(44);
+        b.m.mem_mut().fill(tm, 0, 44);
+        let text = b.cstr("2013-07-04 09:05:30 rest");
+        let fmt = b.cstr("%Y-%m-%d %H:%M:%S");
+        assert_eq!(b.call_u32("_strptime_l", &[text, fmt, tm, 0]), text + 19);
+        let fields: Vec<i32> = (0..6).map(|i| b.read_u32(tm + i * 4) as i32).collect();
+        assert_eq!(fields, vec![30, 5, 9, 4, 6, 113]);
+        let out = b.alloc(64);
+        let pattern = b.cstr("%d/%m/%Y %H:%M");
+        assert_eq!(b.call_u32("_strftime_l", &[out, 64, pattern, tm, 0]), 16);
+        assert_eq!(b.read_cstr(out), "04/07/2013 09:05");
+        assert_eq!(b.call_u32("_strftime_l", &[out, 8, pattern, tm, 0]), 0);
+    }
 }

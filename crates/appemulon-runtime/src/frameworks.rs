@@ -189,6 +189,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     libc::uuid::FUNCTIONS,
     libc::wchar::FUNCTIONS,
     libc::asl::FUNCTIONS,
+    libc::notify::FUNCTIONS,
     libc::mach::FUNCTIONS,
     cftransform::FUNCTIONS,
     reachability::FUNCTIONS,

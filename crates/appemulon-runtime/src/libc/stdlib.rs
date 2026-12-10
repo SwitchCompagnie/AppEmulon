@@ -213,6 +213,17 @@ fn ns_zone_malloc(m: &mut Machine) {
     crate::dyld::tail_call(m, "_malloc", &[size]);
 }
 
+fn malloc_zone_from_ptr(m: &mut Machine) {
+    let (p,): (GuestPtr,) = m.args();
+    let owner = m.fw.libc.zones.iter().find(|(_, set)| set.contains(&p)).map(|(z, _)| *z);
+    let r = match owner {
+        Some(z) => z,
+        None if p != 0 && m.heap.is_live(p) => default_zone(m),
+        None => 0,
+    };
+    m.ret_u32(r);
+}
+
 fn malloc_zone_statistics(m: &mut Machine) {
     let (zone, stats): (GuestPtr, GuestPtr) = m.args();
     let (blocks, used, allocated) = match m.fw.libc.zones.get(&zone) {
@@ -786,6 +797,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_malloc_zone_realloc", zone_call_realloc),
     ("_malloc_zone_memalign", zone_call_memalign),
     ("_malloc_destroy_zone", zone_call_destroy),
+    ("_malloc_zone_from_ptr", malloc_zone_from_ptr),
     ("__keymgr_get_and_lock_processwide_ptr", keymgr_get_and_lock),
     ("__keymgr_get_and_lock_processwide_ptr_2", keymgr_get_and_lock_2),
     ("__keymgr_set_and_unlock_processwide_ptr", keymgr_set_and_unlock),
@@ -799,6 +811,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_strtod", strtod),
     ("_strtod_l", strtod),
     ("_strtof", strtof),
+    ("_strtof_l", strtof),
+    ("_strtold", strtod),
+    ("_strtold_l", strtod),
     ("_strtol", strtol),
     ("_strtoul", strtoul),
     ("_gcvt", gcvt),
@@ -1199,5 +1214,24 @@ mod tests {
         b.call_u32("_unsetenv", &[name]);
         assert!(!environ_lines(&mut b).iter().any(|l| l.starts_with("APPEMULON_K=")));
         assert_eq!(b.call_u32("_getenv", &[name]), 0);
+    }
+
+    #[test]
+    fn locale_and_long_double_conversions_and_zone_lookup() {
+        let mut b = crate::testbench::Bench::new();
+        let text = b.cstr("  2.5e3xyz");
+        let end = b.alloc(4);
+        assert_eq!(f32::from_bits(b.call_u32("_strtof_l", &[text, end, 0])), 2500.0);
+        assert_eq!(b.read_u32(end), text + 7);
+        let (lo, hi) = b.call("_strtold_l", &[text, end, 0]);
+        assert_eq!(f64::from_bits(lo as u64 | (hi as u64) << 32), 2500.0);
+        let p = b.call_u32("_malloc", &[24]);
+        let default = b.call_u32("_malloc_default_zone", &[]);
+        assert_eq!(b.call_u32("_malloc_zone_from_ptr", &[p]), default);
+        let zone = b.call_u32("_malloc_create_zone", &[0, 0]);
+        let q = b.call_u32("_malloc_zone_malloc", &[zone, 40]);
+        assert_eq!(b.call_u32("_malloc_zone_from_ptr", &[q]), zone);
+        assert_eq!(b.call_u32("_malloc_zone_from_ptr", &[0]), 0);
+        assert_eq!(b.call_u32("_malloc_zone_from_ptr", &[end + 1]), 0);
     }
 }

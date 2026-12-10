@@ -35,6 +35,7 @@ pub mod kqueue;
 pub mod uuid;
 pub mod wchar;
 pub mod asl;
+pub mod notify;
 pub mod mach;
 pub mod fast;
 pub mod signals;
@@ -80,6 +81,8 @@ pub struct State {
     pub rwlock: rwlock::State,
     pub posix2: passwd::State,
     pub asl: asl::State,
+    #[serde(default)]
+    pub notify: notify::State,
     pub mach: mach::State,
     pub fast: fast::State,
     pub extra_tmp_counter: u32,
@@ -97,6 +100,8 @@ pub struct State {
     pub fds: HashMap<i32, posix::Fd>,
     #[serde(default)]
     pub fd_paths: HashMap<i32, std::path::PathBuf>,
+    #[serde(default)]
+    pub fd_guest_paths: HashMap<i32, String>,
     pub pipes: HashMap<u32, posix::PipeBuf>,
     pub next_pipe: u32,
     pub next_fd: i32,
@@ -117,6 +122,8 @@ pub struct State {
     pub asctime_buf: GuestPtr,
     pub cvt_buf: GuestPtr,
     pub localeconv: GuestPtr,
+    #[serde(default)]
+    pub thread_locales: HashMap<u32, GuestPtr>,
     pub rune_locale: GuestPtr,
     pub hostent: GuestPtr,
     pub res_state: GuestPtr,
@@ -417,7 +424,7 @@ fn newlocale(m: &mut Machine) {
     let name = if locale == 0 { None } else { Some(m.mem().cstr(locale)) };
     match name.as_deref() {
         Some("" | "C" | "POSIX") => {
-            let r = if base != 0 && base != u32::MAX { base } else { m.heap.alloc(16) };
+            let r = if base != 0 && base != LC_GLOBAL_LOCALE { base } else { m.heap.alloc(16) };
             m.ret_u32(r);
         }
         Some(_) => {
@@ -433,10 +440,28 @@ fn newlocale(m: &mut Machine) {
 
 fn freelocale(m: &mut Machine) {
     let (loc,): (GuestPtr,) = m.args();
-    if loc != 0 && loc != u32::MAX && m.heap.is_live(loc) {
+    if loc != 0 && loc != LC_GLOBAL_LOCALE && m.heap.is_live(loc) {
         m.heap.free(loc);
     }
     m.ret_i32(0);
+}
+
+const LC_GLOBAL_LOCALE: GuestPtr = u32::MAX;
+
+fn uselocale(m: &mut Machine) {
+    let (loc,): (GuestPtr,) = m.args();
+    let tid = crate::thread::current_id(m);
+    let previous = m.fw.libc.thread_locales.get(&tid).copied().unwrap_or(LC_GLOBAL_LOCALE);
+    match loc {
+        0 => {}
+        LC_GLOBAL_LOCALE => {
+            m.fw.libc.thread_locales.remove(&tid);
+        }
+        _ => {
+            m.fw.libc.thread_locales.insert(tid, loc);
+        }
+    }
+    m.ret_u32(previous);
 }
 
 fn stack_chk_guard(m: &mut Machine) -> GuestPtr {
@@ -577,6 +602,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_setlocale", setlocale),
     ("_newlocale", newlocale),
     ("_freelocale", freelocale),
+    ("_uselocale", uselocale),
 ];
 
 pub const DATA: &[(&str, DataFn)] = &[
@@ -598,3 +624,20 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_optreset", getopt::optreset_cell),
     ("__DefaultRuneLocale", default_rune_locale),
 ];
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn uselocale_swaps_the_thread_locale_and_reports_the_previous_one() {
+        let mut b = crate::testbench::Bench::new();
+        let c = b.cstr("C");
+        let loc = b.call_u32("_newlocale", &[0x3f, c, 0]);
+        assert_ne!(loc, 0);
+        assert_eq!(b.call_u32("_uselocale", &[0]), u32::MAX);
+        assert_eq!(b.call_u32("_uselocale", &[loc]), u32::MAX);
+        assert_eq!(b.call_u32("_uselocale", &[0]), loc);
+        assert_eq!(b.call_u32("_uselocale", &[u32::MAX]), loc);
+        assert_eq!(b.call_u32("_uselocale", &[0]), u32::MAX);
+        assert_eq!(b.call_u32("_freelocale", &[loc]), 0);
+    }
+}

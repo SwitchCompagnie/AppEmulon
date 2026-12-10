@@ -472,6 +472,51 @@ fn fgets(m: &mut Machine) {
     m.ret_u32(buf);
 }
 
+fn read_delimited(m: &mut Machine, line: GuestPtr, cap: GuestPtr, delim: u8, f: GuestPtr) -> i32 {
+    if line == 0 || cap == 0 {
+        set_errno(m, 22);
+        return -1;
+    }
+    let mut out = Vec::new();
+    let gf = file(m, f);
+    loop {
+        let mut b = [0u8; 1];
+        if stream_read(gf, &mut b) == 0 {
+            break;
+        }
+        out.push(b[0]);
+        if b[0] == delim {
+            break;
+        }
+    }
+    if out.is_empty() {
+        return -1;
+    }
+    let need = out.len() as u32 + 1;
+    let mut buf = m.mem().read_u32(line);
+    let have = m.mem().read_u32(cap);
+    if buf == 0 || have < need {
+        let size = need.next_power_of_two().max(have);
+        buf = super::stdlib::realloc_ptr(m, buf, size);
+        m.mem_mut().write_u32(line, buf);
+        m.mem_mut().write_u32(cap, size);
+    }
+    m.mem_mut().write_cstr(buf, &out);
+    out.len() as i32
+}
+
+fn getdelim(m: &mut Machine) {
+    let (line, cap, delim, f): (GuestPtr, GuestPtr, i32, GuestPtr) = m.args();
+    let r = read_delimited(m, line, cap, delim as u8, f);
+    m.ret_i32(r);
+}
+
+fn getline(m: &mut Machine) {
+    let (line, cap, f): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let r = read_delimited(m, line, cap, b'\n', f);
+    m.ret_i32(r);
+}
+
 fn fgetc(m: &mut Machine) {
     let (f,): (GuestPtr,) = m.args();
     let mut b = [0u8; 1];
@@ -739,6 +784,14 @@ fn snprintf(m: &mut Machine) {
     m.ret_i32(out.len() as i32);
 }
 
+fn snprintf_l(m: &mut Machine) {
+    let (dst, size, _loc, fmt, mut va): (GuestPtr, u32, GuestPtr, GuestPtr, VaList) = m.args();
+    let fmt = m.mem().cstr_bytes(fmt).to_vec();
+    let out = printf::format(m, &fmt, &mut va, false);
+    write_bounded(m, dst, size, &out);
+    m.ret_i32(out.len() as i32);
+}
+
 fn snprintf_chk(m: &mut Machine) {
     let (dst, size, _flag, _slen, fmt, mut va): (GuestPtr, u32, i32, u32, GuestPtr, VaList) =
         m.args();
@@ -983,6 +1036,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_puts", puts),
     ("_putchar", putchar),
     ("_fgets", fgets),
+    ("_getline", getline),
+    ("_getdelim", getdelim),
     ("_fgetc", fgetc),
     ("___srget", srget),
     ("___swbuf", swbuf),
@@ -1008,6 +1063,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_sprintf", sprintf),
     ("___sprintf_chk", sprintf_chk),
     ("_snprintf", snprintf),
+    ("_snprintf_l", snprintf_l),
     ("___snprintf_chk", snprintf_chk),
     ("_vsprintf", vsprintf),
     ("___vsprintf_chk", vsprintf_chk),
@@ -1249,5 +1305,47 @@ mod tests {
         assert_eq!(b.read_cstr(buf), "hello");
         b.call_u32("_fclose", &[g]);
         assert_eq!(b.call_u32("_fdopen", &[999, w]), 0);
+    }
+
+    #[test]
+    fn getline_grows_the_callers_buffer_and_reports_eof() {
+        let mut b = crate::testbench::Bench::new();
+        let p = format!("{}/tmp/getline.txt", b.m.fs.guest_home());
+        let path = b.cstr(&p);
+        let w = b.cstr("w");
+        let f = b.call_u32("_fopen", &[path, w]);
+        let text = b.cstr("first line of text\nb,c\nlast");
+        b.call_u32("_fputs", &[text, f]);
+        b.call_u32("_fclose", &[f]);
+        let r = b.cstr("r");
+        let g = b.call_u32("_fopen", &[path, r]);
+        let line = b.alloc(4);
+        let cap = b.alloc(4);
+        b.m.mem_mut().write_u32(line, 0);
+        b.m.mem_mut().write_u32(cap, 0);
+        assert_eq!(b.call_u32("_getline", &[line, cap, g]), 19);
+        assert_eq!(b.read_cstr(b.read_u32(line)), "first line of text\n");
+        assert!(b.read_u32(cap) >= 20);
+        assert_eq!(b.call_u32("_getdelim", &[line, cap, b',' as u32, g]), 2);
+        assert_eq!(b.read_cstr(b.read_u32(line)), "b,");
+        assert_eq!(b.call_u32("_getline", &[line, cap, g]), 2);
+        assert_eq!(b.call_u32("_getline", &[line, cap, g]), 4);
+        assert_eq!(b.read_cstr(b.read_u32(line)), "last");
+        assert_eq!(b.call_u32("_getline", &[line, cap, g]) as i32, -1);
+        assert_eq!(b.call_u32("_feof", &[g]), 1);
+        assert_eq!(b.call_u32("_getline", &[0, cap, g]) as i32, -1);
+        let buf = b.read_u32(line);
+        b.call_u32("_free", &[buf]);
+        b.call_u32("_fclose", &[g]);
+    }
+
+    #[test]
+    fn snprintf_l_formats_with_the_c_locale() {
+        let mut b = crate::testbench::Bench::new();
+        let buf = b.alloc(16);
+        let fmt = b.cstr("%d-%s");
+        let arg = b.cstr("abcdef");
+        assert_eq!(b.call_u32("_snprintf_l", &[buf, 8, 0, fmt, 42, arg]), 9);
+        assert_eq!(b.read_cstr(buf), "42-abcd");
     }
 }

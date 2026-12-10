@@ -52,6 +52,28 @@ pub fn copy_block(m: &mut Machine, b: GuestPtr) -> GuestPtr {
     nb
 }
 
+pub const BLOCK_HEADER_SIZE: u32 = 20;
+
+pub fn new_block_descriptor(m: &mut Machine, size: u32, copy: GuestPtr, dispose: GuestPtr) -> GuestPtr {
+    let d = m.alloc_static(16);
+    for (i, w) in [0, size, copy, dispose].iter().enumerate() {
+        m.mem_mut().write_u32(d + i as u32 * 4, *w);
+    }
+    d
+}
+
+pub fn new_heap_block(m: &mut Machine, invoke: GuestPtr, descriptor: GuestPtr, captures: &[u32]) -> GuestPtr {
+    let size = m.mem().read_u32(descriptor + 4).max(BLOCK_HEADER_SIZE + captures.len() as u32 * 4);
+    let helpers = m.mem().read_u32(descriptor + 8) != 0 || m.mem().read_u32(descriptor + 12) != 0;
+    let flags = BLOCK_NEEDS_FREE | 2 | if helpers { BLOCK_HAS_COPY_DISPOSE } else { 0 };
+    let isa = malloc_block_class(m);
+    let b = m.heap.alloc(size);
+    for (i, w) in [isa, flags, 0, invoke, descriptor].iter().chain(captures).enumerate() {
+        m.mem_mut().write_u32(b + i as u32 * 4, *w);
+    }
+    b
+}
+
 pub fn release_block(m: &mut Machine, b: GuestPtr) {
     if b == 0 {
         return;
