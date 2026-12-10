@@ -149,6 +149,10 @@ fn compare(m: &mut Machine) {
 
 fn earlier(m: &mut Machine) {
     let (this, _sel, other): (Id, Sel, Id) = m.args();
+    if other == NIL {
+        m.ret_u32(this);
+        return;
+    }
     let a = interval_of(m, this);
     let b = interval_of(m, other);
     m.ret_u32(if a <= b { this } else { other });
@@ -156,6 +160,10 @@ fn earlier(m: &mut Machine) {
 
 fn later(m: &mut Machine) {
     let (this, _sel, other): (Id, Sel, Id) = m.args();
+    if other == NIL {
+        m.ret_u32(this);
+        return;
+    }
     let a = interval_of(m, this);
     let b = interval_of(m, other);
     m.ret_u32(if a >= b { this } else { other });
@@ -256,3 +264,19 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
 ];
 
 
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn comparing_with_nil_returns_the_receiver() {
+        let mut b = Bench::new();
+        let now = b.class_msg("NSDate", "date", &[]);
+        assert_eq!(b.msg(now, "earlierDate:", &[0]), now);
+        assert_eq!(b.msg(now, "laterDate:", &[0]), now);
+        let past = b.class_msg("NSDate", "distantPast", &[]);
+        assert_eq!(b.msg(now, "earlierDate:", &[past]), past);
+        assert_eq!(b.msg(now, "laterDate:", &[past]), now);
+    }
+}

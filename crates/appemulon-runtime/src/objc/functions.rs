@@ -193,7 +193,7 @@ fn object_set_ivar(m: &mut Machine) {
 }
 
 fn class_add_method(m: &mut Machine) {
-    let (cls, sel, imp, _types): (Class, Sel, GuestPtr, GuestPtr) = m.args();
+    let (cls, sel, imp, types): (Class, Sel, GuestPtr, GuestPtr) = m.args();
     let exists = m
         .objc
         .classes
@@ -205,6 +205,7 @@ fn class_add_method(m: &mut Machine) {
         return;
     }
     let handle = alloc_method_handle(m, sel, imp);
+    m.mem_mut().write_u32(handle + 4, types);
     if let Some(c) = m.objc.classes.get_mut(&cls) {
         c.methods.insert(sel, Method { imp, handle });
     }

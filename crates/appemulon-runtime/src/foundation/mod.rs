@@ -88,6 +88,8 @@ pub struct State {
     pub deferred_free: Vec<GuestPtr>,
     pub pool_objects: std::collections::HashMap<u32, Vec<Id>>,
     pub observers: Vec<kvo::Observer>,
+    #[serde(default)]
+    pub kvo: kvo::State,
     pub performs: Vec<runloop::Perform>,
     pub perform_seq: u64,
     pub performs_running: Vec<u64>,

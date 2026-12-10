@@ -65,7 +65,8 @@ fn class_uid(m: &mut Machine, this: Id, obj: Id, name_override: Option<&str>) ->
             names.push("NSObject".into());
         }
         None => {
-            let mut c = isa(m, obj);
+            let c0 = isa(m, obj);
+            let mut c = super::kvo::visible_class(m, c0);
             while c != 0 {
                 names.push(m.objc.class_name(c).to_string());
                 c = m.objc.superclass_of(c);
@@ -228,7 +229,9 @@ pub fn encode(m: &mut Machine, this: Id, obj: Id) -> Uid {
     };
     let cls = match cls_name {
         Some(n) => {
-            let real = m.objc.class_name(isa(m, obj2)).to_string();
+            let real_cls = isa(m, obj2);
+            let real_cls = super::kvo::visible_class(m, real_cls);
+            let real = m.objc.class_name(real_cls).to_string();
             if n == real { class_uid(m, this, obj2, None) } else { class_uid(m, this, obj2, Some(&n)) }
         }
         None => class_uid(m, this, obj2, None),

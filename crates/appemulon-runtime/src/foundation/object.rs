@@ -271,6 +271,7 @@ fn cancel_previous_perform_all(m: &mut Machine) {
 fn description(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let c = isa(m, this);
+    let c = super::kvo::visible_class(m, c);
     let name = m.objc.class_name(c).to_string();
     let s = super::string::new_autoreleased(m, &format!("<{name}: {this:#x}>"));
     m.ret_u32(s);
@@ -319,7 +320,19 @@ fn does_not_recognize(m: &mut Machine) {
 }
 
 fn will_change_value(m: &mut Machine) {
-    let (_this, _sel, _key): (Id, Sel, Id) = m.args();
+    let (this, _sel, key): (Id, Sel, Id) = m.args();
+    super::kvo::will_notify(m, this, key);
+}
+
+fn class_automatically_notifies(m: &mut Machine) {
+    let (cls, _sel, key): (Class, Sel, Id) = m.args();
+    let k = to_rust(m, key);
+    let mut c = k.chars();
+    let cap = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+    let s = objc::sel(m, &format!("automaticallyNotifiesObserversOf{cap}"));
+    let meta = m.objc.metaclass_of(cls);
+    let r = if m.objc.lookup_imp(meta, s).is_some() { objc::msg_send(m, cls, s, &[]).0 & 0xff != 0 } else { true };
+    m.ret_bool(r);
 }
 
 fn did_change_value(m: &mut Machine) {
@@ -518,6 +531,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("copyWithZone:", class_copy_with_zone),
             ("resolveClassMethod:", class_resolve_nothing),
             ("resolveInstanceMethod:", class_resolve_nothing),
+            ("automaticallyNotifiesObserversForKey:", class_automatically_notifies),
             ("cancelPreviousPerformRequestsWithTarget:", cancel_previous_perform_all),
             (
                 "cancelPreviousPerformRequestsWithTarget:selector:object:",

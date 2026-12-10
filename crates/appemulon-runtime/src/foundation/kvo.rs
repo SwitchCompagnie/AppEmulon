@@ -1,5 +1,6 @@
 use super::number::NumberData;
-use crate::objc::{self, isa, msg, Id, NIL};
+use crate::objc::{self, isa, msg, Class, Id, Sel, NIL};
+use std::collections::HashMap;
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
@@ -12,6 +13,43 @@ pub struct Observer {
     pub context: GuestPtr,
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct State {
+    classes: HashMap<Class, Class>,
+    setters: Vec<(Class, Sel, String)>,
+    pending: Vec<Pending>,
+    setter_imp: GuestPtr,
+    class_imp: GuestPtr,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Pending {
+    target: Id,
+    key: String,
+    changes: Vec<Change>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Change {
+    owner: Id,
+    observer: Id,
+    path: String,
+    options: u32,
+    context: GuestPtr,
+    old: Option<Id>,
+}
+
+const NEW: u32 = 1;
+const OLD: u32 = 2;
+const INITIAL: u32 = 4;
+const PRIOR: u32 = 8;
+
+enum Phase {
+    Initial,
+    Prior,
+    After,
+}
+
 pub fn add(m: &mut Machine, target: Id, observer: Id, key: Id, options: u32, context: GuestPtr) {
     let key = super::string::to_rust(m, key);
     m.fw.foundation.observers.push(Observer {
@@ -21,8 +59,10 @@ pub fn add(m: &mut Machine, target: Id, observer: Id, key: Id, options: u32, con
         options,
         context,
     });
-    if options & 4 != 0 {
-        deliver(m, target, observer, &key, options, context, true);
+    hook_path(m, target, &key);
+    if options & INITIAL != 0 {
+        let c = Change { owner: target, observer, path: key, options, context, old: None };
+        deliver(m, &c, Phase::Initial);
     }
 }
 
@@ -45,53 +85,237 @@ fn path_value(m: &mut Machine, target: Id, path: &str) -> Id {
     cur
 }
 
-fn deliver(m: &mut Machine, target: Id, observer: Id, path: &str, options: u32, context: GuestPtr, initial: bool) {
+fn null_if_nil(m: &mut Machine, v: Id) -> Id {
+    if v != NIL {
+        return v;
+    }
+    let cls = objc::class_named(m, "NSNull");
+    msg(m, cls, "null", &[])
+}
+
+fn deliver(m: &mut Machine, c: &Change, phase: Phase) {
     let kind_key = super::string::get_or_constant(m, "kind");
     let kind = super::number::new_number_autoreleased(m, NumberData::Int(1));
     let mut pairs = vec![(kind_key, kind)];
-    if options & 1 != 0 || initial {
-        let v = path_value(m, target, path);
-        if v != NIL {
-            let nk = super::string::get_or_constant(m, "new");
-            pairs.push((nk, v));
+    if c.options & NEW != 0 && !matches!(phase, Phase::Prior) {
+        let v = path_value(m, c.owner, &c.path);
+        let v = null_if_nil(m, v);
+        let nk = super::string::get_or_constant(m, "new");
+        pairs.push((nk, v));
+    }
+    if c.options & OLD != 0 {
+        if let Some(old) = c.old {
+            let v = null_if_nil(m, old);
+            let ok = super::string::get_or_constant(m, "old");
+            pairs.push((ok, v));
         }
+    }
+    if matches!(phase, Phase::Prior) {
+        let pk = super::string::get_or_constant(m, "notificationIsPrior");
+        let yes = super::number::new_number_autoreleased(m, NumberData::Bool(true));
+        pairs.push((pk, yes));
     }
     let change = super::dictionary::new_dict(m, &pairs);
     let change = objc::autorelease(m, change);
-    let key_obj = super::string::new_autoreleased(m, path);
+    let key_obj = super::string::new_autoreleased(m, &c.path);
     msg(
         m,
-        observer,
+        c.observer,
         "observeValueForKeyPath:ofObject:change:context:",
-        &[key_obj, target, change, context],
+        &[key_obj, c.owner, change, c.context],
     );
 }
 
-fn send(m: &mut Machine, target: Id, key: &str) {
-    let prefix = format!("{key}.");
-    let suffix = format!(".{key}");
-    let list: Vec<(Id, Id, String, u32, GuestPtr, bool)> = m
+fn affected(m: &mut Machine, target: Id, key: &str) -> Vec<Change> {
+    let wanted: Vec<&str> = key.split('.').collect();
+    let candidates: Vec<(Id, Id, String, u32, GuestPtr)> = m
         .fw
         .foundation
         .observers
         .iter()
-        .filter(|o| (o.target == target && (o.key == key || o.key.starts_with(&prefix))) || (o.target != target && o.key.ends_with(&suffix)))
-        .map(|o| (o.target, o.observer, o.key.clone(), o.options, o.context, o.target == target))
+        .filter(|o| o.key.split('.').any(|c| c == wanted[0]))
+        .map(|o| (o.target, o.observer, o.key.clone(), o.options, o.context))
         .collect();
-    for (owner, observer, path, options, context, direct) in list {
-        if !direct {
-            let parent = &path[..path.len() - suffix.len()];
-            if path_value(m, owner, parent) != target {
-                continue;
+    let mut out = Vec::new();
+    for (owner, observer, path, options, context) in candidates {
+        let comps: Vec<&str> = path.split('.').collect();
+        let hit = (0..comps.len()).filter(|&i| comps[i..].starts_with(&wanted)).any(|i| {
+            if i == 0 {
+                owner == target
+            } else {
+                path_value(m, owner, &comps[..i].join(".")) == target
             }
+        });
+        if hit {
+            out.push(Change { owner, observer, path: path.clone(), options, context, old: None });
         }
-        deliver(m, owner, observer, &path, options, context, false);
+    }
+    out
+}
+
+pub fn will_change(m: &mut Machine, target: Id, key: &str) {
+    let mut changes = affected(m, target, key);
+    for c in changes.iter_mut() {
+        if c.options & (OLD | PRIOR) != 0 {
+            let v = path_value(m, c.owner, &c.path);
+            c.old = Some(objc::retain(m, v));
+        }
+        if c.options & PRIOR != 0 {
+            let prior = c.clone();
+            deliver(m, &prior, Phase::Prior);
+        }
+    }
+    m.fw.foundation.kvo.pending.push(Pending { target, key: key.to_string(), changes });
+}
+
+pub fn did_change(m: &mut Machine, target: Id, key: &str) {
+    let pending = &mut m.fw.foundation.kvo.pending;
+    let changes = match pending.iter().rposition(|p| p.target == target && p.key == key) {
+        Some(i) => pending.remove(i).changes,
+        None => affected(m, target, key),
+    };
+    for c in changes {
+        hook_path(m, c.owner, &c.path);
+        deliver(m, &c, Phase::After);
+        if let Some(old) = c.old {
+            objc::release(m, old);
+        }
     }
 }
 
 pub fn notify(m: &mut Machine, target: Id, key: Id) {
     let k = super::string::to_rust(m, key);
-    send(m, target, &k);
+    did_change(m, target, &k);
+}
+
+pub fn will_notify(m: &mut Machine, target: Id, key: Id) {
+    let k = super::string::to_rust(m, key);
+    will_change(m, target, &k);
+}
+
+fn hook_path(m: &mut Machine, owner: Id, path: &str) {
+    let parts: Vec<&str> = path.split('.').collect();
+    let mut cur = owner;
+    for (i, part) in parts.iter().enumerate() {
+        if cur == NIL {
+            return;
+        }
+        hook(m, cur, part);
+        if i + 1 < parts.len() {
+            cur = value_for_key_default(m, cur, part);
+        }
+    }
+}
+
+pub fn visible_class(m: &Machine, cls: Class) -> Class {
+    if m.fw.foundation.kvo.classes.values().any(|&c| c == cls) {
+        m.objc.superclass_of(cls)
+    } else {
+        cls
+    }
+}
+
+fn hooked(m: &Machine, cls: Class, sel: Sel) -> bool {
+    m.fw.foundation.kvo.setters.iter().any(|(c, s, _)| *c == cls && *s == sel)
+}
+
+fn automatically_notifies(m: &mut Machine, cls: Class, key: &str) -> bool {
+    let k = super::string::new_autoreleased(m, key);
+    let s = objc::sel(m, "automaticallyNotifiesObserversForKey:");
+    let meta = m.objc.metaclass_of(cls);
+    if m.objc.lookup_imp(meta, s).is_none() {
+        return true;
+    }
+    objc::msg_send(m, cls, s, &[k]).0 & 0xff != 0
+}
+
+fn notifying_class(m: &mut Machine, original: Class) -> Class {
+    if let Some(&c) = m.fw.foundation.kvo.classes.get(&original) {
+        return c;
+    }
+    if m.fw.foundation.kvo.class_imp == 0 {
+        m.fw.foundation.kvo.class_imp = crate::dyld::host_fn_trampoline(m, "-[NSKVONotifying class]", notifying_class_m);
+        m.fw.foundation.kvo.setter_imp = crate::dyld::host_fn_trampoline(m, "-[NSKVONotifying setter]", notifying_setter);
+    }
+    let name = format!("NSKVONotifying_{}", m.objc.class_name(original));
+    let cls = objc::allocate_class_pair(m, original, &name);
+    objc::register_class_pair(m, cls);
+    let meta = m.objc.metaclass_of(cls);
+    for c in [cls, meta] {
+        if let Some(info) = m.objc.classes.get_mut(&c) {
+            info.initialized = true;
+        }
+    }
+    let s = objc::sel(m, "class");
+    let imp = m.fw.foundation.kvo.class_imp;
+    let handle = objc::alloc_method_handle(m, s, imp);
+    if let Some(info) = m.objc.classes.get_mut(&cls) {
+        info.methods.insert(s, objc::Method { imp, handle });
+    }
+    m.fw.foundation.kvo.classes.insert(original, cls);
+    cls
+}
+
+fn hook(m: &mut Machine, obj: Id, key: &str) {
+    let cls = isa(m, obj);
+    let original = visible_class(m, cls);
+    if m.objc.classes.get(&original).is_none_or(|c| c.host || c.is_meta) {
+        return;
+    }
+    let s = objc::sel(m, &format!("set{}:", capitalized(key)));
+    let Some(orig_method) = m.objc.find_method(original, s) else {
+        return;
+    };
+    let notifying = notifying_class(m, original);
+    if !hooked(m, notifying, s) {
+        if !automatically_notifies(m, original, key) {
+            return;
+        }
+        let imp = m.fw.foundation.kvo.setter_imp;
+        let handle = objc::alloc_method_handle(m, s, imp);
+        let types = m.mem().read_u32(orig_method.handle + 4);
+        m.mem_mut().write_u32(handle + 4, types);
+        if let Some(info) = m.objc.classes.get_mut(&notifying) {
+            info.methods.insert(s, objc::Method { imp, handle });
+        }
+        m.fw.foundation.kvo.setters.push((notifying, s, key.to_string()));
+    }
+    if cls != notifying {
+        m.mem_mut().write_u32(obj, notifying);
+    }
+    objc::invalidate_caches(m);
+}
+
+fn notifying_class_m(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let cls = isa(m, this);
+    let r = visible_class(m, cls);
+    m.ret_u32(r);
+}
+
+fn notifying_setter(m: &mut Machine) {
+    let this = m.cpu.reg(0);
+    let sel = m.cpu.reg(1);
+    let sp = m.cpu.reg(13);
+    let mut args = vec![this, sel, m.cpu.reg(2), m.cpu.reg(3)];
+    for i in 0..4 {
+        args.push(m.mem().read_u32(sp + i * 4));
+    }
+    let cls = isa(m, this);
+    let key = m.fw.foundation.kvo.setters.iter().find(|(c, s, _)| *c == cls && *s == sel).map(|(_, _, k)| k.clone());
+    let original = visible_class(m, cls);
+    let Some(imp) = m.objc.lookup_imp(original, sel) else {
+        let name = objc::sel_name(m, sel);
+        m.crash(&format!("KVO setter {name} has no implementation in {}", m.objc.class_name(original)));
+    };
+    if let Some(k) = &key {
+        will_change(m, this, k);
+    }
+    let (lo, hi) = objc::call_imp(m, imp, &args);
+    if let Some(k) = &key {
+        did_change(m, this, k);
+    }
+    m.ret_u64((hi as u64) << 32 | lo as u64);
 }
 
 fn method_return_type(m: &mut Machine, cls: u32, sel: u32) -> Option<u8> {
@@ -223,13 +447,20 @@ pub fn set_value_for_key(m: &mut Machine, this: Id, value: Id, key: Id) {
             parts.nth(3).and_then(|p| p.bytes().next()).unwrap_or(b'@')
         };
         let words = if arg_type == b'@' { vec![value] } else { unbox_words(m, arg_type, value) };
+        let automatic = hooked(m, cls, s);
+        if !automatic {
+            will_change(m, this, &k);
+        }
         objc::msg_send(m, this, s, &words);
-        send(m, this, &k);
+        if !automatic {
+            did_change(m, this, &k);
+        }
         return;
     }
     let names = vec![format!("_{k}"), k.clone()];
     if let Some((off, name)) = find_ivar(m, cls, &names) {
         let t = ivar_type(m, cls, &name);
+        will_change(m, this, &k);
         if t == b'@' {
             let old = m.mem().read_u32(this + off);
             let new = objc::retain(m, value);
@@ -241,8 +472,85 @@ pub fn set_value_for_key(m: &mut Machine, this: Id, value: Id, key: Id) {
                 m.mem_mut().write_u32(this + off + i as u32 * 4, *w);
             }
         }
-        send(m, this, &k);
+        did_change(m, this, &k);
         return;
     }
     msg(m, this, "setValue:forUndefinedKey:", &[value, key]);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    const GET: &[u16] = &[0x6840, 0x4770];
+    const SET: &[u16] = &[0x6042, 0x4770];
+    const OBSERVE: &[u16] = &[0x9900, 0x6041, 0x6882, 0x3201, 0x6082, 0x4770];
+
+    fn class(b: &mut Bench, name: &str, ivars: &[&str], methods: &[(&str, &str, &[u16])]) {
+        let base = b.cstr("NSObject");
+        let base = b.call_u32("_objc_getClass", &[base]);
+        let n = b.cstr(name);
+        let cls = b.call_u32("_objc_allocateClassPair", &[base, n, 0]);
+        let object = b.cstr("@");
+        for iv in ivars {
+            let i = b.cstr(iv);
+            b.call_u32("_class_addIvar", &[cls, i, 4, 2, object]);
+        }
+        for (sel, types, code) in methods {
+            let imp = crate::libc::thumb_code(&mut b.m, code);
+            let s = crate::objc::sel(&mut b.m, sel);
+            let t = b.cstr(types);
+            b.call_u32("_class_addMethod", &[cls, s, imp, t]);
+        }
+        b.call_u32("_objc_registerClassPair", &[cls]);
+    }
+
+    fn change_value(b: &mut Bench, observer: u32, key: &str) -> u32 {
+        let change = b.read_u32(observer + 4);
+        let k = b.string(key);
+        b.msg(change, "objectForKey:", &[k])
+    }
+
+    #[test]
+    fn direct_setters_notify_key_path_observers_with_old_and_new_values() {
+        let mut b = Bench::new();
+        class(&mut b, "BenchKvoScore", &["_score"], &[("score", "@8@0:4", GET), ("setScore:", "v12@0:4@8", SET)]);
+        class(&mut b, "BenchKvoOwner", &["_holder"], &[("holder", "@8@0:4", GET), ("setHolder:", "v12@0:4@8", SET)]);
+        class(&mut b, "BenchKvoWatcher", &["_change", "_count"], &[("observeValueForKeyPath:ofObject:change:context:", "v24@0:4@8@12@16^v20", OBSERVE)]);
+        let first = b.class_msg("BenchKvoScore", "new", &[]);
+        let owner = b.class_msg("BenchKvoOwner", "new", &[]);
+        let watcher = b.class_msg("BenchKvoWatcher", "new", &[]);
+        b.msg(owner, "setHolder:", &[first]);
+        let path = b.string("holder.score");
+        b.msg(owner, "addObserver:forKeyPath:options:context:", &[watcher, path, 3, 0]);
+        let owner_name = b.cstr("BenchKvoOwner");
+        let owner_class = b.call_u32("_objc_getClass", &[owner_name]);
+        assert_eq!(b.msg(owner, "class", &[]), owner_class);
+        assert_ne!(b.call_u32("_object_getClass", &[owner]), owner_class);
+
+        let five = b.class_msg("NSNumber", "numberWithInt:", &[5]);
+        b.msg(first, "setScore:", &[five]);
+        assert_eq!(b.read_u32(watcher + 8), 1);
+        let new = change_value(&mut b, watcher, "new");
+        assert_eq!(b.msg(new, "intValue", &[]), 5);
+        let null = b.class_msg("NSNull", "null", &[]);
+        assert_eq!(change_value(&mut b, watcher, "old"), null);
+
+        let second = b.class_msg("BenchKvoScore", "new", &[]);
+        b.msg(owner, "setHolder:", &[second]);
+        assert_eq!(b.read_u32(watcher + 8), 2);
+        let old = change_value(&mut b, watcher, "old");
+        assert_eq!(b.msg(old, "intValue", &[]), 5);
+        assert_eq!(change_value(&mut b, watcher, "new"), null);
+
+        let seven = b.class_msg("NSNumber", "numberWithInt:", &[7]);
+        b.msg(second, "setScore:", &[seven]);
+        assert_eq!(b.read_u32(watcher + 8), 3);
+        let new = change_value(&mut b, watcher, "new");
+        assert_eq!(b.msg(new, "intValue", &[]), 7);
+
+        let key = b.string("holder");
+        b.msg(owner, "setValue:forKey:", &[first, key]);
+        assert_eq!(b.read_u32(watcher + 8), 4);
+    }
 }
