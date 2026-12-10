@@ -21,6 +21,7 @@ const P3D_RATE: u32 = 4;
 const P3D_ENABLE: u32 = 5;
 const MANU_APPLE: u32 = u32::from_be_bytes(*b"appl");
 
+const PROP_CLASS_INFO: u32 = 0;
 const PROP_MAKE_CONNECTION: u32 = 1;
 const PROP_SAMPLE_RATE: u32 = 2;
 const PROP_STREAM_FORMAT: u32 = 8;
@@ -99,6 +100,8 @@ pub struct Unit {
     listeners: Vec<(u32, GuestPtr, GuestPtr)>,
     #[serde(default)]
     layouts: HashMap<(u32, u32), u32>,
+    #[serde(default)]
+    subtype: u32,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -215,6 +218,7 @@ fn new_unit(m: &mut Machine, sub: u32) -> GuestPtr {
             input_callback: None,
             listeners: Vec::new(),
             layouts: HashMap::new(),
+            subtype: sub,
         },
     );
     h
@@ -501,9 +505,59 @@ fn get_property(m: &mut Machine) {
             let v = m.fw.audiounit.units.get(&u).map(|x| x.running as u32).unwrap_or(0);
             write_value(m, data, size_ptr, &v.to_le_bytes())
         }
+        PROP_CLASS_INFO => {
+            let info = class_info(m, u);
+            write_value(m, data, size_ptr, &info.to_le_bytes())
+        }
         _ => m.crash(&format!("AudioUnitGetProperty: property {prop} is not implemented yet")),
     };
     m.ret_i32(status);
+}
+
+fn saved_parameters(unit: &Unit) -> Vec<u8> {
+    let mut keys: Vec<(u32, u32)> = unit.params.keys().map(|(_, s, e)| (*s, *e)).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let mut out = Vec::new();
+    for (scope, element) in keys {
+        let mut params: Vec<(u32, f32)> = unit.params.iter().filter(|((_, s, e), _)| *s == scope && *e == element).map(|((id, _, _), v)| (*id, *v)).collect();
+        params.sort_unstable_by_key(|(id, _)| *id);
+        out.extend_from_slice(&scope.to_be_bytes());
+        out.extend_from_slice(&element.to_be_bytes());
+        out.extend_from_slice(&(params.len() as u32).to_be_bytes());
+        for (id, v) in params {
+            out.extend_from_slice(&id.to_be_bytes());
+            out.extend_from_slice(&v.to_bits().to_be_bytes());
+        }
+    }
+    out
+}
+
+fn class_info(m: &mut Machine, u: GuestPtr) -> u32 {
+    use crate::foundation::number::{new_number, NumberData};
+    let Some(unit) = m.fw.audiounit.units.get(&u) else {
+        return 0;
+    };
+    let ty = match unit.kind {
+        Kind::Io | Kind::Generic => TYPE_OUTPUT,
+        Kind::Mixer => TYPE_MIXER,
+        Kind::Converter => TYPE_CONVERTER,
+    };
+    let (sub, bytes) = (unit.subtype, saved_parameters(unit));
+    let mut pairs = Vec::new();
+    for (key, value) in [("version", 0u32), ("type", ty), ("subtype", sub), ("manufacturer", MANU_APPLE)] {
+        let k = crate::foundation::string::get_or_constant(m, key);
+        let v = new_number(m, NumberData::Int(value as i32 as i64));
+        let v = crate::objc::autorelease(m, v);
+        pairs.push((k, v));
+    }
+    let k = crate::foundation::string::get_or_constant(m, "data");
+    let d = crate::foundation::data::new_data_autoreleased(m, &bytes);
+    pairs.push((k, d));
+    let k = crate::foundation::string::get_or_constant(m, "name");
+    let n = crate::foundation::string::get_or_constant(m, "Untitled");
+    pairs.push((k, n));
+    crate::foundation::dictionary::new_dict(m, &pairs)
 }
 
 fn get_property_info(m: &mut Machine) {
@@ -517,6 +571,7 @@ fn get_property_info(m: &mut Machine) {
         PROP_SAMPLE_RATE | PROP_LATENCY => (8, 1),
         PROP_MAX_FRAMES | PROP_ENABLE_IO | PROP_SHOULD_ALLOCATE | PROP_ELEMENT_COUNT => (4, 1),
         PROP_IS_RUNNING => (4, 0),
+        PROP_CLASS_INFO => (4, 1),
         PROP_SET_RENDER_CALLBACK | PROP_SET_INPUT_CALLBACK => (8, 1),
         PROP_MAKE_CONNECTION => (12, 1),
         _ => {
@@ -1547,4 +1602,45 @@ fn resample_bus(m: &mut Machine, u: GuestPtr, bus: u32, frames: u32, step: f64, 
         x.bus_resample.insert(bus, (buf, pos));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn class_info_describes_the_unit_and_its_parameters() {
+        let mut b = Bench::new();
+        let desc = b.alloc(20);
+        let words = [u32::from_be_bytes(*b"aumx"), u32::from_be_bytes(*b"mcmx"), u32::from_be_bytes(*b"appl"), 0, 0];
+        b.write(desc, &words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>());
+        let comp = b.call_u32("_AudioComponentFindNext", &[0, desc]);
+        let out = b.alloc(4);
+        assert_eq!(b.call_u32("_AudioComponentInstanceNew", &[comp, out]), 0);
+        let unit = b.read_u32(out);
+        assert_eq!(b.call_u32("_AudioUnitSetParameter", &[unit, 0, 1, 2, 0.5f32.to_bits(), 0]), 0);
+        let (size, writable) = (b.alloc(4), b.alloc(4));
+        assert_eq!(b.call_u32("_AudioUnitGetPropertyInfo", &[unit, 0, 0, 0, size, writable]), 0);
+        assert_eq!(b.read_u32(size), 4);
+        let slot = b.alloc(4);
+        b.write(size, &4u32.to_le_bytes());
+        assert_eq!(b.call_u32("_AudioUnitGetProperty", &[unit, 0, 0, 0, slot, size]), 0);
+        let info = b.read_u32(slot);
+        let get = |b: &mut Bench, k: &str| {
+            let key = b.string(k);
+            b.msg(info, "objectForKey:", &[key])
+        };
+        let sub = get(&mut b, "subtype");
+        assert_eq!(b.msg(sub, "unsignedIntValue", &[]), u32::from_be_bytes(*b"mcmx"));
+        let ty = get(&mut b, "type");
+        assert_eq!(b.msg(ty, "unsignedIntValue", &[]), u32::from_be_bytes(*b"aumx"));
+        let name = get(&mut b, "name");
+        assert_eq!(b.to_string(name).as_deref(), Some("Untitled"));
+        let data = get(&mut b, "data");
+        let mut want = Vec::new();
+        for w in [1u32, 2, 1, 0, 0.5f32.to_bits()] {
+            want.extend_from_slice(&w.to_be_bytes());
+        }
+        assert_eq!(b.data_bytes(data), Some(want));
+    }
 }
