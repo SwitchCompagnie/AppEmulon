@@ -73,6 +73,8 @@ enum Cmd {
         exit_after: Option<f64>,
         #[arg(long = "recent-calls", hide = true, default_value_t = 0)]
         recent_calls: usize,
+        #[arg(long)]
+        skip_unimplemented: bool,
     },
     Diagnose(appemulon::diagnose::Args),
     Compat {
@@ -130,10 +132,11 @@ fn main() -> ExitCode {
             turbo,
             exit_after,
             recent_calls,
+            skip_unimplemented,
         } => do_run(
             &input,
             &work,
-            RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls, language },
+            RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls, language, skip_unimplemented },
             screenshot,
             screenshot_frame,
             Taps { at: taps, center: center_taps },
@@ -260,6 +263,7 @@ struct RunFlags {
     exit_after: Option<f64>,
     recent_calls: usize,
     language: String,
+    skip_unimplemented: bool,
 }
 
 struct Taps {
@@ -281,7 +285,7 @@ fn do_run(
     render_scale: u32,
     states: StateFlags,
 ) -> Result<(), String> {
-    let RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls, language } = flags;
+    let RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls, language, skip_unimplemented } = flags;
     appemulon_runtime::set_render_scale(render_scale);
     let (bundle, image) = load(input, work)?;
     let controls = controls.unwrap_or_else(|| appemulon::controls_file(&bundle.identifier()));
@@ -309,6 +313,7 @@ fn do_run(
     machine.set_controls_file(&controls);
     machine.options.network = network;
     machine.options.trace = trace;
+    machine.options.skip_unimplemented = skip_unimplemented;
     machine.options.stats = stats || profile;
     if profile {
         machine.cpu.enable_profile().map_err(|e| format!("{e:?}"))?;

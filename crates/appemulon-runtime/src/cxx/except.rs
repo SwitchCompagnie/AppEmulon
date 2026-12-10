@@ -388,16 +388,34 @@ fn free_block(m: &mut Machine, block: GuestPtr) {
     m.heap.free(block);
 }
 
+fn guard_owner(m: &Machine, g: GuestPtr) -> Option<u32> {
+    if m.mem().read_u8(g + 1) == 0 {
+        return None;
+    }
+    Some(u32::from(m.mem().read_u16(g + 2)).wrapping_sub(1))
+}
+
 fn guard_acquire(m: &mut Machine) {
     let (g,): (GuestPtr,) = m.args();
     if m.mem().read_u8(g) & 1 != 0 {
         m.ret_u32(0);
         return;
     }
-    if m.mem().read_u8(g + 1) != 0 {
-        m.crash("__cxa_guard_acquire: recursive initialization of a function-local static");
+    let me = crate::thread::current_id(m);
+    if let Some(owner) = guard_owner(m, g) {
+        if owner == me {
+            m.crash("__cxa_guard_acquire: recursive initialization of a function-local static");
+        }
+        if !crate::thread::wait_until_held(m, "a function-local static that another thread is initializing", move |m| guard_owner(m, g).is_none(), move |m| guard_owner(m, g)) {
+            return;
+        }
+        if m.mem().read_u8(g) & 1 != 0 {
+            m.ret_u32(0);
+            return;
+        }
     }
     m.mem_mut().write_u8(g + 1, 1);
+    m.mem_mut().write_u16(g + 2, (me as u16).wrapping_add(1));
     m.ret_u32(1);
 }
 
@@ -405,11 +423,13 @@ fn guard_release(m: &mut Machine) {
     let (g,): (GuestPtr,) = m.args();
     m.mem_mut().write_u8(g, 1);
     m.mem_mut().write_u8(g + 1, 0);
+    m.mem_mut().write_u16(g + 2, 0);
 }
 
 fn guard_abort(m: &mut Machine) {
     let (g,): (GuestPtr,) = m.args();
     m.mem_mut().write_u8(g + 1, 0);
+    m.mem_mut().write_u16(g + 2, 0);
 }
 
 fn call_unexpected(m: &mut Machine) {

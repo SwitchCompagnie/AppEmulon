@@ -61,6 +61,8 @@ pub struct Observation {
     pub changing: bool,
     pub open_alerts: Vec<Alert>,
     pub problems: Vec<String>,
+    #[serde(default)]
+    pub called: Vec<String>,
 }
 
 impl Observation {
@@ -77,6 +79,7 @@ impl Observation {
             changing: false,
             open_alerts: Vec::new(),
             problems: Vec::new(),
+            called: Vec::new(),
         }
     }
 
@@ -224,6 +227,14 @@ fn method_start(text: &str) -> Option<usize> {
 }
 
 pub fn runtime_missing(line: &str) -> Option<String> {
+    if let Some(rest) = line.trim().strip_prefix("[unimplemented] ") {
+        let (kind, what) = rest.split_once(' ')?;
+        return match kind {
+            "function" => Some(what.split(" from ").next().unwrap_or(what).trim().to_string()),
+            "constant" | "class" | "method" => Some(what.trim().to_string()),
+            _ => None,
+        };
+    }
     if let Some(rest) = after(line, "called unimplemented function ") {
         return Some(rest.split(" from ").next().unwrap_or(rest).trim().to_string());
     }
@@ -412,6 +423,10 @@ mod tests {
         let abort = "guest crash: abort() called (last Objective-C exception raised: NSInvalidArgumentException: -[AVPlayerLayer setPlayer:]: unrecognized selector sent to instance 0x1524e090)";
         assert_eq!(short_reason(abort), "-[AVPlayerLayer setPlayer:] not implemented");
         assert_eq!(runtime_missing(abort), Some("-[AVPlayerLayer setPlayer:]".to_string()));
+        assert_eq!(runtime_missing("[unimplemented] function _umask from 0x10 in Game"), Some("_umask".to_string()));
+        assert_eq!(runtime_missing("[unimplemented] method -[UIView fooBar:]"), Some("-[UIView fooBar:]".to_string()));
+        assert_eq!(runtime_missing("[unimplemented] constant kFoo"), Some("kFoo".to_string()));
+        assert_eq!(runtime_missing("[unimplemented] class GKFoo"), Some("GKFoo".to_string()));
         assert_eq!(short_reason("guest memory fault: access of 4 bytes at 0x00000010"), "memory fault (access of 4 bytes)");
         assert_eq!(short_reason("guest crash: READ_UNMAPPED at pc 0x5bb674"), "READ_UNMAPPED");
         assert!(short_reason(&"word ".repeat(60)).chars().count() <= 91);

@@ -235,10 +235,33 @@ pub fn unimplemented_imports(m: &Machine) -> Vec<String> {
 
 fn unimplemented_function(m: &mut Machine) {
     let name = m.current_fn_name();
-    m.crash(&format!(
-        "called unimplemented function {name} from {}",
-        m.dyld.describe_addr(m.cpu.lr())
-    ));
+    let from = m.dyld.describe_addr(m.cpu.lr());
+    if skip_unimplemented(m, &format!("function {name} from {from}"), &name) {
+        m.ret_u64(0);
+        return;
+    }
+    m.crash(&format!("called unimplemented function {name} from {from}"));
+}
+
+pub fn skip_unimplemented(m: &mut Machine, report: &str, key: &str) -> bool {
+    if !m.options.skip_unimplemented {
+        return false;
+    }
+    if m.options.unimplemented.insert(key.to_string()) {
+        eprintln!("[unimplemented] {report}");
+    }
+    true
+}
+
+fn returns_zero(m: &mut Machine) {
+    m.ret_u64(0);
+}
+
+pub fn zero_imp(m: &mut Machine) -> GuestPtr {
+    if m.options.unimplemented_imp == 0 {
+        m.options.unimplemented_imp = host_fn_trampoline(m, "<unimplemented method>", returns_zero);
+    }
+    m.options.unimplemented_imp
 }
 
 pub fn lookup_existing(m: &mut Machine, name: &str) -> Option<GuestPtr> {
@@ -947,6 +970,21 @@ pub fn image_containing(m: &Machine, addr: GuestPtr) -> Option<Option<usize>> {
 mod tests {
     use super::*;
     use appemulon_macho::Section;
+
+    #[test]
+    fn skipped_unimplemented_calls_return_zero_and_are_reported_once() {
+        let mut b = crate::testbench::Bench::new();
+        b.m.options.skip_unimplemented = true;
+        assert_eq!(b.call("_NoSuchFunctionAnywhere", &[5, 6]), (0, 0));
+        assert_eq!(b.call("_NoSuchFunctionAnywhere", &[7]), (0, 0));
+        let s = b.string("text");
+        assert_eq!(b.msg(s, "noSuchSelectorAnywhere:", &[1]), 0);
+        let mut seen: Vec<String> = b.m.options.unimplemented.iter().cloned().collect();
+        seen.sort();
+        assert_eq!(seen.len(), 2);
+        assert!(seen[0].starts_with("-[") && seen[0].ends_with(" noSuchSelectorAnywhere:]"));
+        assert_eq!(seen[1], "_NoSuchFunctionAnywhere");
+    }
 
     #[test]
     fn install_names_resolve_inside_the_bundle() {

@@ -318,7 +318,7 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
         let _ = std::fs::remove_file(p);
     }
     let mut cmd = Command::new(&s.exe);
-    cmd.arg("run").arg(&job.ipa).arg("--work").arg(work).arg("--stats");
+    cmd.arg("run").arg(&job.ipa).arg("--work").arg(work).arg("--stats").arg("--skip-unimplemented");
     if s.turbo {
         cmd.arg("--turbo");
     }
@@ -384,6 +384,7 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
     let changing = images.windows(2).any(|w| observe::differs(&w[0], &w[1]));
     let mut all = missing;
     all.extend(run.missing.iter().cloned());
+    let called = observe::order_missing(run.missing.clone());
     Ok(Observation {
         load_error: None,
         missing: observe::order_missing(all),
@@ -396,6 +397,7 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
         shots: taken,
         changing,
         problems: run.problems,
+        called,
     })
 }
 

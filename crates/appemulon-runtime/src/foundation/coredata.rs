@@ -104,6 +104,7 @@ num_prop!(p_indexed, p_set_indexed, "indexed", 0);
 obj_prop!(e_name, e_set_name, "name", true);
 obj_prop!(e_class_name, e_set_class_name, "managedObjectClassName", true);
 obj_prop!(e_hash_modifier, e_set_hash_modifier, "versionHashModifier", true);
+num_prop!(e_abstract, e_set_abstract, "abstract", 0);
 obj_prop!(e_properties, e_set_properties, "properties", true);
 obj_prop!(mm_entities, mm_set_entities, "entities", true);
 obj_prop!(mm_versions, mm_set_versions, "versionIdentifiers", true);
@@ -1887,6 +1888,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setManagedObjectClassName:", e_set_class_name),
             ("versionHashModifier", e_hash_modifier),
             ("setVersionHashModifier:", e_set_hash_modifier),
+            ("isAbstract", e_abstract),
+            ("setAbstract:", e_set_abstract),
             ("properties", e_properties),
             ("setProperties:", e_set_properties),
             ("attributesByName", e_attributes_by_name),
@@ -2063,6 +2066,10 @@ mod object_id_tests {
         let entity = b.msg(entity, "init", &[]);
         let name = b.string("Car");
         b.msg(entity, "setName:", &[name]);
+        assert_eq!(b.msg(entity, "isAbstract", &[]) & 0xff, 0);
+        b.msg(entity, "setAbstract:", &[1]);
+        assert_eq!(b.msg(entity, "isAbstract", &[]) & 0xff, 1);
+        b.msg(entity, "setAbstract:", &[0]);
         let model = b.class_msg("NSManagedObjectModel", "alloc", &[]);
         let model = b.msg(model, "init", &[]);
         let ents = b.class_msg("NSArray", "arrayWithObject:", &[entity]);

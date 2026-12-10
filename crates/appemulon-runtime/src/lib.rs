@@ -156,6 +156,9 @@ pub struct Options {
     pub recent_calls: usize,
     pub recent: std::collections::VecDeque<(u32, u32, u32)>,
     pub language: String,
+    pub skip_unimplemented: bool,
+    pub unimplemented: std::collections::HashSet<String>,
+    pub unimplemented_imp: u32,
 }
 
 pub struct GuestUnwind {

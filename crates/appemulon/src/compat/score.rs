@@ -24,6 +24,8 @@ const NETWORK_WORDS: &[&str] = &[
 
 const NOT_NETWORK: &[&str] = &["game center"];
 
+const FEW_MISSING: usize = 3;
+
 pub fn network_alert(alerts: &[Alert]) -> Option<String> {
     alerts.iter().find_map(|a| {
         let text = format!("{} {}", a.title, a.message).to_lowercase();
@@ -49,6 +51,16 @@ fn all_blank(o: &Observation) -> Option<Look> {
 }
 
 pub fn auto_score(o: &Observation) -> (u8, String) {
+    let (score, status) = screen_score(o);
+    let n = o.called.len();
+    if score == 0 || n == 0 {
+        return (score, status);
+    }
+    let penalty = if n <= FEW_MISSING { 1 } else { 2 };
+    (score.saturating_sub(penalty).max(1), format!("{status}, {n} not implemented"))
+}
+
+fn screen_score(o: &Observation) -> (u8, String) {
     if let Some(e) = &o.load_error {
         let status = match e {
             LoadError::Encrypted => "Encrypted (FairPlay)".to_string(),
@@ -230,6 +242,18 @@ mod tests {
         assert_eq!(auto_score(&running(vec![shot(Some(Look::Content)), shot(Some(Look::Content)), shot(None)], true)), (2, "Freezes after its first screens".into()));
         assert_eq!(auto_score(&running(vec![shot(Some(Look::Content)), shot(Some(Look::Black))], true)), (2, "Ends on a blank screen".into()));
         assert_eq!(auto_score(&menu()), (3, "Reaches its title or menus".into()));
+    }
+
+    #[test]
+    fn lowers_scores_by_the_unimplemented_calls() {
+        let called = |n: usize| Observation { called: (0..n).map(|i| format!("_f{i}")).collect(), ..menu() };
+        assert_eq!(auto_score(&called(1)), (2, "Reaches its title or menus, 1 not implemented".into()));
+        assert_eq!(auto_score(&called(3)).0, 2);
+        assert_eq!(auto_score(&called(4)), (1, "Reaches its title or menus, 4 not implemented".into()));
+        let blank = Observation { called: vec!["_f".into(); 9], ..running(vec![shot(Some(Look::Black)); 3], false) };
+        assert_eq!(auto_score(&blank).0, 1);
+        let start = Observation { frames: 0, shots: vec![], called: vec!["_f".into()], ..menu() };
+        assert_eq!(auto_score(&start).0, 0);
     }
 
     #[test]

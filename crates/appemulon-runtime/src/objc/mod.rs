@@ -607,6 +607,9 @@ fn find_class_for_meta(m: &Machine, meta: Class) -> Option<Class> {
 
 pub fn receiver_lookup(m: &mut Machine, recv: Id, sel: Sel) -> GuestPtr {
     if let Some(name) = crate::dyld::missing_constant(m, recv) {
+        if crate::dyld::skip_unimplemented(m, &format!("constant {name}"), &name) {
+            return crate::dyld::zero_imp(m);
+        }
         m.crash(&format!("the app used the constant {name}, which is not implemented yet"));
     }
     if !m.mem().is_valid(recv, 4) {
@@ -670,6 +673,9 @@ fn forward_or_fail(m: &mut Machine, recv: Id, cls: Class, sel: Sel) -> GuestPtr 
         if m.objc.unimplemented.contains(&c) {
             let missing = m.objc.class_name(c).to_string();
             let selname = sel_name(m, sel);
+            if crate::dyld::skip_unimplemented(m, &format!("class {missing}"), &missing) {
+                return crate::dyld::zero_imp(m);
+            }
             m.crash(&format!(
                 "Objective-C class {missing} is not implemented (the app called {}[{} {selname}])",
                 if meta { "+" } else { "-" },
@@ -700,6 +706,13 @@ fn forward_or_fail(m: &mut Machine, recv: Id, cls: Class, sel: Sel) -> GuestPtr 
     }
     let name = m.objc.class_name(cls).to_string();
     let selname = sel_name(m, sel);
+    let class = if meta { find_class_for_meta(m, cls).unwrap_or(cls) } else { cls };
+    if m.objc.classes.get(&class).is_some_and(|c| c.host) {
+        let method = format!("{}[{name} {selname}]", if meta { "+" } else { "-" });
+        if crate::dyld::skip_unimplemented(m, &format!("method {method}"), &method) {
+            return crate::dyld::zero_imp(m);
+        }
+    }
     let reason = format!(
         "{}[{name} {selname}]: unrecognized selector sent to {} {recv:#x}",
         if meta { "+" } else { "-" },

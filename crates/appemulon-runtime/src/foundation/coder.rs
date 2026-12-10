@@ -193,8 +193,38 @@ fn conv(v: &plist::Value) -> Val {
     }
 }
 
+const XML_UID_KEY: &str = "CF$UID";
+
+pub fn uids_as_xml(v: plist::Value) -> plist::Value {
+    match v {
+        plist::Value::Uid(u) => {
+            let mut d = plist::Dictionary::new();
+            d.insert(XML_UID_KEY.into(), plist::Value::Integer(u.get().into()));
+            plist::Value::Dictionary(d)
+        }
+        plist::Value::Array(a) => plist::Value::Array(a.into_iter().map(uids_as_xml).collect()),
+        plist::Value::Dictionary(d) => plist::Value::Dictionary(d.into_iter().map(|(k, v)| (k, uids_as_xml(v))).collect()),
+        other => other,
+    }
+}
+
+fn uids_from_xml(v: plist::Value) -> plist::Value {
+    match v {
+        plist::Value::Dictionary(d) => {
+            if d.len() == 1 {
+                if let Some(n) = d.get(XML_UID_KEY).and_then(|x| x.as_unsigned_integer()) {
+                    return plist::Value::Uid(plist::Uid::new(n));
+                }
+            }
+            plist::Value::Dictionary(d.into_iter().map(|(k, v)| (k, uids_from_xml(v))).collect())
+        }
+        plist::Value::Array(a) => plist::Value::Array(a.into_iter().map(uids_from_xml).collect()),
+        other => other,
+    }
+}
+
 pub fn parse_keyed_archive(b: &[u8]) -> Result<Archive, String> {
-    let v = plist::Value::from_reader(std::io::Cursor::new(b)).map_err(|e| format!("keyed archive: {e}"))?;
+    let v = uids_from_xml(plist::Value::from_reader(std::io::Cursor::new(b)).map_err(|e| format!("keyed archive: {e}"))?);
     let d = v.as_dictionary().ok_or("keyed archive is not a dictionary")?;
     if d.get("$archiver").and_then(|a| a.as_string()) != Some("NSKeyedArchiver") {
         return Err("not an NSKeyedArchiver archive".into());

@@ -260,7 +260,7 @@ fn finish(m: &mut Machine, this: Id) -> Vec<u8> {
     let xml = a.xml;
     let mut out = Vec::new();
     let v = Value::Dictionary(root);
-    let r = if xml { v.to_writer_xml(&mut out) } else { v.to_writer_binary(&mut out) };
+    let r = if xml { super::coder::uids_as_xml(v).to_writer_xml(&mut out) } else { v.to_writer_binary(&mut out) };
     if let Err(e) = r {
         m.crash(&format!("NSKeyedArchiver: cannot serialise archive: {e}"));
     }
@@ -511,6 +511,26 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
 #[cfg(test)]
 mod tests {
     use crate::testbench::Bench;
+
+    #[test]
+    fn xml_archives_write_uids_as_cf_uid_dictionaries_and_read_back() {
+        let mut b = Bench::new();
+        let out = b.class_msg("NSMutableData", "data", &[]);
+        let a = b.class_msg("NSKeyedArchiver", "alloc", &[]);
+        let a = b.msg(a, "initForWritingWithMutableData:", &[out]);
+        b.msg(a, "setOutputFormat:", &[100]);
+        let s = b.string("hello");
+        let k = b.string("greeting");
+        b.msg(a, "encodeObject:forKey:", &[s, k]);
+        b.msg(a, "finishEncoding", &[]);
+        let bytes = b.data_bytes(out).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.starts_with("<?xml") && text.contains("<key>CF$UID</key>"));
+        let u = b.class_msg("NSKeyedUnarchiver", "alloc", &[]);
+        let u = b.msg(u, "initForReadingWithData:", &[out]);
+        let back = b.msg(u, "decodeObjectForKey:", &[k]);
+        assert_eq!(b.to_string(back).as_deref(), Some("hello"));
+    }
 
     #[test]
     fn unkeyed_values_round_trip_through_generic_keys() {
