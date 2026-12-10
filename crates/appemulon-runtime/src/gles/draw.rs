@@ -344,9 +344,46 @@ pub fn issue(m: &mut Machine, mode: u32, call: &Call, attribs: &[(u32, Attrib)])
     }
 }
 
+fn location_span(size: i32, ty: u32) -> u32 {
+    let columns = match ty {
+        gl::FLOAT_MAT2 | gl::FLOAT_MAT2x3 | gl::FLOAT_MAT2x4 => 2,
+        gl::FLOAT_MAT3 | gl::FLOAT_MAT3x2 | gl::FLOAT_MAT3x4 => 3,
+        gl::FLOAT_MAT4 | gl::FLOAT_MAT4x2 | gl::FLOAT_MAT4x3 => 4,
+        _ => 1,
+    };
+    size.max(1) as u32 * columns
+}
+
+fn program_reads_attrib(m: &Machine, loc: u32) -> bool {
+    let g = host_gl(m);
+    unsafe {
+        let mut p = 0;
+        g.GetIntegerv(gl::CURRENT_PROGRAM, &mut p);
+        if p <= 0 {
+            return false;
+        }
+        let p = p as u32;
+        let (mut n, mut max) = (0, 0);
+        g.GetProgramiv(p, gl::ACTIVE_ATTRIBUTES, &mut n);
+        g.GetProgramiv(p, gl::ACTIVE_ATTRIBUTE_MAX_LENGTH, &mut max);
+        for i in 0..n.max(0) as u32 {
+            let mut buf = vec![0u8; max.max(1) as usize + 1];
+            let (mut len, mut size, mut ty) = (0, 0, 0);
+            g.GetActiveAttrib(p, i, buf.len() as i32, &mut len, &mut size, &mut ty, buf.as_mut_ptr().cast());
+            buf.truncate(len.max(0) as usize);
+            let Ok(name) = std::ffi::CString::new(buf) else { continue };
+            let first = g.GetAttribLocation(p, name.as_ptr());
+            if first >= 0 && (first as u32..first as u32 + location_span(size, ty)).contains(&loc) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn es2_draw(m: &mut Machine, mode: u32, call: Call) {
     let vao = m.fw.gles.vao;
-    let attribs: Vec<(u32, Attrib)> = m
+    let enabled: Vec<(u32, Attrib)> = m
         .fw
         .gles
         .vao_mut()
@@ -356,13 +393,19 @@ fn es2_draw(m: &mut Machine, mode: u32, call: Call) {
         .filter(|(_, a)| a.enabled && a.buffer == 0)
         .map(|(i, a)| (i as u32, *a))
         .collect();
+    let unread: Vec<u32> = enabled.iter().filter(|(_, a)| a.ptr == 0).map(|(i, _)| *i).filter(|i| !program_reads_attrib(m, *i)).collect();
+    let attribs: Vec<(u32, Attrib)> = enabled.into_iter().filter(|(i, _)| !unread.contains(i)).collect();
     if vao == 0 {
         if let Some((i, _)) = attribs.iter().find(|(_, a)| a.ptr == 0) {
             m.crash(&format!("{} with vertex attribute {i} enabled on a null client pointer", m.current_fn_name()));
         }
-        issue(m, mode, &call, &[]);
-    } else {
-        issue(m, mode, &call, &attribs);
+    }
+    for i in &unread {
+        unsafe { host_gl(m).DisableVertexAttribArray(*i) };
+    }
+    issue(m, mode, &call, if vao == 0 { &[] } else { &attribs });
+    for i in &unread {
+        unsafe { host_gl(m).EnableVertexAttribArray(*i) };
     }
 }
 
@@ -457,5 +500,19 @@ pub fn draw_elements(m: &mut Machine) {
         es1::draw(m, mode, call);
     } else {
         pipeline_draw(m, mode, call);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matrix_attributes_span_one_location_per_column() {
+        assert_eq!(location_span(1, gl::FLOAT_VEC4), 1);
+        assert_eq!(location_span(1, gl::FLOAT_MAT4), 4);
+        assert_eq!(location_span(1, gl::FLOAT_MAT3x2), 3);
+        assert_eq!(location_span(2, gl::FLOAT_MAT2), 4);
+        assert_eq!(location_span(0, gl::FLOAT), 1);
     }
 }

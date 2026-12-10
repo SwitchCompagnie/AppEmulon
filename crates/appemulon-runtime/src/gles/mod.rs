@@ -927,9 +927,16 @@ fn discard_framebuffer(m: &mut Machine) {
     if n <= 0 {
         return;
     }
-    let v: Vec<u32> = (0..n as u32).map(|i| m.mem().read_u32(list + i * 4)).collect();
+    let v: Vec<u32> = (0..n as u32).map(|i| m.mem().read_u32(list + i * 4)).filter(|a| !retains_on_discard(*a)).collect();
+    if v.is_empty() {
+        return;
+    }
     let target = if target == 0x8CA8 { gl::READ_FRAMEBUFFER } else if target == 0x8CA9 { gl::DRAW_FRAMEBUFFER } else { target };
-    unsafe { host_gl(m).InvalidateFramebuffer(target, n, v.as_ptr()) };
+    unsafe { host_gl(m).InvalidateFramebuffer(target, v.len() as i32, v.as_ptr()) };
+}
+
+fn retains_on_discard(attachment: u32) -> bool {
+    attachment == gl::COLOR || (gl::COLOR_ATTACHMENT0..gl::COLOR_ATTACHMENT0 + 16).contains(&attachment)
 }
 
 fn get_framebuffer_attachment_parameteriv(m: &mut Machine) {
@@ -2316,3 +2323,18 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
 pub const DATA: &[(&str, DataFn)] = eagl::DATA;
 pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[eagl::CLASSES];
 pub const ES1_FUNCTIONS: &[(&str, HostFn)] = es1::FUNCTIONS;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discard_keeps_colour_and_drops_depth_and_stencil() {
+        assert!(retains_on_discard(gl::COLOR_ATTACHMENT0));
+        assert!(retains_on_discard(gl::COLOR_ATTACHMENT0 + 3));
+        assert!(retains_on_discard(gl::COLOR));
+        assert!(!retains_on_discard(gl::DEPTH_ATTACHMENT));
+        assert!(!retains_on_discard(gl::STENCIL_ATTACHMENT));
+        assert!(!retains_on_discard(gl::DEPTH));
+    }
+}

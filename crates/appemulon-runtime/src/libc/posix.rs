@@ -41,6 +41,18 @@ pub fn pipe_readable(m: &Machine, fd: i32) -> bool {
     }
 }
 
+fn always_ready(m: &Machine, fd: i32) -> bool {
+    matches!(m.fw.libc.fds.get(&fd), Some(Fd::File(_) | Fd::Random))
+}
+
+fn select_readable(m: &Machine, fd: i32) -> bool {
+    always_ready(m, fd) || super::loopback::readable(m, fd) || pipe_readable(m, fd)
+}
+
+fn select_writable(m: &Machine, fd: i32) -> bool {
+    always_ready(m, fd) || super::loopback::is_udp4_fd(m, fd) || pipe_writable(m, fd)
+}
+
 pub fn pipe_poll_read(m: &Machine, fd: i32, events: u16) -> u16 {
     let Some((Some(id), _, _)) = pipe_of(m, fd) else { return 0 };
     match m.fw.libc.pipes.get(&id) {
@@ -622,7 +634,46 @@ fn write_stat(m: &mut Machine, out: GuestPtr, meta: &std::fs::Metadata, id: Opti
     mem.write_u32(out + 76, 4096);
 }
 
+const S_IFIFO: u16 = 0o010000;
+const S_IFCHR: u16 = 0o020000;
+const S_IFSOCK: u16 = 0o140000;
+const DEVFS_DEV: u32 = 0x0300_0000;
+const RANDOM_MAJOR: u32 = 14;
+
+fn random_minor(path: &str) -> Option<u32> {
+    match path {
+        "/dev/random" => Some(0),
+        "/dev/urandom" => Some(1),
+        _ => None,
+    }
+}
+
+fn write_node_stat(m: &mut Machine, out: GuestPtr, dev: u32, mode: u16, ino: u64, rdev: u32, blksize: u32) {
+    let now = crate::clock::unix_now() as u32;
+    let mem = m.mem_mut();
+    mem.fill(out, 0, 108);
+    mem.write_u32(out, dev);
+    mem.write_u16(out + 4, mode);
+    mem.write_u16(out + 6, 1);
+    mem.write_u64(out + 8, ino);
+    mem.write_u32(out + 16, 501);
+    mem.write_u32(out + 20, 501);
+    mem.write_u32(out + 24, rdev);
+    for ts in [28, 36, 44, 52] {
+        mem.write_u32(out + ts, now);
+    }
+    mem.write_u32(out + 76, blksize);
+}
+
+fn write_random_stat(m: &mut Machine, out: GuestPtr, minor: u32) {
+    write_node_stat(m, out, DEVFS_DEV, S_IFCHR | 0o666, 300 + minor as u64, RANDOM_MAJOR << 24 | minor, 4096);
+}
+
 fn stat_path(m: &mut Machine, path: &str, out: GuestPtr) -> i32 {
+    if let Some(minor) = random_minor(path) {
+        write_random_stat(m, out, minor);
+        return 0;
+    }
     if let Some(hp) = m.fs.resolve(path) {
         if let Some((meta, id)) = path_stat(&hp.host) {
             write_stat(m, out, &meta, id);
@@ -658,6 +709,22 @@ fn fstat(m: &mut Machine) {
     let (fd, out): (i32, GuestPtr) = m.args();
     let meta = match m.fw.libc.fds.get(&fd) {
         Some(Fd::File(f)) => f.metadata().ok().map(|meta| (meta, file_identity(f))),
+        Some(Fd::Random) => {
+            write_random_stat(m, out, 1);
+            m.ret_i32(0);
+            return;
+        }
+        Some(Fd::Pipe { socket, .. }) => {
+            let mode = if *socket { S_IFSOCK | 0o666 } else { S_IFIFO | 0o600 };
+            write_node_stat(m, out, 0, mode, 0, 0, PIPE_CAPACITY as u32);
+            m.ret_i32(0);
+            return;
+        }
+        Some(Fd::Socket(_)) => {
+            write_node_stat(m, out, 0, S_IFSOCK | 0o666, 0, 0, 131072);
+            m.ret_i32(0);
+            return;
+        }
         _ => None,
     };
     match meta {
@@ -1078,14 +1145,14 @@ fn select(m: &mut Machine) {
         net_select(m, nfds, (r, w, e), want_r, want_w, timeout);
         return;
     }
-    let ready_r: Vec<i32> = want_r.iter().copied().filter(|fd| super::loopback::readable(m, *fd) || pipe_readable(m, *fd)).collect();
-    let ready_w: Vec<i32> = want_w.iter().copied().filter(|fd| super::loopback::is_udp4_fd(m, *fd) || pipe_writable(m, *fd)).collect();
+    let ready_r: Vec<i32> = want_r.iter().copied().filter(|fd| select_readable(m, *fd)).collect();
+    let ready_w: Vec<i32> = want_w.iter().copied().filter(|fd| select_writable(m, *fd)).collect();
     if ready_r.is_empty() && ready_w.is_empty() && timeout == 0 && !want_r.is_empty() {
         let watched = want_r.clone();
-        if !crate::thread::wait_until(m, "select() on sockets", move |m| watched.iter().any(|fd| super::loopback::readable(m, *fd) || pipe_readable(m, *fd))) {
+        if !crate::thread::wait_until(m, "select() on sockets", move |m| watched.iter().any(|fd| select_readable(m, *fd))) {
             return;
         }
-        let ready: Vec<i32> = want_r.iter().copied().filter(|fd| super::loopback::readable(m, *fd) || pipe_readable(m, *fd)).collect();
+        let ready: Vec<i32> = want_r.iter().copied().filter(|fd| select_readable(m, *fd)).collect();
         fd_set_clear(m, r, nfds);
         fd_set_clear(m, w, nfds);
         fd_set_clear(m, e, nfds);
@@ -1119,14 +1186,14 @@ fn select(m: &mut Machine) {
 fn fd_readable(m: &Machine, fd: i32) -> bool {
     match crate::net::sock::readiness(m, fd) {
         Some((r, _)) => r,
-        None => super::loopback::readable(m, fd) || pipe_readable(m, fd),
+        None => select_readable(m, fd),
     }
 }
 
 fn fd_writable(m: &Machine, fd: i32) -> bool {
     match crate::net::sock::readiness(m, fd) {
         Some((_, w)) => w,
-        None => super::loopback::is_udp4_fd(m, fd) || pipe_writable(m, fd),
+        None => select_writable(m, fd),
     }
 }
 
@@ -2112,6 +2179,51 @@ fn utime(m: &mut Machine) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn random_devices_stat_as_character_devices() {
+        let mut b = crate::testbench::Bench::new();
+        let path = b.cstr("/dev/urandom");
+        let fd = b.call_u32("_open", &[path, 0x4]);
+        assert!(fd as i32 >= 3);
+        let st = b.alloc(108);
+        assert_eq!(b.call_u32("_fstat", &[fd, st]), 0);
+        let mode = b.read_u32(st + 4) & 0xffff;
+        assert_eq!(mode & 0o170000, 0o020000);
+        assert_eq!(b.read_u32(st + 24), 14 << 24 | 1);
+        let random = b.cstr("/dev/random");
+        let st2 = b.alloc(108);
+        assert_eq!(b.call_u32("_stat", &[random, st2]), 0);
+        assert_eq!(b.read_u32(st2 + 24), 14 << 24);
+        assert_ne!(b.read_u32(st + 8), b.read_u32(st2 + 8));
+        let buf = b.alloc(32);
+        assert_eq!(b.call_u32("_read", &[fd, buf, 32]), 32);
+        assert_eq!(b.call_u32("_close", &[fd]), 0);
+    }
+
+    #[test]
+    fn select_reports_random_device_readable() {
+        let mut b = crate::testbench::Bench::new();
+        let path = b.cstr("/dev/urandom");
+        let fd = b.call_u32("_open", &[path, 0x4]);
+        let set = b.alloc(128);
+        b.write(set + (fd / 32) * 4, &(1u32 << (fd % 32)).to_le_bytes());
+        let tv = b.alloc(8);
+        b.write(tv, &[0, 0, 0, 0, 0x10, 0x27, 0, 0]);
+        assert_eq!(b.call_u32("_select", &[fd + 1, set, 0, 0, tv]), 1);
+        assert_ne!(b.read_u32(set + (fd / 32) * 4) & (1 << (fd % 32)), 0);
+    }
+
+    #[test]
+    fn pipes_stat_as_fifos() {
+        let mut b = crate::testbench::Bench::new();
+        let fds = b.alloc(8);
+        assert_eq!(b.call_u32("_pipe", &[fds]), 0);
+        let rd = b.read_u32(fds);
+        let st = b.alloc(108);
+        assert_eq!(b.call_u32("_fstat", &[rd, st]), 0);
+        assert_eq!(b.read_u32(st + 4) & 0o170000, 0o010000);
+    }
+
     #[test]
     fn reverse_lookup_and_domain_name() {
         let mut b = crate::testbench::Bench::new();
