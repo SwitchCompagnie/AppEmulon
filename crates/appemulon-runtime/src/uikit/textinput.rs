@@ -41,6 +41,12 @@ pub struct TextData {
     right_mode: i32,
     #[serde(default)]
     selection: u32,
+    #[serde(default)]
+    spell_checking: i32,
+    #[serde(default)]
+    clears_on_insertion: bool,
+    #[serde(default)]
+    clear_pending: bool,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -284,6 +290,7 @@ pub fn begin_editing(m: &mut Machine, v: Id) -> bool {
     }
     m.fw.uikit.first_responder = v;
     data(m, v).editing = true;
+    data(m, v).clear_pending = data(m, v).clears_on_insertion;
     layout_side_views(m, v);
     if data(m, v).clears_on_begin {
         data(m, v).text.clear();
@@ -392,12 +399,20 @@ pub fn replace_text(m: &mut Machine, v: Id, start: u32, len: u32, with: &str) {
     }
 }
 
+fn insertion_range(m: &mut Machine, v: Id) -> (u32, u32) {
+    if std::mem::take(&mut data(m, v).clear_pending) {
+        (0, utf16_len(&data(m, v).text))
+    } else {
+        selection(m, v)
+    }
+}
+
 pub fn insert_text(m: &mut Machine, s: &str) {
     let v = m.fw.uikit.first_responder;
     if !is_text_input(m, v) || !data(m, v).editing {
         return;
     }
-    let (at, sel) = selection(m, v);
+    let (at, sel) = insertion_range(m, v);
     replace(m, v, at, sel, s);
 }
 
@@ -540,11 +555,7 @@ fn field_draw(m: &mut Machine) {
         let d = data(m, this);
         (d.align, d.editing, d.placeholder.clone(), d.color)
     };
-    let inset = if border == 0 { 0.0 } else { 7.0 };
-    let (left_w, right_w) = side_widths(m, this);
-    let lx = if left_w > 0.0 { left_w } else { inset };
-    let rx = if right_w > 0.0 { right_w } else { inset };
-    let tr = Rect::new(b.x + lx, b.y, (b.w - lx - rx).max(0.0), b.h);
+    let tr = field_text_rect(m, this);
     if text.is_empty() {
         if let Some(p) = placeholder {
             let custom = ext_get::<AttributedPlaceholder>(m, this).map(|a| a.color).unwrap_or(NIL);
@@ -574,18 +585,87 @@ fn field_draw(m: &mut Machine) {
     }
     if editing && caret_visible(m) {
         let at = caret_of(m, this) as usize;
-        let before: String = String::from_utf16_lossy(&text.encode_utf16().take(at).collect::<Vec<u16>>());
-        let full = super::strings::text_size(m, &text, font).w;
-        let w = super::strings::text_size(m, &before, font).w.min(tr.w - 2.0);
-        let w = if full > tr.w { (tr.w - 2.0) - (full - super::strings::text_size(m, &before, font).w).min(tr.w - 2.0) } else { w };
+        let x = field_x_at(m, &text, font, tr, align, at);
         let h = super::strings::text_size(m, "Ag", font).h;
-        let x = match align {
-            1 if full <= tr.w => tr.x + (tr.w - full) / 2.0 + w,
-            2 if full <= tr.w => tr.x + tr.w - full + w,
-            _ => tr.x + w,
-        };
-        fill(m, ctx, Rect::new(x + 1.0, b.y + (b.h - h) / 2.0, 2.0, h), [0.26, 0.42, 0.95, 1.0]);
+        fill(m, ctx, Rect::new(x + 1.0, tr.y + (tr.h - h) / 2.0, 2.0, h), [0.26, 0.42, 0.95, 1.0]);
     }
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct TextOffset(f32, f32);
+
+pub fn set_text_offset(m: &mut Machine, field: Id, dx: f32, dy: f32) {
+    *ext::<TextOffset>(m, field) = TextOffset(dx, dy);
+    set_needs_display(m, field);
+}
+
+pub fn text_offset(m: &Machine, field: Id) -> (f32, f32) {
+    ext_get::<TextOffset>(m, field).map(|o| (o.0, o.1)).unwrap_or((0.0, 0.0))
+}
+
+fn field_text_rect(m: &mut Machine, this: Id) -> Rect {
+    let b = bounds_of(m, this);
+    let inset = if data(m, this).border == 0 { 0.0 } else { 7.0 };
+    let (left_w, right_w) = side_widths(m, this);
+    let lx = if left_w > 0.0 { left_w } else { inset };
+    let rx = if right_w > 0.0 { right_w } else { inset };
+    let (dx, dy) = text_offset(m, this);
+    Rect::new(b.x + lx + dx, b.y + dy, (b.w - lx - rx).max(0.0), b.h)
+}
+
+fn field_x_at(m: &Machine, text: &str, font: Id, tr: Rect, align: i32, at: usize) -> f32 {
+    let before = String::from_utf16_lossy(&text.encode_utf16().take(at).collect::<Vec<u16>>());
+    let full = super::strings::text_size(m, text, font).w;
+    let bw = super::strings::text_size(m, &before, font).w;
+    let w = if full > tr.w { (tr.w - 2.0) - (full - bw).min(tr.w - 2.0) } else { bw.min(tr.w - 2.0) };
+    match align {
+        1 if full <= tr.w => tr.x + (tr.w - full) / 2.0 + w,
+        2 if full <= tr.w => tr.x + tr.w - full + w,
+        _ => tr.x + w,
+    }
+}
+
+pub fn first_rect(m: &mut Machine, v: Id, start: u32, end: u32) -> Rect {
+    let font = font_or_default(m, v);
+    let align = data(m, v).align;
+    if !data(m, v).is_view {
+        let text = displayed(m, v);
+        let tr = field_text_rect(m, v);
+        let x0 = field_x_at(m, &text, font, tr, align, start as usize);
+        let x1 = field_x_at(m, &text, font, tr, align, end as usize);
+        let h = super::strings::text_size(m, "Ag", font).h;
+        return Rect::new(x0, tr.y + (tr.h - h) / 2.0, (x1 - x0).max(0.0), h);
+    }
+    let b = bounds_of(m, v);
+    let text = data(m, v).text.clone();
+    let (size, bold) = super::label::font_metrics(m, font);
+    let i = super::textkit::text_insets(m, v).unwrap_or([8.0; 4]);
+    let width = (b.w - i[1] - i[3]).max(1.0);
+    let lh = super::strings::text_size(m, "Ag", font).h;
+    let lines = super::strings::layout(&text, size, bold, width);
+    let mut line_start = 0usize;
+    let mut row = 0usize;
+    for (n, l) in lines.iter().enumerate() {
+        let len = l.encode_utf16().count();
+        row = n;
+        if (start as usize) <= line_start + len || n + 1 == lines.len() {
+            break;
+        }
+        line_start += len + 1;
+    }
+    let line: Vec<u16> = lines.get(row).map(|l| l.encode_utf16().collect()).unwrap_or_default();
+    let col0 = (start as usize).saturating_sub(line_start).min(line.len());
+    let col1 = (end as usize).saturating_sub(line_start).clamp(col0, line.len());
+    let piece = |a: usize, b: usize| String::from_utf16_lossy(&line[a..b]);
+    let lw = super::strings::text_width(&piece(0, line.len()), size, bold);
+    let left = match align {
+        1 => i[1] + (width - lw) / 2.0,
+        2 => i[1] + width - lw,
+        _ => i[1],
+    };
+    let x0 = left + super::strings::text_width(&piece(0, col0), size, bold);
+    let w = super::strings::text_width(&piece(col0, col1), size, bold);
+    Rect::new(x0, i[0] + row as f32 * lh, w, lh)
 }
 
 fn view_draw(m: &mut Machine) {
@@ -874,6 +954,33 @@ bool_prop!(return_auto, set_return_auto, return_auto);
 bool_prop!(clears_on_begin, set_clears_on_begin, clears_on_begin);
 bool_prop!(editable, set_editable, editable);
 bool_prop!(adjusts, set_adjusts, adjusts);
+int_prop!(spell_checking, set_spell_checking, spell_checking);
+bool_prop!(clears_on_insertion, set_clears_on_insertion, clears_on_insertion);
+
+fn text_input_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(this);
+}
+
+fn responder_text_input_mode(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = if is_text_input(m, this) {
+        let cls = objc::class_named(m, "UITextInputMode");
+        current_input_mode_object(m, cls)
+    } else {
+        NIL
+    };
+    m.ret_u32(r);
+}
+
+fn responder_reload_input_views(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if m.fw.uikit.first_responder == this && m.fw.uikit.keyboard.visible {
+        m.fw.uikit.overlay.dirty = true;
+    }
+}
+
+pub const RESPONDER: &[(&str, crate::HostFn)] = &[("textInputMode", responder_text_input_mode), ("reloadInputViews", responder_reload_input_views)];
 
 fn delegate(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
@@ -921,7 +1028,7 @@ fn insert_text_method(m: &mut Machine) {
     let (this, _sel, t): (Id, Sel, Id) = m.args();
     let s = to_rust(m, t);
     if data(m, this).editing {
-        let (at, len) = selection(m, this);
+        let (at, len) = insertion_range(m, this);
         replace(m, this, at, len, &s);
     }
 }
@@ -1217,6 +1324,11 @@ const COMMON: &[(&str, crate::HostFn)] = &[
     ("setAutocapitalizationType:", set_autocap),
     ("autocorrectionType", autocorrect),
     ("setAutocorrectionType:", set_autocorrect),
+    ("spellCheckingType", spell_checking),
+    ("setSpellCheckingType:", set_spell_checking),
+    ("clearsOnInsertion", clears_on_insertion),
+    ("setClearsOnInsertion:", set_clears_on_insertion),
+    ("textInputView", text_input_view),
     ("keyboardAppearance", appearance),
     ("setKeyboardAppearance:", set_appearance),
     ("enablesReturnKeyAutomatically", return_auto),
@@ -1323,6 +1435,7 @@ pub const CATEGORIES: &[objc::CategoryTemplate] = &[
     objc::CategoryTemplate { class: "UITextView", class_methods: &[], instance_methods: COMMON },
     objc::CategoryTemplate { class: "UITextField", class_methods: &[], instance_methods: super::textrange::TEXT_INPUT },
     objc::CategoryTemplate { class: "UITextView", class_methods: &[], instance_methods: super::textrange::TEXT_INPUT },
+    objc::CategoryTemplate { class: "UIResponder", class_methods: &[], instance_methods: RESPONDER },
 ];
 
 fn tokenizer_init(m: &mut Machine) {

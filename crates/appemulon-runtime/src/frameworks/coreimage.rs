@@ -825,13 +825,44 @@ fn filter_dealloc(m: &mut Machine) {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ContextData {
     eagl: Id,
+    #[serde(default)]
+    cg: Id,
 }
 
 fn new_context(m: &mut Machine, cls: Class, eagl: Id) -> Id {
     let o = alloc_object(m, cls);
     let eagl = if eagl != NIL { objc::retain(m, eagl) } else { NIL };
-    m.objc.set_host(o, ContextData { eagl });
+    m.objc.set_host(o, ContextData { eagl, cg: NIL });
     o
+}
+
+fn context_with_cgcontext(m: &mut Machine) {
+    let (cls, _sel, cg, _options): (Class, Sel, Id, Id) = m.args();
+    let o = new_context(m, cls, NIL);
+    let cg = objc::retain(m, cg);
+    if let Some(d) = m.objc.host_mut::<ContextData>(o) {
+        d.cg = cg;
+    }
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn context_draw_image(m: &mut Machine) {
+    let (this, _sel, img, into, from): (Id, Sel, Id, Rect, Rect) = m.args();
+    let (eagl, cg) = m.objc.host::<ContextData>(this).map(|d| (d.eagl, d.cg)).unwrap_or((NIL, NIL));
+    if cg == NIL {
+        let target = if eagl != NIL { "an EAGL context" } else { "a context without a CGContext destination" };
+        m.crash(&format!("-[CIContext drawImage:inRect:fromRect:] into {target} is not implemented"));
+    }
+    if img == NIL {
+        return;
+    }
+    let Some((ir, px)) = render_rect(m, img, from) else { return };
+    let rgba = to_straight_rgba(&px, ir.w, ir.h);
+    let d = crate::uikit::png::Decoded { width: ir.w as u32, height: ir.h as u32, rgba, has_alpha: true, gray: false };
+    let picture = crate::frameworks::cg::new_image(m, d);
+    crate::frameworks::cg::draw_image_in(m, cg, into, picture);
+    objc::release(m, picture);
 }
 
 fn context_with_options(m: &mut Machine) {
@@ -851,7 +882,7 @@ fn context_with_eagl(m: &mut Machine) {
 fn context_init(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let eagl = NIL;
-    m.objc.set_host(this, ContextData { eagl });
+    m.objc.set_host(this, ContextData { eagl, cg: NIL });
     m.ret_u32(this);
 }
 
@@ -969,8 +1000,9 @@ fn context_render_to_bitmap(m: &mut Machine) {
 
 fn context_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some(e) = m.objc.host::<ContextData>(this).map(|d| d.eagl) {
+    if let Some((e, cg)) = m.objc.host::<ContextData>(this).map(|d| (d.eagl, d.cg)) {
         objc::release(m, e);
+        objc::release(m, cg);
     }
     objc::free_object(m, this);
 }
@@ -1280,10 +1312,12 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("contextWithOptions:", context_with_options),
             ("contextWithEAGLContext:", context_with_eagl),
             ("contextWithEAGLContext:options:", context_with_eagl),
+            ("contextWithCGContext:options:", context_with_cgcontext),
         ],
         instance_methods: &[
             ("init", context_init),
             ("createCGImage:fromRect:", context_create_cgimage),
+            ("drawImage:inRect:fromRect:", context_draw_image),
             ("createCGImage:fromRect:format:colorSpace:", context_create_cgimage_format),
             ("render:toCVPixelBuffer:", context_render_to_pixel_buffer),
             ("render:toBitmap:rowBytes:bounds:format:colorSpace:", context_render_to_bitmap),
@@ -1385,5 +1419,21 @@ mod tests {
         assert_eq!(extent(&t), Extent { x: 3.0, y: 1.0, w: 1.0, h: 1.0 });
         let px = render(&t, IRect { x: 2, y: 1, w: 3, h: 1 });
         assert_eq!(px.iter().map(|p| p[3]).collect::<Vec<_>>(), vec![0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn drawing_into_a_cgcontext_paints_the_chosen_part() {
+        let mut b = crate::testbench::Bench::new();
+        let node = bitmap_from_rows(2, 1, |x, _| if x == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 255] });
+        let img = new_ci_image(&mut b.m, node);
+        let cg = crate::frameworks::cg::new_bitmap_context(&mut b.m, 4, 4);
+        let ctx = b.class_msg("CIContext", "contextWithCGContext:options:", &[cg, NIL]);
+        let into = [0, 0, 4f32.to_bits(), 4f32.to_bits()];
+        let from = [1f32.to_bits(), 0, 1f32.to_bits(), 1f32.to_bits()];
+        let args: Vec<u32> = [img].into_iter().chain(into).chain(from).collect();
+        b.msg(ctx, "drawImage:inRect:fromRect:", &args);
+        let data = b.call_u32("_CGBitmapContextGetData", &[cg]);
+        let px = b.read(data, 64);
+        assert!(px.chunks(4).all(|p| p == [0, 0, 255, 255]), "{px:?}");
     }
 }

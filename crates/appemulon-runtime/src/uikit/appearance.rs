@@ -72,6 +72,46 @@ fn vc_captures_status_bar(m: &mut Machine) {
     m.ret_bool(r);
 }
 
+fn vc_no_system_gesture_update(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Restoration {
+    identifier: Id,
+    class: Id,
+}
+
+fn vc_restoration_identifier(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<Restoration>(m, this).map(|r| r.identifier).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn vc_set_restoration_identifier(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = if v == NIL { NIL } else { msg(m, v, "copy", &[]) };
+    let old = std::mem::replace(&mut ext::<Restoration>(m, this).identifier, v);
+    objc::release(m, old);
+}
+
+fn vc_restoration_class(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<Restoration>(m, this).map(|r| r.class).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn vc_set_restoration_class(m: &mut Machine) {
+    let (this, _sel, cls): (Id, Sel, Id) = m.args();
+    ext::<Restoration>(m, this).class = cls;
+}
+
+pub fn forget_controller(m: &mut Machine, vc: Id) {
+    if let Some(r) = super::ext_take::<Restoration>(m, vc) {
+        objc::release(m, r.identifier);
+    }
+}
+
 pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate {
         class: "UIViewController",
@@ -89,6 +129,16 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("transitioningDelegate", vc_transitioning_delegate),
             ("setModalPresentationCapturesStatusBarAppearance:", vc_set_captures_status_bar),
             ("modalPresentationCapturesStatusBarAppearance", vc_captures_status_bar),
+            ("setNeedsUpdateOfHomeIndicatorAutoHidden", vc_no_system_gesture_update),
+            ("setNeedsUpdateOfScreenEdgesDeferringSystemGestures", vc_no_system_gesture_update),
+            ("prefersHomeIndicatorAutoHidden", vc_false),
+            ("preferredScreenEdgesDeferringSystemGestures", vc_zero),
+            ("childViewControllerForHomeIndicatorAutoHidden", vc_nil),
+            ("childViewControllerForScreenEdgesDeferringSystemGestures", vc_nil),
+            ("restorationIdentifier", vc_restoration_identifier),
+            ("setRestorationIdentifier:", vc_set_restoration_identifier),
+            ("restorationClass", vc_restoration_class),
+            ("setRestorationClass:", vc_set_restoration_class),
         ],
     },
 ];

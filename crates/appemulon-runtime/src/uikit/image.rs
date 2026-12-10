@@ -358,6 +358,46 @@ fn init_with_data(m: &mut Machine) {
     }
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Animated {
+    images: Id,
+    duration: f64,
+}
+
+pub fn animation_of(m: &mut Machine, img: Id) -> Option<(Vec<Id>, f64)> {
+    let (images, duration) = super::ext_get::<Animated>(m, img).map(|a| (a.images, a.duration))?;
+    let frames = crate::foundation::array::items_of(m, images);
+    (!frames.is_empty()).then_some((frames, duration))
+}
+
+fn animated_with_images(m: &mut Machine) {
+    let (cls, _sel, images, duration): (Class, Sel, Id, f64) = m.args();
+    let frames = if images == NIL { Vec::new() } else { crate::foundation::array::items_of(m, images) };
+    let Some(first) = frames.first().copied() else {
+        m.ret_u32(NIL);
+        return;
+    };
+    let (cgi, scale) = cg_and_scale(m, first).unwrap_or((NIL, 1.0));
+    let cgi = objc::retain(m, cgi);
+    let o = make_uiimage(m, cls, cgi, scale);
+    let copy = crate::objc::msg(m, images, "copy", &[]);
+    *super::ext::<Animated>(m, o) = Animated { images: copy, duration };
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn animated_images(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<Animated>(m, this).map(|a| a.images).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn animated_duration(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = super::ext_get::<Animated>(m, this).map(|a| a.duration).unwrap_or(0.0);
+    m.ret_f64(r);
+}
+
 fn image_with_cgimage(m: &mut Machine) {
     let (cls, _sel, cgi): (Class, Sel, Id) = m.args();
     let cgi = objc::retain(m, cgi);
@@ -454,6 +494,9 @@ fn dealloc(m: &mut Machine) {
     super::ext_take::<ImageCaps>(m, this);
     if let Some(c) = super::ext_take::<CiSource>(m, this) {
         objc::release(m, c.0);
+    }
+    if let Some(a) = super::ext_take::<Animated>(m, this) {
+        objc::release(m, a.images);
     }
     free_object(m, this);
 }
@@ -691,11 +734,14 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("imageWithContentsOfFile:", image_with_contents_of_file),
         ("imageWithData:", image_with_data),
         ("imageWithCGImage:", image_with_cgimage),
+        ("animatedImageWithImages:duration:", animated_with_images),
     ],
     instance_methods: &[
         ("initWithContentsOfFile:", init_with_contents_of_file),
         ("initWithData:", init_with_data),
         ("CGImage", cg_image),
+        ("images", animated_images),
+        ("duration", animated_duration),
         ("size", size),
         ("scale", scale),
         ("drawInRect:", draw_in_rect),

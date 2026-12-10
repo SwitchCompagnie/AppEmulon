@@ -1,6 +1,6 @@
 use crate::foundation::string::{get_or_constant, to_rust};
 use crate::frameworks::DataFn;
-use crate::objc::{self, msg, msg_class, ClassTemplate, Class, Id, Sel, NIL};
+use crate::objc::{self, msg, msg_class, CategoryTemplate, ClassTemplate, Class, Id, Sel, NIL};
 use crate::uikit::geometry::{Rect, Size};
 use crate::uikit::{ext, ext_get, ext_take};
 use crate::Machine;
@@ -189,6 +189,41 @@ fn inter_present_in_view(m: &mut Machine) {
     let (_this, _sel, _v): (Id, Sel, Id) = m.args();
     m.ret_bool(false);
 }
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct InterstitialPolicy(i32);
+
+fn vc_interstitial_policy(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<InterstitialPolicy>(m, this).map(|p| p.0).unwrap_or(0);
+    m.ret_i32(r);
+}
+
+fn vc_set_interstitial_policy(m: &mut Machine) {
+    let (this, _sel, policy): (Id, Sel, i32) = m.args();
+    ext::<InterstitialPolicy>(m, this).0 = policy;
+}
+
+fn vc_no_interstitial(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(false);
+}
+
+fn vc_prepare_interstitials(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+}
+
+pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate {
+    class: "UIViewController",
+    class_methods: &[("prepareInterstitialAds", vc_prepare_interstitials)],
+    instance_methods: &[
+        ("interstitialPresentationPolicy", vc_interstitial_policy),
+        ("setInterstitialPresentationPolicy:", vc_set_interstitial_policy),
+        ("requestInterstitialAdPresentation", vc_no_interstitial),
+        ("shouldPresentInterstitialAd", vc_no_interstitial),
+        ("isPresentingFullScreenAd", vc_no_interstitial),
+    ],
+}];
 
 fn inter_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();

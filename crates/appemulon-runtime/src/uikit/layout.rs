@@ -98,7 +98,16 @@ fn ancestors(m: &Machine, v: Id) -> Vec<Id> {
     out
 }
 
+fn owning_item(m: &Machine, item: Id) -> Id {
+    if super::layout_guide::is_layout_guide(m, item) {
+        super::layout_guide::guide_owner(m, item)
+    } else {
+        item
+    }
+}
+
 fn common_ancestor(m: &Machine, a: Id, b: Id) -> Id {
+    let (a, b) = (owning_item(m, a), owning_item(m, b));
     if b == NIL || view_data(m, b).is_none() {
         return a;
     }
@@ -245,6 +254,25 @@ impl System {
         if let Some(i) = self.ids.iter().position(|x| *x == v) {
             return Some(i);
         }
+        if super::layout_guide::is_layout_guide(m, v) {
+            let (owner, lf, follows_owner) = super::layout_guide::guide_layout(m, v)?;
+            let o = to_root(m, owner, root, Point { x: lf.x, y: lf.y });
+            let frame = Frame { x: o.x as f64, y: o.y as f64, w: lf.w as f64, h: lf.h as f64 };
+            let inside = is_inside(m, owner, root);
+            let owner_index = if follows_owner && inside { Some(self.index(m, owner, root, free_root)?) } else { None };
+            self.ids.push(v);
+            self.items.push(if inside { Item::free(frame) } else { Item::fixed(frame) });
+            let gi = self.ids.len() - 1;
+            if let Some(oi) = owner_index {
+                let ob = view::bounds_of(m, owner);
+                let (l, t) = ((lf.x - ob.x) as f64, (lf.y - ob.y) as f64);
+                let (r, b) = ((ob.x + ob.w - lf.x - lf.w) as f64, (ob.y + ob.h - lf.y - lf.h) as f64);
+                for (attr, constant) in [(1, l), (3, t), (7, -l - r), (8, -t - b)] {
+                    self.specs.push(Spec { first: gi, first_attr: attr, relation: 0, second: Some(oi), second_attr: attr, multiplier: 1.0, constant, priority: 1000.0 });
+                }
+            }
+            return Some(gi);
+        }
         view_data(m, v)?;
         let translates = view::translates_mask(m, v);
         let mut frame = root_frame(m, v, root);
@@ -320,10 +348,16 @@ fn solve_tree(m: &mut Machine, root: Id) {
         .zip(&sys.items)
         .zip(frames)
         .filter(|((_, it), _)| !it.fixed)
-        .map(|((v, _), f)| (ancestors(m, *v).len(), *v, f))
+        .map(|((v, _), f)| (ancestors(m, owning_item(m, *v)).len() + (owning_item(m, *v) != *v) as usize, *v, f))
         .collect();
     order.sort_by_key(|(depth, _, _)| *depth);
     for (_, v, f) in order {
+        if super::layout_guide::is_layout_guide(m, v) {
+            let owner = owning_item(m, v);
+            let o = from_root(m, owner, root, Point { x: f.x as f32, y: f.y as f32 });
+            super::layout_guide::set_guide_frame(m, v, Rect::new(o.x, o.y, f.w.max(0.0) as f32, f.h.max(0.0) as f32));
+            continue;
+        }
         let sup = superview(m, v);
         let p = Point { x: f.x as f32, y: f.y as f32 };
         let o = if sup != NIL { from_root(m, sup, root, p) } else { p };
@@ -648,8 +682,26 @@ fn slider_intrinsic_size(m: &mut Machine) {
 
 fn view_system_layout_size(m: &mut Machine) {
     let (dest, (this, _sel, target)): (GuestPtr, (Id, Sel, Size)) = m.args_stret();
-    let sys = build(m, this, Some(target));
-    let r = if sys.specs.is_empty() {
+    let r = system_fitting_size(m, this, target, None);
+    m.ret_struct(dest, r);
+}
+
+fn view_system_layout_size_priorities(m: &mut Machine) {
+    let (dest, (this, _sel, target, horizontal, vertical)): (GuestPtr, (Id, Sel, Size, f32, f32)) = m.args_stret();
+    let r = system_fitting_size(m, this, target, Some((horizontal, vertical)));
+    m.ret_struct(dest, r);
+}
+
+fn system_fitting_size(m: &mut Machine, this: Id, target: Size, priorities: Option<(f32, f32)>) -> Size {
+    let mut sys = build(m, this, Some(target));
+    if !sys.specs.is_empty() {
+        if let Some((horizontal, vertical)) = priorities {
+            for (attr, constant, priority) in [(7, target.w, horizontal), (8, target.h, vertical)] {
+                sys.specs.push(Spec { first: 0, first_attr: attr, relation: 0, second: None, second_attr: 0, multiplier: 1.0, constant: constant as f64, priority });
+            }
+        }
+    }
+    if sys.specs.is_empty() {
         let s = size_msg(m, this, "intrinsicContentSize", &[]);
         if s.w >= 0.0 && s.h >= 0.0 {
             s
@@ -660,8 +712,7 @@ fn view_system_layout_size(m: &mut Machine) {
     } else {
         let f = autolayout::solve(&sys.items, &sys.specs);
         Size { w: f[0].w.max(0.0) as f32, h: f[0].h.max(0.0) as f32 }
-    };
-    m.ret_struct(dest, r);
+    }
 }
 
 fn axis_get(m: &Machine, v: Id, axis: i32, resistance: bool) -> f32 {
@@ -899,6 +950,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("needsUpdateConstraints", view_needs_update_constraints),
             ("intrinsicContentSize", view_intrinsic_size),
             ("systemLayoutSizeFittingSize:", view_system_layout_size),
+            ("systemLayoutSizeFittingSize:withHorizontalFittingPriority:verticalFittingPriority:", view_system_layout_size_priorities),
             ("setContentHuggingPriority:forAxis:", set_hugging),
             ("contentHuggingPriorityForAxis:", hugging),
             ("setContentCompressionResistancePriority:forAxis:", set_resistance),
@@ -915,6 +967,22 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("centerYAnchor", center_y_anchor),
             ("firstBaselineAnchor", first_baseline_anchor),
             ("lastBaselineAnchor", last_baseline_anchor),
+        ],
+    },
+    CategoryTemplate {
+        class: "UILayoutGuide",
+        class_methods: &[],
+        instance_methods: &[
+            ("leftAnchor", left_anchor),
+            ("rightAnchor", right_anchor),
+            ("topAnchor", top_anchor),
+            ("bottomAnchor", bottom_anchor),
+            ("leadingAnchor", leading_anchor),
+            ("trailingAnchor", trailing_anchor),
+            ("widthAnchor", width_anchor),
+            ("heightAnchor", height_anchor),
+            ("centerXAnchor", center_x_anchor),
+            ("centerYAnchor", center_y_anchor),
         ],
     },
     CategoryTemplate { class: "UILabel", class_methods: &[], instance_methods: &[("intrinsicContentSize", fitting_intrinsic_size)] },
@@ -990,5 +1058,58 @@ mod tests {
         assert_eq!(laid_out(&mut b, window, dot), Rect::new(70.0, 5.0, 20.0, 20.0));
         b.msg(inner, "setFrame:", &[0, 0, 180f32.to_bits(), 50f32.to_bits()]);
         assert_eq!(laid_out(&mut b, window, dot), Rect::new(150.0, 5.0, 20.0, 20.0));
+    }
+
+    #[test]
+    fn layout_guides_take_part_in_constraints() {
+        let mut b = Bench::new();
+        let root = new_view(&mut b, 320.0, 480.0);
+        let guide = b.class_msg("UILayoutGuide", "new", &[]);
+        b.msg(root, "addLayoutGuide:", &[guide]);
+        assert_eq!(b.msg(guide, "owningView", &[]), root);
+        pin(&mut b, root, guide, 1, root, 1, 20.0);
+        pin(&mut b, root, guide, 3, root, 3, 10.0);
+        pin(&mut b, root, guide, 7, NIL, 0, 100.0);
+        pin(&mut b, root, guide, 8, NIL, 0, 50.0);
+        let panel = new_view(&mut b, 1.0, 1.0);
+        b.msg(root, "addSubview:", &[panel]);
+        b.msg(panel, "setTranslatesAutoresizingMaskIntoConstraints:", &[0]);
+        let right = b.msg(guide, "rightAnchor", &[]);
+        let left = b.msg(panel, "leftAnchor", &[]);
+        let c = b.msg(left, "constraintEqualToAnchor:", &[right]);
+        b.msg(c, "setActive:", &[1]);
+        pin(&mut b, root, panel, 3, guide, 4, 0.0);
+        pin(&mut b, root, panel, 7, NIL, 0, 10.0);
+        pin(&mut b, root, panel, 8, NIL, 0, 10.0);
+        assert_eq!(laid_out(&mut b, root, panel), Rect::new(120.0, 60.0, 10.0, 10.0));
+        assert_eq!(super::super::layout_guide::guide_layout(&mut b.m, guide).map(|g| g.1), Some(Rect::new(20.0, 10.0, 100.0, 50.0)));
+        let margins = b.msg(root, "layoutMarginsGuide", &[]);
+        let dot = new_view(&mut b, 1.0, 1.0);
+        b.msg(root, "addSubview:", &[dot]);
+        b.msg(dot, "setTranslatesAutoresizingMaskIntoConstraints:", &[0]);
+        pin(&mut b, root, dot, 2, margins, 2, 0.0);
+        pin(&mut b, root, dot, 4, margins, 4, 0.0);
+        pin(&mut b, root, dot, 7, NIL, 0, 4.0);
+        pin(&mut b, root, dot, 8, NIL, 0, 4.0);
+        assert_eq!(laid_out(&mut b, root, dot), Rect::new(308.0, 468.0, 4.0, 4.0));
+    }
+
+    #[test]
+    fn fitting_priorities_decide_between_target_and_content() {
+        let mut b = Bench::new();
+        let content = new_view(&mut b, 10.0, 10.0);
+        let sub = new_view(&mut b, 1.0, 1.0);
+        b.msg(content, "addSubview:", &[sub]);
+        b.msg(sub, "setTranslatesAutoresizingMaskIntoConstraints:", &[0]);
+        for attr in [1, 2, 3, 4] {
+            pin(&mut b, content, sub, attr, content, attr, 0.0);
+        }
+        pin(&mut b, content, sub, 8, NIL, 0, 30.0);
+        let wide = b.class_msg("NSLayoutConstraint", "constraintWithItem:attribute:relatedBy:toItem:attribute:multiplier:constant:", &[sub, 7, 0, NIL, 0, 1f32.to_bits(), 120f32.to_bits()]);
+        b.msg(wide, "setPriority:", &[500f32.to_bits()]);
+        b.msg(content, "addConstraint:", &[wide]);
+        let target = Size { w: 200.0, h: 0.0 };
+        assert_eq!(system_fitting_size(&mut b.m, content, target, Some((1000.0, 50.0))), Size { w: 200.0, h: 30.0 });
+        assert_eq!(system_fitting_size(&mut b.m, content, target, Some((50.0, 50.0))), Size { w: 120.0, h: 30.0 });
     }
 }

@@ -51,6 +51,7 @@ pub mod activity;
 pub mod searchbar;
 pub mod strings;
 pub mod table;
+pub mod header_footer;
 pub mod textinput;
 pub mod textrange;
 pub mod transition;
@@ -173,6 +174,8 @@ pub struct Animation {
     pub repeat: f32,
     pub autoreverse: bool,
     pub from_current: bool,
+    #[serde(default)]
+    pub keyframe: Option<animation::Keyframe>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -616,6 +619,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     alertcontroller::CLASSES,
     coordinate_space::CLASSES,
     traits::CLASSES,
+    header_footer::CLASSES,
 ];
 
 fn ui_rect_fill(m: &mut Machine) {

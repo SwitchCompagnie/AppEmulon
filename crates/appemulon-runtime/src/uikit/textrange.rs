@@ -35,6 +35,18 @@ fn span(m: &Machine, r: Id) -> Option<(u32, u32)> {
     m.objc.host::<Span>(r).map(|s| (s.0, s.1))
 }
 
+fn first_rect_for_range(m: &mut Machine) {
+    let (dest, (this, _sel, range)): (appemulon_cpu::GuestPtr, (Id, Sel, Id)) = m.args_stret();
+    let r = match span(m, range) {
+        Some((a, b)) => {
+            let len = utf16_len(&text_of(m, this));
+            super::textinput::first_rect(m, this, a.min(len), b.min(len))
+        }
+        None => super::geometry::Rect::new(f32::INFINITY, f32::INFINITY, 0.0, 0.0),
+    };
+    m.ret_struct(dest, r);
+}
+
 fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
@@ -321,6 +333,7 @@ pub const TEXT_INPUT: &[(&str, crate::HostFn)] = &[
     ("positionWithinRange:farthestInDirection:", farthest_in_range),
     ("characterRangeByExtendingPosition:inDirection:", extend_position),
     ("tokenizer", tokenizer),
+    ("firstRectForRange:", first_rect_for_range),
     ("inputDelegate", input_delegate),
     ("setInputDelegate:", set_input_delegate),
     ("copy:", copy),
@@ -366,5 +379,44 @@ mod tests {
         assert_eq!(line_bounds(&t, 1), (0, 2));
         assert_eq!(line_bounds(&t, 3), (3, 5));
         assert_eq!(line_bounds(&t, 5), (3, 5));
+    }
+
+    fn rect_of(b: &mut crate::testbench::Bench, input: Id, from: u32, to: u32) -> crate::uikit::geometry::Rect {
+        let range = new_range(&mut b.m, from, to);
+        let out = b.alloc(16);
+        let sel = objc::sel(&mut b.m, "firstRectForRange:");
+        objc::msg_send_stret(&mut b.m, out, input, sel, &[range]);
+        let f = |o: u32| f32::from_bits(b.read_u32(out + o));
+        crate::uikit::geometry::Rect::new(f(0), f(4), f(8), f(12))
+    }
+
+    #[test]
+    fn first_rects_follow_the_laid_out_text() {
+        let mut b = crate::testbench::Bench::new();
+        let field = b.class_msg("UITextField", "alloc", &[]);
+        let field = b.msg(field, "initWithFrame:", &[0, 0, 200f32.to_bits(), 30f32.to_bits()]);
+        let text = b.string("abcdef");
+        b.msg(field, "setText:", &[text]);
+        assert_eq!(b.msg(field, "textInputView", &[]), field);
+        let whole = rect_of(&mut b, field, 0, 6);
+        let head = rect_of(&mut b, field, 0, 3);
+        let tail = rect_of(&mut b, field, 3, 6);
+        assert_eq!(whole.x, 0.0);
+        assert!(head.w > 0.0 && (head.w + tail.w - whole.w).abs() < 1e-3);
+        assert_eq!(tail.x, head.x + head.w);
+        assert_eq!(head.y, (30.0 - head.h) / 2.0);
+        crate::uikit::textinput::set_text_offset(&mut b.m, field, 5.0, 2.0);
+        let moved_head = rect_of(&mut b, field, 0, 3);
+        assert_eq!((moved_head.x, moved_head.y), (head.x + 5.0, head.y + 2.0));
+        let view = b.class_msg("UITextView", "alloc", &[]);
+        let view = b.msg(view, "initWithFrame:", &[0, 0, 200f32.to_bits(), 200f32.to_bits()]);
+        let text = b.string("one
+two");
+        b.msg(view, "setText:", &[text]);
+        let first = rect_of(&mut b, view, 0, 3);
+        let second = rect_of(&mut b, view, 4, 7);
+        assert_eq!(first.x, second.x);
+        assert_eq!(second.y, first.y + first.h);
+        assert!(second.w > 0.0);
     }
 }

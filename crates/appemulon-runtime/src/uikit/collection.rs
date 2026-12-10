@@ -12,6 +12,9 @@ use std::collections::HashMap;
 
 type Key = (u32, u32);
 
+pub const HEADER_KIND: &str = "UICollectionElementKindSectionHeader";
+pub const FOOTER_KIND: &str = "UICollectionElementKindSectionFooter";
+
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 enum Source {
     Class(Class),
@@ -28,6 +31,10 @@ pub struct CollectionData {
     visible: Vec<(Key, Id)>,
     reuse: HashMap<String, Vec<Id>>,
     registered: HashMap<String, Source>,
+    supplementary: Vec<(String, Key, Id)>,
+    visible_supplementary: Vec<(String, Key, Id)>,
+    supplementary_reuse: HashMap<(String, String), Vec<Id>>,
+    supplementary_registered: HashMap<(String, String), Source>,
     selected: Vec<Key>,
     allows_selection: bool,
     allows_multiple: bool,
@@ -48,6 +55,10 @@ impl Default for CollectionData {
             visible: Vec::new(),
             reuse: HashMap::new(),
             registered: HashMap::new(),
+            supplementary: Vec::new(),
+            visible_supplementary: Vec::new(),
+            supplementary_reuse: HashMap::new(),
+            supplementary_registered: HashMap::new(),
             selected: Vec::new(),
             allows_selection: true,
             allows_multiple: false,
@@ -67,7 +78,11 @@ pub struct LayoutData {
     interitem: f32,
     inset: Insets,
     horizontal: bool,
+    header_size: Size,
+    footer_size: Size,
     frames: Vec<Vec<Rect>>,
+    headers: Vec<Rect>,
+    footers: Vec<Rect>,
     content: Size,
 }
 
@@ -80,7 +95,11 @@ impl Default for LayoutData {
             interitem: 10.0,
             inset: Insets::default(),
             horizontal: false,
+            header_size: Size::default(),
+            footer_size: Size::default(),
             frames: Vec::new(),
+            headers: Vec::new(),
+            footers: Vec::new(),
             content: Size::default(),
         }
     }
@@ -118,19 +137,30 @@ pub struct FlowSection {
     pub inset: Insets,
     pub line: f32,
     pub interitem: f32,
+    pub header: f32,
+    pub footer: f32,
 }
 
-pub fn flow_frames(sections: &[(FlowSection, Vec<Size>)], extent: Size, horizontal: bool) -> (Vec<Vec<Rect>>, Size) {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FlowOut {
+    pub items: Vec<Rect>,
+    pub header: Rect,
+    pub footer: Rect,
+}
+
+pub fn flow_frames(sections: &[(FlowSection, Vec<Size>)], extent: Size, horizontal: bool) -> (Vec<FlowOut>, Size) {
     let along = |s: Size| if horizontal { s.h } else { s.w };
     let across = |s: Size| if horizontal { s.w } else { s.h };
     let along_extent = if horizontal { extent.h } else { extent.w };
     let mut stack = 0.0f32;
     let mut out = Vec::with_capacity(sections.len());
+    let band = |at: f32, thick: f32| if horizontal { Rect::new(at, 0.0, thick, extent.h) } else { Rect::new(0.0, at, extent.w, thick) };
     for (sec, sizes) in sections {
         let i = sec.inset;
         let (a0, a1, s0, s1) = if horizontal { (i.top, i.bottom, i.left, i.right) } else { (i.left, i.right, i.top, i.bottom) };
         let avail = (along_extent - a0 - a1).max(0.0);
-        stack += s0;
+        let header = band(stack, sec.header.max(0.0));
+        stack += sec.header.max(0.0) + s0;
         let mut frames = vec![Rect::default(); sizes.len()];
         let mut start = 0;
         while start < sizes.len() {
@@ -161,7 +191,9 @@ pub fn flow_frames(sections: &[(FlowSection, Vec<Size>)], extent: Size, horizont
             start = end;
         }
         stack += s1;
-        out.push(frames);
+        let footer = band(stack, sec.footer.max(0.0));
+        stack += sec.footer.max(0.0);
+        out.push(FlowOut { items: frames, header, footer });
     }
     let content = if horizontal { Size { w: stack, h: extent.h } } else { Size { w: extent.w, h: stack } };
     (out, content)
@@ -212,11 +244,23 @@ fn recycle(m: &mut Machine, this: Id, cell: Id) {
     }
 }
 
+fn recycle_supplementary(m: &mut Machine, this: Id, kind: String, view: Id) {
+    remove_from_superview(m, view);
+    match ext_get::<ReusableData>(m, view).and_then(|d| d.reuse.clone()) {
+        Some(id) => cv(m, this).supplementary_reuse.entry((kind, id)).or_default().push(view),
+        None => objc::release(m, view),
+    }
+}
+
 pub fn reload(m: &mut Machine, this: Id) {
     let ds = cv(m, this).data_source;
     let visible = std::mem::take(&mut cv(m, this).visible);
     for (_, c) in visible {
         recycle(m, this, c);
+    }
+    let shown = std::mem::take(&mut cv(m, this).visible_supplementary);
+    for (kind, _, v) in shown {
+        recycle_supplementary(m, this, kind, v);
     }
     let n = ask_u32(m, ds, "numberOfSectionsInCollectionView:", &[this], 1);
     let mut counts = Vec::with_capacity(n as usize);
@@ -242,6 +286,10 @@ fn relayout(m: &mut Machine, this: Id) {
     for (_, a) in old {
         objc::release(m, a);
     }
+    let old = std::mem::take(&mut cv(m, this).supplementary);
+    for (_, _, a) in old {
+        objc::release(m, a);
+    }
     if lay != NIL {
         msg(m, lay, "prepareLayout", &[]);
         let content: Size = ask_struct(m, lay, "collectionViewContentSize", &[]);
@@ -250,15 +298,24 @@ fn relayout(m: &mut Machine, this: Id) {
         let arr = msg(m, lay, "layoutAttributesForElementsInRect:", &rect_words(all));
         let list = if arr == NIL { Vec::new() } else { items_of(m, arr) };
         let mut items = Vec::with_capacity(list.len());
+        let mut supplementary = Vec::new();
         for a in list {
             let Some(d) = ext_get::<AttrData>(m, a) else { continue };
-            if d.category != 0 {
-                continue;
+            match (d.category, d.kind.clone()) {
+                (0, _) => {
+                    let key = d.index;
+                    items.push((key, objc::retain(m, a)));
+                }
+                (1, Some(kind)) => {
+                    let key = d.index;
+                    supplementary.push((kind, key, objc::retain(m, a)));
+                }
+                _ => {}
             }
-            let key = d.index;
-            items.push((key, objc::retain(m, a)));
         }
-        cv(m, this).items = items;
+        let d = cv(m, this);
+        d.items = items;
+        d.supplementary = supplementary;
     }
     layout_cells(m, this);
 }
@@ -322,6 +379,53 @@ pub fn layout_cells(m: &mut Machine, this: Id) {
             msg(m, cell, "setSelected:", &[s as u32]);
         }
         add_subview(m, this, cell);
+    }
+    layout_supplementary(m, this, b);
+}
+
+fn layout_supplementary(m: &mut Machine, this: Id, b: Rect) {
+    let (ds, all) = {
+        let d = cv(m, this);
+        (d.data_source, d.supplementary.clone())
+    };
+    let wanted: Vec<(String, Key, Id)> = all.into_iter().filter(|(_, _, a)| intersects(frame_of_attrs(m, *a), b)).collect();
+    let shown = std::mem::take(&mut cv(m, this).visible_supplementary);
+    let mut keep = Vec::new();
+    for (kind, key, v) in shown {
+        if wanted.iter().any(|(k, w, _)| *k == kind && *w == key) {
+            keep.push((kind, key, v));
+        } else {
+            recycle_supplementary(m, this, kind, v);
+        }
+    }
+    cv(m, this).visible_supplementary = keep;
+    let ask = "collectionView:viewForSupplementaryElementOfKind:atIndexPath:";
+    for (kind, key, a) in wanted {
+        let existing = cv(m, this).visible_supplementary.iter().find(|(k, w, _)| *k == kind && *w == key).map(|x| x.2);
+        let view = match existing {
+            Some(v) => v,
+            None => {
+                if ds == NIL || !responds_to(m, ds, ask) {
+                    continue;
+                }
+                let ip = index_path(m, key.0, key.1);
+                let kind_str = new_autoreleased(m, &kind);
+                let v = msg(m, ds, ask, &[this, kind_str, ip]);
+                if v == NIL {
+                    m.crash(&format!("UICollectionView dataSource returned a nil view from {ask} for kind {kind}"));
+                }
+                let v = objc::retain(m, v);
+                let dl = cv(m, this).delegate;
+                let will = "collectionView:willDisplaySupplementaryView:forElementKind:atIndexPath:";
+                if dl != NIL && responds_to(m, dl, will) {
+                    msg(m, dl, will, &[this, v, kind_str, ip]);
+                }
+                cv(m, this).visible_supplementary.push((kind, key, v));
+                v
+            }
+        };
+        msg(m, view, "applyLayoutAttributes:", &[a]);
+        add_subview(m, this, view);
     }
 }
 
@@ -701,6 +805,97 @@ fn dequeue(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn register_supplementary(m: &mut Machine, this: Id, kind: Id, ident: Id, src: Option<Source>) {
+    let key = (to_rust(m, kind), to_rust(m, ident));
+    let src = match src {
+        Some(Source::Nib(n)) => Some(Source::Nib(objc::retain(m, n))),
+        other => other,
+    };
+    let old = match src {
+        Some(s) => cv(m, this).supplementary_registered.insert(key, s),
+        None => cv(m, this).supplementary_registered.remove(&key),
+    };
+    if let Some(Source::Nib(n)) = old {
+        objc::release(m, n);
+    }
+}
+
+fn register_supplementary_class(m: &mut Machine) {
+    let (this, _sel, cls, kind, ident): (Id, Sel, Class, Id, Id) = m.args();
+    register_supplementary(m, this, kind, ident, (cls != NIL).then_some(Source::Class(cls)));
+}
+
+fn register_supplementary_nib(m: &mut Machine) {
+    let (this, _sel, nib, kind, ident): (Id, Sel, Id, Id, Id) = m.args();
+    register_supplementary(m, this, kind, ident, (nib != NIL).then_some(Source::Nib(nib)));
+}
+
+fn supplementary_attrs(m: &mut Machine, this: Id, kind: &str, key: Key) -> Id {
+    cv(m, this).supplementary.iter().find(|(k, w, _)| k == kind && *w == key).map(|x| x.2).unwrap_or(NIL)
+}
+
+fn dequeue_supplementary(m: &mut Machine) {
+    let (this, _sel, kind, ident, ip): (Id, Sel, Id, Id, Id) = m.args();
+    let key = (to_rust(m, kind), to_rust(m, ident));
+    if let Some(v) = cv(m, this).supplementary_reuse.get_mut(&key).and_then(|v| v.pop()) {
+        msg(m, v, "prepareForReuse", &[]);
+        let r = autorelease(m, v);
+        m.ret_u32(r);
+        return;
+    }
+    let a = supplementary_attrs(m, this, &key.0, path_of(m, ip));
+    let frame = if a == NIL { Rect::default() } else { frame_of_attrs(m, a) };
+    let src = cv(m, this).supplementary_registered.get(&key).copied();
+    let v = match src {
+        Some(Source::Class(cls)) => {
+            let o = msg(m, cls, "alloc", &[]);
+            msg(m, o, "initWithFrame:", &rect_words(frame))
+        }
+        Some(Source::Nib(nib)) => {
+            let arr = msg(m, nib, "instantiateWithOwner:options:", &[NIL, NIL]);
+            let objs = if arr == NIL { Vec::new() } else { items_of(m, arr) };
+            let found: Vec<Id> = objs.into_iter().filter(|o| objc::is_kind_of(m, *o, "UICollectionReusableView")).collect();
+            if found.len() != 1 {
+                let reason = format!("invalid nib registered for identifier ({}) - nib must contain exactly one top level object which must be a UICollectionReusableView instance", key.1);
+                objc::raise_exception(m, "NSInternalInconsistencyException", &reason);
+            }
+            objc::retain(m, found[0])
+        }
+        None => {
+            let reason = format!("could not dequeue a view of kind: {} with identifier {} - must register a nib or a class for the identifier or connect a prototype cell in a storyboard", key.0, key.1);
+            objc::raise_exception(m, "NSInternalInconsistencyException", &reason);
+        }
+    };
+    reusable(m, v).reuse = Some(key.1);
+    let r = autorelease(m, v);
+    m.ret_u32(r);
+}
+
+fn attrs_for_supplementary(m: &mut Machine) {
+    let (this, _sel, kind, ip): (Id, Sel, Id, Id) = m.args();
+    ensure_loaded(m, this);
+    let kind = to_rust(m, kind);
+    let key = path_of(m, ip);
+    let r = supplementary_attrs(m, this, &kind, key);
+    m.ret_u32(r);
+}
+
+fn supplementary_view(m: &mut Machine) {
+    let (this, _sel, kind, ip): (Id, Sel, Id, Id) = m.args();
+    let kind = to_rust(m, kind);
+    let key = path_of(m, ip);
+    let r = cv(m, this).visible_supplementary.iter().find(|(k, w, _)| *k == kind && *w == key).map(|x| x.2).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn visible_supplementary_views(m: &mut Machine) {
+    let (this, _sel, kind): (Id, Sel, Id) = m.args();
+    let kind = to_rust(m, kind);
+    let views: Vec<Id> = cv(m, this).visible_supplementary.iter().filter(|(k, _, _)| *k == kind).map(|x| x.2).collect();
+    let r = new_array_autoreleased(m, &views);
+    m.ret_u32(r);
+}
+
 fn reload_data(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     reload(m, this);
@@ -878,10 +1073,12 @@ fn collection_dealloc(m: &mut Machine) {
         }
         let mut all: Vec<Id> = d.visible.iter().map(|x| x.1).collect();
         all.extend(d.items.iter().map(|x| x.1));
-        for v in d.reuse.values() {
+        all.extend(d.supplementary.iter().map(|x| x.2));
+        all.extend(d.visible_supplementary.iter().map(|x| x.2));
+        for v in d.reuse.values().chain(d.supplementary_reuse.values()) {
             all.extend(v.iter().copied());
         }
-        all.extend(d.registered.values().filter_map(|s| match s {
+        all.extend(d.registered.values().chain(d.supplementary_registered.values()).filter_map(|s| match s {
             Source::Nib(n) => Some(*n),
             Source::Class(_) => None,
         }));
@@ -930,6 +1127,11 @@ fn layout_item_attrs(m: &mut Machine) {
     m.ret_u32(NIL);
 }
 
+fn layout_supplementary_attrs(m: &mut Machine) {
+    let (_this, _sel, _kind, _ip): (Id, Sel, Id, Id) = m.args();
+    m.ret_u32(NIL);
+}
+
 fn layout_should_invalidate(m: &mut Machine) {
     let (_this, _sel, _r): (Id, Sel, Rect) = m.args();
     m.ret_bool(false);
@@ -965,10 +1167,11 @@ fn prepare_flow(m: &mut Machine, this: Id) {
         let d = cv(m, c);
         (d.delegate, d.counts.clone())
     };
-    let (item, line, inter, inset, horizontal) = {
+    let (item, line, inter, inset, horizontal, header_size, footer_size) = {
         let l = layout(m, this);
-        (l.item_size, l.line, l.interitem, l.inset, l.horizontal)
+        (l.item_size, l.line, l.interitem, l.inset, l.horizontal, l.header_size, l.footer_size)
     };
+    let thickness = |s: Size| if horizontal { s.w } else { s.h };
     let per_item = dl != NIL && responds_to(m, dl, "collectionView:layout:sizeForItemAtIndexPath:");
     let mut sections = Vec::with_capacity(counts.len());
     for (s, n) in counts.iter().enumerate() {
@@ -977,6 +1180,8 @@ fn prepare_flow(m: &mut Machine, this: Id) {
             inset: ask_insets(m, dl, &[c, this, s]).unwrap_or(inset),
             line: ask_f32(m, dl, "collectionView:layout:minimumLineSpacingForSectionAtIndex:", &[c, this, s]).unwrap_or(line),
             interitem: ask_f32(m, dl, "collectionView:layout:minimumInteritemSpacingForSectionAtIndex:", &[c, this, s]).unwrap_or(inter),
+            header: thickness(ask_size(m, dl, "collectionView:layout:referenceSizeForHeaderInSection:", &[c, this, s]).unwrap_or(header_size)),
+            footer: thickness(ask_size(m, dl, "collectionView:layout:referenceSizeForFooterInSection:", &[c, this, s]).unwrap_or(footer_size)),
         };
         let mut sizes = Vec::with_capacity(*n as usize);
         for i in 0..*n {
@@ -990,10 +1195,43 @@ fn prepare_flow(m: &mut Machine, this: Id) {
         sections.push((sec, sizes));
     }
     let b = bounds_of(m, c);
-    let (frames, content) = flow_frames(&sections, Size { w: b.w, h: b.h }, horizontal);
+    let (out, content) = flow_frames(&sections, Size { w: b.w, h: b.h }, horizontal);
     let l = layout(m, this);
-    l.frames = frames;
+    l.headers = out.iter().map(|o| o.header).collect();
+    l.footers = out.iter().map(|o| o.footer).collect();
+    l.frames = out.into_iter().map(|o| o.items).collect();
     l.content = content;
+}
+
+fn ask_size(m: &mut Machine, dl: Id, sel: &str, args: &[u32]) -> Option<Size> {
+    if dl != NIL && responds_to(m, dl, sel) {
+        Some(ask_struct(m, dl, sel, args))
+    } else {
+        None
+    }
+}
+
+fn new_supplementary_attrs(m: &mut Machine, lay: Id, kind: &str, section: u32, frame: Rect) -> Id {
+    let lc = objc::isa(m, lay);
+    let cls = msg(m, lc, "layoutAttributesClass", &[]);
+    let ip = index_path(m, section, 0);
+    let k = new_autoreleased(m, kind);
+    let a = msg(m, cls, "layoutAttributesForSupplementaryViewOfKind:withIndexPath:", &[k, ip]);
+    msg(m, a, "setFrame:", &rect_words(frame));
+    a
+}
+
+fn section_bands(m: &mut Machine, lay: Id, kind: &str) -> Vec<Rect> {
+    let l = layout(m, lay);
+    match kind {
+        HEADER_KIND => l.headers.clone(),
+        FOOTER_KIND => l.footers.clone(),
+        _ => Vec::new(),
+    }
+}
+
+fn band_shown(r: Rect) -> bool {
+    r.w > 0.0 && r.h > 0.0
 }
 
 fn new_attrs(m: &mut Machine, lay: Id, key: Key, frame: Rect) -> Id {
@@ -1018,13 +1256,22 @@ fn flow_content_size(m: &mut Machine) {
 
 fn flow_elements_in_rect(m: &mut Machine) {
     let (this, _sel, r): (Id, Sel, Rect) = m.args();
-    let frames = layout(m, this).frames.clone();
+    let (frames, headers, footers) = {
+        let l = layout(m, this);
+        (l.frames.clone(), l.headers.clone(), l.footers.clone())
+    };
     let mut out = Vec::new();
     for (s, sec) in frames.iter().enumerate() {
+        if let Some(h) = headers.get(s).copied().filter(|h| band_shown(*h) && intersects(*h, r)) {
+            out.push(new_supplementary_attrs(m, this, HEADER_KIND, s as u32, h));
+        }
         for (i, f) in sec.iter().enumerate() {
             if intersects(*f, r) {
                 out.push(new_attrs(m, this, (s as u32, i as u32), *f));
             }
+        }
+        if let Some(f) = footers.get(s).copied().filter(|f| band_shown(*f) && intersects(*f, r)) {
+            out.push(new_supplementary_attrs(m, this, FOOTER_KIND, s as u32, f));
         }
     }
     let a = new_array_autoreleased(m, &out);
@@ -1040,6 +1287,42 @@ fn flow_item_attrs(m: &mut Machine) {
         None => NIL,
     };
     m.ret_u32(r);
+}
+
+fn flow_supplementary_attrs(m: &mut Machine) {
+    let (this, _sel, kind, ip): (Id, Sel, Id, Id) = m.args();
+    let kind = to_rust(m, kind);
+    let (section, _) = path_of(m, ip);
+    let band = section_bands(m, this, &kind).get(section as usize).copied().filter(|b| band_shown(*b));
+    let r = match band {
+        Some(f) => new_supplementary_attrs(m, this, &kind, section, f),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn flow_header_size(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let r = layout(m, this).header_size;
+    m.ret_struct(dest, r);
+}
+
+fn flow_set_header_size(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Size) = m.args();
+    layout(m, this).header_size = v;
+    invalidate(m, this);
+}
+
+fn flow_footer_size(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let r = layout(m, this).footer_size;
+    m.ret_struct(dest, r);
+}
+
+fn flow_set_footer_size(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Size) = m.args();
+    layout(m, this).footer_size = v;
+    invalidate(m, this);
 }
 
 fn flow_should_invalidate(m: &mut Machine) {
@@ -1115,6 +1398,20 @@ fn attrs_for_cell(m: &mut Machine) {
     let o = msg(m, o, "init", &[]);
     let key = path_of(m, ip);
     attrs(m, o).index = key;
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn attrs_for_supplementary_kind(m: &mut Machine) {
+    let (cls, _sel, kind, ip): (Class, Sel, Id, Id) = m.args();
+    let o = msg(m, cls, "alloc", &[]);
+    let o = msg(m, o, "init", &[]);
+    let key = path_of(m, ip);
+    let kind = to_rust(m, kind);
+    let a = attrs(m, o);
+    a.index = key;
+    a.category = 1;
+    a.kind = Some(kind);
     let r = autorelease(m, o);
     m.ret_u32(r);
 }
@@ -1412,6 +1709,12 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("registerClass:forCellWithReuseIdentifier:", register_class),
             ("registerNib:forCellWithReuseIdentifier:", register_nib),
             ("dequeueReusableCellWithReuseIdentifier:forIndexPath:", dequeue),
+            ("registerClass:forSupplementaryViewOfKind:withReuseIdentifier:", register_supplementary_class),
+            ("registerNib:forSupplementaryViewOfKind:withReuseIdentifier:", register_supplementary_nib),
+            ("dequeueReusableSupplementaryViewOfKind:withReuseIdentifier:forIndexPath:", dequeue_supplementary),
+            ("layoutAttributesForSupplementaryElementOfKind:atIndexPath:", attrs_for_supplementary),
+            ("supplementaryViewForElementKind:atIndexPath:", supplementary_view),
+            ("visibleSupplementaryViewsOfKind:", visible_supplementary_views),
             ("reloadData", reload_data),
             ("layoutSubviews", layout_subviews),
             ("numberOfSections", number_of_sections),
@@ -1479,6 +1782,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("collectionViewContentSize", layout_content_size),
             ("layoutAttributesForElementsInRect:", layout_elements_in_rect),
             ("layoutAttributesForItemAtIndexPath:", layout_item_attrs),
+            ("layoutAttributesForSupplementaryViewOfKind:atIndexPath:", layout_supplementary_attrs),
             ("shouldInvalidateLayoutForBoundsChange:", layout_should_invalidate),
             ("dealloc", layout_dealloc),
         ],
@@ -1492,7 +1796,12 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("collectionViewContentSize", flow_content_size),
             ("layoutAttributesForElementsInRect:", flow_elements_in_rect),
             ("layoutAttributesForItemAtIndexPath:", flow_item_attrs),
+            ("layoutAttributesForSupplementaryViewOfKind:atIndexPath:", flow_supplementary_attrs),
             ("shouldInvalidateLayoutForBoundsChange:", flow_should_invalidate),
+            ("headerReferenceSize", flow_header_size),
+            ("setHeaderReferenceSize:", flow_set_header_size),
+            ("footerReferenceSize", flow_footer_size),
+            ("setFooterReferenceSize:", flow_set_footer_size),
             ("itemSize", flow_item_size),
             ("setItemSize:", flow_set_item_size),
             ("minimumLineSpacing", flow_line),
@@ -1508,7 +1817,7 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "UICollectionViewLayoutAttributes",
         superclass: Some("NSObject"),
-        class_methods: &[("layoutAttributesForCellWithIndexPath:", attrs_for_cell)],
+        class_methods: &[("layoutAttributesForCellWithIndexPath:", attrs_for_cell), ("layoutAttributesForSupplementaryViewOfKind:withIndexPath:", attrs_for_supplementary_kind)],
         instance_methods: &[
             ("frame", attrs_frame),
             ("setFrame:", attrs_set_frame),
@@ -1552,19 +1861,35 @@ mod tests {
 
     #[test]
     fn flow_frames_wrap_and_justify_lines() {
-        let sec = FlowSection { inset: Insets { top: 5.0, left: 10.0, bottom: 5.0, right: 10.0 }, line: 10.0, interitem: 10.0 };
+        let sec = FlowSection { inset: Insets { top: 5.0, left: 10.0, bottom: 5.0, right: 10.0 }, line: 10.0, interitem: 10.0, ..Default::default() };
         let sizes = vec![Size { w: 50.0, h: 50.0 }; 5];
         let (frames, content) = flow_frames(&[(sec, sizes)], Size { w: 200.0, h: 400.0 }, false);
-        assert_eq!(frames[0][0], Rect::new(10.0, 5.0, 50.0, 50.0));
-        assert_eq!(frames[0][1], Rect::new(75.0, 5.0, 50.0, 50.0));
-        assert_eq!(frames[0][2], Rect::new(140.0, 5.0, 50.0, 50.0));
-        assert_eq!(frames[0][3], Rect::new(10.0, 65.0, 50.0, 50.0));
-        assert_eq!(frames[0][4], Rect::new(140.0, 65.0, 50.0, 50.0));
+        assert_eq!(frames[0].items[0], Rect::new(10.0, 5.0, 50.0, 50.0));
+        assert_eq!(frames[0].items[1], Rect::new(75.0, 5.0, 50.0, 50.0));
+        assert_eq!(frames[0].items[2], Rect::new(140.0, 5.0, 50.0, 50.0));
+        assert_eq!(frames[0].items[3], Rect::new(10.0, 65.0, 50.0, 50.0));
+        assert_eq!(frames[0].items[4], Rect::new(140.0, 65.0, 50.0, 50.0));
         assert_eq!(content, Size { w: 200.0, h: 120.0 });
         let (h, hc) = flow_frames(&[(FlowSection { line: 10.0, interitem: 10.0, ..Default::default() }, vec![Size { w: 40.0, h: 60.0 }; 3])], Size { w: 300.0, h: 100.0 }, true);
-        assert_eq!(h[0][0], Rect::new(0.0, 20.0, 40.0, 60.0));
-        assert_eq!(h[0][2], Rect::new(100.0, 20.0, 40.0, 60.0));
+        assert_eq!(h[0].items[0], Rect::new(0.0, 20.0, 40.0, 60.0));
+        assert_eq!(h[0].items[2], Rect::new(100.0, 20.0, 40.0, 60.0));
         assert_eq!(hc, Size { w: 140.0, h: 100.0 });
+    }
+
+    #[test]
+    fn flow_frames_put_headers_before_and_footers_after_each_section() {
+        let sec = FlowSection { inset: Insets { top: 5.0, left: 0.0, bottom: 5.0, right: 0.0 }, line: 10.0, interitem: 10.0, header: 30.0, footer: 20.0 };
+        let (out, content) = flow_frames(&[(sec, vec![Size { w: 50.0, h: 50.0 }; 2]), (sec, vec![Size { w: 50.0, h: 50.0 }])], Size { w: 200.0, h: 400.0 }, false);
+        assert_eq!(out[0].header, Rect::new(0.0, 0.0, 200.0, 30.0));
+        assert_eq!(out[0].items[0].y, 35.0);
+        assert_eq!(out[0].footer, Rect::new(0.0, 90.0, 200.0, 20.0));
+        assert_eq!(out[1].header, Rect::new(0.0, 110.0, 200.0, 30.0));
+        assert_eq!(out[1].footer, Rect::new(0.0, 200.0, 200.0, 20.0));
+        assert_eq!(content, Size { w: 200.0, h: 220.0 });
+        let (side, _) = flow_frames(&[(FlowSection { header: 40.0, ..Default::default() }, vec![Size { w: 50.0, h: 50.0 }])], Size { w: 300.0, h: 100.0 }, true);
+        assert_eq!(side[0].header, Rect::new(0.0, 0.0, 40.0, 100.0));
+        assert_eq!(side[0].items[0].x, 40.0);
+        assert_eq!(side[0].footer.w, 0.0);
     }
 
     #[test]
@@ -1589,6 +1914,7 @@ mod tests {
         b.msg(l, "prepareLayout", &[]);
         let frames = layout(&mut b.m, l).frames.clone();
         assert_eq!(frames[0].len(), 7);
+        assert_eq!(layout(&mut b.m, l).headers, vec![Rect::new(0.0, 0.0, 200.0, 0.0)]);
         assert_eq!(frames[0][1], Rect::new(75.0, 0.0, 50.0, 50.0));
         assert_eq!(frames[0][6], Rect::new(75.0, 120.0, 50.0, 50.0));
         assert_eq!(layout(&mut b.m, l).content, Size { w: 200.0, h: 170.0 });
@@ -1596,6 +1922,24 @@ mod tests {
         let visible = items_of(&mut b.m, arr);
         assert_eq!(visible.len(), 6);
         assert_eq!(ext_get::<AttrData>(&b.m, visible[3]).map(|a| (a.index, a.frame)), Some(((0, 3), Rect::new(0.0, 60.0, 50.0, 50.0))));
+        b.msg(l, "setHeaderReferenceSize:", &[0, 24f32.to_bits()]);
+        b.msg(l, "prepareLayout", &[]);
+        let head_kind = b.string(HEADER_KIND);
+        let first = index_path(&mut b.m, 0, 0);
+        let ha = b.msg(l, "layoutAttributesForSupplementaryViewOfKind:atIndexPath:", &[head_kind, first]);
+        assert_eq!(ext_get::<AttrData>(&b.m, ha).map(|a| (a.category, a.kind.clone(), a.frame)), Some((1, Some(HEADER_KIND.to_string()), Rect::new(0.0, 0.0, 200.0, 24.0))));
+        let foot_kind = b.string(FOOTER_KIND);
+        assert_eq!(b.msg(l, "layoutAttributesForSupplementaryViewOfKind:atIndexPath:", &[foot_kind, first]), NIL);
+        let all = b.msg(l, "layoutAttributesForElementsInRect:", &[0, 0, 200f32.to_bits(), 100f32.to_bits()]);
+        let all = items_of(&mut b.m, all);
+        assert_eq!(ext_get::<AttrData>(&b.m, all[0]).map(|a| a.category), Some(1));
+        let view_cls = objc::class_named(&b.m, "UICollectionReusableView");
+        let head_id = b.string("head");
+        b.msg(v, "registerClass:forSupplementaryViewOfKind:withReuseIdentifier:", &[view_cls, head_kind, head_id]);
+        let hv = b.msg(v, "dequeueReusableSupplementaryViewOfKind:withReuseIdentifier:forIndexPath:", &[head_kind, head_id, first]);
+        assert!(objc::is_kind_of(&b.m, hv, "UICollectionReusableView"));
+        let hid = b.msg(hv, "reuseIdentifier", &[]);
+        assert_eq!(b.to_string(hid).as_deref(), Some("head"));
         let sel_ip = index_path(&mut b.m, 0, 2);
         b.msg(v, "selectItemAtIndexPath:animated:scrollPosition:", &[sel_ip, 0, 0]);
         assert_eq!(cv(&mut b.m, v).selected, vec![(0, 2)]);

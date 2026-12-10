@@ -662,7 +662,140 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_MPMediaItemPropertyAssetURL", prop_asset_url),
 ];
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct CommandCenter {
+    shared: Id,
+    commands: Vec<(String, Id)>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RemoteCommand {
+    enabled: bool,
+    targets: Vec<(Id, Sel)>,
+    handlers: Vec<(Id, GuestPtr)>,
+}
+
+fn shared_command_center(m: &mut Machine) {
+    let (cls, _sel): (Class, Sel) = m.args();
+    let mut o = crate::uikit::ext_get::<CommandCenter>(m, cls).map(|c| c.shared).unwrap_or(NIL);
+    if o == NIL {
+        o = alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        crate::uikit::ext::<CommandCenter>(m, cls).shared = o;
+    }
+    m.ret_u32(o);
+}
+
+fn command_named(m: &mut Machine, center: Id, name: &str) -> Id {
+    if let Some(c) = crate::uikit::ext_get::<CommandCenter>(m, center).and_then(|c| c.commands.iter().find(|(n, _)| n == name).map(|x| x.1)) {
+        return c;
+    }
+    let cls = objc::class_named(m, "MPRemoteCommand");
+    let c = alloc_object(m, cls);
+    m.objc.set_host(c, RemoteCommand { enabled: true, targets: Vec::new(), handlers: Vec::new() });
+    crate::uikit::ext::<CommandCenter>(m, center).commands.push((name.to_string(), c));
+    c
+}
+
+macro_rules! remote_command {
+    ($fn:ident, $name:literal) => {
+        fn $fn(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = command_named(m, this, $name);
+            m.ret_u32(r);
+        }
+    };
+}
+
+remote_command!(play_command, "play");
+remote_command!(pause_command, "pause");
+remote_command!(stop_command, "stop");
+remote_command!(toggle_command, "togglePlayPause");
+remote_command!(next_track_command, "nextTrack");
+remote_command!(previous_track_command, "previousTrack");
+remote_command!(seek_forward_command, "seekForward");
+remote_command!(seek_backward_command, "seekBackward");
+
+fn remote(m: &mut Machine, c: Id) -> &mut RemoteCommand {
+    if m.objc.host::<RemoteCommand>(c).is_none() {
+        m.objc.set_host(c, RemoteCommand { enabled: true, targets: Vec::new(), handlers: Vec::new() });
+    }
+    m.objc.host_mut::<RemoteCommand>(c).expect("remote command")
+}
+
+fn command_enabled(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = remote(m, this).enabled;
+    m.ret_bool(r);
+}
+
+fn command_set_enabled(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    remote(m, this).enabled = v;
+}
+
+fn command_add_target(m: &mut Machine) {
+    let (this, _sel, target, action): (Id, Sel, Id, Sel) = m.args();
+    let r = remote(m, this);
+    if !r.targets.contains(&(target, action)) {
+        r.targets.push((target, action));
+    }
+}
+
+fn command_add_handler(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let token = msg_class(m, "NSObject", "new", &[]);
+    let block = crate::libc::blocks::copy_block(m, block);
+    remote(m, this).handlers.push((token, block));
+    m.ret_u32(token);
+}
+
+fn command_remove_target_action(m: &mut Machine) {
+    let (this, _sel, target, action): (Id, Sel, Id, Sel) = m.args();
+    remote(m, this).targets.retain(|t| !(t.0 == target && (action == 0 || t.1 == action)));
+}
+
+fn command_remove_target(m: &mut Machine) {
+    let (this, _sel, target): (Id, Sel, Id) = m.args();
+    let r = remote(m, this);
+    r.targets.retain(|t| target != NIL && t.0 != target);
+    let gone: Vec<(Id, GuestPtr)> = if target == NIL { std::mem::take(&mut r.handlers) } else { r.handlers.iter().copied().filter(|h| h.0 == target).collect() };
+    r.handlers.retain(|h| target != NIL && h.0 != target);
+    for (token, block) in gone {
+        crate::libc::blocks::release_block(m, block);
+        objc::release(m, token);
+    }
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "MPRemoteCommandCenter",
+        superclass: Some("NSObject"),
+        class_methods: &[("sharedCommandCenter", shared_command_center)],
+        instance_methods: &[
+            ("playCommand", play_command),
+            ("pauseCommand", pause_command),
+            ("stopCommand", stop_command),
+            ("togglePlayPauseCommand", toggle_command),
+            ("nextTrackCommand", next_track_command),
+            ("previousTrackCommand", previous_track_command),
+            ("seekForwardCommand", seek_forward_command),
+            ("seekBackwardCommand", seek_backward_command),
+        ],
+    },
+    ClassTemplate {
+        name: "MPRemoteCommand",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("isEnabled", command_enabled),
+            ("setEnabled:", command_set_enabled),
+            ("addTarget:action:", command_add_target),
+            ("addTargetWithHandler:", command_add_handler),
+            ("removeTarget:action:", command_remove_target_action),
+            ("removeTarget:", command_remove_target),
+        ],
+    },
     ClassTemplate {
         name: "MPMediaLibrary",
         superclass: Some("NSObject"),

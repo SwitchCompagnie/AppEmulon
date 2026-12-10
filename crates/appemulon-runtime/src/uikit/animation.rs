@@ -36,6 +36,13 @@ impl Value {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Keyframe {
+    pub group: u32,
+    pub offset: f64,
+    pub length: f64,
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Running {
     view: Id,
@@ -46,6 +53,8 @@ pub struct Running {
     curve: i32,
     repeat: f32,
     autoreverse: bool,
+    #[serde(default)]
+    keyframe: Option<Keyframe>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -53,6 +62,8 @@ pub struct State {
     pub running: Vec<Running>,
     pub completions: Vec<(f64, GuestPtr)>,
     pub disabled: bool,
+    #[serde(default)]
+    pub keyframe_groups: u32,
 }
 
 fn ease(curve: i32, t: f64) -> f64 {
@@ -80,24 +91,62 @@ fn mix(from: Value, to: Value, t: f32) -> Value {
     }
 }
 
-fn progress(r: &Running, now: f64) -> Option<f32> {
+fn cycle_position(r: &Running, now: f64) -> Option<(f64, bool)> {
     if now < r.start {
-        return Some(0.0);
+        return Some((0.0, false));
     }
     let dur = r.duration.max(1e-6);
-    let mut cycles = (now - r.start) / dur;
+    let cycles = (now - r.start) / dur;
     let limit = if r.repeat < 0.0 { f64::INFINITY } else { (r.repeat.max(1.0)) as f64 * if r.autoreverse { 2.0 } else { 1.0 } };
     if cycles >= limit {
         return None;
     }
-    let mut back = false;
-    if r.autoreverse {
-        let n = cycles.floor() as i64;
-        back = n % 2 == 1;
+    let back = r.autoreverse && (cycles.floor() as i64) % 2 == 1;
+    Some((cycles.fract(), back))
+}
+
+pub fn keyframe_progress(k: Keyframe, at: f64) -> f64 {
+    if k.length <= 0.0 {
+        return if at >= k.offset { 1.0 } else { 0.0 };
     }
-    cycles = cycles.fract();
-    let t = ease(r.curve, cycles);
-    Some(if back { 1.0 - t } else { t } as f32)
+    ((at - k.offset) / k.length).clamp(0.0, 1.0)
+}
+
+pub fn keyframe_rank(k: Keyframe, at: f64) -> f64 {
+    if at >= k.offset {
+        k.offset
+    } else {
+        -1.0 - k.offset
+    }
+}
+
+fn phase(r: &Running, now: f64) -> Option<(f32, f64)> {
+    let (u, back) = cycle_position(r, now)?;
+    match r.keyframe {
+        None => {
+            let t = ease(r.curve, u);
+            Some((if back { 1.0 - t } else { t } as f32, 0.0))
+        }
+        Some(k) => {
+            let at = if back { 1.0 - u } else { u } * r.duration;
+            Some((ease(r.curve, keyframe_progress(k, at)) as f32, keyframe_rank(k, at)))
+        }
+    }
+}
+
+fn progress(r: &Running, now: f64) -> Option<f32> {
+    phase(r, now).map(|p| p.0)
+}
+
+fn pick(m: &Machine, v: Id, prop: Prop, now: f64) -> Option<Value> {
+    let mut best: Option<(f64, Value)> = None;
+    for r in m.fw.uikit.animations.running.iter().filter(|r| r.view == v && r.from.prop() == prop) {
+        let Some((t, rank)) = phase(r, now) else { continue };
+        if best.as_ref().is_none_or(|b| rank >= b.0) {
+            best = Some((rank, mix(r.from, r.to, t)));
+        }
+    }
+    best.map(|b| b.1)
 }
 
 fn model_value(m: &Machine, v: Id, prop: Prop) -> Option<Value> {
@@ -127,14 +176,7 @@ fn current_value(m: &Machine, v: Id, prop: Prop) -> Option<Value> {
         }
     };
     let now = m.now_seconds();
-    for r in m.fw.uikit.animations.running.iter().rev() {
-        if r.view == v && r.from.prop() == prop {
-            if let Some(t) = progress(r, now) {
-                return Some(mix(r.from, r.to, t));
-            }
-        }
-    }
-    Some(model)
+    Some(pick(m, v, prop, now).unwrap_or(model))
 }
 
 pub fn animating(m: &Machine) -> bool {
@@ -152,8 +194,9 @@ pub fn record(m: &mut Machine, v: Id, to: Value) {
     let from = if a.from_current { current_value(m, v, prop) } else { model_value(m, v, prop) };
     let Some(from) = from else { return };
     let now = m.now_seconds();
-    m.fw.uikit.animations.running.retain(|r| !(r.view == v && r.from.prop() == prop));
-    m.fw.uikit.animations.running.push(Running { view: v, from, to, start: now + a.delay, duration: a.duration, curve: a.curve, repeat: a.repeat, autoreverse: a.autoreverse });
+    let group = a.keyframe.map(|k| k.group);
+    m.fw.uikit.animations.running.retain(|r| !(r.view == v && r.from.prop() == prop && (group.is_none() || r.keyframe.map(|k| k.group) != group)));
+    m.fw.uikit.animations.running.push(Running { view: v, from, to, start: now + a.delay, duration: a.duration, curve: a.curve, repeat: a.repeat, autoreverse: a.autoreverse, keyframe: a.keyframe });
 }
 
 pub fn record_color(m: &mut Machine, v: Id, color: Id) {
@@ -176,10 +219,10 @@ pub fn presentation(m: &Machine, v: Id) -> Option<Presentation> {
     let now = m.now_seconds();
     let mut p = Presentation { center: None, size: None, alpha: None, transform: None, color: None };
     let mut any = false;
-    for r in m.fw.uikit.animations.running.iter().filter(|r| r.view == v) {
-        let Some(t) = progress(r, now) else { continue };
+    for prop in [Prop::Center, Prop::Size, Prop::Alpha, Prop::Transform, Prop::Color] {
+        let Some(value) = pick(m, v, prop, now) else { continue };
         any = true;
-        match mix(r.from, r.to, t) {
+        match value {
             Value::Center(c) => p.center = Some(c),
             Value::Size(w, h) => p.size = Some((w, h)),
             Value::Alpha(a) => p.alpha = Some(a),
@@ -234,6 +277,7 @@ fn begin_block(m: &mut Machine, duration: f64, delay: f64, options: u32) {
         repeat,
         autoreverse: options & (1 << 4) != 0,
         from_current: options & (1 << 2) != 0,
+        keyframe: None,
     });
 }
 
@@ -245,13 +289,21 @@ pub fn end_transaction(m: &mut Machine) {
     m.fw.uikit.animation_stack.pop();
 }
 
+fn invoke_block(m: &mut Machine, block: GuestPtr) {
+    if block != 0 {
+        let invoke = m.mem().read_u32(block + 12);
+        m.call_guest(invoke, &[block]);
+    }
+}
+
 fn run_animations(m: &mut Machine, duration: f64, delay: f64, options: u32, animations: GuestPtr, completion: GuestPtr) {
     begin_block(m, duration, delay, options);
-    if animations != 0 {
-        let invoke = m.mem().read_u32(animations + 12);
-        m.call_guest(invoke, &[animations]);
-    }
+    invoke_block(m, animations);
     let a = m.fw.uikit.animation_stack.pop();
+    schedule_block_completion(m, a, delay, duration, completion);
+}
+
+fn schedule_block_completion(m: &mut Machine, a: Option<super::Animation>, delay: f64, duration: f64, completion: GuestPtr) {
     if completion != 0 {
         let b = copy_block(m, completion);
         let repeats = a.as_ref().is_some_and(|a| a.repeat < 0.0);
@@ -336,6 +388,36 @@ fn animate_spring(m: &mut Machine) {
     run_animations(m, duration, delay, options, animations, completion);
 }
 
+const KEYFRAME_CURVE_LINEAR: i32 = 3;
+
+fn animate_keyframes(m: &mut Machine) {
+    let (_cls, _sel, duration, delay, options, animations, completion): (Class, Sel, f64, f64, u32, GuestPtr, GuestPtr) = m.args();
+    m.fw.uikit.animations.keyframe_groups = m.fw.uikit.animations.keyframe_groups.wrapping_add(1);
+    let group = m.fw.uikit.animations.keyframe_groups;
+    begin_block(m, duration, delay, options & 0xffff);
+    if let Some(a) = m.fw.uikit.animation_stack.last_mut() {
+        a.curve = KEYFRAME_CURVE_LINEAR;
+        a.keyframe = Some(Keyframe { group, offset: 0.0, length: duration });
+    }
+    invoke_block(m, animations);
+    let a = m.fw.uikit.animation_stack.pop();
+    schedule_block_completion(m, a, delay, duration, completion);
+}
+
+fn add_keyframe(m: &mut Machine) {
+    let (_cls, _sel, start, length, animations): (Class, Sel, f64, f64, GuestPtr) = m.args();
+    let outer = m.fw.uikit.animation_stack.last().cloned().filter(|a| a.keyframe.is_some());
+    let Some(mut a) = outer else {
+        invoke_block(m, animations);
+        return;
+    };
+    let group = a.keyframe.map(|k| k.group).unwrap_or(0);
+    a.keyframe = Some(Keyframe { group, offset: start.clamp(0.0, 1.0) * a.duration, length: length.max(0.0) * a.duration });
+    m.fw.uikit.animation_stack.push(a);
+    invoke_block(m, animations);
+    m.fw.uikit.animation_stack.pop();
+}
+
 fn transition_with_view(m: &mut Machine) {
     let (_cls, _sel, _view, duration, options, animations, completion): (Class, Sel, Id, f64, u32, GuestPtr, GuestPtr) = m.args();
     run_animations(m, duration, 0.0, options, animations, completion);
@@ -400,6 +482,8 @@ pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate {
         ("animateWithDuration:animations:completion:", animate_completion),
         ("animateWithDuration:delay:options:animations:completion:", animate_full),
         ("animateWithDuration:delay:usingSpringWithDamping:initialSpringVelocity:options:animations:completion:", animate_spring),
+        ("animateKeyframesWithDuration:delay:options:animations:completion:", animate_keyframes),
+        ("addKeyframeWithRelativeStartTime:relativeDuration:animations:", add_keyframe),
         ("transitionWithView:duration:options:animations:completion:", transition_with_view),
         ("transitionFromView:toView:duration:options:completion:", transition_from_view),
         ("performWithoutAnimation:", perform_without_animation),
@@ -414,3 +498,41 @@ pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate {
     ],
     instance_methods: &[],
 }];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(group: u32, offset: f64, length: f64) -> Keyframe {
+        Keyframe { group, offset, length }
+    }
+
+    #[test]
+    fn keyframes_progress_inside_their_window() {
+        let k = frame(1, 0.5, 1.0);
+        assert_eq!(keyframe_progress(k, 0.2), 0.0);
+        assert_eq!(keyframe_progress(k, 1.0), 0.5);
+        assert_eq!(keyframe_progress(k, 3.0), 1.0);
+        assert_eq!(keyframe_progress(frame(1, 0.5, 0.0), 0.5), 1.0);
+        assert!(keyframe_rank(frame(1, 0.0, 1.0), 0.2) > keyframe_rank(frame(1, 0.5, 1.0), 0.2));
+        assert!(keyframe_rank(frame(1, 1.0, 1.0), 1.2) > keyframe_rank(frame(1, 0.0, 1.0), 1.2));
+    }
+
+    #[test]
+    fn the_latest_started_keyframe_drives_the_property() {
+        let mut b = crate::testbench::Bench::new();
+        let v = 0x1000;
+        let now = b.m.now_seconds();
+        let run = |from: f32, to: f32, k: Keyframe| Running { view: v, from: Value::Alpha(from), to: Value::Alpha(to), start: now - 1.5, duration: 2.0, curve: 3, repeat: 1.0, autoreverse: false, keyframe: Some(k) };
+        b.m.fw.uikit.animations.running = vec![run(0.0, 0.5, frame(1, 1.0, 1.0)), run(1.0, 0.0, frame(1, 0.0, 1.0))];
+        match pick(&b.m, v, Prop::Alpha, now) {
+            Some(Value::Alpha(a)) => assert!((a - 0.25).abs() < 1e-4),
+            _ => panic!("no alpha"),
+        }
+        b.m.fw.uikit.animations.running = vec![run(1.0, 0.0, frame(1, 0.0, 1.0)), run(0.0, 0.5, frame(1, 1.75, 0.25))];
+        match pick(&b.m, v, Prop::Alpha, now) {
+            Some(Value::Alpha(a)) => assert!(a.abs() < 1e-4),
+            _ => panic!("no alpha"),
+        }
+    }
+}

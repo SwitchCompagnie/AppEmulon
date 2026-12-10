@@ -3810,7 +3810,7 @@ pub fn context_fill_rgba(m: &mut Machine, c: Id) -> [f32; 4] {
     ctx_mut(m, c).g().fill
 }
 
-pub fn context_fill_path_obj(m: &mut Machine, c: Id, p: Id, rgba: Option<[f32; 4]>) {
+pub fn context_fill_path_obj(m: &mut Machine, c: Id, p: Id, rgba: Option<[f32; 4]>, even_odd: bool) {
     add_path_to_context(m, c, p);
     let lines = take_path(m, c);
     let color = {
@@ -3818,7 +3818,7 @@ pub fn context_fill_path_obj(m: &mut Machine, c: Id, p: Id, rgba: Option<[f32; 4
         let f = rgba.unwrap_or(ctx.g().fill);
         [f[0], f[1], f[2], f[3] * ctx.g().alpha]
     };
-    fill_polys(m, c, &lines, color);
+    fill_polys_rule(m, c, &lines, color, even_odd);
 }
 
 pub fn context_stroke_path_obj(m: &mut Machine, c: Id, p: Id, rgba: Option<[f32; 4]>, width: f32, join: u32) {
@@ -3842,10 +3842,10 @@ pub fn context_stroke_path_obj(m: &mut Machine, c: Id, p: Id, rgba: Option<[f32;
     g.line_join = saved.2;
 }
 
-pub fn context_clip_path_obj(m: &mut Machine, c: Id, p: Id) {
+pub fn context_clip_path_obj(m: &mut Machine, c: Id, p: Id, even_odd: bool) {
     add_path_to_context(m, c, p);
     let lines = take_path(m, c);
-    clip_with(m, c, &lines);
+    clip_with_rule(m, c, &lines, even_odd);
 }
 
 fn cg_path_add_arc(m: &mut Machine) {

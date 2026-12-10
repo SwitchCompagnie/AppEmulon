@@ -1447,9 +1447,7 @@ fn s_draw_in_context(m: &mut Machine) {
     if dash != NIL && msg(m, dash, "count", &[]) > 0 {
         m.crash("CAShapeLayer lineDashPattern rendering is not implemented");
     }
-    if rule != NIL && to_rust(m, rule) == "even-odd" {
-        m.crash("CAShapeLayer even-odd fill rule is not implemented");
-    }
+    let even_odd = rule != NIL && to_rust(m, rule) == "even-odd";
     let join = if join == NIL {
         0
     } else {
@@ -1461,7 +1459,7 @@ fn s_draw_in_context(m: &mut Machine) {
     };
     if fill != NIL {
         let c = super::color::color_of(m, fill);
-        cg::context_fill_path_obj(m, ctx, path, Some([c.r, c.g, c.b, c.a]));
+        cg::context_fill_path_obj(m, ctx, path, Some([c.r, c.g, c.b, c.a]), even_odd);
     }
     if stroke != NIL && width > 0.0 {
         let c = super::color::color_of(m, stroke);
@@ -1489,12 +1487,14 @@ struct BezierData {
     join: u32,
     miter: f32,
     flatness: f32,
+    #[serde(default)]
+    even_odd: bool,
 }
 
 fn bezier_of(m: &mut Machine, this: Id) -> &mut BezierData {
     if m.objc.host::<BezierData>(this).is_none() {
         let p = cg::path_new(m);
-        m.objc.set_host(this, BezierData { path: p, line_width: 1.0, cap: 0, join: 0, miter: 10.0, flatness: 0.6 });
+        m.objc.set_host(this, BezierData { path: p, line_width: 1.0, cap: 0, join: 0, miter: 10.0, flatness: 0.6, even_odd: false });
     }
     m.objc.host_mut::<BezierData>(this).expect("bezier path")
 }
@@ -1693,7 +1693,8 @@ fn b_is_empty(m: &mut Machine) {
 fn b_contains(m: &mut Machine) {
     let (this, _sel, pt): (Id, Sel, Point) = m.args();
     let p = bpath(m, this);
-    let r = cg::path_contains(m, p, pt.x, pt.y, false);
+    let even_odd = bezier_of(m, this).even_odd;
+    let r = cg::path_contains(m, p, pt.x, pt.y, even_odd);
     m.ret_bool(r);
 }
 
@@ -1705,7 +1706,19 @@ fn b_fill(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let Some(ctx) = current_context(m) else { return };
     let p = bpath(m, this);
-    cg::context_fill_path_obj(m, ctx, p, None);
+    let even_odd = bezier_of(m, this).even_odd;
+    cg::context_fill_path_obj(m, ctx, p, None, even_odd);
+}
+
+fn b_even_odd(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = bezier_of(m, this).even_odd;
+    m.ret_bool(r);
+}
+
+fn b_set_even_odd(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    bezier_of(m, this).even_odd = v;
 }
 
 fn b_fill_blend(m: &mut Machine) {
@@ -1716,7 +1729,8 @@ fn b_fill_blend(m: &mut Machine) {
     let Some(ctx) = current_context(m) else { return };
     let p = bpath(m, this);
     let base = cg::context_fill_rgba(m, ctx);
-    cg::context_fill_path_obj(m, ctx, p, Some([base[0], base[1], base[2], base[3] * alpha]));
+    let even_odd = bezier_of(m, this).even_odd;
+    cg::context_fill_path_obj(m, ctx, p, Some([base[0], base[1], base[2], base[3] * alpha]), even_odd);
 }
 
 fn b_stroke(m: &mut Machine) {
@@ -1733,7 +1747,8 @@ fn b_add_clip(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let Some(ctx) = current_context(m) else { return };
     let p = bpath(m, this);
-    cg::context_clip_path_obj(m, ctx, p);
+    let even_odd = bezier_of(m, this).even_odd;
+    cg::context_clip_path_obj(m, ctx, p, even_odd);
 }
 
 fn b_line_width(m: &mut Machine) {
@@ -1793,14 +1808,14 @@ fn b_set_flatness(m: &mut Machine) {
 
 fn b_copy(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let (p, w, c, j, mi, f) = {
+    let (p, w, c, j, mi, f, eo) = {
         let b = bezier_of(m, this);
-        (b.path, b.line_width, b.cap, b.join, b.miter, b.flatness)
+        (b.path, b.line_width, b.cap, b.join, b.miter, b.flatness, b.even_odd)
     };
     let np = cg::path_copy(m, p);
     let cls = objc::isa(m, this);
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, BezierData { path: np, line_width: w, cap: c, join: j, miter: mi, flatness: f });
+    m.objc.set_host(o, BezierData { path: np, line_width: w, cap: c, join: j, miter: mi, flatness: f, even_odd: eo });
     m.ret_u32(o);
 }
 
@@ -2011,6 +2026,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("currentPoint", b_current_point),
             ("isEmpty", b_is_empty),
             ("containsPoint:", b_contains),
+            ("usesEvenOddFillRule", b_even_odd),
+            ("setUsesEvenOddFillRule:", b_set_even_odd),
             ("fill", b_fill),
             ("fillWithBlendMode:alpha:", b_fill_blend),
             ("stroke", b_stroke),
@@ -2091,4 +2108,26 @@ fn tiled_bias(m: &mut Machine) {
 fn tiled_set_bias(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, u32) = m.args();
     ext::<Tiling>(m, this).bias = v;
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn even_odd_paths_leave_nested_holes() {
+        let mut b = Bench::new();
+        let outer = b.class_msg("UIBezierPath", "bezierPathWithRect:", &[0, 0, 100f32.to_bits(), 100f32.to_bits()]);
+        let inner = b.class_msg("UIBezierPath", "bezierPathWithRect:", &[25f32.to_bits(), 25f32.to_bits(), 50f32.to_bits(), 50f32.to_bits()]);
+        b.msg(outer, "appendPath:", &[inner]);
+        let centre = [50f32.to_bits(), 50f32.to_bits()];
+        let rim = [10f32.to_bits(), 10f32.to_bits()];
+        assert_eq!(b.msg(outer, "containsPoint:", &centre) & 0xff, 1);
+        b.msg(outer, "setUsesEvenOddFillRule:", &[1]);
+        assert_eq!(b.msg(outer, "usesEvenOddFillRule", &[]) & 0xff, 1);
+        assert_eq!(b.msg(outer, "containsPoint:", &centre) & 0xff, 0);
+        assert_eq!(b.msg(outer, "containsPoint:", &rim) & 0xff, 1);
+        let copy = b.msg(outer, "copy", &[]);
+        assert_eq!(b.msg(copy, "usesEvenOddFillRule", &[]) & 0xff, 1);
+    }
 }

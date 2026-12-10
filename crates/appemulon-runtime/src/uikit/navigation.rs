@@ -1264,6 +1264,9 @@ fn bar_dealloc(m: &mut Machine) {
     if let Some(s) = ext_take::<ShadowImage>(m, this) {
         objc::release(m, s.0);
     }
+    if let Some(t) = ext_take::<TabBarImages>(m, this) {
+        crate::foundation::util::release_all(m, &[t.selection_indicator, t.background]);
+    }
     if let Some(t) = ext_take::<BarAppearance>(m, this) {
         objc::release(m, t.attributes);
         for (_, img) in t.backgrounds {
@@ -1349,6 +1352,10 @@ fn layout_tab_bar(m: &mut Machine, this: Id) {
             msg_class(m, "UIColor", "colorWithWhite:alpha:", &[0.6f32.to_bits(), 1f32.to_bits()])
         };
         msg(m, btn, "setTitleColor:forState:", &[color, 0]);
+        let indicator = ext_get::<TabBarImages>(m, this).map(|t| t.selection_indicator).unwrap_or(NIL);
+        if *it == selected && indicator != NIL {
+            msg(m, btn, "setBackgroundImage:forState:", &[indicator, 0]);
+        }
         let font = msg_class(m, "UIFont", "boldSystemFontOfSize:", &[10f32.to_bits()]);
         let label = msg(m, btn, "titleLabel", &[]);
         msg(m, label, "setFont:", &[font]);
@@ -1359,6 +1366,50 @@ fn layout_tab_bar(m: &mut Machine, this: Id) {
     }
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct TabBarImages {
+    selection_indicator: Id,
+    background: Id,
+}
+
+fn tab_bar_image(m: &mut Machine, this: Id, background: bool) -> Id {
+    ext_get::<TabBarImages>(m, this).map(|t| if background { t.background } else { t.selection_indicator }).unwrap_or(NIL)
+}
+
+fn tab_bar_set_image(m: &mut Machine, this: Id, img: Id, background: bool) {
+    let img = objc::retain(m, img);
+    let t = ext::<TabBarImages>(m, this);
+    let old = std::mem::replace(if background { &mut t.background } else { &mut t.selection_indicator }, img);
+    objc::release(m, old);
+    if background {
+        super::view::set_needs_display(m, this);
+    } else {
+        relayout_bar(m, this);
+    }
+}
+
+fn tab_bar_selection_indicator(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = tab_bar_image(m, this, false);
+    m.ret_u32(r);
+}
+
+fn tab_bar_set_selection_indicator(m: &mut Machine) {
+    let (this, _sel, img): (Id, Sel, Id) = m.args();
+    tab_bar_set_image(m, this, img, false);
+}
+
+fn tab_bar_background(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = tab_bar_image(m, this, true);
+    m.ret_u32(r);
+}
+
+fn tab_bar_set_background(m: &mut Machine) {
+    let (this, _sel, img): (Id, Sel, Id) = m.args();
+    tab_bar_set_image(m, this, img, true);
+}
+
 fn tab_bar_draw(m: &mut Machine) {
     let (this, _sel, _r): (Id, Sel, Rect) = m.args();
     let ctx = m.fw.uikit.graphics_stack.last().copied().unwrap_or(NIL);
@@ -1366,6 +1417,11 @@ fn tab_bar_draw(m: &mut Machine) {
         return;
     }
     let b = bounds_of(m, this);
+    let background = tab_bar_image(m, this, true);
+    if background != NIL {
+        msg(m, background, "drawInRect:", &rect(b));
+        return;
+    }
     let bar_tint = bar(m, this).bar_tint;
     if bar_tint != NIL {
         let c = super::color::color_of(m, bar_tint);
@@ -1431,6 +1487,49 @@ fn ensure_nav_view_with(m: &mut Machine, this: Id, bar_class: Id, toolbar_class:
     nav(m, this).toolbar_hidden = true;
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct InteractivePop(Id);
+
+pub fn can_pop_interactively(m: &Machine, nav_controller: Id) -> bool {
+    ext_get::<NavControllerData>(m, nav_controller).is_some_and(|d| d.stack.len() > 1)
+}
+
+fn attach_interactive_pop(m: &mut Machine, this: Id, v: Id) {
+    let g = ext_get::<InteractivePop>(m, this).map(|p| p.0).unwrap_or(NIL);
+    if g != NIL && v != NIL {
+        msg(m, v, "addGestureRecognizer:", &[g]);
+    }
+}
+
+fn nav_interactive_pop(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let mut g = ext_get::<InteractivePop>(m, this).map(|p| p.0).unwrap_or(NIL);
+    if g == NIL {
+        g = super::gesture::new_recognizer(m, "UIScreenEdgePanGestureRecognizer", this, "_handleInteractivePopGesture:", true);
+        msg(m, g, "setEdges:", &[2]);
+        super::gesture::set_pops(m, g, this);
+        ext::<InteractivePop>(m, this).0 = g;
+        let v = controller::loaded_view(m, this);
+        attach_interactive_pop(m, this, v);
+    }
+    m.ret_u32(g);
+}
+
+fn nav_handle_interactive_pop(m: &mut Machine) {
+    let (this, _sel, g): (Id, Sel, Id) = m.args();
+    if msg(m, g, "state", &[]) as i32 != super::gesture::ENDED || !can_pop_interactively(m, this) {
+        return;
+    }
+    let (t, v) = super::gesture::translation_and_velocity(m, g);
+    let width = {
+        let view = controller::loaded_view(m, this);
+        if view == NIL { super::screen_bounds().w } else { bounds_of(m, view).w }
+    };
+    if t.x > width / 2.0 || (t.x > 0.0 && v.x > 500.0) {
+        msg(m, this, "popViewControllerAnimated:", &[1]);
+    }
+}
+
 fn nav_load_view(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     ensure_nav_view(m, this);
@@ -1438,6 +1537,7 @@ fn nav_load_view(m: &mut Machine) {
     let v = msg_class(m, "UIView", "alloc", &[]);
     let v = msg(m, v, "initWithFrame:", &rect(b));
     msg(m, v, "setAutoresizingMask:", &[18]);
+    attach_interactive_pop(m, this, v);
     msg(m, this, "setView:", &[v]);
     objc::release(m, v);
     place_children(m, this, false);
@@ -1856,6 +1956,11 @@ fn nav_dealloc(m: &mut Machine) {
         crate::foundation::util::release_all(m, &d.stack);
         crate::foundation::util::release_all(m, &[d.bar, d.toolbar]);
     }
+    if let Some(p) = ext_take::<InteractivePop>(m, this) {
+        super::gesture::set_pops(m, p.0, NIL);
+        msg(m, p.0, "removeTarget:action:", &[this, 0]);
+        objc::release(m, p.0);
+    }
     call_vc(m, this, "dealloc", &[]);
 }
 
@@ -2242,6 +2347,10 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setBarTintColor:", bar_set_bar_tint),
             ("delegate", bar_delegate),
             ("setDelegate:", bar_set_delegate),
+            ("selectionIndicatorImage", tab_bar_selection_indicator),
+            ("setSelectionIndicatorImage:", tab_bar_set_selection_indicator),
+            ("backgroundImage", tab_bar_background),
+            ("setBackgroundImage:", tab_bar_set_background),
             ("drawRect:", tab_bar_draw),
             ("layoutSubviews", bar_layout_subviews),
             ("_appemulonSelectTab:", tab_bar_select),
@@ -2260,6 +2369,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("loadView", nav_load_view),
             ("pushViewController:animated:", nav_push),
             ("popViewControllerAnimated:", nav_pop),
+            ("interactivePopGestureRecognizer", nav_interactive_pop),
+            ("_handleInteractivePopGesture:", nav_handle_interactive_pop),
             ("popToRootViewControllerAnimated:", nav_pop_to_root),
             ("popToViewController:animated:", nav_pop_to),
             ("viewControllers", nav_view_controllers),
@@ -2310,3 +2421,66 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testbench::Bench;
+    use crate::uikit::geometry::Point;
+    use crate::uikit::gesture;
+
+    #[test]
+    fn interactive_pop_recognizer_pops_after_a_long_edge_swipe() {
+        let mut b = Bench::new();
+        let root = b.class_msg("UIViewController", "new", &[]);
+        let nav_vc = b.class_msg("UINavigationController", "alloc", &[]);
+        let nav_vc = b.msg(nav_vc, "initWithRootViewController:", &[root]);
+        let g = b.msg(nav_vc, "interactivePopGestureRecognizer", &[]);
+        assert!(objc::is_kind_of(&b.m, g, "UIScreenEdgePanGestureRecognizer"));
+        assert_eq!(b.msg(g, "edges", &[]), 2);
+        assert_eq!(b.msg(nav_vc, "interactivePopGestureRecognizer", &[]), g);
+        let v = b.msg(nav_vc, "view", &[]);
+        assert_eq!(b.msg(g, "view", &[]), v);
+        gesture::transition(&mut b.m, g, gesture::BEGAN);
+        assert_eq!(b.msg(g, "state", &[]) as i32, gesture::FAILED);
+        b.msg(g, "setState:", &[0]);
+        let second = b.class_msg("UIViewController", "new", &[]);
+        b.msg(nav_vc, "pushViewController:animated:", &[second, 0]);
+        b.msg(g, "setTranslation:inView:", &[40f32.to_bits(), 0, v]);
+        gesture::transition(&mut b.m, g, gesture::ENDED);
+        assert_eq!(nav(&mut b.m, nav_vc).stack.len(), 2);
+        b.msg(g, "setState:", &[0]);
+        b.msg(g, "setTranslation:inView:", &[200f32.to_bits(), 0, v]);
+        gesture::transition(&mut b.m, g, gesture::ENDED);
+        assert_eq!(nav(&mut b.m, nav_vc).stack, vec![root]);
+    }
+
+    #[test]
+    fn the_selection_indicator_backs_only_the_selected_tab() {
+        let mut b = Bench::new();
+        let tab_bar = b.class_msg("UITabBar", "alloc", &[]);
+        let tab_bar = b.msg(tab_bar, "initWithFrame:", &rect(Rect::new(0.0, 0.0, 320.0, 49.0)));
+        let items: Vec<Id> = (0..2).map(|_| b.class_msg("UITabBarItem", "new", &[])).collect();
+        let list = crate::foundation::array::new_array_autoreleased(&mut b.m, &items);
+        b.msg(tab_bar, "setItems:", &[list]);
+        b.msg(tab_bar, "setSelectedItem:", &[items[1]]);
+        let d = crate::uikit::png::Decoded { width: 2, height: 2, rgba: vec![255; 16], has_alpha: true, gray: false };
+        let cg = crate::frameworks::cg::new_image(&mut b.m, d);
+        let img = b.class_msg("UIImage", "imageWithCGImage:", &[cg]);
+        b.msg(tab_bar, "setSelectionIndicatorImage:", &[img]);
+        assert_eq!(b.msg(tab_bar, "selectionIndicatorImage", &[]), img);
+        let buttons = bar(&mut b.m, tab_bar).controls.clone();
+        assert_eq!(buttons.len(), 2);
+        assert_eq!(b.msg(buttons[0], "currentBackgroundImage", &[]), NIL);
+        assert_eq!(b.msg(buttons[1], "currentBackgroundImage", &[]), img);
+    }
+
+    #[test]
+    fn edge_pans_only_start_near_their_edges() {
+        let b = Bench::new();
+        assert!(gesture::starts_at_edge(&b.m, 2, Point { x: 5.0, y: 200.0 }));
+        assert!(!gesture::starts_at_edge(&b.m, 2, Point { x: 60.0, y: 200.0 }));
+        assert!(gesture::starts_at_edge(&b.m, 8, Point { x: super::super::screen_bounds().w - 10.0, y: 200.0 }));
+        assert!(!gesture::starts_at_edge(&b.m, 0, Point { x: 0.0, y: 0.0 }));
+    }
+}

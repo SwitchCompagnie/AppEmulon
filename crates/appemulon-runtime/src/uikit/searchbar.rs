@@ -500,10 +500,160 @@ pub const CATEGORIES: &[crate::objc::CategoryTemplate] = &[crate::objc::Category
     instance_methods: &[("searchDisplayController", vc_search_display_controller)],
 }];
 
+const ICON_SEARCH: i32 = 0;
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Looks {
+    background: Id,
+    background_view: Id,
+    icons: Vec<(i32, u32, Id)>,
+    adjustments: Vec<(i32, f32, f32)>,
+    text_adjustment: (f32, f32),
+    search_icon_view: Id,
+}
+
+fn looks(m: &mut Machine, this: Id) -> &mut Looks {
+    ext::<Looks>(m, this)
+}
+
+fn new_view(m: &mut Machine, class: &str, r: Rect) -> Id {
+    let v = crate::objc::msg_class(m, class, "alloc", &[]);
+    msg(m, v, "initWithFrame:", &[r.x.to_bits(), r.y.to_bits(), r.w.to_bits(), r.h.to_bits()])
+}
+
+fn background_image(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<Looks>(m, this).map(|l| l.background).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn set_background_image(m: &mut Machine) {
+    let (this, _sel, img): (Id, Sel, Id) = m.args();
+    let img = objc::retain(m, img);
+    let old = std::mem::replace(&mut looks(m, this).background, img);
+    objc::release(m, old);
+    let mut v = looks(m, this).background_view;
+    if v == NIL && img != NIL {
+        let b = super::view::bounds_of(m, this);
+        v = new_view(m, "UIImageView", Rect::new(0.0, 0.0, b.w, b.h));
+        msg(m, v, "setAutoresizingMask:", &[18]);
+        msg(m, this, "insertSubview:atIndex:", &[v, 0]);
+        objc::release(m, v);
+        looks(m, this).background_view = v;
+    }
+    if v != NIL {
+        msg(m, v, "setImage:", &[img]);
+        msg(m, v, "setHidden:", &[(img == NIL) as u32]);
+    }
+}
+
+fn icon_image(m: &Machine, this: Id, icon: i32, state: u32) -> Id {
+    let Some(l) = ext_get::<Looks>(m, this) else { return NIL };
+    let exact = l.icons.iter().find(|(i, s, _)| *i == icon && *s == state).map(|x| x.2);
+    exact.or_else(|| l.icons.iter().find(|(i, s, _)| *i == icon && *s == 0).map(|x| x.2)).unwrap_or(NIL)
+}
+
+fn adjustment(m: &Machine, this: Id, icon: i32) -> (f32, f32) {
+    ext_get::<Looks>(m, this).and_then(|l| l.adjustments.iter().find(|a| a.0 == icon).map(|a| (a.1, a.2))).unwrap_or((0.0, 0.0))
+}
+
+fn refresh_search_icon(m: &mut Machine, this: Id) {
+    let f = field(m, this);
+    if f == NIL {
+        return;
+    }
+    let img = icon_image(m, this, ICON_SEARCH, 0);
+    let old = looks(m, this).search_icon_view;
+    if img == NIL {
+        if old != NIL {
+            msg(m, f, "setLeftView:", &[NIL]);
+            looks(m, this).search_icon_view = NIL;
+        }
+        return;
+    }
+    let size = super::image::point_size_pub(m, img);
+    let (dx, dy) = adjustment(m, this, ICON_SEARCH);
+    let holder = if old != NIL {
+        msg(m, old, "setFrame:", &[0, 0, size.0.to_bits(), size.1.to_bits()]);
+        old
+    } else {
+        let h = new_view(m, "UIView", Rect::new(0.0, 0.0, size.0, size.1));
+        let icon = new_view(m, "UIImageView", Rect::default());
+        msg(m, h, "addSubview:", &[icon]);
+        objc::release(m, icon);
+        msg(m, f, "setLeftView:", &[h]);
+        msg(m, f, "setLeftViewMode:", &[3]);
+        objc::release(m, h);
+        looks(m, this).search_icon_view = h;
+        h
+    };
+    let icon = super::view::view_data(m, holder).and_then(|d| d.subviews.first().copied()).unwrap_or(NIL);
+    if icon != NIL {
+        msg(m, icon, "setImage:", &[img]);
+        msg(m, icon, "setFrame:", &[dx.to_bits(), dy.to_bits(), size.0.to_bits(), size.1.to_bits()]);
+    }
+}
+
+fn image_for_icon(m: &mut Machine) {
+    let (this, _sel, icon, state): (Id, Sel, i32, u32) = m.args();
+    let r = icon_image(m, this, icon, state);
+    m.ret_u32(r);
+}
+
+fn set_image_for_icon(m: &mut Machine) {
+    let (this, _sel, img, icon, state): (Id, Sel, Id, i32, u32) = m.args();
+    let img = objc::retain(m, img);
+    let icons = &mut looks(m, this).icons;
+    let old = icons.iter().position(|(i, s, _)| *i == icon && *s == state).map(|n| icons.remove(n).2).unwrap_or(NIL);
+    if img != NIL {
+        icons.push((icon, state, img));
+    }
+    objc::release(m, old);
+    if icon == ICON_SEARCH {
+        refresh_search_icon(m, this);
+    }
+}
+
+fn position_adjustment(m: &mut Machine) {
+    let (dest, (this, _sel, icon)): (appemulon_cpu::GuestPtr, (Id, Sel, i32)) = m.args_stret();
+    let (dx, dy) = adjustment(m, this, icon);
+    m.ret_struct(dest, super::geometry::Point { x: dx, y: dy });
+}
+
+fn set_position_adjustment(m: &mut Machine) {
+    let (this, _sel, dx, dy, icon): (Id, Sel, f32, f32, i32) = m.args();
+    let list = &mut looks(m, this).adjustments;
+    list.retain(|a| a.0 != icon);
+    list.push((icon, dx, dy));
+    if icon == ICON_SEARCH {
+        refresh_search_icon(m, this);
+    }
+}
+
+fn search_text_adjustment(m: &mut Machine) {
+    let (dest, (this, _sel)): (appemulon_cpu::GuestPtr, (Id, Sel)) = m.args_stret();
+    let (dx, dy) = ext_get::<Looks>(m, this).map(|l| l.text_adjustment).unwrap_or((0.0, 0.0));
+    m.ret_struct(dest, super::geometry::Point { x: dx, y: dy });
+}
+
+fn set_search_text_adjustment(m: &mut Machine) {
+    let (this, _sel, dx, dy): (Id, Sel, f32, f32) = m.args();
+    looks(m, this).text_adjustment = (dx, dy);
+    let f = field(m, this);
+    if f != NIL {
+        super::textinput::set_text_offset(m, f, dx, dy);
+    }
+}
+
 fn dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(s) = super::ext_take::<ScopeOptions>(m, this) {
         objc::release(m, s.titles);
+    }
+    if let Some(l) = super::ext_take::<Looks>(m, this) {
+        objc::release(m, l.background);
+        let icons: Vec<Id> = l.icons.iter().map(|x| x.2).collect();
+        crate::foundation::util::release_all(m, &icons);
     }
     if let Some(d) = super::ext_take::<SearchBar>(m, this) {
         if d.field != NIL {
@@ -571,6 +721,14 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("setScopeButtonTitles:", set_scope_titles),
         ("selectedScopeButtonIndex", selected_scope),
         ("setSelectedScopeButtonIndex:", set_selected_scope),
+        ("backgroundImage", background_image),
+        ("setBackgroundImage:", set_background_image),
+        ("imageForSearchBarIcon:state:", image_for_icon),
+        ("setImage:forSearchBarIcon:state:", set_image_for_icon),
+        ("positionAdjustmentForSearchBarIcon:", position_adjustment),
+        ("setPositionAdjustment:forSearchBarIcon:", set_position_adjustment),
+        ("searchTextPositionAdjustment", search_text_adjustment),
+        ("setSearchTextPositionAdjustment:", set_search_text_adjustment),
         ("dealloc", dealloc),
     ],
 },
@@ -598,3 +756,41 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
 ];
 
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testbench::Bench;
+
+    fn image(b: &mut Bench, w: u32, h: u32) -> Id {
+        let d = crate::uikit::png::Decoded { width: w, height: h, rgba: vec![255; (w * h * 4) as usize], has_alpha: true, gray: false };
+        let cg = crate::frameworks::cg::new_image(&mut b.m, d);
+        b.class_msg("UIImage", "imageWithCGImage:", &[cg])
+    }
+
+    #[test]
+    fn custom_search_icon_and_offsets_land_in_the_field() {
+        let mut b = Bench::new();
+        let bar = b.class_msg("UISearchBar", "alloc", &[]);
+        let bar = b.msg(bar, "initWithFrame:", &[0, 0, 320f32.to_bits(), 44f32.to_bits()]);
+        let f = field(&mut b.m, bar);
+        let icon = image(&mut b, 12, 10);
+        b.msg(bar, "setImage:forSearchBarIcon:state:", &[icon, 0, 0]);
+        assert_eq!(b.msg(bar, "imageForSearchBarIcon:state:", &[0, 1]), icon);
+        assert_eq!(b.msg(bar, "imageForSearchBarIcon:state:", &[1, 0]), NIL);
+        let holder = b.msg(f, "leftView", &[]);
+        assert_ne!(holder, NIL);
+        b.msg(bar, "setPositionAdjustment:forSearchBarIcon:", &[3f32.to_bits(), 1f32.to_bits(), 0]);
+        let inner = crate::uikit::view::view_data(&b.m, holder).map(|d| d.subviews[0]).expect("icon view");
+        assert_eq!(crate::uikit::view::frame_of(&b.m, inner), Rect::new(3.0, 1.0, 12.0, 10.0));
+        b.msg(bar, "setSearchTextPositionAdjustment:", &[4f32.to_bits(), (-2f32).to_bits()]);
+        assert_eq!(crate::uikit::textinput::text_offset(&b.m, f), (4.0, -2.0));
+        b.msg(bar, "setImage:forSearchBarIcon:state:", &[NIL, 0, 0]);
+        assert_eq!(b.msg(f, "leftView", &[]), NIL);
+        let bg = image(&mut b, 4, 4);
+        b.msg(bar, "setBackgroundImage:", &[bg]);
+        assert_eq!(b.msg(bar, "backgroundImage", &[]), bg);
+        let first = crate::uikit::view::view_data(&b.m, bar).map(|d| d.subviews[0]).expect("background view");
+        assert_eq!(crate::uikit::imageview::displayed_image(&mut b.m, first), Some(bg));
+    }
+}

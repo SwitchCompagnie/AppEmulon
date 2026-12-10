@@ -153,6 +153,7 @@ struct Section {
     footer: f32,
     title: Option<String>,
     header_view: Id,
+    footer_view: Id,
 }
 
 pub const AUTOMATIC_DIMENSION: f32 = -1.0;
@@ -273,6 +274,11 @@ pub fn reload(m: &mut Machine, this: Id) {
         remove_from_superview(m, h);
         objc::release(m, h);
     }
+    let old = std::mem::take(&mut table(m, this).sections);
+    for s in old {
+        super::header_footer::enqueue(m, this, s.header_view);
+        super::header_footer::enqueue(m, this, s.footer_view);
+    }
     let n = ask_u32(m, ds, "numberOfSectionsInTableView:", &[this], 1);
     let mut sections = Vec::new();
     for s in 0..n {
@@ -295,12 +301,8 @@ pub fn reload(m: &mut Machine, this: Id) {
         } else {
             None
         };
-        let header_view = if dl != NIL && responds_to(m, dl, "tableView:viewForHeaderInSection:") {
-            let v = msg(m, dl, "tableView:viewForHeaderInSection:", &[this, s]);
-            objc::retain(m, v)
-        } else {
-            NIL
-        };
+        let header_view = section_view(m, this, dl, "tableView:viewForHeaderInSection:", s);
+        let footer_view = section_view(m, this, dl, "tableView:viewForFooterInSection:", s);
         let default_header = if title.is_some() || header_view != NIL { hh } else if style == 1 { 10.0 } else { 0.0 };
         let header = ask_f32(m, dl, "tableView:heightForHeaderInSection:", &[this, s]).unwrap_or(default_header);
         let header = if header != AUTOMATIC_DIMENSION {
@@ -312,20 +314,35 @@ pub fn reload(m: &mut Machine, this: Id) {
         } else {
             0.0
         };
-        let footer = ask_f32(m, dl, "tableView:heightForFooterInSection:", &[this, s]).unwrap_or(default_footer_height(style));
-        let footer = if footer == AUTOMATIC_DIMENSION { default_footer_height(style) } else { footer };
-        let _ = fh;
-        sections.push(Section { rows, heights, header, footer, title, header_view });
+        let default_footer = if footer_view != NIL { fh } else { default_footer_height(style) };
+        let footer = ask_f32(m, dl, "tableView:heightForFooterInSection:", &[this, s]).unwrap_or(default_footer);
+        let footer = if footer != AUTOMATIC_DIMENSION {
+            footer
+        } else if footer_view != NIL {
+            self_sized_height(m, this, footer_view)
+        } else {
+            default_footer_height(style)
+        };
+        sections.push(Section { rows, heights, header, footer, title, header_view, footer_view });
     }
-    let old = std::mem::replace(&mut table(m, this).sections, sections);
-    for s in old {
-        objc::release(m, s.header_view);
-    }
+    table(m, this).sections = sections;
     table(m, this).loaded = true;
     let h = content_height(m, this);
     let w = bounds_of(m, this).w;
     scroll::data(m, this).content = Size { w, h };
     layout_cells(m, this);
+}
+
+fn section_view(m: &mut Machine, this: Id, dl: Id, sel: &str, section: u32) -> Id {
+    if dl == NIL || !responds_to(m, dl, sel) {
+        return NIL;
+    }
+    let v = msg(m, dl, sel, &[this, section]);
+    let v = objc::retain(m, v);
+    if v != NIL {
+        super::header_footer::claim(m, this, v);
+    }
+    v
 }
 
 fn self_sized_height(m: &mut Machine, this: Id, v: Id) -> f32 {
@@ -506,6 +523,9 @@ pub fn layout_cells(m: &mut Machine, this: Id) {
                 wanted.push(((si as u32, ri as u32), r));
             }
             y += h;
+        }
+        if s.footer > 0.0 && s.footer_view != NIL {
+            headers.push((Rect::new(0.0, y, b.w, s.footer), None, s.footer_view));
         }
         y += s.footer;
     }
@@ -1221,6 +1241,52 @@ table_float!(row_height, set_row_height, row_height);
 table_float!(section_header_height, set_section_header_height, header_height);
 table_float!(section_footer_height, set_section_footer_height, footer_height);
 
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+struct Estimates([Option<f32>; 3]);
+
+fn estimate_default(m: &Machine) -> f32 {
+    if super::linked_sdk_major(m) >= 11 {
+        AUTOMATIC_DIMENSION
+    } else {
+        0.0
+    }
+}
+
+fn estimate(m: &mut Machine, part: usize) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<Estimates>(m, this).and_then(|e| e.0[part]).unwrap_or_else(|| estimate_default(m));
+    m.ret_f32(r);
+}
+
+fn set_estimate(m: &mut Machine, part: usize) {
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    ext::<Estimates>(m, this).0[part] = Some(v);
+}
+
+fn estimated_row_height(m: &mut Machine) {
+    estimate(m, 0);
+}
+
+fn set_estimated_row_height(m: &mut Machine) {
+    set_estimate(m, 0);
+}
+
+fn estimated_header_height(m: &mut Machine) {
+    estimate(m, 1);
+}
+
+fn set_estimated_header_height(m: &mut Machine) {
+    set_estimate(m, 1);
+}
+
+fn estimated_footer_height(m: &mut Machine) {
+    estimate(m, 2);
+}
+
+fn set_estimated_footer_height(m: &mut Machine) {
+    set_estimate(m, 2);
+}
+
 fn separator_style(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = table(m, this).separator_style;
@@ -1265,13 +1331,14 @@ fn style(m: &mut Machine) {
 fn table_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     forget_extras(m, this);
+    super::header_footer::forget_table(m, this);
     if let Some(t) = ext_take::<TableData>(m, this) {
         let mut all: Vec<Id> = t.visible.iter().map(|x| x.1).collect();
         for v in t.reuse.values() {
             all.extend(v.iter().copied());
         }
         all.extend(t.header_views.iter().copied());
-        all.extend(t.sections.iter().map(|s| s.header_view));
+        all.extend(t.sections.iter().flat_map(|s| [s.header_view, s.footer_view]));
         all.extend([t.table_header, t.table_footer, t.separator_color]);
         crate::foundation::util::release_all(m, &all);
     }
@@ -1834,7 +1901,6 @@ pub const CLASSES: &[ClassTemplate] = &[
         ("sortedArrayFromArray:collationStringSelector:", collation_sorted),
     ],
 },
-    ClassTemplate { name: "UITableViewHeaderFooterView", superclass: Some("UIView"), class_methods: &[], instance_methods: &[] },
 ];
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -2061,6 +2127,12 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("registerNib:forCellReuseIdentifier:", register_cell_nib),
             ("dequeueReusableCellWithIdentifier:forIndexPath:", dequeue_for_index_path),
             ("indexPathsForRowsInRect:", index_paths_in_rect),
+            ("estimatedRowHeight", estimated_row_height),
+            ("setEstimatedRowHeight:", set_estimated_row_height),
+            ("estimatedSectionHeaderHeight", estimated_header_height),
+            ("setEstimatedSectionHeaderHeight:", set_estimated_header_height),
+            ("estimatedSectionFooterHeight", estimated_footer_height),
+            ("setEstimatedSectionFooterHeight:", set_estimated_footer_height),
             ("indexPathsForSelectedRows", selected_paths),
             ("moveRowAtIndexPath:toIndexPath:", move_row),
             ("allowsSelectionDuringEditing", allows_selection_during_editing),

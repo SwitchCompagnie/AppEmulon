@@ -12,6 +12,8 @@ pub struct ImageViewData {
     pub repeat: i32,
     pub animating_since: Option<f64>,
     pub highlighted: bool,
+    #[serde(default)]
+    pub image_set_at: f64,
 }
 
 fn data(m: &mut Machine, v: Id) -> &mut ImageViewData {
@@ -41,7 +43,11 @@ fn image_size(m: &mut Machine, img: Id) -> Size {
 
 fn set_object(m: &mut Machine, v: Id, img: Id, highlighted: bool) {
     let img = objc::retain(m, img);
+    let now = m.now_seconds();
     let d = data(m, v);
+    if !highlighted && d.image != img {
+        d.image_set_at = now;
+    }
     let old = if highlighted { std::mem::replace(&mut d.highlighted_image, img) } else { std::mem::replace(&mut d.image, img) };
     objc::release(m, old);
 }
@@ -204,7 +210,23 @@ pub fn displayed_image(m: &mut Machine, v: Id) -> Option<Id> {
     }
     let d = data(m, v);
     let img = if d.highlighted && d.highlighted_image != NIL { d.highlighted_image } else { d.image };
-    (img != NIL).then_some(img)
+    let since = d.image_set_at;
+    if img == NIL {
+        return None;
+    }
+    match super::image::animation_of(m, img) {
+        Some((frames, duration)) => {
+            let t = m.now_seconds() - since;
+            Some(frames[animated_frame_index(frames.len(), duration, t)])
+        }
+        None => Some(img),
+    }
+}
+
+pub fn animated_frame_index(count: usize, duration: f64, elapsed: f64) -> usize {
+    let n = count as f64;
+    let dur = if duration > 0.0 { duration } else { n / 30.0 };
+    ((elapsed.max(0.0) / dur * n).floor() as usize) % count.max(1)
 }
 
 fn size_that_fits(m: &mut Machine) {
@@ -250,3 +272,35 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("dealloc", dealloc),
     ],
 }];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testbench::Bench;
+
+    fn solid(b: &mut Bench, w: u32) -> Id {
+        let d = crate::uikit::png::Decoded { width: w, height: 2, rgba: vec![255; (w * 2 * 4) as usize], has_alpha: true, gray: false };
+        let cg = crate::frameworks::cg::new_image(&mut b.m, d);
+        b.class_msg("UIImage", "imageWithCGImage:", &[cg])
+    }
+
+    #[test]
+    fn animated_images_cycle_through_their_frames() {
+        assert_eq!(animated_frame_index(3, 1.5, 0.0), 0);
+        assert_eq!(animated_frame_index(3, 1.5, 0.6), 1);
+        assert_eq!(animated_frame_index(3, 1.5, 1.6), 0);
+        assert_eq!(animated_frame_index(2, 0.0, 1.0 / 30.0 + 1e-6), 1);
+        let mut b = Bench::new();
+        let frames = [solid(&mut b, 4), solid(&mut b, 6)];
+        let arr = crate::foundation::array::new_array_autoreleased(&mut b.m, &frames);
+        let img = b.class_msg("UIImage", "animatedImageWithImages:duration:", &[arr, 0, 0x3ff0_0000]);
+        assert_ne!(img, NIL);
+        assert_eq!(b.msg(img, "images", &[]) != NIL, true);
+        assert_eq!(crate::uikit::image::point_size_pub(&b.m, img), (4.0, 2.0));
+        let v = b.class_msg("UIImageView", "alloc", &[]);
+        let v = b.msg(v, "initWithImage:", &[img]);
+        assert_eq!(displayed_image(&mut b.m, v), Some(frames[0]));
+        let empty = crate::foundation::array::new_array_autoreleased(&mut b.m, &[]);
+        assert_eq!(b.class_msg("UIImage", "animatedImageWithImages:duration:", &[empty, 0, 0x3ff0_0000]), NIL);
+    }
+}

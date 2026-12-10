@@ -196,6 +196,22 @@ fn webview_eval_js(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn wk_evaluate_js(m: &mut Machine) {
+    let (this, _sel, js, completion): (Id, Sel, Id, GuestPtr) = m.args();
+    let src = if js == NIL { String::new() } else { crate::foundation::string::to_rust(m, js) };
+    let expr = src.trim().trim_end_matches(';').trim();
+    let (result, error) = match expr {
+        "navigator.userAgent" | "window.navigator.userAgent" => {
+            let custom = wk(m, this).custom_user_agent;
+            let custom = if custom == NIL { String::new() } else { crate::foundation::string::to_rust(m, custom) };
+            let ua = if custom.is_empty() { browser_user_agent(m) } else { custom };
+            (crate::foundation::string::new_autoreleased(m, &ua), NIL)
+        }
+        _ => (NIL, crate::foundation::error::new_error(m, "WKErrorDomain", 4, "A JavaScript exception occurred")),
+    };
+    crate::foundation::runloop::call_block_later(m, completion, &[result, error]);
+}
+
 fn webview_is_loading(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = webview(m, this).loading;
@@ -1303,6 +1319,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("URL", wk_url),
             ("title", wk_title),
             ("scrollView", wk_scroll_view),
+            ("evaluateJavaScript:completionHandler:", wk_evaluate_js),
             ("customUserAgent", wk_custom_user_agent),
             ("setCustomUserAgent:", wk_set_custom_user_agent),
             ("allowsLinkPreview", wk_allows_link_preview),

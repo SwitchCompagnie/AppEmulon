@@ -390,6 +390,15 @@ fn product_no_hosted_content(m: &mut Machine) {
     m.ret_u32(NIL);
 }
 
+fn product_no_introductory_offer(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(NIL);
+}
+
+fn request_review(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+}
+
 fn download_nil(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     m.ret_u32(NIL);
@@ -442,9 +451,11 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isDownloadable", product_downloadable),
             ("downloadContentLengths", product_no_hosted_content),
             ("downloadContentVersion", product_no_hosted_content),
+            ("introductoryPrice", product_no_introductory_offer),
             ("dealloc", product_dealloc),
         ],
     },
+    ClassTemplate { name: "SKStoreReviewController", superclass: Some("NSObject"), class_methods: &[("requestReview", request_review)], instance_methods: &[] },
     ClassTemplate {
         name: "SKPaymentQueue",
         superclass: Some("NSObject"),

@@ -271,6 +271,7 @@ fn view_dealloc(m: &mut Machine) {
     crate::uikit::compositor::forget_view(m, this);
     super::view::forget(m, this);
     super::layout::forget(m, this);
+    super::layout_guide::forget_view(m, this);
     super::animation::forget_view(m, this);
     super::gesture::view_forget(m, this);
     super::view::view_forget(m, this);
@@ -785,7 +786,7 @@ fn view_next_responder(m: &mut Machine) {
 fn class_begin_animations(m: &mut Machine) {
     let (_cls, _sel, id, ctx): (Class, Sel, Id, GuestPtr) = m.args();
     let id = objc::retain(m, id);
-    m.fw.uikit.animation_stack.push(super::Animation { id, duration: 0.2, delegate: NIL, did_stop: 0, will_start: 0, context: ctx, delay: 0.0, curve: 0, repeat: 1.0, autoreverse: false, from_current: false });
+    m.fw.uikit.animation_stack.push(super::Animation { id, duration: 0.2, delegate: NIL, did_stop: 0, will_start: 0, context: ctx, delay: 0.0, curve: 0, repeat: 1.0, autoreverse: false, from_current: false, keyframe: None });
 }
 
 fn class_commit_animations(m: &mut Machine) {
@@ -1099,6 +1100,7 @@ fn vc_dealloc(m: &mut Machine) {
         objc::release(m, t);
     }
     super::controller::release_links(m, this);
+    super::appearance::forget_controller(m, this);
     super::storyboard::forget_controller(m, this);
     super::controller::controller_forget(m, this);
     super::ext_forget(m, this);

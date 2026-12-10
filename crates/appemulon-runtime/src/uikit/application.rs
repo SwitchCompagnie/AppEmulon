@@ -60,6 +60,11 @@ fn background_refresh_status(m: &mut Machine) {
     m.ret_i32(2);
 }
 
+fn protected_data_available(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(true);
+}
+
 fn preferred_content_size_category(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     let r = crate::foundation::string::get_or_constant(m, "UICTContentSizeCategoryL");
@@ -70,7 +75,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate {
         class: "UIApplication",
         class_methods: &[],
-        instance_methods: &[("backgroundRefreshStatus", background_refresh_status), ("preferredContentSizeCategory", preferred_content_size_category)],
+        instance_methods: &[("backgroundRefreshStatus", background_refresh_status), ("preferredContentSizeCategory", preferred_content_size_category), ("isProtectedDataAvailable", protected_data_available)],
     },
     CategoryTemplate {
         class: "UIApplication",

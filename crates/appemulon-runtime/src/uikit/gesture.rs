@@ -56,6 +56,10 @@ pub struct GrData {
     scale: f32,
     #[serde(default)]
     rotation: f32,
+    #[serde(default)]
+    edges: u32,
+    #[serde(default)]
+    pops: Id,
 }
 
 impl GrData {
@@ -90,6 +94,8 @@ impl GrData {
             max_touches: u32::MAX,
             scale: 1.0,
             rotation: 0.0,
+            edges: 0,
+            pops: NIL,
         }
     }
 }
@@ -191,12 +197,44 @@ fn blockers_pending(m: &mut Machine, this: Id) -> Option<bool> {
     Some(waiting)
 }
 
+pub fn new_recognizer(m: &mut Machine, class: &str, target: Id, action: &str, cancels: bool) -> Id {
+    let g = crate::objc::msg_class(m, class, "alloc", &[]);
+    let action = if action.is_empty() { 0 } else { objc::sel(m, action) };
+    let g = msg(m, g, "initWithTarget:action:", &[target, action]);
+    gr(m, g).cancels = cancels;
+    g
+}
+
+pub fn allows_tracking(m: &Machine, g: Id) -> bool {
+    m.objc.host::<GrData>(g).is_none_or(|d| d.enabled && d.state != FAILED)
+}
+
+pub fn set_pops(m: &mut Machine, g: Id, nav: Id) {
+    gr(m, g).pops = nav;
+}
+
+pub fn translation_and_velocity(m: &mut Machine, g: Id) -> (Point, Point) {
+    let d = gr(m, g);
+    (d.translation, d.velocity)
+}
+
+pub fn starts_at_edge(m: &Machine, edges: u32, window_point: Point) -> bool {
+    const REACH: f32 = 20.0;
+    let (p, w, h) = super::layout_guide::interface_location(m, window_point);
+    (edges & 1 != 0 && p.y <= REACH) || (edges & 2 != 0 && p.x <= REACH) || (edges & 4 != 0 && p.y >= h - REACH) || (edges & 8 != 0 && p.x >= w - REACH)
+}
+
 pub fn transition(m: &mut Machine, this: Id, new: i32) {
     let old = gr(m, this).state;
     if old == new && new != CHANGED {
         return;
     }
     if old == POSSIBLE && (new == BEGAN || new == ENDED) {
+        let (pops, delegate) = (gr(m, this).pops, gr(m, this).delegate);
+        if pops != NIL && delegate == NIL && !super::navigation::can_pop_interactively(m, pops) {
+            gr(m, this).state = FAILED;
+            return;
+        }
         let delegate = gr(m, this).delegate;
         if delegate != NIL && objc::responds_to(m, delegate, "gestureRecognizerShouldBegin:") && msg(m, delegate, "gestureRecognizerShouldBegin:", &[this]) & 0xff == 0 {
             gr(m, this).state = FAILED;
@@ -286,6 +324,7 @@ u32_prop!(touches_required, set_touches_required, touches_required);
 u32_prop!(direction, set_direction, direction);
 u32_prop!(min_touches, set_min_touches, min_touches);
 u32_prop!(max_touches, set_max_touches, max_touches);
+u32_prop!(edges, set_edges, edges);
 
 fn min_duration(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
@@ -440,6 +479,10 @@ fn builtin(m: &mut Machine, this: Id, phase: i32, p: Point, now: f64) {
             d.start = p;
             d.last_move = (p, now);
             d.translation = Point::default();
+            let edges = d.edges;
+            if objc::is_kind_of(m, this, "UIScreenEdgePanGestureRecognizer") && !starts_at_edge(m, edges, p) {
+                transition(m, this, FAILED);
+            }
         }
         (Kind::Pan, PHASE_MOVED) => {
             let d = gr(m, this);
@@ -825,5 +868,11 @@ pub const CLASSES: &[ClassTemplate] = &[
         superclass: Some("UIGestureRecognizer"),
         class_methods: &[],
         instance_methods: &[("rotation", rotation), ("setRotation:", set_rotation), ("velocity", pinch_velocity)],
+    },
+    ClassTemplate {
+        name: "UIScreenEdgePanGestureRecognizer",
+        superclass: Some("UIPanGestureRecognizer"),
+        class_methods: &[],
+        instance_methods: &[("edges", edges), ("setEdges:", set_edges)],
     },
 ];

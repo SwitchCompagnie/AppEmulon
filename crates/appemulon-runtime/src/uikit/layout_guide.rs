@@ -27,6 +27,13 @@ pub fn interface_point(orientation: i32, screen: Rect, p: Point) -> Point {
     Point { x: iw / 2.0 + dx, y: ih / 2.0 + dy }
 }
 
+pub fn interface_location(m: &Machine, window_point: Point) -> (Point, f32, f32) {
+    let o = orientation(m);
+    let screen = super::screen_bounds();
+    let (w, h) = if matches!(o, 3 | 4) { (screen.h, screen.w) } else { (screen.w, screen.h) };
+    (interface_point(o, screen, window_point), w, h)
+}
+
 fn orientation(m: &Machine) -> i32 {
     let o = m.fw.uikit.status_bar_orientation;
     if super::orientation::is_valid(o) {
@@ -234,12 +241,230 @@ fn view_safe_area_insets(m: &mut Machine) {
     }
 }
 
-pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
-    name: "_UILayoutGuide",
-    superclass: Some("UIView"),
-    class_methods: &[],
-    instance_methods: &[("length", guide_length)],
-}];
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+enum GuideKind {
+    Custom,
+    SafeArea,
+    Margins,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LayoutGuideData {
+    owner: Id,
+    frame: Rect,
+    kind: GuideKind,
+    identifier: Id,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ViewGuides {
+    added: Vec<Id>,
+    safe_area: Id,
+    margins: Id,
+}
+
+pub fn is_layout_guide(m: &Machine, g: Id) -> bool {
+    m.objc.host::<LayoutGuideData>(g).is_some()
+}
+
+pub fn guide_owner(m: &Machine, g: Id) -> Id {
+    m.objc.host::<LayoutGuideData>(g).map(|d| d.owner).unwrap_or(NIL)
+}
+
+fn inset_bounds(b: Rect, insets: [f32; 4]) -> Rect {
+    let [t, l, bo, r] = insets;
+    Rect::new(b.x + l, b.y + t, (b.w - l - r).max(0.0), (b.h - t - bo).max(0.0))
+}
+
+pub fn guide_layout(m: &mut Machine, g: Id) -> Option<(Id, Rect, bool)> {
+    let (owner, frame, kind) = m.objc.host::<LayoutGuideData>(g).map(|d| (d.owner, d.frame, d.kind))?;
+    if owner == NIL || view_data(m, owner).is_none() {
+        return None;
+    }
+    let b = bounds_of(m, owner);
+    Some(match kind {
+        GuideKind::Custom => (owner, frame, false),
+        GuideKind::SafeArea => {
+            let (t, l, bo, r) = safe_area_insets(m, owner);
+            (owner, inset_bounds(b, [t, l, bo, r]), true)
+        }
+        GuideKind::Margins => {
+            let insets = super::ext_get::<Margins>(m, owner).map(|d| d.insets).unwrap_or([8.0; 4]);
+            (owner, inset_bounds(b, insets), true)
+        }
+    })
+}
+
+pub fn set_guide_frame(m: &mut Machine, g: Id, r: Rect) {
+    if let Some(d) = m.objc.host_mut::<LayoutGuideData>(g) {
+        if d.kind == GuideKind::Custom {
+            d.frame = r;
+        }
+    }
+}
+
+fn new_guide(m: &mut Machine, owner: Id, kind: GuideKind) -> Id {
+    let cls = objc::class_named(m, "UILayoutGuide");
+    let g = objc::alloc_object(m, cls);
+    m.objc.set_host(g, LayoutGuideData { owner, frame: Rect::default(), kind, identifier: NIL });
+    g
+}
+
+fn guide_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.objc.set_host(this, LayoutGuideData { owner: NIL, frame: Rect::default(), kind: GuideKind::Custom, identifier: NIL });
+    m.ret_u32(this);
+}
+
+fn guide_owning_view(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = guide_owner(m, this);
+    m.ret_u32(r);
+}
+
+fn attach(m: &mut Machine, g: Id, owner: Id) {
+    let old = guide_owner(m, g);
+    if old == owner {
+        return;
+    }
+    if old != NIL {
+        if let Some(list) = super::ext_get_mut::<ViewGuides>(m, old).map(|v| &mut v.added) {
+            let before = list.len();
+            list.retain(|x| *x != g);
+            if list.len() != before {
+                objc::release(m, g);
+            }
+        }
+    }
+    if let Some(d) = m.objc.host_mut::<LayoutGuideData>(g) {
+        d.owner = owner;
+    }
+    if owner != NIL && !ext::<ViewGuides>(m, owner).added.contains(&g) {
+        let g = objc::retain(m, g);
+        ext::<ViewGuides>(m, owner).added.push(g);
+    }
+}
+
+fn guide_set_owning_view(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    attach(m, this, v);
+}
+
+fn guide_layout_frame(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let owner = guide_owner(m, this);
+    if owner != NIL {
+        msg(m, owner, "layoutIfNeeded", &[]);
+    }
+    let r = guide_layout(m, this).map(|x| x.1).unwrap_or_default();
+    m.ret_struct(dest, r);
+}
+
+fn guide_identifier(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<LayoutGuideData>(this).map(|d| d.identifier).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn guide_set_identifier(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = if v == NIL { NIL } else { msg(m, v, "copy", &[]) };
+    let old = m.objc.host_mut::<LayoutGuideData>(this).map(|d| std::mem::replace(&mut d.identifier, v)).unwrap_or(NIL);
+    objc::release(m, old);
+}
+
+fn guide_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(id) = m.objc.host::<LayoutGuideData>(this).map(|d| d.identifier) {
+        objc::release(m, id);
+    }
+    objc::free_object(m, this);
+}
+
+fn view_add_layout_guide(m: &mut Machine) {
+    let (this, _sel, g): (Id, Sel, Id) = m.args();
+    if !is_layout_guide(m, g) {
+        objc::raise_exception(m, "NSInvalidArgumentException", "-[UIView addLayoutGuide:]: argument is not a UILayoutGuide");
+    }
+    attach(m, g, this);
+    super::layout::invalidate(m, this);
+}
+
+fn view_remove_layout_guide(m: &mut Machine) {
+    let (this, _sel, g): (Id, Sel, Id) = m.args();
+    if guide_owner(m, g) == this {
+        attach(m, g, NIL);
+        super::layout::invalidate(m, this);
+    }
+}
+
+fn view_layout_guides(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let list = super::ext_get::<ViewGuides>(m, this).map(|v| v.added.clone()).unwrap_or_default();
+    let r = crate::foundation::array::new_array_autoreleased(m, &list);
+    m.ret_u32(r);
+}
+
+fn fixed_guide(m: &mut Machine, v: Id, kind: GuideKind) -> Id {
+    let existing = super::ext_get::<ViewGuides>(m, v).map(|g| if kind == GuideKind::SafeArea { g.safe_area } else { g.margins }).unwrap_or(NIL);
+    if existing != NIL {
+        return existing;
+    }
+    let g = new_guide(m, v, kind);
+    let gs = ext::<ViewGuides>(m, v);
+    if kind == GuideKind::SafeArea {
+        gs.safe_area = g;
+    } else {
+        gs.margins = g;
+    }
+    g
+}
+
+fn view_safe_area_layout_guide(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = fixed_guide(m, this, GuideKind::SafeArea);
+    m.ret_u32(r);
+}
+
+fn view_layout_margins_guide(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = fixed_guide(m, this, GuideKind::Margins);
+    m.ret_u32(r);
+}
+
+pub fn forget_view(m: &mut Machine, v: Id) {
+    let Some(gs) = ext_take::<ViewGuides>(m, v) else { return };
+    for g in gs.added.iter().copied().chain([gs.safe_area, gs.margins]) {
+        if let Some(d) = m.objc.host_mut::<LayoutGuideData>(g) {
+            d.owner = NIL;
+        }
+    }
+    crate::foundation::util::release_all(m, &gs.added);
+    crate::foundation::util::release_all(m, &[gs.safe_area, gs.margins]);
+}
+
+pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "_UILayoutGuide",
+        superclass: Some("UIView"),
+        class_methods: &[],
+        instance_methods: &[("length", guide_length)],
+    },
+    ClassTemplate {
+        name: "UILayoutGuide",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", guide_init),
+            ("owningView", guide_owning_view),
+            ("setOwningView:", guide_set_owning_view),
+            ("layoutFrame", guide_layout_frame),
+            ("identifier", guide_identifier),
+            ("setIdentifier:", guide_set_identifier),
+            ("dealloc", guide_dealloc),
+        ],
+    },
+];
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Margins {
@@ -310,6 +535,11 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("setPreservesSuperviewLayoutMargins:", set_preserves_superview_margins),
             ("layoutMarginsDidChange", layout_margins_did_change),
             ("alignmentRectInsets", alignment_rect_insets),
+            ("addLayoutGuide:", view_add_layout_guide),
+            ("removeLayoutGuide:", view_remove_layout_guide),
+            ("layoutGuides", view_layout_guides),
+            ("safeAreaLayoutGuide", view_safe_area_layout_guide),
+            ("layoutMarginsGuide", view_layout_margins_guide),
         ],
     },
 ];

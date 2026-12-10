@@ -1,4 +1,4 @@
-use super::geometry::{Point, Rect, Size};
+use super::geometry::{Affine, Point, Rect, Size};
 use super::view::{bounds_of, set_geometry, ViewData};
 use super::{ext, ext_get, ext_take};
 use crate::foundation::coder;
@@ -163,7 +163,7 @@ pub fn drag_to(m: &mut Machine, v: Id, p: Point) -> bool {
         let d = data(m, v);
         (d.enabled, d.start_offset, d.start_point, d.last_point, d.last_time)
     };
-    if !enabled {
+    if !enabled || !pan_allows(m, v) {
         return false;
     }
     let b = bounds_of(m, v);
@@ -488,13 +488,116 @@ macro_rules! scroll_float {
     };
 }
 
-scroll_float!(zoom_scale, set_zoom_scale_plain, zoom);
+fn zoom_scale(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = data(m, this).zoom;
+    m.ret_f32(r);
+}
+
 scroll_float!(min_zoom, set_min_zoom, min_zoom);
 scroll_float!(max_zoom, set_max_zoom, max_zoom);
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ScrollPan(Id);
+
+fn pan_allows(m: &Machine, v: Id) -> bool {
+    ext_get::<ScrollPan>(m, v).is_none_or(|p| super::gesture::allows_tracking(m, p.0))
+}
+
+fn pan_gesture_recognizer(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let mut g = ext_get::<ScrollPan>(m, this).map(|p| p.0).unwrap_or(NIL);
+    if g == NIL {
+        g = super::gesture::new_recognizer(m, "UIPanGestureRecognizer", NIL, "", false);
+        msg(m, this, "addGestureRecognizer:", &[g]);
+        ext::<ScrollPan>(m, this).0 = g;
+    }
+    m.ret_u32(g);
+}
+
+fn zooming_view(m: &mut Machine, v: Id) -> Id {
+    let d = data(m, v).delegate;
+    if d != NIL && responds_to(m, d, "viewForZoomingInScrollView:") {
+        msg(m, d, "viewForZoomingInScrollView:", &[v])
+    } else {
+        NIL
+    }
+}
+
+fn clamp_zoom(m: &mut Machine, v: Id, scale: f32) -> f32 {
+    let d = data(m, v);
+    let (lo, hi) = (d.min_zoom, d.max_zoom.max(d.min_zoom));
+    if scale.is_nan() {
+        lo
+    } else {
+        scale.clamp(lo, hi)
+    }
+}
+
+pub fn apply_zoom(m: &mut Machine, v: Id, scale: f32) -> Id {
+    let z = zooming_view(m, v);
+    if z == NIL || m.objc.host::<ViewData>(z).is_none() {
+        return NIL;
+    }
+    let s = clamp_zoom(m, v, scale);
+    data(m, v).zoom = s;
+    let zb = bounds_of(m, z);
+    let origin = super::view::frame_of(m, z);
+    let center = Point { x: origin.x + zb.w * s / 2.0, y: origin.y + zb.h * s / 2.0 };
+    set_geometry(m, z, zb, center, Affine::scale(s, s));
+    data(m, v).content = Size { w: zb.w * s, h: zb.h * s };
+    let (min, max) = limits(m, v);
+    let off = offset(m, v);
+    set_offset(m, v, clamp(off, min, max));
+    delegate_call(m, v, "scrollViewDidZoom:", &[]);
+    z
+}
+
+fn end_zooming(m: &mut Machine, v: Id, z: Id) {
+    let s = data(m, v).zoom;
+    delegate_call(m, v, "scrollViewDidEndZooming:withView:atScale:", &[z, s.to_bits()]);
+}
+
+fn set_zoom_scale_plain(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    if apply_zoom(m, this, v) == NIL {
+        set_zoom_scale_stored_value(m, this, v);
+    }
+}
+
+fn set_zoom_scale_stored_value(m: &mut Machine, v: Id, scale: f32) {
+    let s = clamp_zoom(m, v, scale);
+    data(m, v).zoom = s;
+}
+
 fn set_zoom_scale_animated(m: &mut Machine) {
-    let (this, _sel, v, _a): (Id, Sel, f32, bool) = m.args();
-    data(m, this).zoom = v;
+    let (this, _sel, v, animated): (Id, Sel, f32, bool) = m.args();
+    let z = apply_zoom(m, this, v);
+    if z == NIL {
+        set_zoom_scale_stored_value(m, this, v);
+    } else if animated {
+        end_zooming(m, this, z);
+    }
+}
+
+fn zoom_to_rect(m: &mut Machine) {
+    let (this, _sel, r, animated): (Id, Sel, Rect, bool) = m.args();
+    let b = bounds_of(m, this);
+    let wanted = (b.w / r.w).min(b.h / r.h);
+    let z = apply_zoom(m, this, wanted);
+    if z == NIL {
+        return;
+    }
+    let s = data(m, this).zoom;
+    let zb = bounds_of(m, z);
+    let origin = super::view::frame_of(m, z);
+    let mid = Point { x: origin.x + (r.x + r.w / 2.0 - zb.x) * s, y: origin.y + (r.y + r.h / 2.0 - zb.y) * s };
+    let (min, max) = limits(m, this);
+    let target = clamp(Point { x: mid.x - b.w / 2.0, y: mid.y - b.h / 2.0 }, min, max);
+    set_offset(m, this, target);
+    if animated {
+        end_zooming(m, this, z);
+    }
 }
 
 fn flash_indicators(m: &mut Machine) {
@@ -543,6 +646,9 @@ pub fn call_view(m: &mut Machine, this: Id, sel: &str, args: &[u32]) -> u32 {
 fn dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     ext_take::<ScrollData>(m, this);
+    if let Some(p) = ext_take::<ScrollPan>(m, this) {
+        objc::release(m, p.0);
+    }
     call_view(m, this, "dealloc", &[]);
 }
 
@@ -589,6 +695,8 @@ pub const METHODS: &[(&str, crate::HostFn)] = &[
     ("zoomScale", zoom_scale),
     ("setZoomScale:", set_zoom_scale_plain),
     ("setZoomScale:animated:", set_zoom_scale_animated),
+    ("zoomToRect:animated:", zoom_to_rect),
+    ("panGestureRecognizer", pan_gesture_recognizer),
     ("minimumZoomScale", min_zoom),
     ("setMinimumZoomScale:", set_min_zoom),
     ("maximumZoomScale", max_zoom),
@@ -724,5 +832,55 @@ mod tests {
         assert!((fast - 99.0).abs() < 0.5);
         assert!(glide_duration(0.99, 1000.0) < glide_duration(NORMAL_RATE, 1000.0));
         assert_eq!(glide_distance(NORMAL_RATE, -1000.0), -normal);
+    }
+
+    #[test]
+    fn zoom_to_rect_scales_the_zooming_view_and_centres_the_rect() {
+        let mut b = crate::testbench::Bench::new();
+        let content = b.class_msg("UIView", "alloc", &[]);
+        let content = b.msg(content, "initWithFrame:", &[0, 0, 200f32.to_bits(), 100f32.to_bits()]);
+        let base = b.cstr("NSObject");
+        let base = b.call_u32("_objc_getClass", &[base]);
+        let name = b.cstr("BenchZoomDelegate");
+        let cls = b.call_u32("_objc_allocateClassPair", &[base, name, 0]);
+        let give = crate::libc::thumb_code(&mut b.m, &[0x4800, 0x4770, content as u16, (content >> 16) as u16]);
+        let s = objc::sel(&mut b.m, "viewForZoomingInScrollView:");
+        let t = b.cstr("@12@0:4@8");
+        b.call_u32("_class_addMethod", &[cls, s, give, t]);
+        b.call_u32("_objc_registerClassPair", &[cls]);
+        let delegate = b.class_msg("BenchZoomDelegate", "new", &[]);
+        let sv = b.class_msg("UIScrollView", "alloc", &[]);
+        let sv = b.msg(sv, "initWithFrame:", &[0, 0, 100f32.to_bits(), 100f32.to_bits()]);
+        b.msg(sv, "addSubview:", &[content]);
+        b.msg(sv, "setDelegate:", &[delegate]);
+        b.msg(sv, "setMaximumZoomScale:", &[4f32.to_bits()]);
+        b.msg(sv, "zoomToRect:animated:", &[100f32.to_bits(), 25f32.to_bits(), 50f32.to_bits(), 50f32.to_bits(), 0]);
+        assert_eq!(data(&mut b.m, sv).zoom, 2.0);
+        assert_eq!(data(&mut b.m, sv).content, Size { w: 400.0, h: 200.0 });
+        assert_eq!(crate::uikit::view::frame_of(&b.m, content), Rect::new(0.0, 0.0, 400.0, 200.0));
+        assert_eq!(offset(&b.m, sv), Point { x: 200.0, y: 50.0 });
+        b.msg(sv, "setZoomScale:", &[10f32.to_bits()]);
+        assert_eq!(data(&mut b.m, sv).zoom, 4.0);
+        b.msg(sv, "setZoomScale:", &[1f32.to_bits()]);
+        assert_eq!(data(&mut b.m, sv).content, Size { w: 200.0, h: 100.0 });
+        assert_eq!(offset(&b.m, sv), Point { x: 100.0, y: 0.0 });
+    }
+
+    #[test]
+    fn a_disabled_pan_recognizer_stops_dragging() {
+        let mut b = crate::testbench::Bench::new();
+        let sv = b.class_msg("UIScrollView", "alloc", &[]);
+        let sv = b.msg(sv, "initWithFrame:", &[0, 0, 100f32.to_bits(), 100f32.to_bits()]);
+        b.msg(sv, "setContentSize:", &[300f32.to_bits(), 300f32.to_bits()]);
+        let pan = b.msg(sv, "panGestureRecognizer", &[]);
+        assert_eq!(b.msg(sv, "panGestureRecognizer", &[]), pan);
+        assert_eq!(b.msg(pan, "view", &[]), sv);
+        assert_eq!(b.msg(pan, "cancelsTouchesInView", &[]) & 0xff, 0);
+        begin_drag(&mut b.m, sv, Point { x: 50.0, y: 50.0 });
+        assert!(drag_to(&mut b.m, sv, Point { x: 20.0, y: 50.0 }));
+        end_drag(&mut b.m, sv);
+        b.msg(pan, "setEnabled:", &[0]);
+        begin_drag(&mut b.m, sv, Point { x: 50.0, y: 50.0 });
+        assert!(!drag_to(&mut b.m, sv, Point { x: 20.0, y: 50.0 }));
     }
 }
