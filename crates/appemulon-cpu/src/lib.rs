@@ -1,6 +1,6 @@
 mod memory;
 
-pub use memory::{GuestPtr, Memory, Window};
+pub use memory::{BytesMut, GuestPtr, Memory, Window, PAGE_SHIFT, PAGE_SIZE};
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -13,6 +13,7 @@ use unicorn_engine::{ArmCpuModel, RegisterARM, Unicorn};
 
 pub const GUEST_MEMORY_SIZE: usize = 0x4000_0000;
 pub const NULL_PAGE_SIZE: u32 = 0x1000;
+const MAP_CHUNK: u64 = 0x100_0000;
 pub const CPSR_THUMB: u32 = 1 << 5;
 
 #[derive(Debug, Error)]
@@ -265,15 +266,13 @@ impl Cpu {
         let mut mem = Memory::new(GUEST_MEMORY_SIZE);
         let mut uc = Unicorn::new(Arch::ARM, Mode::ARM | Mode::LITTLE_ENDIAN)?;
         uc.ctl_set_cpu_model(ArmCpuModel::CORTEX_A8 as i32)?;
-        let base = NULL_PAGE_SIZE as u64;
-        let size = GUEST_MEMORY_SIZE as u64 - base;
-        unsafe {
-            uc.mem_map_ptr(
-                base,
-                size,
-                Prot::ALL,
-                mem.host_ptr_mut(NULL_PAGE_SIZE).cast(),
-            )?;
+        let mut base = NULL_PAGE_SIZE as u64;
+        while base < GUEST_MEMORY_SIZE as u64 {
+            let end = ((base / MAP_CHUNK) + 1) * MAP_CHUNK;
+            unsafe {
+                uc.mem_map_ptr(base, end - base, Prot::ALL, mem.host_ptr_mut(base as u32).cast())?;
+            }
+            base = end;
         }
         let cpacr = uc.reg_read(RegisterARM::C1_C0_2)?;
         uc.reg_write(RegisterARM::C1_C0_2, cpacr | (0xf << 20))?;
@@ -320,7 +319,74 @@ impl Cpu {
     }
 
     pub fn mem_mut(&mut self) -> &mut Memory {
+        self.mem.release_spans();
         &mut self.mem
+    }
+
+    pub fn share_pages(&mut self, dst: GuestPtr, src: GuestPtr, len: u32) -> Result<(), CpuError> {
+        let mut changed = Vec::new();
+        for i in 0..len >> PAGE_SHIFT {
+            changed.extend(self.mem.share_page((dst >> PAGE_SHIFT) + i, (src >> PAGE_SHIFT) + i));
+        }
+        self.remap_pages(changed)
+    }
+
+    pub fn release_pages(&mut self, addr: GuestPtr, len: u32) -> Result<(), CpuError> {
+        let mut changed = Vec::new();
+        for i in 0..len >> PAGE_SHIFT {
+            changed.extend(self.mem.drop_page((addr >> PAGE_SHIFT) + i));
+        }
+        self.remap_pages(changed)
+    }
+
+    pub fn shared_pages(&self) -> Vec<(u32, u32)> {
+        self.mem.aliases()
+    }
+
+    pub fn set_shared_pages(&mut self, list: &[(u32, u32)]) -> Result<(), CpuError> {
+        let mut changed = Vec::new();
+        for (page, _) in self.mem.aliases() {
+            changed.extend(self.mem.drop_page(page));
+        }
+        for &(dst, src) in list {
+            changed.extend(self.mem.share_page(dst, src));
+        }
+        self.remap_pages(changed)
+    }
+
+    fn remap_pages(&mut self, mut pages: Vec<u32>) -> Result<(), CpuError> {
+        if pages.is_empty() {
+            return Ok(());
+        }
+        pages.sort_unstable();
+        pages.dedup();
+        let regions = self.uc.mem_regions()?;
+        let mut i = 0;
+        while i < pages.len() {
+            let first = pages[i];
+            let phys = self.mem.physical_page(first);
+            let mut n = 1u32;
+            while i + (n as usize) < pages.len() && pages[i + n as usize] == first + n && self.mem.physical_page(first + n) == phys + n {
+                n += 1;
+            }
+            let begin = (first as u64) << PAGE_SHIFT;
+            let end = begin + ((n as u64) << PAGE_SHIFT);
+            let pieces: Vec<(u64, u64, i32)> = regions
+                .iter()
+                .map(|r| (r.begin.max(begin), (r.end + 1).min(end), r.perms as i32))
+                .filter(|(s, e, _)| s < e)
+                .collect();
+            self.uc.mem_unmap(begin, end - begin)?;
+            for (s, e, perms) in pieces {
+                let host = self.mem.host_ptr_mut(((phys as u64) << PAGE_SHIFT) as u32 + (s - begin) as u32);
+                unsafe {
+                    self.uc.mem_map_ptr(s, e - s, Prot(perms), host.cast())?;
+                }
+            }
+            self.uc.ctl_remove_cache(begin, end)?;
+            i += n as usize;
+        }
+        Ok(())
     }
 
     pub fn reg(&self, n: usize) -> u32 {
@@ -624,6 +690,59 @@ mod tests {
             cpu.set_reg(0, args[0].wrapping_add(i));
         }
         t0.elapsed().as_nanos() as f64 / n as f64
+    }
+
+    #[test]
+    fn shared_pages_alias_for_the_cpu_and_the_host() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cpu = Cpu::new().unwrap();
+        let src = 0x30000;
+        let dst = src + 2 * PAGE_SIZE;
+        cpu.share_pages(dst, src, 2 * PAGE_SIZE).unwrap();
+        assert_eq!(cpu.shared_pages(), vec![(dst >> PAGE_SHIFT, src >> PAGE_SHIFT), ((dst >> PAGE_SHIFT) + 1, (src >> PAGE_SHIFT) + 1)]);
+        put(&mut cpu, CODE, &[0xE580_1000, 0xE593_2000, SVC0]);
+        cpu.invalidate_code(CODE, 12).unwrap();
+        cpu.mem_mut().write_u32(dst + 8, 0x1234);
+        cpu.set_reg(0, dst + 4);
+        cpu.set_reg(1, 0xabcd);
+        cpu.set_reg(3, src + 8);
+        cpu.set_pc_with_thumb(CODE);
+        assert_eq!(cpu.run_for(0), RunExit::Svc(0));
+        assert_eq!(cpu.mem().read_u32(src + 4), 0xabcd);
+        assert_eq!(cpu.reg(2), 0x1234);
+        cpu.mem_mut().write_bytes(dst - 4, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(cpu.mem().bytes(src, 4), [5, 6, 7, 8]);
+        assert_eq!(cpu.mem().bytes(dst - 4, 8), [1, 2, 3, 4, 5, 6, 7, 8]);
+        cpu.mem_mut().write_bytes(src, b"ab\0");
+        cpu.mem_mut().write_bytes(dst - 2, b"xy");
+        assert_eq!(cpu.mem().cstr(dst - 2), "xyab");
+        cpu.mem_mut().copy_within(dst - 2, 0x40000, 4);
+        assert_eq!(cpu.mem().bytes(0x40000, 4), b"xyab");
+        cpu.mem_mut().bytes_mut(dst + PAGE_SIZE - 2, 4).copy_from_slice(&[9, 9, 9, 9]);
+        assert_eq!(cpu.mem().bytes(src + PAGE_SIZE - 2, 4), [9, 9, 9, 9]);
+        assert!(cpu.protect(dst, PAGE_SIZE, 1));
+        cpu.set_reg(0, dst);
+        cpu.set_pc_with_thumb(CODE);
+        assert!(matches!(cpu.run_for(0), RunExit::Fault(_)));
+        assert_eq!(cpu.take_fault(), Some((true, dst as u64)));
+        cpu.set_reg(0, src);
+        cpu.set_pc_with_thumb(CODE);
+        assert_eq!(cpu.run_for(0), RunExit::Svc(0));
+        cpu.mem_mut().write_u32(src + 16, 77);
+        cpu.release_pages(src, PAGE_SIZE).unwrap();
+        assert_eq!(cpu.mem().read_u32(dst + 16), 77);
+        cpu.mem_mut().write_u32(src + 16, 78);
+        assert_eq!(cpu.mem().read_u32(dst + 16), 77);
+        assert!(cpu.protect(dst, PAGE_SIZE, 7));
+        cpu.set_reg(0, dst + 16);
+        cpu.set_reg(1, 79);
+        cpu.set_pc_with_thumb(CODE);
+        assert_eq!(cpu.run_for(0), RunExit::Svc(0));
+        assert_eq!((cpu.mem().read_u32(dst + 16), cpu.mem().read_u32(src + 16)), (79, 78));
+        cpu.release_pages(dst, 2 * PAGE_SIZE).unwrap();
+        assert!(cpu.shared_pages().is_empty());
+        cpu.mem_mut().write_u32(src + PAGE_SIZE, 5);
+        assert_ne!(cpu.mem().read_u32(dst + PAGE_SIZE), 5);
     }
 
     #[test]

@@ -396,8 +396,8 @@ fn blend_pixel(m: &mut Machine, ctx: &ContextData, x: i32, y: i32, src: [f32; 4]
     let clip = ctx.clip.as_ref().map(|c| c[y as usize * ctx.width as usize + x as usize] as f32 / 255.0).unwrap_or(1.0);
     if ctx.blend != 0 {
         let fmt = PixelFormat::of(ctx);
-        let px = m.mem_mut().bytes_mut(addr, bpp);
-        fmt.composite(px, [src[0], src[1], src[2]], src[3].clamp(0.0, 1.0), (cov * clip).clamp(0.0, 1.0), ctx.blend);
+        let mut px = m.mem_mut().bytes_mut(addr, bpp);
+        fmt.composite(&mut px, [src[0], src[1], src[2]], src[3].clamp(0.0, 1.0), (cov * clip).clamp(0.0, 1.0), ctx.blend);
         return;
     }
     let a = (src[3] * cov * clip).clamp(0.0, 1.0);
@@ -920,8 +920,8 @@ fn end_transparency_layer(m: &mut Machine) {
             }
             let s = [layer[lo] as f32 / 255.0 / a, layer[lo + 1] as f32 / 255.0 / a, layer[lo + 2] as f32 / 255.0 / a];
             let addr = save.data + row * save.bpr + x * fmt.bpp as u32;
-            let px = m.mem_mut().bytes_mut(addr, fmt.bpp as u32);
-            fmt.composite(px, s.map(|v| v.min(1.0)), a, cov, save.blend);
+            let mut px = m.mem_mut().bytes_mut(addr, fmt.bpp as u32);
+            fmt.composite(&mut px, s.map(|v| v.min(1.0)), a, cov, save.blend);
         }
     }
     m.heap.free(save.buffer);
@@ -1089,7 +1089,7 @@ pub fn draw_image_in(m: &mut Machine, c: Id, r: Rect, img: Id) {
         let scale_y = (ctm.c * ctm.c + ctm.d * ctm.d).sqrt() * r.h / ih;
         let smooth = (scale_x - 1.0).abs() > 0.01 || (scale_y - 1.0).abs() > 0.01 || ctm.b != 0.0 || ctm.c != 0.0;
         let ga = (galpha.clamp(0.0, 1.0) * 255.0).round() as u32;
-        let buf = m.mem_mut().bytes_mut(data, bpr * ch);
+        let mut buf = m.mem_mut().bytes_mut(data, bpr * ch);
         for dy in y0..y1 {
             let row = (ch as i32 - 1 - dy) as usize * bpr as usize;
             let (mut ux, mut uy) = inv.apply(x0 as f32 + 0.5, dy as f32 + 0.5);
@@ -1151,7 +1151,7 @@ fn clear_rect(m: &mut Machine) {
     let Some(inv) = ctm.invert() else {
         return;
     };
-    let buf = m.mem_mut().bytes_mut(data, bpr * h);
+    let mut buf = m.mem_mut().bytes_mut(data, bpr * h);
     for dy in y0..y1 {
         let row = (h as i32 - 1 - dy) as usize * bpr as usize;
         for dx in x0..x1 {

@@ -6,7 +6,10 @@ use crate::frameworks::DataFn;
 
 const KERN_SUCCESS: i32 = 0;
 const KERN_INVALID_ADDRESS: i32 = 1;
+const KERN_NO_SPACE: i32 = 3;
 const KERN_INVALID_ARGUMENT: i32 = 4;
+const VM_FLAGS_ANYWHERE: u32 = 0x1;
+const VM_FLAGS_OVERWRITE: u32 = 0x4000;
 const KERN_INVALID_NAME: i32 = 15;
 const MACH_SEND_MSG: u32 = 1;
 const MACH_RCV_MSG: u32 = 2;
@@ -53,6 +56,10 @@ pub struct State {
     faults: HashMap<u32, PendingFault>,
     #[serde(default)]
     fault_trampoline: GuestPtr,
+    #[serde(default)]
+    holes: Vec<(u32, u32)>,
+    #[serde(default)]
+    pub shared: Vec<(u32, u32)>,
 }
 
 fn allocate_port(m: &mut Machine) -> u32 {
@@ -359,24 +366,86 @@ fn vm_read(m: &mut Machine) {
     m.ret_i32(KERN_SUCCESS);
 }
 
+fn page_span(addr: GuestPtr, size: u32) -> Option<(GuestPtr, GuestPtr)> {
+    let start = addr & !(PAGE - 1);
+    let end = (addr as u64 + size as u64).div_ceil(PAGE as u64) * PAGE as u64;
+    (size > 0 && end <= u32::MAX as u64).then_some((start, end as u32))
+}
+
+fn covered(ranges: impl Iterator<Item = (u32, u32)> + Clone, start: u32, end: u32) -> bool {
+    let mut at = start;
+    while at < end {
+        match ranges.clone().find(|(s, e)| *s <= at && at < *e) {
+            Some((_, e)) => at = e,
+            None => return false,
+        }
+    }
+    true
+}
+
+fn is_hole(m: &Machine, start: u32, end: u32) -> bool {
+    covered(m.fw.libc.mach.holes.iter().copied(), start, end)
+}
+
+fn is_vm_owned(m: &Machine, start: u32, end: u32) -> bool {
+    covered(m.fw.libc.mach.vm_regions.iter().map(|(s, (_, len))| (*s, *s + *len)), start, end)
+}
+
+fn fill_holes(m: &mut Machine, start: u32, end: u32) {
+    cut_ranges(&mut m.fw.libc.mach.holes, start, end, |r| (r.0, r.1), |_, s, e| (s, e));
+}
+
+fn release_pages(m: &mut Machine, start: u32, end: u32) {
+    if let Err(e) = m.cpu.release_pages(start, end - start) {
+        m.crash(&format!("unmapping the pages {start:#x}..{end:#x} failed in the CPU emulator: {e}"));
+    }
+    m.fw.libc.mach.shared = m.cpu.shared_pages();
+}
+
+fn claim_fixed(m: &mut Machine, start: u32, end: u32, flags: u32) -> bool {
+    if start < PAGE || !m.mem().is_valid(start, end - start) {
+        return false;
+    }
+    if is_hole(m, start, end) {
+        fill_holes(m, start, end);
+        return true;
+    }
+    if flags & VM_FLAGS_OVERWRITE != 0 && is_vm_owned(m, start, end) {
+        fill_holes(m, start, end);
+        return true;
+    }
+    false
+}
+
 fn vm_remap(m: &mut Machine) {
     let (_target, target_addr, size, _mask, flags, _src_task, src, copy, cur, max, _inherit): (u32, GuestPtr, u32, u32, u32, u32, GuestPtr, u32, GuestPtr, GuestPtr, u32) = m.args();
-    if flags & 1 == 0 {
-        m.crash("vm_remap at a fixed address (without VM_FLAGS_ANYWHERE) is not implemented");
-    }
-    if copy == 0 {
-        m.crash("vm_remap sharing the source pages (copy = FALSE) is not implemented: guest memory cannot alias two addresses");
-    }
-    let start = src & !(PAGE - 1);
-    let end = (src + size).div_ceil(PAGE) * PAGE;
-    if size == 0 || !m.mem().is_valid(start, end - start) {
+    let Some((start, end)) = page_span(src, size).filter(|(s, e)| m.mem().is_valid(*s, e - s)) else {
         m.ret_i32(KERN_INVALID_ADDRESS);
         return;
-    }
+    };
+    let len = end - start;
     let prot = region_at(m, start).filter(|r| r.start <= start).map(|r| r.prot).unwrap_or(3);
-    let p = vm_reserve(m, end - start);
-    m.mem_mut().copy_within(start, p, end - start);
-    m.mem_mut().write_u32(target_addr, p + (src - start));
+    let target = if flags & VM_FLAGS_ANYWHERE != 0 {
+        vm_reserve(m, len)
+    } else {
+        let t = m.mem().read_u32(target_addr) & !(PAGE - 1);
+        if t.checked_add(len).is_none() || !claim_fixed(m, t, t + len, flags) {
+            m.ret_i32(KERN_NO_SPACE);
+            return;
+        }
+        t
+    };
+    if copy == 0 {
+        if let Err(e) = m.cpu.share_pages(target, start, len) {
+            m.crash(&format!("sharing the pages {start:#x}..{end:#x} at {target:#x} failed in the CPU emulator: {e}"));
+        }
+        m.fw.libc.mach.shared = m.cpu.shared_pages();
+    } else {
+        release_pages(m, target, target + len);
+        m.mem_mut().copy_within(start, target, len);
+    }
+    set_protection(m, target, len, prot);
+    m.mem_mut().write_u32(target_addr, target);
     if cur != 0 {
         m.mem_mut().write_u32(cur, prot);
     }
@@ -421,24 +490,60 @@ fn vm_region(m: &mut Machine) {
 
 fn vm_allocate(m: &mut Machine) {
     let (_task, addr, size, flags): (u32, GuestPtr, u32, u32) = m.args();
-    if flags & 1 == 0 {
-        m.crash("vm_allocate at a fixed address (without VM_FLAGS_ANYWHERE) is not implemented");
+    let r = allocate(m, addr, size, flags);
+    m.ret_i32(r);
+}
+
+fn allocate(m: &mut Machine, addr: GuestPtr, size: u32, flags: u32) -> i32 {
+    if flags & VM_FLAGS_ANYWHERE != 0 {
+        let p = vm_reserve(m, size);
+        m.mem_mut().write_u32(addr, p);
+        return KERN_SUCCESS;
     }
-    let p = vm_reserve(m, size);
-    m.mem_mut().write_u32(addr, p);
-    m.ret_i32(KERN_SUCCESS);
+    let wanted = m.mem().read_u32(addr);
+    let Some((start, end)) = page_span(wanted, size) else { return KERN_INVALID_ARGUMENT };
+    if !claim_fixed(m, start, end, flags) {
+        return KERN_NO_SPACE;
+    }
+    release_pages(m, start, end);
+    m.mem_mut().fill(start, 0, end - start);
+    set_protection(m, start, end - start, 7);
+    m.mem_mut().write_u32(addr, start);
+    KERN_SUCCESS
+}
+
+fn free_vm_region(m: &mut Machine, start: GuestPtr) {
+    let Some((raw, len)) = m.fw.libc.mach.vm_regions.remove(&start) else { return };
+    fill_holes(m, start, start + len);
+    let n = m.heap.capacity_of(raw).unwrap_or(len);
+    restore_protection(m, raw, n);
+    m.heap.free(raw);
 }
 
 fn vm_deallocate(m: &mut Machine) {
-    let (_task, addr, _size): (u32, GuestPtr, u32) = m.args();
-    if let Some((raw, len)) = m.fw.libc.mach.vm_regions.remove(&addr) {
-        let n = m.heap.capacity_of(raw).unwrap_or(len);
-        restore_protection(m, raw, n);
-        m.heap.free(raw);
-    } else if m.heap.is_live(addr) {
-        let n = m.heap.capacity_of(addr).unwrap_or(0);
-        restore_protection(m, addr, n);
-        m.heap.free(addr);
+    let (_task, addr, size): (u32, GuestPtr, u32) = m.args();
+    let Some((start, end)) = page_span(addr, size) else {
+        m.ret_i32(if size == 0 { KERN_SUCCESS } else { KERN_INVALID_ARGUMENT });
+        return;
+    };
+    let regions: Vec<(GuestPtr, u32)> = m.fw.libc.mach.vm_regions.iter().filter(|(s, (_, len))| **s < end && start < **s + *len).map(|(s, (_, len))| (*s, *len)).collect();
+    if regions.is_empty() {
+        if m.heap.is_live(addr) {
+            let n = m.heap.capacity_of(addr).unwrap_or(0);
+            restore_protection(m, addr, n);
+            m.heap.free(addr);
+        }
+        m.ret_i32(KERN_SUCCESS);
+        return;
+    }
+    release_pages(m, start, end);
+    for (s, len) in regions {
+        let (a, b) = (start.max(s), end.min(s + len));
+        fill_holes(m, a, b);
+        m.fw.libc.mach.holes.push((a, b));
+        if is_hole(m, s, s + len) {
+            free_vm_region(m, s);
+        }
     }
     m.ret_i32(KERN_SUCCESS);
 }
@@ -607,12 +712,8 @@ fn vm_map(m: &mut Machine) {
     if object != 0 {
         m.crash("vm_map of a memory object is not implemented (only anonymous memory)");
     }
-    if flags & 1 == 0 {
-        m.crash("vm_map at a fixed address (without VM_FLAGS_ANYWHERE) is not implemented");
-    }
-    let p = vm_reserve(m, size);
-    m.mem_mut().write_u32(addr, p);
-    m.ret_i32(KERN_SUCCESS);
+    let r = allocate(m, addr, size, flags);
+    m.ret_i32(r);
 }
 
 fn mach_msg(m: &mut Machine) {
@@ -1194,6 +1295,48 @@ mod region_tests {
 mod tests {
     use super::{MOVE_SEND, MOVE_SEND_ONCE};
     use crate::testbench::Bench;
+
+    fn remap(b: &mut Bench, target: u32, at: u32, size: u32, flags: u32, src: u32, copy: u32) -> i32 {
+        b.write(target, &at.to_le_bytes());
+        let prot = b.alloc(8);
+        b.call_u32("_vm_remap", &[0, target, size, 0, flags, 0, src, copy, prot, prot + 4, 1]) as i32
+    }
+
+    #[test]
+    fn remapped_pages_mirror_a_ring_buffer_for_guest_and_host() {
+        let mut b = Bench::new();
+        let size = 4 * 4096;
+        let out = b.alloc(4);
+        assert_eq!(b.call_u32("_vm_allocate", &[0, out, 2 * size, 1]), 0);
+        let a = b.read_u32(out);
+        assert_eq!(b.call_u32("_vm_deallocate", &[0, a + size, size]), 0);
+        let target = b.alloc(4);
+        assert_eq!(remap(&mut b, target, a + size, size, 0, a, 0), 0);
+        assert_eq!(b.read_u32(target), a + size);
+        let src: Vec<u8> = (1..=16).collect();
+        let p = b.bytes(&src);
+        b.call_u32("_memcpy", &[a + size - 8, p, 16]);
+        assert_eq!(b.read(a, 8), (9..=16).collect::<Vec<u8>>());
+        assert_eq!(b.read(a + 2 * size - 8, 8), src[..8]);
+        let code = b.bytes(&[0x00, 0x10, 0x80, 0xE5, 0x1E, 0xFF, 0x2F, 0xE1]);
+        b.m.call_guest(code, &[a + size + 0x20, 0x55]);
+        assert_eq!(b.read_u32(a + 0x20), 0x55);
+        assert_eq!(remap(&mut b, target, a, size, 0, a, 0), super::KERN_NO_SPACE);
+        assert_eq!(remap(&mut b, target, a + size, size, super::VM_FLAGS_OVERWRITE, a, 0), 0);
+        assert_eq!(b.read_u32(a + size + 0x20), 0x55);
+        assert_eq!(b.call_u32("_vm_allocate", &[0, out, size, 1]), 0);
+        let other = b.read_u32(out);
+        b.write(other + 0x20, &7u32.to_le_bytes());
+        assert_eq!(remap(&mut b, target, a, size, super::VM_FLAGS_OVERWRITE, other, 0), 0);
+        assert_eq!(b.read_u32(a + 0x20), 7);
+        assert_eq!(b.read_u32(a + size + 0x20), 0x55);
+        b.write(a + 0x24, &8u32.to_le_bytes());
+        assert_eq!(b.read_u32(other + 0x24), 8);
+        assert_eq!(b.call_u32("_vm_deallocate", &[0, a, 2 * size]), 0);
+        assert!(b.m.cpu.shared_pages().is_empty());
+        assert_eq!(remap(&mut b, target, a + size, size, 0, other, 0), super::KERN_NO_SPACE);
+        assert_eq!(b.call_u32("_vm_deallocate", &[0, other, size]), 0);
+    }
 
     #[test]
     fn calendar_clock_service_reads_the_time() {

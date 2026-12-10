@@ -407,6 +407,7 @@ fn load_into(m: &mut Machine, path: &Path) -> Result<(), String> {
     let gl_bytes = get_bytes(&mut z, 1 << 34)?;
     let snap: gl::GlSnapshot = serial::decode(&gl_bytes)?;
     drop(gl_bytes);
+    m.cpu.set_shared_pages(&[]).map_err(|e| format!("the shared pages could not be reset: {e}"))?;
     let fresh = ranges(image_end(m), m.data_bump, m.heap.high_water(), thread::stack_extent(m));
     let saved = ranges(image_end(m), core.data_bump, core.heap.high_water(), core.stack_extent);
     for (a, b) in fresh.iter().chain(saved.iter()) {
@@ -421,7 +422,7 @@ fn load_into(m: &mut Machine, path: &Path) -> Result<(), String> {
         if !saved.iter().any(|(a, b)| addr >= *a && addr.checked_add(len).is_some_and(|e| e <= *b)) {
             return Err("the state file is corrupt".to_string());
         }
-        z.read_exact(m.mem_mut().bytes_mut(addr, len)).map_err(|e| format!("the state file is truncated ({e})"))?;
+        z.read_exact(&mut m.mem_mut().bytes_mut(addr, len)).map_err(|e| format!("the state file is truncated ({e})"))?;
     }
     let Core { cpu, heap, host_fns, return_trampoline, symbols, local_symbols, objc, fw, fs, threads, elapsed, data_bump, stack_extent: _, current_host_fn } = core;
     m.heap = alloc::Allocator::from_image(heap, m.cpu.mem_mut());
@@ -449,6 +450,8 @@ fn load_into(m: &mut Machine, path: &Path) -> Result<(), String> {
         gl::restore(h, &snap)?;
     }
     drop(snap);
+    let shared = m.fw.libc.mach.shared.clone();
+    m.cpu.set_shared_pages(&shared).map_err(|e| format!("the shared pages could not be restored: {e}"))?;
     for (s, e, p) in m.fw.libc.mach.applied.clone() {
         if !m.cpu.protect(s, e - s, p) {
             return Err(format!("the page protection of {s:#x}..{e:#x} could not be restored"));
