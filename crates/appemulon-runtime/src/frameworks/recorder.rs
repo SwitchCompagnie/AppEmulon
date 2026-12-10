@@ -327,10 +327,10 @@ fn update_meters(m: &mut Machine) {
 }
 
 fn decibels(v: f32, metering: bool) -> f32 {
-    if !metering || v <= 0.0 {
-        -160.0
+    if metering {
+        mic::power_db(v)
     } else {
-        (20.0 * v.log10()).clamp(-160.0, 0.0)
+        -160.0
     }
 }
 

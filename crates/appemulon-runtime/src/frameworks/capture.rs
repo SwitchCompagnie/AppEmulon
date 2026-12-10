@@ -189,7 +189,29 @@ pub struct State {
     previews: Vec<Id>,
     #[serde(default)]
     formats: Vec<Id>,
+    #[serde(default)]
+    mic: Id,
+    #[serde(default)]
+    mic_format: Id,
+    #[serde(default)]
+    has_mic: Option<bool>,
+    #[serde(default)]
+    mic_device_format: Id,
 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct MicDevice {
+    locked: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ChannelData {
+    average: f32,
+    peak: f32,
+}
+
+const AUDIO_RATE: f64 = 44100.0;
+const AUDIO_CHUNK: usize = 1024;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct PreviewData {
@@ -263,6 +285,8 @@ struct SessionData {
     inputs: Vec<Id>,
     outputs: Vec<Id>,
     running: bool,
+    #[serde(default)]
+    audio_backlog: Vec<f32>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -294,6 +318,10 @@ struct ConnectionData {
     scale_crop: f32,
     #[serde(default)]
     still: bool,
+    #[serde(default)]
+    audio: bool,
+    #[serde(default)]
+    channels: Vec<Id>,
 }
 
 fn default_true() -> bool {
@@ -307,7 +335,7 @@ fn default_factor() -> f32 {
 const MAX_STILL_SCALE_AND_CROP: f32 = 5.0;
 
 fn new_connection(orientation: i32, still: bool) -> ConnectionData {
-    ConnectionData { orientation, mirrored: false, enabled: true, min_frame: [0; 6], ports: Vec::new(), max_frame: [0; 6], auto_mirroring: true, scale_crop: 1.0, still }
+    ConnectionData { orientation, mirrored: false, enabled: true, min_frame: [0; 6], ports: Vec::new(), max_frame: [0; 6], auto_mirroring: true, scale_crop: 1.0, still, audio: false, channels: Vec::new() }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -348,6 +376,58 @@ fn is_video(m: &mut Machine, media: Id) -> bool {
     media != NIL && to_rust(m, media) == "vide"
 }
 
+fn is_audio(m: &mut Machine, media: Id) -> bool {
+    media != NIL && to_rust(m, media) == "soun"
+}
+
+fn mic_device(m: &mut Machine) -> Option<Id> {
+    if m.fw.capture.mic != NIL {
+        return Some(m.fw.capture.mic);
+    }
+    if !*m.fw.capture.has_mic.get_or_insert_with(super::mic::host_has_input) {
+        return None;
+    }
+    let d = alloc_object(m, class(m, "AVCaptureDevice"));
+    m.objc.refcounts.remove(&d);
+    m.objc.set_host(d, MicDevice { locked: false });
+    m.fw.capture.mic = d;
+    Some(d)
+}
+
+fn is_mic(m: &Machine, d: Id) -> bool {
+    m.objc.host::<MicDevice>(d).is_some()
+}
+
+fn capture_asbd() -> super::audiofile::Asbd {
+    super::audiofile::Asbd::lpcm(AUDIO_RATE as u32, 1, 16, false, false)
+}
+
+fn mic_format(m: &mut Machine) -> Id {
+    if m.fw.capture.mic_format == NIL {
+        m.fw.capture.mic_format = super::coremedia::new_audio_format_of(m, capture_asbd());
+    }
+    m.fw.capture.mic_format
+}
+
+fn mic_capture_format(m: &mut Machine) -> Id {
+    if m.fw.capture.mic_device_format == NIL {
+        let description = mic_format(m);
+        let o = alloc_object(m, class(m, "AVCaptureDeviceFormat"));
+        m.objc.refcounts.remove(&o);
+        m.objc.set_host(o, CaptureFormat { width: 0, height: 0, description });
+        m.fw.capture.mic_device_format = o;
+    }
+    m.fw.capture.mic_device_format
+}
+
+fn device_format_list(m: &mut Machine, device: Id) -> Vec<Id> {
+    if is_mic(m, device) {
+        vec![mic_capture_format(m)]
+    } else {
+        formats(m)
+    }
+}
+
 fn device_data(m: &Machine, d: Id) -> (usize, i32) {
     match m.objc.host::<DeviceData>(d) {
         Some(x) => (x.index, x.position),
@@ -357,26 +437,44 @@ fn device_data(m: &Machine, d: Id) -> (usize, i32) {
 
 fn device_list(m: &mut Machine) {
     let (_cls, _sel): (Class, Sel) = m.args();
-    let list = devices(m);
+    let mut list = devices(m);
+    list.extend(mic_device(m));
     let r = crate::foundation::array::new_array_autoreleased(m, &list);
     m.ret_u32(r);
 }
 
 fn devices_with_media(m: &mut Machine) {
     let (_cls, _sel, media): (Class, Sel, Id) = m.args();
-    let list = if is_video(m, media) { devices(m) } else { Vec::new() };
+    let list = if is_video(m, media) {
+        devices(m)
+    } else if is_audio(m, media) {
+        mic_device(m).into_iter().collect()
+    } else {
+        Vec::new()
+    };
     let r = crate::foundation::array::new_array_autoreleased(m, &list);
     m.ret_u32(r);
 }
 
 fn default_device(m: &mut Machine) {
     let (_cls, _sel, media): (Class, Sel, Id) = m.args();
-    let r = if is_video(m, media) { devices(m).first().copied().unwrap_or(NIL) } else { NIL };
+    let r = if is_video(m, media) {
+        devices(m).first().copied().unwrap_or(NIL)
+    } else if is_audio(m, media) {
+        mic_device(m).unwrap_or(NIL)
+    } else {
+        NIL
+    };
     m.ret_u32(r);
 }
 
 fn device_unique_id(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
+    if is_mic(m, this) {
+        let r = get_or_constant(m, "com.apple.avfoundation.avcapturedevice.built-in_audio:0");
+        m.ret_u32(r);
+        return;
+    }
     let (index, _) = device_data(m, this);
     let r = get_or_constant(m, &format!("com.apple.avfoundation.avcapturedevice.built-in_video:{index}"));
     m.ret_u32(r);
@@ -384,26 +482,32 @@ fn device_unique_id(m: &mut Machine) {
 
 fn device_name(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let (_, position) = device_data(m, this);
-    let r = get_or_constant(m, if position == POSITION_FRONT { "Front Camera" } else { "Back Camera" });
+    let name = if is_mic(m, this) {
+        "iPhone Microphone"
+    } else if device_data(m, this).1 == POSITION_FRONT {
+        "Front Camera"
+    } else {
+        "Back Camera"
+    };
+    let r = get_or_constant(m, name);
     m.ret_u32(r);
 }
 
 fn device_model_id(m: &mut Machine) {
-    let (_this, _sel): (Id, Sel) = m.args();
-    let r = get_or_constant(m, "com.apple.avfoundation.avcapturedevice.built-in_video");
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = get_or_constant(m, if is_mic(m, this) { "com.apple.avfoundation.avcapturedevice.built-in_audio" } else { "com.apple.avfoundation.avcapturedevice.built-in_video" });
     m.ret_u32(r);
 }
 
 fn device_position(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let (_, position) = device_data(m, this);
+    let position = if is_mic(m, this) { 0 } else { device_data(m, this).1 };
     m.ret_i32(position);
 }
 
 fn device_has_media(m: &mut Machine) {
-    let (_this, _sel, media): (Id, Sel, Id) = m.args();
-    let r = is_video(m, media);
+    let (this, _sel, media): (Id, Sel, Id) = m.args();
+    let r = if is_mic(m, this) { is_audio(m, media) } else { is_video(m, media) };
     m.ret_bool(r);
 }
 
@@ -436,6 +540,9 @@ fn lock_for_configuration(m: &mut Machine) {
     if let Some(d) = m.objc.host_mut::<DeviceData>(this) {
         d.locked = true;
     }
+    if let Some(d) = m.objc.host_mut::<MicDevice>(this) {
+        d.locked = true;
+    }
     m.ret_bool(true);
 }
 
@@ -444,10 +551,13 @@ fn unlock_for_configuration(m: &mut Machine) {
     if let Some(d) = m.objc.host_mut::<DeviceData>(this) {
         d.locked = false;
     }
+    if let Some(d) = m.objc.host_mut::<MicDevice>(this) {
+        d.locked = false;
+    }
 }
 
 fn require_lock(m: &mut Machine, this: Id, sel: Sel) {
-    if m.objc.host::<DeviceData>(this).is_some_and(|d| !d.locked) {
+    if m.objc.host::<DeviceData>(this).is_some_and(|d| !d.locked) || m.objc.host::<MicDevice>(this).is_some_and(|d| !d.locked) {
         let name = m.objc.sel_name(sel).unwrap_or("?").to_string();
         objc::raise_exception(m, "NSGenericException", &format!("*** -[AVCaptureDevice {name}] Cannot be called without first calling lockForConfiguration:"));
     }
@@ -496,14 +606,19 @@ fn active_format_index(m: &mut Machine, device: Id) -> usize {
 }
 
 fn device_formats(m: &mut Machine) {
-    let (_this, _sel): (Id, Sel) = m.args();
-    let list = formats(m);
+    let (this, _sel): (Id, Sel) = m.args();
+    let list = device_format_list(m, this);
     let r = crate::foundation::array::new_array_autoreleased(m, &list);
     m.ret_u32(r);
 }
 
 fn device_active_format(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
+    if is_mic(m, this) {
+        let r = mic_capture_format(m);
+        m.ret_u32(r);
+        return;
+    }
     let i = active_format_index(m, this);
     let r = formats(m)[i];
     m.ret_u32(r);
@@ -512,9 +627,12 @@ fn device_active_format(m: &mut Machine) {
 fn device_set_active_format(m: &mut Machine) {
     let (this, sel, format): (Id, Sel, Id) = m.args();
     require_lock(m, this, sel);
-    let Some(i) = formats(m).iter().position(|f| *f == format) else {
+    let Some(i) = device_format_list(m, this).iter().position(|f| *f == format) else {
         objc::raise_exception(m, "NSInvalidArgumentException", "*** -[AVCaptureDevice setActiveFormat:] Unsupported format");
     };
+    if is_mic(m, this) {
+        return;
+    }
     let index = device_data(m, this).0;
     if let Some(d) = m.objc.host_mut::<DeviceData>(this) {
         d.active_format = Some(i);
@@ -620,9 +738,13 @@ fn capture_format(m: &Machine, this: Id) -> (u32, u32, Id) {
     }
 }
 
+fn is_audio_format(m: &Machine, this: Id) -> bool {
+    super::coremedia::audio_format(m, capture_format(m, this).2).is_some()
+}
+
 fn format_media_type(m: &mut Machine) {
-    let (_this, _sel): (Id, Sel) = m.args();
-    let r = get_or_constant(m, "vide");
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = get_or_constant(m, if is_audio_format(m, this) { "soun" } else { "vide" });
     m.ret_u32(r);
 }
 
@@ -634,7 +756,11 @@ fn format_description(m: &mut Machine) {
 
 fn format_rate_ranges(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    capture_format(m, this);
+    if is_audio_format(m, this) {
+        let r = crate::foundation::array::new_array_autoreleased(m, &[]);
+        m.ret_u32(r);
+        return;
+    }
     let cls = class(m, "AVFrameRateRange");
     let o = alloc_object(m, cls);
     m.objc.set_host(o, RateRange { min_rate: MIN_FRAME_RATE, max_rate: MAX_FRAME_RATE });
@@ -712,12 +838,12 @@ fn preset_size(p: &str) -> Option<(u32, u32)> {
 }
 
 fn input_init(m: &mut Machine, this: Id, device: Id, error: GuestPtr) -> Id {
-    if device == NIL || m.objc.host::<DeviceData>(device).is_none() {
+    if device == NIL || (m.objc.host::<DeviceData>(device).is_none() && !is_mic(m, device)) {
         m.crash("AVCaptureDeviceInput created without a capture device");
     }
     let d = objc::retain(m, device);
     let port = alloc_object(m, class(m, "AVCaptureInputPort"));
-    let media = get_or_constant(m, "vide");
+    let media = get_or_constant(m, if is_mic(m, device) { "soun" } else { "vide" });
     m.objc.set_host(port, PortData { input: this, media, enabled: true });
     m.objc.set_host(this, InputData { device: d, ports: vec![port] });
     if error != 0 {
@@ -794,6 +920,11 @@ fn port_format_description(m: &mut Machine) {
         m.ret_u32(NIL);
         return;
     }
+    if is_mic(m, device) {
+        let r = mic_format(m);
+        m.ret_u32(r);
+        return;
+    }
     let i = active_format_index(m, device);
     let f = formats(m)[i];
     let r = capture_format(m, f).2;
@@ -819,9 +950,21 @@ fn input_ports_of(m: &Machine, inputs: &[Id]) -> Vec<Id> {
     inputs.iter().filter_map(|i| m.objc.host::<InputData>(*i)).flat_map(|d| d.ports.iter().copied()).collect()
 }
 
+fn port_is_audio(m: &mut Machine, p: Id) -> bool {
+    let media = m.objc.host::<PortData>(p).map(|d| d.media).unwrap_or(NIL);
+    is_audio(m, media)
+}
+
 fn connect_ports(m: &mut Machine, conn: Id, ports: &[Id]) {
+    let Some(audio) = m.objc.host::<ConnectionData>(conn).map(|c| c.audio) else { return };
+    let mut matching = Vec::new();
+    for p in ports {
+        if port_is_audio(m, *p) == audio {
+            matching.push(*p);
+        }
+    }
     let fresh: Vec<Id> = match m.objc.host::<ConnectionData>(conn) {
-        Some(c) => ports.iter().copied().filter(|p| !c.ports.contains(p)).collect(),
+        Some(c) => matching.into_iter().filter(|p| !c.ports.contains(p)).collect(),
         None => return,
     };
     for p in &fresh {
@@ -847,7 +990,7 @@ fn disconnect_ports(m: &mut Machine, conn: Id, ports: &[Id]) {
 fn session(m: &mut Machine, this: Id) -> &mut SessionData {
     if m.objc.host::<SessionData>(this).is_none() {
         let preset = get_or_constant(m, "AVCaptureSessionPresetHigh");
-        m.objc.set_host(this, SessionData { preset, inputs: Vec::new(), outputs: Vec::new(), running: false });
+        m.objc.set_host(this, SessionData { preset, inputs: Vec::new(), outputs: Vec::new(), running: false, audio_backlog: Vec::new() });
     }
     m.objc.host_mut::<SessionData>(this).expect("session")
 }
@@ -913,9 +1056,6 @@ fn session_add_input(m: &mut Machine) {
 
 fn session_add_output(m: &mut Machine) {
     let (this, _sel, output): (Id, Sel, Id) = m.args();
-    if objc::is_kind_of(m, output, "AVCaptureAudioDataOutput") {
-        m.crash("-[AVCaptureSession addOutput:] with an AVCaptureAudioDataOutput (microphone sample buffers) is not implemented yet");
-    }
     if objc::is_kind_of(m, output, "AVCaptureStillImageOutput") {
         still(m, output);
     } else if m.objc.host::<OutputData>(output).is_none() {
@@ -989,6 +1129,11 @@ fn session_start(m: &mut Machine) {
             m.fw.capture.feeds.insert(index, feed);
         }
     }
+    if session_has_mic(m, this) {
+        if let Err(e) = super::mic::start(m) {
+            eprintln!("appemulon: AVCaptureSession audio input: {e}");
+        }
+    }
     session(m, this).running = true;
     let s = objc::retain(m, this);
     m.fw.capture.running.push(s);
@@ -1037,7 +1182,16 @@ fn session_dealloc(m: &mut Machine) {
 fn output_data(m: &mut Machine, this: Id) -> &mut OutputData {
     if m.objc.host::<OutputData>(this).is_none() {
         let conn = alloc_object(m, class(m, "AVCaptureConnection"));
-        m.objc.set_host(conn, new_connection(3, false));
+        let mut data = new_connection(3, false);
+        if objc::is_kind_of(m, this, "AVCaptureAudioDataOutput") {
+            data.audio = true;
+            for _ in 0..capture_asbd().channels {
+                let ch = alloc_object(m, class(m, "AVCaptureAudioChannel"));
+                m.objc.set_host(ch, ChannelData { average: super::mic::power_db(0.0), peak: super::mic::power_db(0.0) });
+                data.channels.push(ch);
+            }
+        }
+        m.objc.set_host(conn, data);
         m.objc.set_host(this, OutputData { settings: NIL, discard: true, min_frame: [0; 6], delegate: NIL, queue: 0, connection: conn, last_seq: 0, last_time: 0.0, in_flight: 0 });
     }
     m.objc.host_mut::<OutputData>(this).expect("output")
@@ -1147,7 +1301,9 @@ fn output_connections(m: &mut Machine) {
 
 fn output_connection_with_media(m: &mut Machine) {
     let (this, _sel, media): (Id, Sel, Id) = m.args();
-    let r = if is_video(m, media) { output_data(m, this).connection } else { NIL };
+    let c = output_data(m, this).connection;
+    let audio = m.objc.host::<ConnectionData>(c).is_some_and(|d| d.audio);
+    let r = if (audio && is_audio(m, media)) || (!audio && is_video(m, media)) { c } else { NIL };
     m.ret_u32(r);
 }
 
@@ -1285,9 +1441,99 @@ fn conn_input_ports(m: &mut Machine) {
 
 fn conn_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let ports = m.objc.host::<ConnectionData>(this).map(|c| c.ports.clone()).unwrap_or_default();
+    let (ports, channels) = m.objc.host::<ConnectionData>(this).map(|c| (c.ports.clone(), c.channels.clone())).unwrap_or_default();
     crate::foundation::util::release_all(m, &ports);
+    crate::foundation::util::release_all(m, &channels);
     objc::free_object(m, this);
+}
+
+fn conn_is_video(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = !conn(m, this).audio;
+    m.ret_bool(r);
+}
+
+fn conn_audio_channels(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let channels = conn(m, this).channels.clone();
+    let r = crate::foundation::array::new_array_autoreleased(m, &channels);
+    m.ret_u32(r);
+}
+
+fn channel(m: &Machine, this: Id) -> &ChannelData {
+    match m.objc.host::<ChannelData>(this) {
+        Some(c) => c,
+        None => m.crash(&format!("{this:#x} is not an AVCaptureAudioChannel")),
+    }
+}
+
+fn channel_average(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = channel(m, this).average;
+    m.ret_f32(r);
+}
+
+fn channel_peak(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = channel(m, this).peak;
+    m.ret_f32(r);
+}
+
+fn session_has_mic(m: &mut Machine, s: Id) -> bool {
+    let inputs = session(m, s).inputs.clone();
+    inputs.iter().filter_map(|i| m.objc.host::<InputData>(*i).map(|d| d.device)).any(|d| is_mic(m, d))
+}
+
+fn levels(samples: &[f32]) -> (f32, f32) {
+    let n = samples.len().max(1) as f64;
+    let rms = (samples.iter().map(|v| (*v as f64) * (*v as f64)).sum::<f64>() / n).sqrt() as f32;
+    let peak = samples.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+    (super::mic::power_db(rms), super::mic::power_db(peak))
+}
+
+fn is_audio_output(m: &Machine, o: Id) -> bool {
+    m.objc.host::<OutputData>(o).and_then(|d| m.objc.host::<ConnectionData>(d.connection)).is_some_and(|c| c.audio)
+}
+
+fn feed_audio(m: &mut Machine, s: Id, samples: Vec<f32>) {
+    let now = m.now_seconds();
+    let outputs: Vec<Id> = session(m, s).outputs.clone().into_iter().filter(|o| is_audio_output(m, *o)).collect();
+    let mut queued = {
+        let d = session(m, s);
+        d.audio_backlog.extend(samples);
+        d.audio_backlog.len()
+    };
+    while queued >= AUDIO_CHUNK {
+        let chunk: Vec<f32> = session(m, s).audio_backlog.drain(..AUDIO_CHUNK).collect();
+        let start = now - queued as f64 / AUDIO_RATE;
+        queued -= AUDIO_CHUNK;
+        let (average, peak) = levels(&chunk);
+        let bytes: Vec<u8> = chunk.iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()).collect();
+        for &o in &outputs {
+            let Some((delegate, queue, connection)) = m.objc.host::<OutputData>(o).map(|d| (d.delegate, d.queue, d.connection)) else { continue };
+            let Some((enabled, channels)) = m.objc.host::<ConnectionData>(connection).map(|c| (c.enabled, c.channels.clone())) else { continue };
+            if !enabled {
+                continue;
+            }
+            for ch in channels {
+                if let Some(c) = m.objc.host_mut::<ChannelData>(ch) {
+                    c.average = average;
+                    c.peak = peak;
+                }
+            }
+            if delegate == NIL || queue == 0 {
+                continue;
+            }
+            let pts = super::coremedia::CmTime::new((start * AUDIO_RATE).round() as i64, AUDIO_RATE as i32);
+            let sb = super::coremedia::new_audio_sample(m, capture_asbd(), vec![bytes.clone()], AUDIO_CHUNK as u32, pts);
+            m.fw.capture.pending.insert(sb, (delegate, o, connection));
+            if m.fw.capture.deliver_fn == 0 {
+                m.fw.capture.deliver_fn = crate::dyld::host_fn_trampoline(m, "<camera frame delivery>", deliver);
+            }
+            let f = m.fw.capture.deliver_fn;
+            crate::libc::dispatch::async_function(m, queue, f, sb);
+        }
+    }
 }
 
 fn port_dealloc(m: &mut Machine) {
@@ -1405,6 +1651,10 @@ pub fn tick(m: &mut Machine) {
     }
     let now = m.now_seconds();
     for s in m.fw.capture.running.clone() {
+        if session_has_mic(m, s) {
+            let samples = super::mic::read_available(m, AUDIO_RATE);
+            feed_audio(m, s, samples);
+        }
         let Some(index) = session_devices(m, s).first().copied() else { continue };
         let Some(feed) = m.fw.capture.feeds.get(&index).cloned() else { continue };
         let Some((w, h)) = session_size(m, s) else { continue };
@@ -1415,7 +1665,7 @@ pub fn tick(m: &mut Machine) {
             else {
                 continue;
             };
-            if delegate == NIL || queue == 0 {
+            if delegate == NIL || queue == 0 || m.objc.host::<ConnectionData>(conn_id).is_some_and(|c| c.audio) {
                 continue;
             }
             let (enabled, conn_min, video_orientation, mirrored) = m.objc.host::<ConnectionData>(conn_id).map(|c| (c.enabled, c.min_frame, c.orientation, c.mirrored)).unwrap_or((true, [0; 6], 3, false));
@@ -2093,10 +2343,10 @@ pub const CLASSES: &[ClassTemplate] = &[
         superclass: Some("NSObject"),
         class_methods: &[],
         instance_methods: &[
-            ("isVideoOrientationSupported", yes),
+            ("isVideoOrientationSupported", conn_is_video),
             ("videoOrientation", conn_orientation),
             ("setVideoOrientation:", conn_set_orientation),
-            ("isVideoMirroringSupported", yes),
+            ("isVideoMirroringSupported", conn_is_video),
             ("isVideoMirrored", conn_mirrored),
             ("setVideoMirrored:", conn_set_mirrored),
             ("isEnabled", conn_enabled),
@@ -2114,7 +2364,28 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("videoMaxScaleAndCropFactor", conn_max_scale_crop),
             ("setVideoScaleAndCropFactor:", conn_set_scale_crop),
             ("inputPorts", conn_input_ports),
+            ("audioChannels", conn_audio_channels),
             ("dealloc", conn_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "AVCaptureAudioChannel",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[("averagePowerLevel", channel_average), ("peakHoldLevel", channel_peak)],
+    },
+    ClassTemplate {
+        name: "AVCaptureAudioDataOutput",
+        superclass: Some("AVCaptureOutput"),
+        class_methods: &[],
+        instance_methods: &[
+            ("init", output_init),
+            ("setSampleBufferDelegate:queue:", output_set_delegate),
+            ("sampleBufferDelegate", output_delegate),
+            ("sampleBufferCallbackQueue", output_queue),
+            ("connections", output_connections),
+            ("connectionWithMediaType:", output_connection_with_media),
+            ("dealloc", output_dealloc),
         ],
     },
     ClassTemplate {
@@ -2171,6 +2442,57 @@ mod tests {
         assert_eq!(msg(m, oc, "isVideoMirrored", &[]) & 0xff, 1);
         msg(m, oc, "setAutomaticallyAdjustsVideoMirroring:", &[1]);
         assert_eq!(msg(m, oc, "isVideoMirrored", &[]) & 0xff, 0);
+    }
+
+    #[test]
+    fn audio_channels_meter_the_samples_the_microphone_delivers() {
+        let mut b = crate::testbench::Bench::new();
+        let m = &mut b.m;
+        let mic = alloc_object(m, class(m, "AVCaptureDevice"));
+        m.objc.set_host(mic, MicDevice { locked: false });
+        m.fw.capture.mic = mic;
+        let soun = get_or_constant(m, "soun");
+        assert_eq!(objc::msg_class(m, "AVCaptureDevice", "defaultDeviceWithMediaType:", &[soun]), mic);
+        assert_eq!(msg(m, mic, "hasMediaType:", &[soun]) & 0xff, 1);
+        let format = msg(m, mic, "activeFormat", &[]);
+        let media = msg(m, format, "mediaType", &[]);
+        assert_eq!(to_rust(m, media), "soun");
+        let desc = msg(m, format, "formatDescription", &[]);
+        assert_eq!(super::super::coremedia::audio_format(m, desc).map(|a| (a.rate, a.channels, a.bits)), Some((AUDIO_RATE, 1, 16)));
+        let input = objc::msg_class(m, "AVCaptureDeviceInput", "deviceInputWithDevice:error:", &[mic, 0]);
+        let s = objc::msg_class(m, "AVCaptureSession", "alloc", &[]);
+        let s = msg(m, s, "init", &[]);
+        let audio = objc::msg_class(m, "AVCaptureAudioDataOutput", "alloc", &[]);
+        let audio = msg(m, audio, "init", &[]);
+        let video = objc::msg_class(m, "AVCaptureVideoDataOutput", "alloc", &[]);
+        let video = msg(m, video, "init", &[]);
+        msg(m, s, "addInput:", &[input]);
+        msg(m, s, "addOutput:", &[audio]);
+        msg(m, s, "addOutput:", &[video]);
+        let conn = msg(m, audio, "connectionWithMediaType:", &[soun]);
+        assert_eq!(conn, output_connection(m, audio));
+        assert_eq!(msg(m, conn, "isVideoOrientationSupported", &[]) & 0xff, 0);
+        let ports = msg(m, conn, "inputPorts", &[]);
+        assert_eq!(msg(m, ports, "count", &[]), 1);
+        let vc = output_connection(m, video);
+        let vports = msg(m, vc, "inputPorts", &[]);
+        assert_eq!(msg(m, vports, "count", &[]), 0);
+        let vchannels = msg(m, vc, "audioChannels", &[]);
+        assert_eq!(msg(m, vchannels, "count", &[]), 0);
+        let channels = msg(m, conn, "audioChannels", &[]);
+        assert_eq!(msg(m, channels, "count", &[]), 1);
+        let ch = msg(m, channels, "objectAtIndex:", &[0]);
+        let level = |m: &mut Machine, sel: &str| f32::from_bits(msg(m, ch, sel, &[]));
+        assert_eq!(level(m, "averagePowerLevel"), -160.0);
+        let tone: Vec<f32> = (0..AUDIO_CHUNK).map(|i| if i % 2 == 0 { 0.5 } else { -0.25 }).collect();
+        feed_audio(m, s, tone);
+        let expected_rms = 20.0 * ((0.25f32 + 0.0625) / 2.0).sqrt().log10();
+        assert!((level(m, "averagePowerLevel") - expected_rms).abs() < 1e-3);
+        assert!((level(m, "peakHoldLevel") - 20.0 * 0.5f32.log10()).abs() < 1e-3);
+        feed_audio(m, s, vec![0.0; AUDIO_CHUNK - 24]);
+        assert!((level(m, "peakHoldLevel") - 20.0 * 0.5f32.log10()).abs() < 1e-3);
+        feed_audio(m, s, vec![0.0; 24]);
+        assert_eq!((level(m, "averagePowerLevel"), level(m, "peakHoldLevel")), (-160.0, -160.0));
     }
 
     #[test]

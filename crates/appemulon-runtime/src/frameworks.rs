@@ -35,6 +35,7 @@ pub mod extaudiofile;
 pub mod audioqueue;
 pub mod audioconverter;
 pub mod audiounit;
+pub mod audioengine;
 pub mod security;
 pub mod sectrust;
 pub mod pkcs12;
@@ -126,6 +127,8 @@ pub struct State {
     pub audioqueue: audioqueue::State,
     pub audioconverter: audioconverter::State,
     pub audiounit: audiounit::State,
+    #[serde(default)]
+    pub audioengine: audioengine::State,
     pub mic: mic::State,
     pub recorder: recorder::State,
     pub security: security::State,
@@ -402,6 +405,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(cfbitvector::CLASSES);
     v.push(cfarray::CLASSES);
     v.push(recorder::CLASSES);
+    v.push(audioengine::CLASSES);
     v.push(cfdict::CLASSES);
     v.push(cfset::CLASSES);
     v.push(avplayer::CLASSES);

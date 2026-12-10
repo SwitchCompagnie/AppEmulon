@@ -1214,8 +1214,13 @@ pub fn pump_audio_threads(m: &mut Machine) {
     m.fw.audiounit.pump_gap = gap.max(m.fw.audiounit.pump_gap * 0.5f64.powf(gap / 2.0));
     crate::frameworks::audioqueue::pump(m);
     crate::frameworks::recorder::pump(m);
+    crate::frameworks::audioengine::pump(m);
     pump(m);
     m.fw.audiounit.pumping = false;
+}
+
+pub fn buffered_seconds(m: &Machine) -> f64 {
+    BUFFERED_SECONDS.max(m.fw.audiounit.pump_gap * 2.0)
 }
 
 fn pump(m: &mut Machine) {
@@ -1232,7 +1237,7 @@ fn pump(m: &mut Machine) {
         .collect();
     for (u, voice, rate) in running {
         mixer(m).drop_consumed(voice);
-        let target = (rate * BUFFERED_SECONDS.max(m.fw.audiounit.pump_gap * 2.0)) as usize;
+        let target = (rate * buffered_seconds(m)) as usize;
         let mut queued = mixer(m).with_stream(voice, |s| s.chunks.iter().map(|c| c.frames.len() / 2).sum::<usize>().saturating_sub(s.pos as usize)).unwrap_or(0);
         let mut guard = 0;
         while queued < target && guard < 64 {

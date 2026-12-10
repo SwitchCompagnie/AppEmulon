@@ -2106,7 +2106,6 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("dealloc", comp_track_dealloc),
         ],
     },
-    ClassTemplate { name: "AVCaptureAudioDataOutput", superclass: Some("AVCaptureOutput"), class_methods: &[], instance_methods: &[] },
 ];
 
 #[cfg(test)]

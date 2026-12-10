@@ -24,6 +24,14 @@ pub struct State {
     failure: Option<String>,
 }
 
+pub fn power_db(amplitude: f32) -> f32 {
+    if amplitude <= 0.0 {
+        -160.0
+    } else {
+        (20.0 * amplitude.log10()).clamp(-160.0, 0.0)
+    }
+}
+
 pub fn host_has_input() -> bool {
     cpal::default_host().default_input_device().is_some()
 }

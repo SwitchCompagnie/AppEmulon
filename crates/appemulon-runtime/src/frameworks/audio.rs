@@ -188,15 +188,19 @@ pub struct PlayerData {
     pub loops: i32,
     pub duration: f64,
     pub url: Id,
+    #[serde(default)]
+    pub channels: u32,
+    #[serde(default)]
+    pub pan: f32,
 }
 
 fn init_with_bytes(m: &mut Machine, this: Id, bytes: Vec<u8>, ext: &str, err: GuestPtr, url: Id) {
-    match mixer::decode(bytes, ext) {
-        Ok(sound) => {
+    match mixer::decode_with_channels(bytes, ext) {
+        Ok((sound, channels)) => {
             let duration = sound.duration();
             let voice = mixer(m).add(Arc::new(sound));
             let url = objc::retain(m, url);
-            m.objc.set_host(this, PlayerData { voice, delegate: NIL, volume: 1.0, loops: 0, duration, url });
+            m.objc.set_host(this, PlayerData { voice, delegate: NIL, volume: 1.0, loops: 0, duration, url, channels, pan: 0.0 });
             m.fw.audio.players.insert(voice, this);
             m.ret_u32(this);
         }
@@ -367,6 +371,30 @@ fn duration(m: &mut Machine) {
     m.ret_f64(r);
 }
 
+fn pan(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = player(m, this).map(|p| p.pan).unwrap_or(0.0);
+    m.ret_f32(r);
+}
+
+fn set_pan(m: &mut Machine) {
+    let (this, _sel, pan): (Id, Sel, f32) = m.args();
+    let pan = pan.clamp(-1.0, 1.0);
+    let voice = player(m, this).map(|p| p.voice);
+    if let Some(p) = m.objc.host_mut::<PlayerData>(this) {
+        p.pan = pan;
+    }
+    if let Some(voice) = voice {
+        mixer(m).with(voice, |v| v.pan = ((1.0 - pan).min(1.0), (1.0 + pan).min(1.0)));
+    }
+}
+
+fn number_of_channels(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = player(m, this).map(|p| p.channels).unwrap_or(0);
+    m.ret_u32(r);
+}
+
 fn set_delegate(m: &mut Machine) {
     let (this, _sel, d): (Id, Sel, Id) = m.args();
     if let Some(p) = m.objc.host_mut::<PlayerData>(this) {
@@ -462,6 +490,9 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[&[ClassTemplate {
         ("currentTime", current_time),
         ("setCurrentTime:", set_current_time),
         ("duration", duration),
+        ("numberOfChannels", number_of_channels),
+        ("pan", pan),
+        ("setPan:", set_pan),
         ("setDelegate:", set_delegate),
         ("delegate", delegate),
         ("url", url),

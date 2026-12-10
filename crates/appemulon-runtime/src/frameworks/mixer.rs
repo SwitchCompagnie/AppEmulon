@@ -309,17 +309,21 @@ impl Mixer {
 }
 
 pub fn decode(bytes: Vec<u8>, ext: &str) -> Result<Sound, String> {
+    decode_with_channels(bytes, ext).map(|(s, _)| s)
+}
+
+pub fn decode_with_channels(bytes: Vec<u8>, ext: &str) -> Result<(Sound, u32), String> {
     let aiff = bytes.len() >= 12 && &bytes[0..4] == b"FORM" && (&bytes[8..12] == b"AIFF" || &bytes[8..12] == b"AIFC");
     if aiff || (bytes.len() >= 8 && &bytes[0..4] == b"caff") {
         let Some(af) = super::audiofile::parse(bytes)? else {
             return Err("unsupported audio file: unreadable AIFF or CAF".into());
         };
-        return decode_parsed(&af);
+        return decode_parsed(&af).map(|s| (s, af.format.channels.max(1)));
     }
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
         let tracks = super::movie::parse(&bytes)?;
         let track = tracks.iter().find(|t| &t.handler == b"soun" && !t.samples.is_empty()).ok_or("MPEG-4 audio file has no sound track")?;
-        return super::movie::decode_audio(track, &bytes);
+        return super::movie::decode_audio(track, &bytes).map(|s| (s, track.channels.max(1)));
     }
     let mss = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
     let mut hint = Hint::new();
@@ -333,6 +337,7 @@ pub fn decode(bytes: Vec<u8>, ext: &str) -> Result<Sound, String> {
     let track = format.default_track().ok_or("audio file has no track")?;
     let track_id = track.id;
     let rate = track.codec_params.sample_rate.unwrap_or(44100);
+    let mut channels = track.codec_params.channels.map(|c| c.count() as u32).unwrap_or(0);
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(|e| format!("unsupported audio codec: {e}"))?;
@@ -352,6 +357,9 @@ pub fn decode(bytes: Vec<u8>, ext: &str) -> Result<Sound, String> {
         };
         let spec = *decoded.spec();
         let ch = spec.channels.count();
+        if channels == 0 {
+            channels = ch as u32;
+        }
         let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
         buf.copy_interleaved_ref(decoded);
         for f in buf.samples().chunks(ch.max(1)) {
@@ -361,7 +369,7 @@ pub fn decode(bytes: Vec<u8>, ext: &str) -> Result<Sound, String> {
             frames.push(r);
         }
     }
-    Ok(Sound { frames, rate, mono: false })
+    Ok((Sound { frames, rate, mono: false }, channels.max(1)))
 }
 
 fn decode_parsed(af: &super::audiofile::AudioFile) -> Result<Sound, String> {
