@@ -352,6 +352,7 @@ dependencies = [
  "openh264",
  "plist",
  "quick-xml 0.37.5",
+ "rc2",
  "rcgen",
  "regex",
  "ring",
@@ -3666,6 +3667,15 @@ name = "raw-window-handle"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
+
+[[package]]
+name = "rc2"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62c64daa8e9438b84aaae55010a93f396f8e60e3911590fcba770d04643fc1dd"
+dependencies = [
+ "cipher 0.4.4",
+]
 
 [[package]]
 name = "rcgen"

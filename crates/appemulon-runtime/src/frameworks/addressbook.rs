@@ -851,6 +851,14 @@ fn label_pager(m: &mut Machine) -> GuestPtr {
     super::cfbase::string_cell(m, "_$!<Pager>!$_")
 }
 
+fn cn_phone_numbers_key(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "phoneNumbers")
+}
+
+fn cn_error_domain(m: &mut Machine) -> GuestPtr {
+    super::cfbase::string_cell(m, "CNErrorDomain")
+}
+
 fn k_kind(m: &mut Machine) -> GuestPtr {
     int_cell(m, KIND)
 }
@@ -893,6 +901,8 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kABPersonAddressCountryKey", key_country),
     ("_kABPersonAddressCountryCodeKey", key_country_code),
     ("_kABPersonHomePageLabel", label_home_page),
+    ("_CNContactPhoneNumbersKey", cn_phone_numbers_key),
+    ("_CNErrorDomain", cn_error_domain),
 ];
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -1155,6 +1165,16 @@ pub const CLASSES: &[ClassTemplate] = &[
 #[cfg(test)]
 mod tests {
     use crate::testbench::Bench;
+
+    #[test]
+    fn contacts_constants_hold_apple_values() {
+        let mut b = Bench::new();
+        for (sym, want) in [("_CNContactPhoneNumbersKey", "phoneNumbers"), ("_CNErrorDomain", "CNErrorDomain")] {
+            let p = crate::dyld::resolve_symbol(&mut b.m, sym).expect(sym);
+            let id = b.read_u32(p);
+            assert_eq!(b.to_string(id).as_deref(), Some(want));
+        }
+    }
 
     #[test]
     fn saved_person_is_found_by_record_id() {

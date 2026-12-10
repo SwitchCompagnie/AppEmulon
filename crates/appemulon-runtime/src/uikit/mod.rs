@@ -366,6 +366,7 @@ notification_symbols! {
     launch_annotation => "UIApplicationLaunchOptionsAnnotationKey",
     open_url_annotation => "UIApplicationOpenURLOptionsAnnotationKey",
     open_url_source_app => "UIApplicationOpenURLOptionsSourceApplicationKey",
+    restoration_storyboard => "UIStateRestorationViewControllerStoryboardKey",
     pasteboard_general => "com.apple.UIKit.pboard.general",
     pasteboard_find => "com.apple.UIKit.pboard.find",
     font_style_body => "UICTFontTextStyleBody",
@@ -382,6 +383,8 @@ notification_symbols! {
     document_state_changed => "UIDocumentStateChangedNotification",
     collection_section_footer => "UICollectionElementKindSectionFooter",
     ca_transition => "transition",
+    ca_on_order_in => "onOrderIn",
+    ca_on_order_out => "onOrderOut",
     ca_animation_discrete => "discrete",
     ca_animation_linear => "linear",
     ca_gradient_axial => "axial",
@@ -456,6 +459,8 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCATransitionFromTop", ca_from_top),
     ("_kCATransitionFromBottom", ca_from_bottom),
     ("_kCATransition", ca_transition),
+    ("_kCAOnOrderIn", ca_on_order_in),
+    ("_kCAOnOrderOut", ca_on_order_out),
     ("_kCAAnimationDiscrete", ca_animation_discrete),
     ("_kCAAnimationLinear", ca_animation_linear),
     ("_kCAGradientLayerAxial", ca_gradient_axial),
@@ -476,8 +481,10 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_UIWindowLevelAlert", window_level_alert),
     ("_UILayoutFittingCompressedSize", layout_fitting_compressed),
     ("_UIViewNoIntrinsicMetric", no_intrinsic_metric),
+    ("_UITableViewAutomaticDimension", table_automatic_dimension),
     ("_UIApplicationLaunchOptionsAnnotationKey", launch_annotation),
     ("_UIApplicationOpenURLOptionsAnnotationKey", open_url_annotation),
+    ("_UIStateRestorationViewControllerStoryboardKey", restoration_storyboard),
     ("_UIApplicationOpenURLOptionsSourceApplicationKey", open_url_source_app),
     ("_UIPasteboardNameGeneral", pasteboard_general),
     ("_UIPasteboardNameFind", pasteboard_find),
@@ -497,6 +504,12 @@ pub const DATA: &[(&str, DataFn)] = &[
 fn no_intrinsic_metric(m: &mut Machine) -> GuestPtr {
     let cell = m.alloc_static(4);
     m.mem_mut().write_f32(cell, -1.0);
+    cell
+}
+
+fn table_automatic_dimension(m: &mut Machine) -> GuestPtr {
+    let cell = m.alloc_static(4);
+    m.mem_mut().write_f32(cell, table::AUTOMATIC_DIMENSION);
     cell
 }
 

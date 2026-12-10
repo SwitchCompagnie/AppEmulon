@@ -369,17 +369,56 @@ fn font_create_ui_font_for_language(m: &mut Machine) {
     m.ret_u32(o);
 }
 
+const FONT_MANAGER_ERROR_DOMAIN: &str = "com.apple.CoreText.CTFontManagerErrorDomain";
+const ERR_FILE_NOT_FOUND: i32 = 101;
+const ERR_UNRECOGNIZED_FORMAT: i32 = 103;
+const ERR_ALREADY_REGISTERED: i32 = 105;
+
+fn write_font_manager_error(m: &mut Machine, err: GuestPtr, code: i32, desc: &str) {
+    if err != 0 {
+        let e = crate::foundation::error::new_error(m, FONT_MANAGER_ERROR_DOMAIN, code, desc);
+        let e = objc::retain(m, e);
+        m.mem_mut().write_u32(err, e);
+    }
+}
+
 fn font_manager_register_graphics_font(m: &mut Machine) {
     let (font, err): (Id, GuestPtr) = m.args();
     let ok = match cg::font_bytes(m, font) {
         Some(b) => register_bytes(m, b, None),
         None => false,
     };
-    if !ok && err != 0 {
-        let e = crate::foundation::error::new_error(m, "com.apple.CoreText.CTFontManagerErrorDomain", 105, "The font could not be registered");
-        let e = objc::retain(m, e);
-        m.mem_mut().write_u32(err, e);
+    if !ok {
+        write_font_manager_error(m, err, ERR_ALREADY_REGISTERED, "The font could not be registered");
     }
+    m.ret_bool(ok);
+}
+
+fn font_manager_register_fonts_for_url(m: &mut Machine) {
+    let (url, _scope, err): (Id, u32, GuestPtr) = m.args();
+    load_app_fonts(m);
+    let is_file = url != NIL && msg(m, url, "isFileURL", &[]) & 0xff != 0;
+    let data = if is_file { objc::msg_class(m, "NSData", "dataWithContentsOfURL:", &[url]) } else { NIL };
+    if data == NIL {
+        write_font_manager_error(m, err, ERR_FILE_NOT_FOUND, "The file could not be found");
+        m.ret_bool(false);
+        return;
+    }
+    let bytes = crate::foundation::data::bytes_of(m, data);
+    let names = font_names(&bytes);
+    let Some(first) = names.first() else {
+        write_font_manager_error(m, err, ERR_UNRECOGNIZED_FORMAT, "The file is not a recognized or supported font file format");
+        m.ret_bool(false);
+        return;
+    };
+    if m.fw.coretext.registered.contains_key(first) {
+        write_font_manager_error(m, err, ERR_ALREADY_REGISTERED, "The file has already been registered in the specified scope");
+        m.ret_bool(false);
+        return;
+    }
+    let path = msg(m, url, "path", &[]);
+    let path = to_rust(m, path);
+    let ok = register_bytes(m, bytes, Some(path));
     m.ret_bool(ok);
 }
 
@@ -1074,7 +1113,7 @@ fn entry_attribute(m: &mut Machine, e: &FontEntry, key: &str) -> Id {
         K_TRAITS => traits_dict(m, e),
         K_URL => match &e.app {
             Some((_, Some(file))) => {
-                let path = format!("{}/{}", m.fs.guest_bundle_path(), file);
+                let path = if file.starts_with('/') { file.clone() } else { format!("{}/{}", m.fs.guest_bundle_path(), file) };
                 let u = crate::foundation::url::new_file_url(m, &path);
                 objc::retain(m, u)
             }
@@ -1283,6 +1322,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CTFontCreateForString", font_create_for_string),
     ("_CTFontDrawGlyphs", font_draw_glyphs),
     ("_CTFontManagerRegisterGraphicsFont", font_manager_register_graphics_font),
+    ("_CTFontManagerRegisterFontsForURL", font_manager_register_fonts_for_url),
     ("_CTFontDescriptorCreateWithAttributes", descriptor_create_with_attributes),
     ("_CTFontDescriptorCreateWithNameAndSize", descriptor_create_with_name_and_size),
     ("_CTFontDescriptorCreateCopyWithAttributes", descriptor_create_copy_with_attributes),
@@ -1393,5 +1433,32 @@ mod tests {
         assert_eq!(&bytes[12..16], &[0x5f, 0x0f, 0x3c, 0xf5]);
         let none = u32::from_be_bytes(*b"zzzz");
         assert_eq!(b.call_u32("_CTFontCopyTable", &[font, none, 0]), 0);
+    }
+
+    #[test]
+    fn fonts_for_url_are_registered_by_name() {
+        let mut b = Bench::new();
+        let bytes = crate::uikit::text::font_data(false).expect("system font").to_vec();
+        let ps = super::font_names(&bytes).into_iter().next().expect("font name");
+        std::fs::create_dir_all(&b.m.bundle.root).unwrap();
+        std::fs::write(b.m.bundle.root.join("Custom.ttf"), &bytes).unwrap();
+        let path = format!("{}/Custom.ttf", b.m.fs.guest_bundle_path());
+        let url = crate::foundation::url::new_file_url(&mut b.m, &path);
+        let err = b.alloc(4);
+        assert_eq!(b.call_u32("_CTFontManagerRegisterFontsForURL", &[url, 1, err]) & 0xff, 1);
+        assert!(b.m.fw.coretext.registered.contains_key(&ps));
+        let name = b.string(&ps);
+        let font = b.call_u32("_CTFontCreateWithName", &[name, 12.0f32.to_bits(), 0]);
+        let created = b.m.objc.host::<super::CtFont>(font).map(|f| f.bytes.clone()).expect("font");
+        assert_eq!(created.as_slice(), bytes.as_slice());
+        b.write(err, &[0; 4]);
+        assert_eq!(b.call_u32("_CTFontManagerRegisterFontsForURL", &[url, 1, err]) & 0xff, 0);
+        let e = b.read_u32(err);
+        assert_eq!(b.msg(e, "code", &[]), 105);
+        let missing = format!("{}/Missing.ttf", b.m.fs.guest_bundle_path());
+        let missing = crate::foundation::url::new_file_url(&mut b.m, &missing);
+        assert_eq!(b.call_u32("_CTFontManagerRegisterFontsForURL", &[missing, 1, err]) & 0xff, 0);
+        let e = b.read_u32(err);
+        assert_eq!(b.msg(e, "code", &[]), 101);
     }
 }

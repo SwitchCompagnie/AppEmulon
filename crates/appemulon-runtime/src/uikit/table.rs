@@ -155,6 +155,24 @@ struct Section {
     header_view: Id,
 }
 
+pub const AUTOMATIC_DIMENSION: f32 = -1.0;
+
+fn default_header_height(style: i32) -> f32 {
+    if style == 1 {
+        44.0
+    } else {
+        22.0
+    }
+}
+
+fn default_footer_height(style: i32) -> f32 {
+    if style == 1 {
+        10.0
+    } else {
+        0.0
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct TableData {
     style: i32,
@@ -268,6 +286,7 @@ pub fn reload(m: &mut Machine, this: Id) {
             } else {
                 rh
             };
+            let h = if h == AUTOMATIC_DIMENSION { self_sized_row_height(m, this, ds, s, r) } else { h };
             heights.push(h);
         }
         let title = if ds != NIL && responds_to(m, ds, "tableView:titleForHeaderInSection:") {
@@ -284,7 +303,17 @@ pub fn reload(m: &mut Machine, this: Id) {
         };
         let default_header = if title.is_some() || header_view != NIL { hh } else if style == 1 { 10.0 } else { 0.0 };
         let header = ask_f32(m, dl, "tableView:heightForHeaderInSection:", &[this, s]).unwrap_or(default_header);
-        let footer = ask_f32(m, dl, "tableView:heightForFooterInSection:", &[this, s]).unwrap_or(if style == 1 { 10.0 } else { 0.0 });
+        let header = if header != AUTOMATIC_DIMENSION {
+            header
+        } else if header_view != NIL {
+            self_sized_height(m, this, header_view)
+        } else if title.is_some() {
+            default_header_height(style)
+        } else {
+            0.0
+        };
+        let footer = ask_f32(m, dl, "tableView:heightForFooterInSection:", &[this, s]).unwrap_or(default_footer_height(style));
+        let footer = if footer == AUTOMATIC_DIMENSION { default_footer_height(style) } else { footer };
         let _ = fh;
         sections.push(Section { rows, heights, header, footer, title, header_view });
     }
@@ -297,6 +326,30 @@ pub fn reload(m: &mut Machine, this: Id) {
     let w = bounds_of(m, this).w;
     scroll::data(m, this).content = Size { w, h };
     layout_cells(m, this);
+}
+
+fn self_sized_height(m: &mut Machine, this: Id, v: Id) -> f32 {
+    let w = bounds_of(m, this).w;
+    let f = super::view::frame_of(m, v);
+    set_frame(m, v, Rect::new(f.x, f.y, w, f.h));
+    super::layout::fitting_size(m, v, Size { w, h: 0.0 }).h
+}
+
+fn self_sized_row_height(m: &mut Machine, this: Id, ds: Id, section: u32, row: u32) -> f32 {
+    let ip = index_path(m, section, row);
+    let cell = msg(m, ds, "tableView:cellForRowAtIndexPath:", &[this, ip]);
+    if cell == NIL {
+        m.crash("UITableView dataSource returned a nil cell from tableView:cellForRowAtIndexPath:");
+    }
+    let cell = objc::retain(m, cell);
+    let w = bounds_of(m, this).w;
+    let f = super::view::frame_of(m, cell);
+    set_frame(m, cell, Rect::new(0.0, 0.0, w, f.h));
+    let content = msg(m, cell, "contentView", &[]);
+    let measured = if content == NIL { cell } else { content };
+    let h = super::layout::fitting_size(m, measured, Size { w, h: 0.0 }).h;
+    recycle(m, this, cell);
+    h
 }
 
 fn header_height_of(m: &Machine, v: Id) -> f32 {
@@ -612,7 +665,7 @@ fn t_touches_cancelled(m: &mut Machine) {
 fn init_table(m: &mut Machine, this: Id, style: i32) {
     let t = table(m, this);
     t.style = style;
-    t.header_height = if style == 1 { 44.0 } else { 22.0 };
+    t.header_height = default_header_height(style);
     scroll::data(m, this);
     if let Some(d) = m.objc.host_mut::<ViewData>(this) {
         d.clips = true;
@@ -2038,6 +2091,36 @@ mod tests {
         assert_eq!((head.y, head.h), (170.0, 22.0));
         assert_eq!((foot.y, foot.h), (222.0, 0.0));
         assert!(section_rects(0.0, &secs, 2).is_none());
+    }
+
+    #[test]
+    fn automatic_dimension_rows_size_themselves_from_their_constraints() {
+        let mut b = crate::testbench::Bench::new();
+        let cell = b.class_msg("UITableViewCell", "alloc", &[]);
+        let cell = b.msg(cell, "initWithStyle:reuseIdentifier:", &[0, NIL]);
+        let content = b.msg(cell, "contentView", &[]);
+        let c = b.class_msg("NSLayoutConstraint", "constraintWithItem:attribute:relatedBy:toItem:attribute:multiplier:constant:", &[content, 8, 0, NIL, 0, 1f32.to_bits(), 80f32.to_bits()]);
+        b.msg(content, "addConstraint:", &[c]);
+        let base = b.cstr("NSObject");
+        let base = b.call_u32("_objc_getClass", &[base]);
+        let name = b.cstr("BenchSelfSizingSource");
+        let cls = b.call_u32("_objc_allocateClassPair", &[base, name, 0]);
+        let one = crate::libc::thumb_code(&mut b.m, &[0x2001, 0x4770]);
+        let give_cell = crate::libc::thumb_code(&mut b.m, &[0x4800, 0x4770, cell as u16, (cell >> 16) as u16]);
+        for (sel, imp, types) in [("tableView:numberOfRowsInSection:", one, "i16@0:4@8i12"), ("tableView:cellForRowAtIndexPath:", give_cell, "@16@0:4@8@12")] {
+            let s = objc::sel(&mut b.m, sel);
+            let t = b.cstr(types);
+            b.call_u32("_class_addMethod", &[cls, s, imp, t]);
+        }
+        b.call_u32("_objc_registerClassPair", &[cls]);
+        let ds = b.class_msg("BenchSelfSizingSource", "new", &[]);
+        let t = b.class_msg("UITableView", "alloc", &[]);
+        let t = b.msg(t, "initWithFrame:style:", &[0, 0, 320f32.to_bits(), 480f32.to_bits(), 0]);
+        b.msg(t, "setRowHeight:", &[AUTOMATIC_DIMENSION.to_bits()]);
+        b.msg(t, "setDataSource:", &[ds]);
+        b.msg(t, "reloadData", &[]);
+        let heights = ext_get::<TableData>(&b.m, t).map(|d| d.sections[0].heights.clone()).expect("table");
+        assert_eq!(heights, vec![80.0]);
     }
 
     #[test]

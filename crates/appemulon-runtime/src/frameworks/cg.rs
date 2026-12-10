@@ -1616,6 +1616,14 @@ fn rect_null(m: &mut Machine) -> GuestPtr {
     p
 }
 
+const INFINITE_RECT: Rect = Rect { x: -f32::MAX / 2.0, y: -f32::MAX / 2.0, w: f32::MAX, h: f32::MAX };
+
+fn rect_infinite(m: &mut Machine) -> GuestPtr {
+    let p = m.alloc_static(16);
+    INFINITE_RECT.write(m.mem_mut(), p);
+    p
+}
+
 fn point_zero(m: &mut Machine) -> GuestPtr {
     let p = m.alloc_static(8);
     m.mem_mut().fill(p, 0, 8);
@@ -1877,6 +1885,11 @@ fn rect_is_empty(m: &mut Machine) {
 fn rect_is_null(m: &mut Machine) {
     let (r,): (Rect,) = m.args();
     m.ret_bool(is_null(&r));
+}
+
+fn rect_is_infinite(m: &mut Machine) {
+    let (r,): (Rect,) = m.args();
+    m.ret_bool(r == INFINITE_RECT);
 }
 
 fn color_number_of_components(m: &mut Machine) {
@@ -4231,6 +4244,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGRectUnion", rect_union),
     ("_CGRectIsEmpty", rect_is_empty),
     ("_CGRectIsNull", rect_is_null),
+    ("_CGRectIsInfinite", rect_is_infinite),
     ("_CGColorGetNumberOfComponents", color_number_of_components),
     ("_CGColorGetColorSpace", color_get_space),
     ("_CGColorSpaceGetModel", space_model),
@@ -4387,6 +4401,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_CGAffineTransformIdentity", affine_identity),
     ("_CGRectZero", rect_zero),
     ("_CGRectNull", rect_null),
+    ("_CGRectInfinite", rect_infinite),
     ("_CGPointZero", point_zero),
     ("_CGSizeZero", point_zero),
 ];
@@ -4530,6 +4545,23 @@ mod tests {
         assert_ne!(head, 0);
         b.call_u32("_CFRelease", &[tags]);
         b.call_u32("_CGFontRelease", &[f]);
+    }
+
+    #[test]
+    fn infinite_rect_is_recognised_and_absorbs_unions() {
+        let mut b = Bench::new();
+        let p = crate::dyld::resolve_symbol(&mut b.m, "_CGRectInfinite").expect("CGRectInfinite");
+        let words: Vec<u32> = (0..4).map(|i| b.read_u32(p + i * 4)).collect();
+        let r: Vec<f32> = words.iter().map(|w| f32::from_bits(*w)).collect();
+        assert_eq!(r, vec![-f32::MAX / 2.0, -f32::MAX / 2.0, f32::MAX, f32::MAX]);
+        assert_eq!(b.call_u32("_CGRectIsInfinite", &words) & 0xff, 1);
+        let small = [0, 0, 10f32.to_bits(), 10f32.to_bits()];
+        assert_eq!(b.call_u32("_CGRectIsInfinite", &small) & 0xff, 0);
+        let out = b.alloc(16);
+        let args: Vec<u32> = std::iter::once(out).chain(small).chain(words.iter().copied()).collect();
+        b.call("_CGRectUnion", &args);
+        let union: Vec<u32> = (0..4).map(|i| b.read_u32(out + i * 4)).collect();
+        assert_eq!(b.call_u32("_CGRectIsInfinite", &union) & 0xff, 1);
     }
 
     #[test]

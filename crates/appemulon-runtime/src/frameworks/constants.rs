@@ -18,6 +18,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__objc_empty_cache", objc_empty),
     ("__objc_empty_vtable", objc_empty),
     ("_UIEdgeInsetsZero", edge_insets_zero),
+    ("_UIOffsetZero", offset_zero),
     ("_UIWindowLevelNormal", window_level_normal),
     ("_AVAudioSessionInterruptionNotification", s_av_interruption),
     ("_AVAudioSessionInterruptionOptionKey", s_av_interruption_option),
@@ -60,6 +61,9 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_NSURLUbiquitousItemDownloadingStatusNotDownloaded", c_nsurlubiquitousitemdownloadingstatusnotdownloaded),
     ("_kCGImagePropertyPixelWidth", c_kcgimagepropertypixelwidth),
     ("_kCGImagePropertyPixelHeight", c_kcgimagepropertypixelheight),
+    ("_kCGImagePropertyGIFDictionary", c_kcgimagepropertygifdictionary),
+    ("_kCGImagePropertyGIFDelayTime", c_kcgimagepropertygifdelaytime),
+    ("_kCGImagePropertyGIFUnclampedDelayTime", c_kcgimagepropertygifunclampeddelaytime),
     ("_kCGImageSourceThumbnailMaxPixelSize", c_kcgimagesourcethumbnailmaxpixelsize),
     ("_kCGImageSourceCreateThumbnailFromImageAlways", c_kcgimagesourcecreatethumbnailfromimagealways),
     ("_kCGImageSourceCreateThumbnailWithTransform", c_kcgimagesourcecreatethumbnailwithtransform),
@@ -98,6 +102,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCVImageBufferYCbCrMatrix_ITU_R_601_4", c_kcvimagebufferycbcrmatrix_itu_r_601_4),
     ("_kCMSampleAttachmentKey_DisplayImmediately", c_kcmsampleattachmentkey_displayimmediately),
     ("_kCMSampleAttachmentKey_DoNotDisplay", c_kcmsampleattachmentkey_donotdisplay),
+    ("_kCMSampleAttachmentKey_IsDependedOnByOthers", c_kcmsampleattachmentkey_isdependedonbyothers),
     ("_UIActivityTypeAddToReadingList", c_uiactivitytypeaddtoreadinglist),
     ("_UIActivityTypePostToFlickr", c_uiactivitytypeposttoflickr),
     ("_UIActivityTypePostToVimeo", c_uiactivitytypeposttovimeo),
@@ -109,6 +114,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_UIAccessibilityTraitStartsMediaSession", c_uiaccessibilitytraitstartsmediasession),
     ("_UIAccessibilityScreenChangedNotification", c_uiaccessibilityscreenchangednotification),
     ("_UIAccessibilityLayoutChangedNotification", c_uiaccessibilitylayoutchangednotification),
+    ("_UIAccessibilityAnnouncementNotification", c_uiaccessibilityannouncementnotification),
     ("_UIContentSizeCategoryExtraSmall", c_uicontentsizecategoryextrasmall),
     ("_UIContentSizeCategoryLarge", c_uicontentsizecategorylarge),
     ("_UIContentSizeCategoryExtraLarge", c_uicontentsizecategoryextralarge),
@@ -129,6 +135,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_UICollectionElementKindSectionHeader", c_uicollectionelementkindsectionheader),
     ("_kCALineCapRound", c_kcalinecapround),
     ("_kCALineJoinMiter", c_kcalinejoinmiter),
+    ("_kCALineJoinBevel", c_kcalinejoinbevel),
     ("_UIActivityTypeAirDrop", c_uiactivitytypeairdrop),
     ("_NSURLIsUbiquitousItemKey", c_nsurlisubiquitousitemkey),
     ("_NSMetadataUbiquitousItemIsDownloadedKey", c_nsmetadataubiquitousitemisdownloadedkey),
@@ -315,6 +322,10 @@ fn objc_empty(m: &mut Machine) -> GuestPtr {
 
 fn edge_insets_zero(m: &mut Machine) -> GuestPtr {
     zero_block(m, 16)
+}
+
+fn offset_zero(m: &mut Machine) -> GuestPtr {
+    zero_block(m, 8)
 }
 
 fn window_level_normal(m: &mut Machine) -> GuestPtr {
@@ -590,6 +601,10 @@ fn c_kcalinejoinmiter(m: &mut Machine) -> GuestPtr {
     string_cell(m, "miter")
 }
 
+fn c_kcalinejoinbevel(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "bevel")
+}
+
 fn c_kuttypeutf8plaintext(m: &mut Machine) -> GuestPtr {
     string_cell(m, "public.utf8-plain-text")
 }
@@ -722,6 +737,10 @@ fn c_kcmsampleattachmentkey_donotdisplay(m: &mut Machine) -> GuestPtr {
     string_cell(m, "DoNotDisplay")
 }
 
+fn c_kcmsampleattachmentkey_isdependedonbyothers(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "IsDependedOnByOthers")
+}
+
 fn c_uiactivitytypeaddtoreadinglist(m: &mut Machine) -> GuestPtr {
     string_cell(m, "com.apple.UIKit.activity.AddToReadingList")
 }
@@ -776,6 +795,10 @@ fn c_uiaccessibilitylayoutchangednotification(m: &mut Machine) -> GuestPtr {
     int_cell(m, 1001)
 }
 
+fn c_uiaccessibilityannouncementnotification(m: &mut Machine) -> GuestPtr {
+    int_cell(m, 1008)
+}
+
 fn c_kabpersoninstantmessageserviceaim(m: &mut Machine) -> GuestPtr {
     string_cell(m, "AIM")
 }
@@ -810,6 +833,18 @@ fn c_kcgimagepropertypixelwidth(m: &mut Machine) -> GuestPtr {
 
 fn c_kcgimagepropertypixelheight(m: &mut Machine) -> GuestPtr {
     string_cell(m, "PixelHeight")
+}
+
+fn c_kcgimagepropertygifdictionary(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "{GIF}")
+}
+
+fn c_kcgimagepropertygifdelaytime(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "DelayTime")
+}
+
+fn c_kcgimagepropertygifunclampeddelaytime(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "UnclampedDelayTime")
 }
 
 fn c_kcgimagesourcethumbnailmaxpixelsize(m: &mut Machine) -> GuestPtr {
@@ -1421,4 +1456,33 @@ fn s_fh_data_item(m: &mut Machine) -> GuestPtr {
 
 fn s_fh_file_handle_item(m: &mut Machine) -> GuestPtr {
     string_cell(m, "NSFileHandleNotificationFileHandleItem")
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    fn data_ptr(b: &mut Bench, sym: &str) -> u32 {
+        crate::dyld::resolve_symbol(&mut b.m, sym).unwrap_or_else(|e| panic!("{sym}: {e}"))
+    }
+
+    fn data_string(b: &mut Bench, sym: &str) -> String {
+        let p = data_ptr(b, sym);
+        let id = b.read_u32(p);
+        b.to_string(id).unwrap_or_default()
+    }
+
+    #[test]
+    fn image_media_layer_and_accessibility_constants_hold_apple_values() {
+        let mut b = Bench::new();
+        assert_eq!(data_string(&mut b, "_kCGImagePropertyGIFDictionary"), "{GIF}");
+        assert_eq!(data_string(&mut b, "_kCGImagePropertyGIFDelayTime"), "DelayTime");
+        assert_eq!(data_string(&mut b, "_kCGImagePropertyGIFUnclampedDelayTime"), "UnclampedDelayTime");
+        assert_eq!(data_string(&mut b, "_kCMSampleAttachmentKey_IsDependedOnByOthers"), "IsDependedOnByOthers");
+        assert_eq!(data_string(&mut b, "_kCALineJoinBevel"), "bevel");
+        let p = data_ptr(&mut b, "_UIAccessibilityAnnouncementNotification");
+        assert_eq!(b.read_u32(p), 1008);
+        let p = data_ptr(&mut b, "_UIOffsetZero");
+        assert_eq!(b.read(p, 8), vec![0; 8]);
+    }
 }

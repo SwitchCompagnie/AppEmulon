@@ -875,6 +875,8 @@ sec_constants! {
     k_shared_password => "spwd",
     k_import_passphrase => "passphrase",
     k_import_identity => "identity",
+    k_import_trust => "trust",
+    k_import_cert_chain => "chain",
 }
 
 fn random_copy_bytes(m: &mut Machine) {
@@ -1329,6 +1331,8 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kSecSharedPassword", k_shared_password),
     ("_kSecImportExportPassphrase", k_import_passphrase),
     ("_kSecImportItemIdentity", k_import_identity),
+    ("_kSecImportItemTrust", k_import_trust),
+    ("_kSecImportItemCertChain", k_import_cert_chain),
 ];
 
 pub const CLASSES: &[ClassTemplate] = &[

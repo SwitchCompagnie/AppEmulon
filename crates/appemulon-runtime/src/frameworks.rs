@@ -37,6 +37,7 @@ pub mod audioconverter;
 pub mod audiounit;
 pub mod security;
 pub mod sectrust;
+pub mod pkcs12;
 pub mod securetransport;
 pub mod avsession;
 pub mod cftransform;
@@ -241,6 +242,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     foundation::formatter::FUNCTIONS,
     uikit::FUNCTIONS,
     crate::uikit::image::FUNCTIONS,
+    crate::uikit::accessibility::FUNCTIONS,
     gles::FUNCTIONS,
     gles::ES1_FUNCTIONS,
     cf::FUNCTIONS,
@@ -261,6 +263,7 @@ pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
     security::FUNCTIONS,
     mapview::FUNCTIONS,
     sectrust::FUNCTIONS,
+    pkcs12::FUNCTIONS,
     securetransport::FUNCTIONS,
     zlib::FUNCTIONS,
     openal::FUNCTIONS,
@@ -412,6 +415,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(coremedia::CLASSES);
     v.push(security::CLASSES);
     v.push(sectrust::CLASSES);
+    v.push(pkcs12::CLASSES);
     v.push(securetransport::CLASSES);
     v.push(coretext::CLASSES);
     v.push(ctlayout::CLASSES);

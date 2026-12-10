@@ -183,6 +183,10 @@ fn size_msg(m: &mut Machine, v: Id, sel: &str, args: &[u32]) -> Size {
     Size { w, h }
 }
 
+pub(super) fn fitting_size(m: &mut Machine, v: Id, target: Size) -> Size {
+    size_msg(m, v, "systemLayoutSizeFittingSize:", &[target.w.to_bits(), target.h.to_bits()])
+}
+
 fn to_root(m: &Machine, mut v: Id, root: Id, mut p: Point) -> Point {
     while v != root {
         let Some(d) = view_data(m, v) else {

@@ -345,7 +345,7 @@ fn run_blocks(cipher: &Cipher, data: &mut [u8], iv: &[u8], encrypt: bool, ecb: b
     }
 }
 
-fn rc4(key: &[u8], data: &mut [u8]) {
+pub(crate) fn rc4(key: &[u8], data: &mut [u8]) {
     let mut s = rc4_state(key);
     let (mut i, mut j) = (0usize, 0usize);
     for b in data.iter_mut() {
@@ -470,44 +470,37 @@ fn cc_hmac(m: &mut Machine) {
     m.mem_mut().write_bytes(out, &mac);
 }
 
+pub(crate) type HmacFn = fn(&[u8], &[u8]) -> Vec<u8>;
+
+pub(crate) fn hmac_fn(alg: u32) -> Option<HmacFn> {
+    Some(match alg {
+        0 => hmac_bytes::<sha1::Sha1>,
+        1 => hmac_bytes::<md5::Md5>,
+        2 => hmac_bytes::<sha2::Sha256>,
+        3 => hmac_bytes::<sha2::Sha384>,
+        4 => hmac_bytes::<sha2::Sha512>,
+        5 => hmac_bytes::<sha2::Sha224>,
+        _ => return None,
+    })
+}
+
 fn hmac_for(m: &mut Machine, alg: u32, k: &[u8], d: &[u8]) -> Vec<u8> {
-    let (k, d) = (k.to_vec(), d.to_vec());
-    match alg {
-        0 => hmac_bytes::<sha1::Sha1>(&k, &d),
-        1 => hmac_bytes::<md5::Md5>(&k, &d),
-        2 => hmac_bytes::<sha2::Sha256>(&k, &d),
-        3 => hmac_bytes::<sha2::Sha384>(&k, &d),
-        4 => hmac_bytes::<sha2::Sha512>(&k, &d),
-        5 => hmac_bytes::<sha2::Sha224>(&k, &d),
-        a => m.crash(&format!("CCHmac: algorithm {a} does not exist")),
+    match hmac_fn(alg) {
+        Some(f) => f(k, d),
+        None => m.crash(&format!("CCHmac: algorithm {alg} does not exist")),
     }
 }
 
-fn key_derivation_pbkdf(m: &mut Machine) {
-    let (alg, pw, pw_len, salt, salt_len, prf, rounds, out, out_len): (u32, GuestPtr, u32, GuestPtr, u32, u32, u32, GuestPtr, u32) = m.args();
-    let mac = match prf {
-        1 => 0,
-        2 => 5,
-        3 => 2,
-        4 => 3,
-        5 => 4,
-        _ => u32::MAX,
-    };
-    if alg != 2 || mac == u32::MAX || rounds == 0 || out == 0 || out_len == 0 {
-        m.ret_i32(-4300);
-        return;
-    }
-    let password = m.mem().bytes(pw, pw_len).to_vec();
-    let salt = m.mem().bytes(salt, salt_len).to_vec();
-    let mut key = Vec::with_capacity(out_len as usize);
+pub(crate) fn pbkdf2(prf: HmacFn, password: &[u8], salt: &[u8], rounds: u32, len: usize) -> Vec<u8> {
+    let mut key = Vec::with_capacity(len);
     let mut block = 1u32;
-    while key.len() < out_len as usize {
-        let mut s = salt.clone();
+    while key.len() < len {
+        let mut s = salt.to_vec();
         s.extend_from_slice(&block.to_be_bytes());
-        let mut u = hmac_for(m, mac, &password, &s);
+        let mut u = prf(password, &s);
         let mut t = u.clone();
         for _ in 1..rounds {
-            u = hmac_for(m, mac, &password, &u);
+            u = prf(password, &u);
             for (a, b) in t.iter_mut().zip(&u) {
                 *a ^= b;
             }
@@ -515,7 +508,27 @@ fn key_derivation_pbkdf(m: &mut Machine) {
         key.extend_from_slice(&t);
         block += 1;
     }
-    key.truncate(out_len as usize);
+    key.truncate(len);
+    key
+}
+
+fn key_derivation_pbkdf(m: &mut Machine) {
+    let (alg, pw, pw_len, salt, salt_len, prf, rounds, out, out_len): (u32, GuestPtr, u32, GuestPtr, u32, u32, u32, GuestPtr, u32) = m.args();
+    let mac = match prf {
+        1 => hmac_fn(0),
+        2 => hmac_fn(5),
+        3 => hmac_fn(2),
+        4 => hmac_fn(3),
+        5 => hmac_fn(4),
+        _ => None,
+    };
+    let Some(mac) = mac.filter(|_| alg == 2 && rounds != 0 && out != 0 && out_len != 0) else {
+        m.ret_i32(-4300);
+        return;
+    };
+    let password = m.mem().bytes(pw, pw_len).to_vec();
+    let salt = m.mem().bytes(salt, salt_len).to_vec();
+    let key = pbkdf2(mac, &password, &salt, rounds, out_len as usize);
     m.mem_mut().write_bytes(out, &key);
     m.ret_i32(0);
 }

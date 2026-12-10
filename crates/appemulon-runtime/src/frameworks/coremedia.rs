@@ -975,6 +975,16 @@ fn block_get_data_pointer(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn block_is_range_contiguous(m: &mut Machine) {
+    let (b, offset, length): (Id, u32, u32) = m.args();
+    let r = b != NIL && {
+        let (_, len) = block(m, b);
+        let length = if length == 0 { len.saturating_sub(offset) } else { length };
+        offset < len && offset.checked_add(length).is_some_and(|end| end <= len)
+    };
+    m.ret_bool(r);
+}
+
 fn get_image_buffer(m: &mut Machine) {
     let (sb,): (Id,) = m.args();
     let r = sample(m, sb).image;
@@ -1611,6 +1621,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CMBlockBufferIsEmpty", block_is_empty),
     ("_CMBlockBufferCopyDataBytes", block_copy_data_bytes),
     ("_CMBlockBufferGetDataPointer", block_get_data_pointer),
+    ("_CMBlockBufferIsRangeContiguous", block_is_range_contiguous),
     ("_CMSampleBufferGetPresentationTimeStamp", get_presentation_time),
     ("_CMSampleBufferGetOutputPresentationTimeStamp", get_presentation_time),
     ("_CMSampleBufferGetDecodeTimeStamp", get_decode_time),
@@ -1699,6 +1710,10 @@ mod tests {
         let copy = b.alloc(3);
         assert_eq!(b.call_u32("_CMBlockBufferCopyDataBytes", &[bb, 0, 3, copy]), 0);
         assert_eq!(b.read(copy, 3), vec![2, 3, 4]);
+        assert_eq!(b.call_u32("_CMBlockBufferIsRangeContiguous", &[bb, 0, 0]) & 0xff, 1);
+        assert_eq!(b.call_u32("_CMBlockBufferIsRangeContiguous", &[bb, 1, 2]) & 0xff, 1);
+        assert_eq!(b.call_u32("_CMBlockBufferIsRangeContiguous", &[bb, 2, 2]) & 0xff, 0);
+        assert_eq!(b.call_u32("_CMBlockBufferIsRangeContiguous", &[bb, 3, 0]) & 0xff, 0);
         let clock = b.call_u32("_CMClockGetHostTimeClock", &[]);
         assert_eq!(b.call_u32("_CMTimebaseCreateWithMasterClock", &[0, clock, out]), 0);
         let tb = b.read_u32(out);

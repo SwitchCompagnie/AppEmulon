@@ -4,7 +4,7 @@ use crate::objc::CategoryTemplate;
 use crate::objc::Id;
 use crate::objc::Sel;
 use crate::objc::NIL;
-use crate::Machine;
+use crate::{HostFn, Machine};
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Accessibility {
@@ -143,3 +143,39 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         ],
     },
 ];
+
+fn post_notification(m: &mut Machine) {
+    let (_notification, _argument): (u32, u32) = m.args();
+}
+
+fn default_off(m: &mut Machine) {
+    m.ret_bool(false);
+}
+
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_UIAccessibilityPostNotification", post_notification),
+    ("_UIAccessibilityIsVoiceOverRunning", default_off),
+    ("_UIAccessibilityIsSwitchControlRunning", default_off),
+    ("_UIAccessibilityIsGuidedAccessEnabled", default_off),
+    ("_UIAccessibilityIsClosedCaptioningEnabled", default_off),
+    ("_UIAccessibilityIsMonoAudioEnabled", default_off),
+    ("_UIAccessibilityIsInvertColorsEnabled", default_off),
+    ("_UIAccessibilityIsGrayscaleEnabled", default_off),
+    ("_UIAccessibilityIsBoldTextEnabled", default_off),
+    ("_UIAccessibilityIsReduceMotionEnabled", default_off),
+    ("_UIAccessibilityIsReduceTransparencyEnabled", default_off),
+    ("_UIAccessibilityDarkerSystemColorsEnabled", default_off),
+    ("_UIAccessibilityIsSpeakScreenEnabled", default_off),
+    ("_UIAccessibilityIsSpeakSelectionEnabled", default_off),
+];
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn default_settings_report_every_assistive_feature_off() {
+        let mut b = crate::testbench::Bench::new();
+        for (name, _) in super::FUNCTIONS.iter().filter(|(n, _)| *n != "_UIAccessibilityPostNotification") {
+            assert_eq!(b.call_u32(name, &[]) & 0xff, 0, "{name}");
+        }
+    }
+}

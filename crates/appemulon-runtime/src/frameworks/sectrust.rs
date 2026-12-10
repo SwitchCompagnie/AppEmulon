@@ -593,7 +593,7 @@ struct TrustData {
     exceptions: Option<Vec<u8>>,
 }
 
-fn new_certificate(m: &mut Machine, der: Vec<u8>) -> Id {
+pub fn new_certificate(m: &mut Machine, der: Vec<u8>) -> Id {
     let cls = objc::class_named(m, "SecCertificate");
     let o = alloc_object(m, cls);
     m.objc.set_host(o, CertificateData { der });
@@ -690,6 +690,21 @@ pub fn new_peer_trust(m: &mut Machine, chain: &[Vec<u8>], host: Option<String>) 
     let t = alloc_object(m, cls);
     m.objc.set_host(t, TrustData { certs, ssl_host: host, ..TrustData::default() });
     t
+}
+
+pub fn new_evaluated_basic_trust(m: &mut Machine, certs: &[Id], what: &str) -> (Id, Vec<Id>) {
+    let cls = objc::class_named(m, "SecPolicy");
+    let policy = alloc_object(m, cls);
+    m.objc.set_host(policy, PolicyData { ssl: false, host: None });
+    for c in certs {
+        objc::retain(m, *c);
+    }
+    let cls = objc::class_named(m, "SecTrust");
+    let t = alloc_object(m, cls);
+    m.objc.set_host(t, TrustData { certs: certs.to_vec(), policies: vec![policy], ..TrustData::default() });
+    ensure_evaluated(m, t, what);
+    let chain = trust(m, t, what).chain.clone();
+    (t, chain)
 }
 
 fn trust<'a>(m: &'a mut Machine, t: Id, what: &str) -> &'a mut TrustData {
