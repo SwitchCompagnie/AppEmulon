@@ -62,6 +62,8 @@ pub struct Geom {
     pub needs_layout: bool,
     #[serde(default)]
     pub presents_with_transaction: bool,
+    #[serde(default)]
+    pub group_opacity: Option<bool>,
 }
 
 pub const UNIT_RECT: Rect = Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
@@ -148,6 +150,7 @@ impl Default for Geom {
             draws_async: false,
             needs_layout: false,
             presents_with_transaction: false,
+            group_opacity: None,
         }
     }
 }
@@ -645,6 +648,31 @@ fn set_double_sided(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, bool) = m.args();
     g(m, this).double_sided = v;
     redisplay_owner(m, this);
+}
+
+pub fn default_group_opacity(m: &Machine) -> bool {
+    match m.bundle.info.get("UIViewGroupOpacity").and_then(|v| v.as_boolean()) {
+        Some(v) => v,
+        None => super::linked_sdk_major(m) >= 7,
+    }
+}
+
+pub fn allows_group_opacity(m: &Machine, layer: Id) -> bool {
+    match geom(m, layer).and_then(|g| g.group_opacity) {
+        Some(v) => v,
+        None => default_group_opacity(m),
+    }
+}
+
+fn group_opacity(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = allows_group_opacity(m, this);
+    m.ret_bool(r);
+}
+
+fn set_group_opacity(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    g(m, this).group_opacity = Some(v);
 }
 
 fn anchor_z(m: &mut Machine) {
@@ -1229,6 +1257,8 @@ pub const METHODS: &[(&str, crate::HostFn)] = &[
     ("setCompositingFilter:", set_compositing_filter),
     ("actions", actions),
     ("setActions:", set_actions),
+    ("allowsGroupOpacity", group_opacity),
+    ("setAllowsGroupOpacity:", set_group_opacity),
     ("anchorPointZ", anchor_z),
     ("setAnchorPointZ:", set_anchor_z),
     ("drawsAsynchronously", draws_async),
@@ -1290,4 +1320,22 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
     },
 ];
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testbench::Bench;
 
+    #[test]
+    fn group_opacity_follows_the_info_plist_and_linked_sdk() {
+        let mut b = Bench::new();
+        let l = b.class_msg("CALayer", "layer", &[]);
+        assert!(!default_group_opacity(&b.m));
+        assert_eq!(b.msg(l, "allowsGroupOpacity", &[]) & 0xff, 0);
+        b.m.bundle.info.insert("DTSDKName".into(), "iphoneos10.2".into());
+        assert!(allows_group_opacity(&b.m, l));
+        b.m.bundle.info.insert("UIViewGroupOpacity".into(), false.into());
+        assert!(!allows_group_opacity(&b.m, l));
+        b.msg(l, "setAllowsGroupOpacity:", &[1]);
+        assert_eq!(b.msg(l, "allowsGroupOpacity", &[]) & 0xff, 1);
+    }
+}

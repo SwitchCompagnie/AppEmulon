@@ -336,6 +336,14 @@ pub fn utf16_len(s: &str) -> u32 {
     s.encode_utf16().count() as u32
 }
 
+pub fn is_editable_input(m: &mut Machine, v: Id) -> bool {
+    data(m, v).editable
+}
+
+pub fn is_secure_input(m: &mut Machine, v: Id) -> bool {
+    data(m, v).secure
+}
+
 pub fn text_of(m: &mut Machine, v: Id) -> String {
     data(m, v).text.clone()
 }
@@ -388,6 +396,9 @@ pub fn replace_text(m: &mut Machine, v: Id, start: u32, len: u32, with: &str) {
     data(m, v).text = String::from_utf16_lossy(&out);
     data(m, v).caret = (s + with.encode_utf16().count()) as u32;
     data(m, v).selection = 0;
+    if data(m, v).is_view {
+        super::textkit::view_text_replaced(m, v, s as u32, (e - s) as u32, with);
+    }
     set_needs_display(m, v);
     if p == "textField" {
         super::controls::send_actions(m, v, 1 << 17, NIL);
@@ -866,9 +877,25 @@ fn set_text(m: &mut Machine) {
     data(m, this).caret = len;
     data(m, this).selection = 0;
     if data(m, this).is_view {
+        super::textkit::view_text_set(m, this);
         update_content_size(m, this);
     }
     set_needs_display(m, this);
+}
+
+pub fn adopt_storage_text(m: &mut Machine, v: Id, text: &str) {
+    if !is_text_input(m, v) || data(m, v).text == text {
+        return;
+    }
+    let len = utf16_len(text);
+    let d = data(m, v);
+    d.text = text.to_string();
+    d.caret = d.caret.min(len);
+    d.selection = d.selection.min(len - d.caret);
+    if d.is_view {
+        update_content_size(m, v);
+    }
+    set_needs_display(m, v);
 }
 
 fn placeholder(m: &mut Machine) {
@@ -936,8 +963,25 @@ macro_rules! bool_prop {
     };
 }
 
-obj_prop!(font, set_font, font);
-obj_prop!(text_color, set_text_color, color);
+obj_prop!(font, set_plain_font, font);
+obj_prop!(text_color, set_plain_text_color, color);
+
+fn set_font(m: &mut Machine) {
+    let (this, _sel, _v): (Id, Sel, Id) = m.args();
+    set_plain_font(m);
+    if data(m, this).is_view {
+        super::textkit::view_style_changed(m, this);
+        update_content_size(m, this);
+    }
+}
+
+fn set_text_color(m: &mut Machine) {
+    let (this, _sel, _v): (Id, Sel, Id) = m.args();
+    set_plain_text_color(m);
+    if data(m, this).is_view {
+        super::textkit::view_style_changed(m, this);
+    }
+}
 obj_prop!(background, set_background, background);
 obj_prop!(input_view, set_input_view, input_view);
 obj_prop!(accessory, set_accessory, accessory);

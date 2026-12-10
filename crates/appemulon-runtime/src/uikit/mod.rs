@@ -68,6 +68,9 @@ pub mod coordinate_space;
 pub mod traits;
 pub mod tint;
 pub mod textkit;
+pub mod text_storage;
+pub mod layout_manager;
+pub mod replicator;
 pub mod render;
 
 use crate::frameworks::DataFn;
@@ -328,6 +331,8 @@ notification_symbols! {
     tv_did_begin => "UITextViewTextDidBeginEditingNotification",
     tv_did_end => "UITextViewTextDidEndEditingNotification",
     window_hidden => "UIWindowDidBecomeHiddenNotification",
+    storage_will_process => "NSTextStorageWillProcessEditingNotification",
+    storage_did_process => "NSTextStorageDidProcessEditingNotification",
     launch_local => "UIApplicationLaunchOptionsLocalNotificationKey",
     launch_remote => "UIApplicationLaunchOptionsRemoteNotificationKey",
     default_sound => "UILocalNotificationDefaultSoundName",
@@ -445,6 +450,8 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_UITextViewTextDidBeginEditingNotification", tv_did_begin),
     ("_UITextViewTextDidEndEditingNotification", tv_did_end),
     ("_UIWindowDidBecomeHiddenNotification", window_hidden),
+    ("_NSTextStorageWillProcessEditingNotification", storage_will_process),
+    ("_NSTextStorageDidProcessEditingNotification", storage_did_process),
     ("_UIApplicationLaunchOptionsLocalNotificationKey", launch_local),
     ("_UIApplicationLaunchOptionsRemoteNotificationKey", launch_remote),
     ("_UILocalNotificationDefaultSoundName", default_sound),
@@ -576,6 +583,8 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     spinner::CLASSES,
     webview::CLASSES,
     textkit::CLASSES,
+    text_storage::CLASSES,
+    layout_manager::CLASSES,
     alertview::CLASSES,
     application::CLASSES,
     framework_classes::CLASSES,
@@ -615,6 +624,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     storyboard::CLASSES,
     storyboard::SEGUE_CLASSES,
     emitter::CLASSES,
+    replicator::CLASSES,
     glkit::CLASSES,
     alertcontroller::CLASSES,
     coordinate_space::CLASSES,

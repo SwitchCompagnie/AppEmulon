@@ -192,6 +192,11 @@ fn terminate(m: &mut Machine) -> ! {
     crate::libc::exit_process(m, 0)
 }
 
+fn app_terminate(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    terminate(m)
+}
+
 pub fn display_name(m: &Machine) -> String {
     m.bundle
         .string("CFBundleDisplayName")
@@ -582,6 +587,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("setIdleTimerDisabled:", app_set_idle_timer_disabled),
         ("isIdleTimerDisabled", app_idle_timer_disabled),
         ("applicationState", app_application_state),
+        ("terminate", app_terminate),
         ("openURL:", app_open_url),
         ("openURL:options:completionHandler:", app_open_url_options),
         ("canOpenURL:", app_can_open_url),

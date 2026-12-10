@@ -927,7 +927,7 @@ fn apply_value(m: &mut Machine, g: &mut Geom, model: &Geom, t: Target, v: &[f32]
 
 pub fn apply(m: &mut Machine, layer: Id, g: &mut Geom) {
     let Some(n) = ext_get::<LayerAnims>(m, layer).map(|a| a.list.len()) else { return };
-    let now = media_time(m);
+    let now = media_time(m) - super::compositor::time_shift(m);
     let model = g.clone();
     for i in 0..n {
         let Some((spec, begin, mut color)) = ext_get::<LayerAnims>(m, layer).and_then(|a| a.list.get(i)).map(|a| (a.spec.clone(), a.begin, a.color)) else { break };

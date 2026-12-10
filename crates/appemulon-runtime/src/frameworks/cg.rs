@@ -841,6 +841,10 @@ fn begin_transparency_layer_with_rect(m: &mut Machine) {
     begin_layer(m, c, Some(bounds));
 }
 
+pub fn begin_transparency(m: &mut Machine, c: Id) {
+    begin_layer(m, c, None);
+}
+
 fn begin_layer(m: &mut Machine, c: Id, bounds: Option<(f32, f32, f32, f32)>) {
     let (w, h) = {
         let ctx = ctx_mut(m, c);
@@ -879,6 +883,10 @@ fn begin_layer(m: &mut Machine, c: Id, bounds: Option<(f32, f32, f32, f32)>) {
 
 fn end_transparency_layer(m: &mut Machine) {
     let (c,): (Id,) = m.args();
+    end_transparency(m, c);
+}
+
+pub fn end_transparency(m: &mut Machine, c: Id) {
     let Some(save) = m.fw.cg.layers.get_mut(&c).and_then(|v| v.pop()) else {
         m.crash("CGContextEndTransparencyLayer without a matching CGContextBeginTransparencyLayer");
     };

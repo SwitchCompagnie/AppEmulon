@@ -1,4 +1,4 @@
-use super::textinput::{replace_text, selection, set_selection, text_of, utf16_len};
+use super::textinput::{is_editable_input, is_secure_input, replace_text, selection, set_selection, text_of, utf16_len};
 use crate::foundation::string::{new_autoreleased, to_rust};
 use crate::objc::{self, alloc_object, msg, ClassTemplate, Id, Sel, NIL};
 use crate::Machine;
@@ -293,6 +293,67 @@ fn select_all(m: &mut Machine) {
     set_selection(m, this, 0, len);
 }
 
+fn is_word_unit(u: u16) -> bool {
+    char::from_u32(u as u32).is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '\'')
+}
+
+pub fn word_at(text: &[u16], at: usize) -> Option<(usize, usize)> {
+    let at = at.min(text.len());
+    let anchor = if at < text.len() && is_word_unit(text[at]) {
+        at
+    } else if at > 0 && is_word_unit(text[at - 1]) {
+        at - 1
+    } else if let Some(i) = text[..at].iter().rposition(|u| is_word_unit(*u)) {
+        i
+    } else {
+        text[at..].iter().position(|u| is_word_unit(*u)).map(|i| at + i)?
+    };
+    let mut start = anchor;
+    while start > 0 && is_word_unit(text[start - 1]) {
+        start -= 1;
+    }
+    let mut end = anchor + 1;
+    while end < text.len() && is_word_unit(text[end]) {
+        end += 1;
+    }
+    Some((start, end))
+}
+
+fn select_word(m: &mut Machine) {
+    let (this, _sel, _sender): (Id, Sel, Id) = m.args();
+    let u = units(&text_of(m, this));
+    let (at, _) = selection(m, this);
+    if let Some((a, b)) = word_at(&u, at as usize) {
+        set_selection(m, this, a as u32, (b - a) as u32);
+    }
+}
+
+fn pasteboard_has_string(m: &mut Machine) -> bool {
+    let board = super::pasteboard::general(m);
+    msg(m, board, "string", &[]) != NIL
+}
+
+fn can_perform(m: &mut Machine) {
+    let (this, _sel, action, _sender): (Id, Sel, Sel, Id) = m.args();
+    let name = objc::sel_name(m, action);
+    let len = utf16_len(&text_of(m, this));
+    let (_, selected) = selection(m, this);
+    let editable = is_editable_input(m, this);
+    let secure = is_secure_input(m, this);
+    let r = match name.as_str() {
+        "cut:" => editable && !secure && selected > 0,
+        "copy:" => !secure && selected > 0,
+        "paste:" => editable && pasteboard_has_string(m),
+        "select:" => len > 0 && selected == 0,
+        "selectAll:" => len > 0 && selected < len,
+        _ => {
+            let cls = objc::isa(m, this);
+            m.objc.lookup_imp(cls, action).is_some()
+        }
+    };
+    m.ret_bool(r);
+}
+
 fn range_start(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = match span(m, this) {
@@ -340,6 +401,8 @@ pub const TEXT_INPUT: &[(&str, crate::HostFn)] = &[
     ("cut:", cut),
     ("paste:", paste),
     ("selectAll:", select_all),
+    ("select:", select_word),
+    ("canPerformAction:withSender:", can_perform),
 ];
 
 pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
@@ -418,5 +481,52 @@ two");
         assert_eq!(first.x, second.x);
         assert_eq!(second.y, first.y + first.h);
         assert!(second.w > 0.0);
+    }
+
+    #[test]
+    fn words_around_the_caret() {
+        let t = units("hello, big world");
+        assert_eq!(word_at(&t, 2), Some((0, 5)));
+        assert_eq!(word_at(&t, 5), Some((0, 5)));
+        assert_eq!(word_at(&t, 6), Some((0, 5)));
+        assert_eq!(word_at(&t, 16), Some((11, 16)));
+        assert_eq!(word_at(&units("  ab"), 0), Some((2, 4)));
+        assert_eq!(word_at(&units(" , "), 1), None);
+    }
+
+    fn selected(b: &mut crate::testbench::Bench, v: Id) -> (u32, u32) {
+        let out = b.alloc(8);
+        let sel = objc::sel(&mut b.m, "selectedRange");
+        objc::msg_send_stret(&mut b.m, out, v, sel, &[]);
+        (b.read_u32(out), b.read_u32(out + 4))
+    }
+
+    #[test]
+    fn select_picks_the_word_and_edit_actions_follow_the_selection() {
+        let mut b = crate::testbench::Bench::new();
+        let view = b.class_msg("UITextView", "alloc", &[]);
+        let view = b.msg(view, "initWithFrame:", &[0, 0, 200f32.to_bits(), 200f32.to_bits()]);
+        let text = b.string("hello brave world");
+        b.msg(view, "setText:", &[text]);
+        b.msg(view, "setSelectedRange:", &[8, 0]);
+        let can = |b: &mut crate::testbench::Bench, action: &str| {
+            let s = objc::sel(&mut b.m, action);
+            b.msg(view, "canPerformAction:withSender:", &[s, NIL]) & 0xff != 0
+        };
+        assert!(can(&mut b, "select:"));
+        assert!(!can(&mut b, "copy:"));
+        assert!(!can(&mut b, "cut:"));
+        b.msg(view, "select:", &[NIL]);
+        assert_eq!(selected(&mut b, view), (6, 5));
+        assert!(!can(&mut b, "select:"));
+        assert!(can(&mut b, "copy:"));
+        assert!(can(&mut b, "cut:"));
+        assert!(can(&mut b, "selectAll:"));
+        b.msg(view, "selectAll:", &[NIL]);
+        assert!(!can(&mut b, "selectAll:"));
+        b.msg(view, "setEditable:", &[0]);
+        assert!(!can(&mut b, "cut:"));
+        assert!(!can(&mut b, "paste:"));
+        assert!(!can(&mut b, "undefinedAction:"));
     }
 }

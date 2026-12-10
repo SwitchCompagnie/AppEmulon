@@ -630,11 +630,32 @@ fn sheet_dealloc(m: &mut Machine) {
     call_view(m, this, "dealloc", &[]);
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ImagePickerData {
     source: i32,
     allows_editing: bool,
     media_types: Id,
+    #[serde(default = "default_video_quality")]
+    video_quality: i32,
+    #[serde(default = "default_video_maximum")]
+    video_maximum: f64,
+}
+
+const QUALITY_MEDIUM: i32 = 1;
+const DEFAULT_VIDEO_MAXIMUM: f64 = 600.0;
+
+fn default_video_quality() -> i32 {
+    QUALITY_MEDIUM
+}
+
+fn default_video_maximum() -> f64 {
+    DEFAULT_VIDEO_MAXIMUM
+}
+
+impl Default for ImagePickerData {
+    fn default() -> Self {
+        ImagePickerData { source: 0, allows_editing: false, media_types: NIL, video_quality: QUALITY_MEDIUM, video_maximum: DEFAULT_VIDEO_MAXIMUM }
+    }
 }
 
 fn image_picker(m: &mut Machine, v: Id) -> &mut ImagePickerData {
@@ -716,6 +737,28 @@ fn ip_set_media_types(m: &mut Machine) {
     let v = if v == NIL { NIL } else { msg(m, v, "copy", &[]) };
     let old = std::mem::replace(&mut image_picker(m, this).media_types, v);
     objc::release(m, old);
+}
+
+fn ip_video_quality(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = image_picker(m, this).video_quality;
+    m.ret_i32(r);
+}
+
+fn ip_set_video_quality(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    image_picker(m, this).video_quality = v;
+}
+
+fn ip_video_maximum(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = image_picker(m, this).video_maximum;
+    m.ret_f64(r);
+}
+
+fn ip_set_video_maximum(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f64) = m.args();
+    image_picker(m, this).video_maximum = v;
 }
 
 fn ip_init(m: &mut Machine) {
@@ -858,6 +901,10 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setAllowsImageEditing:", ip_set_allows_editing),
             ("mediaTypes", ip_media_types),
             ("setMediaTypes:", ip_set_media_types),
+            ("videoQuality", ip_video_quality),
+            ("setVideoQuality:", ip_set_video_quality),
+            ("videoMaximumDuration", ip_video_maximum),
+            ("setVideoMaximumDuration:", ip_set_video_maximum),
             ("cameraDevice", ip_camera_only),
             ("setCameraDevice:", ip_camera_only),
             ("cameraCaptureMode", ip_camera_only),
@@ -875,4 +922,17 @@ pub const CLASSES: &[ClassTemplate] = &[
     },
 ];
 
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
 
+    #[test]
+    fn video_quality_defaults_to_medium_and_round_trips() {
+        let mut b = Bench::new();
+        let p = b.class_msg("UIImagePickerController", "alloc", &[]);
+        let p = b.msg(p, "init", &[]);
+        assert_eq!(b.msg(p, "videoQuality", &[]), 1);
+        b.msg(p, "setVideoQuality:", &[0]);
+        assert_eq!(b.msg(p, "videoQuality", &[]), 0);
+    }
+}

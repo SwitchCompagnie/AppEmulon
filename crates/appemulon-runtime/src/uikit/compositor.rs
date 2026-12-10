@@ -6,6 +6,7 @@ use crate::gles::host_gl;
 use crate::objc::{self, Id, NIL};
 use crate::Machine;
 use appemulon_host::gl;
+use std::cell::Cell;
 use std::collections::HashMap;
 
 const VS: &str = "attribute vec2 a_pos; attribute vec2 a_uv; varying vec2 v_uv; void main() { v_uv = a_uv; gl_Position = vec4(a_pos, 0.0, 1.0); }";
@@ -69,6 +70,29 @@ pub struct Compositor {
     last_frame_size: (u32, u32),
     #[serde(skip)]
     transition_shots: HashMap<Id, (u32, [i32; 4], (u32, u32))>,
+    #[serde(skip)]
+    tint: Option<[f32; 4]>,
+    #[serde(skip)]
+    time_shift: f64,
+    #[serde(skip)]
+    groups: Vec<(u32, u32, (u32, u32))>,
+    #[serde(skip)]
+    group_depth: usize,
+    #[serde(skip)]
+    drawn: Cell<Option<[f32; 4]>>,
+}
+
+pub fn time_shift(m: &Machine) -> f64 {
+    m.fw.uikit.compositor.time_shift
+}
+
+fn track(c: &Compositor, data: &[f32; 16]) {
+    let mut b = c.drawn.get().unwrap_or([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
+    for i in 0..4 {
+        let (x, y) = (data[i * 4], data[i * 4 + 1]);
+        b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+    }
+    c.drawn.set(Some(b));
 }
 
 unsafe fn compile(g: &gl::Gles2, kind: u32, src: &str) -> u32 {
@@ -388,7 +412,7 @@ fn to_px(m: &Machine, mx: &Affine, x: f32, y: f32, px: (f32, f32)) -> (f32, f32)
     (wx / dw * px.0, px.1 - wy / dh * px.1)
 }
 
-fn draw_shot(m: &Machine, shot: (u32, [i32; 4], (u32, u32)), offset: (f32, f32), alpha: f32, px: (f32, f32)) {
+fn draw_shot(m: &Machine, shot: (u32, [i32; 4], (u32, u32)), offset: (f32, f32), alpha: f32, px: (f32, f32), opaque: bool) {
     let (tex, bb, (fw, fh)) = shot;
     if fw == 0 || fh == 0 || alpha <= 0.0 {
         return;
@@ -404,12 +428,13 @@ fn draw_shot(m: &Machine, shot: (u32, [i32; 4], (u32, u32)), offset: (f32, f32),
         data[i * 4 + 3] = *v;
     }
     let c = &m.fw.uikit.compositor;
+    track(c, &data);
     let color = [alpha, alpha, alpha, alpha];
     let g = host_gl(m);
     unsafe {
         g.BufferData(gl::ARRAY_BUFFER, 64, data.as_ptr().cast(), gl::STREAM_DRAW);
         g.Uniform4fv(c.u_color, 1, color.as_ptr());
-        g.Uniform1f(c.u_opaque, 1.0);
+        g.Uniform1f(c.u_opaque, if opaque { 1.0 } else { 0.0 });
         g.BindTexture(gl::TEXTURE_2D, tex);
         g.DrawArrays(gl::TRIANGLE_STRIP, 0, 4);
     }
@@ -433,6 +458,11 @@ fn quad(m: &Machine, mx: &Affine, r: Rect, tex: u32, color: [f32; 4], uv: [f32; 
         data[i * 4 + 2] = *u;
         data[i * 4 + 3] = *v;
     }
+    track(c, &data);
+    let color = match c.tint {
+        Some(t) => [color[0] * t[0], color[1] * t[1], color[2] * t[2], color[3] * t[3]],
+        None => color,
+    };
     let g = host_gl(m);
     unsafe {
         g.BufferData(gl::ARRAY_BUFFER, 64, data.as_ptr().cast(), gl::STREAM_DRAW);
@@ -498,6 +528,111 @@ fn apply_clip(m: &Machine, clip: Option<[i32; 4]>) {
             None => g.Disable(gl::SCISSOR_TEST),
         }
     }
+}
+
+fn group_target(m: &mut Machine, depth: usize, w: u32, h: u32) -> u32 {
+    let existing = m.fw.uikit.compositor.groups.get(depth).copied();
+    if let Some((fbo, _, size)) = existing {
+        if size == (w, h) {
+            return fbo;
+        }
+    }
+    let g = host_gl(m);
+    let (fbo, tex) = unsafe {
+        let (mut fbo, mut tex) = existing.map(|(f, t, _)| (f, t)).unwrap_or((0, 0));
+        if tex == 0 {
+            tex = appemulon_host::reserved_texture(g);
+            g.GenFramebuffers(1, &mut fbo);
+        }
+        g.BindTexture(gl::TEXTURE_2D, tex);
+        g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA8 as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, std::ptr::null());
+        set_filters(g);
+        g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, fbo);
+        g.FramebufferTexture2D(gl::DRAW_FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, tex, 0);
+        (fbo, tex)
+    };
+    let groups = &mut m.fw.uikit.compositor.groups;
+    if depth < groups.len() {
+        groups[depth] = (fbo, tex, (w, h));
+    } else {
+        groups.push((fbo, tex, (w, h)));
+    }
+    fbo
+}
+
+fn current_target(m: &mut Machine) -> u32 {
+    let depth = m.fw.uikit.compositor.group_depth;
+    if depth == 0 {
+        super::game_framebuffer(m)
+    } else {
+        m.fw.uikit.compositor.groups[depth - 1].0
+    }
+}
+
+struct Group {
+    outer: Option<[f32; 4]>,
+}
+
+fn begin_group(m: &mut Machine, clip: Option<[i32; 4]>, px: (f32, f32)) -> Option<Group> {
+    let (w, h) = (px.0 as u32, px.1 as u32);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let depth = m.fw.uikit.compositor.group_depth;
+    let fbo = group_target(m, depth, w, h);
+    let g = host_gl(m);
+    unsafe {
+        g.BindFramebuffer(gl::DRAW_FRAMEBUFFER, fbo);
+        g.Disable(gl::SCISSOR_TEST);
+        g.ClearColor(0.0, 0.0, 0.0, 0.0);
+        g.Clear(gl::COLOR_BUFFER_BIT);
+    }
+    apply_clip(m, clip);
+    let c = &mut m.fw.uikit.compositor;
+    c.group_depth += 1;
+    Some(Group { outer: c.drawn.replace(None) })
+}
+
+fn end_group(m: &mut Machine, group: Group, alpha: f32, clip: Option<[i32; 4]>, px: (f32, f32)) {
+    let c = &mut m.fw.uikit.compositor;
+    c.group_depth -= 1;
+    let (_, tex, size) = c.groups[c.group_depth];
+    let inner = c.drawn.replace(group.outer);
+    let fb = current_target(m);
+    unsafe { host_gl(m).BindFramebuffer(gl::DRAW_FRAMEBUFFER, fb) };
+    let Some(b) = inner else { return };
+    let to_px = |v: f32, len: f32| (v + 1.0) / 2.0 * len;
+    let bbox = [
+        to_px(b[0], px.0).floor().max(0.0) as i32,
+        to_px(b[1], px.1).floor().max(0.0) as i32,
+        to_px(b[2], px.0).ceil().min(px.0) as i32,
+        to_px(b[3], px.1).ceil().min(px.1) as i32,
+    ];
+    if bbox[0] >= bbox[2] || bbox[1] >= bbox[3] {
+        return;
+    }
+    apply_clip(m, clip);
+    draw_shot(m, (tex, bbox, size), (0.0, 0.0), alpha, px, false);
+}
+
+fn replicate(m: &mut Machine, r: &super::replicator::Instances, mx: &Affine, mut f: impl FnMut(&mut Machine, &Affine)) {
+    let (saved_tint, saved_shift) = (m.fw.uikit.compositor.tint, m.fw.uikit.compositor.time_shift);
+    let mut acc = Affine::IDENTITY;
+    for k in 0..r.count {
+        let t = r.tint_of(k);
+        if t[3] > 0.0 {
+            let tint = match saved_tint {
+                Some(o) => [o[0] * t[0], o[1] * t[1], o[2] * t[2], o[3] * t[3]],
+                None => t,
+            };
+            m.fw.uikit.compositor.tint = Some(tint);
+            m.fw.uikit.compositor.time_shift = saved_shift + r.delay * k as f64;
+            f(m, &acc.concat(mx));
+        }
+        acc = acc.concat(&r.step);
+    }
+    m.fw.uikit.compositor.tint = saved_tint;
+    m.fw.uikit.compositor.time_shift = saved_shift;
 }
 
 struct Snapshot {
@@ -569,17 +704,21 @@ fn draw_view(m: &mut Machine, v: Id, parent: &Affine, alpha: f32, clip: Option<[
         match t.kind {
             0 => after_shot = Some((shot, (0.0, 0.0), (1.0 - p) * alpha)),
             1 => {
-                draw_shot(m, shot, (0.0, 0.0), alpha, px);
+                draw_shot(m, shot, (0.0, 0.0), alpha, px, true);
                 mx = Affine::translate(vx * (1.0 - p), vy * (1.0 - p)).concat(&mx);
             }
             2 => {
-                draw_shot(m, shot, (-pvx * p, -pvy * p), alpha, px);
+                draw_shot(m, shot, (-pvx * p, -pvy * p), alpha, px, true);
                 mx = Affine::translate(vx * (1.0 - p), vy * (1.0 - p)).concat(&mx);
             }
             _ => after_shot = Some((shot, (-pvx * p, -pvy * p), alpha)),
         }
     }
     let geom = super::layer::geom(m, s.layer).cloned();
+    let has_children = !s.subviews.is_empty() || geom.as_ref().is_some_and(|g| !g.sublayers.is_empty());
+    let group = if s.alpha < 1.0 && has_children && super::layer::allows_group_opacity(m, s.layer) { begin_group(m, clip, px) } else { None };
+    let outer_alpha = a;
+    let a = if group.is_some() { 1.0 } else { a };
     let facing = geom.as_ref().is_none_or(|g| g.double_sided || mx.a * mx.d - mx.b * mx.c >= 0.0);
     if facing {
         draw_view_content(m, v, &s, &mx, a);
@@ -602,23 +741,32 @@ fn draw_view(m: &mut Machine, v: Id, parent: &Affine, alpha: f32, clip: Option<[
         }
     }
     extra.sort_by(|x, y| x.2.total_cmp(&y.2));
-    let count = s.subviews.len();
-    for (i, sub) in s.subviews.into_iter().enumerate() {
-        for (l, pos, _) in extra.clone() {
-            if pos == i {
-                draw_layer(m, l, &mx, a, child_clip, px, 0);
-            }
-        }
-        draw_view(m, sub, &mx, a, child_clip, px);
+    match super::replicator::instances(m, s.layer, b) {
+        Some(r) => replicate(m, &r, &mx, |m, mx| draw_view_children(m, &s.subviews, &extra, mx, a, child_clip, px)),
+        None => draw_view_children(m, &s.subviews, &extra, &mx, a, child_clip, px),
     }
-    for (l, pos, _) in extra {
-        if pos >= count {
-            draw_layer(m, l, &mx, a, child_clip, px, 0);
-        }
+    if let Some(gr) = group {
+        end_group(m, gr, outer_alpha, clip, px);
     }
     if let Some((shot, offset, shot_alpha)) = after_shot {
         apply_clip(m, clip);
-        draw_shot(m, shot, offset, shot_alpha, px);
+        draw_shot(m, shot, offset, shot_alpha, px, true);
+    }
+}
+
+fn draw_view_children(m: &mut Machine, subviews: &[Id], extra: &[(Id, usize, f32)], mx: &Affine, a: f32, clip: Option<[i32; 4]>, px: (f32, f32)) {
+    for (i, sub) in subviews.iter().enumerate() {
+        for (l, pos, _) in extra {
+            if *pos == i {
+                draw_layer(m, *l, mx, a, clip, px, 0);
+            }
+        }
+        draw_view(m, *sub, mx, a, clip, px);
+    }
+    for (l, pos, _) in extra {
+        if *pos >= subviews.len() {
+            draw_layer(m, *l, mx, a, clip, px, 0);
+        }
     }
 }
 
@@ -850,6 +998,9 @@ fn draw_layer(m: &mut Machine, layer: Id, parent: &Affine, alpha: f32, clip: Opt
     let local = Affine::translate(-(b.x + g.anchor.x * b.w), -(b.y + g.anchor.y * b.h)).concat(&g.transform).concat(&Affine::translate(g.position.x, g.position.y));
     let mx = local.concat(parent);
     apply_clip(m, clip);
+    let group = if g.opacity < 1.0 && !g.sublayers.is_empty() && super::layer::allows_group_opacity(m, layer) { begin_group(m, clip, px) } else { None };
+    let outer_alpha = a;
+    let a = if group.is_some() { 1.0 } else { a };
     let facing = g.double_sided || mx.a * mx.d - mx.b * mx.c >= 0.0;
     if facing {
         draw_layer_content(m, layer, &g, &mx, a, clip);
@@ -865,8 +1016,17 @@ fn draw_layer(m: &mut Machine, layer: Id, parent: &Affine, alpha: f32, clip: Opt
         subs.push((*l, z));
     }
     subs.sort_by(|x, y| x.1.total_cmp(&y.1));
-    for (l, _) in subs {
-        draw_layer(m, l, &mx, a, child_clip, px, depth + 1);
+    let draw_subs = |m: &mut Machine, mx: &Affine| {
+        for (l, _) in &subs {
+            draw_layer(m, *l, mx, a, child_clip, px, depth + 1);
+        }
+    };
+    match super::replicator::instances(m, layer, b) {
+        Some(r) => replicate(m, &r, &mx, draw_subs),
+        None => draw_subs(m, &mx),
+    }
+    if let Some(gr) = group {
+        end_group(m, gr, outer_alpha, clip, px);
     }
 }
 
@@ -1311,5 +1471,40 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert_eq!(s[0].0, Rect::new(0.0, 0.0, 5.0, 10.0));
         assert_eq!(s[1].0, Rect::new(5.0, 0.0, 5.0, 10.0));
+    }
+
+    #[test]
+    fn replication_accumulates_the_step_tint_and_delay() {
+        let mut b = crate::testbench::Bench::new();
+        let r = super::super::replicator::Instances {
+            count: 3,
+            step: Affine::translate(10.0, 0.0),
+            delay: 0.5,
+            color: [1.0, 1.0, 1.0, 1.0],
+            offsets: [0.0, -0.5, 0.0, -0.25],
+        };
+        let mut seen = Vec::new();
+        replicate(&mut b.m, &r, &Affine::translate(0.0, 7.0), |m, mx| {
+            let c = &m.fw.uikit.compositor;
+            seen.push((mx.apply(0.0, 0.0), c.tint, c.time_shift));
+        });
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[0], ((0.0, 7.0), Some([1.0, 1.0, 1.0, 1.0]), 0.0));
+        assert_eq!(seen[1].0, (10.0, 7.0));
+        assert_eq!(seen[1].2, 0.5);
+        assert_eq!(seen[2].0, (20.0, 7.0));
+        assert_eq!(seen[2].1, Some([0.5, 0.0, 0.5, 0.5]));
+        assert_eq!(seen[2].2, 1.0);
+        assert_eq!(b.m.fw.uikit.compositor.tint, None);
+        assert_eq!(time_shift(&b.m), 0.0);
+    }
+
+    #[test]
+    fn drawn_bounds_cover_every_tracked_quad() {
+        let c = Compositor::default();
+        let quad_at = |x0: f32, y0: f32, x1: f32, y1: f32| [x0, y0, 0.0, 0.0, x1, y0, 0.0, 0.0, x0, y1, 0.0, 0.0, x1, y1, 0.0, 0.0];
+        track(&c, &quad_at(-0.5, -0.5, 0.0, 0.0));
+        track(&c, &quad_at(0.25, -0.75, 0.5, 0.1));
+        assert_eq!(c.drawn.get(), Some([-0.5, -0.75, 0.5, 0.1]));
     }
 }

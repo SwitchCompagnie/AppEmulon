@@ -277,6 +277,37 @@ pub fn measure(text: &str, size: f32, bold: bool) -> Option<(f32, f32)> {
     Some((w, h))
 }
 
+pub fn advances(units: &[u16], size: f32, bold: bool) -> Vec<f32> {
+    let face = font_data(bold).and_then(|d| ttf_parser::Face::parse(d, 0).ok());
+    let mut out = vec![0.0; units.len()];
+    let mut i = 0;
+    for r in char::decode_utf16(units.iter().copied()) {
+        let (ch, n) = match r {
+            Ok(c) => (c, c.len_utf16()),
+            Err(_) => ('\u{fffd}', 1),
+        };
+        let ch = if ch == '\t' { ' ' } else { ch };
+        if !ch.is_control() {
+            out[i] = match &face {
+                Some(face) => {
+                    let (f, gid) = glyph_for(face, ch);
+                    f.glyph_hor_advance(gid).unwrap_or(0) as f32 * size / f.units_per_em() as f32
+                }
+                None => size * 0.5,
+            };
+        }
+        i += n;
+    }
+    out
+}
+
+pub fn ascent(size: f32, bold: bool) -> f32 {
+    font_data(bold)
+        .and_then(|d| ttf_parser::Face::parse(d, 0).ok())
+        .map(|f| f.ascender() as f32 * size / f.units_per_em() as f32)
+        .unwrap_or(size * 0.8)
+}
+
 pub fn render(text: &str, size: f32, bold: bool) -> Option<RenderedText> {
     let face = ttf_parser::Face::parse(font_data(bold)?, 0).ok()?;
     let scale = size / face.units_per_em() as f32;

@@ -5,7 +5,7 @@ use crate::objc::{Id, Sel, NIL};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-fn line_height(size: f32, bold: bool) -> f32 {
+pub fn line_height(size: f32, bold: bool) -> f32 {
     super::text::measure("Ag", size, bold).map(|x| x.1).unwrap_or(size * 1.2)
 }
 

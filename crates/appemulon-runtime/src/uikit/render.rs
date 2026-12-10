@@ -31,8 +31,24 @@ pub fn render_layer_tree(m: &mut Machine, ctx: Id, layer: Id, capture_gl: bool) 
     }
     cg::push_gstate(m, ctx);
     cg::multiply_alpha(m, ctx, alpha);
-    draw_tree(m, &pass, layer, 0);
+    draw_grouped(m, &pass, layer, alpha, 0);
     cg::pop_gstate(m, ctx);
+}
+
+fn draw_grouped(m: &mut Machine, pass: &Pass, layer: Id, alpha: f32, depth: u32) {
+    let group = alpha < 1.0 && has_children(m, layer) && super::layer::allows_group_opacity(m, layer);
+    if group {
+        cg::begin_transparency(m, pass.ctx);
+    }
+    draw_tree(m, pass, layer, depth);
+    if group {
+        cg::end_transparency(m, pass.ctx);
+    }
+}
+
+fn has_children(m: &Machine, layer: Id) -> bool {
+    let v = view_of(m, layer);
+    geom(m, layer).is_some_and(|g| !g.sublayers.is_empty()) || m.objc.host::<ViewData>(v).is_some_and(|d| !d.subviews.is_empty())
 }
 
 fn visibility(m: &Machine, layer: Id) -> Option<(bool, f32)> {
@@ -93,7 +109,7 @@ fn draw_tree(m: &mut Machine, pass: &Pass, layer: Id, depth: u32) {
         cg::push_gstate(m, pass.ctx);
         cg::concat_ctm_with(m, pass.ctx, local);
         cg::multiply_alpha(m, pass.ctx, alpha);
-        draw_tree(m, pass, sub, depth + 1);
+        draw_grouped(m, pass, sub, alpha, depth + 1);
         cg::pop_gstate(m, pass.ctx);
     }
     cg::pop_gstate(m, pass.ctx);
