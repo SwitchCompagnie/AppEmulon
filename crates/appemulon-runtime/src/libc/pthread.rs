@@ -10,6 +10,10 @@ pub struct PthreadState {
     pub tsd: HashMap<u32, GuestPtr>,
     pub cancel: HashMap<u32, (i32, i32)>,
     pub cancel_pending: std::collections::HashSet<u32>,
+    #[serde(default)]
+    pub exiting: HashMap<u32, u32>,
+    #[serde(default)]
+    pub cleanup_return: GuestPtr,
 }
 
 pub fn handle_for(m: &mut Machine, tid: u32) -> GuestPtr {
@@ -79,23 +83,59 @@ fn pthread_equal(m: &mut Machine) {
     m.ret_bool(a == b);
 }
 
-fn run_cleanup_handlers(m: &mut Machine) {
+fn exit_thread(m: &mut Machine, value: u32) {
     let tid = thread::current_id(m);
-    if tid == 0 {
+    if tid != 0 && m.guest_levels.is_empty() {
+        m.fw.libc.pthread.exiting.insert(tid, value);
+        let next = cleanup_return(m);
+        m.cpu.set_pc_with_thumb(next);
         return;
     }
-    let h = handle_for(m, tid);
+    if tid != 0 {
+        let h = handle_for(m, tid);
+        while let Some((routine, arg)) = pop_cleanup(m, h) {
+            m.call_guest(routine, &[arg]);
+        }
+    }
+    thread::finish_current(m, value);
+}
+
+fn pop_cleanup(m: &mut Machine, h: GuestPtr) -> Option<(GuestPtr, u32)> {
     loop {
         let rec = m.mem().read_u32(h + 4);
         if rec == 0 {
-            break;
+            return None;
         }
         let routine = m.mem().read_u32(rec);
         let arg = m.mem().read_u32(rec + 4);
         let next = m.mem().read_u32(rec + 8);
         m.mem_mut().write_u32(h + 4, next);
         if routine != 0 {
-            m.call_guest(routine, &[arg]);
+            return Some((routine, arg));
+        }
+    }
+}
+
+fn cleanup_return(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.pthread.cleanup_return == 0 {
+        m.fw.libc.pthread.cleanup_return = crate::dyld::host_fn_trampoline(m, "<pthread cleanup return>", continue_exit);
+    }
+    m.fw.libc.pthread.cleanup_return
+}
+
+fn continue_exit(m: &mut Machine) {
+    let tid = thread::current_id(m);
+    let h = handle_for(m, tid);
+    match pop_cleanup(m, h) {
+        Some((routine, arg)) => {
+            let back = cleanup_return(m);
+            m.cpu.set_reg(0, arg);
+            m.cpu.set_reg(14, back);
+            m.cpu.set_pc_with_thumb(routine);
+        }
+        None => {
+            let value = m.fw.libc.pthread.exiting.remove(&tid).unwrap_or(0);
+            thread::finish_current(m, value);
         }
     }
 }
@@ -108,14 +148,12 @@ pub fn cancel_requested(m: &Machine) -> bool {
 pub fn act_on_cancel(m: &mut Machine) {
     let tid = thread::current_id(m);
     m.fw.libc.pthread.cancel_pending.remove(&tid);
-    run_cleanup_handlers(m);
-    thread::finish_current(m, 1);
+    exit_thread(m, 1);
 }
 
 fn pthread_exit(m: &mut Machine) {
     let (v,): (u32,) = m.args();
-    run_cleanup_handlers(m);
-    thread::finish_current(m, v);
+    exit_thread(m, v);
 }
 
 fn pthread_cancel(m: &mut Machine) {
@@ -466,4 +504,62 @@ fn pthread_kill(m: &mut Machine) {
         return;
     }
     m.crash(&format!("pthread_kill with signal {sig} is not implemented yet (only signal 0 is)"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dyld::host_fn_trampoline;
+    use crate::testbench::Bench;
+    use std::cell::Cell;
+
+    thread_local! {
+        static CELLS: Cell<GuestPtr> = const { Cell::new(0) };
+        static RECORD: Cell<GuestPtr> = const { Cell::new(0) };
+    }
+
+    fn cleanup_waits_for_main(m: &mut Machine) {
+        let arg = m.cpu.reg(0);
+        let cells = CELLS.get();
+        if !thread::wait_until_held(m, "the test flag", move |m| m.mem().read_u32(cells) == 1, |_| Some(0)) {
+            return;
+        }
+        m.mem_mut().write_u32(cells + 4, arg);
+    }
+
+    fn start(m: &mut Machine) {
+        let tid = thread::current_id(m);
+        let h = handle_for(m, tid);
+        m.mem_mut().write_u32(h + 4, RECORD.get());
+        m.cpu.set_reg(0, 0x1234);
+        pthread_exit(m);
+    }
+
+    #[test]
+    fn cleanup_handlers_run_on_the_exiting_thread_and_may_block_on_the_main_thread() {
+        let mut b = Bench::new();
+        let cells = b.alloc(8);
+        b.write(cells, &[0; 8]);
+        CELLS.set(cells);
+        let routine = host_fn_trampoline(&mut b.m, "<test cleanup>", cleanup_waits_for_main);
+        let rec = b.alloc(12);
+        b.write(rec, &[routine.to_le_bytes(), 0x55u32.to_le_bytes(), [0; 4]].concat());
+        RECORD.set(rec);
+        let entry = host_fn_trampoline(&mut b.m, "<test exiting thread>", start);
+        let tid = thread::spawn(&mut b.m, entry, &[], 0);
+        let finished = |b: &Bench| b.m.threads.list.iter().find(|t| t.id == tid).map(|t| (t.finished, t.exit_value));
+        for _ in 0..20 {
+            thread::run_ready_threads(&mut b.m);
+        }
+        assert_eq!(finished(&b), Some((false, 0)));
+        assert_eq!(b.read_u32(cells + 4), 0);
+        b.write(cells, &1u32.to_le_bytes());
+        let started = std::time::Instant::now();
+        while finished(&b) != Some((true, 0x1234)) && started.elapsed() < std::time::Duration::from_secs(5) {
+            thread::run_ready_threads(&mut b.m);
+        }
+        assert_eq!(finished(&b), Some((true, 0x1234)));
+        assert_eq!(b.read_u32(cells + 4), 0x55);
+        assert!(b.m.fw.libc.pthread.exiting.is_empty());
+    }
 }
