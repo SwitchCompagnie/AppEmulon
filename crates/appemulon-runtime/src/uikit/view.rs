@@ -979,7 +979,11 @@ fn window_add_subview(m: &mut Machine) {
         m.fw.uikit.rotating_windows.insert(this, vc);
         let o = m.fw.uikit.status_bar_orientation;
         if !super::orientation::adopt_supported(m, vc, this) && o != 1 && super::controller::supports(m, vc, o) {
-            super::controller::fit_to_window(m, vc, this);
+            if super::device::os_at_least(m, 8) {
+                super::controller::fit_to_window(m, vc, this);
+            } else {
+                super::orientation::rotate_controller(m, vc, this, 1, o);
+            }
         }
         super::controller::appear(m, vc, true, false);
     }
@@ -1792,5 +1796,41 @@ mod tests {
         b.msg(v, "setFrame:", &[0, 0, 100f32.to_bits(), 60f32.to_bits()]);
         assert_eq!(bounds_of(&b.m, v), Rect::new(0.0, 0.0, 50.0, 30.0));
         assert_eq!(frame(&mut b, v), Rect::new(0.0, 0.0, 100.0, 60.0));
+    }
+
+    fn counting_imp(b: &mut Bench, cell: u32) -> u32 {
+        crate::libc::thumb_code(&mut b.m, &[0x4902, 0x680a, 0x3201, 0x600a, 0x4770, 0xbf00, cell as u16, (cell >> 16) as u16])
+    }
+
+    #[test]
+    fn the_first_controller_view_added_to_a_landscape_window_gets_rotation_callbacks() {
+        let mut b = Bench::new();
+        b.m.fw.uikit.status_bar_orientation = 3;
+        b.m.fw.uikit.status_bar_hidden = true;
+        let cells = b.alloc(8);
+        b.write(cells, &[0; 8]);
+        let base = b.cstr("UIViewController");
+        let base = b.call_u32("_objc_getClass", &[base]);
+        let name = b.cstr("BenchRotatingController");
+        let cls = b.call_u32("_objc_allocateClassPair", &[base, name, 0]);
+        let yes = crate::libc::thumb_code(&mut b.m, &[0x2001, 0x4770]);
+        let will = counting_imp(&mut b, cells);
+        let did = counting_imp(&mut b, cells + 4);
+        for (sel, imp, types) in [("shouldAutorotateToInterfaceOrientation:", yes, "c12@0:4i8"), ("willRotateToInterfaceOrientation:duration:", will, "v20@0:4i8d12"), ("didRotateFromInterfaceOrientation:", did, "v12@0:4i8")] {
+            let s = objc::sel(&mut b.m, sel);
+            let t = b.cstr(types);
+            b.call_u32("_class_addMethod", &[cls, s, imp, t]);
+        }
+        b.call_u32("_objc_registerClassPair", &[cls]);
+        let vc = b.class_msg("BenchRotatingController", "new", &[]);
+        let screen = super::super::screen_bounds();
+        let win = b.class_msg("UIWindow", "alloc", &[]);
+        let win = b.msg(win, "initWithFrame:", &[0, 0, screen.w.to_bits(), screen.h.to_bits()]);
+        let v = b.msg(vc, "view", &[]);
+        b.msg(win, "addSubview:", &[v]);
+        assert_eq!((b.read_u32(cells), b.read_u32(cells + 4)), (1, 1));
+        let r = bounds_of(&mut b.m, v);
+        assert_eq!((r.w, r.h), (screen.h, screen.w));
+        assert_eq!(b.msg(vc, "interfaceOrientation", &[]), 3);
     }
 }

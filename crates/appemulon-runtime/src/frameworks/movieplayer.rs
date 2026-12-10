@@ -25,6 +25,8 @@ pub struct MovieData {
     repeat_mode: i32,
     view: Id,
     background: Id,
+    #[serde(default)]
+    content: Id,
     autoplay: bool,
     fullscreen: bool,
     app_session: bool,
@@ -70,6 +72,7 @@ fn movie(m: &mut Machine, this: Id) -> &mut MovieData {
                 repeat_mode: 0,
                 view: NIL,
                 background: NIL,
+                content: NIL,
                 autoplay: true,
                 fullscreen: false,
                 app_session: true,
@@ -337,9 +340,21 @@ fn ensure_view(m: &mut Machine, this: Id) -> Id {
         let v = msg(m, v, "initWithFrame:", &rect_words(0.0, 0.0, b.w, b.h));
         let black = msg_class(m, "UIColor", "blackColor", &[]);
         msg(m, v, "setBackgroundColor:", &[black]);
-        movie(m, this).view = v;
+        let content = msg_class(m, "UIView", "alloc", &[]);
+        let content = msg(m, content, "initWithFrame:", &rect_words(0.0, 0.0, b.w, b.h));
+        msg(m, content, "setAutoresizingMask:", &[18]);
+        msg(m, content, "setUserInteractionEnabled:", &[0]);
+        msg(m, v, "addSubview:", &[content]);
+        let d = movie(m, this);
+        d.view = v;
+        d.content = content;
     }
     movie(m, this).view
+}
+
+fn content_view(m: &mut Machine, this: Id) -> Id {
+    ensure_view(m, this);
+    movie(m, this).content
 }
 
 fn present(m: &mut Machine, this: Id) {
@@ -502,7 +517,7 @@ fn tick_one(m: &mut Machine, this: Id) {
         _ => 1,
     };
     let end_time = movie(m, this).end_time;
-    let view = ensure_view(m, this);
+    let view = content_view(m, this);
     let Some(mut p) = movie(m, this).playback.take() else { return };
     let mut fresh = false;
     if let Some(v) = p.video.as_mut() {
@@ -597,7 +612,7 @@ fn release_playback(m: &mut Machine, this: Id) {
     if let Some(id) = voice {
         super::audio::mixer(m).remove(id);
     }
-    let v = movie(m, this).view;
+    let v = movie(m, this).content;
     if v != NIL {
         crate::uikit::compositor::forget_video(m, v);
     }
@@ -765,9 +780,18 @@ fn pause(m: &mut Machine) {
 fn stop(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if movie(m, this).playback.is_some() {
+        let active = movie(m, this).state != 0;
         halt(m, this, 0);
         dismiss(m, this);
+        if active {
+            crate::foundation::runloop::send_later(m, this, "_reportPlaybackEnded", &[], &[]);
+        }
     }
+}
+
+fn report_playback_ended(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    finish(m, this, 0, NIL);
 }
 
 fn playback_state(m: &mut Machine) {
@@ -936,7 +960,7 @@ fn dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     release_playback(m, this);
     if let Some(d) = m.objc.host::<MovieData>(this) {
-        let all = [d.url, d.view, d.background];
+        let all = [d.url, d.view, d.background, d.content];
         crate::foundation::util::release_all(m, &all);
     }
     free_object(m, this);
@@ -952,6 +976,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("orientation", orientation),
         ("_preloadContent", preload_content),
         ("_reportLoadFailure:", report_load_failure),
+        ("_reportPlaybackEnded", report_playback_ended),
         ("contentURL", content_url),
         ("setContentURL:", set_content_url),
         ("movieControlMode", control_mode),
@@ -1007,6 +1032,7 @@ ClassTemplate { name: "MPVideoView", superclass: Some("UIView"), class_methods: 
 
 #[cfg(test)]
 mod tests {
+    use super::movie;
     use crate::testbench::Bench;
 
     #[test]
@@ -1033,9 +1059,7 @@ mod tests {
         crate::foundation::runloop::run_due(&mut b.m);
     }
 
-    #[test]
-    fn load_failures_finish_playback_once_from_the_run_loop() {
-        let mut b = Bench::new();
+    fn finish_watcher(b: &mut Bench) -> (u32, u32) {
         let base = b.cstr("NSObject");
         let base = b.call_u32("_objc_getClass", &[base]);
         let name = b.cstr("BenchMovieWatcher");
@@ -1048,7 +1072,104 @@ mod tests {
         let types = b.cstr("v12@0:4@8");
         b.call_u32("_class_addMethod", &[cls, s, imp, types]);
         b.call_u32("_objc_registerClassPair", &[cls]);
-        let watcher = b.class_msg("BenchMovieWatcher", "new", &[]);
+        (b.class_msg("BenchMovieWatcher", "new", &[]), s)
+    }
+
+    fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn pcm_movie(frames: u32, rate: u32) -> Vec<u8> {
+        let table = |entries: &[&[u32]]| -> Vec<u8> {
+            let mut v = vec![0u8; 4];
+            v.extend((entries.len() as u32).to_be_bytes());
+            for e in entries {
+                for x in *e {
+                    v.extend(x.to_be_bytes());
+                }
+            }
+            v
+        };
+        let mut entry = vec![0u8; 28];
+        entry[16..18].copy_from_slice(&1u16.to_be_bytes());
+        entry[18..20].copy_from_slice(&8u16.to_be_bytes());
+        entry[24..28].copy_from_slice(&(rate << 16).to_be_bytes());
+        let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1];
+        stsd.extend(atom(b"sowt", &entry));
+        let mut stsz = vec![0u8; 4];
+        stsz.extend(1u32.to_be_bytes());
+        stsz.extend(frames.to_be_bytes());
+        let mdat_offset = 8u32;
+        let stbl = [atom(b"stsd", &stsd), atom(b"stts", &table(&[&[frames, 1]])), atom(b"stsc", &table(&[&[1, frames, 1]])), atom(b"stsz", &stsz), atom(b"stco", &table(&[&[mdat_offset + 8]]))].concat();
+        let mut hdlr = vec![0u8; 8];
+        hdlr.extend_from_slice(b"soun");
+        hdlr.extend([0u8; 12]);
+        let mut mdhd = vec![0u8; 12];
+        mdhd.extend(rate.to_be_bytes());
+        mdhd.extend(frames.to_be_bytes());
+        let mdia = [atom(b"mdhd", &mdhd), atom(b"hdlr", &hdlr), atom(b"minf", &atom(b"stbl", &stbl))].concat();
+        let mut file = atom(b"wide", &[]);
+        file.extend(atom(b"mdat", &vec![0x40u8; frames as usize]));
+        file.extend(atom(b"moov", &atom(b"trak", &atom(b"mdia", &mdia))));
+        file
+    }
+
+    #[test]
+    fn the_background_view_stays_behind_the_movie_content() {
+        let mut b = Bench::new();
+        let p = b.class_msg("MPMoviePlayerController", "new", &[]);
+        let v = b.msg(p, "view", &[]);
+        let bg = b.msg(p, "backgroundView", &[]);
+        let overlay = b.class_msg("UIView", "new", &[]);
+        b.msg(v, "addSubview:", &[overlay]);
+        let subs = b.msg(v, "subviews", &[]);
+        assert_eq!(b.msg(subs, "count", &[]), 3);
+        assert_eq!(b.msg(subs, "objectAtIndex:", &[0]), bg);
+        let content = b.msg(subs, "objectAtIndex:", &[1]);
+        assert_eq!(content, movie(&mut b.m, p).content);
+        assert_eq!(b.msg(content, "isUserInteractionEnabled", &[]) & 0xff, 0);
+        assert_eq!(b.msg(subs, "objectAtIndex:", &[2]), overlay);
+    }
+
+    #[test]
+    fn stopping_an_active_movie_finishes_playback_from_the_run_loop() {
+        let mut b = Bench::new();
+        let (watcher, s) = finish_watcher(&mut b);
+        let dir = b.call_u32("_NSTemporaryDirectory", &[]);
+        let name = b.string("clip.mov");
+        let path = b.msg(dir, "stringByAppendingPathComponent:", &[name]);
+        let data = b.data(&pcm_movie(8000, 8000));
+        assert_eq!(b.msg(data, "writeToFile:atomically:", &[path, 1]) & 0xff, 1);
+        let url = b.class_msg("NSURL", "fileURLWithPath:", &[path]);
+        let p = b.class_msg("MPMoviePlayerController", "alloc", &[]);
+        let p = b.msg(p, "initWithContentURL:", &[url]);
+        b.msg(p, "setShouldAutoplay:", &[0]);
+        let center = b.class_msg("NSNotificationCenter", "defaultCenter", &[]);
+        let note = b.string("MPMoviePlayerPlaybackDidFinishNotification");
+        b.msg(center, "addObserver:selector:name:object:", &[watcher, s, note, p]);
+        drain(&mut b);
+        b.msg(p, "stop", &[]);
+        drain(&mut b);
+        assert_eq!(b.read_u32(watcher + 4), 0);
+        b.msg(p, "play", &[]);
+        assert_eq!(b.msg(p, "playbackState", &[]), 1);
+        b.msg(p, "stop", &[]);
+        assert_eq!(b.msg(p, "playbackState", &[]), 0);
+        assert_eq!(b.read_u32(watcher + 4), 0);
+        drain(&mut b);
+        assert_eq!(b.read_u32(watcher + 4), 1);
+        b.msg(p, "stop", &[]);
+        drain(&mut b);
+        assert_eq!(b.read_u32(watcher + 4), 1);
+    }
+
+    #[test]
+    fn load_failures_finish_playback_once_from_the_run_loop() {
+        let mut b = Bench::new();
+        let (watcher, s) = finish_watcher(&mut b);
 
         let path = b.string("/missing/intro.mov");
         let url = b.class_msg("NSURL", "alloc", &[]);
