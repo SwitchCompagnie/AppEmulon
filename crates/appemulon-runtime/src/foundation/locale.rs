@@ -691,6 +691,8 @@ pub struct FormatterData {
     zero_symbol: Option<String>,
     #[serde(default = "half_even")]
     rounding: u32,
+    #[serde(default)]
+    decimal_separator: Option<String>,
 }
 
 fn half_even() -> u32 {
@@ -763,6 +765,35 @@ impl FormatterData {
     fn size(&self) -> usize {
         self.grouping_size.unwrap_or(3)
     }
+
+    fn decimal(&self) -> &str {
+        self.decimal_separator.as_deref().unwrap_or(".")
+    }
+
+    fn positive_prefix(&self) -> String {
+        match (&self.positive, self.style) {
+            (Some((p, _)), _) => p.clone(),
+            (None, 2) => self.currency_symbol.clone().unwrap_or_else(|| currency_symbol_for(&self.currency_code)),
+            _ => String::new(),
+        }
+    }
+
+    fn positive_suffix(&self) -> String {
+        match (&self.positive, self.style) {
+            (Some((_, s)), _) => s.clone(),
+            (None, 3) => "%".to_string(),
+            _ => String::new(),
+        }
+    }
+}
+
+fn currency_symbol_for(code: &str) -> String {
+    match code {
+        "USD" => "$".into(),
+        "EUR" => "€".into(),
+        "GBP" => "£".into(),
+        c => format!("{c} "),
+    }
 }
 
 pub fn cf_property(m: &mut Machine, f: Id, key: &str) -> Result<Id, String> {
@@ -773,13 +804,14 @@ pub fn cf_property(m: &mut Machine, f: Id, key: &str) -> Result<Id, String> {
     let text = |m: &mut Machine, s: &str| super::string::new_string(m, s);
     let (min_f, max_f, min_i, code, symbol, grouping, pos, neg) = (d.min_fraction, d.max_fraction, d.min_integer, d.currency_code.clone(), d.currency_symbol.clone(), d.uses_grouping, d.positive.clone(), d.negative.clone());
     let (sep, size, zero, intl) = (d.separator().to_string(), d.size(), d.zero_symbol.clone(), d.international_symbol.clone().unwrap_or_else(|| d.currency_code.clone()));
+    let decimal = d.decimal().to_string();
     Ok(match key {
         "kCFNumberFormatterMinFractionDigitsKey" => int(m, min_f as i64),
         "kCFNumberFormatterMaxFractionDigitsKey" => int(m, max_f as i64),
         "kCFNumberFormatterMinIntegerDigitsKey" => int(m, min_i as i64),
         "kCFNumberFormatterGroupingSizeKey" => int(m, size as i64),
         "kCFNumberFormatterSecondaryGroupingSizeKey" => int(m, 0),
-        "kCFNumberFormatterDecimalSeparatorKey" | "kCFNumberFormatterCurrencyDecimalSeparatorKey" => text(m, "."),
+        "kCFNumberFormatterDecimalSeparatorKey" | "kCFNumberFormatterCurrencyDecimalSeparatorKey" => text(m, &decimal),
         "kCFNumberFormatterGroupingSeparatorKey" | "kCFNumberFormatterCurrencyGroupingSeparatorKey" => text(m, &sep),
         "kCFNumberFormatterZeroSymbolKey" => match zero {
             Some(z) => text(m, &z),
@@ -815,7 +847,7 @@ pub fn cf_set_property(m: &mut Machine, f: Id, key: &str, value: Id) -> Result<(
         ("kCFNumberFormatterPositiveSuffixKey", _, Some(t)) => d.positive = Some((d.positive.clone().map(|p| p.0).unwrap_or_default(), t)),
         ("kCFNumberFormatterNegativePrefixKey", _, Some(t)) => d.negative = Some((t, d.negative.clone().map(|p| p.1).unwrap_or_default())),
         ("kCFNumberFormatterNegativeSuffixKey", _, Some(t)) => d.negative = Some((d.negative.clone().map(|p| p.0).unwrap_or_else(|| "-".into()), t)),
-        ("kCFNumberFormatterDecimalSeparatorKey" | "kCFNumberFormatterCurrencyDecimalSeparatorKey", _, Some(t)) if t == "." => {}
+        ("kCFNumberFormatterDecimalSeparatorKey" | "kCFNumberFormatterCurrencyDecimalSeparatorKey", _, Some(t)) => d.decimal_separator = Some(t),
         ("kCFNumberFormatterGroupingSeparatorKey" | "kCFNumberFormatterCurrencyGroupingSeparatorKey", _, Some(t)) => d.grouping_separator = Some(t),
         ("kCFNumberFormatterGroupingSizeKey", Some(v), _) if v >= 0.0 => d.grouping_size = Some(v as usize),
         ("kCFNumberFormatterZeroSymbolKey", _, t) => d.zero_symbol = t,
@@ -847,6 +879,7 @@ fn formatter_init(m: &mut Machine) {
             international_symbol: None,
             zero_symbol: None,
             rounding: 4,
+            decimal_separator: None,
         },
     );
     m.ret_u32(this);
@@ -1134,6 +1167,63 @@ fn set_always_shows_decimal(m: &mut Machine) {
     with_formatter(m, |d| d.always_decimal = v);
 }
 
+fn get_decimal_separator(m: &mut Machine) {
+    formatter_text(m, |d| Some(d.decimal().to_string()));
+}
+
+fn set_decimal_separator(m: &mut Machine) {
+    let s: Id = crate::arg(m, 2);
+    let sep = if s == NIL { None } else { Some(to_rust(m, s)) };
+    with_formatter(m, |d| d.decimal_separator = sep);
+}
+
+fn get_positive_prefix(m: &mut Machine) {
+    formatter_text(m, |d| Some(d.positive_prefix()));
+}
+
+fn get_positive_suffix(m: &mut Machine) {
+    formatter_text(m, |d| Some(d.positive_suffix()));
+}
+
+fn get_negative_prefix(m: &mut Machine) {
+    formatter_text(m, |d| Some(d.negative.clone().map(|n| n.0).unwrap_or_else(|| format!("-{}", d.positive_prefix()))));
+}
+
+fn get_negative_suffix(m: &mut Machine) {
+    formatter_text(m, |d| Some(d.negative.clone().map(|n| n.1).unwrap_or_else(|| d.positive_suffix())));
+}
+
+fn text_arg(m: &mut Machine) -> String {
+    let s: Id = crate::arg(m, 2);
+    if s == NIL { String::new() } else { to_rust(m, s) }
+}
+
+fn set_positive_prefix(m: &mut Machine) {
+    let t = text_arg(m);
+    with_formatter(m, |d| d.positive = Some((t, d.positive_suffix())));
+}
+
+fn set_positive_suffix(m: &mut Machine) {
+    let t = text_arg(m);
+    with_formatter(m, |d| d.positive = Some((d.positive_prefix(), t)));
+}
+
+fn set_negative_prefix(m: &mut Machine) {
+    let t = text_arg(m);
+    with_formatter(m, |d| {
+        let suffix = d.negative.clone().map(|n| n.1).unwrap_or_else(|| d.positive_suffix());
+        d.negative = Some((t, suffix));
+    });
+}
+
+fn set_negative_suffix(m: &mut Machine) {
+    let t = text_arg(m);
+    with_formatter(m, |d| {
+        let prefix = d.negative.clone().map(|n| n.0).unwrap_or_else(|| format!("-{}", d.positive_prefix()));
+        d.negative = Some((prefix, t));
+    });
+}
+
 fn get_zero_symbol(m: &mut Machine) {
     formatter_text(m, |d| d.zero_symbol.clone());
 }
@@ -1166,6 +1256,7 @@ fn format_number(d: &FormatterData, v: f64) -> String {
     let ip = if ip == "0" && d.min_integer == 0 { String::new() } else { format!("{ip:0>width$}", width = d.min_integer) };
     let ip = if d.uses_grouping { group(&ip, d.separator(), d.size()) } else { ip };
     let fp = if fp.is_empty() && d.always_decimal { ".".to_string() } else { fp };
+    let fp = fp.replacen('.', d.decimal(), 1);
     let body = format!("{ip}{fp}");
     let sign = if v < 0.0 { "-" } else { "" };
     if let Some((pre, suf)) = &d.positive {
@@ -1177,12 +1268,7 @@ fn format_number(d: &FormatterData, v: f64) -> String {
     }
     match d.style {
         2 => {
-            let sym = d.currency_symbol.clone().unwrap_or_else(|| match d.currency_code.as_str() {
-                "USD" => "$".into(),
-                "EUR" => "€".into(),
-                "GBP" => "£".into(),
-                c => format!("{c} "),
-            });
+            let sym = d.currency_symbol.clone().unwrap_or_else(|| currency_symbol_for(&d.currency_code));
             format!("{sign}{sym}{body}")
         }
         3 => format!("{sign}{}%", group(&round_decimal(v * 100.0, 0, d.rounding, v < 0.0), d.separator(), d.size())),
@@ -1217,8 +1303,11 @@ fn string_from_number(m: &mut Machine) {
 
 fn number_from_string(m: &mut Machine) {
     let (this, _sel, s): (Id, Sel, Id) = m.args();
-    let sep = m.objc.host::<FormatterData>(this).map(|d| d.separator().to_string()).unwrap_or_else(|| ",".into());
-    let t: String = to_rust(m, s).replace(&sep, "").chars().filter(|c| *c != '$').collect();
+    let (sep, decimal) = m.objc.host::<FormatterData>(this).map(|d| (d.separator().to_string(), d.decimal().to_string())).unwrap_or_else(|| (",".into(), ".".into()));
+    let raw = to_rust(m, s);
+    let raw = if sep.is_empty() { raw } else { raw.replace(&sep, "") };
+    let raw = if decimal != "." && !decimal.is_empty() { raw.replace('.', "\u{0}").replace(&decimal, ".") } else { raw };
+    let t: String = raw.chars().filter(|c| *c != '$').collect();
     let (v, n) = crate::libc::parse_float_prefix(t.trim().as_bytes());
     let r = if n == 0 || n != t.trim().len() {
         NIL
@@ -1352,6 +1441,16 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setGroupingSize:", set_grouping_size),
             ("alwaysShowsDecimalSeparator", get_always_shows_decimal),
             ("setAlwaysShowsDecimalSeparator:", set_always_shows_decimal),
+            ("decimalSeparator", get_decimal_separator),
+            ("setDecimalSeparator:", set_decimal_separator),
+            ("positivePrefix", get_positive_prefix),
+            ("setPositivePrefix:", set_positive_prefix),
+            ("positiveSuffix", get_positive_suffix),
+            ("setPositiveSuffix:", set_positive_suffix),
+            ("negativePrefix", get_negative_prefix),
+            ("setNegativePrefix:", set_negative_prefix),
+            ("negativeSuffix", get_negative_suffix),
+            ("setNegativeSuffix:", set_negative_suffix),
             ("zeroSymbol", get_zero_symbol),
             ("setZeroSymbol:", set_zero_symbol),
             ("setLocale:", set_locale),
@@ -1404,7 +1503,33 @@ mod tests {
             international_symbol: None,
             zero_symbol: None,
             rounding: 4,
+            decimal_separator: None,
         }
+    }
+
+    #[test]
+    fn custom_decimal_separator_and_prefixes() {
+        let mut b = crate::testbench::Bench::new();
+        let f = b.class_msg("NSNumberFormatter", "new", &[]);
+        b.msg(f, "setNumberStyle:", &[1]);
+        let comma = b.string(",");
+        let dot = b.string(".");
+        b.msg(f, "setDecimalSeparator:", &[comma]);
+        b.msg(f, "setGroupingSeparator:", &[dot]);
+        let plus = b.string("+");
+        b.msg(f, "setPositivePrefix:", &[plus]);
+        let n = b.class_msg("NSNumber", "numberWithDouble:", &[0, 0x40934a00]);
+        let s = b.msg(f, "stringFromNumber:", &[n]);
+        assert_eq!(b.to_string(s).as_deref(), Some("+1.234,5"));
+        let p = b.msg(f, "positivePrefix", &[]);
+        assert_eq!(b.to_string(p).as_deref(), Some("+"));
+        let neg = b.msg(f, "negativePrefix", &[]);
+        assert_eq!(b.to_string(neg).as_deref(), Some("-+"));
+        let sep = b.msg(f, "decimalSeparator", &[]);
+        assert_eq!(b.to_string(sep).as_deref(), Some(","));
+        let text = b.string("2.500,25");
+        let parsed = b.msg(f, "numberFromString:", &[text]);
+        assert_eq!(super::super::number::number_of(&mut b.m, parsed).map(|v| v.as_f64()), Some(2500.25));
     }
 
     #[test]

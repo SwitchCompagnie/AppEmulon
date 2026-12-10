@@ -805,7 +805,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate {
         class: "NSDictionary",
         class_methods: &[],
-        instance_methods: &[("objectsForKeys:notFoundMarker:", dict_objects_for_keys), ("keysSortedByValueUsingComparator:", dict_keys_sorted_by_value)],
+        instance_methods: &[("objectsForKeys:notFoundMarker:", dict_objects_for_keys), ("keysSortedByValueUsingComparator:", dict_keys_sorted_by_value), ("keysSortedByValueWithOptions:usingComparator:", dict_keys_sorted_by_value_options)],
     },
     CategoryTemplate { class: "NSDictionary", class_methods: &[("dictionaryWithContentsOfURL:", dictionary_with_url)], instance_methods: &[] },
 ];
@@ -858,8 +858,7 @@ fn dict_objects_for_keys(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-fn dict_keys_sorted_by_value(m: &mut Machine) {
-    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+fn keys_sorted_by_value_block(m: &mut Machine, this: Id, block: GuestPtr) -> Id {
     let entries = super::dictionary::entries(m, this);
     let mut keys: Vec<Id> = entries.iter().map(|(k, _)| *k).collect();
     super::array::sort_items(m, &mut keys, |m, a, b| {
@@ -867,7 +866,18 @@ fn dict_keys_sorted_by_value(m: &mut Machine) {
         let vb = msg(m, this, "objectForKey:", &[b]);
         call_block(m, block, &[va, vb]) as i32
     });
-    let r = super::array::new_array_autoreleased(m, &keys);
+    super::array::new_array_autoreleased(m, &keys)
+}
+
+fn dict_keys_sorted_by_value(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let r = keys_sorted_by_value_block(m, this, block);
+    m.ret_u32(r);
+}
+
+fn dict_keys_sorted_by_value_options(m: &mut Machine) {
+    let (this, _sel, _options, block): (Id, Sel, u32, GuestPtr) = m.args();
+    let r = keys_sorted_by_value_block(m, this, block);
     m.ret_u32(r);
 }
 

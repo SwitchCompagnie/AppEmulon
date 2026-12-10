@@ -454,6 +454,19 @@ fn apply(m: &Machine, steps: &[Step], text: String) -> String {
     s
 }
 
+fn parsed_steps(m: &mut Machine, id: &str, reverse: bool) -> Option<Vec<Step>> {
+    match parse(id, reverse) {
+        Parsed::Steps(s) => Some(s),
+        Parsed::Invalid => None,
+        Parsed::Unimplemented(name) => m.crash(&format!("CFStringTransform with the transform \"{name}\" is not implemented")),
+    }
+}
+
+pub fn transform_text(m: &mut Machine, text: &str, id: &str, reverse: bool) -> Option<String> {
+    let steps = parsed_steps(m, id, reverse)?;
+    Some(apply(m, &steps, text.to_string()))
+}
+
 fn string_transform(m: &mut Machine) {
     let (string, range, transform, reverse): (Id, GuestPtr, Id, u32) = m.args();
     if string == NIL || transform == NIL {
@@ -461,13 +474,9 @@ fn string_transform(m: &mut Machine) {
         return;
     }
     let id = to_rust(m, transform);
-    let steps = match parse(&id, reverse & 0xff != 0) {
-        Parsed::Steps(s) => s,
-        Parsed::Invalid => {
-            m.ret_bool(false);
-            return;
-        }
-        Parsed::Unimplemented(name) => m.crash(&format!("CFStringTransform with the transform \"{name}\" is not implemented")),
+    let Some(steps) = parsed_steps(m, &id, reverse & 0xff != 0) else {
+        m.ret_bool(false);
+        return;
     };
     let text = to_rust(m, string);
     let units = utf16(&text);

@@ -244,6 +244,49 @@ fn person(m: &mut Machine, p: Id) -> &mut PersonData {
     m.objc.host_mut::<PersonData>(p).expect("person")
 }
 
+pub struct PersonFields {
+    pub record_id: i32,
+    pub given: Id,
+    pub family: Id,
+    pub middle: Id,
+    pub prefix: Id,
+    pub suffix: Id,
+    pub nickname: Id,
+    pub organization: Id,
+    pub department: Id,
+    pub job_title: Id,
+    pub note: Id,
+    pub phones: Vec<(Id, Id)>,
+    pub emails: Vec<(Id, Id)>,
+}
+
+pub fn saved_people(m: &mut Machine) -> Vec<PersonFields> {
+    let records: Vec<(i32, Id)> = m.fw.addressbook.records.iter().map(|(k, v)| (*k, *v)).collect();
+    records
+        .into_iter()
+        .filter_map(|(record_id, p)| {
+            let d = m.objc.host::<PersonData>(p)?;
+            let v = |prop: i32| d.values.get(&prop).copied().unwrap_or(NIL);
+            let multi = |prop: i32| m.objc.host::<MultiValueData>(v(prop)).map(|mv| mv.entries.clone()).unwrap_or_default();
+            Some(PersonFields {
+                record_id,
+                given: v(FIRST_NAME),
+                family: v(LAST_NAME),
+                middle: v(MIDDLE_NAME),
+                prefix: v(PREFIX),
+                suffix: v(SUFFIX),
+                nickname: v(NICKNAME),
+                organization: v(ORGANIZATION),
+                department: v(DEPARTMENT),
+                job_title: v(JOB_TITLE),
+                note: v(NOTE),
+                phones: multi(PHONE),
+                emails: multi(EMAIL),
+            })
+        })
+        .collect()
+}
+
 fn record_copy_value(m: &mut Machine) {
     let (p, prop): (Id, i32) = m.args();
     let v = person(m, p).values.get(&prop).copied().unwrap_or(NIL);

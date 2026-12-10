@@ -50,6 +50,7 @@ pub mod avplayback;
 pub mod libxml;
 pub mod xpath;
 pub mod addressbook;
+pub mod contacts;
 pub mod assetslibrary;
 pub mod assetreader;
 pub mod cf;
@@ -351,6 +352,7 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     catransform::DATA,
     libxml::DATA,
     addressbook::DATA,
+    contacts::DATA,
     assetslibrary::DATA,
     coretext::DATA,
     coremedia::DATA,
@@ -359,7 +361,7 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
 ];
 
 pub fn category_lists() -> Vec<&'static [objc::CategoryTemplate]> {
-    vec![foundation::io::CATEGORIES, foundation::kvc::CATEGORIES, foundation::indexset::CATEGORIES, foundation::array::CATEGORIES, foundation::dictionary::CATEGORIES, foundation::string::CATEGORIES, foundation::bundle::CATEGORIES, foundation::data::CATEGORIES, foundation::date::CATEGORIES, foundation::timer::CATEGORIES, foundation::formatter::CATEGORIES, foundation::number::CATEGORIES, foundation::set::CATEGORIES, foundation::timezone::CATEGORIES, foundation::url::CATEGORIES, foundation::object::CATEGORIES, foundation::fileman::CATEGORIES, foundation::locale::CATEGORIES, foundation::orderedset::CATEGORIES, foundation::coder::CATEGORIES, foundation::charset::CATEGORIES, foundation::error::CATEGORIES, foundation::urlparts::CATEGORIES, foundation::urlresponse::CATEGORIES, foundation::fileman::EXTRA_CATEGORIES, uikit::CATEGORIES, uikit::quartz::CATEGORIES, uikit::textinput::CATEGORIES, uikit::gesture::CATEGORIES, uikit::animation::CATEGORIES, uikit::controls::CATEGORIES, uikit::accessibility::CATEGORIES, uikit::application::CATEGORIES, uikit::scroll::CATEGORIES, uikit::controller::CATEGORIES, uikit::label::CATEGORIES, uikit::view::CATEGORIES, uikit::font::CATEGORIES, uikit::image::CATEGORIES, uikit::window::CATEGORIES, uikit::appearance::CATEGORIES, uikit::device::CATEGORIES, uikit::color::CATEGORIES, uikit::spinner::CATEGORIES, uikit::webview::CATEGORIES, uikit::table::CATEGORIES, uikit::framework_classes::CATEGORIES, uikit::screen::CATEGORIES, uikit::layout::CATEGORIES, uikit::layer_space::CATEGORIES, uikit::appearance::PROXY_CATEGORIES, uikit::transition::CATEGORIES, uikit::layout_guide::CATEGORIES, uikit::text_attributes::CATEGORIES, uikit::refresh::CATEGORIES, uikit::searchbar::CATEGORIES, uikit::coordinate_space::CATEGORIES, uikit::traits::CATEGORIES, uikit::tint::CATEGORIES, uikit::popover::CATEGORIES, uikit::textkit::CATEGORIES, uikit::render::CATEGORIES, movieplayer::CATEGORIES, coremedia::CATEGORIES, foundation::coder::SECURE_CODING_CATEGORIES]
+    vec![foundation::io::CATEGORIES, foundation::kvc::CATEGORIES, foundation::indexset::CATEGORIES, foundation::array::CATEGORIES, foundation::dictionary::CATEGORIES, foundation::string::CATEGORIES, foundation::string_locale::CATEGORIES, foundation::bundle::CATEGORIES, foundation::data::CATEGORIES, foundation::date::CATEGORIES, foundation::timer::CATEGORIES, foundation::formatter::CATEGORIES, foundation::number::CATEGORIES, foundation::set::CATEGORIES, foundation::timezone::CATEGORIES, foundation::url::CATEGORIES, foundation::object::CATEGORIES, foundation::fileman::CATEGORIES, foundation::locale::CATEGORIES, foundation::orderedset::CATEGORIES, foundation::coder::CATEGORIES, foundation::charset::CATEGORIES, foundation::error::CATEGORIES, foundation::urlparts::CATEGORIES, foundation::urlresponse::CATEGORIES, foundation::fileman::EXTRA_CATEGORIES, uikit::CATEGORIES, uikit::quartz::CATEGORIES, uikit::textinput::CATEGORIES, uikit::gesture::CATEGORIES, uikit::animation::CATEGORIES, uikit::controls::CATEGORIES, uikit::accessibility::CATEGORIES, uikit::application::CATEGORIES, uikit::scroll::CATEGORIES, uikit::controller::CATEGORIES, uikit::label::CATEGORIES, uikit::view::CATEGORIES, uikit::font::CATEGORIES, uikit::image::CATEGORIES, uikit::window::CATEGORIES, uikit::appearance::CATEGORIES, uikit::device::CATEGORIES, uikit::color::CATEGORIES, uikit::spinner::CATEGORIES, uikit::webview::CATEGORIES, uikit::table::CATEGORIES, uikit::framework_classes::CATEGORIES, uikit::screen::CATEGORIES, uikit::layout::CATEGORIES, uikit::layer_space::CATEGORIES, uikit::appearance::PROXY_CATEGORIES, uikit::transition::CATEGORIES, uikit::layout_guide::CATEGORIES, uikit::text_attributes::CATEGORIES, uikit::refresh::CATEGORIES, uikit::searchbar::CATEGORIES, uikit::coordinate_space::CATEGORIES, uikit::traits::CATEGORIES, uikit::tint::CATEGORIES, uikit::popover::CATEGORIES, uikit::textkit::CATEGORIES, uikit::render::CATEGORIES, movieplayer::CATEGORIES, coremedia::CATEGORIES, foundation::coder::SECURE_CODING_CATEGORIES]
 }
 
 pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
@@ -421,6 +423,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(ctlayout::CLASSES);
     v.push(cfattributed::CLASSES);
     v.push(addressbook::CLASSES);
+    v.push(contacts::CLASSES);
     v.push(assetslibrary::CLASSES);
     v.push(assetreader::CLASSES);
     v.push(watchconnectivity::CLASSES);

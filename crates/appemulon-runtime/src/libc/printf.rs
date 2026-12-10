@@ -161,6 +161,10 @@ fn format_float(v: f64, conv: u8, spec: &Spec) -> Vec<u8> {
 }
 
 pub fn format(m: &mut Machine, fmt: &[u8], va: &mut VaList, objc: bool) -> Vec<u8> {
+    format_in_locale(m, fmt, va, objc, 0)
+}
+
+pub fn format_in_locale(m: &mut Machine, fmt: &[u8], va: &mut VaList, objc: bool, locale: u32) -> Vec<u8> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < fmt.len() {
@@ -348,7 +352,11 @@ pub fn format(m: &mut Machine, fmt: &[u8], va: &mut VaList, objc: bool) -> Vec<u
                 let mut body = if obj == 0 {
                     b"(null)".to_vec()
                 } else {
-                    let d = crate::objc::msg(m, obj, "description", &[]);
+                    let d = if locale != 0 && crate::objc::responds_to(m, obj, "descriptionWithLocale:") {
+                        crate::objc::msg(m, obj, "descriptionWithLocale:", &[locale])
+                    } else {
+                        crate::objc::msg(m, obj, "description", &[])
+                    };
                     crate::foundation::string::to_rust(m, d).into_bytes()
                 };
                 if let Some(n) = spec.precision {

@@ -634,11 +634,315 @@ fn dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
+const AVAILABLE_FORMATS: &[(&str, &str)] = &[
+    ("d", "d"),
+    ("E", "ccc"),
+    ("Ed", "d E"),
+    ("Ehm", "E h:mm a"),
+    ("EHm", "E HH:mm"),
+    ("Ehms", "E h:mm:ss a"),
+    ("EHms", "E HH:mm:ss"),
+    ("Gy", "y G"),
+    ("GyMMM", "MMM y G"),
+    ("GyMMMd", "MMM d, y G"),
+    ("GyMMMEd", "E, MMM d, y G"),
+    ("h", "h a"),
+    ("H", "HH"),
+    ("hm", "h:mm a"),
+    ("Hm", "HH:mm"),
+    ("hms", "h:mm:ss a"),
+    ("Hms", "HH:mm:ss"),
+    ("hmsv", "h:mm:ss a v"),
+    ("Hmsv", "HH:mm:ss v"),
+    ("hmv", "h:mm a v"),
+    ("Hmv", "HH:mm v"),
+    ("M", "L"),
+    ("Md", "M/d"),
+    ("MEd", "E, M/d"),
+    ("MMM", "LLL"),
+    ("MMMd", "MMM d"),
+    ("MMMEd", "E, MMM d"),
+    ("MMMMd", "MMMM d"),
+    ("ms", "mm:ss"),
+    ("y", "y"),
+    ("yM", "M/y"),
+    ("yMd", "M/d/y"),
+    ("yMEd", "E, M/d/y"),
+    ("yMMM", "MMM y"),
+    ("yMMMd", "MMM d, y"),
+    ("yMMMEd", "E, MMM d, y"),
+    ("yMMMM", "MMMM y"),
+    ("yQQQ", "QQQ y"),
+    ("yQQQQ", "QQQQ y"),
+    ("MMMMW", "'week' W 'of' MMMM"),
+    ("yw", "'week' w 'of' Y"),
+];
+
+const DATE_TIME_GLUE: &str = "{1}, {0}";
+
+#[derive(Clone, Copy, PartialEq)]
+struct Field {
+    letter: char,
+    len: usize,
+}
+
+fn field_kind(c: char) -> Option<char> {
+    Some(match c {
+        'G' => 'G',
+        'y' | 'Y' | 'u' | 'U' | 'r' => 'y',
+        'Q' | 'q' => 'Q',
+        'M' | 'L' => 'M',
+        'w' => 'w',
+        'W' => 'W',
+        'd' => 'd',
+        'D' => 'D',
+        'F' => 'F',
+        'g' => 'g',
+        'E' | 'e' | 'c' => 'E',
+        'h' | 'H' | 'K' | 'k' => 'h',
+        'm' => 'm',
+        's' => 's',
+        'S' | 'A' => 'S',
+        'z' | 'Z' | 'O' | 'v' | 'V' | 'X' | 'x' => 'z',
+        _ => return None,
+    })
+}
+
+fn field_value(f: Field) -> i32 {
+    const NUMERIC: i32 = 0x100;
+    const DELTA: i32 = 0x10;
+    let text = |len: usize| match len {
+        4 => -0x104,
+        5 => -0x101,
+        6 => -0x102,
+        _ => -0x103,
+    };
+    let n = f.len as i32;
+    match f.letter {
+        'M' | 'L' | 'Q' | 'q' | 'e' | 'c' if f.len <= 2 => NUMERIC + n,
+        'M' | 'L' | 'Q' | 'q' | 'e' | 'c' | 'E' | 'G' => text(f.len),
+        'h' => NUMERIC + 10 * DELTA + n,
+        'H' => NUMERIC + 11 * DELTA + n,
+        'K' => NUMERIC + 12 * DELTA + n,
+        'k' => NUMERIC + 13 * DELTA + n,
+        'z' => text(f.len) - DELTA,
+        'Z' | 'O' | 'v' | 'V' | 'X' | 'x' => text(f.len),
+        _ => NUMERIC + n,
+    }
+}
+
+fn parse_fields(pattern: &str) -> Vec<Field> {
+    let mut out: Vec<Field> = Vec::new();
+    let mut quoted = false;
+    for c in pattern.chars() {
+        if c == '\'' {
+            quoted = !quoted;
+            continue;
+        }
+        if quoted || !c.is_ascii_alphabetic() {
+            continue;
+        }
+        match out.last_mut() {
+            Some(f) if f.letter == c => f.len += 1,
+            _ => out.push(Field { letter: c, len: 1 }),
+        }
+    }
+    out
+}
+
+fn skeleton_fields(template: &str) -> Vec<Field> {
+    let mut by_kind: Vec<(char, Field)> = Vec::new();
+    for f in parse_fields(template) {
+        let letter = match f.letter {
+            'j' | 'J' | 'C' => 'h',
+            'a' | 'b' | 'B' => continue,
+            c => c,
+        };
+        let Some(kind) = field_kind(letter) else { continue };
+        let f = Field { letter, len: f.len };
+        match by_kind.iter_mut().find(|(k, _)| *k == kind) {
+            Some((_, existing)) => existing.len = existing.len.max(f.len),
+            None => by_kind.push((kind, f)),
+        }
+    }
+    by_kind.into_iter().map(|(_, f)| f).collect()
+}
+
+fn kind_of(fields: &[Field], kind: char) -> Option<Field> {
+    fields.iter().copied().find(|f| field_kind(f.letter) == Some(kind))
+}
+
+fn distance(req: &[Field], cand: &[Field]) -> Option<(i32, Vec<char>)> {
+    let mut d = 0;
+    let mut missing = Vec::new();
+    for c in cand {
+        let k = field_kind(c.letter)?;
+        if kind_of(req, k).is_none() {
+            return None;
+        }
+    }
+    for r in req {
+        let k = field_kind(r.letter)?;
+        match kind_of(cand, k) {
+            Some(c) => d += (field_value(*r) - field_value(c)).abs(),
+            None => {
+                d += 0x1000;
+                missing.push(k);
+            }
+        }
+    }
+    Some((d, missing))
+}
+
+fn best_available(req: &[Field]) -> Option<(&'static str, &'static str, Vec<char>)> {
+    let mut best: Option<(i32, &'static str, &'static str, Vec<char>)> = None;
+    for &(skel, pattern) in AVAILABLE_FORMATS {
+        let cand = parse_fields(skel);
+        if let Some((d, missing)) = distance(req, &cand) {
+            if best.as_ref().is_none_or(|b| d < b.0) {
+                best = Some((d, skel, pattern, missing));
+            }
+        }
+    }
+    best.map(|(_, s, p, missing)| (s, p, missing))
+}
+
+fn adjust(pattern: &str, skeleton: &str, req: &[Field]) -> String {
+    let skel = parse_fields(skeleton);
+    let mut out = String::new();
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut i = 0;
+    let mut quoted = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' {
+            quoted = !quoted;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if quoted || !c.is_ascii_alphabetic() {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let mut n = 1;
+        while i + n < chars.len() && chars[i + n] == c {
+            n += 1;
+        }
+        i += n;
+        let pat = Field { letter: c, len: n };
+        let Some(kind) = field_kind(c) else {
+            out.extend(std::iter::repeat_n(c, n));
+            continue;
+        };
+        let Some(r) = kind_of(req, kind) else {
+            out.extend(std::iter::repeat_n(c, n));
+            continue;
+        };
+        let letter = match kind {
+            'h' => match r.letter {
+                'H' | 'k' if c == 'H' => r.letter,
+                'h' | 'K' if c == 'h' => r.letter,
+                _ => c,
+            },
+            'M' | 'E' => c,
+            'y' if r.letter != 'Y' => c,
+            _ => r.letter,
+        };
+        let numeric = |f: Field| field_value(f) > 0;
+        let len = match (kind, kind_of(&skel, kind)) {
+            ('h' | 'm' | 's', _) => n,
+            (_, Some(s)) if s.len == r.len || numeric(s) != numeric(pat) => n,
+            _ => r.len,
+        };
+        out.extend(std::iter::repeat_n(letter, len));
+    }
+    out
+}
+
+fn with_fraction(pattern: String, req: &[Field]) -> String {
+    let Some(frac) = kind_of(req, 'S') else { return pattern };
+    match pattern.rfind('s') {
+        Some(i) => format!("{}.{}{}", &pattern[..=i], "S".repeat(frac.len), &pattern[i + 1..]),
+        None => pattern,
+    }
+}
+
+fn append_item(pattern: String, f: Field) -> String {
+    let text: String = std::iter::repeat_n(f.letter, f.len).collect();
+    let name = match field_kind(f.letter) {
+        Some('G') | Some('E') | Some('z') => return format!("{pattern} {text}"),
+        Some('y') => return format!("{pattern} {text}"),
+        Some('Q') => "quarter",
+        Some('M') => "month",
+        Some('w') | Some('W') => "week",
+        Some('d') | Some('D') | Some('F') | Some('g') => "day",
+        Some('h') => "hour",
+        Some('m') => "minute",
+        Some('s') | Some('S') => "second",
+        _ => return format!("{pattern} {text}"),
+    };
+    format!("{pattern} ('{name}': {text})")
+}
+
+fn best_for(req: &[Field]) -> Option<String> {
+    if req.is_empty() {
+        return None;
+    }
+    let (skel, pattern, missing) = best_available(req)?;
+    let mut out = with_fraction(adjust(pattern, skel, req), req);
+    for k in missing {
+        if k == 'S' && pattern.contains('s') {
+            continue;
+        }
+        if let Some(f) = kind_of(req, k) {
+            out = append_item(out, f);
+        }
+    }
+    Some(out)
+}
+
+pub fn pattern_for_template(template: &str) -> Option<String> {
+    let req = skeleton_fields(template);
+    if req.is_empty() {
+        return None;
+    }
+    if let Some((skel, pattern, missing)) = best_available(&req) {
+        if missing.iter().all(|k| *k == 'S' && pattern.contains('s')) {
+            return Some(with_fraction(adjust(pattern, skel, &req), &req));
+        }
+    }
+    let is_time = |f: &Field| matches!(field_kind(f.letter), Some('h' | 'm' | 's' | 'S' | 'z'));
+    let date: Vec<Field> = req.iter().copied().filter(|f| !is_time(f)).collect();
+    let time: Vec<Field> = req.iter().copied().filter(is_time).collect();
+    match (best_for(&date), best_for(&time)) {
+        (Some(d), Some(t)) => Some(DATE_TIME_GLUE.replace("{1}", &d).replace("{0}", &t)),
+        (Some(d), None) => Some(d),
+        (None, Some(t)) => Some(t),
+        (None, None) => None,
+    }
+}
+
+fn date_format_from_template(m: &mut Machine) {
+    let (_cls, _sel, template, _options, _locale): (Class, Sel, Id, u32, Id) = m.args();
+    if template == NIL {
+        m.ret_u32(NIL);
+        return;
+    }
+    let t = to_rust(m, template);
+    let r = match pattern_for_template(&t) {
+        Some(p) => new_autoreleased(m, &p),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "NSDateFormatter",
         superclass: Some("NSFormatter"),
-        class_methods: &[("localizedStringFromDate:dateStyle:timeStyle:", localized_string)],
+        class_methods: &[("localizedStringFromDate:dateStyle:timeStyle:", localized_string), ("dateFormatFromTemplate:options:locale:", date_format_from_template)],
         instance_methods: &[
             ("init", init),
             ("dateFormat", date_format),
@@ -951,6 +1255,30 @@ pub const DATA: &[(&str, DataFn)] = &[
 #[cfg(test)]
 mod tests {
     use crate::testbench::Bench;
+
+    #[test]
+    fn templates_resolve_to_locale_patterns() {
+        for (template, want) in [
+            ("yMMMd", "MMM d, y"),
+            ("yMMMMd", "MMMM d, y"),
+            ("yyyyMMdd", "MM/dd/yyyy"),
+            ("yMd", "M/d/y"),
+            ("MMM", "LLL"),
+            ("EEEEdMMMM", "EEEE, MMMM d"),
+            ("jm", "h:mm a"),
+            ("jjmmss", "h:mm:ss a"),
+            ("Hm", "HH:mm"),
+            ("yMMMdjmm", "MMM d, y, h:mm a"),
+            ("hmsSSS", "h:mm:ss.SSS a"),
+            ("Ehm", "E h:mm a"),
+        ] {
+            assert_eq!(super::pattern_for_template(template).as_deref(), Some(want), "{template}");
+        }
+        let mut b = Bench::new();
+        let t = b.string("yMMMd");
+        let r = b.class_msg("NSDateFormatter", "dateFormatFromTemplate:options:locale:", &[t, 0, 0]);
+        assert_eq!(b.to_string(r).as_deref(), Some("MMM d, y"));
+    }
 
     #[test]
     fn cf_date_formatter_round_trip() {

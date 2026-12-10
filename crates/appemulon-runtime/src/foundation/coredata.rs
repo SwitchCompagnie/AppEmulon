@@ -409,6 +409,14 @@ fn mo_remove_many(m: &mut Machine) {
     many_accessor(m, false);
 }
 
+fn upper_first(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
+
 fn ensure_accessors(m: &mut Machine, entity: Id) {
     let cname = bag_obj(m, entity, "managedObjectClassName");
     let cls = if cname == NIL { objc::class_named(m, "NSManagedObject") } else {
@@ -422,15 +430,21 @@ fn ensure_accessors(m: &mut Machine, entity: Id) {
     let setter = host_fn_trampoline(m, "<Core Data attribute setter>", mo_set);
     let adder = host_fn_trampoline(m, "<Core Data relationship adder>", mo_add_many);
     let remover = host_fn_trampoline(m, "<Core Data relationship remover>", mo_remove_many);
+    let primitive_getter = host_fn_trampoline(m, "<Core Data primitive getter>", mo_primitive_get);
+    let primitive_setter = host_fn_trampoline(m, "<Core Data primitive setter>", mo_primitive_set);
     let mut names: Vec<(String, bool)> = attributes(m, entity).into_iter().map(|(n, _)| (n, false)).collect();
     names.extend(rel::relationships(m, entity).into_iter().map(|r| (r.name, r.many)));
     for (name, many) in names {
-        let mut chars = name.chars();
-        let upper = match chars.next() {
-            Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
-            None => continue,
-        };
-        let mut sels = vec![(name.clone(), getter), (format!("set{upper}:"), setter)];
+        if name.is_empty() {
+            continue;
+        }
+        let upper = upper_first(&name);
+        let mut sels = vec![
+            (name.clone(), getter),
+            (format!("set{upper}:"), setter),
+            (format!("primitive{upper}"), primitive_getter),
+            (format!("setPrimitive{upper}:"), primitive_setter),
+        ];
         if many {
             sels.push((format!("add{upper}Object:"), adder));
             sels.push((format!("remove{upper}Object:"), remover));
@@ -559,14 +573,53 @@ fn mo_primitive_value(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-fn mo_set_primitive_value(m: &mut Machine) {
-    let (this, _sel, v, key): (Id, Sel, Id, Id) = m.args();
-    let k = to_rust(m, key);
+fn set_primitive(m: &mut Machine, this: Id, k: String, v: Id) {
+    if rel::rel_for(m, this, &k).is_some_and(|r| r.many) {
+        let items = if v == NIL { Vec::new() } else { rel::collection_items(m, v) };
+        for i in &items {
+            objc::retain(m, *i);
+        }
+        let old = m.objc.host_mut::<Managed>(this).and_then(|d| d.many.insert(k, items)).unwrap_or_default();
+        super::util::release_all(m, &old);
+        return;
+    }
     let v = objc::retain(m, v);
     let old = m.objc.host_mut::<Managed>(this).and_then(|d| d.values.insert(k, v));
     if let Some(o) = old {
         objc::release(m, o);
     }
+}
+
+fn mo_set_primitive_value(m: &mut Machine) {
+    let (this, _sel, v, key): (Id, Sel, Id, Id) = m.args();
+    let k = to_rust(m, key);
+    set_primitive(m, this, k, v);
+}
+
+fn property_for_suffix(m: &mut Machine, this: Id, suffix: &str) -> String {
+    let Some(e) = m.objc.host::<Managed>(this).map(|d| d.entity) else { m.crash("Core Data primitive accessor on an object without an entity") };
+    let mut names: Vec<String> = attributes(m, e).into_iter().map(|(n, _)| n).collect();
+    names.extend(rel::relationships(m, e).into_iter().map(|r| r.name));
+    match names.into_iter().find(|n| upper_first(n) == suffix) {
+        Some(n) => n,
+        None => m.crash(&format!("Core Data entity has no property for primitive{suffix}")),
+    }
+}
+
+fn mo_primitive_get(m: &mut Machine) {
+    let (this, sel): (Id, Sel) = m.args();
+    let name = objc::sel_name(m, sel);
+    let key = property_for_suffix(m, this, name.trim_start_matches("primitive"));
+    let r = get_key(m, this, &key);
+    m.ret_u32(r);
+}
+
+fn mo_primitive_set(m: &mut Machine) {
+    let (this, sel, v): (Id, Sel, Id) = m.args();
+    let name = objc::sel_name(m, sel);
+    let suffix = name.trim_start_matches("setPrimitive").trim_end_matches(':');
+    let key = property_for_suffix(m, this, suffix);
+    set_primitive(m, this, key, v);
 }
 
 fn state_flag(m: &Machine, this: Id, which: u8) -> bool {
@@ -1902,7 +1955,7 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "NSManagedObjectModel",
         superclass: Some("NSObject"),
-        class_methods: &[("mergedModelFromBundles:", super::momodel::merged_model_from_bundles)],
+        class_methods: &[("mergedModelFromBundles:", super::momodel::merged_model_from_bundles), ("modelByMergingModels:", super::momodel::model_by_merging_models)],
         instance_methods: &[
             ("initWithContentsOfURL:", super::momodel::init_with_contents_of_url),
             ("initWithCoder:", super::momodel::init_with_coder),

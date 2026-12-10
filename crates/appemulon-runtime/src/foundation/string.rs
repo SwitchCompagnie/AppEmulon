@@ -27,6 +27,8 @@ const NS_LITERAL: u32 = 2;
 const NS_BACKWARDS: u32 = 4;
 const NS_ANCHORED: u32 = 8;
 const NS_NUMERIC: u32 = 64;
+const NS_DIACRITIC_INSENSITIVE: u32 = 128;
+const NS_WIDTH_INSENSITIVE: u32 = 256;
 
 pub fn constant_string_class(m: &Machine) -> Class {
     objc::class_named(m, "__NSCFConstantString")
@@ -818,9 +820,26 @@ fn range_of_string(m: &mut Machine) {
     range_result(m, dest, f, b.len());
 }
 
+fn folded_search(m: &mut Machine, dest: GuestPtr, hay: &[u16], other: Id, opts: u32, start: usize, end: usize) -> bool {
+    if opts & (NS_DIACRITIC_INSENSITIVE | NS_WIDTH_INSENSITIVE) == 0 {
+        return false;
+    }
+    let needle = to_rust(m, other);
+    let (loc, len) = match super::string_locale::search(hay, &needle, opts, "", start, end) {
+        Some((a, b)) => (a as u32, (b - a) as u32),
+        None => (NS_NOT_FOUND, 0),
+    };
+    m.mem_mut().write_u32(dest, loc);
+    m.mem_mut().write_u32(dest + 4, len);
+    true
+}
+
 fn range_of_string_options(m: &mut Machine) {
     let (dest, (this, _sel, other, opts)): (GuestPtr, (Id, Sel, Id, u32)) = m.args_stret();
     let a = utf16(&to_rust(m, this));
+    if folded_search(m, dest, &a, other, opts, 0, a.len()) {
+        return;
+    }
     let b = utf16(&to_rust(m, other));
     let f = find_range(&a, &b, opts & !NS_LITERAL, 0, a.len());
     range_result(m, dest, f, b.len());
@@ -830,8 +849,11 @@ fn range_of_string_options_range(m: &mut Machine) {
     let (dest, (this, _sel, other, opts, loc, len)): (GuestPtr, (Id, Sel, Id, u32, u32, u32)) =
         m.args_stret();
     let a = utf16(&to_rust(m, this));
-    let b = utf16(&to_rust(m, other));
     let end = ((loc + len) as usize).min(a.len());
+    if folded_search(m, dest, &a, other, opts, loc as usize, end) {
+        return;
+    }
+    let b = utf16(&to_rust(m, other));
     let f = find_range(&a, &b, opts & !NS_LITERAL, loc as usize, end);
     range_result(m, dest, f, b.len());
 }
@@ -1204,21 +1226,7 @@ fn uppercase(m: &mut Machine) {
 fn capitalized(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let s = to_rust(m, this);
-    let mut out = String::new();
-    let mut start = true;
-    for c in s.chars() {
-        if c.is_alphanumeric() {
-            if start {
-                out.extend(c.to_uppercase());
-            } else {
-                out.extend(c.to_lowercase());
-            }
-            start = false;
-        } else {
-            out.push(c);
-            start = true;
-        }
-    }
+    let out = super::string_locale::capitalize(&s, "");
     let r = immutable_result(m, &out);
     m.ret_u32(r);
 }
@@ -1871,6 +1879,9 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         ],
         instance_methods: &[
             ("initWithContentsOfURL:", init_with_url),
+            ("initWithContentsOfURL:usedEncoding:error:", init_with_url_used_encoding),
+            ("stringsByAppendingPaths:", strings_by_appending_paths),
+            ("completePathIntoString:caseSensitive:matchesIntoArray:filterTypes:", complete_path),
             ("precomposedStringWithCanonicalMapping", precomposed_canonical),
             ("decomposedStringWithCanonicalMapping", decomposed_canonical),
             ("precomposedStringWithCompatibilityMapping", precomposed_compatibility),
@@ -1894,7 +1905,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("enumerateSubstringsInRange:options:usingBlock:", string_enumerate_substrings),
             ("stringByRemovingPercentEncoding", string_removing_percent),
             ("stringByResolvingSymlinksInPath", string_resolving_symlinks),
-            ("lowercaseStringWithLocale:", string_lowercase_locale),
+            ("lowercaseStringWithLocale:", super::string_locale::lowercase_locale),
         ],
     },
     CategoryTemplate {
@@ -2064,6 +2075,66 @@ fn init_with_url(m: &mut Machine) {
     objc::release(m, this);
     let r = objc::retain(m, r);
     m.ret_u32(r);
+}
+
+fn init_with_url_used_encoding(m: &mut Machine) {
+    let (this, _sel, url, used, err): (Id, Sel, Id, GuestPtr, GuestPtr) = m.args();
+    let cls = objc::isa(m, this);
+    let Some(r) = url_used_encoding(m, cls, url, used, err) else { return };
+    objc::release(m, this);
+    let r = objc::retain(m, r);
+    m.ret_u32(r);
+}
+
+fn strings_by_appending_paths(m: &mut Machine) {
+    let (this, _sel, paths): (Id, Sel, Id) = m.args();
+    let base = to_rust(m, this);
+    let items = super::array::items_of(m, paths);
+    let mut out = Vec::new();
+    for p in items {
+        let comp = to_rust(m, p);
+        let s = new_autoreleased(m, &path_append(&base, &comp));
+        out.push(s);
+    }
+    let r = super::array::new_array_autoreleased(m, &out);
+    m.ret_u32(r);
+}
+
+fn complete_path(m: &mut Machine) {
+    let (this, _sel, out_name, case_sensitive, out_array, filter): (Id, Sel, GuestPtr, bool, GuestPtr, Id) = m.args();
+    let expanded = msg(m, this, "stringByExpandingTildeInPath", &[]);
+    let path = to_rust(m, expanded);
+    let (dir, prefix) = match path.rfind('/') {
+        Some(i) => (path[..=i].to_string(), path[i + 1..].to_string()),
+        None => (String::new(), path.clone()),
+    };
+    let fm = objc::msg_class(m, "NSFileManager", "defaultManager", &[]);
+    let listed = if dir.is_empty() { msg(m, fm, "currentDirectoryPath", &[]) } else { new_autoreleased(m, &dir) };
+    let names = msg(m, fm, "contentsOfDirectoryAtPath:error:", &[listed, 0]);
+    let types: Vec<String> = super::array::items_of(m, filter).into_iter().map(|t| to_rust(m, t)).collect();
+    let fold = |s: &str| if case_sensitive { s.to_string() } else { s.to_lowercase() };
+    let want = fold(&prefix);
+    let mut found: Vec<String> = super::array::items_of(m, names)
+        .into_iter()
+        .map(|n| to_rust(m, n))
+        .filter(|n| fold(n).starts_with(&want))
+        .filter(|n| types.is_empty() || n.rsplit_once('.').is_some_and(|(_, ext)| types.iter().any(|t| t == ext)))
+        .map(|n| format!("{dir}{n}"))
+        .collect();
+    found.sort();
+    if let (Some(first), true) = (found.first(), out_name != 0) {
+        let units = utf16(first);
+        let opts = if case_sensitive { NS_LITERAL } else { NS_CASE_INSENSITIVE };
+        let common = found.iter().skip(1).fold(units.len(), |n, other| n.min(super::string_locale::common_prefix_len(&units[..n], &utf16(other), opts)));
+        let name = new_autoreleased(m, &from_utf16(&units[..common]));
+        m.mem_mut().write_u32(out_name, name);
+    }
+    if out_array != 0 {
+        let items: Vec<Id> = found.iter().map(|p| new_autoreleased(m, p)).collect();
+        let a = super::array::new_array_autoreleased(m, &items);
+        m.mem_mut().write_u32(out_array, a);
+    }
+    m.ret_u32(found.len() as u32);
 }
 
 fn url_used_encoding(m: &mut Machine, cls: Class, url: Id, used: GuestPtr, err: GuestPtr) -> Option<Id> {
@@ -2293,12 +2364,6 @@ fn string_resolving_symlinks(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-fn string_lowercase_locale(m: &mut Machine) {
-    let (this, _sel, _locale): (Id, Sel, Id) = m.args();
-    let r = msg(m, this, "lowercaseString", &[]);
-    m.ret_u32(r);
-}
-
 fn code_point_at(u: &[u16], i: usize) -> (u32, usize) {
     let a = u[i] as u32;
     if (0xD800..0xDC00).contains(&a) && i + 1 < u.len() && (0xDC00..0xE000).contains(&(u[i + 1] as u32)) {
@@ -2318,7 +2383,7 @@ fn is_regional(c: u32) -> bool {
     (0x1F1E6..=0x1F1FF).contains(&c)
 }
 
-fn cluster_bounds(u: &[u16]) -> Vec<usize> {
+pub(super) fn cluster_bounds(u: &[u16]) -> Vec<usize> {
     let mut b = vec![0];
     let mut i = 0;
     while i < u.len() {

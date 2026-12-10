@@ -20,7 +20,48 @@ pub struct State {
     pending: Vec<Pending>,
     setter_imp: GuestPtr,
     class_imp: GuestPtr,
+    #[serde(default)]
+    info_set: HashMap<Id, GuestPtr>,
+    #[serde(default)]
+    info_objects: HashMap<Id, Id>,
 }
+
+pub fn observation_info(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(p) = m.fw.foundation.kvo.info_set.get(&this).copied() {
+        m.ret_u32(p);
+        return;
+    }
+    let observed = m.fw.foundation.observers.iter().any(|o| o.target == this);
+    let cached = m.fw.foundation.kvo.info_objects.get(&this).copied();
+    let r = match (observed, cached) {
+        (true, Some(o)) => o,
+        (true, None) => {
+            let cls = objc::class_named(m, "NSKeyValueObservationInfo");
+            let o = objc::alloc_object(m, cls);
+            m.fw.foundation.kvo.info_objects.insert(this, o);
+            o
+        }
+        (false, Some(o)) => {
+            m.fw.foundation.kvo.info_objects.remove(&this);
+            objc::release(m, o);
+            NIL
+        }
+        (false, None) => NIL,
+    };
+    m.ret_u32(r);
+}
+
+pub fn set_observation_info(m: &mut Machine) {
+    let (this, _sel, info): (Id, Sel, GuestPtr) = m.args();
+    if info == 0 {
+        m.fw.foundation.kvo.info_set.remove(&this);
+    } else {
+        m.fw.foundation.kvo.info_set.insert(this, info);
+    }
+}
+
+pub const CLASSES: &[crate::objc::ClassTemplate] = &[crate::objc::ClassTemplate { name: "NSKeyValueObservationInfo", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] }];
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Pending {
@@ -356,7 +397,7 @@ fn capitalized(key: &str) -> String {
     }
 }
 
-fn find_ivar(m: &Machine, mut cls: u32, names: &[String]) -> Option<(u32, String)> {
+pub(super) fn find_ivar(m: &Machine, mut cls: u32, names: &[String]) -> Option<(u32, String)> {
     while cls != 0 {
         let info = m.objc.classes.get(&cls)?;
         for iv in &info.ivars {
@@ -552,5 +593,24 @@ mod tests {
         let key = b.string("holder");
         b.msg(owner, "setValue:forKey:", &[first, key]);
         assert_eq!(b.read_u32(watcher + 8), 4);
+    }
+
+    #[test]
+    fn observation_info_exists_only_while_observed() {
+        let mut b = Bench::new();
+        class(&mut b, "BenchKvoInfoScore", &["_score"], &[("score", "@8@0:4", GET), ("setScore:", "v12@0:4@8", SET)]);
+        class(&mut b, "BenchKvoInfoWatcher", &["_change", "_count"], &[("observeValueForKeyPath:ofObject:change:context:", "v24@0:4@8@12@16^v20", OBSERVE)]);
+        let score = b.class_msg("BenchKvoInfoScore", "new", &[]);
+        let watcher = b.class_msg("BenchKvoInfoWatcher", "new", &[]);
+        assert_eq!(b.msg(score, "observationInfo", &[]), 0);
+        let key = b.string("score");
+        b.msg(score, "addObserver:forKeyPath:options:context:", &[watcher, key, 1, 0]);
+        let info = b.msg(score, "observationInfo", &[]);
+        assert_ne!(info, 0);
+        assert_eq!(b.msg(score, "observationInfo", &[]), info);
+        b.msg(score, "removeObserver:forKeyPath:", &[watcher, key]);
+        assert_eq!(b.msg(score, "observationInfo", &[]), 0);
+        b.msg(score, "setObservationInfo:", &[0x1234]);
+        assert_eq!(b.msg(score, "observationInfo", &[]), 0x1234);
     }
 }

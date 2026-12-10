@@ -762,11 +762,24 @@ pub fn call_imp(m: &mut Machine, imp: GuestPtr, args: &[u32]) -> (u32, u32) {
     }
 }
 
+fn host_lookup(m: &mut Machine, regs: &[u32], recv_reg: usize) -> (GuestPtr, Id) {
+    let saved: Vec<u32> = (0..regs.len()).map(|i| m.cpu.reg(i)).collect();
+    for (i, v) in regs.iter().enumerate() {
+        m.cpu.set_reg(i, *v);
+    }
+    let imp = receiver_lookup(m, regs[recv_reg], regs[recv_reg + 1]);
+    let recv = m.cpu.reg(recv_reg);
+    for (i, v) in saved.into_iter().enumerate() {
+        m.cpu.set_reg(i, v);
+    }
+    (imp, recv)
+}
+
 pub fn msg_send(m: &mut Machine, recv: Id, sel: Sel, args: &[u32]) -> (u32, u32) {
     if recv == NIL {
         return (0, 0);
     }
-    let imp = receiver_lookup(m, recv, sel);
+    let (imp, recv) = host_lookup(m, &[recv, sel], 0);
     let mut all = Vec::with_capacity(args.len() + 2);
     all.push(recv);
     all.push(sel);
@@ -778,7 +791,7 @@ pub fn msg_send_stret(m: &mut Machine, dest: GuestPtr, recv: Id, sel: Sel, args:
     if recv == NIL {
         return;
     }
-    let imp = receiver_lookup(m, recv, sel);
+    let (imp, recv) = host_lookup(m, &[dest, recv, sel], 1);
     let mut all = Vec::with_capacity(args.len() + 3);
     all.push(dest);
     all.push(recv);

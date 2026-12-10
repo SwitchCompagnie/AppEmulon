@@ -457,6 +457,49 @@ fn bundle_models(m: &mut Machine, bundle: Id) -> Vec<String> {
     names.into_iter().map(|n| format!("{}/{n}", guest.trim_end_matches('/'))).collect()
 }
 
+pub fn model_by_merging_models(m: &mut Machine) {
+    let (cls, _sel, models): (Class, Sel, Id) = m.args();
+    if models == NIL {
+        m.ret_u32(NIL);
+        return;
+    }
+    let mut entities: Vec<Id> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut templates = Vec::new();
+    for part in super::array::items_of(m, models) {
+        let e = msg(m, part, "entities", &[]);
+        for entity in super::array::items_of(m, e) {
+            let n = msg(m, entity, "name", &[]);
+            let name = if n == NIL { String::new() } else { super::string::to_rust(m, n) };
+            match names.iter().position(|x| *x == name) {
+                Some(i) if entities[i] == entity => {}
+                Some(_) => objc::raise_exception(m, "NSInvalidArgumentException", &format!("Can't merge models with two different entities named '{name}'")),
+                None => {
+                    names.push(name);
+                    entities.push(entity);
+                }
+            }
+        }
+        let t = msg(m, part, "fetchRequestTemplatesByName", &[]);
+        if t != NIL {
+            let keys = msg(m, t, "allKeys", &[]);
+            for k in super::array::items_of(m, keys) {
+                let v = msg(m, t, "objectForKey:", &[k]);
+                templates.push((k, v));
+            }
+        }
+    }
+    let model = alloc_object(m, cls);
+    let model = msg(m, model, "init", &[]);
+    let arr = super::array::new_array_autoreleased(m, &entities);
+    msg(m, model, "setEntities:", &[arr]);
+    let dict = super::dictionary::new_dict(m, &templates);
+    msg(m, model, "setFetchRequestTemplatesByName:", &[dict]);
+    objc::release(m, dict);
+    let r = autorelease(m, model);
+    m.ret_u32(r);
+}
+
 pub fn merged_model_from_bundles(m: &mut Machine) {
     let (cls, _sel, bundles): (Class, Sel, Id) = m.args();
     let list = if bundles == NIL { vec![msg_class(m, "NSBundle", "mainBundle", &[])] } else { super::array::items_of(m, bundles) };

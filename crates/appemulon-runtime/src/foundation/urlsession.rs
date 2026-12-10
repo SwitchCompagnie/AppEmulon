@@ -30,6 +30,8 @@ struct ConfigData {
     service_type: u32,
     container: Id,
     proxy: Id,
+    #[serde(default)]
+    credentials: Id,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -79,7 +81,7 @@ fn config_mut(m: &mut Machine, this: Id) -> &mut ConfigData {
 }
 
 fn retain_config_objects(m: &mut Machine, c: &ConfigData) {
-    for o in [c.identifier, c.headers, c.cache, c.cookies, c.protocols, c.container, c.proxy] {
+    for o in [c.identifier, c.headers, c.cache, c.cookies, c.protocols, c.container, c.proxy, c.credentials] {
         objc::retain(m, o);
     }
 }
@@ -87,6 +89,7 @@ fn retain_config_objects(m: &mut Machine, c: &ConfigData) {
 fn new_config(m: &mut Machine, cls: Class, identifier: Id, ephemeral: bool) -> Id {
     let cache = if ephemeral { NIL } else { objc::msg_class(m, "NSURLCache", "sharedURLCache", &[]) };
     let cookies = if ephemeral { NIL } else { objc::msg_class(m, "NSHTTPCookieStorage", "sharedHTTPCookieStorage", &[]) };
+    let credentials = if ephemeral { NIL } else { objc::msg_class(m, "NSURLCredentialStorage", "sharedCredentialStorage", &[]) };
     let identifier = if identifier == NIL { NIL } else { msg(m, identifier, "copy", &[]) };
     let c = ConfigData {
         identifier,
@@ -107,6 +110,7 @@ fn new_config(m: &mut Machine, cls: Class, identifier: Id, ephemeral: bool) -> I
         service_type: 0,
         container: NIL,
         proxy: NIL,
+        credentials: objc::retain(m, credentials),
     };
     let o = alloc_object(m, cls);
     m.objc.set_host(o, c);
@@ -144,7 +148,7 @@ fn config_copy(m: &mut Machine) {
 fn config_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(c) = m.objc.host::<ConfigData>(this).copied() {
-        for o in [c.identifier, c.headers, c.cache, c.cookies, c.protocols, c.container, c.proxy] {
+        for o in [c.identifier, c.headers, c.cache, c.cookies, c.protocols, c.container, c.proxy, c.credentials] {
             objc::release(m, o);
         }
     }
@@ -229,6 +233,7 @@ config_object!(config_headers, config_set_headers, headers);
 config_object!(config_protocols, config_set_protocols, protocols);
 config_retained!(config_cache, config_set_cache, cache);
 config_retained!(config_cookies, config_set_cookies, cookies);
+config_retained!(config_credentials, config_set_credentials, credentials);
 config_f64!(config_timeout_request, config_set_timeout_request, timeout_request);
 config_f64!(config_timeout_resource, config_set_timeout_resource, timeout_resource);
 config_u32!(config_cache_policy, config_set_cache_policy, cache_policy);
@@ -1055,6 +1060,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setURLCache:", config_set_cache),
             ("HTTPCookieStorage", config_cookies),
             ("setHTTPCookieStorage:", config_set_cookies),
+            ("URLCredentialStorage", config_credentials),
+            ("setURLCredentialStorage:", config_set_credentials),
             ("timeoutIntervalForRequest", config_timeout_request),
             ("setTimeoutIntervalForRequest:", config_set_timeout_request),
             ("timeoutIntervalForResource", config_timeout_resource),

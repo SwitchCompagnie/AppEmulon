@@ -603,9 +603,20 @@ fn build(m: &mut Machine, cls: Class, format: &str, next: impl FnMut(&mut Machin
 }
 
 fn predicate_with_format(m: &mut Machine) {
-    let (cls, _sel, fmt, mut va): (Class, Sel, Id, VaList) = m.args();
+    let (cls, _sel, fmt, va): (Class, Sel, Id, VaList) = m.args();
+    let r = predicate_from_va_list(m, cls, fmt, va);
+    m.ret_u32(r);
+}
+
+fn predicate_with_format_arguments(m: &mut Machine) {
+    let (cls, _sel, fmt, ap): (Class, Sel, Id, u32) = m.args();
+    let r = predicate_from_va_list(m, cls, fmt, VaList::from_pointer(ap));
+    m.ret_u32(r);
+}
+
+fn predicate_from_va_list(m: &mut Machine, cls: Class, fmt: Id, mut va: VaList) -> Id {
     let f = to_rust(m, fmt);
-    let r = build(m, cls, &f, |m, k| {
+    build(m, cls, &f, |m, k| {
         if matches!(k, 'f' | 'e' | 'g') {
             let v: f64 = va.next(m);
             Some((0, v))
@@ -613,8 +624,7 @@ fn predicate_with_format(m: &mut Machine) {
             let w: u32 = va.next(m);
             Some((w, 0.0))
         }
-    });
-    m.ret_u32(r);
+    })
 }
 
 fn predicate_with_format_array(m: &mut Machine) {
@@ -871,6 +881,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[
             ("predicateWithFormat:", predicate_with_format),
             ("predicateWithFormat:argumentArray:", predicate_with_format_array),
+            ("predicateWithFormat:arguments:", predicate_with_format_arguments),
             ("predicateWithValue:", predicate_with_value),
             ("predicateWithBlock:", predicate_with_block),
         ],

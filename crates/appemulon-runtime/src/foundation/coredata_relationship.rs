@@ -800,4 +800,58 @@ mod tests {
         assert_eq!(fetch(&mut b, ctx, "Artist", 0).len(), 0);
         assert_eq!(fetch(&mut b, ctx, "Song", 0).len(), 0);
     }
+
+    fn model_with(b: &mut Bench, entities: &[u32]) -> u32 {
+        let model = b.class_msg("NSManagedObjectModel", "alloc", &[]);
+        let model = b.msg(model, "init", &[]);
+        let ents = b.class_msg("NSMutableArray", "array", &[]);
+        for e in entities {
+            b.msg(ents, "addObject:", &[*e]);
+        }
+        b.msg(model, "setEntities:", &[ents]);
+        model
+    }
+
+    #[test]
+    fn merged_models_and_primitive_accessors() {
+        let mut b = Bench::new();
+        let artist = entity(&mut b, "Artist");
+        let song = entity(&mut b, "Song");
+        let songs = relationship(&mut b, "songs", song, 0, 2);
+        let name = attribute(&mut b, "name");
+        let props = b.class_msg("NSMutableArray", "array", &[]);
+        b.msg(props, "addObject:", &[name]);
+        b.msg(props, "addObject:", &[songs]);
+        b.msg(artist, "setProperties:", &[props]);
+        let first = model_with(&mut b, &[artist]);
+        let second = model_with(&mut b, &[song]);
+        let both = b.class_msg("NSMutableArray", "array", &[]);
+        b.msg(both, "addObject:", &[first]);
+        b.msg(both, "addObject:", &[second]);
+        let merged = b.class_msg("NSManagedObjectModel", "modelByMergingModels:", &[both]);
+        let by = b.msg(merged, "entitiesByName", &[]);
+        assert_eq!(b.msg(by, "count", &[]), 2);
+
+        let home = b.call_u32("_NSHomeDirectory", &[]);
+        let home = b.to_string(home).unwrap();
+        let fm = b.class_msg("NSFileManager", "defaultManager", &[]);
+        let dir = b.string(&format!("{home}/Documents"));
+        b.msg(fm, "createDirectoryAtPath:withIntermediateDirectories:attributes:error:", &[dir, 1, 0, 0]);
+        let ctx = open(&mut b, merged, &format!("{home}/Documents/merged.sqlite"));
+        let en = b.string("Artist");
+        let a = b.class_msg("NSEntityDescription", "insertNewObjectForEntityForName:inManagedObjectContext:", &[en, ctx]);
+        let v = b.string("Band");
+        b.msg(a, "setPrimitiveName:", &[v]);
+        let got = b.msg(a, "primitiveName", &[]);
+        assert_eq!(b.to_string(got).as_deref(), Some("Band"));
+        let named = get(&mut b, a, "name");
+        assert_eq!(b.to_string(named).as_deref(), Some("Band"));
+        let sn = b.string("Song");
+        let s = b.class_msg("NSEntityDescription", "insertNewObjectForEntityForName:inManagedObjectContext:", &[sn, ctx]);
+        let set = b.class_msg("NSSet", "setWithObject:", &[s]);
+        b.msg(a, "setPrimitiveSongs:", &[set]);
+        assert_eq!(count_of(&mut b, a, "songs"), 1);
+        let prim = b.msg(a, "primitiveSongs", &[]);
+        assert_eq!(b.msg(prim, "count", &[]), 1);
+    }
 }

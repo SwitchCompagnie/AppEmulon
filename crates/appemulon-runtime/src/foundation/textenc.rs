@@ -22,3 +22,10 @@ pub fn decode_bytes(bytes: &[u8], enc: u32) -> Option<String> {
         _ => None,
     }
 }
+
+pub fn encode_mac_roman(c: char) -> Option<u8> {
+    if (c as u32) < 0x80 {
+        return Some(c as u8);
+    }
+    MAC_ROMAN_HIGH.iter().position(|x| *x as u32 == c as u32).map(|i| 0x80 + i as u8)
+}

@@ -383,6 +383,12 @@ fn renew_credentials(m: &mut Machine) {
     crate::foundation::runloop::call_block_later(m, handler, &[2, e]);
 }
 
+fn save_account(m: &mut Machine) {
+    let (_this, _sel, _account, handler): (Id, Sel, Id, GuestPtr) = m.args();
+    let e = crate::foundation::error::new_error(m, "com.apple.accounts", 7, "The application does not have permission to save this account.");
+    crate::foundation::runloop::call_block_later(m, handler, &[0, e]);
+}
+
 fn type_identifier(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = m.objc.host::<AccountType>(this).map(|t| t.identifier).unwrap_or(NIL);
@@ -722,6 +728,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("requestAccessToAccountsWithType:withCompletionHandler:", request_access),
             ("requestAccessToAccountsWithType:options:completion:", request_access_options),
             ("renewCredentialsForAccount:completion:", renew_credentials),
+            ("saveAccount:withCompletionHandler:", save_account),
         ],
     },
     ClassTemplate {

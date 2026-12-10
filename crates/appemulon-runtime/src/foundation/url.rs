@@ -1256,7 +1256,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("password", url_password),
         ],
     },
-    CategoryTemplate { class: "NSURL", class_methods: &[], instance_methods: &[("checkResourceIsReachableAndReturnError:", url_check_reachable)] },
+    CategoryTemplate { class: "NSURL", class_methods: &[], instance_methods: &[("checkResourceIsReachableAndReturnError:", url_check_reachable), ("checkPromisedItemIsReachableAndReturnError:", url_check_reachable)] },
     CategoryTemplate {
         class: "NSURL",
         class_methods: &[("URLWithDataRepresentation:relativeToURL:", url_with_data_representation)],

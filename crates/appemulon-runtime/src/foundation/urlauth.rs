@@ -86,7 +86,7 @@ fn default_answer(m: &mut Machine, conn: Id, challenge: Id, trust: bool) -> Answ
         return Answer::Plain;
     }
     match netobj::credential_info(m, proposed) {
-        Some(c) if c.trust == NIL => Answer::Credential { user: c.user, password: c.password.unwrap_or_default() },
+        Some(c) if c.trust == NIL && c.identity == NIL => Answer::Credential { user: c.user, password: c.password.unwrap_or_default() },
         _ => Answer::Plain,
     }
 }
@@ -117,7 +117,7 @@ fn use_credential(m: &mut Machine) {
                 Answer::Plain
             }
         }
-        Some(_) if trust => Answer::Plain,
+        Some(c) if trust || c.identity != NIL => Answer::Plain,
         Some(c) => {
             let live = m.objc.host::<Sender>(this).is_some_and(|s| !s.answered && s.challenge == challenge);
             if live && c.persistence != PERSISTENCE_NONE {

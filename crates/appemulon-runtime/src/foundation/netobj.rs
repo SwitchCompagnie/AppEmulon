@@ -37,6 +37,10 @@ pub struct Credential {
     persistence: u32,
     #[serde(default)]
     trust: Id,
+    #[serde(default)]
+    identity: Id,
+    #[serde(default)]
+    certificates: Id,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -458,31 +462,62 @@ pub struct CredentialInfo {
     pub password: Option<String>,
     pub persistence: u32,
     pub trust: Id,
+    pub identity: Id,
 }
 
 pub fn credential_info(m: &Machine, cred: Id) -> Option<CredentialInfo> {
-    m.objc.host::<Credential>(cred).map(|c| CredentialInfo { user: c.user.clone(), password: c.password.clone(), persistence: c.persistence, trust: c.trust })
+    m.objc.host::<Credential>(cred).map(|c| CredentialInfo { user: c.user.clone(), password: c.password.clone(), persistence: c.persistence, trust: c.trust, identity: c.identity })
+}
+
+fn identity_credential(m: &mut Machine, o: Id, identity: Id, certificates: Id, persistence: u32) {
+    let identity = objc::retain(m, identity);
+    let certificates = if certificates == NIL { NIL } else { msg(m, certificates, "copy", &[]) };
+    m.objc.set_host(o, Credential { persistence, identity, certificates, ..Default::default() });
+}
+
+fn cred_init_identity(m: &mut Machine) {
+    let (this, _sel, identity, certificates, persistence): (Id, Sel, Id, Id, u32) = m.args();
+    identity_credential(m, this, identity, certificates, persistence);
+    m.ret_u32(this);
+}
+
+fn cred_with_identity(m: &mut Machine) {
+    let (cls, _sel, identity, certificates, persistence): (Class, Sel, Id, Id, u32) = m.args();
+    let o = alloc_object(m, cls);
+    identity_credential(m, o, identity, certificates, persistence);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn cred_identity(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(credential(m, this).identity);
+}
+
+fn cred_certificates(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(credential(m, this).certificates);
 }
 
 fn cred_init(m: &mut Machine) {
     let (this, _sel, user, pass, persistence): (Id, Sel, Id, Id, u32) = m.args();
     let user = if user == NIL { String::new() } else { to_rust(m, user) };
     let password = if pass == NIL { None } else { Some(to_rust(m, pass)) };
-    m.objc.set_host(this, Credential { user, password, persistence, trust: NIL });
+    m.objc.set_host(this, Credential { user, password, persistence, trust: NIL, ..Default::default() });
     m.ret_u32(this);
 }
 
 fn cred_init_trust(m: &mut Machine) {
     let (this, _sel, trust): (Id, Sel, Id) = m.args();
     let trust = objc::retain(m, trust);
-    m.objc.set_host(this, Credential { user: String::new(), password: None, persistence: PERSISTENCE_FOR_SESSION, trust });
+    m.objc.set_host(this, Credential { user: String::new(), password: None, persistence: PERSISTENCE_FOR_SESSION, trust, ..Default::default() });
     m.ret_u32(this);
 }
 
 fn cred_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let t = m.objc.host::<Credential>(this).map(|c| c.trust).unwrap_or(NIL);
-    objc::release(m, t);
+    let c = credential(m, this);
+    super::util::release_all(m, &[c.trust, c.identity, c.certificates]);
     free_object(m, this);
 }
 
@@ -491,7 +526,7 @@ fn cred_with(m: &mut Machine) {
     let o = alloc_object(m, cls);
     let user = if user == NIL { String::new() } else { to_rust(m, user) };
     let password = if pass == NIL { None } else { Some(to_rust(m, pass)) };
-    m.objc.set_host(o, Credential { user, password, persistence, trust: NIL });
+    m.objc.set_host(o, Credential { user, password, persistence, trust: NIL, ..Default::default() });
     let r = autorelease(m, o);
     m.ret_u32(r);
 }
@@ -526,7 +561,7 @@ fn cred_for_trust(m: &mut Machine) {
     let (cls, _sel, trust): (Class, Sel, Id) = m.args();
     let o = alloc_object(m, cls);
     let trust = objc::retain(m, trust);
-    m.objc.set_host(o, Credential { user: String::new(), password: None, persistence: PERSISTENCE_FOR_SESSION, trust });
+    m.objc.set_host(o, Credential { user: String::new(), password: None, persistence: PERSISTENCE_FOR_SESSION, trust, ..Default::default() });
     let r = autorelease(m, o);
     m.ret_u32(r);
 }
@@ -1020,10 +1055,13 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "NSURLCredential",
         superclass: Some("NSObject"),
-        class_methods: &[("credentialWithUser:password:persistence:", cred_with), ("credentialForTrust:", cred_for_trust)],
+        class_methods: &[("credentialWithUser:password:persistence:", cred_with), ("credentialForTrust:", cred_for_trust), ("credentialWithIdentity:certificates:persistence:", cred_with_identity)],
         instance_methods: &[
             ("initWithUser:password:persistence:", cred_init),
             ("initWithTrust:", cred_init_trust),
+            ("initWithIdentity:certificates:persistence:", cred_init_identity),
+            ("identity", cred_identity),
+            ("certificates", cred_certificates),
             ("dealloc", cred_dealloc),
             ("user", cred_user),
             ("password", cred_password),

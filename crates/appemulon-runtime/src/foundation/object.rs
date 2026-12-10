@@ -627,7 +627,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate {
         class: "NSObject",
         class_methods: &[],
-        instance_methods: &[("performSelector:onThread:withObject:waitUntilDone:modes:", perform_on_thread_modes), ("removeObserver:forKeyPath:context:", remove_observer_context)],
+        instance_methods: &[("performSelector:onThread:withObject:waitUntilDone:modes:", perform_on_thread_modes), ("removeObserver:forKeyPath:context:", remove_observer_context), ("observationInfo", super::kvo::observation_info), ("setObservationInfo:", super::kvo::set_observation_info)],
     },
     CategoryTemplate { class: "NSObject", class_methods: &[], instance_methods: &[("valueForUndefinedKey:", value_for_undefined), ("setValue:forUndefinedKey:", set_value_for_undefined)] },
 ];

@@ -42,6 +42,7 @@ pub mod runloop;
 pub mod set;
 pub mod sort;
 pub mod string;
+pub mod string_locale;
 pub mod thread;
 pub mod io;
 pub mod kvc;
@@ -124,6 +125,8 @@ pub struct State {
     #[serde(default)]
     pub notification_queues: HashMap<u32, Id>,
     pub locale: Id,
+    #[serde(default)]
+    pub string_encodings: GuestPtr,
     pub current_activity: Id,
     pub predefined_charsets: HashMap<u32, Id>,
     #[serde(skip)]
@@ -723,4 +726,6 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     coredata_migration::CLASSES,
     filecoord::CLASSES,
     fetched::CLASSES,
+    kvc::CLASSES,
+    kvo::CLASSES,
 ];

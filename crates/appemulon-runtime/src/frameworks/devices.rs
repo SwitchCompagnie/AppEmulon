@@ -468,6 +468,106 @@ pub struct RegionData {
     identifier: Id,
     notify_entry: bool,
     notify_exit: bool,
+    #[serde(default)]
+    beacon: Option<Beacon>,
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct Beacon {
+    uuid: Id,
+    major: Option<u16>,
+    minor: Option<u16>,
+    notify_display: bool,
+}
+
+fn beacon_init(m: &mut Machine, this: Id, uuid: Id, major: Option<u16>, minor: Option<u16>, identifier: Id) {
+    if uuid == NIL || identifier == NIL {
+        objc::raise_exception(m, "NSInvalidArgumentException", "-[CLBeaconRegion initWithProximityUUID:identifier:]: Invalid parameter not satisfying: proximityUUID != nil && identifier != nil");
+    }
+    let uuid = msg(m, uuid, "copy", &[]);
+    let identifier = msg(m, identifier, "copy", &[]);
+    let beacon = Beacon { uuid, major, minor, notify_display: false };
+    m.objc.set_host(this, RegionData { identifier, notify_entry: true, notify_exit: true, beacon: Some(beacon), ..Default::default() });
+}
+
+fn beacon_init_uuid(m: &mut Machine) {
+    let (this, _sel, uuid, identifier): (Id, Sel, Id, Id) = m.args();
+    beacon_init(m, this, uuid, None, None, identifier);
+    m.ret_u32(this);
+}
+
+fn beacon_init_major(m: &mut Machine) {
+    let (this, _sel, uuid, major, identifier): (Id, Sel, Id, u32, Id) = m.args();
+    beacon_init(m, this, uuid, Some(major as u16), None, identifier);
+    m.ret_u32(this);
+}
+
+fn beacon_init_minor(m: &mut Machine) {
+    let (this, _sel, uuid, major, minor, identifier): (Id, Sel, Id, u32, u32, Id) = m.args();
+    beacon_init(m, this, uuid, Some(major as u16), Some(minor as u16), identifier);
+    m.ret_u32(this);
+}
+
+fn beacon(m: &mut Machine, this: Id) -> Option<Beacon> {
+    region(m, this).beacon
+}
+
+fn beacon_uuid(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = beacon(m, this).map(|b| b.uuid).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn beacon_number(m: &mut Machine, v: Option<u16>) {
+    let r = match v {
+        Some(n) => crate::foundation::number::new_number_autoreleased(m, crate::foundation::number::NumberData::UInt(n as u64)),
+        None => NIL,
+    };
+    m.ret_u32(r);
+}
+
+fn beacon_major(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let v = beacon(m, this).and_then(|b| b.major);
+    beacon_number(m, v);
+}
+
+fn beacon_minor(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let v = beacon(m, this).and_then(|b| b.minor);
+    beacon_number(m, v);
+}
+
+fn beacon_notify_display(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = beacon(m, this).is_some_and(|b| b.notify_display);
+    m.ret_bool(r);
+}
+
+fn beacon_set_notify_display(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    if let Some(b) = region(m, this).beacon.as_mut() {
+        b.notify_display = v;
+    }
+}
+
+fn beacon_description(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let (id, b) = {
+        let r = region(m, this);
+        (r.identifier, r.beacon)
+    };
+    let Some(b) = b else {
+        region_description(m);
+        return;
+    };
+    let name = if id == NIL { String::from("(null)") } else { crate::foundation::string::to_rust(m, id) };
+    let uuid = msg(m, b.uuid, "UUIDString", &[]);
+    let uuid = crate::foundation::string::to_rust(m, uuid);
+    let num = |v: Option<u16>| v.map(|n| n.to_string()).unwrap_or_else(|| "(null)".into());
+    let s = format!("CLBeaconRegion (identifier:'{name}', uuid:{uuid}, major:{}, minor:{})", num(b.major), num(b.minor));
+    let r = new_autoreleased(m, &s);
+    m.ret_u32(r);
 }
 
 fn region(m: &mut Machine, this: Id) -> &mut RegionData {
@@ -480,7 +580,7 @@ fn region(m: &mut Machine, this: Id) -> &mut RegionData {
 fn region_init(m: &mut Machine) {
     let (this, _sel, lat, lon, radius, identifier): (Id, Sel, f64, f64, f64, Id) = m.args();
     let identifier = if identifier == NIL { NIL } else { msg(m, identifier, "copy", &[]) };
-    m.objc.set_host(this, RegionData { lat, lon, radius, identifier, notify_entry: true, notify_exit: true });
+    m.objc.set_host(this, RegionData { lat, lon, radius, identifier, notify_entry: true, notify_exit: true, beacon: None });
     m.ret_u32(this);
 }
 
@@ -580,8 +680,14 @@ fn region_copy(m: &mut Machine) {
 
 fn region_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let id = region(m, this).identifier;
+    let (id, b) = {
+        let r = region(m, this);
+        (r.identifier, r.beacon)
+    };
     objc::release(m, id);
+    if let Some(b) = b {
+        objc::release(m, b.uuid);
+    }
     free_object(m, this);
 }
 
@@ -1237,6 +1343,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("allowsBackgroundLocationUpdates", lm_background),
             ("startMonitoringForRegion:", lm_start_monitoring_region),
             ("startMonitoringForRegion:desiredAccuracy:", lm_start_monitoring_region),
+            ("requestStateForRegion:", lm_start_monitoring_region),
             ("stopMonitoringForRegion:", lm_stop_monitoring_region),
             ("monitoredRegions", lm_monitored_regions),
             ("maximumRegionMonitoringDistance", lm_max_region_distance),
@@ -1271,6 +1378,26 @@ pub const CLASSES: &[ClassTemplate] = &[
         superclass: Some("CLRegion"),
         class_methods: &[],
         instance_methods: &[("initWithCenter:radius:identifier:", region_init)],
+    },
+    ClassTemplate {
+        name: "CLBeaconRegion",
+        superclass: Some("CLRegion"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithProximityUUID:identifier:", beacon_init_uuid),
+            ("initWithProximityUUID:major:identifier:", beacon_init_major),
+            ("initWithProximityUUID:major:minor:identifier:", beacon_init_minor),
+            ("initWithUUID:identifier:", beacon_init_uuid),
+            ("initWithUUID:major:identifier:", beacon_init_major),
+            ("initWithUUID:major:minor:identifier:", beacon_init_minor),
+            ("proximityUUID", beacon_uuid),
+            ("UUID", beacon_uuid),
+            ("major", beacon_major),
+            ("minor", beacon_minor),
+            ("notifyEntryStateOnDisplay", beacon_notify_display),
+            ("setNotifyEntryStateOnDisplay:", beacon_set_notify_display),
+            ("description", beacon_description),
+        ],
     },
     ClassTemplate {
         name: "CLLocation",
@@ -1396,6 +1523,27 @@ mod tests {
         let p: f64 = 0.5;
         assert!(close(tilted((0.0, -1.0, 0.0), 0.0, p), (0.0, -p.cos(), -p.sin())));
         assert!(close(tilted((1.0, 0.0, 0.0), 0.0, p), (p.cos(), 0.0, -p.sin())));
+    }
+
+    #[test]
+    fn beacon_regions_keep_their_identity() {
+        let mut b = crate::testbench::Bench::new();
+        let text = b.string("E2C56DB5-DFFB-48D2-B060-D0F5A71096E0");
+        let uuid = b.class_msg("NSUUID", "alloc", &[]);
+        let uuid = b.msg(uuid, "initWithUUIDString:", &[text]);
+        let ident = b.string("beacons");
+        let r = b.class_msg("CLBeaconRegion", "alloc", &[]);
+        let r = b.msg(r, "initWithProximityUUID:major:identifier:", &[uuid, 7, ident]);
+        let got = b.msg(r, "proximityUUID", &[]);
+        assert_eq!(b.msg(got, "isEqual:", &[uuid]) & 0xff, 1);
+        let major = b.msg(r, "major", &[]);
+        assert_eq!(b.msg(major, "intValue", &[]), 7);
+        assert_eq!(b.msg(r, "minor", &[]), 0);
+        assert_eq!(b.msg(r, "notifyEntryStateOnDisplay", &[]) & 0xff, 0);
+        b.msg(r, "setNotifyEntryStateOnDisplay:", &[1]);
+        assert_eq!(b.msg(r, "notifyEntryStateOnDisplay", &[]) & 0xff, 1);
+        let d = b.msg(r, "description", &[]);
+        assert_eq!(b.to_string(d).as_deref(), Some("CLBeaconRegion (identifier:'beacons', uuid:E2C56DB5-DFFB-48D2-B060-D0F5A71096E0, major:7, minor:(null))"));
     }
 
     #[test]

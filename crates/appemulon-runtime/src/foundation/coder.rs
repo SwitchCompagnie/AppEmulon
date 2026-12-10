@@ -47,14 +47,35 @@ pub struct CoderData {
     secure: bool,
     #[serde(default)]
     strings: Option<(Id, String)>,
+    #[serde(default)]
+    failure: Id,
+    #[serde(default)]
+    top_level: u32,
 }
+
+const CODER_READ_CORRUPT: i32 = 4864;
+const CORRUPT_DESCRIPTION: &str = "The data couldn\u{2019}t be read because it isn\u{2019}t in the correct format.";
 
 pub fn adopts_secure_coding(m: &mut Machine, cls: Class) -> bool {
     responds_to(m, cls, "supportsSecureCoding") && msg(m, cls, "supportsSecureCoding", &[]) & 0xff != 0
 }
 
-fn fail_unarchive(m: &mut Machine, reason: &str) -> ! {
-    objc::raise_exception(m, "NSInvalidUnarchiveOperationException", reason)
+fn fail_unarchive(m: &mut Machine, c: Id, reason: &str) {
+    if data(m, c).top_level == 0 {
+        objc::raise_exception(m, "NSInvalidUnarchiveOperationException", reason);
+    }
+    if data(m, c).failure != NIL {
+        return;
+    }
+    let e = super::error::new_error(m, "NSCocoaErrorDomain", CODER_READ_CORRUPT, CORRUPT_DESCRIPTION);
+    let e = objc::retain(m, e);
+    let d = data(m, c);
+    d.failure = e;
+    d.extra.push(e);
+}
+
+fn failed(m: &Machine, c: Id) -> bool {
+    m.objc.host::<CoderData>(c).is_some_and(|d| d.failure != NIL)
 }
 
 fn fn_requires_secure(m: &mut Machine) {
@@ -286,7 +307,7 @@ pub fn new_coder(m: &mut Machine, class: &str, archive: Archive, owner: Id, exte
     let o = objc::alloc_object(m, cls);
     m.objc.set_host(
         o,
-        CoderData { archive, decoded: vec![None; n], stack: vec![root], owner, externals, extra: Vec::new(), buffers: Vec::new(), delegate: NIL, generic: Default::default(), secure: false, strings: None },
+        CoderData { archive, decoded: vec![None; n], stack: vec![root], owner, externals, extra: Vec::new(), buffers: Vec::new(), delegate: NIL, generic: Default::default(), secure: false, strings: None, failure: NIL, top_level: 0 },
     );
     o
 }
@@ -401,7 +422,8 @@ pub fn decode_index(m: &mut Machine, c: Id, i: usize) -> Id {
     };
     if data(m, c).secure && !adopts_secure_coding(m, cls) {
         let name = m.objc.class_name(cls).to_string();
-        fail_unarchive(m, &format!("The data couldn’t be read because it isn’t in the correct format. Class '{name}' does not adopt NSSecureCoding."));
+        fail_unarchive(m, c, &format!("The data couldn’t be read because it isn’t in the correct format. Class '{name}' does not adopt NSSecureCoding."));
+        return NIL;
     }
     let obj = msg(m, cls, "alloc", &[]);
     data(m, c).decoded[i] = Some(obj);
@@ -430,6 +452,9 @@ pub fn decode_val(m: &mut Machine, c: Id, v: &Val) -> Id {
 }
 
 pub fn decode_object(m: &mut Machine, c: Id, key: &str) -> Id {
+    if failed(m, c) {
+        return NIL;
+    }
     match value(m, c, key) {
         Some(v) => decode_val(m, c, &v),
         None => NIL,
@@ -849,7 +874,7 @@ fn init_for_reading(m: &mut Machine) {
             let root = archive.root;
             m.objc.set_host(
                 this,
-                CoderData { archive, decoded: vec![None; n], stack: vec![root], owner: NIL, externals: Vec::new(), extra: Vec::new(), buffers: Vec::new(), delegate: NIL, generic: Default::default(), secure: false, strings: None },
+                CoderData { archive, decoded: vec![None; n], stack: vec![root], owner: NIL, externals: Vec::new(), extra: Vec::new(), buffers: Vec::new(), delegate: NIL, generic: Default::default(), secure: false, strings: None, failure: NIL, top_level: 0 },
             );
             m.ret_u32(this);
         }
@@ -1031,29 +1056,104 @@ pub const CLASSES: &[ClassTemplate] = &[
     },
 ];
 
-fn decode_checked(m: &mut Machine, allowed: Vec<Class>) {
-    let (this, _sel, _arg, key): (Id, Sel, Id, Id) = m.args();
+fn checked_object(m: &mut Machine, this: Id, key: Id, allowed: Option<Vec<Class>>) -> Id {
     let r = msg(m, this, "decodeObjectForKey:", &[key]);
+    let Some(allowed) = allowed else { return r };
     let secure = m.objc.host::<CoderData>(this).is_some_and(|d| d.secure);
     if secure && r != NIL && !allowed.iter().any(|c| msg(m, r, "isKindOfClass:", &[*c]) & 0xff != 0) {
         let k = if key == NIL { String::new() } else { super::string::to_rust(m, key) };
         let got = m.objc.class_name(isa(m, r)).to_string();
         let names: Vec<String> = allowed.iter().map(|c| m.objc.class_name(*c).to_string()).collect();
-        fail_unarchive(m, &format!("value for key '{k}' was of unexpected class '{got}'. Allowed classes are '{{({})}}'.", names.join(", ")));
+        fail_unarchive(m, this, &format!("value for key '{k}' was of unexpected class '{got}'. Allowed classes are '{{({})}}'.", names.join(", ")));
+        return NIL;
     }
-    m.ret_u32(r);
+    r
+}
+
+fn class_list(m: &mut Machine, set: Id) -> Vec<Class> {
+    if set == NIL { Vec::new() } else { super::set::items_of(m, set) }
 }
 
 fn decode_object_of_class(m: &mut Machine) {
-    let (_this, _sel, cls): (Id, Sel, Class) = m.args();
+    let (this, _sel, cls, key): (Id, Sel, Class, Id) = m.args();
     let allowed = if cls == NIL { Vec::new() } else { vec![cls] };
-    decode_checked(m, allowed);
+    let r = checked_object(m, this, key, Some(allowed));
+    m.ret_u32(r);
 }
 
 fn decode_object_of_classes(m: &mut Machine) {
-    let (_this, _sel, set): (Id, Sel, Id) = m.args();
-    let allowed = if set == NIL { Vec::new() } else { super::set::items_of(m, set) };
-    decode_checked(m, allowed);
+    let (this, _sel, set, key): (Id, Sel, Id, Id) = m.args();
+    let allowed = class_list(m, set);
+    let r = checked_object(m, this, key, Some(allowed));
+    m.ret_u32(r);
+}
+
+fn top_level_object(m: &mut Machine, this: Id, key: Id, allowed: Option<Vec<Class>>, err: GuestPtr) -> Id {
+    data(m, this).top_level += 1;
+    let r = checked_object(m, this, key, allowed);
+    data(m, this).top_level -= 1;
+    let failure = data(m, this).failure;
+    if failure == NIL {
+        return r;
+    }
+    if err != 0 {
+        m.mem_mut().write_u32(err, failure);
+    }
+    NIL
+}
+
+fn decode_top_level(m: &mut Machine) {
+    let (this, _sel, err): (Id, Sel, GuestPtr) = m.args();
+    let key = super::string::get_or_constant(m, "root");
+    let r = top_level_object(m, this, key, None, err);
+    m.ret_u32(r);
+}
+
+fn decode_top_level_for_key(m: &mut Machine) {
+    let (this, _sel, key, err): (Id, Sel, Id, GuestPtr) = m.args();
+    let r = top_level_object(m, this, key, None, err);
+    m.ret_u32(r);
+}
+
+fn decode_top_level_of_class(m: &mut Machine) {
+    let (this, _sel, cls, key, err): (Id, Sel, Class, Id, GuestPtr) = m.args();
+    let allowed = if cls == NIL { Vec::new() } else { vec![cls] };
+    let r = top_level_object(m, this, key, Some(allowed), err);
+    m.ret_u32(r);
+}
+
+fn decode_top_level_of_classes(m: &mut Machine) {
+    let (this, _sel, set, key, err): (Id, Sel, Id, Id, GuestPtr) = m.args();
+    let allowed = class_list(m, set);
+    let r = top_level_object(m, this, key, Some(allowed), err);
+    m.ret_u32(r);
+}
+
+fn coder_error(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<CoderData>(this).map(|d| d.failure).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn unarchive_top_level_with_data(m: &mut Machine) {
+    let (_cls, _sel, d, err): (Class, Sel, Id, GuestPtr) = m.args();
+    let Some(archive) = read_archive(m, d) else {
+        super::util::set_error(m, err, CODER_READ_CORRUPT, CORRUPT_DESCRIPTION);
+        m.ret_u32(NIL);
+        return;
+    };
+    let c = new_coder(m, "NSKeyedUnarchiver", archive, NIL, Vec::new());
+    let key = super::string::get_or_constant(m, "root");
+    let r = top_level_object(m, c, key, None, err);
+    let r = objc::retain(m, r);
+    if r == NIL && err != 0 {
+        let e = m.mem().read_u32(err);
+        let e = objc::retain(m, e);
+        objc::autorelease(m, e);
+    }
+    objc::release(m, c);
+    let r = objc::autorelease(m, r);
+    m.ret_u32(r);
 }
 
 fn awake_after_using_coder(m: &mut Machine) {
@@ -1065,8 +1165,17 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate {
         class: "NSCoder",
         class_methods: &[],
-        instance_methods: &[("decodeObjectOfClass:forKey:", decode_object_of_class), ("decodeObjectOfClasses:forKey:", decode_object_of_classes)],
+        instance_methods: &[
+            ("decodeObjectOfClass:forKey:", decode_object_of_class),
+            ("decodeObjectOfClasses:forKey:", decode_object_of_classes),
+            ("decodeTopLevelObjectAndReturnError:", decode_top_level),
+            ("decodeTopLevelObjectForKey:error:", decode_top_level_for_key),
+            ("decodeTopLevelObjectOfClass:forKey:error:", decode_top_level_of_class),
+            ("decodeTopLevelObjectOfClasses:forKey:error:", decode_top_level_of_classes),
+            ("error", coder_error),
+        ],
     },
+    CategoryTemplate { class: "NSKeyedUnarchiver", class_methods: &[("unarchiveTopLevelObjectWithData:error:", unarchive_top_level_with_data)], instance_methods: &[] },
     CategoryTemplate { class: "NSObject", class_methods: &[], instance_methods: &[("awakeAfterUsingCoder:", awake_after_using_coder)] },
 ];
 
@@ -1100,5 +1209,40 @@ mod tests {
         let localized = decode_index(&mut b.m, c, 0);
         assert!(objc::is_kind_of(&b.m, localized, "NSString"));
         assert_eq!(b.to_string(localized).as_deref(), Some("Play"));
+    }
+
+    #[test]
+    fn top_level_decoding_reports_failures_as_errors() {
+        let mut b = Bench::new();
+        let items: Vec<Id> = ["a", "b"].iter().map(|s| b.string(s)).collect();
+        let arr = crate::foundation::array::new_array_autoreleased(&mut b.m, &items);
+        let data = b.class_msg("NSKeyedArchiver", "archivedDataWithRootObject:", &[arr]);
+        let err = b.alloc(4);
+        b.write(err, &[0; 4]);
+        let r = b.class_msg("NSKeyedUnarchiver", "unarchiveTopLevelObjectWithData:error:", &[data, err]);
+        assert_eq!(crate::foundation::array::items_of(&mut b.m, r).len(), 2);
+        assert_eq!(b.read_u32(err), 0);
+        let junk = b.data(b"not an archive");
+        let r = b.class_msg("NSKeyedUnarchiver", "unarchiveTopLevelObjectWithData:error:", &[junk, err]);
+        assert_eq!(r, NIL);
+        let e = b.read_u32(err);
+        assert_eq!(b.msg(e, "code", &[]), 4864);
+        let u = b.class_msg("NSKeyedUnarchiver", "alloc", &[]);
+        let u = b.msg(u, "initForReadingWithData:", &[data]);
+        b.msg(u, "setRequiresSecureCoding:", &[1]);
+        let dict_class = objc::class_named(&b.m, "NSDictionary");
+        let root = b.string("root");
+        b.write(err, &[0; 4]);
+        let r = b.msg(u, "decodeTopLevelObjectOfClass:forKey:error:", &[dict_class, root, err]);
+        assert_eq!(r, NIL);
+        let e = b.read_u32(err);
+        assert_ne!(e, NIL);
+        assert_eq!(b.msg(u, "error", &[]), e);
+        assert_eq!(b.msg(u, "decodeObjectForKey:", &[root]), NIL);
+        let u2 = b.class_msg("NSKeyedUnarchiver", "alloc", &[]);
+        let u2 = b.msg(u2, "initForReadingWithData:", &[data]);
+        let r = b.msg(u2, "decodeTopLevelObjectAndReturnError:", &[err]);
+        assert_eq!(crate::foundation::array::items_of(&mut b.m, r).len(), 2);
+        assert_eq!(b.msg(u2, "error", &[]), NIL);
     }
 }
