@@ -211,6 +211,14 @@ fn tokenize(units: &[u16], base: u32, unit: u32) -> Vec<Token> {
     }
 }
 
+pub(crate) fn word_boundary_ranges(units: &[u16]) -> Vec<(u32, u32)> {
+    tokenize(units, 0, UNIT_WORD_BOUNDARY).iter().map(|t| (t.start, t.len)).collect()
+}
+
+pub(crate) fn sentence_ranges(units: &[u16]) -> Vec<(u32, u32)> {
+    tokenize(units, 0, UNIT_SENTENCE).iter().map(|t| (t.start, t.len)).collect()
+}
+
 fn load(m: &mut Machine, t: Id, string: Id, loc: u32, len: u32) {
     let unit = m.objc.host::<Tokenizer>(t).map(|d| d.unit).unwrap_or(UNIT_WORD);
     let text = if string == NIL { Vec::new() } else { crate::foundation::string::utf16(&crate::foundation::string::to_rust(m, string)) };

@@ -53,6 +53,10 @@ struct Inner {
     closing: bool,
     users: u32,
     stream: Option<TcpStream>,
+    queued: u64,
+    written: u64,
+    shutdown_write: bool,
+    write_closed: bool,
 }
 
 #[derive(Clone)]
@@ -78,7 +82,11 @@ impl Link {
     }
 
     pub fn set_tls(&self, cfg: TlsCfg) {
-        self.lock().tls = Some(cfg);
+        let mut i = self.lock();
+        if i.open && i.error.is_none() {
+            i.handshaking = true;
+        }
+        i.tls = Some(cfg);
     }
 
     pub fn tls_enabled(&self) -> bool {
@@ -131,6 +139,26 @@ impl Link {
         self.lock().inbuf.len()
     }
 
+    pub fn eof(&self) -> bool {
+        self.lock().eof
+    }
+
+    pub fn queued(&self) -> u64 {
+        self.lock().queued
+    }
+
+    pub fn written(&self) -> u64 {
+        self.lock().written
+    }
+
+    pub fn shutdown_write(&self) {
+        self.lock().shutdown_write = true;
+    }
+
+    pub fn write_closed(&self) -> bool {
+        self.lock().write_closed
+    }
+
     pub fn at_end(&self) -> bool {
         let i = self.lock();
         i.eof && i.inbuf.is_empty()
@@ -162,8 +190,12 @@ impl Link {
         if !i.open || i.handshaking || i.error.is_some() || i.closing {
             return 0;
         }
+        if i.shutdown_write {
+            return 0;
+        }
         let n = data.len().min(OUT_LIMIT.saturating_sub(i.outbuf.len()));
         i.outbuf.extend_from_slice(&data[..n]);
+        i.queued += n as u64;
         n
     }
 
@@ -243,6 +275,7 @@ impl Link {
                         match (&s).write(&pending) {
                             Ok(n) => {
                                 pending.drain(..n);
+                                self.lock().written += n as u64;
                                 progressed = true;
                             }
                             Err(e) if quiet(&e) => {}
@@ -254,9 +287,27 @@ impl Link {
                     if !pending.is_empty() {
                         let n = c.writer().write(&pending).map_err(|e| (DOMAIN_POSIX, errno_of(&e)))?;
                         pending.drain(..n);
+                        self.lock().written += n as u64;
                         progressed = n > 0;
                     }
                     flush_tls(c, &mut s).map_err(|e| (DOMAIN_POSIX, errno_of(&e)))?;
+                }
+            }
+            if pending.is_empty() {
+                let close = {
+                    let i = self.lock();
+                    i.shutdown_write && !i.write_closed && i.outbuf.is_empty()
+                };
+                if close {
+                    match tls.as_mut() {
+                        Some(c) => {
+                            c.send_close_notify();
+                            flush_tls(c, &mut s).map_err(|e| (DOMAIN_POSIX, errno_of(&e)))?;
+                        }
+                        None => s.shutdown(Shutdown::Write).map_err(|e| (DOMAIN_POSIX, errno_of(&e)))?,
+                    }
+                    self.lock().write_closed = true;
+                    progressed = true;
                 }
             }
             if !read_done && room {
@@ -598,6 +649,30 @@ mod tests {
         link.acquire();
         settle(&link, |l| l.error().is_some() || l.is_open());
         assert_eq!(link.error().map(|e| e.0), Some(DOMAIN_SSL));
+        link.release();
+    }
+
+    #[test]
+    fn write_shutdown_reaches_the_peer_and_counts_bytes() {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = l.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().expect("accept");
+            let mut got = Vec::new();
+            s.read_to_end(&mut got).expect("read");
+            s.write_all(format!("got:{}", got.len()).as_bytes()).expect("write");
+        });
+        let link = Link::new(Target::Host("127.0.0.1".into(), port));
+        link.acquire();
+        settle(&link, |l| l.is_open() || l.error().is_some());
+        assert_eq!(link.write(b"abc"), 3);
+        link.shutdown_write();
+        assert_eq!(link.write(b"more"), 0);
+        settle(&link, |l| l.write_closed() || l.error().is_some());
+        assert_eq!((link.queued(), link.written()), (3, 3));
+        settle(&link, |l| l.at_end() || l.available() >= 5 && l.eof() || l.error().is_some());
+        assert_eq!(link.error(), None);
+        assert_eq!(link.read(64), b"got:3".to_vec());
         link.release();
     }
 

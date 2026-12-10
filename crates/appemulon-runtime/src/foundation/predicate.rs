@@ -14,6 +14,9 @@ pub enum Expr {
     Nil,
     Aggregate(Vec<Expr>),
     Var(String),
+    Func(String, Vec<Expr>),
+    Invoke(Box<Expr>, String, Vec<Expr>),
+    Symbol(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -97,7 +100,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
             }
             i += 1;
             out.push(Tok::Str(v));
-        } else if ch.is_ascii_digit() || (ch == '-' && c.get(i + 1).is_some_and(|d| d.is_ascii_digit()) && !matches!(out.last(), Some(Tok::Ident(_) | Tok::Num(_) | Tok::Str(_)))) {
+        } else if ch.is_ascii_digit() || (ch == '-' && c.get(i + 1).is_some_and(|d| d.is_ascii_digit()) && !follows_operand(out.last())) {
             let st = i;
             i += 1;
             while i < c.len() && (c[i].is_ascii_digit() || c[i] == '.' || c[i] == 'e' || c[i] == 'E') {
@@ -123,13 +126,13 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
         } else if ch.is_alphabetic() || ch == '_' || ch == '@' || ch == '#' {
             let st = i;
             i += 1;
-            while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_' || c[i] == '.' || c[i] == '@') {
+            while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_' || c[i] == '.' || c[i] == '@' || (c[i] == ':' && c.get(i + 1).is_some_and(|n| n.is_alphabetic() || *n == '('))) {
                 i += 1;
             }
             out.push(Tok::Ident(c[st..i].iter().collect()));
         } else {
             let two: String = c[i..(i + 2).min(c.len())].iter().collect();
-            if ["==", "!=", "<>", "<=", ">=", "=<", "=>", "&&", "||"].contains(&two.as_str()) {
+            if ["==", "!=", "<>", "<=", ">=", "=<", "=>", "&&", "||", "**"].contains(&two.as_str()) {
                 out.push(Tok::Sym(two));
                 i += 2;
             } else {
@@ -139,6 +142,14 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
         }
     }
     Ok(out)
+}
+
+fn follows_operand(t: Option<&Tok>) -> bool {
+    match t {
+        Some(Tok::Ident(_) | Tok::Num(_) | Tok::Str(_) | Tok::Arg(_) | Tok::Var(_)) => true,
+        Some(Tok::Sym(s)) => matches!(s.as_str(), ")" | "]" | "}"),
+        None => false,
+    }
 }
 
 struct Parser<'a> {
@@ -270,6 +281,88 @@ impl Parser<'_> {
     }
 
     fn expr(&mut self) -> Result<Expr, String> {
+        let mut left = self.term()?;
+        loop {
+            let name = if self.sym("+") {
+                "add:to:"
+            } else if self.sym("-") {
+                "from:subtract:"
+            } else {
+                return Ok(left);
+            };
+            self.pos += 1;
+            let right = self.term()?;
+            left = Expr::Func(name.into(), vec![left, right]);
+        }
+    }
+
+    fn term(&mut self) -> Result<Expr, String> {
+        let mut left = self.power()?;
+        loop {
+            let name = if self.sym("*") {
+                "multiply:by:"
+            } else if self.sym("/") {
+                "divide:by:"
+            } else {
+                return Ok(left);
+            };
+            self.pos += 1;
+            let right = self.power()?;
+            left = Expr::Func(name.into(), vec![left, right]);
+        }
+    }
+
+    fn power(&mut self) -> Result<Expr, String> {
+        let base = self.unary()?;
+        if self.sym("**") {
+            self.pos += 1;
+            let exponent = self.power()?;
+            return Ok(Expr::Func("raise:toPower:".into(), vec![base, exponent]));
+        }
+        Ok(base)
+    }
+
+    fn unary(&mut self) -> Result<Expr, String> {
+        if self.sym("-") {
+            self.pos += 1;
+            let operand = self.unary()?;
+            return Ok(Expr::Func("from:subtract:".into(), vec![Expr::Num(0.0), operand]));
+        }
+        let mut e = self.primary()?;
+        while self.sym("[") {
+            self.pos += 1;
+            let index = match self.peek().cloned() {
+                Some(Tok::Ident(k)) if ["FIRST", "LAST", "SIZE"].iter().any(|s| k.eq_ignore_ascii_case(s)) => {
+                    self.pos += 1;
+                    Expr::Symbol(k.to_uppercase())
+                }
+                _ => self.expr()?,
+            };
+            if !self.sym("]") {
+                return Err("expected ] after index".into());
+            }
+            self.pos += 1;
+            e = Expr::Func("objectFrom:withIndex:".into(), vec![e, index]);
+        }
+        Ok(e)
+    }
+
+    fn call_args(&mut self) -> Result<Vec<Expr>, String> {
+        self.pos += 1;
+        let mut args = Vec::new();
+        while !self.sym(")") {
+            args.push(self.expr()?);
+            if self.sym(",") {
+                self.pos += 1;
+            } else if !self.sym(")") {
+                return Err("expected , or ) in function arguments".into());
+            }
+        }
+        self.pos += 1;
+        Ok(args)
+    }
+
+    fn primary(&mut self) -> Result<Expr, String> {
         let t = self.peek().cloned().ok_or("unexpected end of predicate")?;
         self.pos += 1;
         Ok(match t {
@@ -277,6 +370,10 @@ impl Parser<'_> {
             Tok::Num(n) => Expr::Num(n),
             Tok::Arg(k) => (self.args)(k),
             Tok::Var(v) => Expr::Var(v),
+            Tok::Ident(s) if self.sym("(") => {
+                let args = self.call_args()?;
+                function_call(&s, args)?
+            }
             Tok::Ident(s) => match s.to_uppercase().as_str() {
                 "SELF" => Expr::SelfObj,
                 "TRUE" | "YES" => Expr::Bool(true),
@@ -284,6 +381,14 @@ impl Parser<'_> {
                 "NIL" | "NULL" => Expr::Nil,
                 _ => Expr::KeyPath(s),
             },
+            Tok::Sym(s) if s == "(" => {
+                let e = self.expr()?;
+                if !self.sym(")") {
+                    return Err("expected )".into());
+                }
+                self.pos += 1;
+                e
+            }
             Tok::Sym(s) if s == "{" => {
                 let mut items = Vec::new();
                 while !self.sym("}") {
@@ -302,10 +407,43 @@ impl Parser<'_> {
     }
 }
 
+fn function_call(name: &str, mut args: Vec<Expr>) -> Result<Expr, String> {
+    if name.eq_ignore_ascii_case("FUNCTION") {
+        if args.len() < 2 {
+            return Err("FUNCTION needs a target and a selector name".into());
+        }
+        let rest = args.split_off(2);
+        let selector = match args.pop() {
+            Some(Expr::Str(s)) => s,
+            _ => return Err("the selector of FUNCTION must be a string".into()),
+        };
+        let target = args.pop().unwrap_or(Expr::Nil);
+        return Ok(Expr::Invoke(Box::new(target), selector, rest));
+    }
+    if name.eq_ignore_ascii_case("CAST") {
+        if args.len() != 2 {
+            return Err("CAST takes an expression and a class name".into());
+        }
+        return Ok(Expr::Func("castObject:toType:".into(), args));
+    }
+    let resolved = super::expression::resolve_function(name, args.len()).ok_or_else(|| format!("unsupported function {name}"))?;
+    Ok(Expr::Func(resolved, args))
+}
+
 pub fn parse(format: &str, args: &mut dyn FnMut(char) -> Expr) -> Result<Pred, String> {
     let toks = lex(format)?;
     let mut p = Parser { toks, pos: 0, args };
     let r = p.or()?;
+    if p.pos != p.toks.len() {
+        return Err(format!("unexpected trailing tokens in \"{format}\""));
+    }
+    Ok(r)
+}
+
+pub fn parse_expression(format: &str, args: &mut dyn FnMut(char) -> Expr) -> Result<Expr, String> {
+    let toks = lex(format)?;
+    let mut p = Parser { toks, pos: 0, args };
+    let r = p.expr()?;
     if p.pos != p.toks.len() {
         return Err(format!("unexpected trailing tokens in \"{format}\""));
     }
@@ -363,6 +501,10 @@ fn eval_expr(m: &mut Machine, e: &Expr, obj: Id) -> V {
         Expr::Nil => V::Nil,
         Expr::Aggregate(items) => V::List(items.iter().map(|x| eval_expr(m, x, obj)).collect()),
         Expr::Var(v) => objc::raise_exception(m, "NSInvalidArgumentException", &format!("Can't get value for '{v}' in bindings {{\n}}.")),
+        Expr::Func(..) | Expr::Invoke(..) | Expr::Symbol(_) => {
+            let o = super::expression::value_of(m, e, obj, NIL);
+            to_v(m, o)
+        }
     }
 }
 
@@ -508,7 +650,7 @@ fn op_str(op: Op) -> &'static str {
     }
 }
 
-fn expr_str(m: &mut Machine, e: &Expr) -> String {
+pub(super) fn expr_str(m: &mut Machine, e: &Expr) -> String {
     match e {
         Expr::SelfObj => "SELF".into(),
         Expr::KeyPath(k) => k.clone(),
@@ -530,6 +672,33 @@ fn expr_str(m: &mut Machine, e: &Expr) -> String {
         Expr::Nil => "nil".into(),
         Expr::Aggregate(v) => format!("{{{}}}", v.iter().map(|x| expr_str(m, x)).collect::<Vec<_>>().join(", ")),
         Expr::Var(v) => format!("${v}"),
+        Expr::Symbol(s) => s.clone(),
+        Expr::Invoke(target, selector, args) => {
+            let mut parts = vec![expr_str(m, target), format!("{selector:?}")];
+            parts.extend(args.iter().map(|a| expr_str(m, a)));
+            format!("FUNCTION({})", parts.join(", "))
+        }
+        Expr::Func(name, args) => {
+            let parts: Vec<String> = args.iter().map(|a| operand_str(m, a)).collect();
+            match (name.as_str(), parts.as_slice()) {
+                ("add:to:", [a, b]) => format!("{a} + {b}"),
+                ("from:subtract:", [a, b]) => format!("{a} - {b}"),
+                ("multiply:by:", [a, b]) => format!("{a} * {b}"),
+                ("divide:by:", [a, b]) => format!("{a} / {b}"),
+                ("raise:toPower:", [a, b]) => format!("{a} ** {b}"),
+                ("objectFrom:withIndex:", [a, b]) => format!("{a}[{b}]"),
+                ("castObject:toType:", [a, b]) => format!("CAST({a}, {b})"),
+                _ => format!("{name}({})", args.iter().map(|a| expr_str(m, a)).collect::<Vec<_>>().join(", ")),
+            }
+        }
+    }
+}
+
+fn operand_str(m: &mut Machine, e: &Expr) -> String {
+    let s = expr_str(m, e);
+    match e {
+        Expr::Func(name, _) if ["add:to:", "from:subtract:", "multiply:by:", "divide:by:", "raise:toPower:"].contains(&name.as_str()) => format!("({s})"),
+        _ => s,
     }
 }
 
@@ -586,20 +755,49 @@ fn arg_reader<'a>(m: &'a mut Machine, retained: &'a mut Vec<Id>, mut next: impl 
     }
 }
 
-fn build(m: &mut Machine, cls: Class, format: &str, next: impl FnMut(&mut Machine, char) -> Option<(u32, f64)>) -> Id {
+pub(super) fn parse_format<T>(m: &mut Machine, format: &str, next: impl FnMut(&mut Machine, char) -> Option<(u32, f64)>, parse_with: impl FnOnce(&str, &mut dyn FnMut(char) -> Expr) -> Result<T, String>) -> (T, Vec<Id>) {
     let mut retained = Vec::new();
     let result = {
         let mut reader = arg_reader(m, &mut retained, next);
-        parse(format, &mut reader)
+        parse_with(format, &mut reader)
     };
     match result {
-        Ok(p) => make(m, cls, p, retained),
+        Ok(p) => (p, retained),
         Err(e) => {
             super::util::release_all(m, &retained);
             let reason = format!("Unable to parse the format string \"{format}\": {e}");
             objc::raise_exception(m, "NSInvalidArgumentException", &reason);
         }
     }
+}
+
+pub(super) fn va_reader(mut va: VaList) -> impl FnMut(&mut Machine, char) -> Option<(u32, f64)> {
+    move |m, k| {
+        if matches!(k, 'f' | 'e' | 'g') {
+            let v: f64 = va.next(m);
+            Some((0, v))
+        } else {
+            let w: u32 = va.next(m);
+            Some((w, 0.0))
+        }
+    }
+}
+
+pub(super) fn array_reader(items: Vec<Id>) -> impl FnMut(&mut Machine, char) -> Option<(u32, f64)> {
+    let mut it = items.into_iter();
+    move |m, k| {
+        let o = it.next()?;
+        if matches!(k, '@' | 'K') {
+            return Some((o, 0.0));
+        }
+        let v = super::number::number_of(m, o).map(|n| n.as_f64()).unwrap_or(0.0);
+        Some((v as i64 as u32, v))
+    }
+}
+
+fn build(m: &mut Machine, cls: Class, format: &str, next: impl FnMut(&mut Machine, char) -> Option<(u32, f64)>) -> Id {
+    let (p, retained) = parse_format(m, format, next, parse);
+    make(m, cls, p, retained)
 }
 
 fn predicate_with_format(m: &mut Machine) {
@@ -614,32 +812,16 @@ fn predicate_with_format_arguments(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-fn predicate_from_va_list(m: &mut Machine, cls: Class, fmt: Id, mut va: VaList) -> Id {
+fn predicate_from_va_list(m: &mut Machine, cls: Class, fmt: Id, va: VaList) -> Id {
     let f = to_rust(m, fmt);
-    build(m, cls, &f, |m, k| {
-        if matches!(k, 'f' | 'e' | 'g') {
-            let v: f64 = va.next(m);
-            Some((0, v))
-        } else {
-            let w: u32 = va.next(m);
-            Some((w, 0.0))
-        }
-    })
+    build(m, cls, &f, va_reader(va))
 }
 
 fn predicate_with_format_array(m: &mut Machine) {
     let (cls, _sel, fmt, arr): (Class, Sel, Id, Id) = m.args();
     let f = to_rust(m, fmt);
     let items = super::array::items_of(m, arr);
-    let mut it = items.into_iter();
-    let r = build(m, cls, &f, |m, k| {
-        let o = it.next()?;
-        if matches!(k, '@' | 'K') {
-            return Some((o, 0.0));
-        }
-        let v = super::number::number_of(m, o).map(|n| n.as_f64()).unwrap_or(0.0);
-        Some((v as i64 as u32, v))
-    });
+    let r = build(m, cls, &f, array_reader(items));
     m.ret_u32(r);
 }
 
@@ -747,6 +929,8 @@ fn substitute_expr(m: &mut Machine, e: &Expr, vars: &[(String, Id)], retained: &
             None => objc::raise_exception(m, "NSInvalidArgumentException", &format!("Can't get value for '{v}' in bindings {{\n}}.")),
         },
         Expr::Aggregate(items) => Expr::Aggregate(items.iter().map(|x| substitute_expr(m, x, vars, retained)).collect()),
+        Expr::Func(name, args) => Expr::Func(name.clone(), args.iter().map(|x| substitute_expr(m, x, vars, retained)).collect()),
+        Expr::Invoke(target, selector, args) => Expr::Invoke(Box::new(substitute_expr(m, target, vars, retained)), selector.clone(), args.iter().map(|x| substitute_expr(m, x, vars, retained)).collect()),
         other => other.clone(),
     }
 }

@@ -25,6 +25,8 @@ pub struct State {
     pub disposition: appemulon_cpu::GuestPtr,
     #[serde(default)]
     pub stream_provider: appemulon_cpu::GuestPtr,
+    #[serde(default)]
+    pub stream_tasks: Vec<crate::objc::Id>,
 }
 
 pub fn enabled(m: &Machine) -> bool {
@@ -122,6 +124,7 @@ pub fn retry_later(m: &mut Machine, what: &str) -> bool {
 
 pub fn pump(m: &mut Machine) {
     urlconn::pump(m);
+    crate::foundation::urlstream::pump(m);
     if enabled(m) {
         reach::pump(m);
     }

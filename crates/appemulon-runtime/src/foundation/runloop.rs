@@ -418,9 +418,11 @@ fn invalidate(m: &mut Machine, t: Id) {
 }
 
 pub fn run_due(m: &mut Machine) -> bool {
+    let tid = thread::current_id(m);
     if !thread::is_main(m) {
-        let tid = thread::current_id(m);
-        return run_thread_items(m, tid);
+        let did = run_thread_items(m, tid);
+        super::undo::end_event(m, tid);
+        return did;
     }
     let mut did = run_thread_items(m, 0);
     let work_limit = m.fw.foundation.main_enqueued;
@@ -480,6 +482,7 @@ pub fn run_due(m: &mut Machine) -> bool {
     if thread::run_ready_threads(m) {
         did = true;
     }
+    super::undo::end_event(m, tid);
     let pending = std::mem::take(&mut m.fw.foundation.deferred_free);
     for p in pending {
         m.heap.free(p);

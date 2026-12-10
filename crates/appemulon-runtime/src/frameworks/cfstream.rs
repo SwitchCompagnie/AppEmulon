@@ -227,7 +227,7 @@ fn failure_code(f: &Failure) -> (i32, i32) {
     }
 }
 
-fn error_object(m: &mut Machine, e: (i32, i32)) -> Id {
+pub(crate) fn error_object(m: &mut Machine, e: (i32, i32)) -> Id {
     let (domain, code) = match e.0 {
         DOMAIN_POSIX => ("NSPOSIXErrorDomain", e.1),
         DOMAIN_SSL => ("NSOSStatusErrorDomain", e.1),

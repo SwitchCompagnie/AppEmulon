@@ -2,13 +2,14 @@ use crate::objc::{self, alloc_object, autorelease, free_object, msg, ClassTempla
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
-const STATE_RUNNING: u32 = 0;
-const STATE_SUSPENDED: u32 = 1;
-const STATE_CANCELING: u32 = 2;
-const STATE_COMPLETED: u32 = 3;
+pub(super) const STATE_RUNNING: u32 = 0;
+pub(super) const STATE_SUSPENDED: u32 = 1;
+pub(super) const STATE_CANCELING: u32 = 2;
+pub(super) const STATE_COMPLETED: u32 = 3;
 const KIND_DATA: u32 = 0;
 const KIND_DOWNLOAD: u32 = 1;
 const KIND_UPLOAD: u32 = 2;
+pub(super) const KIND_STREAM: u32 = 3;
 
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct ConfigData {
@@ -35,10 +36,10 @@ struct ConfigData {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct SessionData {
+pub(super) struct SessionData {
     config: Id,
-    delegate: Id,
-    queue: Id,
+    pub(super) delegate: Id,
+    pub(super) queue: Id,
     next_task: u32,
     invalidated: bool,
     tasks: Vec<Id>,
@@ -47,23 +48,25 @@ struct SessionData {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct TaskData {
-    session: Id,
+pub(super) struct TaskData {
+    pub(super) session: Id,
     request: Id,
     handler: GuestPtr,
     id: u32,
-    state: u32,
-    error: Id,
+    pub(super) state: u32,
+    pub(super) error: Id,
     description: Id,
     scheduled: bool,
     response: Id,
     body: Vec<u8>,
-    received: u64,
+    pub(super) received: u64,
     expected: i64,
     #[serde(default)]
     streamed: bool,
     #[serde(default)]
     prefix: Vec<u8>,
+    #[serde(default)]
+    pub(super) stream: Option<Box<super::urlstream::StreamState>>,
 }
 
 fn config(m: &Machine, this: Id) -> ConfigData {
@@ -254,7 +257,7 @@ fn config_identifier(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-fn session(m: &Machine, this: Id) -> &SessionData {
+pub(super) fn session(m: &Machine, this: Id) -> &SessionData {
     match m.objc.host::<SessionData>(this) {
         Some(s) => s,
         None => m.crash(&format!("{this:#x} is not an NSURLSession")),
@@ -400,7 +403,7 @@ fn session_dealloc(m: &mut Machine) {
     free_object(m, this);
 }
 
-fn make_task(m: &mut Machine, sess: Id, request: Id, handler: GuestPtr, kind: u32) -> Id {
+pub(super) fn make_task(m: &mut Machine, sess: Id, request: Id, handler: GuestPtr, kind: u32) -> Id {
     if m.objc.host::<SessionData>(sess).is_some_and(|s| s.invalidated) {
         objc::raise_exception(m, "NSGenericException", "Task created in a session that has been invalidated");
     }
@@ -415,6 +418,7 @@ fn make_task(m: &mut Machine, sess: Id, request: Id, handler: GuestPtr, kind: u3
     let cls_name = match kind {
         KIND_DOWNLOAD => "NSURLSessionDownloadTask",
         KIND_UPLOAD => "NSURLSessionUploadTask",
+        KIND_STREAM => "NSURLSessionStreamTask",
         _ => "NSURLSessionDataTask",
     };
     let cls = objc::class_named(m, cls_name);
@@ -424,7 +428,7 @@ fn make_task(m: &mut Machine, sess: Id, request: Id, handler: GuestPtr, kind: u3
     if let Some(s) = m.objc.host_mut::<SessionData>(sess) {
         s.tasks.push(o);
     }
-    m.objc.set_host(o, TaskData { session: sess, request, handler, id, state: STATE_SUSPENDED, error: NIL, description: NIL, scheduled: false, response: NIL, body: Vec::new(), received: 0, expected: -1, streamed: false, prefix: Vec::new() });
+    m.objc.set_host(o, TaskData { session: sess, request, handler, id, state: STATE_SUSPENDED, error: NIL, description: NIL, scheduled: false, response: NIL, body: Vec::new(), received: 0, expected: -1, streamed: false, prefix: Vec::new(), stream: None });
     autorelease(m, o)
 }
 
@@ -728,14 +732,14 @@ fn needs_body_stream(m: &mut Machine, this: Id) -> bool {
     true
 }
 
-fn task(m: &Machine, this: Id) -> &TaskData {
+pub(super) fn task(m: &Machine, this: Id) -> &TaskData {
     match m.objc.host::<TaskData>(this) {
         Some(t) => t,
         None => m.crash(&format!("{this:#x} is not an NSURLSessionTask")),
     }
 }
 
-fn task_mut(m: &mut Machine, this: Id) -> &mut TaskData {
+pub(super) fn task_mut(m: &mut Machine, this: Id) -> &mut TaskData {
     if m.objc.host::<TaskData>(this).is_none() {
         m.crash(&format!("{this:#x} is not an NSURLSessionTask"));
     }
@@ -1023,6 +1027,9 @@ fn task_set_description(m: &mut Machine) {
 
 fn task_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
+    if let Some(s) = m.objc.host_mut::<TaskData>(this).and_then(|t| t.stream.take()) {
+        super::urlstream::release_stream(m, *s);
+    }
     if let Some((s, r, h, e, d, resp)) = m.objc.host::<TaskData>(this).map(|t| (t.session, t.request, t.handler, t.error, t.description, t.response)) {
         if let Some(sd) = m.objc.host_mut::<SessionData>(s) {
             sd.tasks.retain(|t| *t != this);
@@ -1121,6 +1128,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("downloadTaskWithResumeData:", download_task_resume_data),
             ("downloadTaskWithResumeData:completionHandler:", download_task_resume_data_handler),
             ("uploadTaskWithStreamedRequest:", upload_streamed),
+            ("streamTaskWithHostName:port:", super::urlstream::stream_task_with_host),
+            ("streamTaskWithNetService:", super::urlstream::stream_task_with_service),
             ("finishTasksAndInvalidate", session_invalidate),
             ("invalidateAndCancel", session_invalidate),
             ("dealloc", session_dealloc),

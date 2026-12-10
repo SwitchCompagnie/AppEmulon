@@ -15,6 +15,7 @@ pub mod dictionary;
 pub mod enumerator;
 pub mod error;
 pub mod exception;
+pub mod expression;
 pub mod fileman;
 pub mod indexset;
 pub mod textenc;
@@ -28,6 +29,8 @@ pub mod invocation;
 pub mod scanner;
 pub mod urlcache;
 pub mod urlsession;
+pub mod urlstream;
+pub mod undo;
 pub mod urlauth;
 pub mod formatter;
 pub mod kvo;
@@ -46,6 +49,7 @@ pub mod string_locale;
 pub mod thread;
 pub mod io;
 pub mod kvc;
+pub mod linguistic;
 pub mod orderedset;
 pub mod json;
 pub mod regex;
@@ -144,6 +148,8 @@ pub struct State {
     pub progress_current: HashMap<u32, Vec<progress::Current>>,
     #[serde(default)]
     pub data_deallocators: HashMap<Id, GuestPtr>,
+    #[serde(default)]
+    pub undo_event_groups: Vec<(u32, Id)>,
 }
 
 pub fn log_line(m: &mut Machine, s: &str) {
@@ -703,9 +709,13 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     scanner::CLASSES,
     urlcache::CLASSES,
     urlsession::CLASSES,
+    urlstream::CLASSES,
     archiver::CLASSES,
     xmlparser::CLASSES,
     predicate::CLASSES,
+    expression::CLASSES,
+    undo::CLASSES,
+    linguistic::CLASSES,
     ops::CLASSES,
     progress::CLASSES,
     fileversion::CLASSES,
