@@ -329,6 +329,13 @@ fn input_available(m: &mut Machine) {
     m.ret_bool(super::mic::host_has_input());
 }
 
+const RECORD_PERMISSION_GRANTED: u32 = u32::from_be_bytes(*b"grnt");
+
+fn record_permission(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_u32(RECORD_PERMISSION_GRANTED);
+}
+
 fn input_channels(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     m.ret_u32(super::mic::host_has_input() as u32);
@@ -707,6 +714,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("currentHardwareOutputNumberOfChannels", output_channels),
             ("currentHardwareInputNumberOfChannels", input_channels),
             ("inputIsAvailable", input_available),
+            ("recordPermission", record_permission),
             ("isInputAvailable", input_available),
             ("sampleRate", current_rate),
             ("preferredSampleRate", preferred_rate),

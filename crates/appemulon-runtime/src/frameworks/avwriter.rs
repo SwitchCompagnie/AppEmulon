@@ -115,6 +115,8 @@ struct WriterData {
     fast_start: bool,
     #[serde(default)]
     movie_time_scale: i32,
+    #[serde(default)]
+    fragment_interval: Option<CmTime>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -129,6 +131,8 @@ struct InputData {
     realtime: bool,
     transform: [f32; 6],
     ready: Option<(GuestPtr, GuestPtr)>,
+    #[serde(default)]
+    hint: Id,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -158,14 +162,17 @@ fn invalid_argument(m: &mut Machine, reason: &str) -> ! {
     objc::raise_exception(m, "NSInvalidArgumentException", reason)
 }
 
-fn parse_codec(m: &mut Machine, media: &str, settings: Id) -> Codec {
+fn parse_codec(m: &mut Machine, media: &str, settings: Id, hint: Id) -> Codec {
     if settings == NIL {
         m.crash(&format!("AVAssetWriterInput for media type {media} with nil output settings (passthrough of compressed samples) is not implemented yet"));
     }
     match media {
         MEDIA_VIDEO => {
             let codec = string(m, settings, "AVVideoCodecKey").unwrap_or_default();
-            let (Some(w), Some(h)) = (number(m, settings, "AVVideoWidthKey"), number(m, settings, "AVVideoHeightKey")) else {
+            let hinted = if hint == NIL { None } else { coremedia::video_size(m, hint) };
+            let width = number(m, settings, "AVVideoWidthKey").or(hinted.map(|s| s.0 as f64));
+            let height = number(m, settings, "AVVideoHeightKey").or(hinted.map(|s| s.1 as f64));
+            let (Some(w), Some(h)) = (width, height) else {
                 invalid_argument(m, "*** -[AVAssetWriterInput initWithMediaType:outputSettings:] Output settings dictionary must contain AVVideoWidthKey and AVVideoHeightKey");
             };
             let (w, h) = (w as u32, h as u32);
@@ -190,9 +197,10 @@ fn parse_codec(m: &mut Machine, media: &str, settings: Id) -> Codec {
             }
         }
         MEDIA_AUDIO => {
+            let hinted = if hint == NIL { None } else { coremedia::audio_format(m, hint) };
             let format = number(m, settings, "AVFormatIDKey").map(|f| f as u32).unwrap_or(0);
-            let rate = number(m, settings, "AVSampleRateKey").unwrap_or(44100.0) as u32;
-            let channels = number(m, settings, "AVNumberOfChannelsKey").unwrap_or(1.0) as u32;
+            let rate = number(m, settings, "AVSampleRateKey").or(hinted.map(|a| a.rate)).unwrap_or(44100.0) as u32;
+            let channels = number(m, settings, "AVNumberOfChannelsKey").or(hinted.map(|a| a.channels as f64)).unwrap_or(1.0) as u32;
             match format {
                 LPCM => {
                     let bits = number(m, settings, "AVLinearPCMBitDepthKey").unwrap_or(16.0) as u32;
@@ -263,7 +271,7 @@ fn writer_init(m: &mut Machine, this: Id, url: Id, file_type: Id, error: GuestPt
     };
     let url = objc::retain(m, url);
     let file_type = objc::retain(m, file_type);
-    m.objc.set_host(this, WriterData { url, file_type, quicktime, host, status: STATUS_UNKNOWN, error: NIL, inputs: Vec::new(), session: None, end: None, fast_start: false, movie_time_scale: 0 });
+    m.objc.set_host(this, WriterData { url, file_type, quicktime, host, status: STATUS_UNKNOWN, error: NIL, inputs: Vec::new(), session: None, end: None, fast_start: false, movie_time_scale: 0, fragment_interval: None });
     if error != 0 {
         m.mem_mut().write_u32(error, NIL);
     }
@@ -339,6 +347,21 @@ fn writer_movie_time_scale(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = writer(m, this).movie_time_scale;
     m.ret_i32(r);
+}
+
+fn writer_fragment_interval(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let r = writer(m, this).fragment_interval.unwrap_or(CmTime::INVALID);
+    r.write(m, dest);
+}
+
+fn writer_set_fragment_interval(m: &mut Machine) {
+    let this: Id = crate::arg(m, 0);
+    let t = time_arg(m, 2);
+    if writer(m, this).status != STATUS_UNKNOWN {
+        objc::raise_exception(m, "NSInternalInconsistencyException", "*** -[AVAssetWriter setMovieFragmentInterval:] Cannot call method after writing has started");
+    }
+    writer(m, this).fragment_interval = t.is_valid().then_some(t);
 }
 
 fn writer_set_movie_time_scale(m: &mut Machine) {
@@ -625,26 +648,47 @@ fn writer_dealloc(m: &mut Machine) {
     objc::free_object(m, this);
 }
 
-fn input_init(m: &mut Machine, this: Id, media: Id, settings: Id) -> Id {
+fn input_init(m: &mut Machine, this: Id, media: Id, settings: Id, hint: Id) -> Id {
     let media_name = if media == NIL { String::new() } else { to_rust(m, media) };
-    let codec = parse_codec(m, &media_name, settings);
+    let codec = parse_codec(m, &media_name, settings, hint);
     let media = get_or_constant(m, &media_name);
     let settings = msg(m, settings, "copy", &[]);
-    m.objc.set_host(this, InputData { media, settings, codec, writer: NIL, track: 0, last_pts: None, finished: false, realtime: false, transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], ready: None });
+    let hint = objc::retain(m, hint);
+    m.objc.set_host(this, InputData { media, settings, codec, writer: NIL, track: 0, last_pts: None, finished: false, realtime: false, transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], ready: None, hint });
     this
 }
 
 fn input_with_media(m: &mut Machine) {
     let (cls, _sel, media, settings): (Class, Sel, Id, Id) = m.args();
     let o = alloc_object(m, cls);
-    let o = input_init(m, o, media, settings);
+    let o = input_init(m, o, media, settings, NIL);
+    let r = autorelease(m, o);
+    m.ret_u32(r);
+}
+
+fn input_with_media_hint(m: &mut Machine) {
+    let (cls, _sel, media, settings, hint): (Class, Sel, Id, Id, Id) = m.args();
+    let o = alloc_object(m, cls);
+    let o = input_init(m, o, media, settings, hint);
     let r = autorelease(m, o);
     m.ret_u32(r);
 }
 
 fn input_init_with_media(m: &mut Machine) {
     let (this, _sel, media, settings): (Id, Sel, Id, Id) = m.args();
-    let r = input_init(m, this, media, settings);
+    let r = input_init(m, this, media, settings, NIL);
+    m.ret_u32(r);
+}
+
+fn input_init_with_media_hint(m: &mut Machine) {
+    let (this, _sel, media, settings, hint): (Id, Sel, Id, Id, Id) = m.args();
+    let r = input_init(m, this, media, settings, hint);
+    m.ret_u32(r);
+}
+
+fn input_hint(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = input(m, this).hint;
     m.ret_u32(r);
 }
 
@@ -1045,8 +1089,9 @@ fn input_append_sample(m: &mut Machine) {
 
 fn input_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some((settings, ready)) = m.objc.host::<InputData>(this).map(|d| (d.settings, d.ready)) {
+    if let Some((settings, ready, hint)) = m.objc.host::<InputData>(this).map(|d| (d.settings, d.ready, d.hint)) {
         objc::release(m, settings);
+        objc::release(m, hint);
         if let Some((q, b)) = ready {
             crate::libc::blocks::release_block(m, b);
             crate::libc::dispatch::release_obj(m, q);
@@ -1148,12 +1193,80 @@ fn adaptor_dealloc(m: &mut Machine) {
     objc::free_object(m, this);
 }
 
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Segment {
     source: Id,
     start: CmTime,
     duration: CmTime,
     at: CmTime,
+    #[serde(default)]
+    scaled: Option<CmTime>,
+}
+
+impl Segment {
+    fn length(&self) -> CmTime {
+        self.scaled.unwrap_or(self.duration)
+    }
+
+    fn end(&self) -> CmTime {
+        add(self.at, self.length(), false)
+    }
+}
+
+fn shared_timescale(times: &[CmTime]) -> i32 {
+    times.iter().filter(|t| t.is_numeric()).fold(1, |acc, t| coremedia::common_timescale(acc, t.timescale))
+}
+
+fn ticks(t: CmTime, ts: i32) -> i128 {
+    t.convert_scale(ts, 0).value as i128
+}
+
+fn split_segment(s: &Segment, cut: CmTime) -> Option<(Segment, Segment)> {
+    if !(cut.compare(&s.at).is_gt() && cut.compare(&s.end()).is_lt()) {
+        return None;
+    }
+    let ts = shared_timescale(&[s.start, s.duration, s.at, s.length(), cut]);
+    let len = ticks(s.length(), ts);
+    let into = ticks(cut, ts) - ticks(s.at, ts);
+    let source = ticks(s.duration, ts) * into / len;
+    let first_duration = CmTime::new(source as i64, ts);
+    let first = Segment { duration: first_duration, scaled: s.scaled.map(|_| CmTime::new(into as i64, ts)), ..*s };
+    let second = Segment {
+        start: add(s.start, first_duration, false),
+        duration: add(s.duration, first_duration, true),
+        at: cut,
+        scaled: s.scaled.map(|l| add(l, CmTime::new(into as i64, ts), true)),
+        ..*s
+    };
+    Some((first, second))
+}
+
+fn scale_segments(segments: Vec<Segment>, from: CmTime, length: CmTime, to: CmTime) -> Vec<Segment> {
+    let until = add(from, length, false);
+    let mut pieces = Vec::new();
+    for s in segments {
+        let mut rest = s;
+        for cut in [from, until] {
+            if let Some((a, b)) = split_segment(&rest, cut) {
+                pieces.push(a);
+                rest = b;
+            }
+        }
+        pieces.push(rest);
+    }
+    let grown = add(to, length, true);
+    for p in pieces.iter_mut() {
+        if p.at.compare(&until).is_ge() {
+            p.at = add(p.at, grown, false);
+        } else if p.at.compare(&from).is_ge() {
+            let ts = shared_timescale(&[from, length, to, p.at, p.length()]);
+            let (old, new) = (ticks(length, ts), ticks(to, ts));
+            let offset = ticks(p.at, ts) - ticks(from, ts);
+            p.at = add(from, CmTime::new((offset * new / old) as i64, ts), false);
+            p.scaled = Some(CmTime::new((ticks(p.length(), ts) * new / old) as i64, ts));
+        }
+    }
+    pieces
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1166,6 +1279,10 @@ struct CompositionTrackData {
     media: Id,
     id: i32,
     segments: Vec<Segment>,
+    #[serde(default)]
+    transform: Option<[f32; 6]>,
+    #[serde(default)]
+    natural_size: Option<(f32, f32)>,
 }
 
 fn composition(m: &mut Machine, c: Id) -> &mut CompositionData {
@@ -1196,19 +1313,96 @@ fn composition_init(m: &mut Machine) {
     m.ret_u32(this);
 }
 
-fn composition_add_track(m: &mut Machine) {
-    let (this, _sel, media, preferred): (Id, Sel, Id, i32) = m.args();
-    let name = if media == NIL { String::new() } else { to_rust(m, media) };
+fn add_composition_track(m: &mut Machine, c: Id, name: &str, preferred: i32) -> Id {
     if name != MEDIA_VIDEO && name != MEDIA_AUDIO {
         m.crash(&format!("AVMutableComposition track of media type {name:?} is not implemented yet"));
     }
-    let existing: Vec<i32> = composition(m, this).tracks.clone().iter().filter_map(|t| m.objc.host::<CompositionTrackData>(*t).map(|d| d.id)).collect();
+    let existing: Vec<i32> = composition(m, c).tracks.clone().iter().filter_map(|t| m.objc.host::<CompositionTrackData>(*t).map(|d| d.id)).collect();
     let id = if preferred > 0 && !existing.contains(&preferred) { preferred } else { existing.iter().copied().max().unwrap_or(0) + 1 };
-    let media = get_or_constant(m, &name);
+    let media = get_or_constant(m, name);
     let t = alloc_object(m, objc::class_named(m, "AVMutableCompositionTrack"));
-    m.objc.set_host(t, CompositionTrackData { media, id, segments: Vec::new() });
-    composition(m, this).tracks.push(t);
+    m.objc.set_host(t, CompositionTrackData { media, id, segments: Vec::new(), transform: None, natural_size: None });
+    composition(m, c).tracks.push(t);
+    t
+}
+
+fn composition_add_track(m: &mut Machine) {
+    let (this, _sel, media, preferred): (Id, Sel, Id, i32) = m.args();
+    let name = if media == NIL { String::new() } else { to_rust(m, media) };
+    let t = add_composition_track(m, this, &name, preferred);
     m.ret_u32(t);
+}
+
+fn source_track_media(m: &mut Machine, t: Id) -> Option<&'static str> {
+    let (media, index) = super::avplayback::track_source(m, t)?;
+    match &media.tracks[index].handler {
+        b"vide" => Some(MEDIA_VIDEO),
+        b"soun" => Some(MEDIA_AUDIO),
+        _ => None,
+    }
+}
+
+fn composition_insert_asset(m: &mut Machine) {
+    let this: Id = crate::arg(m, 0);
+    let start = time_arg(m, 2);
+    let duration = time_arg(m, 8);
+    let asset: Id = crate::arg(m, 14);
+    let at = time_arg(m, 15);
+    let error: GuestPtr = crate::arg(m, 21);
+    let list = if asset == NIL { NIL } else { msg(m, asset, "tracks", &[]) };
+    let items = if list == NIL { Vec::new() } else { crate::foundation::array::items_of(m, list) };
+    let sources: Vec<(Id, &'static str)> = items.into_iter().filter_map(|t| source_track_media(m, t).map(|k| (t, k))).collect();
+    let ok = !sources.is_empty() && start.is_numeric() && duration.is_numeric() && at.is_numeric() && duration.value >= 0;
+    if !ok {
+        if error != 0 {
+            let e = av_error(m, ERR_UNKNOWN, "The operation could not be completed");
+            let e = autorelease(m, e);
+            m.mem_mut().write_u32(error, e);
+        }
+        m.ret_bool(false);
+        return;
+    }
+    let tracks = composition(m, this).tracks.clone();
+    for t in &tracks {
+        for s in comp_track(m, *t).segments.iter_mut() {
+            if s.at.compare(&at).is_ge() {
+                s.at = add(s.at, duration, false);
+            }
+        }
+    }
+    let mut used = Vec::new();
+    for (source, kind) in sources {
+        let existing = tracks.iter().copied().find(|t| {
+            let media = m.objc.host::<CompositionTrackData>(*t).map(|d| d.media).unwrap_or(NIL);
+            !used.contains(t) && media != NIL && to_rust(m, media) == kind
+        });
+        let target = match existing {
+            Some(t) => t,
+            None => add_composition_track(m, this, kind, 0),
+        };
+        used.push(target);
+        let source = objc::retain(m, source);
+        comp_track(m, target).segments.push(Segment { source, start, duration, at, scaled: None });
+    }
+    if error != 0 {
+        m.mem_mut().write_u32(error, NIL);
+    }
+    m.ret_bool(true);
+}
+
+fn composition_scale(m: &mut Machine) {
+    let this: Id = crate::arg(m, 0);
+    let from = time_arg(m, 2);
+    let length = time_arg(m, 8);
+    let to = time_arg(m, 14);
+    if !from.is_numeric() || !length.is_numeric() || !to.is_numeric() || length.value <= 0 || to.value < 0 {
+        return;
+    }
+    for t in composition(m, this).tracks.clone() {
+        let d = comp_track(m, t);
+        let segments = std::mem::take(&mut d.segments);
+        d.segments = scale_segments(segments, from, length, to);
+    }
 }
 
 fn composition_tracks(m: &mut Machine) {
@@ -1234,7 +1428,7 @@ fn composition_tracks_with_type(m: &mut Machine) {
 
 fn track_end(m: &mut Machine, t: Id) -> CmTime {
     comp_track(m, t).segments.iter().fold(CmTime::new(0, 600), |acc, s| {
-        let end = add(s.at, s.duration, false);
+        let end = s.end();
         if end.compare(&acc).is_gt() {
             end
         } else {
@@ -1287,7 +1481,7 @@ fn comp_insert(m: &mut Machine) {
             s.at = add(s.at, duration, false);
         }
     }
-    segments.push(Segment { source, start, duration, at });
+    segments.push(Segment { source, start, duration, at, scaled: None });
     if error != 0 {
         m.mem_mut().write_u32(error, NIL);
     }
@@ -1311,6 +1505,36 @@ fn comp_track_range(m: &mut Machine) {
     let end = track_end(m, this);
     CmTime::new(0, 600).write(m, dest);
     end.write(m, dest + 24);
+}
+
+fn comp_track_transform(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let t = comp_track(m, this).transform.unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    m.ret_struct(dest, Affine { a: t[0], b: t[1], c: t[2], d: t[3], tx: t[4], ty: t[5] });
+}
+
+fn comp_track_set_transform(m: &mut Machine) {
+    let (this, _sel, t): (Id, Sel, Affine) = m.args();
+    comp_track(m, this).transform = Some([t.a, t.b, t.c, t.d, t.tx, t.ty]);
+}
+
+fn comp_track_natural_size(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let (explicit, first) = {
+        let d = comp_track(m, this);
+        (d.natural_size, d.segments.iter().min_by(|a, b| a.at.compare(&b.at)).map(|s| s.source))
+    };
+    let (w, h) = match (explicit, first) {
+        (Some(s), _) => s,
+        (None, Some(src)) => super::avplayback::track_source(m, src).map(|(media, i)| (media.tracks[i].width as f32, media.tracks[i].height as f32)).unwrap_or((0.0, 0.0)),
+        (None, None) => (0.0, 0.0),
+    };
+    m.ret_struct(dest, crate::uikit::geometry::Size { w, h });
+}
+
+fn comp_track_set_natural_size(m: &mut Machine) {
+    let (this, _sel, size): (Id, Sel, crate::uikit::geometry::Size) = m.args();
+    comp_track(m, this).natural_size = Some((size.w, size.h));
 }
 
 fn comp_track_dealloc(m: &mut Machine) {
@@ -1440,18 +1664,28 @@ fn export_supported_types(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+struct SourcePiece {
+    media: std::sync::Arc<super::avplayback::Media>,
+    index: usize,
+    start: CmTime,
+    duration: CmTime,
+    at: CmTime,
+    scaled: Option<CmTime>,
+}
+
 struct SourceTrack {
-    segments: Vec<(std::sync::Arc<super::avplayback::Media>, usize, CmTime, CmTime, CmTime)>,
+    segments: Vec<SourcePiece>,
     video: bool,
+    transform: Option<[f32; 6]>,
 }
 
 fn source_tracks(m: &mut Machine, asset: Id) -> Vec<SourceTrack> {
     let mut out = Vec::new();
     if let Some(tracks) = m.objc.host::<CompositionData>(asset).map(|d| d.tracks.clone()) {
         for t in tracks {
-            let (media, segments) = {
+            let (media, segments, transform) = {
                 let d = comp_track(m, t);
-                (d.media, d.segments.clone())
+                (d.media, d.segments.clone(), d.transform)
             };
             let video = to_rust(m, media) == MEDIA_VIDEO;
             let mut list = Vec::new();
@@ -1459,10 +1693,10 @@ fn source_tracks(m: &mut Machine, asset: Id) -> Vec<SourceTrack> {
             segments.sort_by(|a, b| a.at.compare(&b.at));
             for s in segments {
                 if let Some((media, index)) = super::avplayback::track_source(m, s.source) {
-                    list.push((media, index, s.start, s.duration, s.at));
+                    list.push(SourcePiece { media, index, start: s.start, duration: s.duration, at: s.at, scaled: s.scaled });
                 }
             }
-            out.push(SourceTrack { segments: list, video });
+            out.push(SourceTrack { segments: list, video, transform });
         }
         return out;
     }
@@ -1475,7 +1709,7 @@ fn source_tracks(m: &mut Machine, asset: Id) -> Vec<SourceTrack> {
             let video = &tr.handler == b"vide";
             let zero = CmTime::new(0, tr.timescale.max(1) as i32);
             let all = CmTime { value: 0, timescale: 0, flags: coremedia::VALID | coremedia::POSITIVE_INFINITY, epoch: 0 };
-            out.push(SourceTrack { segments: vec![(media.clone(), index, zero, all, zero)], video });
+            out.push(SourceTrack { segments: vec![SourcePiece { media: media.clone(), index, start: zero, duration: all, at: zero, scaled: None }], video, transform: None });
         }
     }
     out
@@ -1527,7 +1761,7 @@ fn run_export(m: &mut Machine, e: Id) -> Result<(), (i32, String)> {
             continue;
         }
         let first = &st.segments[0];
-        let src = &first.0.tracks[first.1];
+        let src = &first.media.tracks[first.index];
         let kind = match passthrough_kind(src) {
             Ok(k) => k,
             Err(e) => m.crash(&e),
@@ -1537,9 +1771,19 @@ fn run_export(m: &mut Machine, e: Id) -> Result<(), (i32, String)> {
         }
         let timescale = src.timescale.max(1);
         let track = mux.add_track(kind.clone(), timescale);
+        if let Some(t) = st.transform {
+            mux.set_matrix(track, [t[0] as f64, t[1] as f64, t[2] as f64, t[3] as f64, t[4] as f64, t[5] as f64]);
+        }
         let mut cursor: i64 = 0;
-        for (media, index, start, duration, at) in &st.segments {
+        for SourcePiece { media, index, start, duration, at, scaled } in &st.segments {
             let t = &media.tracks[*index];
+            let stretch = scaled.filter(|s| duration.is_numeric() && s.compare(duration).is_ne()).map(|s| {
+                let ts = shared_timescale(&[s, *duration]);
+                (ticks(s, ts), ticks(*duration, ts).max(1))
+            });
+            if stretch.is_some() && !st.video {
+                m.crash("exporting a composition whose audio time range was scaled (time-stretching audio) is not implemented yet");
+            }
             if passthrough_kind(t).ok().as_ref() != Some(&kind) || t.timescale.max(1) != timescale {
                 m.crash("exporting a composition whose segments use different formats is not implemented yet");
             }
@@ -1562,9 +1806,16 @@ fn run_export(m: &mut Machine, e: Id) -> Result<(), (i32, String)> {
                 }
                 .max(1);
                 previous = dur;
+                let (dur, offset) = match stretch {
+                    Some((num, den)) => {
+                        let at = |x: i64| ((x - s0) as i128 * num / den) as i64;
+                        ((at(s.dts + dur) - at(s.dts)).max(1), at(s.cts) - at(s.dts))
+                    }
+                    None => (dur, s.cts - s.dts),
+                };
                 let dur = dur as u32;
                 let bytes = media.file.get(s.offset as usize..s.offset as usize + s.size as usize).ok_or((ERR_EXPORT_FAILED, "Operation Stopped".to_string()))?;
-                mux.write_sample(track, bytes, dur, (s.cts - s.dts) as i32, s.sync).map_err(|_| (ERR_EXPORT_FAILED, "Operation Stopped".to_string()))?;
+                mux.write_sample(track, bytes, dur, offset as i32, s.sync).map_err(|_| (ERR_EXPORT_FAILED, "Operation Stopped".to_string()))?;
                 cursor += dur as i64;
             }
         }
@@ -1744,6 +1995,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setShouldOptimizeForNetworkUse:", writer_set_optimize),
             ("movieTimeScale", writer_movie_time_scale),
             ("setMovieTimeScale:", writer_set_movie_time_scale),
+            ("movieFragmentInterval", writer_fragment_interval),
+            ("setMovieFragmentInterval:", writer_set_fragment_interval),
             ("canAddInput:", writer_can_add_input),
             ("addInput:", writer_add_input),
             ("canApplyOutputSettings:forMediaType:", writer_can_apply),
@@ -1759,9 +2012,14 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "AVAssetWriterInput",
         superclass: Some("NSObject"),
-        class_methods: &[("assetWriterInputWithMediaType:outputSettings:", input_with_media)],
+        class_methods: &[
+            ("assetWriterInputWithMediaType:outputSettings:", input_with_media),
+            ("assetWriterInputWithMediaType:outputSettings:sourceFormatHint:", input_with_media_hint),
+        ],
         instance_methods: &[
             ("initWithMediaType:outputSettings:", input_init_with_media),
+            ("initWithMediaType:outputSettings:sourceFormatHint:", input_init_with_media_hint),
+            ("sourceFormatHint", input_hint),
             ("mediaType", input_media_type),
             ("outputSettings", input_settings),
             ("expectsMediaDataInRealTime", input_realtime),
@@ -1823,6 +2081,8 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("init", composition_init),
             ("addMutableTrackWithMediaType:preferredTrackID:", composition_add_track),
+            ("insertTimeRange:ofAsset:atTime:error:", composition_insert_asset),
+            ("scaleTimeRange:toDuration:", composition_scale),
             ("tracks", composition_tracks),
             ("tracksWithMediaType:", composition_tracks_with_type),
             ("duration", composition_duration),
@@ -1839,6 +2099,10 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("mediaType", comp_track_media),
             ("trackID", comp_track_id),
             ("timeRange", comp_track_range),
+            ("preferredTransform", comp_track_transform),
+            ("setPreferredTransform:", comp_track_set_transform),
+            ("naturalSize", comp_track_natural_size),
+            ("setNaturalSize:", comp_track_set_natural_size),
             ("dealloc", comp_track_dealloc),
         ],
     },
@@ -1849,6 +2113,94 @@ pub const CLASSES: &[ClassTemplate] = &[
 mod tests {
     use super::*;
     use crate::testbench::Bench;
+
+    fn secs(v: i64) -> CmTime {
+        CmTime::new(v * 600, 600)
+    }
+
+    fn words(t: CmTime) -> Vec<u32> {
+        t.bytes().chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    }
+
+    fn span(s: &Segment) -> (f64, f64, f64, f64) {
+        (s.start.seconds(), s.duration.seconds(), s.at.seconds(), s.length().seconds())
+    }
+
+    #[test]
+    fn scaling_a_time_range_splits_stretches_and_shifts_segments() {
+        let whole = Segment { source: 7, start: secs(0), duration: secs(10), at: secs(0), scaled: None };
+        let out = scale_segments(vec![whole], secs(2), secs(2), secs(4));
+        let spans: Vec<_> = out.iter().map(span).collect();
+        assert_eq!(spans, vec![(0.0, 2.0, 0.0, 2.0), (2.0, 2.0, 2.0, 4.0), (4.0, 6.0, 6.0, 6.0)]);
+        assert!(out.iter().all(|s| s.source == 7));
+        let again = scale_segments(out, secs(0), secs(12), secs(6));
+        let total = again.iter().map(|s| s.end().seconds()).fold(0.0, f64::max);
+        assert_eq!(total, 6.0);
+        assert_eq!(span(&again[1]), (2.0, 2.0, 1.0, 2.0));
+    }
+
+    fn caf_asset(b: &mut Bench, name: &str) -> Id {
+        let mut file = b"caff".to_vec();
+        file.extend_from_slice(&[0, 1, 0, 0]);
+        let mut desc = 8000f64.to_be_bytes().to_vec();
+        desc.extend_from_slice(b"lpcm");
+        for v in [2u32, 4, 1, 2, 16] {
+            desc.extend_from_slice(&v.to_be_bytes());
+        }
+        for (id, body) in [(b"desc", desc), (b"data", [vec![0; 4], vec![0; 4 * 16000]].concat())] {
+            file.extend_from_slice(id);
+            file.extend_from_slice(&(body.len() as i64).to_be_bytes());
+            file.extend_from_slice(&body);
+        }
+        let home = b.call_u32("_NSHomeDirectory", &[]);
+        let home = b.to_string(home).unwrap();
+        let path = format!("{home}/{name}");
+        let host = b.m.fs.resolve(&path).unwrap().host;
+        std::fs::write(&host, &file).unwrap();
+        let p = b.string(&path);
+        let url = b.class_msg("NSURL", "fileURLWithPath:", &[p]);
+        b.class_msg("AVURLAsset", "URLAssetWithURL:options:", &[url, NIL])
+    }
+
+    #[test]
+    fn inserting_an_asset_fills_matching_tracks_and_shifts_later_media() {
+        let mut b = Bench::new();
+        let asset = caf_asset(&mut b, "clip.caf");
+        let c = b.class_msg("AVMutableComposition", "composition", &[]);
+        let insert = |b: &mut Bench, at: i64| {
+            let mut args = words(secs(0));
+            args.extend(words(secs(2)));
+            args.push(asset);
+            args.extend(words(secs(at)));
+            args.push(0);
+            b.msg(c, "insertTimeRange:ofAsset:atTime:error:", &args) & 0xff
+        };
+        assert_eq!(insert(&mut b, 0), 1);
+        assert_eq!(insert(&mut b, 0), 1);
+        let tracks = b.msg(c, "tracks", &[]);
+        assert_eq!(b.msg(tracks, "count", &[]), 1);
+        let t = b.msg(tracks, "objectAtIndex:", &[0]);
+        let media = b.msg(t, "mediaType", &[]);
+        assert_eq!(b.to_string(media).as_deref(), Some("soun"));
+        let mut ats: Vec<f64> = comp_track(&mut b.m, t).segments.iter().map(|s| s.at.seconds()).collect();
+        ats.sort_by(f64::total_cmp);
+        assert_eq!(ats, vec![0.0, 2.0]);
+        assert_eq!(track_end(&mut b.m, t).seconds(), 4.0);
+        let mut args = words(secs(0));
+        args.extend(words(secs(4)));
+        args.extend(words(secs(8)));
+        b.msg(c, "scaleTimeRange:toDuration:", &args);
+        assert_eq!(track_end(&mut b.m, t).seconds(), 8.0);
+        let none = b.class_msg("AVMutableComposition", "composition", &[]);
+        let err = b.alloc(4);
+        let mut args = words(secs(0));
+        args.extend(words(secs(2)));
+        args.push(NIL);
+        args.extend(words(secs(0)));
+        args.push(err);
+        assert_eq!(b.msg(none, "insertTimeRange:ofAsset:atTime:error:", &args) & 0xff, 0);
+        assert_ne!(b.read_u32(err), NIL);
+    }
 
     fn settings(b: &mut Bench, pairs: &[(&str, u32)]) -> Id {
         let d = b.class_msg("NSMutableDictionary", "dictionary", &[]);

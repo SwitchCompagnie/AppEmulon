@@ -34,6 +34,8 @@ pub struct State {
     pub asset_filters: [Id; 3],
     #[serde(default)]
     pub ad_client: Id,
+    #[serde(default)]
+    pub image_manager: Id,
 }
 
 fn payment_queue_default(m: &mut Machine) {

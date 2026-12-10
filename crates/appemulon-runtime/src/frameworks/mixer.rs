@@ -31,6 +31,8 @@ pub struct Voice {
     pub playing: bool,
     pub finished: bool,
     pub pan: (f32, f32),
+    #[serde(default)]
+    pub delay: f64,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -156,7 +158,11 @@ fn mix(shared: &Arc<Mutex<Shared>>, out: &mut [f32], channels: usize) {
             continue;
         }
         let step = v.sound.rate as f64 / out_rate * v.pitch.max(0.01) as f64;
-        for frame in out.chunks_mut(channels) {
+        let available = out.len() / channels.max(1);
+        let wait = (v.delay * out_rate).round().max(0.0) as usize;
+        let waiting = wait.min(available);
+        v.delay = if wait > available { v.delay - available as f64 / out_rate } else { 0.0 };
+        for frame in out.chunks_mut(channels).skip(waiting) {
             let i = v.pos as usize;
             if i >= total {
                 if v.loops != 0 {
@@ -235,7 +241,7 @@ impl Mixer {
         let id = self.next;
         self.next += 1;
         if let Ok(mut s) = self.shared.lock() {
-            s.voices.insert(id, Voice { sound, pos: 0.0, gain: 1.0, pitch: 1.0, loops: 0, playing: false, finished: false, pan: (1.0, 1.0) });
+            s.voices.insert(id, Voice { sound, pos: 0.0, gain: 1.0, pitch: 1.0, loops: 0, playing: false, finished: false, pan: (1.0, 1.0), delay: 0.0 });
         }
         id
     }
@@ -470,5 +476,21 @@ mod tests {
         assert_eq!(sound.rate, 11025);
         assert!(!sound.mono);
         assert_eq!(sound.frames, vec![0.5, -0.5, 0.25, -0.25]);
+    }
+
+    #[test]
+    fn delayed_voices_start_after_their_delay() {
+        let sound = Arc::new(Sound { frames: vec![0.5; 16], rate: 4, mono: false });
+        let voice = Voice { sound, pos: 0.0, gain: 1.0, pitch: 1.0, loops: 0, playing: true, finished: false, pan: (1.0, 1.0), delay: 1.5 };
+        let shared = Arc::new(Mutex::new(Shared { out_rate: 4, ..Default::default() }));
+        shared.lock().unwrap().voices.insert(1, voice);
+        let mut out = vec![0f32; 8];
+        mix(&shared, &mut out, 2);
+        assert_eq!(out, vec![0.0; 8]);
+        assert!((shared.lock().unwrap().voices[&1].delay - 0.5).abs() < 1e-9);
+        mix(&shared, &mut out, 2);
+        assert_eq!(out, vec![0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5]);
+        let v = &shared.lock().unwrap().voices[&1];
+        assert_eq!((v.delay, v.pos), (0.0, 2.0));
     }
 }

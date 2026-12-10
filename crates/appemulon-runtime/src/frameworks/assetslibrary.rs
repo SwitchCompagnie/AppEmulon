@@ -221,6 +221,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("fetchAssetsWithMediaType:options:", fetch_assets_two),
             ("fetchAssetsWithLocalIdentifiers:options:", fetch_assets_two),
             ("fetchAssetsInAssetCollection:options:", fetch_assets_two),
+            ("fetchAssetsWithALAssetURLs:options:", fetch_assets_two),
         ],
         instance_methods: &[],
     },
@@ -230,7 +231,252 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[("fetchAssetCollectionsWithType:subtype:options:", fetch_collections)],
         instance_methods: &[],
     },
+    ClassTemplate {
+        name: "PHImageRequestOptions",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("version", options_version),
+            ("setVersion:", options_set_version),
+            ("deliveryMode", options_delivery_mode),
+            ("setDeliveryMode:", options_set_delivery_mode),
+            ("resizeMode", options_resize_mode),
+            ("setResizeMode:", options_set_resize_mode),
+            ("normalizedCropRect", options_crop),
+            ("setNormalizedCropRect:", options_set_crop),
+            ("isNetworkAccessAllowed", options_network),
+            ("setNetworkAccessAllowed:", options_set_network),
+            ("isSynchronous", options_synchronous),
+            ("setSynchronous:", options_set_synchronous),
+            ("progressHandler", options_progress),
+            ("setProgressHandler:", options_set_progress),
+            ("copyWithZone:", options_copy),
+            ("dealloc", options_dealloc),
+        ],
+    },
+    ClassTemplate { name: "PHImageManager", superclass: Some("NSObject"), class_methods: &[("defaultManager", image_manager_default)], instance_methods: &[] },
+    ClassTemplate {
+        name: "PHCachingImageManager",
+        superclass: Some("PHImageManager"),
+        class_methods: &[],
+        instance_methods: &[
+            ("allowsCachingHighQualityImages", caching_allows_high_quality),
+            ("setAllowsCachingHighQualityImages:", caching_set_allows_high_quality),
+            ("startCachingImagesForAssets:targetSize:contentMode:options:", caching_start),
+            ("stopCachingImagesForAssets:targetSize:contentMode:options:", caching_stop),
+            ("stopCachingImagesForAllAssets", caching_stop_all),
+            ("dealloc", caching_dealloc),
+        ],
+    },
 ];
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct RequestOptions {
+    version: i32,
+    delivery_mode: i32,
+    resize_mode: i32,
+    crop: [f32; 4],
+    network: bool,
+    synchronous: bool,
+    progress: GuestPtr,
+}
+
+const RESIZE_MODE_FAST: i32 = 1;
+
+fn options(m: &mut Machine, o: Id) -> &mut RequestOptions {
+    if m.objc.host::<RequestOptions>(o).is_none() {
+        m.objc.set_host(o, RequestOptions { version: 0, delivery_mode: 0, resize_mode: RESIZE_MODE_FAST, crop: [0.0; 4], network: false, synchronous: false, progress: 0 });
+    }
+    m.objc.host_mut::<RequestOptions>(o).expect("image request options")
+}
+
+fn options_version(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = options(m, this).version;
+    m.ret_i32(r);
+}
+
+fn options_set_version(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    options(m, this).version = v;
+}
+
+fn options_delivery_mode(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = options(m, this).delivery_mode;
+    m.ret_i32(r);
+}
+
+fn options_set_delivery_mode(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    options(m, this).delivery_mode = v;
+}
+
+fn options_resize_mode(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = options(m, this).resize_mode;
+    m.ret_i32(r);
+}
+
+fn options_set_resize_mode(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, i32) = m.args();
+    options(m, this).resize_mode = v;
+}
+
+fn options_crop(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let c = options(m, this).crop;
+    for (i, v) in c.iter().enumerate() {
+        m.mem_mut().write_u32(dest + i as u32 * 4, v.to_bits());
+    }
+}
+
+fn options_set_crop(m: &mut Machine) {
+    let (this, _sel, x, y, w, h): (Id, Sel, f32, f32, f32, f32) = m.args();
+    options(m, this).crop = [x, y, w, h];
+}
+
+fn options_network(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = options(m, this).network;
+    m.ret_bool(r);
+}
+
+fn options_set_network(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    options(m, this).network = v;
+}
+
+fn options_synchronous(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = options(m, this).synchronous;
+    m.ret_bool(r);
+}
+
+fn options_set_synchronous(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    options(m, this).synchronous = v;
+}
+
+fn options_progress(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = options(m, this).progress;
+    m.ret_u32(r);
+}
+
+fn options_set_progress(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let b = if block == 0 { 0 } else { crate::libc::blocks::copy_block(m, block) };
+    let old = std::mem::replace(&mut options(m, this).progress, b);
+    if old != 0 {
+        crate::libc::blocks::release_block(m, old);
+    }
+}
+
+fn options_copy(m: &mut Machine) {
+    let (this, _sel, _zone): (Id, Sel, u32) = m.args();
+    let mut d = *options(m, this);
+    if d.progress != 0 {
+        d.progress = crate::libc::blocks::copy_block(m, d.progress);
+    }
+    let cls = crate::objc::class_named(m, "PHImageRequestOptions");
+    let o = alloc_object(m, cls);
+    m.objc.set_host(o, d);
+    m.ret_u32(o);
+}
+
+fn options_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(b) = m.objc.host::<RequestOptions>(this).map(|d| d.progress).filter(|b| *b != 0) {
+        crate::libc::blocks::release_block(m, b);
+    }
+    crate::objc::free_object(m, this);
+}
+
+fn image_manager_default(m: &mut Machine) {
+    let (_cls, _sel): (Class, Sel) = m.args();
+    if m.fw.misc.image_manager == NIL {
+        let cls = crate::objc::class_named(m, "PHImageManager");
+        let o = alloc_object(m, cls);
+        m.objc.refcounts.remove(&o);
+        m.fw.misc.image_manager = o;
+    }
+    let r = m.fw.misc.image_manager;
+    m.ret_u32(r);
+}
+
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+struct CacheKey {
+    asset: Id,
+    width: u32,
+    height: u32,
+    content_mode: i32,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ImageCache {
+    high_quality: bool,
+    keys: Vec<CacheKey>,
+}
+
+fn image_cache(m: &mut Machine, o: Id) -> &mut ImageCache {
+    if m.objc.host::<ImageCache>(o).is_none() {
+        m.objc.set_host(o, ImageCache { high_quality: true, keys: Vec::new() });
+    }
+    m.objc.host_mut::<ImageCache>(o).expect("caching image manager")
+}
+
+fn caching_allows_high_quality(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = image_cache(m, this).high_quality;
+    m.ret_bool(r);
+}
+
+fn caching_set_allows_high_quality(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    image_cache(m, this).high_quality = v;
+}
+
+fn cache_keys(m: &mut Machine, assets: Id, w: f32, h: f32, content_mode: i32) -> Vec<CacheKey> {
+    let items = if assets == NIL { Vec::new() } else { crate::foundation::array::items_of(m, assets) };
+    let (width, height) = (w.max(0.0).round() as u32, h.max(0.0).round() as u32);
+    items.into_iter().map(|asset| CacheKey { asset, width, height, content_mode }).collect()
+}
+
+fn caching_start(m: &mut Machine) {
+    let (this, _sel, assets, w, h, content_mode, _options): (Id, Sel, Id, f32, f32, i32, Id) = m.args();
+    let keys = cache_keys(m, assets, w, h, content_mode);
+    for k in keys {
+        if image_cache(m, this).keys.contains(&k) {
+            continue;
+        }
+        crate::objc::retain(m, k.asset);
+        image_cache(m, this).keys.push(k);
+    }
+}
+
+fn caching_stop(m: &mut Machine) {
+    let (this, _sel, assets, w, h, content_mode, _options): (Id, Sel, Id, f32, f32, i32, Id) = m.args();
+    let keys = cache_keys(m, assets, w, h, content_mode);
+    let cache = image_cache(m, this);
+    let removed: Vec<Id> = cache.keys.iter().filter(|k| keys.contains(k)).map(|k| k.asset).collect();
+    cache.keys.retain(|k| !keys.contains(k));
+    crate::foundation::util::release_all(m, &removed);
+}
+
+fn caching_stop_all(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let removed: Vec<Id> = image_cache(m, this).keys.drain(..).map(|k| k.asset).collect();
+    crate::foundation::util::release_all(m, &removed);
+}
+
+fn caching_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(removed) = m.objc.host::<ImageCache>(this).map(|c| c.keys.iter().map(|k| k.asset).collect::<Vec<Id>>()) {
+        crate::foundation::util::release_all(m, &removed);
+    }
+    crate::objc::free_object(m, this);
+}
 
 fn empty_fetch_result(m: &mut Machine) -> Id {
     m.fw.misc.photo_access_answered = true;
@@ -338,4 +584,52 @@ fn photo_register_observer(m: &mut Machine) {
 fn photo_unregister_observer(m: &mut Machine) {
     let (_this, _sel, o): (Id, Sel, Id) = m.args();
     m.fw.misc.photo_observers.retain(|x| *x != o);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testbench::Bench;
+
+    #[test]
+    fn image_request_options_keep_their_settings_through_copies() {
+        let mut b = Bench::new();
+        let o = b.class_msg("PHImageRequestOptions", "new", &[]);
+        assert_eq!(b.msg(o, "resizeMode", &[]) as i32, RESIZE_MODE_FAST);
+        assert_eq!(b.msg(o, "deliveryMode", &[]), 0);
+        assert_eq!(b.msg(o, "isSynchronous", &[]) & 0xff, 0);
+        b.msg(o, "setDeliveryMode:", &[1]);
+        b.msg(o, "setSynchronous:", &[1]);
+        b.msg(o, "setNetworkAccessAllowed:", &[1]);
+        b.msg(o, "setResizeMode:", &[2]);
+        let c = b.msg(o, "copy", &[]);
+        assert_ne!(c, o);
+        assert_eq!(b.msg(c, "deliveryMode", &[]), 1);
+        assert_eq!(b.msg(c, "resizeMode", &[]), 2);
+        assert_eq!(b.msg(c, "isSynchronous", &[]) & 0xff, 1);
+        assert_eq!(b.msg(c, "isNetworkAccessAllowed", &[]) & 0xff, 1);
+    }
+
+    #[test]
+    fn caching_image_manager_tracks_cached_requests() {
+        let mut b = Bench::new();
+        let d = b.class_msg("PHImageManager", "defaultManager", &[]);
+        assert_eq!(b.class_msg("PHImageManager", "defaultManager", &[]), d);
+        let cm = b.class_msg("PHCachingImageManager", "new", &[]);
+        assert_eq!(b.msg(cm, "allowsCachingHighQualityImages", &[]) & 0xff, 1);
+        let asset = b.class_msg("NSObject", "new", &[]);
+        let list = b.class_msg("NSArray", "arrayWithObject:", &[asset]);
+        let args = [list, 100f32.to_bits(), 50f32.to_bits(), 0, NIL];
+        b.msg(cm, "startCachingImagesForAssets:targetSize:contentMode:options:", &args);
+        b.msg(cm, "startCachingImagesForAssets:targetSize:contentMode:options:", &args);
+        assert_eq!(b.m.objc.host::<ImageCache>(cm).unwrap().keys.len(), 1);
+        b.msg(cm, "stopCachingImagesForAssets:targetSize:contentMode:options:", &args);
+        assert!(b.m.objc.host::<ImageCache>(cm).unwrap().keys.is_empty());
+        b.msg(cm, "startCachingImagesForAssets:targetSize:contentMode:options:", &args);
+        b.msg(cm, "stopCachingImagesForAllAssets", &[]);
+        assert!(b.m.objc.host::<ImageCache>(cm).unwrap().keys.is_empty());
+        let urls = b.class_msg("NSArray", "array", &[]);
+        let r = b.class_msg("PHAsset", "fetchAssetsWithALAssetURLs:options:", &[urls, NIL]);
+        assert_eq!(b.msg(r, "count", &[]), 0);
+    }
 }

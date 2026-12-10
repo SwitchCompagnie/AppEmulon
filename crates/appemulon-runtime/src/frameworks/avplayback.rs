@@ -1,3 +1,4 @@
+use super::coremedia::{self, CmTime};
 use super::movie::{self, Track, Video};
 use crate::foundation::string::get_or_constant;
 use crate::objc::{self, alloc_object, autorelease, msg, ClassTemplate, Class, Id, Sel, NIL};
@@ -9,6 +10,7 @@ const TIMESCALE: i32 = 600;
 const STATUS_UNKNOWN: i32 = 0;
 const STATUS_READY: i32 = 1;
 const STATUS_FAILED: i32 = 2;
+const KEY_LOADING: i32 = 1;
 const KEY_LOADED: i32 = 2;
 const KEY_FAILED: i32 = 3;
 const BGRA: u32 = 0x4247_5241;
@@ -59,14 +61,70 @@ pub fn asset_media(m: &mut Machine, a: Id) -> Result<Arc<Media>, String> {
     load_asset(m, a)
 }
 
-pub fn track_volume(m: &mut Machine, mix: Id, track: Id) -> f32 {
+pub fn track_volume(m: &mut Machine, mix: Id, track: Id) -> Envelope {
     if mix == NIL {
-        return 1.0;
+        return Envelope::default();
     }
     let id = m.objc.host::<TrackData>(track).map(|d| d.index as i32 + 1).unwrap_or(0);
     let params = m.objc.host::<MixData>(mix).map(|d| d.params).unwrap_or(NIL);
     let list = if params == NIL { Vec::new() } else { crate::foundation::array::items_of(m, params) };
-    list.iter().filter_map(|p| m.objc.host::<MixParamsData>(*p)).find(|d| d.track_id == id).map(|d| d.volume).unwrap_or(1.0)
+    list.iter().filter_map(|p| m.objc.host::<MixParamsData>(*p)).find(|d| d.track_id == id).map(|d| Envelope(d.ramps.clone())).unwrap_or_default()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VolumeRamp {
+    start: f32,
+    end: f32,
+    from: CmTime,
+    duration: CmTime,
+}
+
+impl VolumeRamp {
+    fn until(&self) -> CmTime {
+        coremedia::add(self.from, self.duration, false)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Envelope(Vec<VolumeRamp>);
+
+impl Envelope {
+    pub fn at(&self, t: f64) -> f32 {
+        let mut v = 1.0;
+        for r in &self.0 {
+            let s = r.from.seconds();
+            if t < s {
+                break;
+            }
+            let d = r.duration.seconds();
+            if t < s + d {
+                return r.start + (r.end - r.start) * ((t - s) / d) as f32;
+            }
+            v = r.end;
+        }
+        v
+    }
+
+    fn ramp_for(&self, t: CmTime) -> Option<VolumeRamp> {
+        let mut previous: Option<&VolumeRamp> = None;
+        for r in &self.0 {
+            if t.compare(&r.from).is_lt() {
+                let (volume, from) = previous.map(|p| (p.end, p.until())).unwrap_or((1.0, CmTime::new(0, r.from.timescale.max(1))));
+                return Some(VolumeRamp { start: volume, end: volume, from, duration: coremedia::add(r.from, from, true) });
+            }
+            if t.compare(&r.until()).is_lt() {
+                return Some(*r);
+            }
+            previous = Some(r);
+        }
+        None
+    }
+
+    fn insert(&mut self, r: VolumeRamp) {
+        self.0.retain(|x| x.from.compare(&r.from).is_ne());
+        let at = self.0.iter().position(|x| x.from.compare(&r.from).is_gt()).unwrap_or(self.0.len());
+        self.0.insert(at, r);
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -74,6 +132,10 @@ struct AssetData {
     url: Id,
     media: Option<Result<Arc<Media>, String>>,
     tracks: Vec<Id>,
+    #[serde(default)]
+    loader: Id,
+    #[serde(default)]
+    waiters: Vec<GuestPtr>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -156,7 +218,8 @@ struct MixData {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct MixParamsData {
     track_id: i32,
-    volume: f32,
+    #[serde(default)]
+    ramps: Vec<VolumeRamp>,
     #[serde(default)]
     tap: Id,
 }
@@ -185,6 +248,8 @@ struct PlayerData {
     allows_external: bool,
     #[serde(default = "external_default")]
     waits_to_minimize_stalling: bool,
+    #[serde(default)]
+    external_while_screen_active: bool,
 }
 
 fn external_default() -> bool {
@@ -287,9 +352,28 @@ fn host_file(m: &mut Machine, url: Id) -> Result<Vec<u8>, String> {
 
 fn asset_data(m: &mut Machine, a: Id) -> &mut AssetData {
     if m.objc.host::<AssetData>(a).is_none() {
-        m.objc.set_host(a, AssetData { url: NIL, media: None, tracks: Vec::new() });
+        m.objc.set_host(a, AssetData { url: NIL, media: None, tracks: Vec::new(), loader: NIL, waiters: Vec::new() });
     }
     m.objc.host_mut::<AssetData>(a).expect("asset")
+}
+
+const LOADING: &str = "The resource loader delegate has not finished loading the media";
+
+fn delegated_file(m: &mut Machine, a: Id, url: Id) -> Option<Result<Vec<u8>, String>> {
+    let loader = asset_data(m, a).loader;
+    if loader == NIL || url == NIL {
+        return None;
+    }
+    let scheme = msg(m, url, "scheme", &[]);
+    let scheme = if scheme == NIL { String::new() } else { crate::foundation::string::to_rust(m, scheme) };
+    if !super::resourceloader::handles_scheme(&scheme) {
+        return None;
+    }
+    match super::resourceloader::fetch(m, loader, url) {
+        super::resourceloader::Fetch::Unhandled => None,
+        super::resourceloader::Fetch::Pending => Some(Err(LOADING.into())),
+        super::resourceloader::Fetch::Done(r) => Some(r),
+    }
 }
 
 fn load_asset(m: &mut Machine, a: Id) -> Result<Arc<Media>, String> {
@@ -303,7 +387,12 @@ fn load_asset(m: &mut Machine, a: Id) -> Result<Arc<Media>, String> {
         let e = msg(m, url, "pathExtension", &[]);
         if e == NIL { String::new() } else { crate::foundation::string::to_rust(m, e).to_ascii_lowercase() }
     };
-    let r = host_file(m, url).and_then(|file| match movie::parse(&file) {
+    let file = match delegated_file(m, a, url) {
+        Some(Err(e)) if e == LOADING => return Err(e),
+        Some(r) => r,
+        None => host_file(m, url),
+    };
+    let r = file.and_then(|file| match movie::parse(&file) {
         Ok(tracks) if !tracks.is_empty() => Ok(Arc::new(Media { file: Arc::new(file), tracks, decoded: None })),
         _ => decoded_media(file, &ext).map(Arc::new).map_err(|_| "Cannot Open".to_string()),
     });
@@ -321,6 +410,30 @@ fn load_asset(m: &mut Machine, a: Id) -> Result<Arc<Media>, String> {
     }
     asset_data(m, a).media = Some(r.clone());
     r
+}
+
+fn asset_loading(m: &mut Machine, a: Id) -> bool {
+    let _ = load_asset(m, a);
+    asset_data(m, a).media.is_none()
+}
+
+pub fn resource_loaded(m: &mut Machine, a: Id) {
+    let _ = load_asset(m, a);
+    let waiters = std::mem::take(&mut asset_data(m, a).waiters);
+    for w in waiters {
+        crate::foundation::runloop::call_block_later(m, w, &[]);
+        crate::libc::blocks::release_block(m, w);
+    }
+}
+
+fn asset_resource_loader(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if asset_data(m, this).loader == NIL {
+        let l = super::resourceloader::new_loader(m, this);
+        asset_data(m, this).loader = l;
+    }
+    let r = asset_data(m, this).loader;
+    m.ret_u32(r);
 }
 
 pub fn track_source(m: &mut Machine, t: Id) -> Option<(Arc<Media>, usize)> {
@@ -376,12 +489,20 @@ fn asset_url(m: &mut Machine) {
 
 fn asset_load_values(m: &mut Machine) {
     let (this, _sel, _keys, handler): (Id, Sel, Id, GuestPtr) = m.args();
-    let _ = load_asset(m, this);
+    if asset_loading(m, this) && handler != 0 {
+        let b = crate::libc::blocks::copy_block(m, handler);
+        asset_data(m, this).waiters.push(b);
+        return;
+    }
     crate::foundation::runloop::call_block_later(m, handler, &[]);
 }
 
 fn asset_status_of_value(m: &mut Machine) {
     let (this, _sel, _key, err): (Id, Sel, Id, GuestPtr) = m.args();
+    if asset_loading(m, this) {
+        m.ret_i32(KEY_LOADING);
+        return;
+    }
     match load_asset(m, this) {
         Ok(_) => m.ret_i32(KEY_LOADED),
         Err(e) => {
@@ -438,10 +559,14 @@ fn asset_playable(m: &mut Machine) {
 
 fn asset_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some((url, tracks)) = m.objc.host::<AssetData>(this).map(|d| (d.url, d.tracks.clone())) {
+    if let Some((url, tracks, loader, waiters)) = m.objc.host::<AssetData>(this).map(|d| (d.url, d.tracks.clone(), d.loader, d.waiters.clone())) {
         objc::release(m, url);
         for t in tracks {
             objc::release(m, t);
+        }
+        objc::release(m, loader);
+        for w in waiters {
+            crate::libc::blocks::release_block(m, w);
         }
     }
     objc::free_object(m, this);
@@ -705,8 +830,11 @@ fn prepare_item(m: &mut Machine, i: Id) {
     if item(m, i).prepared {
         return;
     }
-    item(m, i).prepared = true;
     let asset = item(m, i).asset;
+    if asset != NIL && asset_loading(m, asset) {
+        return;
+    }
+    item(m, i).prepared = true;
     match load_asset(m, asset) {
         Ok(media) => {
             let mut video = None;
@@ -765,7 +893,9 @@ fn mix_volume(m: &mut Machine, i: Id) -> f32 {
     }
     let params = m.objc.host::<MixData>(mix).map(|d| d.params).unwrap_or(NIL);
     let list = if params == NIL { Vec::new() } else { crate::foundation::array::items_of(m, params) };
-    list.iter().filter_map(|p| m.objc.host::<MixParamsData>(*p).map(|d| d.volume)).next().unwrap_or(1.0)
+    let envelope = list.iter().filter_map(|p| m.objc.host::<MixParamsData>(*p).map(|d| Envelope(d.ramps.clone()))).next().unwrap_or_default();
+    let t = item_time(m, i);
+    envelope.at(t)
 }
 
 fn played_track_enabled(m: &mut Machine, i: Id, handler: &[u8; 4]) -> bool {
@@ -1120,6 +1250,12 @@ fn item_tracks(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn item_timed_metadata(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    item(m, this);
+    m.ret_u32(NIL);
+}
+
 fn item_access_log(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     m.ret_u32(NIL);
@@ -1463,7 +1599,7 @@ fn item_dealloc(m: &mut Machine) {
 
 fn player(m: &mut Machine, p: Id) -> &mut PlayerData {
     if m.objc.host::<PlayerData>(p).is_none() {
-        m.objc.set_host(p, PlayerData { item: NIL, rate: 0.0, status: STATUS_UNKNOWN, status_pending: true, volume: 1.0, muted: false, action_at_end: 1, observers: Vec::new(), allows_external: true, waits_to_minimize_stalling: true });
+        m.objc.set_host(p, PlayerData { item: NIL, rate: 0.0, status: STATUS_UNKNOWN, status_pending: true, volume: 1.0, muted: false, action_at_end: 1, observers: Vec::new(), allows_external: true, waits_to_minimize_stalling: true, external_while_screen_active: false });
     }
     m.objc.host_mut::<PlayerData>(p).expect("player")
 }
@@ -1713,7 +1849,7 @@ fn mix_dealloc(m: &mut Machine) {
 fn params_new(m: &mut Machine) {
     let (cls, _sel): (Class, Sel) = m.args();
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, MixParamsData { track_id: 0, volume: 1.0, tap: NIL });
+    m.objc.set_host(o, MixParamsData { track_id: 0, ramps: Vec::new(), tap: NIL });
     let r = autorelease(m, o);
     m.ret_u32(r);
 }
@@ -1722,14 +1858,14 @@ fn params_new_with_track(m: &mut Machine) {
     let (cls, _sel, track): (Class, Sel, Id) = m.args();
     let id = m.objc.host::<TrackData>(track).map(|d| d.index as i32 + 1).unwrap_or(0);
     let o = alloc_object(m, cls);
-    m.objc.set_host(o, MixParamsData { track_id: id, volume: 1.0, tap: NIL });
+    m.objc.set_host(o, MixParamsData { track_id: id, ramps: Vec::new(), tap: NIL });
     let r = autorelease(m, o);
     m.ret_u32(r);
 }
 
 fn params(m: &mut Machine, p: Id) -> &mut MixParamsData {
     if m.objc.host::<MixParamsData>(p).is_none() {
-        m.objc.set_host(p, MixParamsData { track_id: 0, volume: 1.0, tap: NIL });
+        m.objc.set_host(p, MixParamsData { track_id: 0, ramps: Vec::new(), tap: NIL });
     }
     m.objc.host_mut::<MixParamsData>(p).expect("mix parameters")
 }
@@ -1745,21 +1881,71 @@ fn params_set_track_id(m: &mut Machine) {
     params(m, this).track_id = id;
 }
 
+fn time_words(m: &Machine, first: u32) -> CmTime {
+    let w: Vec<u32> = (0..6).map(|i| crate::arg::<u32>(m, first + i)).collect();
+    CmTime::from_words(&w)
+}
+
+fn add_ramp(m: &mut Machine, this: Id, sel: &str, ramp: VolumeRamp) {
+    if !ramp.from.is_numeric() || !ramp.duration.is_numeric() || ramp.from.value < 0 || ramp.duration.value < 0 {
+        objc::raise_exception(m, "NSInvalidArgumentException", &format!("*** -[AVMutableAudioMixInputParameters {sel}] invalid time"));
+    }
+    let mut e = Envelope(std::mem::take(&mut params(m, this).ramps));
+    e.insert(ramp);
+    params(m, this).ramps = e.0;
+}
+
 fn params_set_volume(m: &mut Machine) {
-    let (this, _sel, v, _value, _timescale, _flags, _epoch): (Id, Sel, f32, i64, i32, u32, i64) = m.args();
-    params(m, this).volume = v.clamp(0.0, 1.0);
+    let this: Id = crate::arg(m, 0);
+    let v = f32::from_bits(crate::arg::<u32>(m, 2)).clamp(0.0, 1.0);
+    let from = time_words(m, 3);
+    let duration = CmTime::new(0, from.timescale.max(1));
+    add_ramp(m, this, "setVolume:atTime:", VolumeRamp { start: v, end: v, from, duration });
+}
+
+fn params_set_volume_ramp(m: &mut Machine) {
+    let this: Id = crate::arg(m, 0);
+    let start = f32::from_bits(crate::arg::<u32>(m, 2)).clamp(0.0, 1.0);
+    let end = f32::from_bits(crate::arg::<u32>(m, 3)).clamp(0.0, 1.0);
+    let from = time_words(m, 4);
+    let duration = time_words(m, 10);
+    add_ramp(m, this, "setVolumeRampFromStartVolume:toEndVolume:timeRange:", VolumeRamp { start, end, from, duration });
+}
+
+fn params_get_volume_ramp(m: &mut Machine) {
+    let this: Id = crate::arg(m, 0);
+    let t = time_words(m, 2);
+    let start: GuestPtr = crate::arg(m, 8);
+    let end: GuestPtr = crate::arg(m, 9);
+    let range: GuestPtr = crate::arg(m, 10);
+    let found = if t.is_numeric() { Envelope(params(m, this).ramps.clone()).ramp_for(t) } else { None };
+    let Some(r) = found else {
+        m.ret_bool(false);
+        return;
+    };
+    if start != 0 {
+        m.mem_mut().write_u32(start, r.start.to_bits());
+    }
+    if end != 0 {
+        m.mem_mut().write_u32(end, r.end.to_bits());
+    }
+    if range != 0 {
+        r.from.write(m, range);
+        r.duration.write(m, range + 24);
+    }
+    m.ret_bool(true);
 }
 
 fn params_copy(m: &mut Machine) {
     let (this, _sel, _zone): (Id, Sel, u32) = m.args();
-    let (track_id, volume, tap) = {
+    let (track_id, ramps, tap) = {
         let d = params(m, this);
-        (d.track_id, d.volume, d.tap)
+        (d.track_id, d.ramps.clone(), d.tap)
     };
     let cls = objc::class_named(m, "AVMutableAudioMixInputParameters");
     let o = alloc_object(m, cls);
     let tap = objc::retain(m, tap);
-    m.objc.set_host(o, MixParamsData { track_id, volume, tap });
+    m.objc.set_host(o, MixParamsData { track_id, ramps, tap });
     m.ret_u32(o);
 }
 
@@ -1811,6 +1997,17 @@ fn player_allows_external(m: &mut Machine) {
 fn player_set_allows_external(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, bool) = m.args();
     player(m, this).allows_external = v;
+}
+
+fn player_external_while_screen_active(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = player(m, this).external_while_screen_active;
+    m.ret_bool(r);
+}
+
+fn player_set_external_while_screen_active(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    player(m, this).external_while_screen_active = v;
 }
 
 fn player_external_active(m: &mut Machine) {
@@ -2020,8 +2217,12 @@ pub fn tick(m: &mut Machine) {
     let pending = std::mem::take(&mut m.fw.avplayback.pending_items);
     for it in pending {
         if item(m, it).status_pending {
-            item(m, it).status_pending = false;
             prepare_item(m, it);
+            if !item(m, it).prepared {
+                m.fw.avplayback.pending_items.push(it);
+                continue;
+            }
+            item(m, it).status_pending = false;
             let d = item(m, it);
             d.status = d.loaded_status;
             notify(m, it, "status");
@@ -2065,6 +2266,9 @@ pub fn tick(m: &mut Machine) {
             }
         }
         let g = gain_of(m, obj) * mix_volume(m, it);
+        if playing {
+            apply_item_gain(m, it);
+        }
         tick_tap(m, it, g);
         let d = item(m, it);
         let ended = d.rate != 0.0 && d.duration > 0.0 && t >= d.duration && !d.end_sent;
@@ -2774,7 +2978,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         name: "AVURLAsset",
         superclass: Some("AVAsset"),
         class_methods: &[("URLAssetWithURL:options:", url_asset_with_url), ("isPlayableExtendedMIMEType:", is_playable_extended_mime), ("audiovisualMIMETypes", audiovisual_mime_types)],
-        instance_methods: &[("initWithURL:options:", asset_init_with_url), ("URL", asset_url)],
+        instance_methods: &[("initWithURL:options:", asset_init_with_url), ("URL", asset_url), ("resourceLoader", asset_resource_loader)],
     },
     ClassTemplate {
         name: "AVAssetTrack",
@@ -2825,6 +3029,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setAudioMix:", item_set_audio_mix),
             ("tracks", item_tracks),
             ("accessLog", item_access_log),
+            ("timedMetadata", item_timed_metadata),
             ("errorLog", item_access_log),
             ("canStepForward", item_can_step),
             ("canStepBackward", item_can_step),
@@ -2864,6 +3069,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("allowsAirPlayVideo", player_allows_external),
             ("setAllowsAirPlayVideo:", player_set_allows_external),
             ("isExternalPlaybackActive", player_external_active),
+            ("usesExternalPlaybackWhileExternalScreenIsActive", player_external_while_screen_active),
+            ("setUsesExternalPlaybackWhileExternalScreenIsActive:", player_set_external_while_screen_active),
             ("isAirPlayVideoActive", player_external_active),
             ("actionAtItemEnd", player_action_at_end),
             ("setActionAtItemEnd:", player_set_action_at_end),
@@ -2936,6 +3143,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("trackID", params_track_id),
             ("audioTapProcessor", params_tap),
+            ("getVolumeRampForTime:startVolume:endVolume:timeRange:", params_get_volume_ramp),
             ("copyWithZone:", params_copy),
             ("mutableCopyWithZone:", params_copy),
             ("dealloc", params_dealloc),
@@ -2945,7 +3153,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         name: "AVMutableAudioMixInputParameters",
         superclass: Some("AVAudioMixInputParameters"),
         class_methods: &[("audioMixInputParameters", params_new), ("audioMixInputParametersWithTrack:", params_new_with_track)],
-        instance_methods: &[("setTrackID:", params_set_track_id), ("setVolume:atTime:", params_set_volume), ("setAudioTapProcessor:", params_set_tap)],
+        instance_methods: &[("setTrackID:", params_set_track_id), ("setVolume:atTime:", params_set_volume), ("setVolumeRampFromStartVolume:toEndVolume:timeRange:", params_set_volume_ramp), ("setAudioTapProcessor:", params_set_tap)],
     },
     ClassTemplate {
         name: "AVPlayerLayer",
@@ -2969,6 +3177,39 @@ pub const CLASSES: &[ClassTemplate] = &[
 mod tests {
     use super::*;
     use crate::testbench::Bench;
+
+    fn words(t: CmTime) -> Vec<u32> {
+        t.bytes().chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    }
+
+    #[test]
+    fn volume_ramps_are_reported_and_shape_the_volume() {
+        let mut b = Bench::new();
+        let p = b.class_msg("AVMutableAudioMixInputParameters", "audioMixInputParameters", &[]);
+        let mut args = vec![0.5f32.to_bits()];
+        args.extend(words(CmTime::new(0, 600)));
+        b.msg(p, "setVolume:atTime:", &args);
+        let mut args = vec![1.0f32.to_bits(), 0.0f32.to_bits()];
+        args.extend(words(CmTime::new(1200, 600)));
+        args.extend(words(CmTime::new(1200, 600)));
+        b.msg(p, "setVolumeRampFromStartVolume:toEndVolume:timeRange:", &args);
+        let (s, e, r) = (b.alloc(4), b.alloc(4), b.alloc(48));
+        let ask = |b: &mut Bench, secs: i64| {
+            let mut args = words(CmTime::new(secs * 600, 600));
+            args.extend([s, e, r]);
+            let found = b.msg(p, "getVolumeRampForTime:startVolume:endVolume:timeRange:", &args) & 0xff == 1;
+            let range = (CmTime::read(&b.m, r).seconds(), CmTime::read(&b.m, r + 24).seconds());
+            (found, f32::from_bits(b.read_u32(s)), f32::from_bits(b.read_u32(e)), range)
+        };
+        assert_eq!(ask(&mut b, 1), (true, 0.5, 0.5, (0.0, 2.0)));
+        assert_eq!(ask(&mut b, 3), (true, 1.0, 0.0, (2.0, 2.0)));
+        assert!(!ask(&mut b, 5).0);
+        let envelope = Envelope(b.m.objc.host::<MixParamsData>(p).unwrap().ramps.clone());
+        assert_eq!(envelope.at(1.0), 0.5);
+        assert_eq!(envelope.at(3.0), 0.5);
+        assert_eq!(envelope.at(9.0), 0.0);
+        assert_eq!(Envelope::default().at(9.0), 1.0);
+    }
 
     #[test]
     fn processing_tap_creation_and_source_audio() {

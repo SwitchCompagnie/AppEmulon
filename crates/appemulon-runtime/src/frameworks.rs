@@ -47,6 +47,7 @@ pub mod cfset;
 pub mod metal;
 pub mod avplayer;
 pub mod avplayback;
+pub mod resourceloader;
 pub mod libxml;
 pub mod xpath;
 pub mod addressbook;
@@ -129,6 +130,8 @@ pub struct State {
     pub security: security::State,
     pub avsession: avsession::State,
     pub avplayback: avplayback::State,
+    #[serde(default)]
+    pub resourceloader: resourceloader::State,
     pub capture: capture::State,
     pub coremedia: coremedia::State,
     pub avwriter: avwriter::State,
@@ -400,6 +403,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(cfset::CLASSES);
     v.push(avplayer::CLASSES);
     v.push(avplayback::CLASSES);
+    v.push(resourceloader::CLASSES);
     v.push(libc::dispatch::CLASSES);
     v.push(iad::CLASSES);
     v.push(mapkit::CLASSES);

@@ -221,7 +221,7 @@ fn gcd(mut a: i64, mut b: i64) -> i64 {
     a.abs()
 }
 
-fn common_timescale(a: i32, b: i32) -> i32 {
+pub fn common_timescale(a: i32, b: i32) -> i32 {
     let (a, b) = (a as i64, b as i64);
     let l = a / gcd(a, b) * b;
     if l <= MAX_TIMESCALE {

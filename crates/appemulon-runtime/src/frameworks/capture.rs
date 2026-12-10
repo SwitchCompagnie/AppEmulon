@@ -219,6 +219,8 @@ struct DeviceData {
     min_frame: Option<(i64, i32)>,
     #[serde(default)]
     max_frame: Option<(i64, i32)>,
+    #[serde(default)]
+    subject_area_monitoring: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -284,6 +286,28 @@ struct ConnectionData {
     min_frame: [u32; 6],
     #[serde(default)]
     ports: Vec<Id>,
+    #[serde(default)]
+    max_frame: [u32; 6],
+    #[serde(default = "default_true")]
+    auto_mirroring: bool,
+    #[serde(default = "default_factor")]
+    scale_crop: f32,
+    #[serde(default)]
+    still: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_factor() -> f32 {
+    1.0
+}
+
+const MAX_STILL_SCALE_AND_CROP: f32 = 5.0;
+
+fn new_connection(orientation: i32, still: bool) -> ConnectionData {
+    ConnectionData { orientation, mirrored: false, enabled: true, min_frame: [0; 6], ports: Vec::new(), max_frame: [0; 6], auto_mirroring: true, scale_crop: 1.0, still }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -313,7 +337,7 @@ fn devices(m: &mut Machine) -> Vec<Id> {
         let position = if names.len() == 1 || index == 1 { POSITION_FRONT } else { POSITION_BACK };
         let d = alloc_object(m, cls);
         m.objc.refcounts.remove(&d);
-        m.objc.set_host(d, DeviceData { index, position, active_format: None, locked: false, min_frame: None, max_frame: None });
+        m.objc.set_host(d, DeviceData { index, position, active_format: None, locked: false, min_frame: None, max_frame: None, subject_area_monitoring: false });
         out.push(d);
     }
     m.fw.capture.devices = Some(out.clone());
@@ -547,6 +571,20 @@ fn device_set_min_frame(m: &mut Machine) {
     let t = checked_duration(m, sel, value, timescale, flags);
     if let Some(d) = m.objc.host_mut::<DeviceData>(this) {
         d.min_frame = t;
+    }
+}
+
+fn device_subject_area_monitoring(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<DeviceData>(this).is_some_and(|d| d.subject_area_monitoring);
+    m.ret_bool(r);
+}
+
+fn device_set_subject_area_monitoring(m: &mut Machine) {
+    let (this, sel, v): (Id, Sel, bool) = m.args();
+    require_lock(m, this, sel);
+    if let Some(d) = m.objc.host_mut::<DeviceData>(this) {
+        d.subject_area_monitoring = v;
     }
 }
 
@@ -999,7 +1037,7 @@ fn session_dealloc(m: &mut Machine) {
 fn output_data(m: &mut Machine, this: Id) -> &mut OutputData {
     if m.objc.host::<OutputData>(this).is_none() {
         let conn = alloc_object(m, class(m, "AVCaptureConnection"));
-        m.objc.set_host(conn, ConnectionData { orientation: 3, mirrored: false, enabled: true, min_frame: [0; 6], ports: Vec::new() });
+        m.objc.set_host(conn, new_connection(3, false));
         m.objc.set_host(this, OutputData { settings: NIL, discard: true, min_frame: [0; 6], delegate: NIL, queue: 0, connection: conn, last_seq: 0, last_time: 0.0, in_flight: 0 });
     }
     m.objc.host_mut::<OutputData>(this).expect("output")
@@ -1181,6 +1219,63 @@ fn conn_set_min_frame(m: &mut Machine) {
     conn(m, this).min_frame = [a, b, c, d, e, f];
 }
 
+fn conn_max_frame(m: &mut Machine) {
+    let (out, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let t = conn(m, this).max_frame;
+    for (i, w) in t.iter().enumerate() {
+        m.mem_mut().write_u32(out + i as u32 * 4, *w);
+    }
+}
+
+fn conn_set_max_frame(m: &mut Machine) {
+    let (this, _sel, a, b, c, d, e, f): (Id, Sel, u32, u32, u32, u32, u32, u32) = m.args();
+    conn(m, this).max_frame = [a, b, c, d, e, f];
+}
+
+fn conn_auto_mirroring(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = conn(m, this).auto_mirroring;
+    m.ret_bool(r);
+}
+
+fn conn_set_auto_mirroring(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    let c = conn(m, this);
+    c.auto_mirroring = v;
+    if v {
+        c.mirrored = false;
+    }
+}
+
+fn max_scale_crop(c: &ConnectionData) -> f32 {
+    if c.still {
+        MAX_STILL_SCALE_AND_CROP
+    } else {
+        1.0
+    }
+}
+
+fn conn_scale_crop(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = conn(m, this).scale_crop;
+    m.ret_f32(r);
+}
+
+fn conn_max_scale_crop(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = max_scale_crop(conn(m, this));
+    m.ret_f32(r);
+}
+
+fn conn_set_scale_crop(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, f32) = m.args();
+    let max = max_scale_crop(conn(m, this));
+    if !(1.0..=max).contains(&v) {
+        objc::raise_exception(m, "NSInvalidArgumentException", &format!("*** -[AVCaptureConnection setVideoScaleAndCropFactor:] {v} is out of range [1.0, {max}]"));
+    }
+    conn(m, this).scale_crop = v;
+}
+
 fn conn_input_ports(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let ports = conn(m, this).ports.clone();
@@ -1249,12 +1344,12 @@ fn video_turns(video_orientation: i32) -> u32 {
     }
 }
 
-fn render_frame(frame: &host::Frame, w: u32, h: u32, d_turns: u32, o_turns: u32, mirrored: bool) -> (u32, u32, Vec<u8>) {
+fn render_frame(frame: &host::Frame, w: u32, h: u32, d_turns: u32, o_turns: u32, mirrored: bool, zoom: f32) -> (u32, u32, Vec<u8>) {
     let (sw, sh) = if d_turns % 2 == 1 { (h as f32, w as f32) } else { (w as f32, h as f32) };
     let (ow, oh) = if o_turns % 2 == 1 { (h, w) } else { (w, h) };
     let net = (d_turns + 4 - o_turns) % 4;
     let (fw, fh) = (frame.width as f32, frame.height as f32);
-    let scale = (sw / fw).max(sh / fh);
+    let scale = (sw / fw).max(sh / fh) * zoom.max(1.0);
     let (cw, ch) = (sw / scale / fw, sh / scale / fh);
     let (cx, cy) = ((1.0 - cw) * 0.5, (1.0 - ch) * 0.5);
     let mut out = vec![0u8; (ow * oh * 4) as usize];
@@ -1339,7 +1434,7 @@ pub fn tick(m: &mut Machine) {
             let rendered = {
                 let Ok(slot) = feed.frame.lock() else { continue };
                 match slot.as_ref() {
-                    Some(f) if f.seq != last_seq && f.width > 0 && f.height > 0 => Some((f.seq, render_frame(f, w, h, d_turns, o_turns, mirrored))),
+                    Some(f) if f.seq != last_seq && f.width > 0 && f.height > 0 => Some((f.seq, render_frame(f, w, h, d_turns, o_turns, mirrored, 1.0))),
                     _ => None,
                 }
             };
@@ -1394,7 +1489,7 @@ fn update_previews(m: &mut Machine) {
         let rendered = {
             let Ok(slot) = feed.frame.lock() else { continue };
             match slot.as_ref() {
-                Some(f) if f.seq != last_seq && f.width > 0 && f.height > 0 => Some((f.seq, render_frame(f, w, h, d_turns, o_turns, mirrored))),
+                Some(f) if f.seq != last_seq && f.width > 0 && f.height > 0 => Some((f.seq, render_frame(f, w, h, d_turns, o_turns, mirrored, 1.0))),
                 _ => None,
             }
         };
@@ -1541,7 +1636,7 @@ fn preview_dealloc(m: &mut Machine) {
 fn still(m: &mut Machine, this: Id) -> &mut StillData {
     if m.objc.host::<StillData>(this).is_none() {
         let conn = alloc_object(m, class(m, "AVCaptureConnection"));
-        m.objc.set_host(conn, ConnectionData { orientation: 1, mirrored: false, enabled: true, min_frame: [0; 6], ports: Vec::new() });
+        m.objc.set_host(conn, new_connection(1, true));
         m.objc.set_host(this, StillData { settings: NIL, connection: conn, capturing: false });
     }
     m.objc.host_mut::<StillData>(this).expect("still image output")
@@ -1629,11 +1724,11 @@ fn still_capture(m: &mut Machine) {
     let frame = session.and_then(|s| session_feed(m, s)).and_then(|(feed, _)| {
         let slot = feed.frame.lock().ok()?;
         let f = slot.as_ref().filter(|f| f.width > 0 && f.height > 0)?;
-        let (orientation, mirrored) = m.objc.host::<ConnectionData>(conn).map(|c| (c.orientation, c.mirrored)).unwrap_or((1, false));
+        let (orientation, mirrored, zoom) = m.objc.host::<ConnectionData>(conn).map(|c| (c.orientation, c.mirrored, c.scale_crop)).unwrap_or((1, false, 1.0));
         let d_turns = device_turns(m.fw.uikit.device_orientation);
         let o_turns = video_turns(orientation);
         let (w, h) = if d_turns % 2 == 1 { (f.width.max(f.height), f.width.min(f.height)) } else { (f.width.min(f.height), f.width.max(f.height)) };
-        Some(render_frame(f, w, h, d_turns, o_turns, mirrored))
+        Some(render_frame(f, w, h, d_turns, o_turns, mirrored, zoom))
     });
     let Some((w, h, bgra)) = frame else {
         let err = crate::foundation::error::new_error(m, "AVFoundationErrorDomain", -11803, "Cannot Record");
@@ -1826,6 +1921,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setActiveVideoMinFrameDuration:", device_set_min_frame),
             ("activeVideoMaxFrameDuration", device_max_frame),
             ("setActiveVideoMaxFrameDuration:", device_set_max_frame),
+            ("isSubjectAreaChangeMonitoringEnabled", device_subject_area_monitoring),
+            ("setSubjectAreaChangeMonitoringEnabled:", device_set_subject_area_monitoring),
             ("hasTorch", no),
             ("hasFlash", no),
             ("isTorchAvailable", no),
@@ -2008,6 +2105,14 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isVideoMinFrameDurationSupported", yes),
             ("videoMinFrameDuration", conn_min_frame),
             ("setVideoMinFrameDuration:", conn_set_min_frame),
+            ("isVideoMaxFrameDurationSupported", yes),
+            ("videoMaxFrameDuration", conn_max_frame),
+            ("setVideoMaxFrameDuration:", conn_set_max_frame),
+            ("automaticallyAdjustsVideoMirroring", conn_auto_mirroring),
+            ("setAutomaticallyAdjustsVideoMirroring:", conn_set_auto_mirroring),
+            ("videoScaleAndCropFactor", conn_scale_crop),
+            ("videoMaxScaleAndCropFactor", conn_max_scale_crop),
+            ("setVideoScaleAndCropFactor:", conn_set_scale_crop),
             ("inputPorts", conn_input_ports),
             ("dealloc", conn_dealloc),
         ],
@@ -2039,11 +2144,41 @@ mod tests {
     }
 
     #[test]
+    fn still_connections_scale_and_crop_the_frame() {
+        let frame = host::Frame { width: 4, height: 4, bgra: (0..16u8).flat_map(|i| [i % 4, i / 4, 0, 255]).collect(), seq: 1 };
+        let (w, h, out) = render_frame(&frame, 4, 4, 0, 0, false, 2.0);
+        assert_eq!((w, h), (4, 4));
+        let px = |x: usize, y: usize| (out[(y * 4 + x) * 4], out[(y * 4 + x) * 4 + 1]);
+        assert_eq!((px(0, 0), px(3, 3)), ((1, 1), (2, 2)));
+        let (_, _, full) = render_frame(&frame, 4, 4, 0, 0, false, 1.0);
+        assert_eq!((full[0], full[15 * 4]), (0, 3));
+        let mut b = crate::testbench::Bench::new();
+        let m = &mut b.m;
+        let s = objc::msg_class(m, "AVCaptureStillImageOutput", "alloc", &[]);
+        let s = msg(m, s, "init", &[]);
+        let sc = still(m, s).connection;
+        assert_eq!(f32::from_bits(msg(m, sc, "videoMaxScaleAndCropFactor", &[])), MAX_STILL_SCALE_AND_CROP);
+        msg(m, sc, "setVideoScaleAndCropFactor:", &[2.0f32.to_bits()]);
+        assert_eq!(f32::from_bits(msg(m, sc, "videoScaleAndCropFactor", &[])), 2.0);
+        let o = objc::msg_class(m, "AVCaptureVideoDataOutput", "alloc", &[]);
+        let o = msg(m, o, "init", &[]);
+        let oc = output_data(m, o).connection;
+        assert_eq!(f32::from_bits(msg(m, oc, "videoMaxScaleAndCropFactor", &[])), 1.0);
+        assert_eq!(msg(m, oc, "isVideoMaxFrameDurationSupported", &[]) & 0xff, 1);
+        assert_eq!(msg(m, oc, "automaticallyAdjustsVideoMirroring", &[]) & 0xff, 1);
+        msg(m, oc, "setAutomaticallyAdjustsVideoMirroring:", &[0]);
+        msg(m, oc, "setVideoMirrored:", &[1]);
+        assert_eq!(msg(m, oc, "isVideoMirrored", &[]) & 0xff, 1);
+        msg(m, oc, "setAutomaticallyAdjustsVideoMirroring:", &[1]);
+        assert_eq!(msg(m, oc, "isVideoMirrored", &[]) & 0xff, 0);
+    }
+
+    #[test]
     fn connections_expose_the_session_input_ports() {
         let mut b = crate::testbench::Bench::new();
         let m = &mut b.m;
         let device = alloc_object(m, class(m, "AVCaptureDevice"));
-        m.objc.set_host(device, DeviceData { index: 0, position: POSITION_BACK, active_format: Some(3), locked: false, min_frame: None, max_frame: None });
+        m.objc.set_host(device, DeviceData { index: 0, position: POSITION_BACK, active_format: Some(3), locked: false, min_frame: None, max_frame: None, subject_area_monitoring: false });
         let input = objc::msg_class(m, "AVCaptureDeviceInput", "deviceInputWithDevice:error:", &[device, 0]);
         let ports = msg(m, input, "ports", &[]);
         assert_eq!(msg(m, ports, "count", &[]), 1);

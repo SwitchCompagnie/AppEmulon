@@ -241,11 +241,9 @@ fn player(m: &Machine, this: Id) -> Option<&PlayerData> {
     m.objc.host::<PlayerData>(this)
 }
 
-fn play(m: &mut Machine) {
-    let (this, _sel): (Id, Sel) = m.args();
+fn start(m: &mut Machine, this: Id, delay: f64) -> bool {
     let Some((voice, vol, loops)) = player(m, this).map(|p| (p.voice, p.volume, p.loops)) else {
-        m.ret_bool(false);
-        return;
+        return false;
     };
     mixer(m).with(voice, |v| {
         if v.pos >= (v.sound.frames.len() / 2) as f64 {
@@ -253,23 +251,49 @@ fn play(m: &mut Machine) {
         }
         v.gain = vol;
         v.loops = loops;
+        v.delay = delay;
         v.playing = true;
     });
-    m.ret_bool(true);
+    true
+}
+
+fn play(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = start(m, this, 0.0);
+    m.ret_bool(r);
+}
+
+fn play_at_time(m: &mut Machine) {
+    let (this, _sel, at): (Id, Sel, f64) = m.args();
+    let now = m.now_seconds();
+    let delay = if at.is_finite() { (at - now).max(0.0) } else { 0.0 };
+    let r = start(m, this, delay);
+    m.ret_bool(r);
+}
+
+fn device_current_time(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    let r = m.now_seconds();
+    m.ret_f64(r);
+}
+
+fn halt(m: &mut Machine, this: Id) {
+    if let Some(voice) = player(m, this).map(|p| p.voice) {
+        mixer(m).with(voice, |v| {
+            v.playing = false;
+            v.delay = 0.0;
+        });
+    }
 }
 
 fn pause(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some(voice) = player(m, this).map(|p| p.voice) {
-        mixer(m).with(voice, |v| v.playing = false);
-    }
+    halt(m, this);
 }
 
 fn stop(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some(voice) = player(m, this).map(|p| p.voice) {
-        mixer(m).with(voice, |v| v.playing = false);
-    }
+    halt(m, this);
 }
 
 fn prepare_to_play(m: &mut Machine) {
@@ -425,6 +449,8 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[&[ClassTemplate {
         ("initWithContentsOfURL:error:", init_with_contents_of_url),
         ("initWithData:error:", init_with_data),
         ("play", play),
+        ("playAtTime:", play_at_time),
+        ("deviceCurrentTime", device_current_time),
         ("pause", pause),
         ("stop", stop),
         ("prepareToPlay", prepare_to_play),

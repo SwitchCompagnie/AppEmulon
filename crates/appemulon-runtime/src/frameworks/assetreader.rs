@@ -308,7 +308,7 @@ fn prepare_audio(m: &mut Machine, o: Id, start: f64, end: f64) -> Result<Live, S
     for t in &tracks {
         let (media, index) = super::avplayback::track_source(m, *t).ok_or_else(|| "Cannot Open".to_string())?;
         let s = super::avplayback::track_sound(&media, index)?;
-        let volume = if kind == Kind::Mix { super::avplayback::track_volume(m, mix, *t) } else { 1.0 };
+        let volume = if kind == Kind::Mix { super::avplayback::track_volume(m, mix, *t) } else { super::avplayback::Envelope::default() };
         sounds.push((s, volume));
     }
     let source_rate = sounds.first().map(|(s, _)| s.rate).unwrap_or(44100);
@@ -321,8 +321,8 @@ fn prepare_audio(m: &mut Machine, o: Id, start: f64, end: f64) -> Result<Live, S
         if frames.len() < r.len() {
             frames.resize(r.len(), 0.0);
         }
-        for (d, x) in frames.iter_mut().zip(r.iter()) {
-            *d += x * volume;
+        for (k, (d, x)) in frames.iter_mut().zip(r.iter()).enumerate() {
+            *d += x * volume.at((k / 2) as f64 / rate as f64);
         }
     }
     let total = frames.len() / 2;
