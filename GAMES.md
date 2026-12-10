@@ -52,7 +52,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Zombie Carnaval | 1.0.0 | 3/10 | Reaches the main menu | by hand | 2: `@selector(hitDispatched:)`, `@selector(parseData:bufferLength:)` |
 | The Karate Kid | 2.0 | 3/10 | Reaches the main menu | by hand |  |
 | Minecraft – Pocket Edition Lite | 0.1.2 | 3/10 | Reaches the main menu | by hand |  |
-| Beyond: Touch | 1.04 | 3/10 | Reaches the main menu | by hand | 3: `@selector(dictionaryWithQueryOfUrl:)`, `@selector(images)`, … |
+| Beyond: Touch | 1.04 | 3/10 | Reaches the main menu | by hand | 2: `@selector(dictionaryWithQueryOfUrl:)`, `@selector(newSocketQueueForConnectionFromAddress:onSocket:)` |
 | Tentacles: Enter the Dolphin | 1.1 | 3/10 | Reaches the main menu | by hand | 5: `@selector(adCreative)`, `@selector(adSpace)`, … |
 | Geometry Dash Lite | 1.0 | 3/10 | Reaches the main menu | by hand | 14: `@selector(onAchievementsDescLoaded:)`, `@selector(onAchievementsLoaded:)`, … |
 | Alpine Racer | 1.0.0 | 3/10 | Reaches the character selection | by hand |  |
@@ -85,28 +85,28 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Lost Oddies | 1.0.3 | 3/10 | Main menu | by hand | 4: `@selector(adType)`, `@selector(initWithAdType:)`, … |
 | The Dark Knight Rises | 1.0.0 | 3/10 | Main menu (first loading takes about a minute and a half) | by hand | 2: `@selector(initTextInput:)`, `@selector(removeTextField:)` |
 | Battlefield: Bad Company 2 (iPad) | 1.0.2 | 3/10 | Main menu | by hand | 2: `@selector(onSocket:wantsRunLoopForNewSocket:)`, `@selector(proxyForJson)` |
-| RollerCoaster Tycoon Classic | 1.1.4 | 3/10 | Main menu and expansion shop; slow (about 5 fps) | by hand | 141: `@selector(allocBatch:withEntity:count:)`, `@selector(allocWithEntity:)`, … |
+| RollerCoaster Tycoon Classic | 1.1.4 | 3/10 | Main menu and expansion shop; slow (about 5 fps) | by hand | 140: `@selector(allocBatch:withEntity:count:)`, `@selector(allocWithEntity:)`, … |
 | Voltron: Defender of the Universe | 1.0 | 3/10 | Main menu | by hand |  |
-| Playhouse | 1.2.0 | 3/10 | Reaches its title or menus | by hand | 141: `@selector(addCompletedHandler:)`, `@selector(addTextFieldWithConfigurationHandler:)`, … |
-| Micro Machines | 1.0.0 | 3/10 | Reaches its title or menus | by hand | 153: `@selector(CB_viewControllerForPresentation)`, `@selector(ErrorMessage:)`, … |
+| Playhouse | 1.2.0 | 3/10 | Reaches its title or menus | by hand | 124: `@selector(addCompletedHandler:)`, `@selector(addTextFieldWithConfigurationHandler:)`, … |
+| Micro Machines | 1.0.0 | 3/10 | Reaches its title or menus | by hand | 149: `@selector(CB_viewControllerForPresentation)`, `@selector(ErrorMessage:)`, … |
 | RoboCop™ | 1.0.2 | 3/10 | Reaches its title or menus | by hand | 48: `@selector(displayForApid:fromViewController:withOrientation:onCompletion:)`, `@selector(displayFromViewController:)`, … |
 | Death Dome | 0.3.0 | 3/10 | Reaches its title or menus | auto | 16: `@selector(GetDeviceToken)`, `@selector(adMarvelObfuscateUDID)`, … |
 | iZombieland | 1.4.9 | 3/10 | Reaches its title or menus | auto | 1: `@selector(imageWithSize:)` |
 | 1 vs 100 | 1.1.1 | 3/10 | Reaches its title or menus | auto |  |
-| Asphalt 9: Legends | 0.2.9 | 3/10 | Reaches its title or menus | auto | 231: `@selector(ISAES256DecryptWithKey:)`, `@selector(ISAES256EncryptWithKey:)`, … |
+| Asphalt 9: Legends | 0.2.9 | 3/10 | Reaches its title or menus | auto | 219: `@selector(ISAES256DecryptWithKey:)`, `@selector(ISAES256EncryptWithKey:)`, … |
 | Vector for iPhone | 1.0.3 | 3/10 | Reaches its title or menus | auto | 5: `@selector(adContentSize)`, `@selector(proxyForJson)`, … |
-| Story Game | 1.4 | 3/10 | Reaches its title or menus | auto | 58: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
+| Story Game | 1.4 | 3/10 | Reaches its title or menus | auto | 51: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Bongo Touch | 1.12 | 3/10 | Reaches its title or menus | auto | 9: `@selector(batchNodeInitialization)`, `@selector(controlBot)`, … |
 | Call of Duty: Black Ops Zombies 1.0.0 | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
-| Call of Duty | 1.4.1 | 3/10 | Reaches its title or menus | auto | 180: `@selector(addGroupsObject:)`, `@selector(addMacroArray)`, … |
+| Call of Duty | 1.4.1 | 3/10 | Reaches its title or menus | auto | 171: `@selector(addGroupsObject:)`, `@selector(addMacroArray)`, … |
 | Circus Atari | 1.4.0 | 3/10 | Reaches its title or menus | auto | 30: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Victory Day | 1.2.7 | 3/10 | Reaches its title or menus | auto |  |
 | Men in Black 3 | 1.0.0 | 3/10 | Reaches its title or menus | auto | 30: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
-| James Bond: World of Espionage | 0.1.0 | 3/10 | Reaches its title or menus | auto | 163: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
+| James Bond: World of Espionage | 0.1.0 | 3/10 | Reaches its title or menus | auto | 161: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Transformers: Alliance 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Transformers: Alliance 3 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Transformers: Defiance 1 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
-| StormBorn | 4.39.109 | 3/10 | Reaches its title or menus | auto | 237: `@selector(adSizeNamed:)`, `@selector(addCompletedHandler:)`, … |
+| StormBorn | 4.39.109 | 3/10 | Reaches its title or menus | auto | 216: `@selector(adSizeNamed:)`, `@selector(addCompletedHandler:)`, … |
 | Galaxy Squad | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Ava's Quest | 1.2 | 3/10 | Reaches its title or menus | auto | 26: `@selector(adType)`, `@selector(attributesWithString:)`, … |
 | FINAL FANTASY AGITO | 15.0.0 | 3/10 | Reaches its title or menus | auto | 7: `@selector(adType)`, `@selector(id)`, … |
@@ -114,7 +114,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Rabbids Big Bang | 1.0.1 | 3/10 | Reaches its title or menus | auto | 59: `@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)`, `@selector(application:pw_didFinishLaunchingWithOptions:)`, … |
 | TheBotSquad | 1.1.0 | 3/10 | Reaches its title or menus | auto | 10: `@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)`, `@selector(application:pw_didFinishLaunchingWithOptions:)`, … |
 | Hunter Sam 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
-| Ice Age | 1.13.911 | 3/10 | Reaches its title or menus | auto | 190: `@selector(adAvailabilityResponse:forZone:withError:)`, `@selector(adControllerForPlaylistItem:placement:)`, … |
+| Ice Age | 1.13.911 | 3/10 | Reaches its title or menus | auto | 188: `@selector(adAvailabilityResponse:forZone:withError:)`, `@selector(adControllerForPlaylistItem:placement:)`, … |
 | Mafia Wars 1.4 | 1.4 | 3/10 | Reaches its title or menus | auto | 2: `@selector(proxyForJson)`, `@selector(requestWasCancelled:)` |
 | DRAGON QUEST II | 1.0.5 | 3/10 | Reaches its title or menus | auto | 4: `@selector(allocBatch:withEntity:count:)`, `@selector(allocWithEntity:)`, … |
 | FINAL FANTASY DIMENSIONS II | 1.0.1 | 3/10 | Reaches its title or menus | auto | 4: `@selector(allocBatch:withEntity:count:)`, `@selector(allocWithEntity:)`, … |
@@ -127,19 +127,19 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Micro Battles 3 | 1.00.0 | 3/10 | Reaches its title or menus | auto | 4: `@selector(allocBatch:withEntity:count:)`, `@selector(allocWithEntity:)`, … |
 | Island Tribe 2 | 1.055 | 3/10 | Reaches its title or menus | auto | 15: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | MAPPY by NAMCO | 1.0.0 | 3/10 | Reaches its title or menus | auto | 13: `@selector(TWconnectionFinished:)`, `@selector(TWimageReceived:forRequest:)`, … |
-| Minecraft: Pocket Edition | 0.16.1 | 3/10 | Reaches its title or menus | auto | 59: `@selector(URLCredentialStorage)`, `@selector(allocBatch:withEntity:count:)`, … |
+| Minecraft: Pocket Edition | 0.16.1 | 3/10 | Reaches its title or menus | auto | 24: `@selector(allocBatch:withEntity:count:)`, `@selector(allocWithEntity:)`, … |
 | NOVA | 1.1.0 | 3/10 | Reaches its title or menus | auto | 3: `@selector(GetWindow)`, `@selector(hideOpenGLView)`, … |
-| SAS 4 | 1.6.1 | 3/10 | Reaches its title or menus | auto | 110: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
-| SAS 4 1.9 | 1.9 | 3/10 | Reaches its title or menus | auto | 95: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
-| SpongeBob: Sponge on the Run | 77 | 3/10 | Reaches its title or menus | auto | 177: `@selector(GetAdvertisingAvailable)`, `@selector(GetAdvertisingID)`, … |
-| Stick Hero | 1.5 | 3/10 | Reaches its title or menus | auto | 51: `@selector(adService)`, `@selector(applifierImpact:completedVideoWithRewardItemKey:videoWasSkipped:)`, … |
+| SAS 4 | 1.6.1 | 3/10 | Reaches its title or menus | auto | 108: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
+| SAS 4 1.9 | 1.9 | 3/10 | Reaches its title or menus | auto | 88: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
+| SpongeBob: Sponge on the Run | 77 | 3/10 | Reaches its title or menus | auto | 171: `@selector(GetAdvertisingAvailable)`, `@selector(GetAdvertisingID)`, … |
+| Stick Hero | 1.5 | 3/10 | Reaches its title or menus | auto | 49: `@selector(adService)`, `@selector(applifierImpact:completedVideoWithRewardItemKey:videoWasSkipped:)`, … |
 | Streaker Run | 1.7.3 | 3/10 | Reaches its title or menus | auto | 65: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | 太鼓の達人 | 1.1.0 | 3/10 | Reaches its title or menus | auto |  |
-| Terraria | 1.0 | 3/10 | Reaches its title or menus | auto | 17: `@selector(facebookViewControllerCancelWasPressed:)`, `@selector(facebookViewControllerDoneWasPressed:)`, … |
+| Terraria | 1.0 | 3/10 | Reaches its title or menus | auto | 16: `@selector(facebookViewControllerCancelWasPressed:)`, `@selector(facebookViewControllerDoneWasPressed:)`, … |
 | Tony Hawk | 1.0.0 | 3/10 | Reaches its title or menus | auto | 43: `@selector(Kochava_adLoaded::)`, `@selector(adType)`, … |
 | Trials Frontier | 1.1.0 | 3/10 | Reaches its title or menus | auto | 16: `@selector(asynchAchievementCallFinished:)`, `@selector(discussionsToFriends)`, … |
-| Watch_Dogs Companion: ctOS Mobile | 1.3 | 3/10 | Reaches its title or menus | auto | 6: `@selector(doNothingAtAll:)`, `@selector(newSocketQueueForConnectionFromAddress:onSocket:)`, … |
-| Zombie Lane 1.4.4 | 1.4.4 | 3/10 | Reaches its title or menus | auto | 52: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
+| Watch_Dogs Companion: ctOS Mobile | 1.3 | 3/10 | Reaches its title or menus | auto | 5: `@selector(doNothingAtAll:)`, `@selector(newSocketQueueForConnectionFromAddress:onSocket:)`, … |
+| Zombie Lane 1.4.4 | 1.4.4 | 3/10 | Reaches its title or menus | auto | 51: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Wipeout 2 | 1.0.2 | 3/10 | Reaches its title or menus | auto | 35: `@selector(adType)`, `@selector(elementId)`, … |
 | SwordAndPoker | 1.1 | 3/10 | Reaches its title or menus | auto |  |
 | gta3 | 1.3.4 | 3/10 | Reaches its title or menus | auto | 8: `@selector(allocBatch:withEntity:count:)`, `@selector(allocWithEntity:)`, … |
@@ -181,25 +181,25 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | The Idolm@ster Mobile i | 1.4.1 | 2/10 | Title screen | by hand | 5: `@selector(proxyForJson)`, `@selector(setTitleTextAttributes::)`, … |
 | Bravoman: Binja Bash! | 1.01 | 2/10 | Plays its intro comic | by hand | 17: `@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)`, `@selector(application:pw_didFinishLaunchingWithOptions:)`, … |
 | Final Fantasy VI | 1.0.1 | 2/10 | Title screen | by hand | 2: `@selector(getDateReceivedServerDate:result:dateString:date:)`, `@selector(resourceDownloaderNoticeProgress:processingIndex:totalResourceCount:processingFilename:receivedDataLength:totalDataLength:progress:)` |
-| Jump Fever | 1.6.1 | 2/10 | Age entry screen | by hand | 92: `@selector(actionBarViewForState:)`, `@selector(adControllerForPlaylistItem:placement:)`, … |
+| Jump Fever | 1.6.1 | 2/10 | Age entry screen | by hand | 87: `@selector(actionBarViewForState:)`, `@selector(adControllerForPlaylistItem:placement:)`, … |
 | Time Crisis 2nd Strike HD (iPad) | 1.4.0 | 2/10 | Upgrade notice, then plays its intro movie | by hand | 1: `@selector(adController:actionModelForAdClickWithResults:)` |
-| Galaga Wars | 2.2.3 | 2/10 | Black screen | by hand | 153: `@selector(addCompletedHandler:)`, `@selector(allocBatch:withEntity:count:)`, … |
+| Galaga Wars | 2.2.3 | 2/10 | Black screen | by hand | 141: `@selector(addCompletedHandler:)`, `@selector(allocBatch:withEntity:count:)`, … |
 | 007 Pack | 1.0 | 2/10 | Stays on its first screen | auto |  |
 | Assassin's Creed 2 Experience | 1.0 | 2/10 | Stays on its first screen | auto | 2: `@selector(dateWithNaturalLanguageString:)`, `@selector(proxyForJson)` |
 | Theme Park 1.7.2 | 1.7.2 | 2/10 | Stays on its first screen | auto | 38: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Bomb Squad | 1.1 | 2/10 | Stays on its first screen | auto | 10: `@selector(completedChallengeScreenClosed)`, `@selector(isOpenFeintNotificationAllowed:)`, … |
 | MicroDJ | 1.2 | 2/10 | Stays on its first screen | auto | 18: `@selector(JSONDataRepresentation)`, `@selector(adUnitID)`, … |
-| Beatbox | 1.0.1 | 2/10 | Stays on its first screen | auto | 6: `@selector(onCloseDialog)`, `@selector(proxyForJson)`, … |
-| ZombiU | 1.1.1 | 2/10 | Stays on its first screen | auto | 13: `@selector(dialogCompleteWithUrl:)`, `@selector(initWithURL:parameters:requestMethod:)`, … |
-| Darkness Reborn | 1.3.7 | 2/10 | Stays on its first screen | auto | 196: `@selector(ETag)`, `@selector(absn)`, … |
+| Beatbox | 1.0.1 | 2/10 | Stays on its first screen | auto | 5: `@selector(onCloseDialog)`, `@selector(proxyForJson)`, … |
+| ZombiU | 1.1.1 | 2/10 | Stays on its first screen | auto | 8: `@selector(dialogCompleteWithUrl:)`, `@selector(initWithURL:parameters:requestMethod:)`, … |
+| Darkness Reborn | 1.3.7 | 2/10 | Stays on its first screen | auto | 186: `@selector(ETag)`, `@selector(absn)`, … |
 | Fruit Ninja HD | 1.3 | 2/10 | Stays on its first screen | auto | 22: `@selector(automaticallyRequestAuthenticationWithToken:)`, `@selector(bragAboutAchievement:overridePrepopulatedText:overrideOriginalMessage:)`, … |
-| Jurassic Park | 4.9.0 | 2/10 | Stays on its first screen | auto | 87: `@selector(activityViewControllerContentUnavailable:)`, `@selector(allocBatch:withEntity:count:)`, … |
-| Epic Run | 1.0.0 | 2/10 | Freezes after its first screens | auto | 192: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
+| Jurassic Park | 4.9.0 | 2/10 | Stays on its first screen | auto | 85: `@selector(activityViewControllerContentUnavailable:)`, `@selector(allocBatch:withEntity:count:)`, … |
+| Epic Run | 1.0.0 | 2/10 | Freezes after its first screens | auto | 189: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | MicroPool | 1.0 | 2/10 | Stays on its first screen | auto |  |
 | SAS 3 | 1.3.5 | 2/10 | Stays on its first screen | auto | 11: `@selector(aDate)`, `@selector(getDeveloperNavigationController:)`, … |
-| ４２８ ～封鎖された渋谷で～ | 1.0.1 | 2/10 | Stays on its first screen | auto | 3: `@selector(TransWipeAlphaMovie)`, `@selector(TransWipeReduce)`, … |
-| Akinator | 4.8 | 2/10 | Stays on its first screen | auto | 193: `@selector(addMacroArray)`, `@selector(addTagArray)`, … |
-| Bubble Island | 3.0.2 | 2/10 | Stays on its first screen | auto | 44: `@selector(adMobInfo)`, `@selector(allocBatch:withEntity:count:)`, … |
+| ４２８ ～封鎖された渋谷で～ | 1.0.1 | 2/10 | Stays on its first screen | auto | 2: `@selector(TransWipeAlphaMovie)`, `@selector(TransWipeReduce)` |
+| Akinator | 4.8 | 2/10 | Stays on its first screen | auto | 181: `@selector(addMacroArray)`, `@selector(addTagArray)`, … |
+| Bubble Island | 3.0.2 | 2/10 | Stays on its first screen | auto | 40: `@selector(adMobInfo)`, `@selector(allocBatch:withEntity:count:)`, … |
 | Galaxy Life: Pocket Adventures | 35.1 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
 | FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 159: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Mafia Wars | 1.73 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 1: `@selector(proxyForJson)` |
@@ -207,14 +207,14 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | The Sims FreePlay | 1.0.1 | 1/10 | Starts, then stops at its "unable to connect" screen (online-only game) | by hand | 31: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Minion Rush | 1.0.0 | 1/10 | Starts, then stops at its "no internet connection" screen (downloads its content online) | by hand | 56: `@selector(HOOK_touchesEnded:withEvent:)`, `@selector(JSONString)`, … |
 | Assassin's Creed Memories | 1.0 | 1/10 | Starts, then stops at its "unable to connect to server" alert (online-only game) | by hand | 11: `@selector(adType)`, `@selector(asynchAchievementCallFinished:)`, … |
-| RollerCoaster Tycoon 4 Mobile | 1.1.1 | 1/10 | Starts, then stops at its "connection error" screen (online-only game) | by hand | 83: `@selector(addMacroArray)`, `@selector(addTagArray)`, … |
-| Kingdoms | 1.0.4 | 1/10 | Stops: message retain sent to invalid object 0x1067dde0 (isa 0x1314e520) | by hand | 29: `@selector(HandleMaintenanceNotification:okBtn:optional:)`, `@selector(allocBatch:withEntity:count:)`, … |
-| Geometry Dash Meltdown | 1.00 | 1/10 | Stops: uncaught exception 'NSInvalidArgumentException', reason: '*** -[AVAssetWriter addInput:]… | by hand | 108: `@selector(accessTokenData)`, `@selector(addCompletedHandler:)`, … |
+| RollerCoaster Tycoon 4 Mobile | 1.1.1 | 1/10 | Starts, then stops at its "connection error" screen (online-only game) | by hand | 82: `@selector(addMacroArray)`, `@selector(addTagArray)`, … |
+| Kingdoms | 1.0.4 | 1/10 | Stops: message retain sent to invalid object 0x1067dde0 (isa 0x1314e520) | by hand | 28: `@selector(HandleMaintenanceNotification:okBtn:optional:)`, `@selector(allocBatch:withEntity:count:)`, … |
+| Geometry Dash Meltdown | 1.00 | 1/10 | Stops: uncaught exception 'NSInvalidArgumentException', reason: '*** -[AVAssetWriter addInput:]… | by hand | 102: `@selector(accessTokenData)`, `@selector(addCompletedHandler:)`, … |
 | Spooky Pop | 0.2.10 | 1/10 | Needs its online service | auto | 31: `@selector(applicationLogForCrashManager:)`, `@selector(facebookViewControllerCancelWasPressed:)`, … |
 | Tom Clancy's H.A.W.X | 1.1.3 | 0/10 | Crashes at start: READ_UNMAPPED | by hand |  |
-| Valiant Hearts: The Great War | 1.0.2 | 0/10 | Crashes at start: WRITE_UNMAPPED | by hand | 66: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
+| Valiant Hearts: The Great War | 1.0.2 | 0/10 | Crashes at start: WRITE_UNMAPPED | by hand | 65: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | FF1 | 1.0.4 | 0/10 | 64-bit only | auto |  |
-| Mr. Robot:1.51exfiltrati0n.ipa | 1.0.6 | 0/10 | Draws nothing in 65 s | auto | 134: `@selector(adType)`, `@selector(addCompletedHandler:)`, … |
+| Mr. Robot:1.51exfiltrati0n.ipa | 1.0.6 | 0/10 | Draws nothing in 65 s | auto | 131: `@selector(adType)`, `@selector(addCompletedHandler:)`, … |
 | Snoopy's Town | 4.3.8 | 0/10 | 64-bit only | auto |  |
 | RabbidsAppisodes | 1.18 | 0/10 | 64-bit only | auto |  |
 | Rayman | 4.0 | 0/10 | 64-bit only | auto |  |
