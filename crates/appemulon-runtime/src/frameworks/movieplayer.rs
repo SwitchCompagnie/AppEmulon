@@ -48,6 +48,10 @@ pub struct MovieData {
     source_type: i32,
     #[serde(default)]
     media_types: u32,
+    #[serde(default)]
+    load_failed: bool,
+    #[serde(default)]
+    preload_pending: bool,
 }
 
 fn airplay_default() -> bool {
@@ -85,6 +89,8 @@ fn movie(m: &mut Machine, this: Id) -> &mut MovieData {
                 thumbnail_requests: Vec::new(),
                 source_type: 0,
                 media_types: 0,
+                load_failed: false,
+                preload_pending: false,
             },
         );
     }
@@ -227,9 +233,17 @@ pub const VC_CLASSES: &[ClassTemplate] = &[ClassTemplate {
 }];
 
 fn fail(m: &mut Machine, this: Id, desc: &str) {
-    let e = crate::foundation::error::new_error(m, "MPMoviePlayerErrorDomain", 1, desc);
-    let e = objc::autorelease(m, e);
+    if std::mem::replace(&mut movie(m, this).load_failed, true) {
+        return;
+    }
     movie(m, this).load_state = 0;
+    let e = crate::foundation::error::new_error(m, "MPMoviePlayerErrorDomain", 1, desc);
+    crate::foundation::runloop::send_later(m, this, "_reportLoadFailure:", &[e], &[]);
+}
+
+fn report_load_failure(m: &mut Machine) {
+    let (this, _sel, e): (Id, Sel, Id) = m.args();
+    let e = objc::autorelease(m, e);
     post(m, this, "MPMoviePlayerLoadStateDidChangeNotification", NIL);
     finish(m, this, 1, e);
 }
@@ -239,7 +253,7 @@ fn host_file(m: &mut Machine, url: Id) -> Result<Vec<u8>, String> {
         return Err("no content URL".into());
     }
     let is_file = msg(m, url, "isFileURL", &[]) & 0xff != 0;
-    if !is_file {
+    if !is_file && !crate::foundation::url::url_string(m, url).starts_with('/') {
         return Err("The Internet connection appears to be offline.".into());
     }
     let p = msg(m, url, "path", &[]);
@@ -251,6 +265,9 @@ fn host_file(m: &mut Machine, url: Id) -> Result<Vec<u8>, String> {
 fn prepare(m: &mut Machine, this: Id) -> bool {
     if movie(m, this).playback.is_some() {
         return true;
+    }
+    if movie(m, this).load_failed {
+        return false;
     }
     let url = movie(m, this).url;
     let file = match host_file(m, url) {
@@ -530,13 +547,20 @@ fn init_with_url(m: &mut Machine) {
     let url = objc::retain(m, url);
     movie(m, this).url = url;
     if url != NIL {
-        crate::foundation::runloop::send_later(m, this, "_preloadContent", &[], &[this]);
+        schedule_preload(m, this);
     }
     m.ret_u32(this);
 }
 
+fn schedule_preload(m: &mut Machine, this: Id) {
+    if !std::mem::replace(&mut movie(m, this).preload_pending, true) {
+        crate::foundation::runloop::send_later(m, this, "_preloadContent", &[], &[]);
+    }
+}
+
 fn preload_content(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
+    movie(m, this).preload_pending = false;
     if movie(m, this).url == NIL {
         return;
     }
@@ -564,7 +588,7 @@ fn set_content_url(m: &mut Machine) {
     objc::release(m, old);
     release_playback(m, this);
     if url != NIL {
-        crate::foundation::runloop::send_later(m, this, "_preloadContent", &[], &[this]);
+        schedule_preload(m, this);
     }
 }
 
@@ -579,6 +603,7 @@ fn release_playback(m: &mut Machine, this: Id) {
     }
     movie(m, this).load_state = 0;
     movie(m, this).media_types = 0;
+    movie(m, this).load_failed = false;
 }
 
 macro_rules! movie_int {
@@ -718,7 +743,10 @@ fn play(m: &mut Machine) {
 
 fn prepare_to_play(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    prepare(m, this);
+    let d = movie(m, this);
+    if d.url != NIL && d.playback.is_none() && !d.load_failed {
+        schedule_preload(m, this);
+    }
 }
 
 fn is_prepared(m: &mut Machine) {
@@ -923,6 +951,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("setOrientation:animated:", set_orientation),
         ("orientation", orientation),
         ("_preloadContent", preload_content),
+        ("_reportLoadFailure:", report_load_failure),
         ("contentURL", content_url),
         ("setContentURL:", set_content_url),
         ("movieControlMode", control_mode),
@@ -997,5 +1026,63 @@ mod tests {
         b.msg(p, "setMovieSourceType:", &[2]);
         assert_eq!(b.msg(p, "movieSourceType", &[]), 2);
         assert_eq!(b.msg(p, "movieMediaTypes", &[]), 0);
+    }
+
+    fn drain(b: &mut Bench) {
+        crate::foundation::runloop::run_due(&mut b.m);
+        crate::foundation::runloop::run_due(&mut b.m);
+    }
+
+    #[test]
+    fn load_failures_finish_playback_once_from_the_run_loop() {
+        let mut b = Bench::new();
+        let base = b.cstr("NSObject");
+        let base = b.call_u32("_objc_getClass", &[base]);
+        let name = b.cstr("BenchMovieWatcher");
+        let cls = b.call_u32("_objc_allocateClassPair", &[base, name, 0]);
+        let ivar = b.cstr("_count");
+        let ty = b.cstr("i");
+        b.call_u32("_class_addIvar", &[cls, ivar, 4, 2, ty]);
+        let imp = crate::libc::thumb_code(&mut b.m, &[0x6842, 0x3201, 0x6042, 0x4770]);
+        let s = crate::objc::sel(&mut b.m, "finished:");
+        let types = b.cstr("v12@0:4@8");
+        b.call_u32("_class_addMethod", &[cls, s, imp, types]);
+        b.call_u32("_objc_registerClassPair", &[cls]);
+        let watcher = b.class_msg("BenchMovieWatcher", "new", &[]);
+
+        let path = b.string("/missing/intro.mov");
+        let url = b.class_msg("NSURL", "alloc", &[]);
+        let url = b.msg(url, "initWithString:", &[path]);
+        let p = b.class_msg("MPMoviePlayerController", "alloc", &[]);
+        let p = b.msg(p, "initWithContentURL:", &[url]);
+        let center = b.class_msg("NSNotificationCenter", "defaultCenter", &[]);
+        let note = b.string("MPMoviePlayerPlaybackDidFinishNotification");
+        b.msg(center, "addObserver:selector:name:object:", &[watcher, s, note, p]);
+
+        b.msg(p, "play", &[]);
+        assert_eq!(b.read_u32(watcher + 4), 0);
+        drain(&mut b);
+        assert_eq!(b.read_u32(watcher + 4), 1);
+        assert_eq!(b.msg(p, "loadState", &[]), 0);
+        b.msg(p, "play", &[]);
+        drain(&mut b);
+        assert_eq!(b.read_u32(watcher + 4), 1);
+
+        let q = b.class_msg("MPMoviePlayerController", "alloc", &[]);
+        let q = b.msg(q, "initWithContentURL:", &[url]);
+        b.msg(center, "addObserver:selector:name:object:", &[watcher, s, note, q]);
+        drain(&mut b);
+        assert_eq!(b.read_u32(watcher + 4), 2);
+        b.msg(q, "prepareToPlay", &[]);
+        drain(&mut b);
+        assert_eq!(b.read_u32(watcher + 4), 2);
+
+        let r = b.class_msg("MPMoviePlayerController", "new", &[]);
+        b.msg(r, "setContentURL:", &[url]);
+        b.msg(center, "addObserver:selector:name:object:", &[watcher, s, note, r]);
+        b.msg(r, "prepareToPlay", &[]);
+        assert_eq!(b.read_u32(watcher + 4), 2);
+        drain(&mut b);
+        assert_eq!(b.read_u32(watcher + 4), 3);
     }
 }

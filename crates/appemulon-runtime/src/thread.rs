@@ -28,6 +28,8 @@ pub struct GuestThread {
     pub caught: Vec<crate::libc::Caught>,
     pub unwinding: GuestPtr,
     pub started: bool,
+    #[serde(default)]
+    pub pooled: bool,
 }
 
 #[derive(Default)]
@@ -131,6 +133,7 @@ pub fn spawn_with_stack(m: &mut Machine, entry: GuestPtr, args: &[u32], nsthread
         caught: Vec::new(),
         unwinding: 0,
         started: false,
+        pooled: false,
     });
     m.threads.start_pending = true;
     if m.threads.current.is_some() {
@@ -210,11 +213,11 @@ pub fn in_nested_call(m: &Machine) -> bool {
 }
 
 fn runnable_now(t: &GuestThread, now: f64, parked: &[u32]) -> bool {
-    !t.finished && t.suspended == 0 && t.wake_at.is_none_or(|w| w <= now) && !parked.contains(&t.id)
+    !t.finished && !t.pooled && t.suspended == 0 && t.wake_at.is_none_or(|w| w <= now) && !parked.contains(&t.id)
 }
 
 fn can_still_run(t: &GuestThread, parked: &[u32]) -> bool {
-    !t.finished && t.suspended == 0 && !parked.contains(&t.id)
+    !t.finished && !t.pooled && t.suspended == 0 && !parked.contains(&t.id)
 }
 
 fn run_others(m: &mut Machine) -> bool {
@@ -493,7 +496,7 @@ fn wait_for(m: &mut Machine, what: &str, ready: impl Fn(&Machine) -> bool, holde
                 return true;
             }
             check_holder(m, what, &holder);
-            if !m.threads.list.iter().any(|t| !t.finished && !m.threads.nested.contains(&t.id)) {
+            if !m.threads.list.iter().any(|t| !t.finished && !t.pooled && !m.threads.nested.contains(&t.id)) {
                 match deadline {
                     Some(d) => {
                         let left = (d - m.now_seconds()).max(0.0);

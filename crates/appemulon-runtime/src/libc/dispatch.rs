@@ -227,6 +227,8 @@ pub struct DispatchState {
     pub sync_trampoline: GuestPtr,
     #[serde(default)]
     pub sync_returns: HashMap<u32, Vec<(GuestPtr, Option<GuestPtr>)>>,
+    #[serde(default)]
+    pub idle_workers: Vec<u32>,
 }
 
 fn tag(m: &mut Machine, p: GuestPtr, class: &str) {
@@ -542,9 +544,41 @@ fn worker_done(m: &mut Machine) {
                 x.running = x.running.saturating_sub(1);
             }
             m.fw.libc.dispatch.thread_queue.remove(&tid);
-            thread::finish_current(m, 0);
+            park_worker(m, tid);
         }
     }
+}
+
+fn park_worker(m: &mut Machine, tid: u32) {
+    if let Some(t) = m.threads.list.iter_mut().find(|t| t.id == tid) {
+        t.pooled = true;
+        t.wake_at = None;
+    }
+    m.fw.libc.dispatch.idle_workers.push(tid);
+    m.threads.yield_requested = true;
+}
+
+fn reuse_worker(m: &mut Machine, entry: GuestPtr, arg: GuestPtr) -> Option<u32> {
+    let done = m.fw.libc.dispatch.done_trampoline;
+    while let Some(tid) = m.fw.libc.dispatch.idle_workers.pop() {
+        let Some(t) = m.threads.list.iter_mut().find(|t| t.id == tid && t.pooled && !t.finished) else {
+            continue;
+        };
+        t.pooled = false;
+        t.wake_at = None;
+        t.state.regs = [0; 16];
+        t.state.regs[0] = arg;
+        t.state.regs[13] = (t.stack + t.stack_size - 64) & !15;
+        t.state.regs[14] = done;
+        t.state.regs[15] = entry & !1;
+        t.state.cpsr = if entry & 1 != 0 { t.state.cpsr | appemulon_cpu::CPSR_THUMB } else { t.state.cpsr & !appemulon_cpu::CPSR_THUMB };
+        m.threads.start_pending = true;
+        if m.threads.current.is_some() {
+            thread::block_current_for(m, std::time::Duration::ZERO);
+        }
+        return Some(tid);
+    }
+    None
 }
 
 fn barrier_waiting(m: &Machine, q: GuestPtr) -> bool {
@@ -602,12 +636,18 @@ fn start_worker(m: &mut Machine, q: GuestPtr, w: Work) {
         m.fw.libc.dispatch.done_trampoline = host_fn_trampoline(m, "<dispatch worker done>", worker_done);
     }
     let (entry, arg) = work_entry(m, &w);
-    let id = thread::spawn(m, entry, &[arg], 0);
-    let done = m.fw.libc.dispatch.done_trampoline;
-    if let Some(t) = m.threads.list.iter_mut().find(|t| t.id == id) {
-        t.state.regs[14] = done;
-        t.detached = true;
-    }
+    let id = match reuse_worker(m, entry, arg) {
+        Some(id) => id,
+        None => {
+            let id = thread::spawn(m, entry, &[arg], 0);
+            let done = m.fw.libc.dispatch.done_trampoline;
+            if let Some(t) = m.threads.list.iter_mut().find(|t| t.id == id) {
+                t.state.regs[14] = done;
+                t.detached = true;
+            }
+            id
+        }
+    };
     m.fw.libc.dispatch.thread_queue.insert(id, q);
     m.fw.libc.dispatch.current_work.insert(id, w);
     if let Some(x) = m.fw.libc.dispatch.queues.get_mut(&q) {
@@ -1445,5 +1485,48 @@ mod vnode_tests {
         assert_eq!(snapshot_changes(&snap(0, 1, false, Some(&["a"])), &snap(0, 1, false, Some(&["a", "b"]))), VNODE_WRITE);
         let gone = Snapshot { exists: false, len: 0, modified: None, readonly: false, entries: None };
         assert_eq!(snapshot_changes(&snap(4, 1, false, None), &gone), VNODE_DELETE);
+    }
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use crate::dyld::host_fn_trampoline;
+    use crate::testbench::Bench;
+    use crate::{thread, Machine};
+    use std::cell::RefCell;
+
+    thread_local! {
+        static RAN_ON: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn record(m: &mut Machine) {
+        let tid = thread::current_id(m);
+        RAN_ON.with(|r| r.borrow_mut().push(tid));
+    }
+
+    fn settle(b: &mut Bench, runs: usize) {
+        for _ in 0..100 {
+            if RAN_ON.with(|r| r.borrow().len()) >= runs && b.m.threads.list.iter().all(|t| t.pooled || t.finished) {
+                return;
+            }
+            thread::run_ready_threads(&mut b.m);
+        }
+        panic!("dispatched work did not finish");
+    }
+
+    #[test]
+    fn idle_workers_are_reused_for_later_work() {
+        let mut b = Bench::new();
+        RAN_ON.with(|r| r.borrow_mut().clear());
+        let f = host_fn_trampoline(&mut b.m, "<test record>", record);
+        let q = b.call_u32("_dispatch_get_global_queue", &[0, 0]);
+        b.call_u32("_dispatch_async_f", &[q, 0, f]);
+        settle(&mut b, 1);
+        let first = RAN_ON.with(|r| r.borrow()[0]);
+        assert!(b.m.threads.list.iter().any(|t| t.id == first && t.pooled && !t.finished));
+        b.call_u32("_dispatch_async_f", &[q, 0, f]);
+        settle(&mut b, 2);
+        assert_eq!(RAN_ON.with(|r| r.borrow().clone()), vec![first, first]);
+        assert_eq!(b.m.threads.list.iter().filter(|t| !t.finished).count(), 1);
     }
 }

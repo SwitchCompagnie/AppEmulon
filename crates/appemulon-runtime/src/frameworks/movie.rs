@@ -561,10 +561,39 @@ fn decode_pcm(track: &Track, file: &[u8], little: bool) -> Result<super::mixer::
     Ok(super::mixer::Sound { frames, rate: track.rate.max(1), mono: channels == 1 })
 }
 
+fn decode_ima4(track: &Track, file: &[u8]) -> Result<super::mixer::Sound, String> {
+    let channels = track.channels.max(1) as usize;
+    let block = 34 * channels;
+    let packets = track.samples.iter().all(|s| s.size as usize == block);
+    let mut runs: Vec<(u64, u64)> = Vec::new();
+    for s in &track.samples {
+        match runs.last_mut() {
+            Some((start, len)) if *start + *len == s.offset => *len += s.size as u64,
+            _ => runs.push((s.offset, s.size as u64)),
+        }
+    }
+    let mut frames = Vec::new();
+    for (start, len) in runs {
+        let bytes = if packets { len } else { len.div_ceil(64) * block as u64 };
+        let Some(data) = file.get(start as usize..(start + bytes) as usize) else {
+            return Err("movie audio sample lies outside the file".into());
+        };
+        let pcm = super::audiofile::decode_ima4(data, channels);
+        for f in pcm.chunks_exact(channels * 2) {
+            let l = i16::from_le_bytes([f[0], f[1]]) as f32 / 32768.0;
+            let r = if channels > 1 { i16::from_le_bytes([f[2], f[3]]) as f32 / 32768.0 } else { l };
+            frames.push(l);
+            frames.push(r);
+        }
+    }
+    Ok(super::mixer::Sound { frames, rate: track.rate.max(1), mono: channels == 1 })
+}
+
 pub fn decode_audio(track: &Track, file: &[u8]) -> Result<super::mixer::Sound, String> {
     match &track.format {
         b"sowt" => return decode_pcm(track, file, true),
         b"twos" => return decode_pcm(track, file, false),
+        b"ima4" => return decode_ima4(track, file),
         _ => {}
     }
     if &track.format != b"mp4a" {
@@ -616,5 +645,23 @@ mod tests {
         let s = Still { time: 0.0, width: 2, height: 2, rgba: vec![1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4] };
         let small = fit_still(s, 1, 1);
         assert_eq!((small.width, small.height, small.rgba.len()), (1, 1, 4));
+    }
+
+    #[test]
+    fn ima4_movie_audio_decodes_frame_and_packet_tables() {
+        let mut file = vec![0u8; 8];
+        let mut block = vec![0x40, 0x00];
+        block.extend(std::iter::repeat_n(0x11, 32));
+        file.extend_from_slice(&block);
+        file.extend_from_slice(&block);
+        let frame = |i: u64| Sample { offset: 8 + i, size: 1, dts: i as i64, cts: i as i64, sync: true };
+        let mut t = Track { format: *b"ima4", channels: 1, rate: 22050, ..Track::default() };
+        t.samples = (0..128).map(frame).collect();
+        let s = decode_audio(&t, &file).unwrap();
+        assert_eq!((s.frames.len(), s.rate, s.mono), (256, 22050, true));
+        assert!(s.frames[0] > 0.0 && s.frames[0] == s.frames[1]);
+        t.samples = vec![Sample { offset: 8, size: 34, dts: 0, cts: 0, sync: true }, Sample { offset: 42, size: 34, dts: 64, cts: 64, sync: true }];
+        let p = decode_audio(&t, &file).unwrap();
+        assert_eq!(p.frames, s.frames);
     }
 }

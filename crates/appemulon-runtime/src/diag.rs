@@ -34,6 +34,7 @@ pub fn report(m: &Machine) -> String {
         }
         let regs = if current == Some(i) { m.cpu.save().regs } else { t.state.regs };
         let mut state = match (waiting(m, t.id), t.wake_at) {
+            _ if t.pooled => "idle in the dispatch thread pool".into(),
             (Some(w), _) => format!("waiting on {w}"),
             (None, Some(at)) if at > now => format!("sleeping until t={at:.2}s"),
             _ if current == Some(i) => "running".into(),

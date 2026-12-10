@@ -119,15 +119,29 @@ pub fn set_geometry(m: &mut Machine, v: Id, bounds: Rect, center: Point, transfo
     }
 }
 
+fn untransformed_frame(t: &Affine, f: Rect, current: (f32, f32)) -> (Point, f32, f32) {
+    let center = Point { x: f.x + f.w / 2.0 - t.tx, y: f.y + f.h / 2.0 - t.ty };
+    let (a, b, c, d) = (t.a.abs(), t.b.abs(), t.c.abs(), t.d.abs());
+    let det = a * d - b * c;
+    if det.abs() < 1e-6 {
+        return (center, current.0, current.1);
+    }
+    let w = (d * f.w - c * f.h) / det;
+    let h = (a * f.h - b * f.w) / det;
+    (center, w.max(0.0), h.max(0.0))
+}
+
 pub fn set_frame(m: &mut Machine, v: Id, f: Rect) {
-    super::animation::record(m, v, super::animation::Value::Center(Point { x: f.x + f.w / 2.0, y: f.y + f.h / 2.0 }));
-    super::animation::record(m, v, super::animation::Value::Size(f.w, f.h));
     let old = bounds_of(m, v);
+    let t = view_data(m, v).map(|d| d.transform).unwrap_or_default();
+    let (center, w, h) = if t.is_identity() { (Point { x: f.x + f.w / 2.0, y: f.y + f.h / 2.0 }, f.w, f.h) } else { untransformed_frame(&t, f, (old.w, old.h)) };
+    super::animation::record(m, v, super::animation::Value::Center(center));
+    super::animation::record(m, v, super::animation::Value::Size(w, h));
     let d = view_mut(m, v);
-    d.center = Point { x: f.x + f.w / 2.0, y: f.y + f.h / 2.0 };
-    d.bounds.w = f.w;
-    d.bounds.h = f.h;
-    if old.w != f.w || old.h != f.h {
+    d.center = center;
+    d.bounds.w = w;
+    d.bounds.h = h;
+    if old.w != w || old.h != h {
         d.needs_layout = true;
         super::layout::bounds_changed(m, v);
         resize_subviews(m, v, old);
@@ -1750,4 +1764,33 @@ fn view_is_descendant(m: &mut Machine) {
         v = msg(m, v, "superview", &[]);
     }
     m.ret_bool(r);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testbench::Bench;
+
+    fn frame(b: &mut Bench, v: Id) -> Rect {
+        let s = objc::sel(&mut b.m, "frame");
+        let dest = b.alloc(16);
+        objc::msg_send_stret(&mut b.m, dest, v, s, &[]);
+        let mem = b.m.mem();
+        Rect::new(mem.read_f32(dest), mem.read_f32(dest + 4), mem.read_f32(dest + 8), mem.read_f32(dest + 12))
+    }
+
+    #[test]
+    fn frames_set_on_transformed_views_size_the_untransformed_bounds() {
+        let mut b = Bench::new();
+        let v = b.class_msg("UIView", "alloc", &[]);
+        let v = b.msg(v, "initWithFrame:", &[0, 0, 480f32.to_bits(), 320f32.to_bits()]);
+        b.msg(v, "setTransform:", &[0, 1f32.to_bits(), (-1f32).to_bits(), 0, 0, 0]);
+        b.msg(v, "setFrame:", &[0, 0, 320f32.to_bits(), 480f32.to_bits()]);
+        assert_eq!(bounds_of(&b.m, v), Rect::new(0.0, 0.0, 480.0, 320.0));
+        assert_eq!(frame(&mut b, v), Rect::new(0.0, 0.0, 320.0, 480.0));
+        b.msg(v, "setTransform:", &[2f32.to_bits(), 0, 0, 2f32.to_bits(), 10f32.to_bits(), 0]);
+        b.msg(v, "setFrame:", &[0, 0, 100f32.to_bits(), 60f32.to_bits()]);
+        assert_eq!(bounds_of(&b.m, v), Rect::new(0.0, 0.0, 50.0, 30.0));
+        assert_eq!(frame(&mut b, v), Rect::new(0.0, 0.0, 100.0, 60.0));
+    }
 }
