@@ -605,17 +605,26 @@ fn bind_compressed(m: &mut Machine, who: Option<usize>, errors: &mut Vec<String>
     }
 }
 
-fn relocation_addend(sections: &[appemulon_macho::Section], current: u32, defined: Option<(u32, u8)>) -> u32 {
-    let Some((value, sect)) = defined else {
-        return current;
-    };
-    let in_section = sections
-        .get((sect as usize).wrapping_sub(1))
-        .is_some_and(|s| (s.addr..s.addr + s.size).contains(&((current & !1) as u64)));
-    if current == value || in_section {
-        current.wrapping_sub(value)
-    } else {
-        0
+enum Prebinding {
+    None,
+    Symbol(u32),
+    WeakDefinition(u32, u8),
+}
+
+fn relocation_addend(sections: &[appemulon_macho::Section], current: u32, prebinding: Prebinding) -> u32 {
+    match prebinding {
+        Prebinding::None => current,
+        Prebinding::Symbol(value) => current.wrapping_sub(value),
+        Prebinding::WeakDefinition(value, sect) => {
+            let in_section = sections
+                .get((sect as usize).wrapping_sub(1))
+                .is_some_and(|s| (s.addr..s.addr + s.size).contains(&((current & !1) as u64)));
+            if current == value || in_section {
+                current.wrapping_sub(value)
+            } else {
+                0
+            }
+        }
     }
 }
 
@@ -660,6 +669,7 @@ pub fn bind_all(m: &mut Machine) -> Result<(), String> {
         }
         let base = m.dyld.image.segments.first().map(|s| s.vmaddr as u32).unwrap_or(0);
         let relocs = m.dyld.image.ext_relocs.clone();
+        let prebound = m.dyld.image.is_prebound();
         for r in relocs {
             if !r.external {
                 continue;
@@ -675,11 +685,18 @@ pub fn bind_all(m: &mut Machine) -> Result<(), String> {
             let name = sym.name.clone();
             let weak = sym.n_desc & 0x40 != 0;
             let ordinal = (sym.n_desc >> 8) as i8 as i32;
-            let defined = sym.is_defined_sect().then_some((sym.n_value as u32 | ((sym.n_desc & 0x0008) != 0) as u32, sym.n_sect));
+            let value = sym.n_value as u32 | ((sym.n_desc & 0x0008) != 0) as u32;
+            let prebinding = if !prebound {
+                Prebinding::None
+            } else if sym.is_defined_sect() && sym.n_desc & 0x0080 != 0 {
+                Prebinding::WeakDefinition(value, sym.n_sect)
+            } else {
+                Prebinding::Symbol(value)
+            };
             let slot = base.wrapping_add(r.address);
             match resolve_import(m, None, ordinal, &name) {
                 Ok(target) => {
-                    let addend = relocation_addend(&m.dyld.image.sections, m.mem().read_u32(slot), defined);
+                    let addend = relocation_addend(&m.dyld.image.sections, m.mem().read_u32(slot), prebinding);
                     m.mem_mut().write_u32(slot, addend.wrapping_add(target));
                 }
                 Err(_) if weak && absent_on_ios5(m, &name) => {}
@@ -766,12 +783,12 @@ impl Loader<'_> {
             }
             let found = resolve_install_path(&d.name, &dir, &rpaths, &|p| self.exists(p));
             let Some(rel) = found else {
-                if d.weak {
-                    out.push(None);
-                    continue;
+                if !d.weak {
+                    let who = if path.is_empty() { "the main executable".to_string() } else { path.to_string() };
+                    eprintln!("dyld: Library not loaded: {}\n  Referenced from: {who}\n  Reason: image not found, its imports stay unresolved", d.name);
                 }
-                let who = if path.is_empty() { "the main executable".to_string() } else { path.to_string() };
-                return Err(format!("Library not loaded: {}\n  Referenced from: {who}\n  Reason: image not found", d.name));
+                out.push(None);
+                continue;
             };
             out.push(Some(self.load(&rel, &rpaths)?));
         }
@@ -973,17 +990,22 @@ mod tests {
     }
 
     #[test]
-    fn external_relocation_to_a_weak_definition_in_the_image_keeps_only_the_addend() {
+    fn prebound_external_relocation_to_a_weak_definition_keeps_only_the_addend() {
         let sections = [section(0x2000, 0x1000), section(0x9000, 0x100)];
-        assert_eq!(relocation_addend(&sections, 0x24a8, Some((0x24a8, 1))), 0);
-        assert_eq!(relocation_addend(&sections, 0x24b0, Some((0x24a8, 1))), 8);
-        assert_eq!(relocation_addend(&sections, 0x24a9, Some((0x24a9, 1))), 0);
-        assert_eq!(relocation_addend(&sections, 0x9010, Some((0x24a8, 1))), 0);
+        assert_eq!(relocation_addend(&sections, 0x24a8, Prebinding::WeakDefinition(0x24a8, 1)), 0);
+        assert_eq!(relocation_addend(&sections, 0x24b0, Prebinding::WeakDefinition(0x24a8, 1)), 8);
+        assert_eq!(relocation_addend(&sections, 0x24a9, Prebinding::WeakDefinition(0x24a9, 1)), 0);
+        assert_eq!(relocation_addend(&sections, 0x9010, Prebinding::WeakDefinition(0x24a8, 1)), 0);
     }
 
     #[test]
-    fn external_relocation_to_an_undefined_symbol_adds_the_stored_value() {
-        assert_eq!(relocation_addend(&[], 0, None), 0);
-        assert_eq!(relocation_addend(&[], 12, None), 12);
+    fn prebound_external_relocation_subtracts_the_prebound_address() {
+        assert_eq!(relocation_addend(&[], 0x3000_0010, Prebinding::Symbol(0x3000_0000)), 0x10);
+    }
+
+    #[test]
+    fn external_relocation_in_an_image_that_is_not_prebound_adds_the_stored_value() {
+        assert_eq!(relocation_addend(&[], 0, Prebinding::None), 0);
+        assert_eq!(relocation_addend(&[], 12, Prebinding::None), 12);
     }
 }

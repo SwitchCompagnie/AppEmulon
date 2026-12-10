@@ -9,6 +9,8 @@ use appemulon_host::gl;
 pub struct ContextData {
     pub api: u32,
     pub sharegroup: Id,
+    #[serde(default)]
+    pub multi_threaded: bool,
 }
 
 fn init_with_api(m: &mut Machine) {
@@ -19,7 +21,7 @@ fn init_with_api(m: &mut Machine) {
         return;
     }
     let group = msg_new_sharegroup(m);
-    m.objc.set_host(this, ContextData { api, sharegroup: group });
+    m.objc.set_host(this, ContextData { api, sharegroup: group, multi_threaded: false });
     m.ret_u32(this);
 }
 
@@ -31,7 +33,7 @@ fn init_with_api_sharegroup(m: &mut Machine) {
         return;
     }
     let group = if group == NIL { msg_new_sharegroup(m) } else { objc::retain(m, group) };
-    m.objc.set_host(this, ContextData { api, sharegroup: group });
+    m.objc.set_host(this, ContextData { api, sharegroup: group, multi_threaded: false });
     m.ret_u32(this);
 }
 
@@ -50,6 +52,19 @@ fn sharegroup(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = m.objc.host::<ContextData>(this).map(|c| c.sharegroup).unwrap_or(NIL);
     m.ret_u32(r);
+}
+
+fn multi_threaded(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ContextData>(this).is_some_and(|c| c.multi_threaded);
+    m.ret_bool(r);
+}
+
+fn set_multi_threaded(m: &mut Machine) {
+    let (this, _sel, on): (Id, Sel, u32) = m.args();
+    if let Some(c) = m.objc.host_mut::<ContextData>(this) {
+        c.multi_threaded = on & 0xff != 0;
+    }
 }
 
 fn set_current_context(m: &mut Machine) {
@@ -273,6 +288,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("initWithAPI:sharegroup:", init_with_api_sharegroup),
             ("API", api),
             ("sharegroup", sharegroup),
+            ("isMultiThreaded", multi_threaded),
+            ("multiThreaded", multi_threaded),
+            ("setMultiThreaded:", set_multi_threaded),
             ("renderbufferStorage:fromDrawable:", renderbuffer_storage_from_drawable),
             ("presentRenderbuffer:", present_renderbuffer),
             ("dealloc", dealloc),

@@ -873,7 +873,8 @@ fn responder_bool_no(m: &mut Machine) {
 
 fn window_make_key_and_visible(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if !m.fw.uikit.windows.contains(&this) {
+    let shown = m.fw.uikit.windows.contains(&this);
+    if !shown {
         objc::retain(m, this);
         m.fw.uikit.windows.push(this);
     }
@@ -885,6 +886,20 @@ fn window_make_key_and_visible(m: &mut Machine) {
     }
     let v = super::controller::loaded_view(m, vc);
     if v != NIL && view_data(m, v).map(|d| d.superview) == Some(this) {
+        if shown {
+            return;
+        }
+        super::controller::appear(m, vc, true, false);
+        super::controller::appear(m, vc, false, false);
+        let now = super::controller::loaded_view(m, vc);
+        if now != v && now != NIL && view_data(m, now).map(|d| d.superview) != Some(this) {
+            if view_data(m, v).map(|d| d.superview) == Some(this) {
+                remove_from_superview(m, v);
+            }
+            super::controller::fit_to_window(m, vc, this);
+            add_subview(m, this, now);
+            m.fw.uikit.root_views.insert(this, now);
+        }
         return;
     }
     let old = m.fw.uikit.root_views.get(&this).copied().unwrap_or(NIL);
@@ -932,8 +947,13 @@ fn window_set_root_vc(m: &mut Machine) {
         }
         objc::release(m, old);
     }
-    if vc != NIL && m.fw.uikit.windows.contains(&this) {
+    if vc == NIL {
+        return;
+    }
+    if m.fw.uikit.windows.contains(&this) {
         super::controller::install_root(m, this, vc);
+    } else {
+        super::controller::attach_root(m, this, vc);
     }
 }
 

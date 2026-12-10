@@ -127,6 +127,16 @@ pub fn install_root(m: &mut Machine, win: Id, vc: Id) {
     appear(m, vc, false, false);
 }
 
+pub fn attach_root(m: &mut Machine, win: Id, vc: Id) {
+    let v = view_of(m, vc);
+    if v == NIL {
+        return;
+    }
+    fit_to_window(m, vc, win);
+    add_subview(m, win, v);
+    m.fw.uikit.root_views.insert(win, v);
+}
+
 fn present(m: &mut Machine, this: Id, vc: Id, animated: bool, completion: GuestPtr) {
     if vc == NIL || links(m, this).presented != NIL {
         return;

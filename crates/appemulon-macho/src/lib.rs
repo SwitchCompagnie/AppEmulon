@@ -202,6 +202,10 @@ pub struct ExtReloc {
 }
 
 impl MachOImage {
+    pub fn is_prebound(&self) -> bool {
+        self.slice_data.get(24..28).is_some_and(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) & 0x10 != 0)
+    }
+
     pub fn find_section(&self, name: &str) -> Option<&Section> {
         self.sections.iter().find(|s| s.name == name)
     }
