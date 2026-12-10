@@ -131,6 +131,9 @@ fn headers_dict(m: &mut Machine, headers: &[(String, String)]) -> Id {
 }
 
 pub fn response_object(m: &mut Machine, head: &Head) -> Id {
+    if super::fileurl::is_file_url(&head.url) {
+        return super::fileurl::response_object(m, head);
+    }
     super::trace(m, || format!("{} {}", head.status, head.url));
     let url = nsurl(m, &head.url);
     let url = objc::retain(m, url);
@@ -190,22 +193,28 @@ pub fn start_connection(m: &mut Machine, conn: Id) {
     if m.fw.net.conns.iter().any(|a| a.owner == conn) {
         return;
     }
-    let job = match build_request(m, req) {
-        Ok(mut r) => {
-            r.ask_auth = true;
-            r.ask_trust = crate::foundation::urlauth::wants_trust_challenges(m, delegate);
-            Job::start(r)
-        }
-        Err(f) => failed_job(f),
-    };
+    let job = open(m, req, |m, r| {
+        r.ask_auth = true;
+        r.ask_trust = crate::foundation::urlauth::wants_trust_challenges(m, delegate);
+    });
     register(m, conn, job, Kind::Connection);
 }
 
-pub fn start_task(m: &mut Machine, task: Id, req: Id) {
-    let job = match build_request(m, req) {
-        Ok(r) => Job::start(r),
+fn open(m: &mut Machine, req: Id, prepare: impl FnOnce(&mut Machine, &mut http::Request)) -> Job {
+    if let Some(job) = super::fileurl::job(m, req) {
+        return job;
+    }
+    match build_request(m, req) {
+        Ok(mut r) => {
+            prepare(m, &mut r);
+            Job::start(r)
+        }
         Err(f) => failed_job(f),
-    };
+    }
+}
+
+pub fn start_task(m: &mut Machine, task: Id, req: Id) {
+    let job = open(m, req, |_, _| {});
     register(m, task, job, Kind::Task);
 }
 
@@ -218,10 +227,7 @@ pub fn start_data_block(m: &mut Machine, req: Id, queue: Id, handler: GuestPtr) 
 }
 
 fn start_handler(m: &mut Machine, req: Id, queue: Id, handler: GuestPtr, data_first: bool) {
-    let job = match build_request(m, req) {
-        Ok(r) => Job::start(r),
-        Err(f) => failed_job(f),
-    };
+    let job = open(m, req, |_, _| {});
     let handler = crate::libc::blocks::copy_block(m, handler);
     let queue = objc::retain(m, queue);
     let tid = crate::thread::current_id(m);
@@ -436,6 +442,10 @@ pub fn deliver_connection(m: &mut Machine) {
 }
 
 pub fn send_sync(m: &mut Machine, saved: super::Args, req: Id, response: GuestPtr, err: GuestPtr) {
+    if let Some(job) = super::fileurl::job(m, req) {
+        finish_sync(m, http::drain(&job), response, err);
+        return;
+    }
     let tid = crate::thread::current_id(m);
     let request = if m.fw.net.sync_fetches.contains_key(&tid) {
         None

@@ -1,4 +1,5 @@
 pub mod dns;
+pub mod fileurl;
 pub mod http;
 pub mod link;
 pub mod reach;
@@ -28,6 +29,10 @@ pub struct State {
 
 pub fn enabled(m: &Machine) -> bool {
     m.options.network
+}
+
+pub fn loads(m: &mut Machine, req: crate::objc::Id) -> bool {
+    enabled(m) || fileurl::is_file_request(m, req)
 }
 
 pub fn trace(m: &Machine, line: impl FnOnce() -> String) {
@@ -116,9 +121,8 @@ pub fn retry_later(m: &mut Machine, what: &str) -> bool {
 }
 
 pub fn pump(m: &mut Machine) {
-    if !enabled(m) {
-        return;
-    }
     urlconn::pump(m);
-    reach::pump(m);
+    if enabled(m) {
+        reach::pump(m);
+    }
 }

@@ -259,10 +259,16 @@ fn session(m: &Machine, this: Id) -> &SessionData {
 fn new_session(m: &mut Machine, cls: Class, cfg: Id, delegate: Id, queue: Id) -> Id {
     let cfg = if cfg == NIL { NIL } else { msg(m, cfg, "copy", &[]) };
     let delegate = objc::retain(m, delegate);
-    let queue = objc::retain(m, queue);
+    let queue = if queue == NIL { private_queue(m) } else { objc::retain(m, queue) };
     let o = alloc_object(m, cls);
     m.objc.set_host(o, SessionData { config: cfg, delegate, queue, next_task: 1, invalidated: false, tasks: Vec::new(), description: NIL });
     o
+}
+
+fn private_queue(m: &mut Machine) -> Id {
+    let q = objc::msg_class(m, "NSOperationQueue", "new", &[]);
+    msg(m, q, "setMaxConcurrentOperationCount:", &[1]);
+    q
 }
 
 fn session_shared(m: &mut Machine) {
@@ -750,12 +756,12 @@ fn task_resume(m: &mut Machine) {
         schedule_completion(m, this);
         return;
     }
-    if crate::net::enabled(m) {
+    let req = task(m, this).request;
+    if crate::net::loads(m, req) {
         if !crate::net::urlconn::is_active(m, this) {
             if needs_body_stream(m, this) {
                 return;
             }
-            let req = task(m, this).request;
             crate::net::urlconn::start_task(m, this, req);
         }
         return;
@@ -1158,6 +1164,24 @@ mod tests {
         assert_eq!(back.tag, r.tag);
         assert_eq!(back.path, r.path);
         assert!(parse_resume(b"not a plist").is_none());
+    }
+
+    #[test]
+    fn sessions_without_a_queue_get_their_own_serial_delegate_queue() {
+        let mut b = Bench::new();
+        let main = b.class_msg("NSOperationQueue", "mainQueue", &[]);
+        let shared = b.class_msg("NSURLSession", "sharedSession", &[]);
+        let q = b.msg(shared, "delegateQueue", &[]);
+        assert_ne!(q, 0);
+        assert_ne!(q, main);
+        assert_eq!(b.msg(q, "maxConcurrentOperationCount", &[]), 1);
+        let cfg = b.class_msg("NSURLSessionConfiguration", "defaultSessionConfiguration", &[]);
+        let own = b.class_msg("NSURLSession", "sessionWithConfiguration:", &[cfg]);
+        let q2 = b.msg(own, "delegateQueue", &[]);
+        assert_ne!(q2, 0);
+        assert_ne!(q2, q);
+        let given = b.class_msg("NSURLSession", "sessionWithConfiguration:delegate:delegateQueue:", &[cfg, 0, main]);
+        assert_eq!(b.msg(given, "delegateQueue", &[]), main);
     }
 
     #[test]

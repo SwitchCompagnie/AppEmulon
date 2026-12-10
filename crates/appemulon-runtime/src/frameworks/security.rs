@@ -685,6 +685,11 @@ const UTIS: &[(&str, &[&str], &[&str])] = &[
     ("public.comma-separated-values-text", &["csv"], &["text/csv"]),
 ];
 
+pub fn mime_for_extension(ext: &str) -> Option<&'static str> {
+    let ext = ext.to_ascii_lowercase();
+    UTIS.iter().find(|(_, exts, _)| exts.contains(&ext.as_str())).and_then(|(_, _, mimes)| mimes.first().copied())
+}
+
 fn dynamic_uti(class: &str, tag: &str) -> String {
     let alphabet = b"abcdefghkmnpqrstuvwxyz0123456789";
     let src = format!("?0={}:1={tag}", if class == "public.mime-type" { "7" } else { "1" });

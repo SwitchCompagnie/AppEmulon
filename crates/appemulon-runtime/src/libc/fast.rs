@@ -25,21 +25,22 @@ const MUTEX: [u32; 82] = [
     0x000C3FC3, 0x05803004, 0x03A00000, 0x012FFF1E, 0xE59FF00C, 0, 0, 0, 0, 0,
 ];
 
-const SORT: [u32; 167] = [
+const SORT: [u32; 171] = [
     0xE92D4DF0, 0xE59D8020, 0xE1A04000, 0xE1A05001, 0xE1A06002, 0xE1A07003, 0xE3560000, 0x0A00000B, 0xE1A000A6, 0xE02A5790, 0xE1A00004, 0xE1A0100A,
     0xE12FFF38, 0xE3500000, 0x01A0000A, 0x0A000004, 0xC08A5007, 0xC2466001, 0xE1A060A6, 0xEAFFFFF1, 0xE3A00000, 0xE8BD8DF0, 0xE3510002, 0x312FFF1E,
     0xE3520000, 0x012FFF1E, 0xE3520C01, 0x8A000014, 0xE92D4DF0, 0xE282C007, 0xE3CCC007, 0xE04DD08C, 0xE24DD018, 0xE1A0800D, 0xE5880000, 0xE5882004,
     0xE5883008, 0xE2884018, 0xE588400C, 0xE084400C, 0xE5884010, 0xE588C014, 0xE3A06000, 0xE2417001, 0xEB000004, 0xE598C014, 0xE288D018, 0xE08DD08C,
-    0xE8BD8DF0, 0xE59FF1CC, 0xE92D4DF0, 0xE1560007, 0xAA000060, 0xE0470006, 0xE350000C, 0xAA00001C, 0xE2864001, 0xE1540007, 0xCA00005A, 0xE1A05004,
+    0xE8BD8DF0, 0xE59FF1DC, 0xE92D4DF0, 0xE1560007, 0xAA000064, 0xE0470006, 0xE350000C, 0xAA00001C, 0xE2864001, 0xE1540007, 0xCA00005E, 0xE1A05004,
     0xE1550006, 0xDA000014, 0xE5980004, 0xE5981000, 0xE02B1095, 0xE04BA000, 0xE1A0000A, 0xE1A0100B, 0xE598C008, 0xE12FFF3C, 0xE3500000, 0xDA00000A,
-    0xE598000C, 0xE1A0100A, 0xEB00004B, 0xE1A0000A, 0xE1A0100B, 0xEB000048, 0xE1A0000B, 0xE598100C, 0xEB000045, 0xE2455001, 0xEAFFFFE8, 0xE2844001,
-    0xEAFFFFE3, 0xE0470006, 0xE08600A0, 0xE5982004, 0xE5981000, 0xE0211290, 0xE5980010, 0xEB00003A, 0xE1A04006, 0xE1A05007, 0xE1540005, 0xCA000025,
-    0xE5982004, 0xE5981000, 0xE0201294, 0xE5981010, 0xE598C008, 0xE12FFF3C, 0xE3500000, 0xB2844001, 0xBAFFFFF6, 0xE5982004, 0xE5981000, 0xE0201295,
-    0xE5981010, 0xE598C008, 0xE12FFF3C, 0xE3500000, 0xC2455001, 0xCAFFFFF6, 0xE1540005, 0xCA000011, 0xE5982004, 0xE5981000, 0xE02A1294, 0xE02B1295,
-    0xE15A000B, 0x0A000008, 0xE598000C, 0xE1A0100A, 0xEB000019, 0xE1A0000A, 0xE1A0100B, 0xEB000016, 0xE1A0000B, 0xE598100C, 0xEB000013, 0xE2844001,
-    0xE2455001, 0xEAFFFFD7, 0xE0450006, 0xE0471004, 0xE1500001, 0xAA000005, 0xE1A0A007, 0xE1A07005, 0xEBFFFFA4, 0xE1A0700A, 0xE1A06004, 0xEAFFFFA2,
-    0xE1A0A006, 0xE1A06004, 0xEBFFFF9E, 0xE1A0600A, 0xE1A07005, 0xEAFFFF9C, 0xE8BD8DF0, 0xE5982004, 0xE1803001, 0xE1833002, 0xE3130003, 0x1A000004,
-    0xE4913004, 0xE4803004, 0xE2522004, 0x1AFFFFFB, 0xE12FFF1E, 0xE4D13001, 0xE4C03001, 0xE2522001, 0x1AFFFFFB, 0xE12FFF1E, 0,
+    0xE598000C, 0xE1A0100A, 0xEB00004F, 0xE1A0000A, 0xE1A0100B, 0xEB00004C, 0xE1A0000B, 0xE598100C, 0xEB000049, 0xE2455001, 0xEAFFFFE8, 0xE2844001,
+    0xEAFFFFE3, 0xE0470006, 0xE08600A0, 0xE5982004, 0xE5981000, 0xE0211290, 0xE5980010, 0xEB00003E, 0xE1A04006, 0xE1A05007, 0xE1540005, 0xCA000029,
+    0xE1540007, 0xAA000008, 0xE5982004, 0xE5981000, 0xE0201294, 0xE5981010, 0xE598C008, 0xE12FFF3C, 0xE3500000, 0xB2844001, 0xBAFFFFF4, 0xE1550006,
+    0xDA000008, 0xE5982004, 0xE5981000, 0xE0201295, 0xE5981010, 0xE598C008, 0xE12FFF3C, 0xE3500000, 0xC2455001, 0xCAFFFFF4, 0xE1540005, 0xCA000011,
+    0xE5982004, 0xE5981000, 0xE02A1294, 0xE02B1295, 0xE15A000B, 0x0A000008, 0xE598000C, 0xE1A0100A, 0xEB000019, 0xE1A0000A, 0xE1A0100B, 0xEB000016,
+    0xE1A0000B, 0xE598100C, 0xEB000013, 0xE2844001, 0xE2455001, 0xEAFFFFD3, 0xE0450006, 0xE0471004, 0xE1500001, 0xAA000005, 0xE1A0A007, 0xE1A07005,
+    0xEBFFFFA0, 0xE1A0700A, 0xE1A06004, 0xEAFFFF9E, 0xE1A0A006, 0xE1A06004, 0xEBFFFF9A, 0xE1A0600A, 0xE1A07005, 0xEAFFFF98, 0xE8BD8DF0, 0xE5982004,
+    0xE1803001, 0xE1833002, 0xE3130003, 0x1A000004, 0xE4913004, 0xE4803004, 0xE2522004, 0x1AFFFFFB, 0xE12FFF1E, 0xE4D13001, 0xE4C03001, 0xE2522001,
+    0x1AFFFFFB, 0xE12FFF1E, 0,
 ];
 
 const STRCASECMP: [u32; 15] = [
@@ -104,7 +105,7 @@ const SORT_BLOCK: Block = Block {
     code: &SORT,
     entries: &[("_bsearch", 0), ("_qsort", 22)],
     fallbacks: &["_qsort"],
-    literals: 166,
+    literals: 170,
     atomic: &[],
 };
 
@@ -836,5 +837,70 @@ mod tests {
             }
         }
         assert!(matches!(r.run(qsort, &[base, 10, 257, cmp_word]), Exit::Host(1)));
+    }
+
+    const CMP_FLAGGED: [u32; 13] = [
+        0xE5902000, 0xE5913000, 0xE3120001, 0x13A00001, 0x112FFF1E, 0xE3130001, 0x13E00000, 0x112FFF1E, 0xE1520003, 0x33E00000, 0x83A00001, 0x03A00000,
+        0xE12FFF1E,
+    ];
+
+    struct Flagged<'a> {
+        mem: &'a mut Vec<u8>,
+    }
+
+    impl SortAccess for Flagged<'_> {
+        fn compare(&mut self, a: GuestPtr, b: GuestPtr) -> i32 {
+            let r = |p: u32| u32::from_le_bytes(self.mem[p as usize..p as usize + 4].try_into().unwrap());
+            let (x, y) = (r(a), r(b));
+            if x & 1 != 0 {
+                1
+            } else if y & 1 != 0 {
+                -1
+            } else {
+                x.cmp(&y) as i32
+            }
+        }
+
+        fn copy(&mut self, src: GuestPtr, dst: GuestPtr, n: u32) {
+            self.mem.copy_within(src as usize..(src + n) as usize, dst as usize);
+        }
+    }
+
+    #[test]
+    fn qsort_stays_in_bounds_with_an_inconsistent_comparator() {
+        let mut r = Rig::new();
+        r.load(&SORT_BLOCK, CODE, &[]);
+        let qsort = entry(&SORT_BLOCK, "_qsort");
+        let cmp = CODE + 0x1000;
+        for (i, w) in CMP_FLAGGED.iter().enumerate() {
+            r.cpu.mem_mut().write_u32(cmp + i as u32 * 4, *w);
+        }
+        let guard = SCRATCH;
+        let base = SCRATCH + 0x100;
+        for round in 0..400u32 {
+            let n = (r.next() % 80) as u32 + 2;
+            let flagged = round % 4;
+            let words: Vec<u32> = (0..n).map(|_| {
+                let v = (r.next() % 1000) as u32 * 2;
+                if flagged == 0 || r.next() % flagged as u64 == 0 { v | 1 } else { v }
+            }).collect();
+            let data: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            r.cpu.mem_mut().write_bytes(guard, &[0xAA; 0x100]);
+            r.cpu.mem_mut().write_bytes(base, &data);
+            r.cpu.mem_mut().write_bytes(base + n * 4, &[0x55; 0x100]);
+            assert!(matches!(r.run(qsort, &[base, n, 4, cmp]), Exit::Done(_)));
+            assert_eq!(r.cpu.mem().bytes(guard, 0x100), &[0xAA; 0x100][..]);
+            assert_eq!(r.cpu.mem().bytes(base + n * 4, 0x100), &[0x55; 0x100][..]);
+            let mut model = vec![0u8; (n * 4 + 8) as usize];
+            model[..data.len()].copy_from_slice(&data);
+            sort_range(&mut Flagged { mem: &mut model }, 0, 0, n as i64 - 1, 4, n * 4, n * 4 + 4);
+            let got = r.cpu.mem().bytes(base, n * 4).to_vec();
+            assert_eq!(got, &model[..(n * 4) as usize], "n={n}");
+            let mut a = words.clone();
+            let mut b: Vec<u32> = got.chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+            a.sort();
+            b.sort();
+            assert_eq!(a, b);
+        }
     }
 }

@@ -545,10 +545,10 @@ pub fn sort_range<S: SortAccess>(s: &mut S, base: GuestPtr, lo: i64, hi: i64, si
         let mut i = lo;
         let mut j = hi;
         while i <= j {
-            while s.compare(base + i as u32 * size, pivot) < 0 {
+            while i < hi && s.compare(base + i as u32 * size, pivot) < 0 {
                 i += 1;
             }
-            while s.compare(base + j as u32 * size, pivot) > 0 {
+            while j > lo && s.compare(base + j as u32 * size, pivot) > 0 {
                 j -= 1;
             }
             if i <= j {

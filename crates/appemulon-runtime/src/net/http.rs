@@ -502,8 +502,14 @@ impl Job {
     }
 
     pub fn failed(f: Failure) -> Job {
+        Job::completed(vec![Event::Failed(f)])
+    }
+
+    pub fn completed(events: Vec<Event>) -> Job {
         let job = Job { shared: Arc::new(Mutex::new(Shared::default())) };
-        job.push(Event::Failed(f));
+        for e in events {
+            job.push(e);
+        }
         job.finish();
         job
     }

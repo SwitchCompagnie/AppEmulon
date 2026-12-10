@@ -68,6 +68,12 @@ fn session_property_value(m: &mut Machine, id: u32) -> Option<Vec<u8>> {
         1.0f32.to_le_bytes().to_vec()
     } else if id == fourcc(b"chsr") {
         44100.0f64.to_le_bytes().to_vec()
+    } else if id == fourcc(b"chbd") {
+        (super::audiounit::SLICE_FRAMES as f32 / 44100.0).to_le_bytes().to_vec()
+    } else if id == fourcc(b"choc") {
+        2u32.to_le_bytes().to_vec()
+    } else if id == fourcc(b"chic") {
+        (super::mic::host_has_input() as u32).to_le_bytes().to_vec()
     } else if id == fourcc(b"aurt") || id == fourcc(b"rout") {
         let s = crate::foundation::string::new_string(m, "Speaker");
         s.to_le_bytes().to_vec()
@@ -436,3 +442,27 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[&[ClassTemplate {
         ("dealloc", dealloc),
     ],
 }]];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    fn get(b: &mut Bench, id: &[u8; 4]) -> (u32, u32, u32) {
+        let size = b.alloc(4);
+        let out = b.alloc(8);
+        b.write(size, &8u32.to_le_bytes());
+        b.write(out, &[0; 8]);
+        let r = b.call_u32("_AudioSessionGetProperty", &[u32::from_be_bytes(*id), size, out]);
+        (r, b.read_u32(size), b.read_u32(out))
+    }
+
+    #[test]
+    fn session_reports_the_current_hardware_buffer_and_output_channels() {
+        let mut b = Bench::new();
+        let (r, size, bits) = get(&mut b, b"chbd");
+        assert_eq!((r, size), (0, 4));
+        let secs = f32::from_bits(bits);
+        assert!(secs > 0.001 && secs < 0.1);
+        assert_eq!(get(&mut b, b"choc"), (0, 4, 2));
+    }
+}

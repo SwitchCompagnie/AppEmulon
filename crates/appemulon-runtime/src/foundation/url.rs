@@ -921,7 +921,7 @@ pub fn offline_error(m: &mut Machine, url: Id) -> Id {
 
 fn send_async(m: &mut Machine) {
     let (_cls, _sel, req, queue, handler): (Class, Sel, Id, Id, GuestPtr) = m.args();
-    if crate::net::enabled(m) && super::urlprotocol::protocol_for(m, req).is_none() {
+    if super::urlprotocol::protocol_for(m, req).is_none() && crate::net::loads(m, req) {
         crate::net::urlconn::start_block(m, req, queue, handler);
         return;
     }
@@ -956,7 +956,7 @@ fn start_connection(m: &mut Machine, conn: Id) {
         super::urlprotocol::start_with_protocol(m, conn, cls, req);
         return;
     }
-    if crate::net::enabled(m) {
+    if crate::net::loads(m, req) {
         crate::net::urlconn::start_connection(m, conn);
         return;
     }
@@ -1047,7 +1047,7 @@ fn send_sync(m: &mut Machine) {
     if super::urlprotocol::protocol_for(m, req).is_some() {
         m.crash("+[NSURLConnection sendSynchronousRequest:returningResponse:error:] through a registered NSURLProtocol is not implemented");
     }
-    if crate::net::enabled(m) {
+    if crate::net::loads(m, req) {
         crate::net::urlconn::send_sync(m, saved, req, response, err);
         return;
     }
