@@ -104,6 +104,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Ava's Quest | 1.2 | 3/10 | Reaches its title or menus | auto | 26: `@selector(adType)`, `@selector(attributesWithString:)`, … |
 | FINAL FANTASY AGITO | 15.0.0 | 3/10 | Reaches its title or menus | auto | 7: `@selector(adType)`, `@selector(id)`, … |
 | Rabbids Big Bang | 1.0.1 | 3/10 | Reaches its title or menus | auto | 60: `_SecIdentityCopyCertificate`, `@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)`, … |
+| TheBotSquad | 1.1.0 | 3/10 | Reaches its title or menus | auto | 10: `@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)`, `@selector(application:pw_didFinishLaunchingWithOptions:)`, … |
 | Hunter Sam 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Mafia Wars 1.4 | 1.4 | 3/10 | Reaches its title or menus | auto | 2: `@selector(proxyForJson)`, `@selector(requestWasCancelled:)` |
 | DRAGON QUEST II | 1.0.5 | 3/10 | Reaches its title or menus | auto | 4: `@selector(allocBatch:withEntity:count:)`, `@selector(allocWithEntity:)`, … |
@@ -127,6 +128,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Zombie Lane 1.4.4 | 1.4.4 | 3/10 | Reaches its title or menus | auto | 52: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Wipeout 2 | 1.0.2 | 3/10 | Reaches its title or menus | auto | 35: `@selector(adType)`, `@selector(elementId)`, … |
 | SwordAndPoker | 1.1 | 3/10 | Reaches its title or menus | auto |  |
+| gta3 | 1.3.4 | 3/10 | Reaches its title or menus | auto | 8: `@selector(allocBatch:withEntity:count:)`, `@selector(allocWithEntity:)`, … |
 | Asphalt 7: Heat | 1.0.0 | 2/10 | Reaches the title screen (first start takes about a minute) | by hand | 6: `@selector(base64EncodingWithLineLength:)`, `@selector(customDrawViewForLoading)`, … |
 | Iron Man 2 HD (iPad) | 1.0.0 | 2/10 | Reaches the title screen | by hand |  |
 | Zombie Infection | 1.0.0 | 2/10 | Reaches the title screen | by hand |  |
@@ -171,7 +173,7 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Death Dome | 0.3.0 | 2/10 | Black screen | auto | 16: `@selector(GetDeviceToken)`, `@selector(adMarvelObfuscateUDID)`, … |
 | 007 Pack | 1.0 | 2/10 | Stays on its first screen | auto |  |
 | 1 vs 100 | 1.1.1 | 2/10 | Black screen | auto |  |
-| Asphalt 9: Legends | 0.2.9 | 2/10 | Black screen | auto | 232: `@selector(ISAES256DecryptWithKey:)`, `@selector(ISAES256EncryptWithKey:)`, … |
+| Asphalt 9: Legends | 0.2.9 | 2/10 | Black screen | auto | 231: `@selector(ISAES256DecryptWithKey:)`, `@selector(ISAES256EncryptWithKey:)`, … |
 | Assassin's Creed 2 Experience | 1.0 | 2/10 | Stays on its first screen | auto | 2: `@selector(dateWithNaturalLanguageString:)`, `@selector(proxyForJson)` |
 | Circus Atari | 1.4.0 | 2/10 | Stays on its first screen | auto | 30: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Theme Park 1.7.2 | 1.7.2 | 2/10 | Stays on its first screen | auto | 38: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
@@ -179,12 +181,12 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Bomb Squad | 1.1 | 2/10 | Stays on its first screen | auto | 10: `@selector(completedChallengeScreenClosed)`, `@selector(isOpenFeintNotificationAllowed:)`, … |
 | MicroDJ | 1.2 | 2/10 | Stays on its first screen | auto | 18: `@selector(JSONDataRepresentation)`, `@selector(adUnitID)`, … |
 | Call of Mini™ Zombies 2 | 1.0 | 2/10 | Black screen | auto |  |
-| TheBotSquad | 1.1.0 | 2/10 | Stays on its first screen | auto | 10: `@selector(application:pw_didFailToRegisterForRemoteNotificationsWithError:)`, `@selector(application:pw_didFinishLaunchingWithOptions:)`, … |
+| Beatbox | 1.0.1 | 2/10 | Stays on its first screen | auto | 6: `@selector(onCloseDialog)`, `@selector(proxyForJson)`, … |
 | ZombiU | 1.1.1 | 2/10 | Stays on its first screen | auto | 13: `@selector(dialogCompleteWithUrl:)`, `@selector(initWithURL:parameters:requestMethod:)`, … |
 | Ice Age | 1.13.911 | 2/10 | Freezes after its first screens | auto | 190: `@selector(adAvailabilityResponse:forZone:withError:)`, `@selector(adControllerForPlaylistItem:placement:)`, … |
-| Darkness Reborn | 1.3.7 | 2/10 | Stays on its first screen | auto | 199: `@selector(ETag)`, `@selector(absn)`, … |
+| Darkness Reborn | 1.3.7 | 2/10 | Stays on its first screen | auto | 196: `@selector(ETag)`, `@selector(absn)`, … |
 | Fruit Ninja HD | 1.3 | 2/10 | Stays on its first screen | auto | 22: `@selector(automaticallyRequestAuthenticationWithToken:)`, `@selector(bragAboutAchievement:overridePrepopulatedText:overrideOriginalMessage:)`, … |
-| Garfield's Wild Ride | 1.0.0 | 2/10 | Black screen | auto | 5: `@selector(dialogCompleteWithUrl:)`, `@selector(enabled)`, … |
+| Garfield's Wild Ride | 1.0.0 | 2/10 | Black screen | auto | 4: `@selector(dialogCompleteWithUrl:)`, `@selector(proxyForJson)`, … |
 | Gun Bros. | 1.0.0 | 2/10 | Black screen | auto | 21: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Indestructible | 0.1.0 | 2/10 | Stays on its first screen | auto | 8: `@selector(HandleUpdate:)`, `@selector(adCreative)`, … |
 | Island Tribe 2 | 1.055 | 2/10 | Freezes after its first screens | auto | 15: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
@@ -193,6 +195,8 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | MicroPool | 1.0 | 2/10 | Stays on its first screen | auto |  |
 | SAS 3 | 1.3.5 | 2/10 | Stays on its first screen | auto | 11: `@selector(aDate)`, `@selector(getDeveloperNavigationController:)`, … |
 | ４２８ ～封鎖された渋谷で～ | 1.0.1 | 2/10 | Stays on its first screen | auto | 3: `@selector(TransWipeAlphaMovie)`, `@selector(TransWipeReduce)`, … |
+| Akinator | 4.8 | 2/10 | Stays on its first screen | auto | 200: `_CMBlockBufferIsRangeContiguous`, `_UIStateRestorationViewControllerStoryboardKey`, … |
+| Bubble Island | 3.0.2 | 2/10 | Stays on its first screen | auto | 61: `_CGRectInfinite`, `_CTFontManagerRegisterFontsForURL`, … |
 | Galaxy Life: Pocket Adventures | 35.1 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
 | FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 159: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | Mafia Wars | 1.73 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 1: `@selector(proxyForJson)` |
@@ -201,20 +205,18 @@ not provide yet (functions, constants, and methods no AppEmulon class answers; t
 | Minion Rush | 1.0.0 | 1/10 | Starts, then stops at its "no internet connection" screen (downloads its content online) | by hand | 56: `@selector(HOOK_touchesEnded:withEvent:)`, `@selector(JSONString)`, … |
 | Assassin's Creed Memories | 1.0 | 1/10 | Starts, then stops at its "unable to connect to server" alert (online-only game) | by hand | 11: `@selector(adType)`, `@selector(asynchAchievementCallFinished:)`, … |
 | RollerCoaster Tycoon 4 Mobile | 1.1.1 | 1/10 | Starts, then stops at its "connection error" screen (online-only game) | by hand | 83: `@selector(addMacroArray)`, `@selector(addTagArray)`, … |
-| Kingdoms | 1.0.4 | 1/10 | Stops: message retain sent to invalid object 0x1067dde0 (isa 0x1314e520) | by hand | 30: `@selector(HandleMaintenanceNotification:okBtn:optional:)`, `@selector(allocBatch:withEntity:count:)`, … |
+| Kingdoms | 1.0.4 | 1/10 | Stops: message retain sent to invalid object 0x1067dde0 (isa 0x1314e520) | by hand | 29: `@selector(HandleMaintenanceNotification:okBtn:optional:)`, `@selector(allocBatch:withEntity:count:)`, … |
+| Geometry Dash Meltdown | 1.00 | 1/10 | Stops: uncaught exception 'NSInvalidArgumentException', reason: '*** -[AVAssetWriter addInput:]… | by hand | 108: `@selector(accessTokenData)`, `@selector(addCompletedHandler:)`, … |
 | Spooky Pop | 0.2.10 | 1/10 | Needs its online service | auto | 31: `@selector(applicationLogForCrashManager:)`, `@selector(facebookViewControllerCancelWasPressed:)`, … |
-| Geometry Dash Meltdown | 1.00 | 1/10 | Stops: uncaught exception 'NSInvalidArgumentException', reason: '*** -[AVAssetWriter addInput:]… | auto | 108: `@selector(accessTokenData)`, `@selector(addCompletedHandler:)`, … |
-| Beatbox | 1.0.1 | 0/10 | Crashes at start: READ_UNMAPPED | auto | 6: `@selector(onCloseDialog)`, `@selector(proxyForJson)`, … |
+| Tom Clancy's H.A.W.X | 1.1.3 | 0/10 | Crashes at start: READ_UNMAPPED | by hand |  |
+| Valiant Hearts: The Great War | 1.0.2 | 0/10 | Crashes at start: WRITE_UNMAPPED | by hand | 66: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | FF1 | 1.0.4 | 0/10 | 64-bit only | auto |  |
-| Tom Clancy's H.A.W.X | 1.1.3 | 0/10 | Crashes at start: READ_UNMAPPED | auto |  |
-| Minecraft: Pocket Edition | 0.16.1 | 0/10 | Missing: TCUILaunchDelegate, TCUIManager, XBLCll and 5 more | auto |  |
+| Minecraft: Pocket Edition | 0.16.1 | 0/10 | Crashes at start: memory fault (access of 1 bytes) | auto | 137: `_CFErrorGetTypeID`, `_CFStringFindWithOptions`, … |
 | Mr. Robot:1.51exfiltrati0n.ipa | 1.0.6 | 0/10 | Draws nothing in 65 s | auto | 134: `@selector(adType)`, `@selector(addCompletedHandler:)`, … |
 | Snoopy's Town | 4.3.8 | 0/10 | 64-bit only | auto |  |
 | RabbidsAppisodes | 1.18 | 0/10 | 64-bit only | auto |  |
 | Rayman | 4.0 | 0/10 | 64-bit only | auto |  |
-| Valiant Hearts: The Great War | 1.0.2 | 0/10 | Crashes at start: WRITE_UNMAPPED | auto | 66: `@selector(ErrorMessage)`, `@selector(ErrorMessage:)`, … |
 | スパロボDD | 4.10.1 | 0/10 | 64-bit only | auto |  |
-| Akinator | 4.8 | 0/10 | Missing: CAEmitterCell, CAEmitterLayer, NSMappingModel and 2 more | auto |  |
 
 Online features such as leaderboards, ads and in-app purchases act as if the device had no internet connection.
 
