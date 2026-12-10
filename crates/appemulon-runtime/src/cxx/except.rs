@@ -65,7 +65,7 @@ pub fn type_info(m: &mut Machine, key: &'static str) -> GuestPtr {
             let b = type_info(m, "St11logic_error");
             ("si", vec![b])
         }
-        "NSt3__111regex_errorE" => {
+        "St11range_error" | "NSt3__111regex_errorE" => {
             let b = type_info(m, "St13runtime_error");
             ("si", vec![b])
         }
@@ -320,8 +320,7 @@ fn exception_ptr_copy(m: &mut Machine) {
     m.ret_u32(this);
 }
 
-fn exception_ptr_assign(m: &mut Machine) {
-    let (this, other): (GuestPtr, GuestPtr) = m.args();
+pub fn assign_exception_ptr(m: &mut Machine, this: GuestPtr, other: GuestPtr) {
     let new = m.mem().read_u32(other);
     let old = m.mem().read_u32(this);
     if new != old {
@@ -329,6 +328,11 @@ fn exception_ptr_assign(m: &mut Machine) {
         m.mem_mut().write_u32(this, new);
         unhold(m, old);
     }
+}
+
+fn exception_ptr_assign(m: &mut Machine) {
+    let (this, other): (GuestPtr, GuestPtr) = m.args();
+    assign_exception_ptr(m, this, other);
     m.ret_u32(this);
 }
 
@@ -355,18 +359,21 @@ fn exception_ptr_dtor(m: &mut Machine) {
     m.ret_u32(this);
 }
 
-fn rethrow_exception(m: &mut Machine) {
-    let (p,): (GuestPtr,) = m.args();
+pub fn rethrow_then(m: &mut Machine, p: GuestPtr, before_unwind: impl FnOnce(&mut Machine)) -> ! {
     let obj = m.mem().read_u32(p);
-    let Some(h) = m.fw.cxx.except.held.get(&obj).copied() else {
+    let Some(h) = m.fw.cxx.except.held.get_mut(&obj) else {
         m.crash("std::rethrow_exception called with a null exception_ptr (std::terminate)");
     };
+    h.finished = false;
     let block = h.block;
-    if let Some(h) = m.fw.cxx.except.held.get_mut(&obj) {
-        h.finished = false;
-    }
+    before_unwind(m);
     m.mem_mut().write_u32(block + BLOCK_ADJUSTED, obj);
     crate::objc::exceptions::unwind(m, block)
+}
+
+fn rethrow_exception(m: &mut Machine) {
+    let (p,): (GuestPtr,) = m.args();
+    rethrow_then(m, p, |_| {});
 }
 
 pub fn destroy(m: &mut Machine, block: GuestPtr) {
@@ -489,9 +496,11 @@ pub(crate) fn std_vtable(m: &mut Machine, ti_key: &'static str) -> GuestPtr {
         "St12length_error" => "vt.length_error",
         "St16invalid_argument" => "vt.invalid_argument",
         "St14overflow_error" => "vt.overflow_error",
+        "St11range_error" => "vt.range_error",
         "NSt3__111regex_errorE" => "vt.regex_error",
         "NSt3__112system_errorE" => "vt.system_error",
         "NSt3__112future_errorE" => "vt.future_error",
+        "NSt3__18ios_base7failureE" => "vt.ios_failure",
         _ => "vt.domain_error",
     };
     if let Some(v) = m.fw.cxx.except.vtables.get(key) {
@@ -842,9 +851,14 @@ fn vt_length_error(m: &mut Machine) -> GuestPtr {
     std_vtable(m, "St12length_error")
 }
 
+fn vt_range_error(m: &mut Machine) -> GuestPtr {
+    std_vtable(m, "St11range_error")
+}
+
 ti_data!(ti_out_of_range, "St12out_of_range");
 ti_data!(ti_invalid_argument, "St16invalid_argument");
 ti_data!(ti_length_error, "St12length_error");
+ti_data!(ti_range_error, "St11range_error");
 
 fn vt_exception(m: &mut Machine) -> GuestPtr {
     std_vtable(m, "St9exception")
@@ -909,6 +923,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt16invalid_argumentD2Ev", message_error_dtor),
     ("__ZNSt12length_errorD1Ev", message_error_dtor),
     ("__ZNSt12length_errorD2Ev", message_error_dtor),
+    ("__ZNSt11range_errorD1Ev", message_error_dtor),
+    ("__ZNSt11range_errorD2Ev", message_error_dtor),
     ("__ZNSt8bad_castC1Ev", bad_cast_ctor),
     ("__ZNSt8bad_castC2Ev", bad_cast_ctor),
     ("__ZNSt9exceptionD1Ev", exception_dtor),
@@ -983,5 +999,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__ZTISt12out_of_range", ti_out_of_range),
     ("__ZTISt16invalid_argument", ti_invalid_argument),
     ("__ZTISt12length_error", ti_length_error),
+    ("__ZTISt11range_error", ti_range_error),
+    ("__ZTVSt11range_error", vt_range_error),
     ("__ZSt7nothrow", nothrow_tag),
 ];

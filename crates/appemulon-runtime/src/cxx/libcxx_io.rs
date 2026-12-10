@@ -1248,7 +1248,7 @@ fn ios_clear_to(m: &mut Machine, ios: GuestPtr, st: u32) {
     m.mem_mut().write_u32(ios + IOS_STATE, st);
     let exc = m.mem().read_u32(ios + IOS_EXCEPTIONS);
     if st & exc != 0 {
-        m.crash(&format!("std::__1::ios_base::clear would throw ios_base::failure (state {st:#x}, exceptions mask {exc:#x}); throwing ios_base::failure is not implemented"));
+        super::system_error::throw_ios_failure(m, b"ios_base::clear");
     }
 }
 
@@ -2356,10 +2356,59 @@ fn is_ignore(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn is_getline(m: &mut Machine) {
+    let (this, s, n, delim): (GuestPtr, GuestPtr, i32, u32) = m.args();
+    m.mem_mut().write_u32(this + 4, 0);
+    let ios = ios_of(m, this);
+    let mut written = 0u32;
+    if is_sentry(m, this, true) {
+        let sb = m.mem().read_u32(ios + IOS_RDBUF);
+        let mut count = 0u32;
+        let mut err = 0;
+        loop {
+            let c = sgetc(m, sb);
+            if c == EOF {
+                err |= EOFBIT;
+                break;
+            }
+            if c & 0xff == delim & 0xff {
+                sbumpc(m, sb);
+                count += 1;
+                break;
+            }
+            if written as i64 >= n as i64 - 1 {
+                err |= FAILBIT;
+                break;
+            }
+            m.mem_mut().write_u8(s + written, c as u8);
+            sbumpc(m, sb);
+            written += 1;
+            count += 1;
+        }
+        if count == 0 {
+            err |= FAILBIT;
+        }
+        m.mem_mut().write_u32(this + 4, count);
+        setstate(m, ios, err);
+    }
+    if n > 0 {
+        m.mem_mut().write_u8(s + written, 0);
+    }
+    m.ret_u32(this);
+}
+
 fn is_long(m: &mut Machine) {
     let (this, out): (GuestPtr, GuestPtr) = m.args();
     if let Some(v) = is_scan_integral(m, this, 32, true) {
         m.mem_mut().write_u32(out, v as u32);
+    }
+    m.ret_u32(this);
+}
+
+fn is_short(m: &mut Machine) {
+    let (this, out): (GuestPtr, GuestPtr) = m.args();
+    if let Some(v) = is_scan_integral(m, this, 16, true) {
+        m.mem_mut().write_u16(out, v as u16);
     }
     m.ret_u32(this);
 }
@@ -2542,6 +2591,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED2Ev", stream_d2),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERi", is_int),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERl", is_long),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERm", is_uint),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERs", is_short),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERt", is_ushort),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERy", is_ulonglong),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERb", is_bool),
@@ -2556,6 +2607,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE4peekEv", is_peek),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE7putbackEc", is_putback),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE6ignoreEii", is_ignore),
+    ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE7getlineEPcic", is_getline),
     ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERf", is_float),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE3putEc", os_put),
     ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEE5writeEPKci", os_write),
@@ -2779,5 +2831,46 @@ mod num_facet_tests {
         b.call_u32(&format!("{p}rsERx"), &[is, out]);
         assert_eq!(i64::from_le_bytes(b.read(out, 8).try_into().unwrap()), -9_000_000_000);
         assert_eq!(b.read_u32(ios + IOS_STATE) & FAILBIT, 0);
+    }
+
+    #[test]
+    fn libcxx_istream_getline_short_and_unsigned_long() {
+        let mut b = Bench::new();
+        let block = b.alloc(8 + IOS_SIZE);
+        let sb = b.alloc(SB_SIZE);
+        b.call_u32("__ZNSt3__115basic_streambufIcNS_11char_traitsIcEEEC2Ev", &[sb]);
+        b.call_u32("__ZNSt3__18ios_base4initEPv", &[block + 8, sb]);
+        let is = stream_object(&mut b, block + 8);
+        let ios = block + 8;
+        let p = "__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEE";
+        let getline = format!("{p}7getlineEPcic");
+        feed(&mut b, sb, "first line\nabcdefgh\n-40000 4000000000 -12");
+        let buf = b.alloc(16);
+        assert_eq!(b.call_u32(&getline, &[is, buf, 16, b'\n' as u32]), is);
+        assert_eq!(b.read_cstr(buf), "first line");
+        assert_eq!(b.read_u32(is + 4), 11);
+        assert_eq!(b.read_u32(ios + IOS_STATE), 0);
+        b.call_u32(&getline, &[is, buf, 4, b'\n' as u32]);
+        assert_eq!(b.read_cstr(buf), "abc");
+        assert_eq!(b.read_u32(is + 4), 3);
+        assert_eq!(b.read_u32(ios + IOS_STATE), FAILBIT);
+        b.m.mem_mut().write_u32(ios + IOS_STATE, 0);
+        b.call_u32(&getline, &[is, buf, 16, b'\n' as u32]);
+        assert_eq!(b.read_cstr(buf), "defgh");
+        let out = b.alloc(4);
+        b.m.mem_mut().write_u32(out, 0);
+        b.call_u32(&format!("{p}rsERs"), &[is, out]);
+        assert_eq!(b.read(out, 2), (i16::MIN).to_le_bytes().to_vec());
+        assert_eq!(b.read_u32(ios + IOS_STATE), FAILBIT);
+        b.m.mem_mut().write_u32(ios + IOS_STATE, 0);
+        b.call_u32(&format!("{p}rsERm"), &[is, out]);
+        assert_eq!(b.read_u32(out), 4_000_000_000);
+        b.call_u32(&format!("{p}rsERs"), &[is, out]);
+        assert_eq!(b.read(out, 2), (-12i16).to_le_bytes().to_vec());
+        assert_eq!(b.read_u32(ios + IOS_STATE), EOFBIT);
+        b.call_u32(&getline, &[is, buf, 16, b'\n' as u32]);
+        assert_eq!(b.read_cstr(buf), "");
+        assert_eq!(b.read_u32(is + 4), 0);
+        assert_eq!(b.read_u32(ios + IOS_STATE), EOFBIT | FAILBIT);
     }
 }

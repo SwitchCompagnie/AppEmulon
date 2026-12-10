@@ -101,6 +101,9 @@ mod tests {
         let info = b.class_msg("NSDictionary", "dictionaryWithObject:forKey:", &[value, key]);
         let e = b.call_u32("_CFErrorCreate", &[0, domain, (-50i32) as u32, info]);
         assert_eq!(b.call_u32("_CFErrorGetCode", &[e]) as i32, -50);
+        let error_type = b.call_u32("_CFErrorGetTypeID", &[]);
+        assert_eq!(b.call_u32("_CFGetTypeID", &[e]), error_type);
+        assert_ne!(error_type, b.call_u32("_CFStringGetTypeID", &[]));
         let d = b.call_u32("_CFErrorGetDomain", &[e]);
         assert_eq!(b.to_string(d).as_deref(), Some("NSOSStatusErrorDomain"));
         let copied = b.call_u32("_CFErrorCopyUserInfo", &[e]);

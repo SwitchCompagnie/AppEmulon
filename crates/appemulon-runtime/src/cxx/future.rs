@@ -1,4 +1,4 @@
-use super::except::{make_exception_ptr, release_exception_ptr, std_vtable, type_info};
+use super::except::{assign_exception_ptr, make_exception_ptr, release_exception_ptr, rethrow_then, std_vtable, type_info};
 use super::system_error::{category, construct_future_error, throw_future_error, Category, ERROR_SIZE, TI_FUTURE_ERROR};
 use crate::dyld::host_fn_trampoline;
 use crate::frameworks::DataFn;
@@ -239,6 +239,18 @@ fn promise_set_value(m: &mut Machine) {
     make_ready(m, st, CONSTRUCTED | READY);
 }
 
+fn state_set_exception(m: &mut Machine) {
+    let (this, p): (GuestPtr, GuestPtr) = m.args();
+    if !lock_free(m, this, "the mutex of a std::__assoc_sub_state") {
+        return;
+    }
+    if has_value(m, this) {
+        throw_future_error(m, ERRC_ALREADY_SATISFIED);
+    }
+    assign_exception_ptr(m, this + EXCEPTION, p);
+    make_ready(m, this, READY);
+}
+
 fn broken_promise(m: &mut Machine) -> GuestPtr {
     let cat = category(m, Category::Future);
     let obj = m.heap.alloc(ERROR_SIZE);
@@ -268,6 +280,27 @@ fn promise_dtor(m: &mut Machine) {
     m.ret_u32(this);
 }
 
+fn future_get(m: &mut Machine) {
+    let (this,): (GuestPtr,) = m.args();
+    let st = m.mem().read_u32(this);
+    if st == 0 {
+        throw_future_error(m, ERRC_NO_STATE);
+    }
+    let mx = st + MUTEX;
+    let ready = move |m: &Machine| sync::mutex_is_free(m, mx) && state_word(m, st) & (READY | DEFERRED) != 0;
+    if !thread::wait_until_held(m, "a std::future result", ready, move |m| sync::mutex_holder_thread(m, mx)) {
+        return;
+    }
+    if state_word(m, st) & READY == 0 {
+        run_deferred(m, st);
+    }
+    m.mem_mut().write_u32(this, 0);
+    if m.mem().read_u32(st + EXCEPTION) != 0 {
+        rethrow_then(m, st + EXCEPTION, move |m| release_shared(m, st));
+    }
+    release_shared(m, st);
+}
+
 fn future_dtor(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     let st = m.mem().read_u32(this);
@@ -281,6 +314,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__117__assoc_sub_state4waitEv", state_wait),
     ("__ZNSt3__117__assoc_sub_state10__sub_waitERNS_11unique_lockINS_5mutexEEE", state_sub_wait),
     ("__ZNSt3__117__assoc_sub_state9__executeEv", state_execute),
+    ("__ZNSt3__117__assoc_sub_state13set_exceptionESt13exception_ptr", state_set_exception),
     ("__ZNSt3__117promiseIvEC1Ev", promise_ctor),
     ("__ZNSt3__117promiseIvEC2Ev", promise_ctor),
     ("__ZNSt3__117promiseIvED1Ev", promise_dtor),
@@ -291,6 +325,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__17promiseIvED2Ev", promise_dtor),
     ("__ZNSt3__17promiseIvE10get_futureEv", promise_get_future),
     ("__ZNSt3__17promiseIvE9set_valueEv", promise_set_value),
+    ("__ZNSt3__16futureIvE3getEv", future_get),
     ("__ZNSt3__16futureIvED1Ev", future_dtor),
     ("__ZNSt3__16futureIvED2Ev", future_dtor),
 ];
@@ -319,6 +354,44 @@ mod tests {
         b.call_u32("__ZNSt3__117__assoc_sub_state4waitEv", &[st]);
         b.call_u32("__ZNSt3__16futureIvED1Ev", &[f]);
         assert_eq!(b.read_u32(st + OWNERS), 0);
+        b.call_u32("__ZNSt3__17promiseIvED1Ev", &[p]);
+    }
+
+    #[test]
+    fn future_get_consumes_the_state_and_set_exception_stores_a_copy() {
+        let mut b = Bench::new();
+        let p = b.alloc(4);
+        b.call_u32("__ZNSt3__17promiseIvEC1Ev", &[p]);
+        let st = b.read_u32(p);
+        let f = b.alloc(4);
+        b.call_u32("__ZNSt3__17promiseIvE10get_futureEv", &[f, p]);
+        b.call_u32("__ZNSt3__17promiseIvE9set_valueEv", &[p]);
+        b.call_u32("__ZNSt3__16futureIvE3getEv", &[f]);
+        assert_eq!(b.read_u32(f), 0);
+        assert_eq!(b.read_u32(st + OWNERS), 0);
+        b.call_u32("__ZNSt3__16futureIvED1Ev", &[f]);
+        assert_eq!(b.read_u32(st + OWNERS), 0);
+        b.call_u32("__ZNSt3__17promiseIvED1Ev", &[p]);
+
+        let p = b.alloc(4);
+        b.call_u32("__ZNSt3__17promiseIvEC1Ev", &[p]);
+        let st = b.read_u32(p);
+        let obj = b.alloc(8);
+        super::super::except::construct_with_message(&mut b.m, obj, "St13runtime_error", b"boom");
+        let ti = type_info(&mut b.m, "St13runtime_error");
+        let vt = std_vtable(&mut b.m, "St13runtime_error");
+        let d1 = b.read_u32(vt + 8);
+        let e = make_exception_ptr(&mut b.m, obj, ti, d1);
+        let ep = b.alloc(4);
+        b.m.mem_mut().write_u32(ep, e);
+        b.call_u32("__ZNSt3__117__assoc_sub_state13set_exceptionESt13exception_ptr", &[st, ep]);
+        assert_eq!(b.read_u32(st + EXCEPTION), obj);
+        assert_eq!(b.read_u32(st + STATE), READY);
+        b.call_u32("__ZNSt13exception_ptrD1Ev", &[ep]);
+        assert_eq!(b.read_u32(ep), 0);
+        assert_eq!(b.read_u32(st + EXCEPTION), obj);
+        let what = b.read_u32(obj + 4);
+        assert_eq!(b.read_cstr(what), "boom");
         b.call_u32("__ZNSt3__17promiseIvED1Ev", &[p]);
     }
 }

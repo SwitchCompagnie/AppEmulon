@@ -71,6 +71,14 @@ fn objc_autorelease(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn objc_root_autorelease(m: &mut Machine) {
+    let (obj,): (Id,) = m.args();
+    if obj != NIL {
+        super::raw_autorelease(m, obj);
+    }
+    m.ret_u32(obj);
+}
+
 fn objc_retain_autorelease(m: &mut Machine) {
     let (obj,): (Id,) = m.args();
     let r = retain(m, obj);
@@ -778,6 +786,14 @@ fn destruct_instance(m: &mut Machine) {
     m.ret_u32(obj);
 }
 
+fn object_dispose(m: &mut Machine) {
+    let (obj,): (Id,) = m.args();
+    if obj != NIL {
+        super::free_object(m, obj);
+    }
+    m.ret_u32(NIL);
+}
+
 fn class_get_instance_size(m: &mut Machine) {
     let (cls,): (Class,) = m.args();
     let r = m.objc.classes.get(&cls).map(|c| c.instance_size).unwrap_or(0);
@@ -1393,6 +1409,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_objc_retain", objc_retain),
     ("_objc_release", objc_release),
     ("_objc_autorelease", objc_autorelease),
+    ("__objc_rootAutorelease", objc_root_autorelease),
     ("_objc_retainAutorelease", objc_retain_autorelease),
     ("_objc_autoreleaseReturnValue", objc_autorelease),
     ("_objc_retainAutoreleaseReturnValue", objc_retain_autorelease),
@@ -1459,6 +1476,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_class_createInstance", class_create_instance),
     ("_objc_constructInstance", construct_instance),
     ("_objc_destructInstance", destruct_instance),
+    ("_object_dispose", object_dispose),
     ("_sel_registerName", sel_register_name),
     ("_sel_getUid", sel_register_name),
     ("_class_respondsToSelector", class_responds_to_selector),
@@ -1548,6 +1566,29 @@ mod tests {
         assert_eq!(b.call_u32("_class_getSuperclass", &[rcls]), base);
         let obj = b.call_u32("_class_createInstance", &[rcls, 0]);
         assert_eq!(b.call_u32("_object_getClass", &[obj]), rcls);
+    }
+
+    #[test]
+    fn root_autorelease_and_object_dispose() {
+        let mut b = Bench::new();
+        let name = b.cstr("NSObject");
+        let cls = b.call_u32("_objc_getClass", &[name]);
+        let pool = b.call_u32("_objc_autoreleasePoolPush", &[]);
+        let obj = b.call_u32("_class_createInstance", &[cls, 0]);
+        assert_eq!(b.call_u32("__objc_rootAutorelease", &[obj]), obj);
+        assert_eq!(b.call_u32("__objc_rootAutorelease", &[0]), 0);
+        assert_eq!(super::super::retain_count(&b.m, obj), 1);
+        b.call_u32("_objc_autoreleasePoolPop", &[pool]);
+        assert_eq!(super::super::retain_count(&b.m, obj), u32::MAX);
+
+        let obj = b.call_u32("_class_createInstance", &[cls, 0]);
+        let slot = b.alloc(4);
+        b.call_u32("_objc_initWeak", &[slot, obj]);
+        assert_eq!(b.read_u32(slot), obj);
+        assert_eq!(b.call_u32("_object_dispose", &[obj]), 0);
+        assert_eq!(b.read_u32(slot), 0);
+        assert_eq!(super::super::retain_count(&b.m, obj), u32::MAX);
+        assert_eq!(b.call_u32("_object_dispose", &[0]), 0);
     }
 
     #[test]

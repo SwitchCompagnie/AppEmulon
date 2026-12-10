@@ -47,6 +47,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFStringGetTypeID", string_type_id),
     ("_CFCopyDescription", copy_description),
     ("_CFDateGetTypeID", date_type_id),
+    ("_CFErrorGetTypeID", error_type_id),
 ];
 
 fn make_collectable(m: &mut Machine) {
@@ -186,6 +187,10 @@ fn number_type_id(m: &mut Machine) {
 
 fn string_type_id(m: &mut Machine) {
     m.ret_u32(T_STRING);
+}
+
+fn error_type_id(m: &mut Machine) {
+    m.ret_u32(T_ERROR);
 }
 
 fn copy_description(m: &mut Machine) {

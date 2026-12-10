@@ -29,6 +29,41 @@ pub struct Source {
     level: u32,
     #[serde(default)]
     vnode: Option<Vnode>,
+    #[serde(default)]
+    kind: Option<SourceType>,
+    #[serde(default)]
+    pending: u32,
+    #[serde(default)]
+    armed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum SourceType {
+    DataAdd,
+    DataOr,
+    Signal,
+    Proc,
+    MachRecv,
+    MachSend,
+    MemoryPressure,
+}
+
+const NSIG: u32 = 32;
+const PROC_EVENTS: u32 = 0x8000_0000 | 0x4000_0000 | 0x2000_0000 | 0x1000_0000 | 0x0800_0000;
+const MACH_SEND_DEAD: u32 = 0x1;
+const MEMORYPRESSURE_EVENTS: u32 = 0x1 | 0x2 | 0x4;
+
+impl SourceType {
+    fn accepts(self, handle: u32, mask: u32) -> bool {
+        match self {
+            SourceType::DataAdd | SourceType::DataOr => handle == 0 && mask == 0,
+            SourceType::Signal => handle < NSIG && mask == 0,
+            SourceType::Proc => mask & !PROC_EVENTS == 0,
+            SourceType::MachRecv => mask == 0,
+            SourceType::MachSend => mask & !MACH_SEND_DEAD == 0,
+            SourceType::MemoryPressure => mask & !MEMORYPRESSURE_EVENTS == 0,
+        }
+    }
 }
 
 pub const VNODE_DELETE: u32 = 0x1;
@@ -229,6 +264,14 @@ pub struct DispatchState {
     pub sync_returns: HashMap<u32, Vec<(GuestPtr, Option<GuestPtr>)>>,
     #[serde(default)]
     pub idle_workers: Vec<u32>,
+    #[serde(default)]
+    pub source_types: HashMap<GuestPtr, SourceType>,
+    #[serde(default)]
+    pub source_fire: GuestPtr,
+    #[serde(default)]
+    pub source_done: GuestPtr,
+    #[serde(default)]
+    pub source_returns: HashMap<u32, Vec<(GuestPtr, GuestPtr, GuestPtr)>>,
 }
 
 fn tag(m: &mut Machine, p: GuestPtr, class: &str) {
@@ -1143,11 +1186,56 @@ fn vnode_type(m: &mut Machine) -> GuestPtr {
     m.fw.libc.dispatch.vnode_type
 }
 
+fn source_type(m: &mut Machine, kind: SourceType) -> GuestPtr {
+    if let Some(p) = m.fw.libc.dispatch.source_types.iter().find(|(_, k)| **k == kind).map(|(p, _)| *p) {
+        return p;
+    }
+    let p = m.alloc_static(16);
+    m.mem_mut().fill(p, 0, 16);
+    m.fw.libc.dispatch.source_types.insert(p, kind);
+    p
+}
+
+fn data_add_type(m: &mut Machine) -> GuestPtr {
+    source_type(m, SourceType::DataAdd)
+}
+
+fn data_or_type(m: &mut Machine) -> GuestPtr {
+    source_type(m, SourceType::DataOr)
+}
+
+fn signal_type(m: &mut Machine) -> GuestPtr {
+    source_type(m, SourceType::Signal)
+}
+
+fn proc_type(m: &mut Machine) -> GuestPtr {
+    source_type(m, SourceType::Proc)
+}
+
+fn mach_recv_type(m: &mut Machine) -> GuestPtr {
+    source_type(m, SourceType::MachRecv)
+}
+
+fn mach_send_type(m: &mut Machine) -> GuestPtr {
+    source_type(m, SourceType::MachSend)
+}
+
+fn memorypressure_type(m: &mut Machine) -> GuestPtr {
+    source_type(m, SourceType::MemoryPressure)
+}
+
 fn source_create(m: &mut Machine) {
     let (ty, handle, mask, q): (GuestPtr, u32, u32, GuestPtr) = m.args();
     let d = &m.fw.libc.dispatch;
     let mut vnode = None;
-    let descriptor = if ty != 0 && ty == d.vnode_type {
+    let kind = if ty == 0 { None } else { d.source_types.get(&ty).copied() };
+    let descriptor = if let Some(k) = kind {
+        if !k.accepts(handle, mask) {
+            m.ret_u32(0);
+            return;
+        }
+        None
+    } else if ty != 0 && ty == d.vnode_type {
         let fd = handle as i32;
         let valid = VNODE_DELETE | VNODE_WRITE | VNODE_EXTEND | VNODE_ATTRIB | VNODE_LINK | VNODE_RENAME | VNODE_REVOKE | VNODE_FUNLOCK;
         if mask & !valid != 0 || !m.fw.libc.fds.contains_key(&fd) {
@@ -1166,7 +1254,7 @@ fn source_create(m: &mut Machine) {
     } else if ty != 0 && ty == d.write_type {
         Some((DescriptorEvent::Write, handle as i32))
     } else {
-        m.crash(&format!("dispatch_source_create with source type {ty:#x} (only TIMER, READ, WRITE and VNODE sources are implemented)"));
+        m.crash(&format!("dispatch_source_create with {ty:#x}, which is not a dispatch source type"));
     };
     if let Some((_, fd)) = descriptor {
         if !m.fw.libc.fds.contains_key(&fd) {
@@ -1190,12 +1278,12 @@ fn source_create(m: &mut Machine) {
     let s = m.alloc_static(16);
     m.mem_mut().fill(s, 0, 16);
     tag(m, s, "OS_dispatch_source");
-    m.fw.libc.dispatch.sources.insert(s, Source { queue: q, handler: 0, next_fire: None, interval: None, suspended: 1, cancelled: false, refcount: 1, cancel_handler: 0, data: 0, descriptor, level: 0, vnode });
+    m.fw.libc.dispatch.sources.insert(s, Source { queue: q, handler: 0, next_fire: None, interval: None, suspended: 1, cancelled: false, refcount: 1, cancel_handler: 0, data: 0, descriptor, level: 0, vnode, kind, pending: 0, armed: false });
     m.ret_u32(s);
 }
 
 pub fn is_timer_source(m: &Machine, s: GuestPtr) -> bool {
-    m.fw.libc.dispatch.sources.get(&s).is_some_and(|x| x.descriptor.is_none())
+    m.fw.libc.dispatch.sources.get(&s).is_some_and(|x| x.descriptor.is_none() && x.vnode.is_none() && x.kind.is_none())
 }
 
 pub fn timer_next_fire(m: &Machine, s: GuestPtr) -> Option<f64> {
@@ -1245,6 +1333,83 @@ fn source_cancel(m: &mut Machine) {
     }
 }
 
+fn source_merge_data(m: &mut Machine) {
+    let (s, value): (GuestPtr, u32) = m.args();
+    let Some((kind, pending, cancelled)) = m.fw.libc.dispatch.sources.get(&s).map(|x| (x.kind, x.pending, x.cancelled)) else {
+        m.crash(&format!("dispatch_source_merge_data called with {s:#x}, which is not a dispatch source"));
+    };
+    let merged = match kind {
+        Some(SourceType::DataAdd) => pending.wrapping_add(value),
+        Some(SourceType::DataOr) => pending | value,
+        _ => m.crash("dispatch_source_merge_data called on a source that is not of type DATA_ADD or DATA_OR"),
+    };
+    if cancelled {
+        return;
+    }
+    if let Some(x) = m.fw.libc.dispatch.sources.get_mut(&s) {
+        x.pending = merged;
+    }
+    arm_data_source(m, s);
+}
+
+fn arm_data_source(m: &mut Machine, s: GuestPtr) {
+    let q = match m.fw.libc.dispatch.sources.get_mut(&s) {
+        Some(x) if !x.armed && !x.cancelled && x.suspended == 0 && x.pending != 0 => {
+            x.armed = true;
+            x.queue
+        }
+        _ => return,
+    };
+    if m.fw.libc.dispatch.source_fire == 0 {
+        m.fw.libc.dispatch.source_fire = host_fn_trampoline(m, "<dispatch data source event>", data_source_fire);
+    }
+    let fire = m.fw.libc.dispatch.source_fire;
+    retain_obj(m, s);
+    enqueue(m, q, Work::Function(fire, s));
+}
+
+fn data_source_fire(m: &mut Machine) {
+    let (s,): (GuestPtr,) = m.args();
+    let handler = match m.fw.libc.dispatch.sources.get_mut(&s) {
+        Some(x) => {
+            x.armed = false;
+            if x.cancelled || x.suspended > 0 || x.pending == 0 {
+                0
+            } else {
+                x.data = std::mem::take(&mut x.pending);
+                x.handler
+            }
+        }
+        None => 0,
+    };
+    if handler == 0 {
+        release_obj(m, s);
+        return;
+    }
+    if m.fw.libc.dispatch.source_done == 0 {
+        m.fw.libc.dispatch.source_done = host_fn_trampoline(m, "<dispatch data source handler done>", data_source_done);
+    }
+    let b = copy_block(m, handler);
+    let tid = thread::current_id(m);
+    let lr = m.cpu.lr();
+    m.fw.libc.dispatch.source_returns.entry(tid).or_default().push((lr, b, s));
+    let done = m.fw.libc.dispatch.source_done;
+    let invoke = m.mem().read_u32(b + 12);
+    m.cpu.set_reg(14, done);
+    m.cpu.set_reg(0, b);
+    m.cpu.set_pc_with_thumb(invoke);
+}
+
+fn data_source_done(m: &mut Machine) {
+    let tid = thread::current_id(m);
+    let Some((lr, b, s)) = m.fw.libc.dispatch.source_returns.get_mut(&tid).and_then(|v| v.pop()) else {
+        m.crash("dispatch data source handler returned without a pending event");
+    };
+    release_block(m, b);
+    release_obj(m, s);
+    m.cpu.set_pc_with_thumb(lr);
+}
+
 fn source_testcancel(m: &mut Machine) {
     let (s,): (GuestPtr,) = m.args();
     let Some(cancelled) = m.fw.libc.dispatch.sources.get(&s).map(|x| x.cancelled) else {
@@ -1269,6 +1434,9 @@ fn dispatch_resume(m: &mut Machine) {
             m.crash("dispatch_resume on a dispatch source that is not suspended (over-resume)");
         }
         x.suspended -= 1;
+        if x.suspended == 0 {
+            arm_data_source(m, o);
+        }
         return;
     }
     let left = match m.fw.libc.dispatch.suspended.get_mut(&o) {
@@ -1455,6 +1623,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_dispatch_get_specific", get_specific),
     ("_dispatch_once_f", dispatch_once_f),
     ("_dispatch_source_get_data", source_get_data),
+    ("_dispatch_source_merge_data", source_merge_data),
     ("_dispatch_source_set_cancel_handler", source_set_cancel_handler),
 ];
 
@@ -1464,6 +1633,13 @@ pub const DATA: &[(&str, crate::frameworks::DataFn)] = &[
     ("__dispatch_source_type_read", read_type),
     ("__dispatch_source_type_write", write_type),
     ("__dispatch_source_type_vnode", vnode_type),
+    ("__dispatch_source_type_data_add", data_add_type),
+    ("__dispatch_source_type_data_or", data_or_type),
+    ("__dispatch_source_type_signal", signal_type),
+    ("__dispatch_source_type_proc", proc_type),
+    ("__dispatch_source_type_mach_recv", mach_recv_type),
+    ("__dispatch_source_type_mach_send", mach_send_type),
+    ("__dispatch_source_type_memorypressure", memorypressure_type),
     ("__dispatch_queue_attr_concurrent", queue_attr_concurrent),
 ];
 
@@ -1528,5 +1704,161 @@ mod pool_tests {
         settle(&mut b, 2);
         assert_eq!(RAN_ON.with(|r| r.borrow().clone()), vec![first, first]);
         assert_eq!(b.m.threads.list.iter().filter(|t| !t.finished).count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use crate::dyld::{host_fn_trampoline, resolve_symbol};
+    use crate::testbench::Bench;
+    use crate::{thread, HostFn, Machine};
+    use appemulon_cpu::GuestPtr;
+    use std::cell::RefCell;
+
+    const CANCELLED: u32 = u32::MAX;
+
+    thread_local! {
+        static SEEN: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn record_data(m: &mut Machine) {
+        let (block,): (GuestPtr,) = m.args();
+        let s = m.mem().read_u32(block + 20);
+        let f = resolve_symbol(m, "_dispatch_source_get_data").unwrap_or_else(|e| panic!("get_data: {e}"));
+        let d = m.call_guest(f, &[s]).0;
+        SEEN.with(|v| v.borrow_mut().push(d));
+    }
+
+    fn record_cancel(_m: &mut Machine) {
+        SEEN.with(|v| v.borrow_mut().push(CANCELLED));
+    }
+
+    fn block(b: &mut Bench, name: &'static str, f: HostFn, s: GuestPtr) -> GuestPtr {
+        let invoke = host_fn_trampoline(&mut b.m, name, f);
+        let desc = b.alloc(8);
+        b.write(desc, &[0, 0, 0, 0, 24, 0, 0, 0]);
+        let blk = b.alloc(24);
+        let words = [0u32, 1 << 28, 0, invoke, desc, s];
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        b.write(blk, &bytes);
+        blk
+    }
+
+    fn data_sym(b: &mut Bench, sym: &str) -> GuestPtr {
+        resolve_symbol(&mut b.m, sym).unwrap_or_else(|e| panic!("{sym}: {e}"))
+    }
+
+    fn seen() -> Vec<u32> {
+        SEEN.with(|v| v.borrow().clone())
+    }
+
+    fn drain(b: &mut Bench) {
+        crate::foundation::runloop::run_due(&mut b.m);
+    }
+
+    #[test]
+    fn data_sources_coalesce_merged_values_until_the_handler_runs() {
+        let mut b = Bench::new();
+        SEEN.with(|v| v.borrow_mut().clear());
+        let q = data_sym(&mut b, "__dispatch_main_q");
+        let add = data_sym(&mut b, "__dispatch_source_type_data_add");
+        assert_eq!(b.call_u32("_dispatch_source_create", &[add, 1, 0, q]), 0);
+        assert_eq!(b.call_u32("_dispatch_source_create", &[add, 0, 1, q]), 0);
+        let s = b.call_u32("_dispatch_source_create", &[add, 0, 0, q]);
+        assert_ne!(s, 0);
+        let h = block(&mut b, "<test data handler>", record_data, s);
+        b.call_u32("_dispatch_source_set_event_handler", &[s, h]);
+        b.call_u32("_dispatch_source_merge_data", &[s, 3]);
+        b.call_u32("_dispatch_source_merge_data", &[s, 4]);
+        drain(&mut b);
+        assert!(seen().is_empty());
+        b.call_u32("_dispatch_resume", &[s]);
+        b.call_u32("_dispatch_source_merge_data", &[s, 5]);
+        drain(&mut b);
+        assert_eq!(seen(), vec![12]);
+        b.call_u32("_dispatch_source_merge_data", &[s, 0]);
+        drain(&mut b);
+        assert_eq!(seen(), vec![12]);
+        b.call_u32("_dispatch_source_merge_data", &[s, 1]);
+        drain(&mut b);
+        assert_eq!(seen(), vec![12, 1]);
+        assert_eq!(b.call_u32("_dispatch_source_get_data", &[s]), 1);
+        b.call_u32("_dispatch_source_cancel", &[s]);
+        b.call_u32("_dispatch_source_merge_data", &[s, 9]);
+        drain(&mut b);
+        assert_eq!(seen(), vec![12, 1]);
+        b.call_u32("_dispatch_release", &[s]);
+
+        let or = data_sym(&mut b, "__dispatch_source_type_data_or");
+        let s = b.call_u32("_dispatch_source_create", &[or, 0, 0, q]);
+        let h = block(&mut b, "<test data handler>", record_data, s);
+        b.call_u32("_dispatch_source_set_event_handler", &[s, h]);
+        b.call_u32("_dispatch_resume", &[s]);
+        b.call_u32("_dispatch_source_merge_data", &[s, 0x1]);
+        b.call_u32("_dispatch_source_merge_data", &[s, 0x4]);
+        b.call_u32("_dispatch_source_merge_data", &[s, 0x1]);
+        drain(&mut b);
+        assert_eq!(seen(), vec![12, 1, 0x5]);
+    }
+
+    #[test]
+    fn data_source_handler_runs_on_a_worker_queue() {
+        let mut b = Bench::new();
+        SEEN.with(|v| v.borrow_mut().clear());
+        let label = b.cstr("bench.source");
+        let q = b.call_u32("_dispatch_queue_create", &[label, 0]);
+        let add = data_sym(&mut b, "__dispatch_source_type_data_add");
+        let s = b.call_u32("_dispatch_source_create", &[add, 0, 0, q]);
+        let h = block(&mut b, "<test data handler>", record_data, s);
+        b.call_u32("_dispatch_source_set_event_handler", &[s, h]);
+        b.call_u32("_dispatch_resume", &[s]);
+        b.call_u32("_dispatch_suspend", &[q]);
+        b.call_u32("_dispatch_source_merge_data", &[s, 2]);
+        b.call_u32("_dispatch_source_merge_data", &[s, 40]);
+        b.call_u32("_dispatch_resume", &[q]);
+        for _ in 0..100 {
+            if !seen().is_empty() && b.m.threads.list.iter().all(|t| t.pooled || t.finished) {
+                break;
+            }
+            thread::run_ready_threads(&mut b.m);
+        }
+        assert_eq!(seen(), vec![42]);
+        assert!(b.m.fw.libc.dispatch.source_returns.values().all(|v| v.is_empty()));
+    }
+
+    #[test]
+    fn system_event_sources_validate_arguments_and_only_run_their_cancel_handler() {
+        let mut b = Bench::new();
+        SEEN.with(|v| v.borrow_mut().clear());
+        let q = data_sym(&mut b, "__dispatch_main_q");
+        let cases = [
+            ("__dispatch_source_type_signal", 30, 0, (32, 0)),
+            ("__dispatch_source_type_proc", 1, 0x8000_0000, (1, 0x1)),
+            ("__dispatch_source_type_mach_recv", 0x103, 0, (0x103, 0x1)),
+            ("__dispatch_source_type_mach_send", 0x103, 0x1, (0x103, 0x4)),
+            ("__dispatch_source_type_memorypressure", 0, 0x7, (0, 0x8)),
+        ];
+        for (sym, handle, mask, (bad_handle, bad_mask)) in cases {
+            let ty = data_sym(&mut b, sym);
+            assert_eq!(b.call_u32("_dispatch_source_create", &[ty, bad_handle, bad_mask, q]), 0, "{sym}");
+            let s = b.call_u32("_dispatch_source_create", &[ty, handle, mask, q]);
+            assert_ne!(s, 0, "{sym}");
+            let h = block(&mut b, "<test data handler>", record_data, s);
+            let c = block(&mut b, "<test cancel handler>", record_cancel, s);
+            b.call_u32("_dispatch_source_set_event_handler", &[s, h]);
+            b.call_u32("_dispatch_source_set_cancel_handler", &[s, c]);
+            b.call_u32("_dispatch_resume", &[s]);
+            super::pump(&mut b.m);
+            drain(&mut b);
+            assert!(seen().is_empty(), "{sym}");
+            assert!(!super::is_timer_source(&b.m, s), "{sym}");
+            assert_eq!(b.call_u32("_dispatch_source_testcancel", &[s]), 0);
+            b.call_u32("_dispatch_source_cancel", &[s]);
+            assert_eq!(b.call_u32("_dispatch_source_testcancel", &[s]), 1);
+            drain(&mut b);
+            assert_eq!(seen(), vec![CANCELLED], "{sym}");
+            b.call_u32("_dispatch_release", &[s]);
+            SEEN.with(|v| v.borrow_mut().clear());
+        }
     }
 }

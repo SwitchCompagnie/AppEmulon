@@ -76,6 +76,22 @@ fn string_find(m: &mut Machine) {
     }
 }
 
+fn string_find_with_options(m: &mut Machine) {
+    let (s, find, loc, len, opts, result): (Id, Id, u32, u32, u32, GuestPtr) = m.args();
+    let found = m.heap.alloc(8);
+    let sel = objc::sel(m, "rangeOfString:options:range:");
+    objc::msg_send_stret(m, found, s, sel, &[find, opts, loc, len]);
+    let at = m.mem().read_u32(found);
+    let n = m.mem().read_u32(found + 4);
+    m.heap.free(found);
+    let hit = at != i32::MAX as u32;
+    if hit && result != 0 {
+        m.mem_mut().write_u32(result, at);
+        m.mem_mut().write_u32(result + 4, n);
+    }
+    m.ret_bool(hit);
+}
+
 fn string_find_and_replace(m: &mut Machine) {
     let (s, find, replacement, loc, len, opts): (Id, Id, Id, u32, u32, u32) = m.args();
     let r = msg(m, s, "replaceOccurrencesOfString:withString:options:range:", &[find, replacement, opts, loc, len]);
@@ -298,6 +314,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CFStringGetCharacterAtIndex", string_get_character_at_index),
     ("_CFStringGetIntValue", string_get_int_value),
     ("_CFStringFind", string_find),
+    ("_CFStringFindWithOptions", string_find_with_options),
     ("_CFStringFindAndReplace", string_find_and_replace),
     ("_CFStringCreateArrayBySeparatingStrings", string_create_array_by_separating),
     ("_CFStringCreateCopy", string_create_copy),
@@ -704,4 +721,30 @@ fn string_set_external_chars(m: &mut Machine) {
     let t = new_string(m, &text);
     msg(m, s, "setString:", &[t]);
     objc::release(m, t);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn find_with_options_searches_inside_the_range() {
+        let mut b = Bench::new();
+        let s = b.string("Hello hello HELLO");
+        let find = b.string("hello");
+        let result = b.alloc(8);
+        b.m.mem_mut().write_u32(result, 77);
+        b.m.mem_mut().write_u32(result + 4, 77);
+        let f = "_CFStringFindWithOptions";
+        assert_eq!(b.call_u32(f, &[s, find, 0, 17, 0, result]) & 0xff, 1);
+        assert_eq!((b.read_u32(result), b.read_u32(result + 4)), (6, 5));
+        assert_eq!(b.call_u32(f, &[s, find, 7, 10, 0, result]) & 0xff, 0);
+        assert_eq!((b.read_u32(result), b.read_u32(result + 4)), (6, 5));
+        assert_eq!(b.call_u32(f, &[s, find, 7, 10, 1, result]) & 0xff, 1);
+        assert_eq!(b.read_u32(result), 12);
+        assert_eq!(b.call_u32(f, &[s, find, 0, 17, 1 | 4, result]) & 0xff, 1);
+        assert_eq!(b.read_u32(result), 12);
+        assert_eq!(b.call_u32(f, &[s, find, 1, 16, 1 | 8, result]) & 0xff, 0);
+        assert_eq!(b.call_u32(f, &[s, find, 0, 17, 1 | 8, 0]) & 0xff, 1);
+    }
 }

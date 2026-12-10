@@ -16,14 +16,19 @@ const TI_DO_MESSAGE: &str = "NSt3__112__do_messageE";
 const TI_GENERIC: &str = "NSt3__124__generic_error_categoryE";
 const TI_SYSTEM: &str = "NSt3__123__system_error_categoryE";
 const TI_FUTURE: &str = "NSt3__123__future_error_categoryE";
+const TI_IOSTREAM: &str = "NSt3__119__iostream_categoryE";
 pub const TI_SYSTEM_ERROR: &str = "NSt3__112system_errorE";
 pub const TI_FUTURE_ERROR: &str = "NSt3__112future_errorE";
+pub const TI_IOS_FAILURE: &str = "NSt3__18ios_base7failureE";
+const IO_ERRC_STREAM: i32 = 1;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct State {
     generic: GuestPtr,
     system: GuestPtr,
     future: GuestPtr,
+    #[serde(default)]
+    iostream: GuestPtr,
     names: HashMap<String, GuestPtr>,
 }
 
@@ -32,6 +37,7 @@ pub enum Category {
     Generic,
     System,
     Future,
+    Iostream,
 }
 
 pub fn type_info_shape(key: &str) -> Option<(&'static str, Vec<(&'static str, i32)>, u32)> {
@@ -40,8 +46,10 @@ pub fn type_info_shape(key: &str) -> Option<(&'static str, Vec<(&'static str, i3
         TI_DO_MESSAGE => ("si", vec![(TI_CATEGORY, 0)], 0),
         TI_GENERIC | TI_SYSTEM => ("si", vec![(TI_DO_MESSAGE, 0)], 0),
         TI_FUTURE => ("si", vec![(TI_CATEGORY, 0)], 0),
+        TI_IOSTREAM => ("si", vec![(TI_DO_MESSAGE, 0)], 0),
         TI_SYSTEM_ERROR => ("si", vec![("St13runtime_error", 0)], 0),
         TI_FUTURE_ERROR => ("si", vec![("St11logic_error", 0)], 0),
+        TI_IOS_FAILURE => ("si", vec![(TI_SYSTEM_ERROR, 0)], 0),
         _ => return None,
     };
     Some(r)
@@ -62,6 +70,7 @@ fn stored(m: &mut Machine, c: Category) -> &mut GuestPtr {
         Category::Generic => &mut s.generic,
         Category::System => &mut s.system,
         Category::Future => &mut s.future,
+        Category::Iostream => &mut s.iostream,
     }
 }
 
@@ -88,6 +97,12 @@ pub fn category(m: &mut Machine, c: Category) -> GuestPtr {
             ("std::__1::__future_error_category::name()", future_name),
             ("std::__1::error_category::default_error_condition(int)", base_default_condition),
             ("std::__1::__future_error_category::message(int)", future_message),
+        ),
+        Category::Iostream => (
+            TI_IOSTREAM,
+            ("std::__1::__iostream_category::name()", iostream_name),
+            ("std::__1::error_category::default_error_condition(int)", base_default_condition),
+            ("std::__1::__iostream_category::message(int)", iostream_message),
         ),
     };
     let ti = type_info(m, ti_key);
@@ -143,6 +158,11 @@ fn future_name(m: &mut Machine) {
     m.ret_u32(p);
 }
 
+fn iostream_name(m: &mut Machine) {
+    let p = static_name(m, "iostream");
+    m.ret_u32(p);
+}
+
 pub fn errno_message(e: i32) -> String {
     let t = crate::libc::string::strerror_text(e);
     if t == "Unknown error" {
@@ -177,6 +197,12 @@ pub fn future_text(ev: i32) -> &'static str {
 fn future_message(m: &mut Machine) {
     let (dest, _this, ev): (GuestPtr, GuestPtr, i32) = m.args();
     libcxx::construct(m, dest, future_text(ev).as_bytes());
+}
+
+fn iostream_message(m: &mut Machine) {
+    let (dest, _this, ev): (GuestPtr, GuestPtr, i32) = m.args();
+    let text = if ev != IO_ERRC_STREAM && ev <= ELAST { errno_message(ev) } else { "unspecified iostream_category error".to_string() };
+    libcxx::construct(m, dest, text.as_bytes());
 }
 
 fn write_condition(m: &mut Machine, dest: GuestPtr, ev: i32, cat: GuestPtr) {
@@ -316,6 +342,14 @@ pub fn throw_future_error(m: &mut Machine, errc: i32) -> ! {
     throw_error(m, TI_FUTURE_ERROR, |m, obj| construct_future_error(m, obj, errc, cat))
 }
 
+pub fn throw_ios_failure(m: &mut Machine, what_arg: &[u8]) -> ! {
+    let cat = category(m, Category::Iostream);
+    throw_error(m, TI_IOS_FAILURE, |m, obj| {
+        let what = system_error_what(m, IO_ERRC_STREAM, cat, what_arg);
+        construct_error(m, obj, TI_IOS_FAILURE, IO_ERRC_STREAM, cat, &what);
+    })
+}
+
 fn future_error_ctor(m: &mut Machine) {
     let (this, value, cat): (GuestPtr, i32, GuestPtr) = m.args();
     construct_future_error(m, this, value, cat);
@@ -332,6 +366,10 @@ fn ti_system_error(m: &mut Machine) -> GuestPtr {
 
 fn ti_future_error(m: &mut Machine) -> GuestPtr {
     type_info(m, TI_FUTURE_ERROR)
+}
+
+fn ti_ios_failure(m: &mut Machine) -> GuestPtr {
+    type_info(m, TI_IOS_FAILURE)
 }
 
 fn vt_system_error(m: &mut Machine) -> GuestPtr {
@@ -369,6 +407,7 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__ZTINSt3__114error_categoryE", ti_category),
     ("__ZTINSt3__112system_errorE", ti_system_error),
     ("__ZTINSt3__112future_errorE", ti_future_error),
+    ("__ZTINSt3__18ios_base7failureE", ti_ios_failure),
     ("__ZTVNSt3__112system_errorE", vt_system_error),
     ("__ZTVNSt3__112future_errorE", vt_future_error),
 ];

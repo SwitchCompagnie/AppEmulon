@@ -143,6 +143,31 @@ fn to_string_f64(m: &mut Machine) {
     construct(m, dest, format!("{v:.6}").as_bytes());
 }
 
+fn construct_wide_text(m: &mut Machine, dest: GuestPtr, text: &str) {
+    let units: Vec<u32> = text.chars().map(|c| c as u32).collect();
+    construct_wide(m, dest, &units);
+}
+
+fn to_wstring_i32(m: &mut Machine) {
+    let (dest, v): (GuestPtr, i32) = m.args();
+    construct_wide_text(m, dest, &v.to_string());
+}
+
+fn to_wstring_u32(m: &mut Machine) {
+    let (dest, v): (GuestPtr, u32) = m.args();
+    construct_wide_text(m, dest, &v.to_string());
+}
+
+fn to_wstring_i64(m: &mut Machine) {
+    let (dest, v): (GuestPtr, i64) = m.args();
+    construct_wide_text(m, dest, &v.to_string());
+}
+
+fn to_wstring_u64(m: &mut Machine) {
+    let (dest, v): (GuestPtr, u64) = m.args();
+    construct_wide_text(m, dest, &v.to_string());
+}
+
 fn parse_unsigned(m: &mut Machine, s: GuestPtr, idx: GuestPtr, base: i32, max: u64, func: &str) -> u64 {
     let text = String::from_utf8_lossy(&contents(m, s)).into_owned();
     let trimmed = text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
@@ -403,6 +428,18 @@ fn s_compare_sub_buf(m: &mut Machine, w: u32) {
     let n1 = n1.min(i.size - pos);
     let r = compare_units(m, i.data + pos * w, n1, p, n2, w);
     m.ret_i32(r);
+}
+
+fn s_copy(m: &mut Machine, w: u32) {
+    let (s, dest, n, pos): (GuestPtr, GuestPtr, u32, u32) = m.args();
+    let i = info(m, s, w);
+    if pos > i.size {
+        out_of_range(m);
+    }
+    let len = n.min(i.size - pos);
+    let units = raw(m, i.data + pos * w, len, w);
+    m.mem_mut().write_bytes(dest, &units);
+    m.ret_u32(len);
 }
 
 fn c_at(m: &mut Machine) {
@@ -727,7 +764,8 @@ both!(c_find, w_find, s_find);
 both!(c_rfind, w_rfind, s_rfind);
 both!(c_compare_cstr, w_compare_cstr, s_compare_cstr);
 narrow!(c_compare_sub_cstr, s_compare_sub_cstr);
-narrow!(c_compare_sub_buf, s_compare_sub_buf);
+both!(c_compare_sub_buf, w_compare_sub_buf, s_compare_sub_buf);
+narrow!(c_copy, s_copy);
 both!(c_erase, w_erase, s_erase);
 both!(c_init_ptr_len, w_init_ptr_len, s_init_ptr_len);
 both!(c_init_ptr_len_reserve, w_init_ptr_len_reserve, s_init_ptr_len_reserve);
@@ -744,7 +782,7 @@ narrow!(c_insert_iter, s_insert_iter);
 both!(c_insert_cstr, w_insert_cstr, s_insert_cstr);
 narrow!(c_insert_ptr_len, s_insert_ptr_len);
 narrow!(c_insert_fill, s_insert_fill);
-narrow!(c_resize, s_resize);
+both!(c_resize, w_resize, s_resize);
 both!(c_replace_cstr, w_replace_cstr, s_replace_cstr);
 narrow!(c_replace_ptr_len, s_replace_ptr_len);
 both!(c_reserve, w_reserve, s_reserve);
@@ -917,6 +955,23 @@ fn sw_get_deleter(m: &mut Machine) {
     m.ret_u32(0);
 }
 
+fn align(m: &mut Machine) {
+    let (alignment, size, ptr_ref, space_ref): (u32, u32, GuestPtr, GuestPtr) = m.args();
+    let space = m.mem().read_u32(space_ref);
+    let mut r = 0;
+    if size <= space {
+        let p = m.mem().read_u32(ptr_ref);
+        let aligned = p.wrapping_add(alignment.wrapping_sub(1)) & alignment.wrapping_neg();
+        let d = aligned.wrapping_sub(p);
+        if d <= space - size {
+            r = aligned;
+            m.mem_mut().write_u32(ptr_ref, aligned);
+            m.mem_mut().write_u32(space_ref, space - d);
+        }
+    }
+    m.ret_u32(r);
+}
+
 fn sw_dtor(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     m.ret_u32(this);
@@ -1058,6 +1113,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEmmPKcm", c_compare_sub_buf),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7compareEmmRKS5_mm", c_compare_sub_sub),
     ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE2atEm", c_at),
+    ("__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE4copyEPcmm", c_copy),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE5eraseEmm", c_erase),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6__initEPKcm", c_init_ptr_len),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6__initEPKcmm", c_init_ptr_len_reserve),
@@ -1078,6 +1134,12 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__19to_stringEf", to_string_f32),
     ("__ZNSt3__19to_stringEd", to_string_f64),
     ("__ZNSt3__19to_stringEe", to_string_f64),
+    ("__ZNSt3__110to_wstringEi", to_wstring_i32),
+    ("__ZNSt3__110to_wstringEl", to_wstring_i32),
+    ("__ZNSt3__110to_wstringEj", to_wstring_u32),
+    ("__ZNSt3__110to_wstringEm", to_wstring_u32),
+    ("__ZNSt3__110to_wstringEx", to_wstring_i64),
+    ("__ZNSt3__110to_wstringEy", to_wstring_u64),
     ("__ZNSt3__15stoulERKNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEPmi", stoul),
     ("__ZNSt3__16stoullERKNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEPmi", stoull),
     ("__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assignEmc", c_assign_fill),
@@ -1106,6 +1168,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNKSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE4findEwm", w_find),
     ("__ZNKSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE5rfindEwm", w_rfind),
     ("__ZNKSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE7compareEPKw", w_compare_cstr),
+    ("__ZNKSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE7compareEmmPKwm", w_compare_sub_buf),
     ("__ZNSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE5eraseEmm", w_erase),
     ("__ZNSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE6__initEPKwm", w_init_ptr_len),
     ("__ZNSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE6__initEPKwmm", w_init_ptr_len_reserve),
@@ -1115,6 +1178,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE6assignEPKw", w_assign_cstr),
     ("__ZNSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE6insertEmPKw", w_insert_cstr),
     ("__ZNSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE7replaceEmmPKw", w_replace_cstr),
+    ("__ZNSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE6resizeEmw", w_resize),
     ("__ZNSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE7reserveEm", w_reserve),
     ("__ZNSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE9push_backEw", w_push_back),
     ("__ZNSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEEC1ERKS5_", w_copy_ctor),
@@ -1143,6 +1207,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt3__114__shared_count12__add_sharedEv", sw_add_shared),
     ("__ZNSt3__114__shared_count16__release_sharedEv", sc_release_shared),
     ("__ZNSt3__114__shared_countD2Ev", sw_dtor),
+    ("__ZNSt3__15alignEmmRPvRm", align),
     ("__ZNSt3__111__call_onceERVmPvPFvS2_E", call_once),
     ("__ZNKSt3__119__shared_weak_count13__get_deleterERKSt9type_info", sw_get_deleter),
     ("__ZNSt3__112bad_weak_ptrD1Ev", bad_weak_ptr_dtor),
@@ -1177,4 +1242,75 @@ fn steady_clock_now(m: &mut Machine) {
     let (dest,): (GuestPtr,) = m.args();
     let nanos = (m.now_seconds() * 1e9) as i64;
     m.mem_mut().write_u64(dest, nanos as u64);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testbench::Bench;
+
+    const NARROW: &str = "__ZNKSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE";
+    const WIDE: &str = "__ZNSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE";
+    const WIDE_CONST: &str = "__ZNKSt3__112basic_stringIwNS_11char_traitsIwEENS_9allocatorIwEEE";
+
+    fn wide_units(text: &str) -> Vec<u32> {
+        text.chars().map(|c| c as u32).collect()
+    }
+
+    fn wide_text(b: &Bench, s: GuestPtr) -> String {
+        let i = info(&b.m, s, 4);
+        raw(&b.m, i.data, i.size, 4).chunks(4).map(|c| char::from_u32(u32::from_le_bytes([c[0], c[1], c[2], c[3]])).unwrap_or('?')).collect()
+    }
+
+    #[test]
+    fn string_copy_and_wide_compare_resize_to_wstring() {
+        let mut b = Bench::new();
+        let s = b.alloc(12);
+        construct(&mut b.m, s, b"hello world");
+        let buf = b.alloc(16);
+        b.m.mem_mut().fill(buf, 0, 16);
+        let copy = format!("{NARROW}4copyEPcmm");
+        assert_eq!(b.call_u32(&copy, &[s, buf, 5, 6]), 5);
+        assert_eq!(b.read(buf, 6), b"world\0".to_vec());
+        assert_eq!(b.call_u32(&copy, &[s, buf, 100, 9]), 2);
+        assert_eq!(b.read(buf, 2), b"ld".to_vec());
+        assert_eq!(b.call_u32(&copy, &[s, buf, 4, 11]), 0);
+        let w = b.alloc(12);
+        construct_wide(&mut b.m, w, &wide_units("abcdef"));
+        let needle: Vec<u8> = wide_units("cdx").iter().flat_map(|u| u.to_le_bytes()).collect();
+        let needle = b.bytes(&needle);
+        let compare = format!("{WIDE_CONST}7compareEmmPKwm");
+        assert_eq!(b.call_u32(&compare, &[w, 2, 2, needle, 2]) as i32, 0);
+        assert_eq!(b.call_u32(&compare, &[w, 2, 3, needle, 3]) as i32, -1);
+        assert_eq!(b.call_u32(&compare, &[w, 4, 10, needle, 1]) as i32, 1);
+        assert_eq!(b.call_u32(&compare, &[w, 1, 10, needle, 0]) as i32, 1);
+        let resize = format!("{WIDE}6resizeEmw");
+        b.call_u32(&resize, &[w, 14, 'z' as u32]);
+        assert_eq!(wide_text(&b, w), "abcdefzzzzzzzz");
+        b.call_u32(&resize, &[w, 3, 0]);
+        assert_eq!(wide_text(&b, w), "abc");
+        let t = b.alloc(12);
+        b.call_u32("__ZNSt3__110to_wstringEj", &[t, 4_000_000_000]);
+        assert_eq!(wide_text(&b, t), "4000000000");
+        b.call_u32("__ZNSt3__110to_wstringEi", &[t, (-7i32) as u32]);
+        assert_eq!(wide_text(&b, t), "-7");
+    }
+
+    #[test]
+    fn align_moves_pointer_forward_within_space() {
+        let mut b = Bench::new();
+        let ptr = b.alloc(4);
+        let space = b.alloc(4);
+        b.m.mem_mut().write_u32(ptr, 0x1001);
+        b.m.mem_mut().write_u32(space, 64);
+        assert_eq!(b.call_u32("__ZNSt3__15alignEmmRPvRm", &[16, 8, ptr, space]), 0x1010);
+        assert_eq!(b.read_u32(ptr), 0x1010);
+        assert_eq!(b.read_u32(space), 49);
+        assert_eq!(b.call_u32("__ZNSt3__15alignEmmRPvRm", &[16, 60, ptr, space]), 0);
+        assert_eq!(b.call_u32("__ZNSt3__15alignEmmRPvRm", &[64, 40, ptr, space]), 0);
+        assert_eq!(b.read_u32(ptr), 0x1010);
+        assert_eq!(b.read_u32(space), 49);
+        assert_eq!(b.call_u32("__ZNSt3__15alignEmmRPvRm", &[8, 49, ptr, space]), 0x1010);
+        assert_eq!(b.read_u32(space), 49);
+    }
 }
