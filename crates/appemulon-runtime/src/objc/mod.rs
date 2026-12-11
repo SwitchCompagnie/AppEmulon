@@ -3,6 +3,7 @@ pub mod host_types;
 mod functions;
 pub mod guest_cache;
 mod load;
+mod sdk;
 
 pub use exceptions::{
     ehtype_symbol, raise_exception, throw_objc_exception, thrown_ptr as exceptions_thrown_ptr,

@@ -1,3 +1,4 @@
+use super::sdk::Sdk;
 use super::{register_sel, register_sel_at, Class, ClassInfo, Ivar, Method, Sel};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
@@ -250,12 +251,13 @@ pub fn unimplemented_selectors(m: &Machine) -> Vec<String> {
             }
         }
     }
+    let sdk = Sdk::linked(m.dyld.image.dylibs.iter().chain(m.dyld.libraries.iter().flat_map(|l| l.image.dylibs.iter())).map(|d| d.name.as_str()));
     let refs: Vec<(GuestPtr, GuestPtr)> = m.dyld.image_sections().iter().flat_map(|secs| pointers(m, secs, "__objc_selrefs")).collect();
     let mut out: Vec<String> = refs
         .into_iter()
         .filter(|(_, sel)| *sel != 0 && !implemented.contains(sel))
         .filter_map(|(_, sel)| m.objc.sel_name(sel).map(str::to_string))
-        .filter(|name| !name.starts_with('_') && !is_callback(name))
+        .filter(|name| !name.starts_with('_') && !is_callback(name) && sdk.declares(name))
         .collect();
     out.sort();
     out.dedup();

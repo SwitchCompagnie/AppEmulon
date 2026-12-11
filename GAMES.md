@@ -13,7 +13,8 @@ every game it has an IPA for. **Checked** says whether a person rated the game (
 more than 3, since it cannot play). The scan lets a game go on past functions and methods AppEmulon does not provide,
 and takes 1 point off a game that calls 1 to 3 of them, 2 points if it calls more (never below 1 once the game draws).
 **Not implemented** counts what the game imports or calls that AppEmulon does
-not provide yet (functions, constants, and methods no AppEmulon class answers; the method count is approximate).
+not provide yet (functions, constants, and methods no AppEmulon class answers that an iOS framework the game links
+declares; the method count is approximate).
 
 | Game | Version tested | Score | Status | Checked | Not implemented |
 | --- | --- | --- | --- | --- | --- |
