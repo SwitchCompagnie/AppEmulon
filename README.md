@@ -59,7 +59,8 @@ Opens the real `.ipa` files of 32-bit iPhone games and apps, as they were releas
 <td width="50%">
 
 **📚 A simple library**<br>
-Drag your files onto the launcher, then start any game with one click. Each one keeps its own saves.
+Drag your files onto the launcher, then start any game with one click. Each one keeps its own saves, and they
+share a photo library: a folder you fill with your own pictures and videos.
 
 </td>
 </tr>
@@ -83,7 +84,7 @@ When a game needs something AppEmulon doesn't have yet, it stops and tells you e
 <td>
 
 **🔊 Graphics and sound**<br>
-OpenGL ES 1, 2 and 3 games, Core Graphics drawing, music, sound effects and video.
+OpenGL ES 1, 2 and 3 games, Core Graphics drawing, music, sound effects, video, and web pages with JavaScript.
 
 </td>
 <td>
@@ -133,6 +134,7 @@ Your library remembers every game and app you add. The ones you opened last appe
 | Put saves back | **•••** → **Restore saves** replaces those folders with a backup (game closed) |
 | Play in another language | **Settings** → **Device language**. Games that include it show it, as on a phone set to it |
 | Turn a game that opens sideways | Click the button on the left of its window. The game remembers it |
+| Give games photos or videos | Put JPEG, PNG, MOV or MP4 files in the `Photos` folder of the AppEmulon folder below. Games see them in the camera roll, and the pictures they save land there too |
 
 Each game or app keeps its own save data. Everything AppEmulon stores lives in one folder:
 
@@ -207,8 +209,8 @@ To make the Windows installer, install [NSIS](https://nsis.sourceforge.io) and r
 
 `appemulon run game.ipa` starts a game straight from a terminal. Add `--stats` to print performance figures
 every few seconds, or `--trace` to log every system call the game makes. `--render-scale 2` (up to 4) renders the
-game at two to four times its original resolution. `appemulon check game.ipa` lists what a
-game needs that AppEmulon doesn't have yet. `appemulon run --help` lists all options.
+game at two to four times its original resolution, and `--photos DIR` uses another folder as the photo library. `appemulon check game.ipa` lists what a
+game needs that AppEmulon doesn't have yet (a method shows as `-[Class method]` when the iOS class it belongs to is known). `appemulon run --help` lists all options.
 To test controller support without a controller, `--pad connect,1 --pad a,3 --pad lx=-1,4` simulates a controller
 connecting at 1 s, A pressed at 3 s and the left stick pushed left at 4 s (`--controls file.txt` picks the mapping file).
 To test save states, `--state-save 1@30 --state-load 1@50 --shot 29:before.png --shot 52:after.png` saves slot 1
@@ -262,18 +264,20 @@ executable straight from the archive, in parallel (`--static-jobs`, all cores by
 architectures, the imports and methods AppEmulon does not implement (what `appemulon check` lists), the engine
 (Unity Mono/IL2CPP, cocos2d, Marmalade, Gameloft, Unreal...), ad/analytics SDKs, online-only signals (login screens,
 socket and game-server libraries) and the subsystems the game uses (GLES1/GLES2, OpenAL, Audio Queue/Unit, video,
-StoreKit, networking...). A game that cannot load (encrypted, 64-bit only, missing classes) scores 0 without being
+StoreKit, networking...). A game that cannot load (encrypted or 64-bit only) scores 0 without being
 started. A game never run gets a predicted ceiling: 3 when nothing is missing, 2 when some features are not
 implemented, 1 when core UIKit/Foundation/CoreFoundation/GL functions are missing. A game that already ran keeps its
 runtime result (the source of truth for 1-3 and for regressions); the scan flags it when its missing-feature list
 shrank (worth re-running) or grew (regression risk). The 10 games marked `reference = true` in `games.toml` are
 run on every scan, so the default scan takes a few minutes; the scan prints how long `--run` would take. Games are
 started as many at a time as the free memory allows (each one takes about 1.5 GB; `--jobs` sets the number),
-`--timeout 60` seconds each, in a temporary folder that is deleted right after. It records
+`--timeout 60` seconds each, in a temporary folder that is deleted right after. Games run past the functions, methods, classes and constants AppEmulon
+lacks (`run --skip-unimplemented`), and the scan records
 what the app imports or calls that AppEmulon lacks, crashes, frames and fps, alert boxes, and three screenshots
-(at 25%, 60% and 97% of the run), and turns them into a score: 0 encrypted, 64-bit only, missing classes or a
-crash before the first frame · 1 stops after drawing, or ends on an online/update alert · 2 blank, frozen or
-unchanging screen · 3 the screen keeps changing until the end with no crash. It never gives more than 3; higher
+(at 25%, 60% and 97% of the run), and turns them into a score: 0 encrypted, 64-bit only, or a crash or
+nothing drawn before the first frame · 1 stops after drawing, or ends on an online/update alert · 2 blank, frozen or
+unchanging screen · 3 the screen keeps changing until the end with no crash. A game that called 1 to 3 things
+AppEmulon lacks loses 1 point, 2 points if it called more (never below 1 once it draws). It never gives more than 3; higher
 scores come from a person (set the score and status by hand: the entry is then treated as verified). A verified
 score is kept as long as the game still draws, does not crash and does not stay blank (score 1: still draws
 something); otherwise the scan prints a **regression** (with the screenshot) and exits with 1, and `--accept` writes
@@ -343,7 +347,7 @@ describe compatibility.
   ([Inter](crates/appemulon/assets/OFL-Inter.txt), [Orbitron](crates/appemulon/assets/OFL-Orbitron.txt),
   [Space Mono](crates/appemulon/assets/OFL-SpaceMono.txt)).
 - **Other libraries** (each under its own license, listed in `Cargo.lock`): SQLite (public domain), Symphonia
-  (MPL-2.0), OpenH264 (BSD-2-Clause) and the usual Rust crates (MIT or Apache-2.0).
+  (MPL-2.0), OpenH264 (BSD-2-Clause), the Boa JavaScript engine (MIT or Unlicense) and the usual Rust crates (MIT or Apache-2.0).
 - **Video and audio formats**: AppEmulon decodes H.264 video with OpenH264, built from source. Cisco's H.264
   patent coverage only applies to the binaries Cisco itself distributes, so in some countries decoding H.264
   may require a patent license. On Windows, other video formats are decoded by the system's own Media Foundation.
