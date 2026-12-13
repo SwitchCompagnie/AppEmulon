@@ -10,12 +10,18 @@ const PORTRAIT: &str = "ADBannerContentSizePortrait";
 const LANDSCAPE: &str = "ADBannerContentSizeLandscape";
 const P320: &str = "ADBannerContentSize320x50";
 const L480: &str = "ADBannerContentSize480x32";
+const AD_TYPE_BANNER: i32 = 0;
+const AD_TYPE_MEDIUM_RECTANGLE: i32 = 1;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct BannerData {
     delegate: Id,
     required: Id,
     current: Id,
+    #[serde(default)]
+    ad_type: i32,
+    #[serde(default)]
+    sized_by_type: bool,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -23,10 +29,60 @@ pub struct InterstitialData {
     delegate: Id,
 }
 
-fn size_for(id: &str) -> Size {
+fn banner_height(pad: bool, portrait: bool) -> f32 {
+    if pad {
+        66.0
+    } else if portrait {
+        50.0
+    } else {
+        32.0
+    }
+}
+
+fn identifier_size(id: &str, pad: bool, screen: Size) -> Size {
     match id {
-        LANDSCAPE | L480 => Size { w: 480.0, h: 32.0 },
-        _ => Size { w: 320.0, h: 50.0 },
+        P320 => Size { w: 320.0, h: 50.0 },
+        L480 => Size { w: 480.0, h: 32.0 },
+        LANDSCAPE => Size { w: screen.h, h: banner_height(pad, false) },
+        _ => Size { w: screen.w, h: banner_height(pad, true) },
+    }
+}
+
+fn fitted_size(ad_type: i32, size: Size, pad: bool, portrait: bool) -> Size {
+    if ad_type == AD_TYPE_MEDIUM_RECTANGLE {
+        Size { w: 300.0, h: 250.0 }
+    } else {
+        Size { w: size.w, h: banner_height(pad, portrait) }
+    }
+}
+
+fn is_pad() -> bool {
+    crate::uikit::device() == crate::uikit::Device::IPad
+}
+
+fn portrait_screen() -> Size {
+    let b = crate::uikit::screen_bounds();
+    Size { w: b.w, h: b.h }
+}
+
+fn status_bar_portrait(m: &Machine) -> bool {
+    !crate::uikit::orientation::is_landscape(m.fw.uikit.status_bar_orientation)
+}
+
+fn size_for(id: &str) -> Size {
+    identifier_size(id, is_pad(), portrait_screen())
+}
+
+fn fit(m: &Machine, ad_type: i32, size: Size) -> Size {
+    fitted_size(ad_type, size, is_pad(), status_bar_portrait(m))
+}
+
+fn screen_width(m: &Machine) -> f32 {
+    let s = portrait_screen();
+    if status_bar_portrait(m) {
+        s.w
+    } else {
+        s.h
     }
 }
 
@@ -48,21 +104,70 @@ fn schedule_failure(m: &mut Machine, this: Id) {
     crate::foundation::runloop::schedule_perform(m, this, s, NIL, 1.5);
 }
 
-fn banner_init(m: &mut Machine) {
-    let (this, _sel, f): (Id, Sel, Rect) = m.args();
-    let sz = size_for(PORTRAIT);
-    let r = super_view(m, this, "initWithFrame:", &[f.x.to_bits(), f.y.to_bits(), sz.w.to_bits(), sz.h.to_bits()]);
+fn rect_words(r: Rect) -> [u32; 4] {
+    [r.x.to_bits(), r.y.to_bits(), r.w.to_bits(), r.h.to_bits()]
+}
+
+fn banner_setup(m: &mut Machine, this: Id, f: Rect, ad_type: i32, sized_by_type: bool) -> Id {
+    let r = super_view(m, this, "initWithFrame:", &rect_words(f));
     if r != NIL {
         let cur = get_or_constant(m, PORTRAIT);
         let req = crate::foundation::set::new_set(m, &[cur]);
         let d = ext::<BannerData>(m, r);
         d.current = cur;
         d.required = req;
+        d.ad_type = ad_type;
+        d.sized_by_type = sized_by_type;
         let clear = msg_class(m, "UIColor", "clearColor", &[]);
         msg(m, r, "setBackgroundColor:", &[clear]);
         schedule_failure(m, r);
     }
+    r
+}
+
+fn banner_init(m: &mut Machine) {
+    let (this, _sel, f): (Id, Sel, Rect) = m.args();
+    let sz = size_for(PORTRAIT);
+    let r = banner_setup(m, this, Rect::new(f.x, f.y, sz.w, sz.h), AD_TYPE_BANNER, false);
     m.ret_u32(r);
+}
+
+fn banner_init_with_ad_type(m: &mut Machine) {
+    let (this, _sel, ad_type): (Id, Sel, i32) = m.args();
+    let w = screen_width(m);
+    let sz = fit(m, ad_type, Size { w, h: 0.0 });
+    let r = banner_setup(m, this, Rect::new(0.0, 0.0, sz.w, sz.h), ad_type, true);
+    m.ret_u32(r);
+}
+
+fn banner_ad_type(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<BannerData>(m, this).map(|d| d.ad_type).unwrap_or(AD_TYPE_BANNER);
+    m.ret_i32(r);
+}
+
+fn sized_type(m: &Machine, this: Id) -> Option<i32> {
+    ext_get::<BannerData>(m, this).filter(|d| d.sized_by_type).map(|d| d.ad_type)
+}
+
+fn banner_set_frame(m: &mut Machine) {
+    let (this, sel, f): (Id, Sel, Rect) = m.args();
+    let f = match sized_type(m, this) {
+        Some(t) => {
+            let sz = fit(m, t, Size { w: f.w, h: f.h });
+            Rect::new(f.x, f.y, sz.w, sz.h)
+        }
+        None => f,
+    };
+    let name = objc::sel_name(m, sel);
+    super_view(m, this, &name, &rect_words(f));
+}
+
+fn banner_size_that_fits(m: &mut Machine) {
+    let (dest, (this, _sel, size)): (GuestPtr, (Id, Sel, Size)) = m.args_stret();
+    let t = ext_get::<BannerData>(m, this).map(|d| d.ad_type).unwrap_or(AD_TYPE_BANNER);
+    let r = fit(m, t, size);
+    m.ret_struct(dest, r);
 }
 
 fn banner_plain_init(m: &mut Machine) {
@@ -307,6 +412,11 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("init", banner_plain_init),
             ("initWithFrame:", banner_init),
+            ("initWithAdType:", banner_init_with_ad_type),
+            ("adType", banner_ad_type),
+            ("setFrame:", banner_set_frame),
+            ("setBounds:", banner_set_frame),
+            ("sizeThatFits:", banner_size_that_fits),
             ("_appemulonAdFailed", banner_failed),
             ("delegate", banner_delegate),
             ("setDelegate:", banner_set_delegate),
@@ -348,3 +458,64 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testbench::Bench;
+
+    #[test]
+    fn content_size_identifiers_follow_the_device() {
+        let phone = Size { w: 320.0, h: 480.0 };
+        let pad = Size { w: 768.0, h: 1024.0 };
+        assert_eq!(identifier_size(PORTRAIT, false, phone), Size { w: 320.0, h: 50.0 });
+        assert_eq!(identifier_size(LANDSCAPE, false, phone), Size { w: 480.0, h: 32.0 });
+        assert_eq!(identifier_size(PORTRAIT, true, pad), Size { w: 768.0, h: 66.0 });
+        assert_eq!(identifier_size(LANDSCAPE, true, pad), Size { w: 1024.0, h: 66.0 });
+        assert_eq!(identifier_size(L480, true, pad), Size { w: 480.0, h: 32.0 });
+        assert_eq!(identifier_size(P320, true, pad), Size { w: 320.0, h: 50.0 });
+    }
+
+    #[test]
+    fn ad_types_fit_their_sizes() {
+        let s = Size { w: 700.0, h: 900.0 };
+        assert_eq!(fitted_size(AD_TYPE_BANNER, s, false, true), Size { w: 700.0, h: 50.0 });
+        assert_eq!(fitted_size(AD_TYPE_BANNER, s, false, false), Size { w: 700.0, h: 32.0 });
+        assert_eq!(fitted_size(AD_TYPE_BANNER, s, true, true), Size { w: 700.0, h: 66.0 });
+        assert_eq!(fitted_size(AD_TYPE_BANNER, s, true, false), Size { w: 700.0, h: 66.0 });
+        assert_eq!(fitted_size(AD_TYPE_MEDIUM_RECTANGLE, s, false, true), Size { w: 300.0, h: 250.0 });
+        assert_eq!(fitted_size(AD_TYPE_MEDIUM_RECTANGLE, s, true, false), Size { w: 300.0, h: 250.0 });
+    }
+
+    #[test]
+    fn banners_created_with_an_ad_type_keep_their_height() {
+        let mut b = Bench::new();
+        b.m.fw.uikit.status_bar_orientation = crate::uikit::orientation::PORTRAIT;
+        let v = b.class_msg("ADBannerView", "alloc", &[]);
+        let v = b.msg(v, "initWithAdType:", &[AD_TYPE_BANNER as u32]);
+        assert_eq!(b.msg(v, "adType", &[]) as i32, AD_TYPE_BANNER);
+        assert_eq!(crate::uikit::view::frame_of(&b.m, v), Rect::new(0.0, 0.0, 320.0, 50.0));
+        b.m.fw.uikit.status_bar_orientation = crate::uikit::orientation::LANDSCAPE_RIGHT;
+        b.msg(v, "setBounds:", &rect_words(Rect::new(0.0, 0.0, 480.0, 320.0)));
+        assert_eq!(crate::uikit::view::bounds_of(&b.m, v), Rect::new(0.0, 0.0, 480.0, 32.0));
+        b.msg(v, "setFrame:", &rect_words(Rect::new(0.0, 288.0, 400.0, 100.0)));
+        assert_eq!(crate::uikit::view::frame_of(&b.m, v), Rect::new(0.0, 288.0, 400.0, 32.0));
+        let r = b.class_msg("ADBannerView", "alloc", &[]);
+        let r = b.msg(r, "initWithAdType:", &[AD_TYPE_MEDIUM_RECTANGLE as u32]);
+        assert_eq!(b.msg(r, "adType", &[]) as i32, AD_TYPE_MEDIUM_RECTANGLE);
+        assert_eq!(crate::uikit::view::frame_of(&b.m, r), Rect::new(0.0, 0.0, 300.0, 250.0));
+        b.msg(r, "setFrame:", &rect_words(Rect::new(10.0, 20.0, 480.0, 32.0)));
+        assert_eq!(crate::uikit::view::frame_of(&b.m, r), Rect::new(10.0, 20.0, 300.0, 250.0));
+    }
+
+    #[test]
+    fn legacy_banners_report_the_banner_type() {
+        let mut b = Bench::new();
+        let v = b.class_msg("ADBannerView", "alloc", &[]);
+        let v = b.msg(v, "initWithFrame:", &rect_words(Rect::new(0.0, 430.0, 0.0, 0.0)));
+        assert_eq!(b.msg(v, "adType", &[]) as i32, AD_TYPE_BANNER);
+        assert_eq!(crate::uikit::view::frame_of(&b.m, v), Rect::new(0.0, 430.0, 320.0, 50.0));
+        b.msg(v, "setFrame:", &rect_words(Rect::new(0.0, 0.0, 480.0, 32.0)));
+        assert_eq!(crate::uikit::view::frame_of(&b.m, v), Rect::new(0.0, 0.0, 480.0, 32.0));
+    }
+}
