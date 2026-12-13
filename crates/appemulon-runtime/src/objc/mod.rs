@@ -3,6 +3,7 @@ pub mod host_types;
 mod functions;
 pub mod guest_cache;
 mod load;
+mod missing;
 mod sdk;
 
 pub use exceptions::{
@@ -10,7 +11,8 @@ pub use exceptions::{
     unwind as unwind_exception,
 };
 pub use functions::{class_conforms_to_protocol, FUNCTIONS};
-pub use load::{load_image, run_load_methods, unimplemented_selectors};
+pub use load::{load_image, run_load_methods};
+pub use missing::unimplemented_selectors;
 
 use crate::dyld::{host_fn_trampoline, Dyld};
 use crate::{frameworks, HostFn, Machine};

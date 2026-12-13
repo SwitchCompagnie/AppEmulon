@@ -417,6 +417,15 @@ fn upper_first(name: &str) -> String {
     }
 }
 
+pub fn model_accessor_names(name: &str, many: bool) -> Vec<String> {
+    let upper = upper_first(name);
+    let mut out = vec![name.to_string(), format!("set{upper}:"), format!("primitive{upper}"), format!("setPrimitive{upper}:")];
+    if many {
+        out.extend([format!("add{upper}Object:"), format!("remove{upper}Object:"), format!("add{upper}:"), format!("remove{upper}:")]);
+    }
+    out
+}
+
 fn accessor_imps(m: &mut Machine) -> [GuestPtr; 6] {
     if let Some(imps) = m.fw.foundation.core_data_accessors {
         return imps;
@@ -449,20 +458,8 @@ fn ensure_accessors(m: &mut Machine, entity: Id) {
         if name.is_empty() {
             continue;
         }
-        let upper = upper_first(&name);
-        let mut sels = vec![
-            (name.clone(), getter),
-            (format!("set{upper}:"), setter),
-            (format!("primitive{upper}"), primitive_getter),
-            (format!("setPrimitive{upper}:"), primitive_setter),
-        ];
-        if many {
-            sels.push((format!("add{upper}Object:"), adder));
-            sels.push((format!("remove{upper}Object:"), remover));
-            sels.push((format!("add{upper}:"), adder));
-            sels.push((format!("remove{upper}:"), remover));
-        }
-        for (sel_name, imp) in sels {
+        let imps = [getter, setter, primitive_getter, primitive_setter, adder, remover, adder, remover];
+        for (sel_name, imp) in model_accessor_names(&name, many).into_iter().zip(imps) {
             let sel = objc::sel(m, &sel_name);
             let has = m.objc.classes.get(&cls).is_some_and(|c| c.methods.contains_key(&sel));
             if !has {

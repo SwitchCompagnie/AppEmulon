@@ -244,15 +244,16 @@ fn is_macho(bytes: &[u8]) -> bool {
     matches!(bytes.get(..4), Some([0xce, 0xfa, 0xed, 0xfe] | [0xca, 0xfe, 0xba, 0xbe] | [0xcf, 0xfa, 0xed, 0xfe]))
 }
 
-fn extract_libraries<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, names: &[String], prefix: &str, root: &Path) -> Result<(), String> {
-    let frameworks = format!("{prefix}Frameworks/");
-    for n in names.iter().filter(|n| n.starts_with(&frameworks) && !n.ends_with('/')) {
-        let file = n.rsplit('/').next().unwrap_or_default();
-        if file.contains('.') && !file.ends_with(".dylib") {
-            continue;
-        }
+fn wanted_entry(name: &str, prefix: &str) -> bool {
+    let Some(rest) = name.strip_prefix(prefix).filter(|r| !r.ends_with('/')) else { return false };
+    let file = rest.rsplit('/').next().unwrap_or_default();
+    rest.ends_with(".mom") || (rest.starts_with("Frameworks/") && (!file.contains('.') || file.ends_with(".dylib")))
+}
+
+fn extract_libraries_and_models<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, names: &[String], prefix: &str, root: &Path) -> Result<(), String> {
+    for n in names.iter().filter(|n| wanted_entry(n, prefix)) {
         let bytes = ipa::read_entry(zip, n)?;
-        if !is_macho(&bytes) {
+        if !n.ends_with(".mom") && !is_macho(&bytes) {
             continue;
         }
         let dest = root.join(&n[prefix.len()..]);
@@ -307,7 +308,7 @@ fn fill(path: &Path, scratch: &Path, a: &mut Analysis) -> Result<(), LoadError> 
         .ok_or_else(|| fail("Info.plist is not a dictionary".into()))?;
     let exe_name = dict.get("CFBundleExecutable").and_then(|v| v.as_string()).ok_or_else(|| fail("Info.plist has no CFBundleExecutable".into()))?.to_string();
     let exe = ipa::read_entry(&mut zip, &format!("{prefix}{exe_name}")).map_err(fail)?;
-    extract_libraries(&mut zip, &names, &prefix, &scratch.join("app")).map_err(fail)?;
+    extract_libraries_and_models(&mut zip, &names, &prefix, &scratch.join("app")).map_err(fail)?;
     drop(zip);
     let image = MachOImage::parse(&exe).map_err(|e| fail(format!("the executable cannot be read: {e}")))?;
     drop(exe);
@@ -326,6 +327,23 @@ fn fill(path: &Path, scratch: &Path, a: &mut Analysis) -> Result<(), LoadError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extracts_libraries_and_core_data_models() {
+        let p = "Payload/G.app/";
+        for (name, wanted) in [
+            ("Payload/G.app/Frameworks/Kit.framework/Kit", true),
+            ("Payload/G.app/Frameworks/libz.dylib", true),
+            ("Payload/G.app/Frameworks/Kit.framework/Info.plist", false),
+            ("Payload/G.app/Model.momd/Model 2.mom", true),
+            ("Payload/G.app/Store.mom", true),
+            ("Payload/G.app/Model.momd/VersionInfo.plist", false),
+            ("Payload/G.app/Frameworks/", false),
+            ("Payload/Other.app/Store.mom", false),
+        ] {
+            assert_eq!(wanted_entry(name, p), wanted, "{name}");
+        }
+    }
 
     fn list(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()

@@ -91,7 +91,11 @@ impl Observation {
 pub const METHOD_PREFIX: &str = "@selector(";
 
 pub fn method_item(sel: &str) -> String {
-    format!("{METHOD_PREFIX}{sel})")
+    if method_start(sel) == Some(0) {
+        sel.to_string()
+    } else {
+        format!("{METHOD_PREFIX}{sel})")
+    }
 }
 
 pub fn order_missing(items: Vec<String>) -> Vec<String> {
@@ -403,8 +407,8 @@ mod tests {
 
     #[test]
     fn reads_check_output() {
-        let ok = "not implemented: _umask\nnot implemented method: addConstraint:\nnot implemented: _fdopen\nok: the app loads\n";
-        assert_eq!(parse_check(ok, true), (None, vec!["_fdopen".to_string(), "_umask".to_string(), "@selector(addConstraint:)".to_string()]));
+        let ok = "not implemented: _umask\nnot implemented method: addConstraint:\nnot implemented method: -[GKPeerPickerController show]\nnot implemented: _fdopen\nnot implemented method: +[UIView layerClass]\nok: the app loads\n";
+        assert_eq!(parse_check(ok, true), (None, ["+[UIView layerClass]", "-[GKPeerPickerController show]", "_fdopen", "_umask", "@selector(addConstraint:)"].map(String::from).to_vec()));
         let missing = "error: unresolved imports:\n  missing Objective-C class GKLocalPlayer\n  missing Objective-C metaclass ADBannerView\n";
         assert_eq!(parse_check(missing, false).0, Some(LoadError::Missing(vec!["ADBannerView".into(), "GKLocalPlayer".into()])));
         assert_eq!(parse_check("error: fairplay encryption active (cryptid=1); decrypted binary required\n", false).0, Some(LoadError::Encrypted));

@@ -2,6 +2,7 @@ use super::coder::{self, Val};
 use super::string::{new_string, to_rust};
 use crate::objc::{self, alloc_object, autorelease, msg, msg_class, Class, Id, Sel, NIL};
 use crate::Machine;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 struct Obj {
@@ -41,6 +42,23 @@ impl Obj {
             _ => Vec::new(),
         }
     }
+
+    fn text(&self) -> Option<String> {
+        match (&self.prim, self.val("NS.string")) {
+            (Some(Val::Str(s)), _) => Some(s.clone()),
+            (_, Some(Val::Str(s))) => Some(s.clone()),
+            _ => None,
+        }
+    }
+}
+
+fn dict_pairs(o: &Obj, mut obj: impl FnMut(usize) -> Option<Obj>) -> Vec<(usize, usize)> {
+    if o.val("NS.keys").is_none() && o.val("searchMapping").is_some() {
+        let keys = obj(o.uid("searchMapping")).and_then(|s| obj(s.uid("keys"))).map(|k| k.refs("NS.objects")).unwrap_or_default();
+        let values = obj(o.uid("values")).map(|v| v.refs("NS.objects")).unwrap_or_default();
+        return keys.into_iter().zip(values).collect();
+    }
+    o.refs("NS.keys").into_iter().zip(o.refs("NS.objects")).collect()
 }
 
 struct Model {
@@ -61,12 +79,7 @@ impl Model {
     }
 
     fn text(&self, m: &mut Machine, i: usize) -> Option<String> {
-        let o = self.obj(m, i)?;
-        match (&o.prim, o.val("NS.string")) {
-            (Some(Val::Str(s)), _) => Some(s.clone()),
-            (_, Some(Val::Str(s))) => Some(s.clone()),
-            _ => None,
-        }
+        self.obj(m, i)?.text()
     }
 
     fn string(&self, m: &mut Machine, o: &Obj, key: &str) -> Option<String> {
@@ -79,14 +92,7 @@ impl Model {
 
     fn pairs(&self, m: &mut Machine, i: usize) -> Vec<(usize, usize)> {
         let Some(o) = self.obj(m, i) else { return Vec::new() };
-        if o.val("NS.keys").is_none() && o.val("searchMapping").is_some() {
-            let keys = match self.obj(m, o.uid("searchMapping")) {
-                Some(s) => self.items(m, s.uid("keys")),
-                None => Vec::new(),
-            };
-            return keys.into_iter().zip(self.items(m, o.uid("values"))).collect();
-        }
-        o.refs("NS.keys").into_iter().zip(o.refs("NS.objects")).collect()
+        dict_pairs(&o, |j| self.obj(m, j))
     }
 
     fn items(&self, m: &mut Machine, i: usize) -> Vec<usize> {
@@ -375,6 +381,68 @@ fn build(m: &mut Machine, model: Id, coder: Id, root: usize) -> Result<(), Strin
     Ok(())
 }
 
+struct ModelFile<'a>(&'a coder::Archive);
+
+impl ModelFile<'_> {
+    fn obj(&self, i: usize) -> Option<Obj> {
+        let e = self.0.entries.get(i).filter(|_| i != 0)?;
+        Some(Obj { class: e.classes.first().cloned().unwrap_or_default(), values: e.values.clone(), prim: e.prim.clone() })
+    }
+
+    fn string(&self, o: &Obj, key: &str) -> Option<String> {
+        match o.val(key)? {
+            Val::Str(s) => Some(s.clone()),
+            Val::Obj(i) => self.obj(*i).and_then(|t| t.text()),
+            _ => None,
+        }
+    }
+
+    fn pairs(&self, i: usize) -> Vec<(usize, usize)> {
+        self.obj(i).map(|o| dict_pairs(&o, |j| self.obj(j))).unwrap_or_default()
+    }
+}
+
+pub fn model_accessors(bytes: &[u8]) -> Vec<String> {
+    let Ok(archive) = coder::parse_keyed_archive(bytes) else { return Vec::new() };
+    let file = ModelFile(&archive);
+    let Some(root) = file.obj(archive.root).and_then(|top| file.obj(top.uid("root"))) else { return Vec::new() };
+    let mut out = Vec::new();
+    for (_, ei) in file.pairs(root.uid("NSEntities")) {
+        let Some(entity) = file.obj(ei) else { continue };
+        for (_, pi) in file.pairs(entity.uid("NSProperties")) {
+            let Some(p) = file.obj(pi) else { continue };
+            let many = match p.class.as_str() {
+                "NSAttributeDescription" => false,
+                "NSRelationshipDescription" => p.int("NSMaxCount") != 1,
+                _ => continue,
+            };
+            if let Some(name) = file.string(&p, "NSPropertyName").filter(|n| !n.is_empty()) {
+                out.extend(super::coredata::model_accessor_names(&name, many));
+            }
+        }
+    }
+    out
+}
+
+pub fn bundle_model_accessors(root: &Path) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let path = e.path();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|x| x == "mom") {
+                if let Ok(bytes) = std::fs::read(&path) {
+                    out.extend(model_accessors(&bytes));
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn init_with_coder(m: &mut Machine) {
     let (this, _sel, c): (Id, Sel, Id) = m.args();
     let Some(i) = coder::current_index(m, c) else {
@@ -539,4 +607,72 @@ pub fn merged_model_from_bundles(m: &mut Machine) {
     objc::release(m, dict);
     let r = autorelease(m, model);
     m.ret_u32(r);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model_accessors;
+    use plist::{Dictionary, Uid, Value};
+
+    fn object(class: u64, fields: &[(&str, Value)]) -> Value {
+        let mut d = Dictionary::new();
+        d.insert("$class".into(), Value::Uid(Uid::new(class)));
+        for (k, v) in fields {
+            d.insert((*k).into(), v.clone());
+        }
+        Value::Dictionary(d)
+    }
+
+    fn class(name: &str) -> Value {
+        let mut d = Dictionary::new();
+        d.insert("$classname".into(), Value::String(name.into()));
+        d.insert("$classes".into(), Value::Array(vec![Value::String(name.into()), Value::String("NSObject".into())]));
+        Value::Dictionary(d)
+    }
+
+    fn uid(i: u64) -> Value {
+        Value::Uid(Uid::new(i))
+    }
+
+    fn uids(v: &[u64]) -> Value {
+        Value::Array(v.iter().map(|i| uid(*i)).collect())
+    }
+
+    #[test]
+    fn lists_accessors_of_compiled_model_entities() {
+        let objects = vec![
+            Value::String("$null".into()),
+            object(12, &[("NSEntities", uid(2))]),
+            object(13, &[("NS.keys", uids(&[3])), ("NS.objects", uids(&[4]))]),
+            Value::String("TFSScribe".into()),
+            object(14, &[("NSEntityName", uid(3)), ("NSProperties", uid(5))]),
+            object(13, &[("NS.keys", uids(&[6, 8, 10])), ("NS.objects", uids(&[7, 9, 11]))]),
+            Value::String("eventName".into()),
+            object(15, &[("NSPropertyName", uid(6))]),
+            Value::String("items".into()),
+            object(16, &[("NSPropertyName", uid(8)), ("NSMaxCount", Value::Integer(0.into()))]),
+            Value::String("owner".into()),
+            object(16, &[("NSPropertyName", uid(10)), ("NSMaxCount", Value::Integer(1.into()))]),
+            class("NSManagedObjectModel"),
+            class("NSDictionary"),
+            class("NSEntityDescription"),
+            class("NSAttributeDescription"),
+            class("NSRelationshipDescription"),
+        ];
+        let mut top = Dictionary::new();
+        top.insert("root".into(), uid(1));
+        let mut archive = Dictionary::new();
+        archive.insert("$archiver".into(), Value::String("NSKeyedArchiver".into()));
+        archive.insert("$version".into(), Value::Integer(100000.into()));
+        archive.insert("$top".into(), Value::Dictionary(top));
+        archive.insert("$objects".into(), Value::Array(objects));
+        let mut bytes = Vec::new();
+        plist::to_writer_binary(&mut bytes, &Value::Dictionary(archive)).expect("binary plist");
+        let names = model_accessors(&bytes);
+        for sel in ["eventName", "setEventName:", "primitiveEventName", "setPrimitiveEventName:", "items", "addItemsObject:", "removeItems:", "owner", "setOwner:"] {
+            assert!(names.iter().any(|n| n == sel), "{sel}");
+        }
+        assert!(!names.iter().any(|n| n == "addEventNameObject:" || n == "addOwnerObject:"));
+        assert!(model_accessors(b"not a plist").is_empty());
+    }
 }

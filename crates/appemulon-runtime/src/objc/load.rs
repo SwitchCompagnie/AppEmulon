@@ -1,20 +1,19 @@
-use super::sdk::Sdk;
-use super::functions::{parse_attributes, property_entries, property_list};
 use super::{register_sel, register_sel_at, Class, ClassInfo, Ivar, Method, Sel};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 use appemulon_macho::Section;
 use std::collections::{HashMap, HashSet};
 
-fn section(sections: &[Section], name: &str) -> Option<(GuestPtr, u32)> {
-    sections
-        .iter()
-        .find(|s| s.name == name && (s.segname == "__DATA" || s.segname == "__OBJC" || s.segname == "__DATA_CONST"))
-        .map(|s| (s.addr as u32, s.size as u32))
+fn section(sections: &[Section], segments: &[&str], name: &str) -> Option<(GuestPtr, u32)> {
+    sections.iter().find(|s| s.name == name && segments.contains(&s.segname.as_str())).map(|s| (s.addr as u32, s.size as u32))
 }
 
-fn pointers(m: &Machine, sections: &[Section], name: &str) -> Vec<(GuestPtr, GuestPtr)> {
-    let Some((addr, size)) = section(sections, name) else {
+pub(super) fn text_section(sections: &[Section], name: &str) -> Option<(GuestPtr, u32)> {
+    section(sections, &["__TEXT"], name)
+}
+
+pub(super) fn pointers(m: &Machine, sections: &[Section], name: &str) -> Vec<(GuestPtr, GuestPtr)> {
+    let Some((addr, size)) = section(sections, &["__DATA", "__OBJC", "__DATA_CONST"], name) else {
         return Vec::new();
     };
     (0..size / 4)
@@ -210,131 +209,6 @@ fn realize_class(
     }
 }
 
-fn is_callback(sel: &str) -> bool {
-    let mut words = Vec::new();
-    let mut cur = String::new();
-    for c in sel.chars() {
-        if c == ':' || c.is_ascii_uppercase() {
-            if !cur.is_empty() {
-                words.push(std::mem::take(&mut cur));
-            }
-            if c == ':' {
-                continue;
-            }
-        }
-        cur.push(c.to_ascii_lowercase());
-    }
-    if !cur.is_empty() {
-        words.push(cur);
-    }
-    words.iter().any(|w| matches!(w.as_str(), "did" | "will" | "should"))
-}
-
-fn capitalized(name: &str) -> String {
-    let mut chars = name.chars();
-    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
-}
-
-fn accessor_names(name: &str, attributes: &[u8]) -> Vec<String> {
-    if name.is_empty() {
-        return Vec::new();
-    }
-    let attrs = parse_attributes(attributes);
-    let value = |key: u8| attrs.iter().find(|(n, _)| n.as_slice() == [key]).map(|(_, v)| String::from_utf8_lossy(v).into_owned());
-    let key = capitalized(name);
-    let mut out = vec![value(b'G').filter(|g| !g.is_empty()).unwrap_or_else(|| name.to_string())];
-    if value(b'R').is_none() {
-        out.push(value(b'S').filter(|s| !s.is_empty()).unwrap_or_else(|| format!("set{key}:")));
-    }
-    if value(b'D').is_some() {
-        out.extend([
-            format!("primitive{key}"),
-            format!("setPrimitive{key}:"),
-            format!("add{key}Object:"),
-            format!("remove{key}Object:"),
-            format!("add{key}:"),
-            format!("remove{key}:"),
-            format!("countOf{key}"),
-            format!("enumeratorOf{key}"),
-            format!("memberOf{key}:"),
-            format!("intersect{key}:"),
-            format!("objectIn{key}AtIndex:"),
-            format!("{name}AtIndexes:"),
-            format!("get{key}:range:"),
-            format!("insertObject:in{key}AtIndex:"),
-            format!("insert{key}:atIndexes:"),
-            format!("removeObjectFrom{key}AtIndex:"),
-            format!("remove{key}AtIndexes:"),
-            format!("replaceObjectIn{key}AtIndex:withObject:"),
-            format!("replace{key}AtIndexes:with{key}:"),
-        ]);
-    }
-    out
-}
-
-fn declared_properties(m: &Machine) -> Vec<GuestPtr> {
-    let mut out: Vec<GuestPtr> = m.objc.classes.iter().filter(|(_, c)| !c.host).flat_map(|(cls, _)| property_list(m, *cls)).collect();
-    for p in m.objc.protocols.values().copied() {
-        if m.mem().is_valid(p, 36) && m.mem().read_u32(p + 32) >= 32 {
-            out.extend(property_entries(m, m.mem().read_u32(p + 28)));
-        }
-    }
-    for (_, cat) in m.dyld.image_sections().iter().flat_map(|secs| pointers(m, secs, "__objc_catlist")) {
-        if m.mem().is_valid(cat, 24) {
-            out.extend(property_entries(m, m.mem().read_u32(cat + 20)));
-        }
-    }
-    out
-}
-
-fn declared_accessors(m: &Machine) -> HashSet<String> {
-    let mut out = HashSet::new();
-    for e in declared_properties(m) {
-        let (name, attrs) = (m.mem().read_u32(e), m.mem().read_u32(e + 4));
-        if name == 0 || attrs == 0 || !m.mem().is_valid(name, 1) || !m.mem().is_valid(attrs, 1) {
-            continue;
-        }
-        out.extend(accessor_names(&m.mem().cstr(name), m.mem().cstr_bytes(attrs)));
-    }
-    out
-}
-
-pub fn unimplemented_selectors(m: &Machine) -> Vec<String> {
-    let mut implemented: HashSet<Sel> = m.objc.classes.values().flat_map(|c| c.methods.keys().copied()).collect();
-    for p in m.objc.protocols.values().copied() {
-        if !m.mem().is_valid(p, 28) {
-            continue;
-        }
-        for off in [12u32, 16, 20, 24] {
-            let list = m.mem().read_u32(p + off);
-            if list == 0 || !m.mem().is_valid(list, 8) {
-                continue;
-            }
-            let entsize = (m.mem().read_u32(list) & !3).max(12);
-            let count = m.mem().read_u32(list + 4);
-            for i in 0..count {
-                let e = list + 8 + i * entsize;
-                if !m.mem().is_valid(e, 4) {
-                    break;
-                }
-                implemented.insert(m.mem().read_u32(e));
-            }
-        }
-    }
-    let declared = declared_accessors(m);
-    let sdk = Sdk::linked(m.dyld.image.dylibs.iter().chain(m.dyld.libraries.iter().flat_map(|l| l.image.dylibs.iter())).map(|d| d.name.as_str()));
-    let refs: Vec<(GuestPtr, GuestPtr)> = m.dyld.image_sections().iter().flat_map(|secs| pointers(m, secs, "__objc_selrefs")).collect();
-    let mut out: Vec<String> = refs
-        .into_iter()
-        .filter(|(_, sel)| *sel != 0 && !implemented.contains(sel))
-        .filter_map(|(_, sel)| m.objc.sel_name(sel).map(str::to_string))
-        .filter(|name| !name.starts_with('_') && !is_callback(name) && !declared.contains(name) && sdk.declares(name))
-        .collect();
-    out.sort();
-    out.dedup();
-    out
-}
-
 pub fn load_image(m: &mut Machine) {
     for secs in m.dyld.image_sections() {
         load_sections(m, &secs);
@@ -467,83 +341,5 @@ pub fn run_load_methods(m: &mut Machine, secs: &[Section]) {
                 m.call_guest(imp, &[cls, load]);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{accessor_names, canonical_protocol, declared_accessors, is_callback, read_class_pair};
-    use crate::testbench::Bench;
-    use appemulon_cpu::GuestPtr;
-
-    fn property_list(b: &mut Bench, props: &[(&str, &str)]) -> GuestPtr {
-        let list = b.alloc(8 + 8 * props.len() as u32);
-        b.mem_mut().write_u32(list, 8);
-        b.mem_mut().write_u32(list + 4, props.len() as u32);
-        for (i, (name, attrs)) in props.iter().enumerate() {
-            let (n, a) = (b.cstr(name), b.cstr(attrs));
-            let e = list + 8 + i as u32 * 8;
-            b.mem_mut().write_u32(e, n);
-            b.mem_mut().write_u32(e + 4, a);
-        }
-        list
-    }
-
-    fn guest_class(b: &mut Bench, name: &str, props: &[(&str, &str)]) -> u32 {
-        let root = b.objc.class_named("NSObject").expect("NSObject");
-        let (cls, meta, ro, meta_ro) = (b.alloc(20), b.alloc(20), b.alloc(40), b.alloc(40));
-        let n = b.cstr(name);
-        let list = property_list(b, props);
-        for (c, r) in [(cls, ro), (meta, meta_ro)] {
-            b.mem_mut().write_u32(c + 16, r);
-            b.mem_mut().write_u32(r + 8, 4);
-            b.mem_mut().write_u32(r + 16, n);
-        }
-        b.mem_mut().write_u32(cls, meta);
-        b.mem_mut().write_u32(cls + 4, root);
-        b.mem_mut().write_u32(ro + 36, list);
-        read_class_pair(&mut b.m, cls)
-    }
-
-    #[test]
-    fn derives_property_accessors_from_attributes() {
-        assert_eq!(accessor_names("timestamp", b"Tq,N,V_timestamp"), ["timestamp", "setTimestamp:"]);
-        assert_eq!(accessor_names("hidden", b"Tc,R,N,GisHidden"), ["isHidden"]);
-        assert_eq!(accessor_names("key", b"T@\"NSString\",C,N,SassignKey:,V_key"), ["key", "assignKey:"]);
-        assert!(accessor_names("", b"Ti").is_empty());
-        let dynamic = accessor_names("items", b"T@\"NSSet\",&,D,N");
-        for sel in ["items", "setItems:", "primitiveItems", "setPrimitiveItems:", "addItemsObject:", "removeItemsObject:", "addItems:", "removeItems:", "countOfItems", "objectInItemsAtIndex:", "itemsAtIndexes:", "insertObject:inItemsAtIndex:", "replaceItemsAtIndexes:withItems:", "enumeratorOfItems", "memberOfItems:"] {
-            assert!(dynamic.iter().any(|s| s == sel), "{sel}");
-        }
-        assert!(!accessor_names("items", b"T@\"NSSet\",&,N").iter().any(|s| s == "addItemsObject:"));
-    }
-
-    #[test]
-    fn game_properties_own_their_accessors() {
-        let mut b = Bench::new();
-        let cls = guest_class(&mut b, "GameMessage", &[("hasKey", "Tc,R,N"), ("number", "Ti,N,V_number"), ("entries", "T@\"NSSet\",&,D,N")]);
-        assert_ne!(cls, 0);
-        let proto = b.alloc(40);
-        let (pname, plist) = (b.cstr("GameClientInfo"), property_list(&mut b, &[("clientInfo", "T@\"NSString\",C,N")]));
-        b.mem_mut().write_u32(proto + 4, pname);
-        b.mem_mut().write_u32(proto + 28, plist);
-        b.mem_mut().write_u32(proto + 32, 40);
-        canonical_protocol(&mut b.m, proto);
-        let owned = declared_accessors(&b.m);
-        for sel in ["hasKey", "number", "setNumber:", "entries", "addEntriesObject:", "setPrimitiveEntries:", "clientInfo", "setClientInfo:"] {
-            assert!(owned.contains(sel), "{sel}");
-        }
-        assert!(!owned.contains("setHasKey:") && !owned.contains("addNumberObject:"));
-    }
-
-    #[test]
-    fn spots_delegate_callbacks() {
-        assert!(is_callback("didDownloadBlob:"));
-        assert!(is_callback("adView:willChangeAdSizeTo:"));
-        assert!(is_callback("applifierImpactDidOpen:"));
-        assert!(is_callback("gestureRecognizerShouldBegin:"));
-        assert!(!is_callback("addConstraint:"));
-        assert!(!is_callback("alertControllerWithTitle:message:preferredStyle:"));
-        assert!(!is_callback("dividerImage"));
     }
 }
