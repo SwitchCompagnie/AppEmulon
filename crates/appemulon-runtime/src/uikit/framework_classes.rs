@@ -172,7 +172,6 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[("sharedManager", identifier_manager_shared)],
         instance_methods: &[("advertisingIdentifier", advertising_identifier), ("isAdvertisingTrackingEnabled", advertising_tracking_enabled)],
     },
-    ClassTemplate { name: "TWRequest", superclass: Some("NSObject"), class_methods: &[], instance_methods: &[] },
     ClassTemplate { name: "MPVolumeView", superclass: Some("UIView"), class_methods: &[], instance_methods: &[] },
     ClassTemplate {
         name: "QLPreviewController",

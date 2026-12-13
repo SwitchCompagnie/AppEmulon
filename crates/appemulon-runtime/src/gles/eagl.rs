@@ -11,6 +11,8 @@ pub struct ContextData {
     pub sharegroup: Id,
     #[serde(default)]
     pub multi_threaded: bool,
+    #[serde(default)]
+    pub debug_label: Id,
 }
 
 fn init_with_api(m: &mut Machine) {
@@ -21,7 +23,7 @@ fn init_with_api(m: &mut Machine) {
         return;
     }
     let group = msg_new_sharegroup(m);
-    m.objc.set_host(this, ContextData { api, sharegroup: group, multi_threaded: false });
+    m.objc.set_host(this, ContextData { api, sharegroup: group, multi_threaded: false, debug_label: NIL });
     m.ret_u32(this);
 }
 
@@ -33,7 +35,7 @@ fn init_with_api_sharegroup(m: &mut Machine) {
         return;
     }
     let group = if group == NIL { msg_new_sharegroup(m) } else { objc::retain(m, group) };
-    m.objc.set_host(this, ContextData { api, sharegroup: group, multi_threaded: false });
+    m.objc.set_host(this, ContextData { api, sharegroup: group, multi_threaded: false, debug_label: NIL });
     m.ret_u32(this);
 }
 
@@ -67,6 +69,22 @@ fn set_multi_threaded(m: &mut Machine) {
     }
 }
 
+fn debug_label(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<ContextData>(this).map(|c| c.debug_label).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn set_debug_label(m: &mut Machine) {
+    let (this, _sel, label): (Id, Sel, Id) = m.args();
+    if m.objc.host::<ContextData>(this).is_none() {
+        return;
+    }
+    let label = if label == NIL { NIL } else { objc::msg(m, label, "copy", &[]) };
+    let old = m.objc.host_mut::<ContextData>(this).map(|c| std::mem::replace(&mut c.debug_label, label)).unwrap_or(NIL);
+    objc::release(m, old);
+}
+
 fn set_current_context(m: &mut Machine) {
     let (_cls, _sel, ctx): (Class, Sel, Id) = m.args();
     let old = m.fw.gles.current_context;
@@ -92,8 +110,9 @@ fn current_context(m: &mut Machine) {
 
 fn dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some(g) = m.objc.host::<ContextData>(this).map(|c| c.sharegroup) {
+    if let Some((g, label)) = m.objc.host::<ContextData>(this).map(|c| (c.sharegroup, c.debug_label)) {
         objc::release(m, g);
+        objc::release(m, label);
     }
     super::forget_context(m, this);
     if let Some(state) = m.fw.gles.es1.remove(&this) {
@@ -291,9 +310,35 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isMultiThreaded", multi_threaded),
             ("multiThreaded", multi_threaded),
             ("setMultiThreaded:", set_multi_threaded),
+            ("debugLabel", debug_label),
+            ("setDebugLabel:", set_debug_label),
             ("renderbufferStorage:fromDrawable:", renderbuffer_storage_from_drawable),
             ("presentRenderbuffer:", present_renderbuffer),
             ("dealloc", dealloc),
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::objc::NIL;
+    use crate::testbench::Bench;
+
+    #[test]
+    fn context_debug_label_is_copied() {
+        let mut b = Bench::new();
+        let ctx = b.class_msg("EAGLContext", "alloc", &[]);
+        let ctx = b.msg(ctx, "initWithAPI:", &[2]);
+        assert_eq!(b.msg(ctx, "debugLabel", &[]), NIL);
+        let label = b.class_msg("NSMutableString", "string", &[]);
+        let part = b.string("Main");
+        b.msg(label, "appendString:", &[part]);
+        b.msg(ctx, "setDebugLabel:", &[label]);
+        let tail = b.string(" view");
+        b.msg(label, "appendString:", &[tail]);
+        let got = b.msg(ctx, "debugLabel", &[]);
+        assert_eq!(b.to_string(got).as_deref(), Some("Main"));
+        b.msg(ctx, "setDebugLabel:", &[NIL]);
+        assert_eq!(b.msg(ctx, "debugLabel", &[]), NIL);
+    }
+}

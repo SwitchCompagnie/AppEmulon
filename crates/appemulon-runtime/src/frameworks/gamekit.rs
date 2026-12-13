@@ -546,11 +546,19 @@ struct MatchRequestData {
     player_group: u32,
     player_attributes: u32,
     players_to_invite: Id,
+    #[serde(default)]
+    recipients: Id,
+    #[serde(default)]
+    invite_message: Id,
+    #[serde(default)]
+    invitee_handler: GuestPtr,
+    #[serde(default)]
+    recipient_handler: GuestPtr,
 }
 
 fn match_request(m: &mut Machine, this: Id) -> &mut MatchRequestData {
     if m.objc.host::<MatchRequestData>(this).is_none() {
-        m.objc.set_host(this, MatchRequestData { min_players: 2, max_players: 4, player_group: 0, player_attributes: 0, players_to_invite: NIL });
+        m.objc.set_host(this, MatchRequestData { min_players: 2, max_players: 4, player_group: 0, player_attributes: 0, players_to_invite: NIL, recipients: NIL, invite_message: NIL, invitee_handler: 0, recipient_handler: 0 });
     }
     m.objc.host_mut::<MatchRequestData>(this).expect("match request")
 }
@@ -593,10 +601,54 @@ fn request_set_invitees(m: &mut Machine) {
     objc::release(m, old);
 }
 
+macro_rules! request_copied {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = match_request(m, this).$field;
+            m.ret_u32(r);
+        }
+
+        fn $set(m: &mut Machine) {
+            let (this, _sel, v): (Id, Sel, Id) = m.args();
+            let v = if v == NIL { NIL } else { objc::msg(m, v, "copy", &[]) };
+            let old = std::mem::replace(&mut match_request(m, this).$field, v);
+            objc::release(m, old);
+        }
+    };
+}
+
+request_copied!(request_recipients, request_set_recipients, recipients);
+request_copied!(request_invite_message, request_set_invite_message, invite_message);
+
+macro_rules! request_block {
+    ($get:ident, $set:ident, $field:ident) => {
+        fn $get(m: &mut Machine) {
+            let (this, _sel): (Id, Sel) = m.args();
+            let r = match_request(m, this).$field;
+            m.ret_u32(r);
+        }
+
+        fn $set(m: &mut Machine) {
+            let (this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+            let handler = crate::libc::blocks::copy_block(m, handler);
+            let old = std::mem::replace(&mut match_request(m, this).$field, handler);
+            crate::libc::blocks::release_block(m, old);
+        }
+    };
+}
+
+request_block!(request_invitee_handler, request_set_invitee_handler, invitee_handler);
+request_block!(request_recipient_handler, request_set_recipient_handler, recipient_handler);
+
 fn request_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    if let Some(v) = m.objc.host::<MatchRequestData>(this).map(|d| d.players_to_invite) {
-        objc::release(m, v);
+    if let Some(d) = m.objc.host::<MatchRequestData>(this) {
+        let (ids, blocks) = ([d.players_to_invite, d.recipients, d.invite_message], [d.invitee_handler, d.recipient_handler]);
+        crate::foundation::util::release_all(m, &ids);
+        for b in blocks {
+            crate::libc::blocks::release_block(m, b);
+        }
     }
     free_object(m, this);
 }
@@ -1080,6 +1132,14 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setPlayerAttributes:", request_set_attributes),
             ("playersToInvite", request_invitees),
             ("setPlayersToInvite:", request_set_invitees),
+            ("recipients", request_recipients),
+            ("setRecipients:", request_set_recipients),
+            ("inviteMessage", request_invite_message),
+            ("setInviteMessage:", request_set_invite_message),
+            ("inviteeResponseHandler", request_invitee_handler),
+            ("setInviteeResponseHandler:", request_set_invitee_handler),
+            ("recipientResponseHandler", request_recipient_handler),
+            ("setRecipientResponseHandler:", request_set_recipient_handler),
             ("dealloc", request_dealloc),
         ],
     },
@@ -1320,6 +1380,25 @@ pub struct State {
 mod tests {
     use super::*;
     use crate::testbench::Bench;
+
+    #[test]
+    fn match_request_keeps_invitation_settings() {
+        let mut b = Bench::new();
+        let req = b.class_msg("GKMatchRequest", "alloc", &[]);
+        let req = b.msg(req, "init", &[]);
+        assert_eq!(b.msg(req, "inviteMessage", &[]), NIL);
+        let text = b.string("Join my squad");
+        b.msg(req, "setInviteMessage:", &[text]);
+        let got = b.msg(req, "inviteMessage", &[]);
+        assert_eq!(b.to_string(got).as_deref(), Some("Join my squad"));
+        assert_eq!(b.msg(req, "recipients", &[]), NIL);
+        let list = b.class_msg("NSMutableArray", "array", &[]);
+        b.msg(req, "setRecipients:", &[list]);
+        let got = b.msg(req, "recipients", &[]);
+        assert_eq!(b.msg(got, "count", &[]), 0);
+        assert_eq!(b.msg(req, "inviteeResponseHandler", &[]), 0);
+        assert_eq!(b.msg(req, "recipientResponseHandler", &[]), 0);
+    }
 
     #[test]
     fn unconnected_match_cannot_send_data() {

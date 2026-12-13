@@ -1531,6 +1531,13 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("touchesBegan:withEvent:", control_touches_began),
             ("touchesMoved:withEvent:", control_touches_moved),
             ("touchesEnded:withEvent:", control_touches_ended),
+            ("touchesCancelled:withEvent:", control_touches_cancelled),
+            ("beginTrackingWithTouch:withEvent:", control_begin_tracking),
+            ("continueTrackingWithTouch:withEvent:", control_continue_tracking),
+            ("endTrackingWithTouch:withEvent:", control_end_tracking),
+            ("cancelTrackingWithEvent:", control_cancel_tracking),
+            ("isTracking", control_is_tracking),
+            ("isTouchInside", control_is_touch_inside),
             ("isEnabled", control_enabled),
             ("setEnabled:", control_set_enabled),
             ("isSelected", control_selected),
@@ -1581,6 +1588,10 @@ pub struct ControlData {
     pub image_view: Id,
     pub shows_touch: bool,
     pub button_type: i32,
+    #[serde(default)]
+    pub tracking: bool,
+    #[serde(default)]
+    pub touch_inside: bool,
 }
 
 fn control_data(m: &mut Machine, this: Id) -> &mut ControlData {
@@ -1600,6 +1611,8 @@ fn control_data(m: &mut Machine, this: Id) -> &mut ControlData {
                 image_view: NIL,
                 shows_touch: false,
                 button_type: 0,
+                tracking: false,
+                touch_inside: false,
             },
         );
     }
@@ -1639,34 +1652,117 @@ pub fn send_actions(m: &mut Machine, this: Id, events: u32, event: Id) {
     }
 }
 
+fn touch_is_inside(m: &mut Machine, this: Id, t: Id) -> bool {
+    if t == NIL {
+        return false;
+    }
+    let p_ptr = m.heap.alloc(8);
+    let s = objc::sel(m, "locationInView:");
+    objc::msg_send_stret(m, p_ptr, t, s, &[this]);
+    let x = m.mem().read_f32(p_ptr);
+    let y = m.mem().read_f32(p_ptr + 4);
+    m.heap.free(p_ptr);
+    super::view::bounds_of(m, this).contains(super::geometry::Point { x, y })
+}
+
+fn first_touch(m: &mut Machine, touches: Id) -> Id {
+    if touches == NIL {
+        return NIL;
+    }
+    crate::foundation::set::items_of(m, touches).first().copied().unwrap_or(NIL)
+}
+
 fn control_touches_began(m: &mut Machine) {
-    let (this, _sel, _touches, event): (Id, Sel, Id, Id) = m.args();
-    control_data(m, this).highlighted = true;
+    let (this, _sel, touches, event): (Id, Sel, Id, Id) = m.args();
+    let t = first_touch(m, touches);
+    let d = control_data(m, this);
+    d.touch_inside = true;
+    d.highlighted = true;
+    let tracking = msg(m, this, "beginTrackingWithTouch:withEvent:", &[t, event]) & 0xff != 0;
+    control_data(m, this).tracking = tracking;
     super::view::set_needs_display(m, this);
     send_actions(m, this, 1, event);
 }
 
 fn control_touches_ended(m: &mut Machine) {
     let (this, _sel, touches, event): (Id, Sel, Id, Id) = m.args();
-    control_data(m, this).highlighted = false;
+    let t = first_touch(m, touches);
+    let inside = touch_is_inside(m, this, t);
+    let d = control_data(m, this);
+    d.highlighted = false;
+    d.touch_inside = inside;
+    let tracking = std::mem::replace(&mut d.tracking, false);
+    if tracking {
+        msg(m, this, "endTrackingWithTouch:withEvent:", &[t, event]);
+    }
     super::view::set_needs_display(m, this);
-    let t = crate::foundation::set::items_of(m, touches).first().copied().unwrap_or(NIL);
-    let inside = if t != NIL {
-        let p_ptr = m.heap.alloc(8);
-        let s = objc::sel(m, "locationInView:");
-        objc::msg_send_stret(m, p_ptr, t, s, &[this]);
-        let x = m.mem().read_f32(p_ptr);
-        let y = m.mem().read_f32(p_ptr + 4);
-        m.heap.free(p_ptr);
-        super::view::bounds_of(m, this).contains(super::geometry::Point { x, y })
-    } else {
-        false
-    };
     send_actions(m, this, if inside { 1 << 6 } else { 1 << 7 }, event);
+    control_data(m, this).touch_inside = false;
 }
 
 fn control_touches_moved(m: &mut Machine) {
-    let (_this, _sel, _touches, _event): (Id, Sel, Id, Id) = m.args();
+    let (this, _sel, touches, event): (Id, Sel, Id, Id) = m.args();
+    let t = first_touch(m, touches);
+    let inside = touch_is_inside(m, this, t);
+    let was_inside = std::mem::replace(&mut control_data(m, this).touch_inside, inside);
+    if control_data(m, this).tracking {
+        let keep = msg(m, this, "continueTrackingWithTouch:withEvent:", &[t, event]) & 0xff != 0;
+        control_data(m, this).tracking = keep;
+    }
+    let events = match (was_inside, inside) {
+        (true, false) => (1 << 5) | (1 << 3),
+        (false, true) => (1 << 4) | (1 << 2),
+        (true, true) => 1 << 2,
+        (false, false) => 1 << 3,
+    };
+    if control_data(m, this).highlighted != inside {
+        control_data(m, this).highlighted = inside;
+        super::view::set_needs_display(m, this);
+    }
+    send_actions(m, this, events, event);
+}
+
+fn control_touches_cancelled(m: &mut Machine) {
+    let (this, _sel, _touches, event): (Id, Sel, Id, Id) = m.args();
+    let d = control_data(m, this);
+    d.touch_inside = false;
+    let tracking = std::mem::replace(&mut d.tracking, false);
+    if tracking {
+        msg(m, this, "cancelTrackingWithEvent:", &[event]);
+    }
+    control_data(m, this).highlighted = false;
+    super::view::set_needs_display(m, this);
+    send_actions(m, this, 1 << 8, event);
+}
+
+fn control_begin_tracking(m: &mut Machine) {
+    let (_this, _sel, _touch, _event): (Id, Sel, Id, Id) = m.args();
+    m.ret_bool(true);
+}
+
+fn control_continue_tracking(m: &mut Machine) {
+    let (_this, _sel, _touch, _event): (Id, Sel, Id, Id) = m.args();
+    m.ret_bool(true);
+}
+
+fn control_end_tracking(m: &mut Machine) {
+    let (_this, _sel, _touch, _event): (Id, Sel, Id, Id) = m.args();
+}
+
+fn control_cancel_tracking(m: &mut Machine) {
+    let (_this, _sel, _event): (Id, Sel, Id) = m.args();
+}
+
+fn control_is_tracking(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = control_data(m, this).tracking;
+    m.ret_bool(r);
+}
+
+fn control_is_touch_inside(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = control_data(m, this).touch_inside;
+    m.ret_bool(r);
 }
 
 fn control_enabled(m: &mut Machine) {
@@ -2328,4 +2424,28 @@ fn button_adjusts_disabled(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = ext_get::<ButtonExtras>(m, this).and_then(|e| e.adjusts_when_disabled).unwrap_or(true);
     m.ret_bool(r);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::objc::NIL;
+    use crate::testbench::Bench;
+
+    #[test]
+    fn cancelled_touches_end_the_tracking_session() {
+        let mut b = Bench::new();
+        let c = b.class_msg("UIControl", "alloc", &[]);
+        let c = b.msg(c, "initWithFrame:", &[0, 0, 100f32.to_bits(), 40f32.to_bits()]);
+        assert_eq!(b.msg(c, "isTracking", &[]) & 0xff, 0);
+        b.msg(c, "touchesBegan:withEvent:", &[NIL, NIL]);
+        assert_eq!(b.msg(c, "isTracking", &[]) & 0xff, 1);
+        assert_eq!(b.msg(c, "isTouchInside", &[]) & 0xff, 1);
+        assert_eq!(b.msg(c, "isHighlighted", &[]) & 0xff, 1);
+        b.msg(c, "touchesCancelled:withEvent:", &[NIL, NIL]);
+        assert_eq!(b.msg(c, "isTracking", &[]) & 0xff, 0);
+        assert_eq!(b.msg(c, "isTouchInside", &[]) & 0xff, 0);
+        assert_eq!(b.msg(c, "isHighlighted", &[]) & 0xff, 0);
+        b.msg(c, "cancelTrackingWithEvent:", &[NIL]);
+        assert_eq!(b.msg(c, "isTracking", &[]) & 0xff, 0);
+    }
 }

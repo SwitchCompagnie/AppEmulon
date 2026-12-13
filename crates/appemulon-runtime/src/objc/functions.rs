@@ -320,16 +320,20 @@ fn class_copy_ivar_list(m: &mut Machine) {
     m.ret_u32(r);
 }
 
-fn property_list(m: &Machine, cls: Class) -> Vec<GuestPtr> {
+pub(super) fn property_entries(m: &Machine, list: GuestPtr) -> Vec<GuestPtr> {
+    if list == 0 || !m.mem().is_valid(list, 8) {
+        return Vec::new();
+    }
+    let entsize = (m.mem().read_u32(list) & 0xffff).max(8);
+    let count = m.mem().read_u32(list + 4);
+    (0..count).map(|i| list + 8 + i * entsize).take_while(|e| m.mem().is_valid(*e, 8)).collect()
+}
+
+pub(super) fn property_list(m: &Machine, cls: Class) -> Vec<GuestPtr> {
     let Some(c) = m.objc.classes.get(&cls) else { return Vec::new() };
     let mut out = Vec::new();
     if c.ro != 0 && !c.host {
-        let list = m.mem().read_u32(c.ro + 36);
-        if list != 0 {
-            let entsize = m.mem().read_u32(list) & 0xffff;
-            let count = m.mem().read_u32(list + 4);
-            out.extend((0..count).map(|i| list + 8 + i * entsize.max(8)));
-        }
+        out.extend(property_entries(m, m.mem().read_u32(c.ro + 36)));
     }
     if let Some(added) = m.objc.added_properties.get(&cls) {
         out.extend(added.iter().copied());
@@ -385,7 +389,7 @@ fn attribute_string(m: &Machine, attrs: GuestPtr, count: u32) -> Vec<u8> {
     out
 }
 
-fn parse_attributes(s: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
+pub(super) fn parse_attributes(s: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < s.len() {

@@ -663,6 +663,18 @@ fn load(m: &mut Machine) {
     m.ret_bool(true);
 }
 
+fn unload(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = match m.objc.host_mut::<BundleData>(this) {
+        Some(d) => {
+            d.loaded = false;
+            true
+        }
+        None => false,
+    };
+    m.ret_bool(r);
+}
+
 fn is_loaded(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = m.objc.host::<BundleData>(this).map(|d| d.loaded).unwrap_or(true);
@@ -710,6 +722,7 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("load", load),
         ("classNamed:", class_named),
         ("isLoaded", is_loaded),
+        ("unload", unload),
     ],
 }];
 
@@ -751,6 +764,27 @@ fn bundle_for_class(m: &mut Machine) {
 #[cfg(test)]
 mod tests {
     use super::language_match;
+    use crate::testbench::Bench;
+
+    #[test]
+    fn unloading_keeps_the_main_bundle_and_clears_other_bundles() {
+        let mut b = Bench::new();
+        let main = b.class_msg("NSBundle", "mainBundle", &[]);
+        assert_eq!(b.msg(main, "unload", &[]) & 0xff, 0);
+        assert_eq!(b.msg(main, "isLoaded", &[]) & 0xff, 1);
+        let home = b.call_u32("_NSHomeDirectory", &[]);
+        let home = b.to_string(home).expect("home");
+        let path = b.string(&format!("{home}/Documents/Plugin.bundle"));
+        let fm = b.class_msg("NSFileManager", "defaultManager", &[]);
+        assert_eq!(b.msg(fm, "createDirectoryAtPath:withIntermediateDirectories:attributes:error:", &[path, 1, 0, 0]) & 0xff, 1);
+        let plugin = b.class_msg("NSBundle", "bundleWithPath:", &[path]);
+        assert_ne!(plugin, 0);
+        assert_eq!(b.msg(plugin, "load", &[]) & 0xff, 1);
+        assert_eq!(b.msg(plugin, "isLoaded", &[]) & 0xff, 1);
+        assert_eq!(b.msg(plugin, "unload", &[]) & 0xff, 1);
+        assert_eq!(b.msg(plugin, "isLoaded", &[]) & 0xff, 0);
+        assert_eq!(b.msg(plugin, "unload", &[]) & 0xff, 1);
+    }
 
     #[test]
     fn matches_localization_folders_to_the_language() {

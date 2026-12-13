@@ -196,6 +196,7 @@ fn dismiss(m: &mut Machine, this: Id, animated: bool, completion: GuestPtr) {
         return;
     }
     if objc::is_kind_of(m, p, "UIAlertController") {
+        super::alertcontroller::resign_fields(m, p);
         super::alert_dialog::remove(m, p);
         links(m, p).presenting = NIL;
         links(m, target).presented = NIL;

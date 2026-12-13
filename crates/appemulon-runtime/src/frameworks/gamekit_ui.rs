@@ -388,6 +388,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("image", desc_nil),
             ("maximumPoints", desc_zero),
             ("isHidden", desc_zero),
+            ("groupIdentifier", desc_nil),
+            ("isReplayable", desc_zero),
             ("loadImageWithCompletionHandler:", desc_load_image),
         ],
     },

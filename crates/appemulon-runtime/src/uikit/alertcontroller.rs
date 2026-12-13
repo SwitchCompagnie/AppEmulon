@@ -6,6 +6,7 @@ use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
 const STYLE_ACTION_SHEET: i32 = 0;
+const STYLE_ALERT: i32 = 1;
 const ACTION_CANCEL: i32 = 1;
 const ACTION_DESTRUCTIVE: i32 = 2;
 
@@ -16,6 +17,8 @@ pub struct AlertControllerData {
     actions: Vec<Id>,
     preferred: Id,
     order: Vec<usize>,
+    #[serde(default)]
+    fields: Vec<Id>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -116,15 +119,44 @@ fn set_preferred_action(m: &mut Machine) {
     ext::<AlertControllerData>(m, this).preferred = action;
 }
 
+fn add_text_field(m: &mut Machine) {
+    let (this, _sel, handler): (Id, Sel, GuestPtr) = m.args();
+    let style = ext_get::<AlertControllerData>(m, this).map(|d| d.style).unwrap_or(STYLE_ACTION_SHEET);
+    if style != STYLE_ALERT {
+        objc::raise_exception(m, "NSInternalInconsistencyException", "Text fields can only be added to an alert controller of style UIAlertControllerStyleAlert");
+    }
+    let cls = objc::class_named(m, "UITextField");
+    let field = msg(m, cls, "alloc", &[]);
+    let field = msg(m, field, "initWithFrame:", &[0, 0, 238f32.to_bits(), 24f32.to_bits()]);
+    ext::<AlertControllerData>(m, this).fields.push(field);
+    if handler != 0 {
+        let invoke = m.mem().read_u32(handler + 12);
+        m.call_guest(invoke, &[handler, field]);
+    }
+}
+
+fn fields_of(m: &Machine, this: Id) -> Vec<Id> {
+    ext_get::<AlertControllerData>(m, this).map(|d| d.fields.clone()).unwrap_or_default()
+}
+
+pub fn resign_fields(m: &mut Machine, this: Id) {
+    for f in fields_of(m, this) {
+        super::textinput::end_editing(m, f, true);
+    }
+}
+
 fn text_fields(m: &mut Machine) {
-    let (_this, _sel): (Id, Sel) = m.args();
-    m.ret_u32(NIL);
+    let (this, _sel): (Id, Sel) = m.args();
+    let fields = fields_of(m, this);
+    let r = if fields.is_empty() { NIL } else { crate::foundation::array::new_array_autoreleased(m, &fields) };
+    m.ret_u32(r);
 }
 
 fn controller_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = ext_take::<AlertControllerData>(m, this) {
         let mut all = d.actions.clone();
+        all.extend_from_slice(&d.fields);
         all.push(d.message);
         crate::foundation::util::release_all(m, &all);
     }
@@ -172,6 +204,11 @@ pub fn show(m: &mut Machine, this: Id) {
         super::alert_dialog::show_sheet(m, this, &heading, &labels, cancel, destructive);
     } else {
         super::alert_dialog::show_styled(m, this, &title, &message, &labels, emphasized, destructive);
+        let fields = fields_of(m, this);
+        if let Some(first) = fields.first() {
+            super::alert_dialog::attach_fields(m, this, &fields);
+            super::textinput::begin_editing(m, *first);
+        }
     }
 }
 
@@ -184,6 +221,7 @@ pub fn clicked(m: &mut Machine, this: Id, index: i32) {
         return;
     }
     objc::retain(m, this);
+    resign_fields(m, this);
     let presenter = super::controller::links(m, this).presenting;
     if presenter != NIL {
         super::controller::dismiss_presented(m, presenter, true, 0);
@@ -266,6 +304,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("addAction:", add_action),
             ("preferredAction", preferred_action),
             ("setPreferredAction:", set_preferred_action),
+            ("addTextFieldWithConfigurationHandler:", add_text_field),
             ("textFields", text_fields),
             ("dealloc", controller_dealloc),
         ],
@@ -284,3 +323,43 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::dyld::host_fn_trampoline;
+    use crate::objc::{self, msg, Id, NIL};
+    use crate::testbench::Bench;
+    use crate::Machine;
+
+    fn configure(m: &mut Machine) {
+        let (_block, field): (u32, Id) = m.args();
+        let s = crate::foundation::string::new_autoreleased(m, "Name");
+        msg(m, field, "setPlaceholder:", &[s]);
+    }
+
+    fn configure_block(b: &mut Bench) -> u32 {
+        let invoke = host_fn_trampoline(&mut b.m, "<test text field configuration>", configure);
+        let descriptor = b.bytes(&[0u32, 20, 0, 0].iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>());
+        let isa = objc::class_named(&b.m, "__NSMallocBlock__");
+        b.bytes(&[isa, (1 << 24) | 2, 0, invoke, descriptor].iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>())
+    }
+
+    #[test]
+    fn alert_text_fields_are_configured_and_listed() {
+        let mut b = Bench::new();
+        let title = b.string("Sign in");
+        let alert = b.class_msg("UIAlertController", "alertControllerWithTitle:message:preferredStyle:", &[title, NIL, 1]);
+        assert_eq!(b.msg(alert, "textFields", &[]), NIL);
+        let block = configure_block(&mut b);
+        b.msg(alert, "addTextFieldWithConfigurationHandler:", &[block]);
+        b.msg(alert, "addTextFieldWithConfigurationHandler:", &[NIL]);
+        let fields = b.msg(alert, "textFields", &[]);
+        assert_eq!(b.msg(fields, "count", &[]), 2);
+        let first = b.msg(fields, "objectAtIndex:", &[0]);
+        assert!(objc::is_kind_of(&b.m, first, "UITextField"));
+        let placeholder = b.msg(first, "placeholder", &[]);
+        assert_eq!(b.to_string(placeholder).as_deref(), Some("Name"));
+        let second = b.msg(fields, "objectAtIndex:", &[1]);
+        assert_eq!(b.msg(second, "placeholder", &[]), NIL);
+    }
+}

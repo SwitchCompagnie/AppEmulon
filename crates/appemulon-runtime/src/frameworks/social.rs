@@ -248,6 +248,20 @@ fn request_for_service(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn tw_init(m: &mut Machine) {
+    let (this, _sel, url, params, method): (Id, Sel, Id, Id, u32) = m.args();
+    if url == NIL || method as usize >= 3 {
+        free_object(m, this);
+        m.ret_u32(NIL);
+        return;
+    }
+    let service = crate::foundation::string::new_string(m, "com.apple.social.twitter");
+    let url = objc::retain(m, url);
+    let parameters = if params == NIL { NIL } else { msg(m, params, "copy", &[]) };
+    m.objc.set_host(this, SocialRequestData { service, method, url, parameters, account: NIL, parts: Vec::new() });
+    m.ret_u32(this);
+}
+
 fn sl_account(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = social_request(m, this).account;
@@ -428,6 +442,23 @@ fn sl_dealloc(m: &mut Machine) {
 
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
+        name: "TWRequest",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithURL:parameters:requestMethod:", tw_init),
+            ("account", sl_account),
+            ("setAccount:", sl_set_account),
+            ("requestMethod", sl_method),
+            ("URL", sl_url),
+            ("parameters", sl_parameters),
+            ("addMultiPartData:withName:type:", sl_add_multipart),
+            ("signedURLRequest", sl_prepared),
+            ("performRequestWithHandler:", sl_perform),
+            ("dealloc", sl_dealloc),
+        ],
+    },
+    ClassTemplate {
         name: "TWTweetComposeViewController",
         superclass: Some("UIViewController"),
         class_methods: &[("canSendTweet", can_send_tweet)],
@@ -484,3 +515,29 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::objc::NIL;
+    use crate::testbench::Bench;
+
+    #[test]
+    fn twitter_request_prepares_a_signed_url_request() {
+        let mut b = Bench::new();
+        let s = b.string("https://api.twitter.com/1.1/friendships/create.json");
+        let url = b.class_msg("NSURL", "URLWithString:", &[s]);
+        let params = b.dict(&[("screen_name", "game dev")]);
+        let req = b.class_msg("TWRequest", "alloc", &[]);
+        let req = b.msg(req, "initWithURL:parameters:requestMethod:", &[url, params, 1]);
+        assert_ne!(req, NIL);
+        assert_eq!(b.msg(req, "requestMethod", &[]), 1);
+        assert_eq!(b.msg(req, "URL", &[]), url);
+        let signed = b.msg(req, "signedURLRequest", &[]);
+        let method = b.msg(signed, "HTTPMethod", &[]);
+        assert_eq!(b.to_string(method).as_deref(), Some("POST"));
+        let body = b.msg(signed, "HTTPBody", &[]);
+        assert_eq!(b.data_bytes(body).as_deref(), Some(&b"screen_name=game%20dev"[..]));
+        let bad = b.class_msg("TWRequest", "alloc", &[]);
+        assert_eq!(b.msg(bad, "initWithURL:parameters:requestMethod:", &[url, NIL, 7]), NIL);
+    }
+}

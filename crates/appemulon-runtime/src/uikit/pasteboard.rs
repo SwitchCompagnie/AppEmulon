@@ -15,12 +15,43 @@ pub struct PasteboardData {
     pub items: Vec<(Id, Id)>,
     #[serde(default)]
     pub change_count: i32,
+    #[serde(default)]
+    pub item_sizes: Vec<usize>,
 }
 
 fn replace_items(m: &mut Machine, this: Id, items: Vec<(Id, Id)>) {
+    let sizes = if items.is_empty() { Vec::new() } else { vec![items.len()] };
+    replace_item_groups(m, this, items, sizes);
+}
+
+fn item_groups(d: &PasteboardData) -> Vec<Vec<(Id, Id)>> {
+    if d.item_sizes.iter().sum::<usize>() != d.items.len() {
+        return if d.items.is_empty() { Vec::new() } else { vec![d.items.clone()] };
+    }
+    let mut rest = d.items.as_slice();
+    d.item_sizes
+        .iter()
+        .map(|n| {
+            let (head, tail) = rest.split_at(*n);
+            rest = tail;
+            head.to_vec()
+        })
+        .collect()
+}
+
+fn groups_of(m: &Machine, this: Id) -> Vec<Vec<(Id, Id)>> {
+    m.objc.host::<PasteboardData>(this).map(item_groups).unwrap_or_default()
+}
+
+fn first_item(m: &Machine, this: Id) -> Vec<(Id, Id)> {
+    groups_of(m, this).into_iter().next().unwrap_or_default()
+}
+
+fn replace_item_groups(m: &mut Machine, this: Id, items: Vec<(Id, Id)>, sizes: Vec<usize>) {
     let before = pasteboard_type_names(m, this);
     let old = m.objc.host_mut::<PasteboardData>(this).map(|p| {
         p.change_count += 1;
+        p.item_sizes = sizes;
         std::mem::replace(&mut p.items, items)
     });
     for (a, b) in old.unwrap_or_default() {
@@ -81,7 +112,7 @@ fn pasteboard_with_name(m: &mut Machine) {
     let o = alloc_object(m, cls);
     m.objc.refcounts.remove(&o);
     let name = objc::msg(m, name, "copy", &[]);
-    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0 });
+    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0, item_sizes: Vec::new() });
     m.fw.uikit.pasteboards.insert(n, o);
     m.ret_u32(o);
 }
@@ -94,7 +125,7 @@ fn pasteboard_with_unique_name(m: &mut Machine) {
     let name = crate::foundation::string::new_string(m, &n);
     let o = alloc_object(m, cls);
     m.objc.refcounts.remove(&o);
-    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0 });
+    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0, item_sizes: Vec::new() });
     m.fw.uikit.pasteboards.insert(n, o);
     m.ret_u32(o);
 }
@@ -110,7 +141,7 @@ fn general_pasteboard(m: &mut Machine) {
     }
     let o = alloc_object(m, cls);
     m.objc.refcounts.remove(&o);
-    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0 });
+    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0, item_sizes: Vec::new() });
     m.fw.uikit.pasteboards.insert(n, o);
     m.ret_u32(o);
 }
@@ -124,7 +155,7 @@ fn pasteboard_set_data(m: &mut Machine) {
 
 fn pasteboard_data_for_type(m: &mut Machine) {
     let (this, _sel, ty): (Id, Sel, Id) = m.args();
-    let items = m.objc.host::<PasteboardData>(this).map(|p| p.items.clone()).unwrap_or_default();
+    let items = first_item(m, this);
     for (t, d) in items {
         if crate::foundation::util::obj_equal(m, t, ty) {
             m.ret_u32(d);
@@ -136,7 +167,7 @@ fn pasteboard_data_for_type(m: &mut Machine) {
 
 fn pasteboard_string(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let items = m.objc.host::<PasteboardData>(this).map(|p| p.items.clone()).unwrap_or_default();
+    let items = first_item(m, this);
     for (t, d) in items {
         let ts = to_rust(m, t);
         if ts == "public.utf8-plain-text" || ts == "public.text" {
@@ -163,27 +194,32 @@ fn pasteboard_set_string(m: &mut Machine) {
 fn pasteboard_set_items(m: &mut Machine) {
     let (this, _sel, arr): (Id, Sel, Id) = m.args();
     let mut items = Vec::new();
-    for d in crate::foundation::array::items_of(m, arr) {
-        for (k, v) in crate::foundation::dictionary::entries(m, d) {
+    let mut sizes = Vec::new();
+    let list = if arr == NIL { Vec::new() } else { crate::foundation::array::items_of(m, arr) };
+    for d in list {
+        let entries = crate::foundation::dictionary::entries(m, d);
+        sizes.push(entries.len());
+        for (k, v) in entries {
             let k = objc::msg(m, k, "copy", &[]);
             let v = objc::msg(m, v, "copy", &[]);
             items.push((k, v));
         }
     }
-    replace_items(m, this, items);
+    replace_item_groups(m, this, items, sizes);
 }
 
 fn pasteboard_items(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let items = m.objc.host::<PasteboardData>(this).map(|p| p.items.clone()).unwrap_or_default();
-    let r = if items.is_empty() {
-        crate::foundation::array::new_array_autoreleased(m, &[])
-    } else {
-        let d = crate::foundation::dictionary::new_dict(m, &items);
-        let a = crate::foundation::array::new_array_autoreleased(m, &[d]);
-        objc::release(m, d);
-        a
-    };
+    let groups = groups_of(m, this);
+    let dicts: Vec<Id> = groups.iter().map(|g| crate::foundation::dictionary::new_dict(m, g)).collect();
+    let r = crate::foundation::array::new_array_autoreleased(m, &dicts);
+    crate::foundation::util::release_all(m, &dicts);
+    m.ret_u32(r);
+}
+
+fn pasteboard_number_of_items(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = groups_of(m, this).len() as u32;
     m.ret_u32(r);
 }
 
@@ -198,7 +234,7 @@ fn pasteboard_name(m: &mut Machine) {
 }
 
 fn pasteboard_type_names(m: &mut Machine, this: Id) -> Vec<String> {
-    let types: Vec<Id> = m.objc.host::<PasteboardData>(this).map(|d| d.items.iter().map(|(t, _)| *t).collect()).unwrap_or_default();
+    let types: Vec<Id> = first_item(m, this).iter().map(|(t, _)| *t).collect();
     types.into_iter().map(|t| to_rust(m, t)).collect()
 }
 
@@ -240,6 +276,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setString:", pasteboard_set_string),
             ("setItems:", pasteboard_set_items),
             ("items", pasteboard_items),
+            ("numberOfItems", pasteboard_number_of_items),
             ("setPersistent:", pasteboard_set_persistent),
             ("name", pasteboard_name),
             ("pasteboardTypes", pasteboard_types),
@@ -248,3 +285,34 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn pasteboard_keeps_items_apart() {
+        let mut b = Bench::new();
+        let name = b.string("com.example.items");
+        let board = b.class_msg("UIPasteboard", "pasteboardWithName:create:", &[name, 1]);
+        assert_eq!(b.msg(board, "numberOfItems", &[]), 0);
+        let first = b.dict(&[("public.utf8-plain-text", "one")]);
+        let second = b.dict(&[("public.utf8-plain-text", "two"), ("public.url", "https://example.com")]);
+        let list = b.class_msg("NSMutableArray", "array", &[]);
+        b.msg(list, "addObject:", &[first]);
+        b.msg(list, "addObject:", &[second]);
+        b.msg(board, "setItems:", &[list]);
+        assert_eq!(b.msg(board, "numberOfItems", &[]), 2);
+        let items = b.msg(board, "items", &[]);
+        assert_eq!(b.msg(items, "count", &[]), 2);
+        let last = b.msg(items, "objectAtIndex:", &[1]);
+        assert_eq!(b.msg(last, "count", &[]), 2);
+        let s = b.msg(board, "string", &[]);
+        assert_eq!(b.to_string(s).as_deref(), Some("one"));
+        let types = b.msg(board, "pasteboardTypes", &[]);
+        assert_eq!(b.msg(types, "count", &[]), 1);
+        let text = b.string("three");
+        b.msg(board, "setString:", &[text]);
+        assert_eq!(b.msg(board, "numberOfItems", &[]), 1);
+    }
+}

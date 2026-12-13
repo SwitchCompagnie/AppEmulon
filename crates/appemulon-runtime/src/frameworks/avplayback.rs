@@ -13,6 +13,7 @@ const STATUS_FAILED: i32 = 2;
 const KEY_LOADING: i32 = 1;
 const KEY_LOADED: i32 = 2;
 const KEY_FAILED: i32 = 3;
+const KEY_CANCELLED: i32 = 4;
 const BGRA: u32 = 0x4247_5241;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -136,6 +137,8 @@ struct AssetData {
     loader: Id,
     #[serde(default)]
     waiters: Vec<GuestPtr>,
+    #[serde(default)]
+    cancelled: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -250,6 +253,8 @@ struct PlayerData {
     waits_to_minimize_stalling: bool,
     #[serde(default)]
     external_while_screen_active: bool,
+    #[serde(default)]
+    prerolls: Vec<GuestPtr>,
 }
 
 fn external_default() -> bool {
@@ -352,7 +357,7 @@ fn host_file(m: &mut Machine, url: Id) -> Result<Vec<u8>, String> {
 
 fn asset_data(m: &mut Machine, a: Id) -> &mut AssetData {
     if m.objc.host::<AssetData>(a).is_none() {
-        m.objc.set_host(a, AssetData { url: NIL, media: None, tracks: Vec::new(), loader: NIL, waiters: Vec::new() });
+        m.objc.set_host(a, AssetData { url: NIL, media: None, tracks: Vec::new(), loader: NIL, waiters: Vec::new(), cancelled: false });
     }
     m.objc.host_mut::<AssetData>(a).expect("asset")
 }
@@ -489,6 +494,7 @@ fn asset_url(m: &mut Machine) {
 
 fn asset_load_values(m: &mut Machine) {
     let (this, _sel, _keys, handler): (Id, Sel, Id, GuestPtr) = m.args();
+    asset_data(m, this).cancelled = false;
     if asset_loading(m, this) && handler != 0 {
         let b = crate::libc::blocks::copy_block(m, handler);
         asset_data(m, this).waiters.push(b);
@@ -497,10 +503,25 @@ fn asset_load_values(m: &mut Machine) {
     crate::foundation::runloop::call_block_later(m, handler, &[]);
 }
 
+fn asset_cancel_loading(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if !asset_loading(m, this) {
+        return;
+    }
+    let d = asset_data(m, this);
+    d.cancelled = true;
+    let waiters = std::mem::take(&mut d.waiters);
+    for w in waiters {
+        crate::foundation::runloop::call_block_later(m, w, &[]);
+        crate::libc::blocks::release_block(m, w);
+    }
+}
+
 fn asset_status_of_value(m: &mut Machine) {
     let (this, _sel, _key, err): (Id, Sel, Id, GuestPtr) = m.args();
     if asset_loading(m, this) {
-        m.ret_i32(KEY_LOADING);
+        let r = if asset_data(m, this).cancelled { KEY_CANCELLED } else { KEY_LOADING };
+        m.ret_i32(r);
         return;
     }
     match load_asset(m, this) {
@@ -1261,6 +1282,21 @@ fn item_access_log(m: &mut Machine) {
     m.ret_u32(NIL);
 }
 
+fn item_step(m: &mut Machine) {
+    let (this, _sel, count): (Id, Sel, i32) = m.args();
+    if item(m, this).status != STATUS_READY || item(m, this).video.is_none() || count == 0 {
+        return;
+    }
+    let asset = item(m, this).asset;
+    let tracks = if asset == NIL { Vec::new() } else { asset_data(m, asset).tracks.clone() };
+    let rate = tracks.into_iter().map(|t| nominal_frame_rate(m, t)).find(|r| *r > 0.0).unwrap_or(0.0);
+    if rate <= 0.0 {
+        return;
+    }
+    let t = item_time(m, this) + count as f64 / rate as f64;
+    seek_item(m, this, t);
+}
+
 fn item_can_step(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = item(m, this).status == STATUS_READY && item(m, this).video.is_some();
@@ -1599,7 +1635,7 @@ fn item_dealloc(m: &mut Machine) {
 
 fn player(m: &mut Machine, p: Id) -> &mut PlayerData {
     if m.objc.host::<PlayerData>(p).is_none() {
-        m.objc.set_host(p, PlayerData { item: NIL, rate: 0.0, status: STATUS_UNKNOWN, status_pending: true, volume: 1.0, muted: false, action_at_end: 1, observers: Vec::new(), allows_external: true, waits_to_minimize_stalling: true, external_while_screen_active: false });
+        m.objc.set_host(p, PlayerData { item: NIL, rate: 0.0, status: STATUS_UNKNOWN, status_pending: true, volume: 1.0, muted: false, action_at_end: 1, observers: Vec::new(), allows_external: true, waits_to_minimize_stalling: true, external_while_screen_active: false, prerolls: Vec::new() });
     }
     m.objc.host_mut::<PlayerData>(p).expect("player")
 }
@@ -1705,9 +1741,49 @@ fn player_replace_item(m: &mut Machine) {
     notify(m, this, "currentItem");
 }
 
+fn finish_prerolls(m: &mut Machine, p: Id, finished: bool) {
+    let pending = std::mem::take(&mut player(m, p).prerolls);
+    if pending.is_empty() {
+        return;
+    }
+    if !finished {
+        let s = objc::sel(m, "_appemulonFinishPrerolls:");
+        crate::foundation::runloop::cancel_perform(m, p, Some((s, NIL)));
+    }
+    for b in pending {
+        crate::foundation::runloop::call_block_later_raw(m, b, &[finished as u32], &[]);
+        crate::libc::blocks::release_block(m, b);
+    }
+}
+
+fn player_preroll(m: &mut Machine) {
+    let (this, _sel, _rate, handler): (Id, Sel, f32, GuestPtr) = m.args();
+    if player(m, this).status != STATUS_READY {
+        objc::raise_exception(m, "NSInvalidArgumentException", "AVPlayer cannot service a preroll request until its status is AVPlayerStatusReadyToPlay.");
+    }
+    let b = crate::libc::blocks::copy_block(m, handler);
+    player(m, this).prerolls.push(b);
+    let s = objc::sel(m, "_appemulonFinishPrerolls:");
+    crate::foundation::runloop::cancel_perform(m, this, Some((s, NIL)));
+    crate::foundation::runloop::schedule_perform(m, this, s, NIL, 0.0);
+}
+
+fn player_finish_prerolls(m: &mut Machine) {
+    let (this, _sel, _arg): (Id, Sel, Id) = m.args();
+    finish_prerolls(m, this, true);
+}
+
+fn player_cancel_prerolls(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    finish_prerolls(m, this, false);
+}
+
 fn set_rate(m: &mut Machine, p: Id, rate: f32) {
     if player(m, p).rate == rate {
         return;
+    }
+    if rate != 0.0 {
+        finish_prerolls(m, p, false);
     }
     player(m, p).rate = rate;
     let it = player(m, p).item;
@@ -2089,6 +2165,10 @@ fn player_dealloc(m: &mut Machine) {
     if let Some(d) = m.objc.host::<PlayerData>(this) {
         let it = d.item;
         let tokens: Vec<Id> = d.observers.iter().map(|o| o.token).collect();
+        let prerolls = d.prerolls.clone();
+        for b in prerolls {
+            crate::libc::blocks::release_block(m, b);
+        }
         if it != NIL {
             set_item_rate(m, it, 0.0, 0.0);
         }
@@ -2966,6 +3046,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         instance_methods: &[
             ("loadValuesAsynchronouslyForKeys:completionHandler:", asset_load_values),
             ("statusOfValueForKey:error:", asset_status_of_value),
+            ("cancelLoading", asset_cancel_loading),
             ("duration", asset_duration),
             ("tracks", asset_tracks),
             ("tracksWithMediaType:", asset_tracks_with_type),
@@ -3020,6 +3101,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setAudioTimePitchAlgorithm:", item_set_pitch_algorithm),
             ("seekToTime:toleranceBefore:toleranceAfter:completionHandler:", item_seek_tolerance_handler),
             ("cancelPendingSeeks", cancel_pending_seeks),
+            ("prerollAtRate:completionHandler:", player_preroll),
+            ("cancelPendingPrerolls", player_cancel_prerolls),
+            ("_appemulonFinishPrerolls:", player_finish_prerolls),
             ("loadedTimeRanges", item_loaded_ranges),
             ("presentationSize", item_presentation_size),
             ("isPlaybackLikelyToKeepUp", item_likely_to_keep_up),
@@ -3032,6 +3116,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("timedMetadata", item_timed_metadata),
             ("errorLog", item_access_log),
             ("canStepForward", item_can_step),
+            ("stepByCount:", item_step),
             ("canStepBackward", item_can_step),
             ("dealloc", item_dealloc),
         ],
