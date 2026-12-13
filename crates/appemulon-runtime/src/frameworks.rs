@@ -101,6 +101,7 @@ pub mod sqlite;
 pub mod zlib;
 pub mod watchconnectivity;
 pub mod multipeer;
+pub mod javascriptcore;
 
 pub type DataFn = fn(&mut Machine) -> GuestPtr;
 
@@ -159,6 +160,7 @@ pub struct State {
     pub gamecontroller: gamecontroller::State,
     #[serde(default)]
     pub photos: photolibrary::State,
+    pub jscore: javascriptcore::State,
 }
 
 pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
@@ -446,5 +448,6 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(assetreader::CLASSES);
     v.push(watchconnectivity::CLASSES);
     v.push(multipeer::CLASSES);
+    v.push(javascriptcore::CLASSES);
     v
 }

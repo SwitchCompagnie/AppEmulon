@@ -183,31 +183,38 @@ fn webview_fail_load(m: &mut Machine) {
 }
 
 fn webview_eval_js(m: &mut Machine) {
-    let (_this, _sel, js): (Id, Sel, Id) = m.args();
+    let (this, _sel, js): (Id, Sel, Id) = m.args();
     let src = if js == NIL { String::new() } else { crate::foundation::string::to_rust(m, js) };
-    let expr = src.trim().trim_end_matches(';').trim();
-    let r = match expr {
-        "navigator.userAgent" | "window.navigator.userAgent" => {
-            let ua = browser_user_agent(m);
-            crate::foundation::string::new_autoreleased(m, &ua)
-        }
-        _ => crate::foundation::string::get_or_constant(m, ""),
-    };
+    let ua = browser_user_agent(m);
+    let out = crate::frameworks::javascriptcore::page_string(m, this, &ua, &src);
+    let r = crate::foundation::string::new_autoreleased(m, &out);
     m.ret_u32(r);
+}
+
+fn js_exception_error(m: &mut Machine, message: &str) -> Id {
+    let domain = crate::foundation::string::new_autoreleased(m, "WKErrorDomain");
+    let desc_key = crate::foundation::string::get_or_constant(m, "NSLocalizedDescription");
+    let desc = crate::foundation::string::new_autoreleased(m, "A JavaScript exception occurred");
+    let msg_key = crate::foundation::string::get_or_constant(m, "WKJavaScriptExceptionMessage");
+    let msg_val = crate::foundation::string::new_autoreleased(m, message);
+    let info = crate::foundation::dictionary::new_dict(m, &[(desc_key, desc), (msg_key, msg_val)]);
+    let info = objc::autorelease(m, info);
+    let cls = objc::class_named(m, "NSError");
+    msg(m, cls, "errorWithDomain:code:userInfo:", &[domain, 4, info])
 }
 
 fn wk_evaluate_js(m: &mut Machine) {
     let (this, _sel, js, completion): (Id, Sel, Id, GuestPtr) = m.args();
     let src = if js == NIL { String::new() } else { crate::foundation::string::to_rust(m, js) };
-    let expr = src.trim().trim_end_matches(';').trim();
-    let (result, error) = match expr {
-        "navigator.userAgent" | "window.navigator.userAgent" => {
-            let custom = wk(m, this).custom_user_agent;
-            let custom = if custom == NIL { String::new() } else { crate::foundation::string::to_rust(m, custom) };
-            let ua = if custom.is_empty() { browser_user_agent(m) } else { custom };
-            (crate::foundation::string::new_autoreleased(m, &ua), NIL)
+    let custom = wk(m, this).custom_user_agent;
+    let custom = if custom == NIL { String::new() } else { crate::foundation::string::to_rust(m, custom) };
+    let ua = if custom.is_empty() { browser_user_agent(m) } else { custom };
+    let (result, error) = match crate::frameworks::javascriptcore::page_object(m, this, &ua, &src) {
+        Ok(r) => (r, NIL),
+        Err(crate::frameworks::javascriptcore::PageError::Exception(text)) => (NIL, js_exception_error(m, &text)),
+        Err(crate::frameworks::javascriptcore::PageError::Unsupported) => {
+            (NIL, crate::foundation::error::new_error(m, "WKErrorDomain", 5, "JavaScript execution returned a result of an unsupported type"))
         }
-        _ => (NIL, crate::foundation::error::new_error(m, "WKErrorDomain", 4, "A JavaScript exception occurred")),
     };
     crate::foundation::runloop::call_block_later(m, completion, &[result, error]);
 }
@@ -1261,6 +1268,7 @@ fn wk_dealloc(m: &mut Machine) {
         }
         crate::foundation::util::release_all(m, &all);
     }
+    crate::frameworks::javascriptcore::drop_page(m, this);
     super::scroll::call_view(m, this, "dealloc", &[]);
 }
 
@@ -1497,6 +1505,7 @@ fn web_dealloc(m: &mut Machine) {
         objc::release(m, h.request);
     }
     m.fw.uikit.webview_data.remove(&this);
+    crate::frameworks::javascriptcore::drop_page(m, this);
     let s = objc::sel(m, "dealloc");
     let view_cls = objc::class_named(m, "UIView");
     let imp = m.objc.lookup_imp(view_cls, s).unwrap_or(0);
