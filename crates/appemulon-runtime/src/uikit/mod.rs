@@ -68,6 +68,7 @@ pub mod coordinate_space;
 pub mod traits;
 pub mod tint;
 pub mod textkit;
+pub mod text_documents;
 pub mod text_storage;
 pub mod layout_manager;
 pub mod replicator;

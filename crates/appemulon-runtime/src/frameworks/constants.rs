@@ -97,6 +97,12 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_UIApplicationLaunchOptionsNewsstandDownloadsKey", c_uiapplicationlaunchoptionsnewsstanddownloadskey),
     ("_NSDocumentTypeDocumentAttribute", c_nsdocumenttypedocumentattribute),
     ("_NSHTMLTextDocumentType", c_nshtmltextdocumenttype),
+    ("_NSPlainTextDocumentType", c_nsplaintextdocumenttype),
+    ("_NSRTFTextDocumentType", c_nsrtftextdocumenttype),
+    ("_NSRTFDTextDocumentType", c_nsrtfdtextdocumenttype),
+    ("_NSCharacterEncodingDocumentAttribute", c_nscharacterencodingdocumentattribute),
+    ("_NSDefaultAttributesDocumentAttribute", c_nsdefaultattributesdocumentattribute),
+    ("_NSBackgroundColorAttributeName", c_nsbackgroundcolorattributename),
     ("_UIApplicationBackgroundRefreshStatusDidChangeNotification", c_uiapplicationbackgroundrefreshstatusdidchangenotification),
     ("_kCVImageBufferYCbCrMatrixKey", c_kcvimagebufferycbcrmatrixkey),
     ("_kCVImageBufferYCbCrMatrix_ITU_R_601_4", c_kcvimagebufferycbcrmatrix_itu_r_601_4),
@@ -715,6 +721,30 @@ fn c_nsdocumenttypedocumentattribute(m: &mut Machine) -> GuestPtr {
 
 fn c_nshtmltextdocumenttype(m: &mut Machine) -> GuestPtr {
     string_cell(m, "NSHTML")
+}
+
+fn c_nsplaintextdocumenttype(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSPlainText")
+}
+
+fn c_nsrtftextdocumenttype(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSRTF")
+}
+
+fn c_nsrtfdtextdocumenttype(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSRTFD")
+}
+
+fn c_nscharacterencodingdocumentattribute(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "CharacterEncoding")
+}
+
+fn c_nsdefaultattributesdocumentattribute(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "DefaultAttributes")
+}
+
+fn c_nsbackgroundcolorattributename(m: &mut Machine) -> GuestPtr {
+    string_cell(m, "NSBackgroundColor")
 }
 
 fn c_uiapplicationbackgroundrefreshstatusdidchangenotification(m: &mut Machine) -> GuestPtr {

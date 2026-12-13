@@ -17,7 +17,14 @@ pub struct PasteboardData {
     pub change_count: i32,
     #[serde(default)]
     pub item_sizes: Vec<usize>,
+    #[serde(default)]
+    pub persistent: bool,
 }
+
+const STRING_TYPES: &[&str] = &["public.utf8-plain-text", "public.text", "public.plain-text"];
+const URL_TYPES: &[&str] = &["public.url"];
+const IMAGE_TYPES: &[&str] = &["public.png", "public.tiff", "public.jpeg", "com.compuserve.gif"];
+const COLOR_TYPES: &[&str] = &["com.apple.uikit.color"];
 
 fn replace_items(m: &mut Machine, this: Id, items: Vec<(Id, Id)>) {
     let sizes = if items.is_empty() { Vec::new() } else { vec![items.len()] };
@@ -112,7 +119,7 @@ fn pasteboard_with_name(m: &mut Machine) {
     let o = alloc_object(m, cls);
     m.objc.refcounts.remove(&o);
     let name = objc::msg(m, name, "copy", &[]);
-    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0, item_sizes: Vec::new() });
+    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0, item_sizes: Vec::new(), persistent: false });
     m.fw.uikit.pasteboards.insert(n, o);
     m.ret_u32(o);
 }
@@ -125,7 +132,7 @@ fn pasteboard_with_unique_name(m: &mut Machine) {
     let name = crate::foundation::string::new_string(m, &n);
     let o = alloc_object(m, cls);
     m.objc.refcounts.remove(&o);
-    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0, item_sizes: Vec::new() });
+    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0, item_sizes: Vec::new(), persistent: false });
     m.fw.uikit.pasteboards.insert(n, o);
     m.ret_u32(o);
 }
@@ -141,7 +148,7 @@ fn general_pasteboard(m: &mut Machine) {
     }
     let o = alloc_object(m, cls);
     m.objc.refcounts.remove(&o);
-    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0, item_sizes: Vec::new() });
+    m.objc.set_host(o, PasteboardData { name, items: Vec::new(), change_count: 0, item_sizes: Vec::new(), persistent: true });
     m.fw.uikit.pasteboards.insert(n, o);
     m.ret_u32(o);
 }
@@ -165,30 +172,223 @@ fn pasteboard_data_for_type(m: &mut Machine) {
     m.ret_u32(0);
 }
 
-fn pasteboard_string(m: &mut Machine) {
-    let (this, _sel): (Id, Sel) = m.args();
-    let items = first_item(m, this);
-    for (t, d) in items {
-        let ts = to_rust(m, t);
-        if ts == "public.utf8-plain-text" || ts == "public.text" {
-            let r = if objc::is_kind_of(m, d, "NSString") {
-                d
-            } else {
-                let b = crate::foundation::data::bytes_of(m, d);
-                new_autoreleased(m, &String::from_utf8_lossy(&b))
-            };
-            m.ret_u32(r);
-            return;
+fn item_value(m: &mut Machine, item: &[(Id, Id)], types: &[&str]) -> Option<Id> {
+    item.iter().copied().find(|(t, _)| {
+        let t = to_rust(m, *t);
+        types.contains(&t.as_str())
+    }).map(|(_, v)| v)
+}
+
+fn values_of(m: &mut Machine, this: Id, types: &[&str]) -> Vec<Id> {
+    groups_of(m, this).iter().filter_map(|g| item_value(m, g, types)).collect()
+}
+
+fn as_string(m: &mut Machine, v: Id) -> Id {
+    if v == NIL || objc::is_kind_of(m, v, "NSString") {
+        return v;
+    }
+    if objc::is_kind_of(m, v, "NSData") {
+        let b = crate::foundation::data::bytes_of(m, v);
+        return new_autoreleased(m, &String::from_utf8_lossy(&b));
+    }
+    NIL
+}
+
+fn as_url(m: &mut Machine, v: Id) -> Id {
+    if v == NIL || objc::is_kind_of(m, v, "NSURL") {
+        return v;
+    }
+    let s = as_string(m, v);
+    if s == NIL {
+        return NIL;
+    }
+    objc::msg_class(m, "NSURL", "URLWithString:", &[s])
+}
+
+fn as_image(m: &mut Machine, v: Id) -> Id {
+    if v == NIL || objc::is_kind_of(m, v, "UIImage") {
+        return v;
+    }
+    if objc::is_kind_of(m, v, "NSData") {
+        return objc::msg_class(m, "UIImage", "imageWithData:", &[v]);
+    }
+    NIL
+}
+
+fn as_color(m: &mut Machine, v: Id) -> Id {
+    if v == NIL || objc::is_kind_of(m, v, "UIColor") {
+        return v;
+    }
+    if objc::is_kind_of(m, v, "NSData") {
+        let c = objc::msg_class(m, "NSKeyedUnarchiver", "unarchiveObjectWithData:", &[v]);
+        if c != NIL && objc::is_kind_of(m, c, "UIColor") {
+            return c;
         }
     }
-    m.ret_u32(0);
+    NIL
+}
+
+fn first_value(m: &mut Machine, this: Id, types: &[&str], convert: fn(&mut Machine, Id) -> Id) -> Id {
+    let item = first_item(m, this);
+    match item_value(m, &item, types) {
+        Some(v) => convert(m, v),
+        None => NIL,
+    }
+}
+
+fn all_values(m: &mut Machine, this: Id, types: &[&str], convert: fn(&mut Machine, Id) -> Id) -> Id {
+    let raw = values_of(m, this, types);
+    let values: Vec<Id> = raw.into_iter().map(|v| convert(m, v)).filter(|v| *v != NIL).collect();
+    if values.is_empty() {
+        return NIL;
+    }
+    crate::foundation::array::new_array_autoreleased(m, &values)
+}
+
+fn has_values(m: &mut Machine, this: Id, types: &[&str]) -> bool {
+    !values_of(m, this, types).is_empty()
+}
+
+fn snapshot(m: &mut Machine, value: Id) -> Id {
+    if ["NSString", "NSURL", "NSData"].iter().any(|c| objc::is_kind_of(m, value, c)) {
+        objc::msg(m, value, "copy", &[])
+    } else {
+        objc::retain(m, value)
+    }
+}
+
+fn set_one(m: &mut Machine, this: Id, ty: &str, value: Id) {
+    if value == NIL {
+        replace_items(m, this, Vec::new());
+        return;
+    }
+    let t = crate::foundation::string::new_string(m, ty);
+    let v = snapshot(m, value);
+    replace_items(m, this, vec![(t, v)]);
+}
+
+fn set_each(m: &mut Machine, this: Id, ty: &str, list: Id) {
+    let values = if list == NIL { Vec::new() } else { crate::foundation::array::items_of(m, list) };
+    let mut items = Vec::new();
+    for v in values {
+        let t = crate::foundation::string::new_string(m, ty);
+        let v = snapshot(m, v);
+        items.push((t, v));
+    }
+    let sizes = vec![1; items.len()];
+    replace_item_groups(m, this, items, sizes);
+}
+
+fn pasteboard_string(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = first_value(m, this, STRING_TYPES, as_string);
+    m.ret_u32(r);
 }
 
 fn pasteboard_set_string(m: &mut Machine) {
     let (this, _sel, s): (Id, Sel, Id) = m.args();
-    let ty = crate::foundation::string::new_string(m, "public.utf8-plain-text");
-    let s = objc::msg(m, s, "copy", &[]);
-    replace_items(m, this, vec![(ty, s)]);
+    set_one(m, this, STRING_TYPES[0], s);
+}
+
+fn pasteboard_strings(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = all_values(m, this, STRING_TYPES, as_string);
+    m.ret_u32(r);
+}
+
+fn pasteboard_set_strings(m: &mut Machine) {
+    let (this, _sel, list): (Id, Sel, Id) = m.args();
+    set_each(m, this, STRING_TYPES[0], list);
+}
+
+fn pasteboard_has_strings(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = has_values(m, this, STRING_TYPES);
+    m.ret_bool(r);
+}
+
+fn pasteboard_url(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = first_value(m, this, URL_TYPES, as_url);
+    m.ret_u32(r);
+}
+
+fn pasteboard_set_url(m: &mut Machine) {
+    let (this, _sel, u): (Id, Sel, Id) = m.args();
+    set_one(m, this, URL_TYPES[0], u);
+}
+
+fn pasteboard_urls(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = all_values(m, this, URL_TYPES, as_url);
+    m.ret_u32(r);
+}
+
+fn pasteboard_set_urls(m: &mut Machine) {
+    let (this, _sel, list): (Id, Sel, Id) = m.args();
+    set_each(m, this, URL_TYPES[0], list);
+}
+
+fn pasteboard_has_urls(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = has_values(m, this, URL_TYPES);
+    m.ret_bool(r);
+}
+
+fn pasteboard_image(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = first_value(m, this, IMAGE_TYPES, as_image);
+    m.ret_u32(r);
+}
+
+fn pasteboard_set_image(m: &mut Machine) {
+    let (this, _sel, i): (Id, Sel, Id) = m.args();
+    set_one(m, this, IMAGE_TYPES[0], i);
+}
+
+fn pasteboard_images(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = all_values(m, this, IMAGE_TYPES, as_image);
+    m.ret_u32(r);
+}
+
+fn pasteboard_set_images(m: &mut Machine) {
+    let (this, _sel, list): (Id, Sel, Id) = m.args();
+    set_each(m, this, IMAGE_TYPES[0], list);
+}
+
+fn pasteboard_has_images(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = has_values(m, this, IMAGE_TYPES);
+    m.ret_bool(r);
+}
+
+fn pasteboard_color(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = first_value(m, this, COLOR_TYPES, as_color);
+    m.ret_u32(r);
+}
+
+fn pasteboard_set_color(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    set_one(m, this, COLOR_TYPES[0], c);
+}
+
+fn pasteboard_colors(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = all_values(m, this, COLOR_TYPES, as_color);
+    m.ret_u32(r);
+}
+
+fn pasteboard_set_colors(m: &mut Machine) {
+    let (this, _sel, list): (Id, Sel, Id) = m.args();
+    set_each(m, this, COLOR_TYPES[0], list);
+}
+
+fn pasteboard_has_colors(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = has_values(m, this, COLOR_TYPES);
+    m.ret_bool(r);
 }
 
 fn pasteboard_set_items(m: &mut Machine) {
@@ -224,7 +424,16 @@ fn pasteboard_number_of_items(m: &mut Machine) {
 }
 
 fn pasteboard_set_persistent(m: &mut Machine) {
-    let (_this, _sel, _p): (Id, Sel, bool) = m.args();
+    let (this, _sel, p): (Id, Sel, bool) = m.args();
+    if let Some(d) = m.objc.host_mut::<PasteboardData>(this) {
+        d.persistent = p;
+    }
+}
+
+fn pasteboard_is_persistent(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<PasteboardData>(this).is_some_and(|d| d.persistent);
+    m.ret_bool(r);
 }
 
 fn pasteboard_name(m: &mut Machine) {
@@ -274,10 +483,29 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setValue:forPasteboardType:", pasteboard_set_data),
             ("string", pasteboard_string),
             ("setString:", pasteboard_set_string),
+            ("strings", pasteboard_strings),
+            ("setStrings:", pasteboard_set_strings),
+            ("hasStrings", pasteboard_has_strings),
+            ("URL", pasteboard_url),
+            ("setURL:", pasteboard_set_url),
+            ("URLs", pasteboard_urls),
+            ("setURLs:", pasteboard_set_urls),
+            ("hasURLs", pasteboard_has_urls),
+            ("image", pasteboard_image),
+            ("setImage:", pasteboard_set_image),
+            ("images", pasteboard_images),
+            ("setImages:", pasteboard_set_images),
+            ("hasImages", pasteboard_has_images),
+            ("color", pasteboard_color),
+            ("setColor:", pasteboard_set_color),
+            ("colors", pasteboard_colors),
+            ("setColors:", pasteboard_set_colors),
+            ("hasColors", pasteboard_has_colors),
             ("setItems:", pasteboard_set_items),
             ("items", pasteboard_items),
             ("numberOfItems", pasteboard_number_of_items),
             ("setPersistent:", pasteboard_set_persistent),
+            ("isPersistent", pasteboard_is_persistent),
             ("name", pasteboard_name),
             ("pasteboardTypes", pasteboard_types),
             ("containsPasteboardTypes:", pasteboard_contains_types),
@@ -314,5 +542,66 @@ mod tests {
         let text = b.string("three");
         b.msg(board, "setString:", &[text]);
         assert_eq!(b.msg(board, "numberOfItems", &[]), 1);
+    }
+
+    #[test]
+    fn plural_setters_store_one_item_each() {
+        let mut b = Bench::new();
+        let name = b.string("com.example.typed");
+        let board = b.class_msg("UIPasteboard", "pasteboardWithName:create:", &[name, 1]);
+        assert_eq!(b.msg(board, "hasStrings", &[]) & 0xff, 0);
+        assert_eq!(b.msg(board, "strings", &[]), 0);
+        let list = b.class_msg("NSMutableArray", "array", &[]);
+        for s in ["first", "second"] {
+            let s = b.string(s);
+            b.msg(list, "addObject:", &[s]);
+        }
+        b.msg(board, "setStrings:", &[list]);
+        assert_eq!(b.msg(board, "numberOfItems", &[]), 2);
+        assert_eq!(b.msg(board, "hasStrings", &[]) & 0xff, 1);
+        assert_eq!(b.msg(board, "hasURLs", &[]) & 0xff, 0);
+        let strings = b.msg(board, "strings", &[]);
+        assert_eq!(b.msg(strings, "count", &[]), 2);
+        let second = b.msg(strings, "objectAtIndex:", &[1]);
+        assert_eq!(b.to_string(second).as_deref(), Some("second"));
+        let first = b.msg(board, "string", &[]);
+        assert_eq!(b.to_string(first).as_deref(), Some("first"));
+        let text = b.string("https://example.com/a");
+        let url = b.class_msg("NSURL", "URLWithString:", &[text]);
+        b.msg(board, "setURL:", &[url]);
+        assert_eq!(b.msg(board, "numberOfItems", &[]), 1);
+        assert_eq!(b.msg(board, "hasStrings", &[]) & 0xff, 0);
+        assert_eq!(b.msg(board, "hasURLs", &[]) & 0xff, 1);
+        let got = b.msg(board, "URL", &[]);
+        let abs = b.msg(got, "absoluteString", &[]);
+        assert_eq!(b.to_string(abs).as_deref(), Some("https://example.com/a"));
+        assert_eq!(b.msg(board, "string", &[]), 0);
+        let red = b.class_msg("UIColor", "redColor", &[]);
+        let blue = b.class_msg("UIColor", "blueColor", &[]);
+        let colors = b.class_msg("NSMutableArray", "array", &[]);
+        b.msg(colors, "addObject:", &[red]);
+        b.msg(colors, "addObject:", &[blue]);
+        b.msg(board, "setColors:", &[colors]);
+        assert_eq!(b.msg(board, "hasColors", &[]) & 0xff, 1);
+        let got = b.msg(board, "colors", &[]);
+        assert_eq!(b.msg(got, "count", &[]), 2);
+        let c = b.msg(board, "color", &[]);
+        assert_eq!(b.msg(c, "isEqual:", &[red]) & 0xff, 1);
+        b.msg(board, "setColor:", &[0]);
+        assert_eq!(b.msg(board, "numberOfItems", &[]), 0);
+        assert_eq!(b.msg(board, "hasImages", &[]) & 0xff, 0);
+        assert_eq!(b.msg(board, "images", &[]), 0);
+    }
+
+    #[test]
+    fn general_pasteboard_is_persistent() {
+        let mut b = Bench::new();
+        let general = b.class_msg("UIPasteboard", "generalPasteboard", &[]);
+        assert_eq!(b.msg(general, "isPersistent", &[]) & 0xff, 1);
+        let name = b.string("com.example.flag");
+        let board = b.class_msg("UIPasteboard", "pasteboardWithName:create:", &[name, 1]);
+        assert_eq!(b.msg(board, "isPersistent", &[]) & 0xff, 0);
+        b.msg(board, "setPersistent:", &[1]);
+        assert_eq!(b.msg(board, "isPersistent", &[]) & 0xff, 1);
     }
 }

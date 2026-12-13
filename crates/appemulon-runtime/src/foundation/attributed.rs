@@ -17,6 +17,10 @@ pub fn contents(m: &Machine, o: Id) -> Option<(Vec<u16>, Vec<Id>)> {
     m.objc.host::<Attributed>(o).map(|d| (d.text.clone(), d.attrs.clone()))
 }
 
+pub fn set_contents(m: &mut Machine, o: Id, text: Vec<u16>, attrs: Vec<Id>) {
+    store(m, o, text, attrs);
+}
+
 fn empty_dict(m: &mut Machine) -> Id {
     super::dictionary::new_dict(m, &[])
 }
