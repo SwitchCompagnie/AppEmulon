@@ -1,6 +1,7 @@
 use crate::foundation::string::{get_or_constant, new_autoreleased};
 use crate::frameworks::DataFn;
 use crate::objc::{self, alloc_object, autorelease, free_object, msg, msg_class, responds_to, ClassTemplate, Class, Id, Sel, NIL};
+use crate::uikit::geometry::Rect;
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
@@ -767,7 +768,228 @@ fn command_remove_target(m: &mut Machine) {
     }
 }
 
+const VOLUME_SLIDER_HEIGHT: f32 = 23.0;
+const VALUE_CHANGED: u32 = 1 << 12;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct VolumeViewData {
+    slider: Id,
+    shows_slider: bool,
+    shows_route: bool,
+}
+
+impl Default for VolumeViewData {
+    fn default() -> Self {
+        VolumeViewData { slider: NIL, shows_slider: true, shows_route: true }
+    }
+}
+
+pub fn set_system_volume(m: &mut Machine, v: f32) {
+    if m.fw.media.ipod_player == NIL && m.fw.media.app_player == NIL {
+        msg_class(m, "MPMusicPlayerController", "applicationMusicPlayer", &[]);
+    }
+    for p in [m.fw.media.ipod_player, m.fw.media.app_player] {
+        if p != NIL {
+            msg(m, p, "setVolume:", &[v.clamp(0.0, 1.0).to_bits()]);
+        }
+    }
+}
+
+fn volume_view(m: &mut Machine, this: Id) -> &mut VolumeViewData {
+    crate::uikit::ext::<VolumeViewData>(m, this)
+}
+
+fn view_super(m: &mut Machine, this: Id, sel: &str, args: &[u32]) -> u32 {
+    let s = objc::sel(m, sel);
+    let cls = objc::class_named(m, "UIView");
+    let imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
+    let mut all = vec![this, s];
+    all.extend_from_slice(args);
+    objc::call_imp(m, imp, &all).0
+}
+
+fn slider_rect(b: Rect) -> Rect {
+    Rect::new(0.0, ((b.h - VOLUME_SLIDER_HEIGHT) / 2.0).max(0.0).floor(), b.w, VOLUME_SLIDER_HEIGHT)
+}
+
+fn rect_of(r: Rect) -> [u32; 4] {
+    rect_words(r.x, r.y, r.w, r.h)
+}
+
+fn add_volume_slider(m: &mut Machine, this: Id) {
+    let b = crate::uikit::view::bounds_of(m, this);
+    let s = msg_class(m, "MPVolumeSlider", "alloc", &[]);
+    let s = msg(m, s, "initWithFrame:", &rect_of(slider_rect(b)));
+    let v = system_volume(m);
+    msg(m, s, "setValue:", &[v.to_bits()]);
+    msg(m, s, "setAutoresizingMask:", &[2]);
+    let action = objc::sel(m, "_appemulonVolumeChanged:");
+    msg(m, s, "addTarget:action:forControlEvents:", &[this, action, VALUE_CHANGED]);
+    msg(m, this, "addSubview:", &[s]);
+    objc::release(m, s);
+    volume_view(m, this).slider = s;
+}
+
+fn volume_view_init_frame(m: &mut Machine) {
+    let (this, _sel, frame): (Id, Sel, Rect) = m.args();
+    let r = view_super(m, this, "initWithFrame:", &rect_of(frame));
+    if r != NIL {
+        add_volume_slider(m, r);
+    }
+    m.ret_u32(r);
+}
+
+fn volume_view_init_coder(m: &mut Machine) {
+    let (this, _sel, coder): (Id, Sel, Id) = m.args();
+    let r = view_super(m, this, "initWithCoder:", &[coder]);
+    if r != NIL {
+        add_volume_slider(m, r);
+    }
+    m.ret_u32(r);
+}
+
+fn volume_view_changed(m: &mut Machine) {
+    let (_this, _sel, sender): (Id, Sel, Id) = m.args();
+    let v = f32::from_bits(msg(m, sender, "value", &[]));
+    set_system_volume(m, v);
+}
+
+fn volume_view_layout(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    view_super(m, this, "layoutSubviews", &[]);
+    let slider = volume_view(m, this).slider;
+    if slider == NIL {
+        return;
+    }
+    let b = crate::uikit::view::bounds_of(m, this);
+    msg(m, slider, "setFrame:", &rect_of(slider_rect(b)));
+    if msg(m, slider, "isTracking", &[]) & 0xff == 0 {
+        let v = system_volume(m);
+        msg(m, slider, "setValue:", &[v.to_bits()]);
+    }
+}
+
+fn volume_view_shows_slider(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = volume_view(m, this).shows_slider;
+    m.ret_bool(r);
+}
+
+fn volume_view_set_shows_slider(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    volume_view(m, this).shows_slider = v;
+    let slider = volume_view(m, this).slider;
+    if slider != NIL {
+        msg(m, slider, "setHidden:", &[!v as u32]);
+    }
+}
+
+fn volume_view_shows_route(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = volume_view(m, this).shows_route;
+    m.ret_bool(r);
+}
+
+fn volume_view_set_shows_route(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    volume_view(m, this).shows_route = v;
+}
+
+fn volume_view_no(m: &mut Machine) {
+    let (_this, _sel): (Id, Sel) = m.args();
+    m.ret_bool(false);
+}
+
+fn volume_view_slider_rect(m: &mut Machine) {
+    let (dest, (this, _sel, bounds)): (GuestPtr, (Id, Sel, Rect)) = m.args_stret();
+    let r = if volume_view(m, this).shows_slider { slider_rect(bounds) } else { Rect::default() };
+    m.ret_struct(dest, r);
+}
+
+fn volume_view_route_rect(m: &mut Machine) {
+    let (dest, (_this, _sel, _bounds)): (GuestPtr, (Id, Sel, Rect)) = m.args_stret();
+    m.ret_struct(dest, Rect::default());
+}
+
+fn volume_view_size_that_fits(m: &mut Machine) {
+    let (dest, (_this, _sel, size)): (GuestPtr, (Id, Sel, crate::uikit::geometry::Size)) = m.args_stret();
+    m.ret_struct(dest, crate::uikit::geometry::Size { w: size.w, h: VOLUME_SLIDER_HEIGHT });
+}
+
+fn forward_image_setter(m: &mut Machine, sel: &str) {
+    let (this, _sel, image, state): (Id, Sel, Id, u32) = m.args();
+    let slider = volume_view(m, this).slider;
+    if slider != NIL {
+        msg(m, slider, sel, &[image, state]);
+    }
+}
+
+fn forward_image_getter(m: &mut Machine, sel: &str) {
+    let (this, _sel, state): (Id, Sel, u32) = m.args();
+    let slider = volume_view(m, this).slider;
+    let r = if slider == NIL { NIL } else { msg(m, slider, sel, &[state]) };
+    m.ret_u32(r);
+}
+
+fn set_min_image(m: &mut Machine) {
+    forward_image_setter(m, "setMinimumTrackImage:forState:");
+}
+
+fn set_max_image(m: &mut Machine) {
+    forward_image_setter(m, "setMaximumTrackImage:forState:");
+}
+
+fn set_thumb_image(m: &mut Machine) {
+    forward_image_setter(m, "setThumbImage:forState:");
+}
+
+fn min_image(m: &mut Machine) {
+    forward_image_getter(m, "minimumTrackImageForState:");
+}
+
+fn max_image(m: &mut Machine) {
+    forward_image_getter(m, "maximumTrackImageForState:");
+}
+
+fn thumb_image(m: &mut Machine) {
+    forward_image_getter(m, "thumbImageForState:");
+}
+
+fn volume_view_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    crate::uikit::ext_take::<VolumeViewData>(m, this);
+    view_super(m, this, "dealloc", &[]);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
+    ClassTemplate {
+        name: "MPVolumeView",
+        superclass: Some("UIView"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithFrame:", volume_view_init_frame),
+            ("initWithCoder:", volume_view_init_coder),
+            ("layoutSubviews", volume_view_layout),
+            ("sizeThatFits:", volume_view_size_that_fits),
+            ("showsVolumeSlider", volume_view_shows_slider),
+            ("setShowsVolumeSlider:", volume_view_set_shows_slider),
+            ("showsRouteButton", volume_view_shows_route),
+            ("setShowsRouteButton:", volume_view_set_shows_route),
+            ("areWirelessRoutesAvailable", volume_view_no),
+            ("isWirelessRouteActive", volume_view_no),
+            ("volumeSliderRectForBounds:", volume_view_slider_rect),
+            ("routeButtonRectForBounds:", volume_view_route_rect),
+            ("setMinimumVolumeSliderImage:forState:", set_min_image),
+            ("setMaximumVolumeSliderImage:forState:", set_max_image),
+            ("setVolumeThumbImage:forState:", set_thumb_image),
+            ("minimumVolumeSliderImageForState:", min_image),
+            ("maximumVolumeSliderImageForState:", max_image),
+            ("volumeThumbImageForState:", thumb_image),
+            ("_appemulonVolumeChanged:", volume_view_changed),
+            ("dealloc", volume_view_dealloc),
+        ],
+    },
+    ClassTemplate { name: "MPVolumeSlider", superclass: Some("UISlider"), class_methods: &[], instance_methods: &[] },
     ClassTemplate {
         name: "MPRemoteCommandCenter",
         superclass: Some("NSObject"),
@@ -918,3 +1140,33 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn volume_view_holds_a_system_volume_slider() {
+        let mut b = Bench::new();
+        let v = b.class_msg("MPVolumeView", "alloc", &[]);
+        let v = b.msg(v, "initWithFrame:", &[0, 0, 200f32.to_bits(), 40f32.to_bits()]);
+        let subs = b.msg(v, "subviews", &[]);
+        assert_eq!(b.msg(subs, "count", &[]), 1);
+        let slider = b.msg(subs, "objectAtIndex:", &[0]);
+        let cls = b.msg(slider, "class", &[]);
+        let name = b.call_u32("_NSStringFromClass", &[cls]);
+        assert_eq!(b.to_string(name).as_deref(), Some("MPVolumeSlider"));
+        assert!(crate::objc::is_kind_of(&mut b.m, slider, "UISlider"));
+        assert_eq!(f32::from_bits(b.msg(slider, "value", &[])), super::system_volume(&b.m));
+        b.msg(slider, "setValue:", &[0.25f32.to_bits()]);
+        b.msg(slider, "sendActionsForControlEvents:", &[super::VALUE_CHANGED]);
+        assert_eq!(super::system_volume(&b.m), 0.25);
+        let p = b.class_msg("MPMusicPlayerController", "applicationMusicPlayer", &[]);
+        assert_eq!(f32::from_bits(b.msg(p, "volume", &[])), 0.25);
+        let frame = crate::uikit::view::frame_of(&b.m, slider);
+        assert_eq!((frame.y, frame.w, frame.h), (8.0, 200.0, super::VOLUME_SLIDER_HEIGHT));
+        b.msg(v, "setShowsVolumeSlider:", &[0]);
+        assert_eq!(b.msg(slider, "isHidden", &[]) & 0xff, 1);
+        assert_eq!(b.msg(v, "areWirelessRoutesAvailable", &[]) & 0xff, 0);
+    }
+}

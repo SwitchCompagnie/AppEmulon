@@ -690,6 +690,14 @@ pub fn mime_for_extension(ext: &str) -> Option<&'static str> {
     UTIS.iter().find(|(_, exts, _)| exts.contains(&ext.as_str())).and_then(|(_, _, mimes)| mimes.first().copied())
 }
 
+pub fn uti_for_extension(ext: &str) -> String {
+    let ext = ext.to_ascii_lowercase();
+    match UTIS.iter().find(|(_, exts, _)| exts.contains(&ext.as_str())) {
+        Some((u, _, _)) => u.to_string(),
+        None => dynamic_uti("public.filename-extension", &ext),
+    }
+}
+
 fn dynamic_uti(class: &str, tag: &str) -> String {
     let alphabet = b"abcdefghkmnpqrstuvwxyz0123456789";
     let src = format!("?0={}:1={tag}", if class == "public.mime-type" { "7" } else { "1" });
