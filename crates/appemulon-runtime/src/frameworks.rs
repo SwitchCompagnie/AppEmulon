@@ -160,6 +160,7 @@ pub struct State {
     pub gamecontroller: gamecontroller::State,
     #[serde(default)]
     pub photos: photolibrary::State,
+    #[serde(default)]
     pub jscore: javascriptcore::State,
 }
 
