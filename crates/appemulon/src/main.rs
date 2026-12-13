@@ -75,6 +75,8 @@ enum Cmd {
         recent_calls: usize,
         #[arg(long)]
         skip_unimplemented: bool,
+        #[arg(long)]
+        photos: Option<PathBuf>,
     },
     Diagnose(appemulon::diagnose::Args),
     Compat {
@@ -133,10 +135,11 @@ fn main() -> ExitCode {
             exit_after,
             recent_calls,
             skip_unimplemented,
+            photos,
         } => do_run(
             &input,
             &work,
-            RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls, language, skip_unimplemented },
+            RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls, language, skip_unimplemented, photos },
             screenshot,
             screenshot_frame,
             Taps { at: taps, center: center_taps },
@@ -264,6 +267,7 @@ struct RunFlags {
     recent_calls: usize,
     language: String,
     skip_unimplemented: bool,
+    photos: Option<PathBuf>,
 }
 
 struct Taps {
@@ -285,7 +289,7 @@ fn do_run(
     render_scale: u32,
     states: StateFlags,
 ) -> Result<(), String> {
-    let RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls, language, skip_unimplemented } = flags;
+    let RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls, language, skip_unimplemented, photos } = flags;
     appemulon_runtime::set_render_scale(render_scale);
     let (bundle, image) = load(input, work)?;
     let controls = controls.unwrap_or_else(|| appemulon::controls_file(&bundle.identifier()));
@@ -324,6 +328,9 @@ fn do_run(
     machine.options.center_taps = taps.center;
     machine.options.pad_script = pad;
     machine.options.states_dir = Some(states_dir);
+    let photos = photos.unwrap_or_else(appemulon::photos_dir);
+    let _ = std::fs::create_dir_all(&photos);
+    machine.options.photos_dir = Some(photos);
     machine.options.state_script = states.script;
     machine.options.shots = states.shots;
     machine.options.window_shots = states.window_shots;

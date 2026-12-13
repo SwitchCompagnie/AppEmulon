@@ -448,7 +448,7 @@ pub fn track_source(m: &mut Machine, t: Id) -> Option<(Arc<Media>, usize)> {
     Some((media, index))
 }
 
-fn track_duration(t: &Track) -> f64 {
+pub fn track_duration(t: &Track) -> f64 {
     let ts = t.timescale.max(1) as f64;
     let lo = t.samples.iter().map(|s| s.cts).min().unwrap_or(0);
     let hi = t.samples.iter().map(|s| s.cts).max().unwrap_or(0);

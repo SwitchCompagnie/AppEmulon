@@ -149,6 +149,7 @@ pub struct Options {
     pub window_shots: Vec<(f64, std::path::PathBuf)>,
     pub network: bool,
     pub states_dir: Option<std::path::PathBuf>,
+    pub photos_dir: Option<std::path::PathBuf>,
     pub state_script: Vec<(f64, appemulon_host::StateRequest)>,
     pub shots: Vec<(f64, std::path::PathBuf)>,
     pub clock: Option<f64>,

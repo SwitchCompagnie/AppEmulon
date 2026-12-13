@@ -625,24 +625,17 @@ pub const FUNCTIONS: &[(&str, crate::HostFn)] = &[
 pub fn write_to_saved_photos_album(m: &mut Machine) {
     let (img, target, sel, context): (Id, Id, Sel, GuestPtr) = m.args();
     let cgi = m.objc.host::<UIImageData>(img).map(|d| d.cg).unwrap_or(NIL);
-    let Some((w, h, rgba)) = cg::image_of(m, cgi).map(|i| (i.width, i.height, i.rgba.clone())) else {
+    let Some(d) = cg::image_of(m, cgi).map(|i| super::png::Decoded { width: i.width, height: i.height, rgba: i.rgba.clone(), has_alpha: i.has_alpha, gray: i.gray }) else {
         m.crash("UIImageWriteToSavedPhotosAlbum called with an image that has no pixels");
     };
-    let dir = m.bundle.sandbox.join("Media").join("DCIM").join("100APPLE");
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        m.crash(&format!("UIImageWriteToSavedPhotosAlbum: cannot create {}: {e}", dir.display()));
-    }
-    let mut n = 1;
-    while dir.join(format!("IMG_{n:04}.PNG")).exists() {
-        n += 1;
-    }
-    let path = dir.join(format!("IMG_{n:04}.PNG"));
-    if let Err(e) = std::fs::write(&path, super::png::encode(w, h, &rgba)) {
-        m.crash(&format!("UIImageWriteToSavedPhotosAlbum: cannot write {}: {e}", path.display()));
-    }
+    let err = match crate::frameworks::photolibrary::save_pixels(m, &d, 1) {
+        Ok(_) => NIL,
+        Err(e) => crate::foundation::error::new_error(m, "ALAssetsLibraryErrorDomain", -3300, &e),
+    };
     if target != NIL && sel != 0 {
         let name = m.objc.sel_name(sel).unwrap_or("").to_string();
-        crate::foundation::runloop::send_later(m, target, &name, &[img, NIL, context], &[img]);
+        let keep: Vec<Id> = [img, err].into_iter().filter(|o| *o != NIL).collect();
+        crate::foundation::runloop::send_later(m, target, &name, &[img, err, context], &keep);
     }
 }
 
@@ -669,24 +662,10 @@ pub fn video_compatible_with_saved_photos_album(m: &mut Machine) {
 
 pub fn save_video_to_saved_photos_album(m: &mut Machine) {
     let (path, target, sel, context): (Id, Id, Sel, GuestPtr) = m.args();
-    let err = match saved_video_host_path(m, path) {
-        Some(src) => {
-            let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("MOV").to_ascii_uppercase();
-            let dir = m.bundle.sandbox.join("Media").join("DCIM").join("100APPLE");
-            if let Err(e) = std::fs::create_dir_all(&dir) {
-                m.crash(&format!("UISaveVideoAtPathToSavedPhotosAlbum: cannot create {}: {e}", dir.display()));
-            }
-            let mut n = 1;
-            while dir.join(format!("IMG_{n:04}.{ext}")).exists() {
-                n += 1;
-            }
-            let dst = dir.join(format!("IMG_{n:04}.{ext}"));
-            if let Err(e) = std::fs::copy(&src, &dst) {
-                m.crash(&format!("UISaveVideoAtPathToSavedPhotosAlbum: cannot copy {} to {}: {e}", src.display(), dst.display()));
-            }
-            NIL
-        }
-        None => crate::foundation::error::new_error(m, "ALAssetsLibraryErrorDomain", -3302, "The video is not compatible with the saved photos album."),
+    let saved = saved_video_host_path(m, path).ok_or_else(|| "The video is not compatible with the saved photos album.".to_string()).and_then(|src| crate::frameworks::photolibrary::save_video(m, &src));
+    let err = match saved {
+        Ok(_) => NIL,
+        Err(e) => crate::foundation::error::new_error(m, "ALAssetsLibraryErrorDomain", -3302, &e),
     };
     if target != NIL && sel != 0 {
         let name = m.objc.sel_name(sel).unwrap_or("").to_string();
@@ -810,19 +789,8 @@ pub struct Oriented {
     pub orientation: u32,
 }
 
-fn oriented_cg(m: &mut Machine, cg: Id, orientation: u32) -> Id {
-    if orientation > 7 {
-        m.crash(&format!("UIImage with invalid UIImageOrientation {orientation}"));
-    }
-    if orientation == 0 {
-        return objc::retain(m, cg);
-    }
-    let Some(src) = crate::frameworks::cg::image_of(m, cg) else {
-        m.crash("UIImage orientation applied to an invalid CGImage");
-    };
+pub fn orient_pixels(src: &super::png::Decoded, orientation: u32) -> super::png::Decoded {
     let (w, h) = (src.width as usize, src.height as usize);
-    let (has_alpha, gray) = (src.has_alpha, src.gray);
-    let rgba = src.rgba.clone();
     let base = orientation & 3;
     let mirrored = orientation >= 4;
     let (ow, oh) = if base >= 2 { (h, w) } else { (w, h) };
@@ -838,10 +806,25 @@ fn oriented_cg(m: &mut Machine, cg: Id, orientation: u32) -> Id {
             };
             let s = (sy * w + sx) * 4;
             let d = (dy * ow + dx) * 4;
-            out[d..d + 4].copy_from_slice(&rgba[s..s + 4]);
+            out[d..d + 4].copy_from_slice(&src.rgba[s..s + 4]);
         }
     }
-    crate::frameworks::cg::new_image(m, super::png::Decoded { width: ow as u32, height: oh as u32, rgba: out, has_alpha, gray })
+    super::png::Decoded { width: ow as u32, height: oh as u32, rgba: out, has_alpha: src.has_alpha, gray: src.gray }
+}
+
+fn oriented_cg(m: &mut Machine, cg: Id, orientation: u32) -> Id {
+    if orientation > 7 {
+        m.crash(&format!("UIImage with invalid UIImageOrientation {orientation}"));
+    }
+    if orientation == 0 {
+        return objc::retain(m, cg);
+    }
+    let Some(src) = crate::frameworks::cg::image_of(m, cg) else {
+        m.crash("UIImage orientation applied to an invalid CGImage");
+    };
+    let d = super::png::Decoded { width: src.width, height: src.height, rgba: src.rgba.clone(), has_alpha: src.has_alpha, gray: src.gray };
+    let out = orient_pixels(&d, orientation);
+    crate::frameworks::cg::new_image(m, out)
 }
 
 fn attach_orientation(m: &mut Machine, img: Id, original: Id, orientation: u32) {

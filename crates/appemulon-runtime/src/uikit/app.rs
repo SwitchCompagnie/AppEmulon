@@ -39,6 +39,7 @@ pub fn pump_host(m: &mut Machine) {
     crate::frameworks::audio::deliver_finished(m);
     crate::frameworks::audiounit::pump_audio_threads(m);
     crate::frameworks::capture::tick(m);
+    crate::frameworks::photolibrary::tick(m);
     m.phase_end(3, p);
     let p = m.phase_start();
     super::displaylink::fire_display_links(m);

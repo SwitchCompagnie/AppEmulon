@@ -25,6 +25,10 @@ pub fn controls_file(bundle_id: &str) -> PathBuf {
     data_dir().join("controllers").join(format!("{}.txt", file_name(bundle_id)))
 }
 
+pub fn photos_dir() -> PathBuf {
+    data_dir().join("Photos")
+}
+
 pub fn states_dir(bundle_id: &str) -> PathBuf {
     data_dir().join("states").join(file_name(bundle_id))
 }

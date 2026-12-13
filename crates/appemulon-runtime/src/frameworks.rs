@@ -54,6 +54,8 @@ pub mod xpath;
 pub mod addressbook;
 pub mod contacts;
 pub mod assetslibrary;
+pub mod photolibrary;
+pub mod photos;
 pub mod assetreader;
 pub mod cf;
 pub mod cfstream;
@@ -155,6 +157,8 @@ pub struct State {
     pub addressbook: addressbook::State,
     #[serde(default)]
     pub gamecontroller: gamecontroller::State,
+    #[serde(default)]
+    pub photos: photolibrary::State,
 }
 
 pub const FUNCTION_LISTS: &[&[(&str, HostFn)]] = &[
@@ -363,6 +367,7 @@ pub const DATA_LISTS: &[&[(&str, DataFn)]] = &[
     addressbook::DATA,
     contacts::DATA,
     assetslibrary::DATA,
+    photos::DATA,
     coretext::DATA,
     coremedia::DATA,
     avwriter::DATA,
@@ -437,6 +442,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(addressbook::CLASSES);
     v.push(contacts::CLASSES);
     v.push(assetslibrary::CLASSES);
+    v.push(photos::CLASSES);
     v.push(assetreader::CLASSES);
     v.push(watchconnectivity::CLASSES);
     v.push(multipeer::CLASSES);

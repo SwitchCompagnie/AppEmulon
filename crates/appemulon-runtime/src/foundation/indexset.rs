@@ -25,7 +25,7 @@ fn indexes_mut(m: &mut Machine, o: Id) -> &mut BTreeSet<u32> {
     &mut m.objc.host_mut::<IndexSet>(o).expect("index set storage").0
 }
 
-fn new_index_set(m: &mut Machine, cls: Class, set: BTreeSet<u32>) -> Id {
+pub fn new_index_set(m: &mut Machine, cls: Class, set: BTreeSet<u32>) -> Id {
     let o = alloc_object(m, cls);
     m.objc.set_host(o, IndexSet(set));
     o

@@ -25,17 +25,7 @@ pub struct State {
     pub payment_queue: Id,
     pub transaction_observers: Vec<Id>,
     #[serde(default)]
-    pub photo_library: Id,
-    #[serde(default)]
-    pub photo_access_answered: bool,
-    #[serde(default)]
-    pub photo_observers: Vec<Id>,
-    #[serde(default)]
-    pub asset_filters: [Id; 3],
-    #[serde(default)]
     pub ad_client: Id,
-    #[serde(default)]
-    pub image_manager: Id,
 }
 
 fn payment_queue_default(m: &mut Machine) {
