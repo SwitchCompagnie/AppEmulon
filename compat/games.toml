@@ -410,7 +410,7 @@ status = "Reaches the main menu"
 ipa = "Tentacles Enter The Dolphin - Below IOS 7.ipa"
 frames = 600
 verified = true
-missing = ["@selector(adSpace)"]
+missing = ["-[ADBannerView adSpace]"]
 
 [[game]]
 name = "Transformers: Revenge of the Fallen CyberToy"
@@ -553,7 +553,6 @@ status = "Plays its intro cutscene"
 ipa = "nova2-(com.gameloft.nova2)-1.0.0-(iOS_3.1.3)-9dbe17ec02349f7e9b044c9f8d0e4257.ipa"
 frames = 600
 verified = true
-missing = ["@selector(dismiss)"]
 
 [[game]]
 name = "Sky Gamblers: Air Supremacy"
@@ -594,7 +593,6 @@ status = "Reaches the title screen"
 ipa = "Rally X Rumble.ipa"
 frames = 600
 verified = true
-missing = ["@selector(dismiss)"]
 
 [[game]]
 name = "Inspector Gadget Lite"
@@ -829,7 +827,7 @@ status = "Reaches the title screen"
 ipa = "Jurassic Park-(com.ludia.jurassicpark)-1.0-(iOS_4.2)-f9c4ee6dfded37111f10ccf36b743032.ipa"
 frames = 600
 verified = true
-missing = ["@selector(adSpace)"]
+missing = ["-[ADBannerView adSpace]"]
 
 [[game]]
 name = "Back to the Future: The Game (iPad)"
@@ -981,6 +979,7 @@ ipa = "FarmVille by Zynga [Zynga] (v2.01 Univ LP os30).rc333_616.ipa"
 frames = 600
 verified = true
 reference = true
+missing = ["-[NSManagedObject didAccessValueForKey:]", "-[NSManagedObject willAccessValueForKey:]"]
 
 [[game]]
 name = "Mafia Wars"
@@ -1012,7 +1011,7 @@ status = "Starts, then stops at its \"unable to connect\" screen (online-only ga
 ipa = "FreePlay-(com.ea.sims3deluxe.ipad.inc)-1.0.1-(iOS_3.0)-8b53298562c12c2679c573acf50cd96a.ipa"
 frames = 600
 verified = true
-missing = ["@selector(adSpace)"]
+missing = ["-[ADBannerView adSpace]", "-[ADInterstitialAd adSpace]"]
 
 [[game]]
 name = "Call of Duty: Black Ops Zombies"
@@ -1094,6 +1093,7 @@ status = "Title screen"
 ipa = "FINAL FANTASY VI v1.0.1.ipa"
 frames = 600
 verified = true
+missing = ["-[UIView willRemoveSubview:]"]
 
 [[game]]
 name = "Jump Fever"
@@ -1125,7 +1125,7 @@ ipa = "com.fgol.HungrySharkEvolution-iOS4.3-(Clutch-2.0.4).ipa"
 frames = 600
 verified = true
 reference = true
-missing = ["@selector(adSpace)"]
+missing = ["-[ADBannerView adSpace]", "-[ADInterstitialAd adSpace]"]
 
 [[game]]
 name = "LEGO 4+"
@@ -1156,6 +1156,7 @@ status = "Starts, then stops at its \"unable to connect to server\" alert (onlin
 ipa = "com.ubisoft.assassin.memories_1.0_ios-6.0_ac%3a-memories_0d268857.ipa"
 frames = 600
 verified = true
+missing = ["-[UITableViewCell setShouldIndentWhileEditing:]"]
 
 [[game]]
 name = "The Dark Knight Rises"
@@ -1189,7 +1190,6 @@ status = "Starts, then stops at its \"connection error\" screen (online-only gam
 ipa = "RCT-(com.atari.mobile.rctride)-1.1.1-(iOS_5.0)-5d1f847d2908188ac15bbd46978870ad.ipa"
 frames = 600
 verified = true
-missing = ["@selector(id)"]
 
 [[game]]
 name = "RollerCoaster Tycoon Classic"
@@ -1248,7 +1248,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "31924-Asphalt-9-Legends-v0-2-9.ipa"
 frames = 600
-missing = ["@selector(hasStrings)", "@selector(index)", "@selector(openURL:completionHandler:)", "@selector(setArrayLength:)", "@selector(setClientVersion:)", "@selector(setDepth:)", "@selector(setEventName:)", "@selector(setFormat:)", "@selector(setSampleCount:)"]
+missing = ["-[UIView didAddSubview:]", "@selector(index)", "@selector(openURL:completionHandler:)", "@selector(setArrayLength:)", "@selector(setClientVersion:)", "@selector(setDepth:)", "@selector(setEventName:)", "@selector(setFormat:)", "@selector(setSampleCount:)"]
 
 [[game]]
 name = "Vector for iPhone"
@@ -1276,7 +1276,7 @@ score = 2
 status = "Stays on its first screen"
 ipa = "AC2 Experience -v1.0-iDexRiky-iOS3.0-(Clutch-1.4.6).ipa"
 frames = 600
-missing = ["@selector(dateWithNaturalLanguageString:)"]
+missing = ["+[NSDate dateWithNaturalLanguageString:]"]
 
 [[game]]
 name = "Bongo Touch"
@@ -1304,13 +1304,14 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.activision.callofduty.mobile-iOS6.0-(Clutch-2.0.4).ipa"
 frames = 600
+missing = ["-[NSManagedObject didAccessValueForKey:]", "-[NSManagedObject didChangeValueForKey:withSetMutation:usingObjects:]", "-[NSManagedObject willAccessValueForKey:]", "-[NSManagedObject willChangeValueForKey:withSetMutation:usingObjects:]"]
 
 [[game]]
 name = "Circus Atari"
 bundle_id = "com.atari.mobile.circusatari1"
 version = "1.4.0"
-score = 3
-status = "Reaches its title or menus"
+score = 2
+status = "Stays on its first screen"
 ipa = "com.atari.mobile.circusatari1-iOS4.2-(Clutch-2.0.4).ipa"
 frames = 600
 
@@ -1342,6 +1343,7 @@ status = "Stops: message retain sent to invalid object 0x1067dde0 (isa 0x1314e52
 ipa = "com.gameloft.disneykingdom-iOS8.0-(Clutch-2.0.4).ipa"
 frames = 600
 verified = true
+missing = ["-[UIView didAddSubview:]"]
 
 [[game]]
 name = "Men in Black 3"
@@ -1351,7 +1353,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.gameloft.mib3_1.0.0_ios-4.0_meninblack3_171bc5a6.ipa"
 frames = 600
-missing = ["@selector(adSpace)"]
+missing = ["-[ADBannerView adSpace]", "-[ADInterstitialAd adSpace]"]
 
 [[game]]
 name = "James Bond: World of Espionage"
@@ -1361,7 +1363,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.glu.espionage_010.20150701.2220_ios-6.0_bond%3a-woe_d629153d.ipa"
 frames = 600
-missing = ["@selector(setOffset:)"]
 
 [[game]]
 name = "Transformers: Alliance 2"
@@ -1398,14 +1399,14 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.juiceboxgames.guildmaster-iOS6.0-(Clutch-2.0 RC8).ipa"
 frames = 600
-missing = ["@selector(depth)", "@selector(setDepth:)", "@selector(setLevel:)", "@selector(setNetworks:)", "@selector(setViewport:)"]
+missing = ["-[UIWindow setLevel:]", "@selector(depth)", "@selector(setDepth:)", "@selector(setNetworks:)", "@selector(setViewport:)"]
 
 [[game]]
 name = "Galaxy Squad"
 bundle_id = "com.lego.galaxysquad.galaxysquadbugbattle"
 version = "1.0"
-score = 3
-status = "Reaches its title or menus"
+score = 2
+status = "Stays on its first screen"
 ipa = "com.lego.galaxysquad.galaxysquadbugbattle_1.0_ios-5.1_galaxy-squad_d6f53ecc.ipa"
 frames = 600
 
@@ -1509,6 +1510,7 @@ score = 2
 status = "Stays on its first screen"
 ipa = "com.ubisoft.zombie.zombiU-iOS5.0-(Clutch-2.0.4).ipa"
 frames = 600
+missing = ["-[AVAssetWriterInput setNaturalSize:]", "-[AVMutableComposition setNaturalSize:]"]
 
 [[game]]
 name = "Hunter Sam 2"
@@ -1527,7 +1529,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.zynga.iceagematch3-iOS7.0-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["@selector(isForMainFrame)", "@selector(setDepth:)", "@selector(setLevel:)"]
+missing = ["-[UIWindow setLevel:]", "@selector(isForMainFrame)", "@selector(setDepth:)"]
 
 [[game]]
 name = "Mafia Wars 1.4"
@@ -1546,7 +1548,7 @@ score = 2
 status = "Stays on its first screen"
 ipa = "Darkness-Reborn-v1.3.7.ipa"
 frames = 600
-missing = ["@selector(attributes)", "@selector(setFormat:)", "@selector(setOffset:)", "@selector(setSampleCount:)"]
+missing = ["@selector(attributes)", "@selector(setSampleCount:)"]
 
 [[game]]
 name = "DRAGON QUEST II"
@@ -1617,8 +1619,8 @@ frames = 600
 name = "Geometry Dash Meltdown"
 bundle_id = "com.robtop.geometrydashmeltdown"
 version = "1.00"
-score = 1
-status = "Stops: uncaught exception 'NSInvalidArgumentException', reason: '*** -[AVAssetWriter addInput:]…"
+score = 4
+status = "Reaches gameplay (plays the first level after Everyplay's \"build has expired\" alert)"
 ipa = "Geometry+Dash+Meltdown+v1.0.ipa"
 frames = 600
 verified = true
@@ -1668,7 +1670,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "indestructible_0.1.0_ios-4.3_indestructible_2017c8a3.ipa"
 frames = 600
-missing = ["@selector(adSpace)"]
+missing = ["-[ADBannerView adSpace]", "-[ADInterstitialAd adSpace]"]
 
 [[game]]
 name = "Micro Battles 3"
@@ -1696,7 +1698,6 @@ score = 2
 status = "Stays on its first screen"
 ipa = "Jurassic Park-(com.ludia.jurassicpark)-4.9.0-(iOS_7.0)-daa5116c8978739c7c8a2ae4151392ad.ipa"
 frames = 600
-missing = ["@selector(dataFromRange:documentAttributes:error:)", "@selector(initWithData:options:documentAttributes:error:)"]
 
 [[game]]
 name = "Epic Run"
@@ -1745,7 +1746,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Minecraft Pocket Edition v0.16.1 (iOS 8.0) (2016-11-04).ipa"
 frames = 600
-missing = ["@selector(debugQuickLookObject)"]
+missing = ["-[NSDictionary getObjects:andKeys:]", "@selector(debugQuickLookObject)"]
 
 [[game]]
 name = "Mr. Robot:1.51exfiltrati0n.ipa"
@@ -1755,7 +1756,7 @@ score = 0
 status = "Draws nothing in 65 s"
 ipa = "Mr_Robot_v1_0_6.ipa"
 frames = 600
-missing = ["@selector(attributes)", "@selector(icons)", "@selector(setFormat:)", "@selector(setHeight:)", "@selector(setLevel:)", "@selector(setOffset:)"]
+missing = ["-[UIWindow setLevel:]", "@selector(attributes)", "@selector(setFormat:)", "@selector(setHeight:)", "@selector(setOffset:)"]
 
 [[game]]
 name = "NOVA"
@@ -1830,7 +1831,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "SpongeBob - Sponge on the Run v1.2.1 (IOS 7.0+).ipa"
 frames = 600
-missing = ["@selector(attributes)", "@selector(icons)", "@selector(setFormat:)"]
+missing = ["@selector(attributes)"]
 
 [[game]]
 name = "Stick Hero"
@@ -1850,7 +1851,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Streaker!-(com.fluik.Streaker)-1.7.3-(iOS_5.0)-ddf71690e8eba8f16fd06f031d5ff081.ipa"
 frames = 600
-missing = ["@selector(setStrings:)", "@selector(strings)"]
 
 [[game]]
 name = "太鼓の達人"
@@ -1887,6 +1887,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "TrialsFrontier110.ipa"
 frames = 600
+missing = ["-[UITableViewCell setShouldIndentWhileEditing:]"]
 
 [[game]]
 name = "Valiant Hearts: The Great War"
@@ -1959,8 +1960,8 @@ frames = 600
 name = "４２８ ～封鎖された渋谷で～"
 bundle_id = "jp.co.chunsoft.TOi4"
 version = "1.0.1"
-score = 3
-status = "Reaches its title or menus"
+score = 2
+status = "Stays on its first screen"
 ipa = "４２８ ～封鎖された渋谷で～ 1.0.1.ipa"
 frames = 600
 
@@ -1996,7 +1997,7 @@ missing = ["@selector(valueForAttribute:)"]
 name = "Dungeon Raid"
 bundle_id = "com.fireflame.DungeonRaid"
 version = "1.3.4"
-score = 0
-status = "Crashes at start: uregex_open: the ICU pattern \"(?m)(?:(\\\\Q[%\\\\E)(?:\\\\s+)?(.*?)(?:(?:\\\\s+)?\\\\Q|\\\\E(?:\\\\s+)?(…"
+score = 2
+status = "Stays on its first screen"
 ipa = "DungeonRaid_v1.3.4_os31.ipa"
 frames = 600
