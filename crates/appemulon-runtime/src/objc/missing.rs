@@ -362,19 +362,19 @@ mod tests {
     #[test]
     fn reports_methods_of_used_ios_classes_that_appemulon_lacks() {
         let mut b = Bench::new();
-        let cat_text = "UIView UIResponder UIKit\n-setFrame:\n-zzLayoutTest\n+zzLayerTest\nUIControl UIView UIKit\nUIButton UIControl UIKit\nUIAlertView UIView UIKit\n-show\nNSProxy . Foundation\n+performSelector:\nGKPeerPickerController GKZzBase GameKit\n-show\n-performSelector:\n-useCredential:forAuthenticationChallenge:\nGKZzBase . GameKit\n-zzBaseTest\n";
+        let cat_text = "UIView UIResponder UIKit\n-setFrame:\n-zzLayoutTest\n+zzLayerTest\nUIControl UIView UIKit\nUIButton UIControl UIKit\nUIAlertView UIView UIKit\n-show\nNSProxy . Foundation\n+performSelector:\nWKNavigation GKZzBase GameKit\n-show\n-performSelector:\n-useCredential:forAuthenticationChallenge:\nGKZzBase . GameKit\n-zzBaseTest\nGKPeerPickerController . GameKit\n";
         let cat = Catalog::parse(cat_text);
         let names = ["setFrame:", "zzLayoutTest", "zzLayerTest", "show", "zzBaseTest", "zzNobodyTest", "performSelector:", "useCredential:forAuthenticationChallenge:"];
         let sent: Vec<(u32, &str)> = names.iter().map(|n| (register_sel(&mut b.m, n), *n)).collect();
-        let classes: BTreeSet<u32> = ["UIButton", "GKPeerPickerController", "NSProxy"].iter().map(|n| b.objc.class_named(n).expect(n)).collect();
+        let classes: BTreeSet<u32> = ["UIButton", "WKNavigation", "NSProxy"].iter().map(|n| b.objc.class_named(n).expect(n)).collect();
         let gaps: Vec<String> = class_gaps(&b.m, &cat, &classes, &HashSet::new(), &sent).into_iter().map(|(e, _)| e).collect();
-        assert_eq!(gaps, ["+[UIView zzLayerTest]", "-[GKPeerPickerController zzBaseTest]", "-[UIView zzLayoutTest]"]);
+        assert_eq!(gaps, ["+[UIView zzLayerTest]", "-[UIView zzLayoutTest]", "-[WKNavigation zzBaseTest]"]);
         let undeclared = Catalog::parse(&*Box::leak(cat_text.replace("UIAlertView UIView UIKit\n-show\n", "UIAlertView UIView UIKit\n").into_boxed_str()));
         let gaps: Vec<String> = class_gaps(&b.m, &undeclared, &classes, &HashSet::new(), &sent).into_iter().map(|(e, _)| e).collect();
-        assert_eq!(gaps, ["+[UIView zzLayerTest]", "-[GKPeerPickerController show]", "-[GKPeerPickerController zzBaseTest]", "-[UIView zzLayoutTest]"]);
+        assert_eq!(gaps, ["+[UIView zzLayerTest]", "-[UIView zzLayoutTest]", "-[WKNavigation show]", "-[WKNavigation zzBaseTest]"]);
         let with_alert: BTreeSet<u32> = classes.iter().copied().chain(b.objc.class_named("UIAlertView")).collect();
         let gaps: Vec<String> = class_gaps(&b.m, &undeclared, &with_alert, &HashSet::new(), &sent).into_iter().map(|(e, _)| e).collect();
-        assert_eq!(gaps, ["+[UIView zzLayerTest]", "-[GKPeerPickerController zzBaseTest]", "-[UIView zzLayoutTest]"]);
+        assert_eq!(gaps, ["+[UIView zzLayerTest]", "-[UIView zzLayoutTest]", "-[WKNavigation zzBaseTest]"]);
 
         let hook: Vec<(u32, &str)> = vec![(register_sel(&mut b.m, "zzDidLayoutTest"), "zzDidLayoutTest")];
         let hooks = Catalog::parse("UIView UIResponder UIKit\n-zzDidLayoutTest\nUIControl UIView UIKit\nUIButton UIControl UIKit\n");
