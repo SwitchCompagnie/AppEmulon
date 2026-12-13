@@ -10,6 +10,7 @@ pub mod stdio;
 pub mod stdlib;
 pub mod loopback;
 pub mod regex;
+pub mod icu_regex;
 pub mod uregex;
 pub mod sync;
 pub mod string;

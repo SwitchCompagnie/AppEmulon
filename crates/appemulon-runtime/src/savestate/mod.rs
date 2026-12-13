@@ -1,7 +1,7 @@
 mod gl;
 mod serial;
 
-pub use serial::{code, file, idle_digest, mapped_file, moment, opt_file, opt_plist_dicts, plist_dicts, plist_values, refuse, regex_bytes, regex_fancy, regex_text, static_keys, time_zone, typed_ext, HostBox};
+pub use serial::{code, file, idle_digest, mapped_file, moment, opt_file, opt_plist_dicts, plist_dicts, plist_values, refuse, regex_bytes, regex_fancy, static_keys, time_zone, typed_ext, HostBox};
 
 use crate::{alloc, dyld, frameworks, fs, objc, thread, GuestUnwind, Machine};
 use appemulon_cpu::{CpuState, GuestPtr};

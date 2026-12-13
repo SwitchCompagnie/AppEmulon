@@ -1,22 +1,29 @@
 use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
-use ::regex::{Regex, RegexBuilder};
+use super::icu_regex::{self, PatternError};
+use fancy_regex::Regex;
 use std::collections::HashMap;
 
 const U_BUFFER_OVERFLOW_ERROR: i32 = 15;
 const U_INDEX_OUTOFBOUNDS_ERROR: i32 = 8;
 const U_ILLEGAL_ARGUMENT_ERROR: i32 = 1;
 const U_REGEX_INVALID_STATE: i32 = 66306;
+const U_REGEX_INVALID_FLAG: i32 = 66315;
 
+const UNIX_LINES: u32 = 1;
 const CASE_INSENSITIVE: u32 = 2;
 const COMMENTS: u32 = 4;
 const MULTILINE: u32 = 8;
 const LITERAL: u32 = 16;
 const DOTALL: u32 = 32;
+const CANON_EQ: u32 = 128;
+const UWORD: u32 = 256;
+const ERROR_ON_UNKNOWN_ESCAPES: u32 = 512;
+const ALL_FLAGS: u32 = UNIX_LINES | CASE_INSENSITIVE | COMMENTS | MULTILINE | LITERAL | DOTALL | CANON_EQ | UWORD | ERROR_ON_UNKNOWN_ESCAPES;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Compiled {
-    #[serde(with = "crate::savestate::regex_text")]
+    #[serde(with = "crate::savestate::regex_fancy")]
     re: Regex,
     pattern: Vec<u16>,
     flags: u32,
@@ -62,19 +69,27 @@ fn read_units(m: &Machine, p: GuestPtr, len: i32) -> Vec<u16> {
     }
 }
 
-fn build(m: &mut Machine, pattern: &[u16], flags: u32) -> Regex {
-    let src = String::from_utf16_lossy(pattern);
-    let body = if flags & LITERAL != 0 { ::regex::escape(&src) } else { src.clone() };
-    let mut inline = String::new();
-    for (bit, c) in [(CASE_INSENSITIVE, 'i'), (COMMENTS, 'x'), (MULTILINE, 'm'), (DOTALL, 's')] {
-        if flags & bit != 0 {
-            inline.push(c);
-        }
+fn options(flags: u32) -> icu_regex::Options {
+    icu_regex::Options {
+        case_insensitive: flags & CASE_INSENSITIVE != 0,
+        comments: flags & COMMENTS != 0,
+        multiline: flags & MULTILINE != 0,
+        dotall: flags & DOTALL != 0,
+        literal: flags & LITERAL != 0,
+        unix_lines: flags & UNIX_LINES != 0,
+        error_on_unknown_escapes: flags & ERROR_ON_UNKNOWN_ESCAPES != 0,
     }
-    let full = if inline.is_empty() { body } else { format!("(?{inline}){body}") };
-    match RegexBuilder::new(&full).build() {
-        Ok(re) => re,
-        Err(e) => m.crash(&format!("uregex_open: the ICU pattern {src:?} uses syntax that is not implemented ({e})")),
+}
+
+fn build(m: &mut Machine, pattern: &[u16], flags: u32) -> Result<Regex, i32> {
+    if flags & !ALL_FLAGS != 0 {
+        return Err(U_REGEX_INVALID_FLAG);
+    }
+    let src = String::from_utf16_lossy(pattern);
+    match icu_regex::compile(&src, &options(flags)) {
+        Ok(re) => Ok(re),
+        Err(PatternError::Syntax(code, _)) => Err(code),
+        Err(e @ PatternError::Unsupported(_)) => m.crash(&format!("uregex_open: the ICU pattern {src:?} uses {e}")),
     }
 }
 
@@ -110,7 +125,14 @@ fn uregex_open(m: &mut Machine) {
         return;
     }
     let units = read_units(m, pattern, len);
-    let re = build(m, &units, flags);
+    let re = match build(m, &units, flags) {
+        Ok(re) => re,
+        Err(code) => {
+            set_status(m, status, code);
+            m.ret_u32(0);
+            return;
+        }
+    };
     let h = m.heap.alloc(4);
     m.fw.libc.uregex.res.insert(h, Compiled { re, pattern: units, flags, text: String::new(), offsets: vec![0], groups: None, next: 0, append: 0 });
     m.ret_u32(h);
@@ -133,7 +155,9 @@ fn uregex_clone(m: &mut Machine) {
         let c = compiled(m, h);
         (c.pattern.clone(), c.flags)
     };
-    let re = build(m, &pattern, flags);
+    let Ok(re) = build(m, &pattern, flags) else {
+        m.crash("uregex_clone: the regular expression no longer compiles");
+    };
     let n = m.heap.alloc(4);
     m.fw.libc.uregex.res.insert(n, Compiled { re, pattern, flags, text: String::new(), offsets: vec![0], groups: None, next: 0, append: 0 });
     m.ret_u32(n);
@@ -165,8 +189,14 @@ fn uregex_set_text(m: &mut Machine) {
     c.append = 0;
 }
 
-fn search(c: &mut Compiled, from: usize) -> bool {
-    let found = c.re.captures_at(&c.text, from).map(|caps| (0..caps.len()).map(|g| caps.get(g).map(|x| (x.start(), x.end()))).collect::<Vec<_>>());
+fn search(m: &mut Machine, h: GuestPtr, from: usize) -> bool {
+    let c = compiled(m, h);
+    let result = c.re.captures_from_pos(&c.text, from).map(|found| found.map(|caps| (0..caps.len()).map(|g| caps.get(g).map(|x| (x.start(), x.end()))).collect::<Vec<_>>()));
+    let found = match result {
+        Ok(found) => found,
+        Err(e) => m.crash(&format!("uregex matching failed: {e}")),
+    };
+    let c = compiled(m, h);
     match found {
         Some(groups) => {
             let (s, e) = groups[0].unwrap_or((from, from));
@@ -197,10 +227,8 @@ fn uregex_find(m: &mut Machine) {
     }
     if start == -1 {
         let c = compiled(m, h);
-        let r = c.next <= c.text.len() && {
-            let from = c.next;
-            search(c, from)
-        };
+        let from = c.next;
+        let r = from <= c.text.len() && search(m, h, from);
         m.ret_u32(r as u32);
         return;
     }
@@ -210,9 +238,8 @@ fn uregex_find(m: &mut Machine) {
         m.ret_u32(0);
         return;
     };
-    let c = compiled(m, h);
-    c.append = 0;
-    let r = search(c, b);
+    compiled(m, h).append = 0;
+    let r = search(m, h, b);
     m.ret_u32(r as u32);
 }
 
@@ -223,10 +250,8 @@ fn uregex_find_next(m: &mut Machine) {
         return;
     }
     let c = compiled(m, h);
-    let r = c.next <= c.text.len() && {
-        let from = c.next;
-        search(c, from)
-    };
+    let from = c.next;
+    let r = from <= c.text.len() && search(m, h, from);
     m.ret_u32(r as u32);
 }
 
@@ -588,5 +613,45 @@ mod utf8_tests {
         assert_eq!(utf8_next_safe(&[0xef, 0xbf, 0xbf], 1, 0xef, 1), (0xffff, 3));
         assert_eq!(utf8_next_safe(&[0x80, 0x41], 1, 0x80, -1), (-1, 1));
         assert_eq!(utf8_next_safe(&[0xe2, 0x41, 0x41], 1, 0xe2, -1), (-1, 1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    fn utf16(b: &mut Bench, s: &str) -> (u32, u32) {
+        let bytes: Vec<u8> = s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        (b.bytes(&bytes), s.encode_utf16().count() as u32)
+    }
+
+    fn open(b: &mut Bench, pattern: &str, flags: u32, status: u32) -> u32 {
+        b.write(status, &0u32.to_le_bytes());
+        let (p, n) = utf16(b, pattern);
+        b.call_u32("_uregex_open", &[p, n, flags, 0, status])
+    }
+
+    #[test]
+    fn opens_icu_patterns_and_reports_syntax_errors() {
+        let mut b = Bench::new();
+        let status = b.alloc(4);
+        let re = open(&mut b, r"(?m)\Q[%\E\s*(.*?)\s*\Q%]\E", 0, status);
+        assert_ne!(re, 0);
+        assert_eq!(b.read_u32(status), 0);
+        let (t, n) = utf16(&mut b, "a [% name %]\r\n[% x\ry %]");
+        b.call_u32("_uregex_setText", &[re, t, n, status]);
+        assert_eq!(b.call_u32("_uregex_groupCount", &[re, status]), 1);
+        assert_eq!(b.call_u32("_uregex_find", &[re, 0, status]), 1);
+        assert_eq!(b.call_u32("_uregex_start", &[re, 1, status]), 5);
+        assert_eq!(b.call_u32("_uregex_end", &[re, 1, status]), 9);
+        assert_eq!(b.call_u32("_uregex_findNext", &[re, status]), 0);
+        assert_eq!(b.read_u32(status), 0);
+        assert_eq!(open(&mut b, "(a", 0, status), 0);
+        assert_eq!(b.read_u32(status), 66310);
+        assert_eq!(open(&mut b, r"\y", 512, status), 0);
+        assert_eq!(b.read_u32(status), 66307);
+        assert_eq!(open(&mut b, "a", 0x4000, status), 0);
+        assert_eq!(b.read_u32(status), 66315);
+        assert_ne!(open(&mut b, "a.b", 16, status), 0);
     }
 }

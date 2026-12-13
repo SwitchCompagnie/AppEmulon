@@ -1,5 +1,6 @@
 use super::string::{new_autoreleased, to_rust, utf16};
 use crate::objc::{self, alloc_object, autorelease, free_object, msg, ClassTemplate, Class, Id, Sel, NIL};
+use crate::libc::icu_regex::{self, PatternError};
 use crate::Machine;
 use appemulon_cpu::GuestPtr;
 
@@ -52,23 +53,17 @@ fn regex_kind() -> u32 {
     KIND_REGEX
 }
 
-fn compile(pattern: &str, options: u32) -> Result<fancy_regex::Regex, String> {
-    let mut flags = String::new();
-    if options & OPT_CASE_INSENSITIVE != 0 {
-        flags.push('i');
-    }
-    if options & OPT_COMMENTS != 0 {
-        flags.push('x');
-    }
-    if options & OPT_DOT_ALL != 0 {
-        flags.push('s');
-    }
-    if options & OPT_MULTILINE != 0 {
-        flags.push('m');
-    }
-    let body = if options & OPT_LITERAL != 0 { fancy_regex::escape(pattern).into_owned() } else { pattern.to_string() };
-    let full = if flags.is_empty() { body } else { format!("(?{flags}){body}") };
-    fancy_regex::Regex::new(&full).map_err(|e| e.to_string())
+fn compile(pattern: &str, options: u32) -> Result<fancy_regex::Regex, PatternError> {
+    let o = icu_regex::Options {
+        case_insensitive: options & OPT_CASE_INSENSITIVE != 0,
+        comments: options & OPT_COMMENTS != 0,
+        multiline: options & OPT_MULTILINE != 0,
+        dotall: options & OPT_DOT_ALL != 0,
+        literal: options & OPT_LITERAL != 0,
+        unix_lines: options & OPT_UNIX_LINES != 0,
+        error_on_unknown_escapes: false,
+    };
+    icu_regex::compile(pattern, &o)
 }
 
 fn init_regex(m: &mut Machine, this: Id, pattern: Id, options: u32, err: GuestPtr) -> Id {
@@ -86,6 +81,7 @@ fn init_regex(m: &mut Machine, this: Id, pattern: Id, options: u32, err: GuestPt
             m.objc.set_host(this, RegexData { pattern, options, re, groups });
             this
         }
+        Err(e @ PatternError::Unsupported(_)) => m.crash(&format!("NSRegularExpression: the ICU pattern {p:?} uses {e}")),
         Err(e) => {
             if err != 0 {
                 let er = super::error::new_error(m, "NSCocoaErrorDomain", 2048, &format!("The value \u{201c}{p}\u{201d} is invalid. ({e})"));
@@ -570,3 +566,30 @@ pub const CLASSES: &[ClassTemplate] = &[
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::objc::NIL;
+    use crate::testbench::Bench;
+
+    #[test]
+    fn patterns_use_icu_syntax() {
+        let mut b = Bench::new();
+        let err = b.alloc(4);
+        let p = b.string(r"\Q[[\E\s*(.*?)\s*\Q]]\E");
+        let re = b.class_msg("NSRegularExpression", "regularExpressionWithPattern:options:error:", &[p, 0, err]);
+        assert_ne!(re, NIL);
+        assert_eq!(b.msg(re, "numberOfCaptureGroups", &[]), 1);
+        let s = b.string("x [[ link ]] y [[b]]");
+        assert_eq!(b.msg(re, "numberOfMatchesInString:options:range:", &[s, 0, 0, 20]), 2);
+        let lines = b.string("a\u{2028}b");
+        let dot = b.string("a.b");
+        let re = b.class_msg("NSRegularExpression", "regularExpressionWithPattern:options:error:", &[dot, 0, err]);
+        assert_eq!(b.msg(re, "numberOfMatchesInString:options:range:", &[lines, 0, 0, 3]), 0);
+        let re = b.class_msg("NSRegularExpression", "regularExpressionWithPattern:options:error:", &[dot, 8, err]);
+        assert_eq!(b.msg(re, "numberOfMatchesInString:options:range:", &[lines, 0, 0, 3]), 1);
+        let bad = b.string("[a");
+        assert_eq!(b.class_msg("NSRegularExpression", "regularExpressionWithPattern:options:error:", &[bad, 0, err]), NIL);
+        assert_ne!(b.read_u32(err), NIL);
+    }
+}

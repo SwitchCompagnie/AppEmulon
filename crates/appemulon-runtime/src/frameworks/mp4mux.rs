@@ -151,18 +151,23 @@ pub fn split_annexb(data: &[u8]) -> Vec<&[u8]> {
 
 impl Muxer {
     pub fn create(path: &Path, quicktime: bool) -> std::io::Result<Muxer> {
-        let mut file = File::create(path)?;
-        let ftyp = if quicktime {
-            let mut b = b"qt  ".to_vec();
-            b.extend_from_slice(&0x0000_0200u32.to_be_bytes());
-            b.extend_from_slice(b"qt  ");
-            boxed(b"ftyp", &b)
+        if quicktime {
+            Muxer::with_brand(path, true, b"qt  ", 0x0000_0200, b"qt  ")
         } else {
-            let mut b = b"mp42".to_vec();
-            b.extend_from_slice(&1u32.to_be_bytes());
-            b.extend_from_slice(b"isommp42");
-            boxed(b"ftyp", &b)
-        };
+            Muxer::with_brand(path, false, b"mp42", 1, b"isommp42")
+        }
+    }
+
+    pub fn create_m4a(path: &Path) -> std::io::Result<Muxer> {
+        Muxer::with_brand(path, false, b"M4A ", 0, b"M4A mp42isom")
+    }
+
+    fn with_brand(path: &Path, quicktime: bool, major: &[u8; 4], minor: u32, compatible: &[u8]) -> std::io::Result<Muxer> {
+        let mut file = File::create(path)?;
+        let mut b = major.to_vec();
+        b.extend_from_slice(&minor.to_be_bytes());
+        b.extend_from_slice(compatible);
+        let ftyp = boxed(b"ftyp", &b);
         file.write_all(&ftyp)?;
         let mdat_start = ftyp.len() as u64;
         let mut header = 1u32.to_be_bytes().to_vec();

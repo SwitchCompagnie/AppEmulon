@@ -99,6 +99,9 @@ enum Codec {
         #[serde(default)]
         bitrate: u32,
     },
+    Passthrough {
+        audio: bool,
+    },
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -106,6 +109,8 @@ struct WriterData {
     url: Id,
     file_type: Id,
     quicktime: bool,
+    #[serde(default)]
+    audio_only: bool,
     host: String,
     status: i32,
     error: Id,
@@ -164,7 +169,10 @@ fn invalid_argument(m: &mut Machine, reason: &str) -> ! {
 
 fn parse_codec(m: &mut Machine, media: &str, settings: Id, hint: Id) -> Codec {
     if settings == NIL {
-        m.crash(&format!("AVAssetWriterInput for media type {media} with nil output settings (passthrough of compressed samples) is not implemented yet"));
+        return match media {
+            MEDIA_VIDEO | MEDIA_AUDIO => Codec::Passthrough { audio: media == MEDIA_AUDIO },
+            other => invalid_argument(m, &format!("*** -[AVAssetWriterInput initWithMediaType:outputSettings:] Media type {other} is not supported")),
+        };
     }
     match media {
         MEDIA_VIDEO => {
@@ -247,9 +255,10 @@ fn av_error(m: &mut Machine, code: i32, desc: &str) -> Id {
 
 fn writer_init(m: &mut Machine, this: Id, url: Id, file_type: Id, error: GuestPtr) -> Id {
     let ty = if file_type == NIL { String::new() } else { to_rust(m, file_type) };
-    let quicktime = match ty.as_str() {
-        "public.mpeg-4" | "com.apple.m4v-video" => false,
-        "com.apple.quicktime-movie" => true,
+    let (quicktime, audio_only) = match ty.as_str() {
+        "public.mpeg-4" | "com.apple.m4v-video" => (false, false),
+        "com.apple.m4a-audio" => (false, true),
+        "com.apple.quicktime-movie" => (true, false),
         _ => m.crash(&format!("AVAssetWriter output file type {ty:?} is not implemented yet")),
     };
     let is_file = url != NIL && msg(m, url, "isFileURL", &[]) & 0xff != 0;
@@ -271,7 +280,7 @@ fn writer_init(m: &mut Machine, this: Id, url: Id, file_type: Id, error: GuestPt
     };
     let url = objc::retain(m, url);
     let file_type = objc::retain(m, file_type);
-    m.objc.set_host(this, WriterData { url, file_type, quicktime, host, status: STATUS_UNKNOWN, error: NIL, inputs: Vec::new(), session: None, end: None, fast_start: false, movie_time_scale: 0, fragment_interval: None });
+    m.objc.set_host(this, WriterData { url, file_type, quicktime, audio_only, host, status: STATUS_UNKNOWN, error: NIL, inputs: Vec::new(), session: None, end: None, fast_start: false, movie_time_scale: 0, fragment_interval: None });
     if error != 0 {
         m.mem_mut().write_u32(error, NIL);
     }
@@ -325,10 +334,10 @@ fn writer_inputs(m: &mut Machine) {
 
 fn writer_media_types(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    writer(m, this);
-    let v = get_or_constant(m, MEDIA_VIDEO);
+    let audio_only = writer(m, this).audio_only;
     let a = get_or_constant(m, MEDIA_AUDIO);
-    let r = crate::foundation::array::new_array_autoreleased(m, &[v, a]);
+    let items = if audio_only { vec![a] } else { vec![get_or_constant(m, MEDIA_VIDEO), a] };
+    let r = crate::foundation::array::new_array_autoreleased(m, &items);
     m.ret_u32(r);
 }
 
@@ -369,23 +378,26 @@ fn writer_set_movie_time_scale(m: &mut Machine) {
     writer(m, this).movie_time_scale = v;
 }
 
-fn codec_allowed(c: &Codec, quicktime: bool) -> bool {
+fn codec_allowed(c: &Codec, quicktime: bool, audio_only: bool) -> bool {
+    if audio_only {
+        return matches!(c, Codec::Aac { .. });
+    }
     match c {
         Codec::Aac { .. } | Codec::H264 { .. } => true,
-        Codec::Jpeg { .. } | Codec::Pcm { .. } => quicktime,
+        Codec::Jpeg { .. } | Codec::Pcm { .. } | Codec::Passthrough { .. } => quicktime,
     }
 }
 
 fn can_add(m: &mut Machine, w: Id, i: Id) -> bool {
-    let (status, quicktime, has) = {
+    let (status, quicktime, audio_only, has) = {
         let d = writer(m, w);
-        (d.status, d.quicktime, d.inputs.contains(&i))
+        (d.status, d.quicktime, d.audio_only, d.inputs.contains(&i))
     };
     let (codec, owner) = {
         let d = input(m, i);
         (d.codec, d.writer)
     };
-    status == STATUS_UNKNOWN && !has && owner == NIL && codec_allowed(&codec, quicktime)
+    status == STATUS_UNKNOWN && !has && owner == NIL && codec_allowed(&codec, quicktime, audio_only)
 }
 
 fn writer_can_add_input(m: &mut Machine) {
@@ -406,9 +418,14 @@ fn writer_add_input(m: &mut Machine) {
 
 fn writer_can_apply(m: &mut Machine) {
     let (this, _sel, settings, media): (Id, Sel, Id, Id) = m.args();
-    let quicktime = writer(m, this).quicktime;
+    let (quicktime, audio_only) = {
+        let d = writer(m, this);
+        (d.quicktime, d.audio_only)
+    };
     let media = if media == NIL { String::new() } else { to_rust(m, media) };
     let ok = match media.as_str() {
+        MEDIA_VIDEO | MEDIA_AUDIO if settings == NIL => quicktime,
+        MEDIA_VIDEO if audio_only => false,
         MEDIA_VIDEO => {
             let codec = string(m, settings, "AVVideoCodecKey").unwrap_or_default();
             let sized = number(m, settings, "AVVideoWidthKey").is_some_and(|w| w > 0.0 && w as u32 % 2 == 0) && number(m, settings, "AVVideoHeightKey").is_some_and(|h| h > 0.0 && h as u32 % 2 == 0);
@@ -436,13 +453,14 @@ fn fail(m: &mut Machine, w: Id, code: i32, desc: &str) {
     m.fw.avwriter.live.remove(&w);
 }
 
-fn track_kind(codec: &Codec) -> (Kind, u32) {
-    match *codec {
+fn track_kind(codec: &Codec) -> Option<(Kind, u32)> {
+    Some(match *codec {
         Codec::H264 { width, height, .. } => (Kind::H264 { width, height, avcc: Vec::new() }, VIDEO_TIMESCALE),
         Codec::Jpeg { width, height, .. } => (Kind::Jpeg { width, height }, VIDEO_TIMESCALE),
         Codec::Pcm { channels, rate, bits, big_endian } => (Kind::Pcm { channels, rate, bits, big_endian }, rate),
         Codec::Aac { channels, rate, bitrate } => (Kind::Aac { channels, rate, esds: super::audiofile::aac_cookie(&aacenc::audio_specific_config(rate, channels), bitrate) }, rate),
-    }
+        Codec::Passthrough { .. } => return None,
+    })
 }
 
 fn new_encoder(codec: &Codec) -> Result<Option<openh264::encoder::Encoder>, String> {
@@ -458,9 +476,9 @@ fn new_encoder(codec: &Codec) -> Result<Option<openh264::encoder::Encoder>, Stri
 
 fn writer_start(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let (status, host, quicktime, inputs) = {
+    let (status, host, quicktime, audio_only, inputs) = {
         let d = writer(m, this);
-        (d.status, d.host.clone(), d.quicktime, d.inputs.clone())
+        (d.status, d.host.clone(), d.quicktime, d.audio_only, d.inputs.clone())
     };
     if status != STATUS_UNKNOWN {
         objc::raise_exception(m, "NSInternalInconsistencyException", "*** -[AVAssetWriter startWriting] Cannot call method when status is not AVAssetWriterStatusUnknown");
@@ -471,7 +489,8 @@ fn writer_start(m: &mut Machine) {
         m.ret_bool(false);
         return;
     }
-    let mut muxer = match Muxer::create(&path, quicktime) {
+    let created = if audio_only { Muxer::create_m4a(&path) } else { Muxer::create(&path, quicktime) };
+    let mut muxer = match created {
         Ok(x) => x,
         Err(_) => {
             fail(m, this, ERR_UNKNOWN, "The operation could not be completed");
@@ -490,7 +509,7 @@ fn writer_start(m: &mut Machine) {
             let d = input(m, i);
             (d.codec, d.transform)
         };
-        let (kind, timescale) = track_kind(&codec);
+        let Some((kind, timescale)) = track_kind(&codec) else { continue };
         let track = muxer.add_track(kind, timescale);
         muxer.set_matrix(track, [t[0] as f64, t[1] as f64, t[2] as f64, t[3] as f64, t[4] as f64, t[5] as f64]);
         input(m, i).track = track;
@@ -902,6 +921,9 @@ fn encode_frame(m: &mut Machine, w: Id, i: Id, codec: Codec, pb: Id) -> Result<O
 
 fn append_video(m: &mut Machine, i: Id, pb: Id, pts: CmTime) -> bool {
     let Some((w, session)) = check_append(m, i) else { return false };
+    if input(m, i).codec == (Codec::Passthrough { audio: false }) {
+        m.crash("AVAssetWriterInput passthrough (nil output settings) of uncompressed video frames is not implemented yet");
+    }
     if !super::capture::is_pixel_buffer(m, pb) {
         invalid_argument(m, "*** -[AVAssetWriterInput appendSampleBuffer:] the sample buffer has no image buffer");
     }
@@ -971,6 +993,13 @@ fn append_audio(m: &mut Machine, i: Id, sb: Id) -> bool {
         }
         return append_aac(m, w, i, sb, &f, track);
     }
+    let (codec, track) = match codec {
+        Codec::Passthrough { audio: true } => match passthrough_track(m, w, i, &f) {
+            Some(x) => x,
+            None => return false,
+        },
+        c => (c, track),
+    };
     let Codec::Pcm { channels, rate, bits, big_endian } = codec else {
         invalid_argument(m, "*** -[AVAssetWriterInput appendSampleBuffer:] audio appended to a video input");
     };
@@ -996,6 +1025,24 @@ fn append_audio(m: &mut Machine, i: Id, sb: Id) -> bool {
         return false;
     }
     true
+}
+
+fn passthrough_codec(f: &Asbd) -> Option<Codec> {
+    let packed = f.frames_per_packet == 1 && f.bytes_per_frame > 0 && (f.flags & 32 != 0 || f.bytes_per_frame == f.channels * f.bits / 8);
+    (f.format == LPCM && f.flags & 1 == 0 && matches!(f.bits, 8 | 16) && f.channels > 0 && f.rate >= 1.0 && packed).then_some(Codec::Pcm { channels: f.channels, rate: f.rate.round() as u32, bits: f.bits, big_endian: f.flags & 2 != 0 })
+}
+
+fn passthrough_track(m: &mut Machine, w: Id, i: Id, f: &Asbd) -> Option<(Codec, usize)> {
+    let Some(codec) = passthrough_codec(f) else {
+        m.crash(&format!("AVAssetWriterInput passthrough (nil output settings) of {} Hz {}-bit {}-channel '{}' audio is not implemented yet (8- and 16-bit integer PCM is)", f.rate, f.bits, f.channels, String::from_utf8_lossy(&f.format.to_be_bytes())));
+    };
+    let (kind, timescale) = track_kind(&codec)?;
+    let live = m.fw.avwriter.live.get_mut(&w)?;
+    let track = live.muxer.add_track(kind, timescale);
+    let d = input(m, i);
+    d.codec = codec;
+    d.track = track;
+    Some((codec, track))
 }
 
 fn pcm_samples(f: &Asbd, data: &[u8]) -> Option<Vec<f32>> {
@@ -1755,7 +1802,8 @@ fn run_export(m: &mut Machine, e: Id) -> Result<(), (i32, String)> {
     }
     let tracks = source_tracks(m, asset);
     let audio_only = preset == "AVAssetExportPresetAppleM4A";
-    let mut mux = Muxer::create(&host, quicktime).map_err(|_| (ERR_EXPORT_FAILED, "Operation Stopped".to_string()))?;
+    let created = if ty == "com.apple.m4a-audio" { Muxer::create_m4a(&host) } else { Muxer::create(&host, quicktime) };
+    let mut mux = created.map_err(|_| (ERR_EXPORT_FAILED, "Operation Stopped".to_string()))?;
     for st in tracks {
         if (audio_only && st.video) || st.segments.is_empty() {
             continue;
@@ -2248,6 +2296,59 @@ mod tests {
         assert_eq!(b.msg(mp4, "canApplyOutputSettings:forMediaType:", &[surround, soun]) & 0xff, 0);
     }
 
+    fn host_path(b: &mut Bench, name: &str) -> std::path::PathBuf {
+        let home = b.call_u32("_NSHomeDirectory", &[]);
+        let home = b.to_string(home).unwrap();
+        b.m.fs.resolve(&format!("{home}/{name}")).unwrap().host.to_path_buf()
+    }
+
+    #[test]
+    fn passthrough_and_m4a_inputs_follow_the_container_rules() {
+        let mut b = Bench::new();
+        let aac = [("AVFormatIDKey", AAC), ("AVNumberOfChannelsKey", 2), ("AVSampleRateKey", 44100), ("AVEncoderBitRateKey", 64000)];
+        let m4a = writer(&mut b, "p.m4a", "com.apple.m4a-audio");
+        let mp4 = writer(&mut b, "p.mp4", "public.mpeg-4");
+        let mov = writer(&mut b, "p.mov", "com.apple.quicktime-movie");
+        let soun = b.string("soun");
+        let vide = b.string("vide");
+        for (w, ok) in [(mov, 1), (mp4, 0), (m4a, 0)] {
+            assert_eq!(b.msg(w, "canApplyOutputSettings:forMediaType:", &[NIL, soun]) & 0xff, ok);
+            assert_eq!(b.msg(w, "canApplyOutputSettings:forMediaType:", &[NIL, vide]) & 0xff, ok);
+        }
+        let types = b.msg(m4a, "availableMediaTypes", &[]);
+        assert_eq!(b.msg(types, "count", &[]), 1);
+        let pass = b.class_msg("AVAssetWriterInput", "assetWriterInputWithMediaType:outputSettings:", &[soun, NIL]);
+        assert_eq!(b.msg(pass, "outputSettings", &[]), NIL);
+        assert_eq!(b.msg(mp4, "canAddInput:", &[pass]) & 0xff, 0);
+        assert_eq!(b.msg(m4a, "canAddInput:", &[pass]) & 0xff, 0);
+        assert_eq!(b.msg(mov, "canAddInput:", &[pass]) & 0xff, 1);
+        let encoded = input(&mut b, "soun", &aac);
+        assert_eq!(b.msg(m4a, "canAddInput:", &[encoded]) & 0xff, 1);
+        b.msg(m4a, "addInput:", &[encoded]);
+        assert_eq!(b.msg(m4a, "startWriting", &[]) & 0xff, 1);
+        b.msg(m4a, "startSessionAtSourceTime:", &words(secs(0)));
+        assert_eq!(b.msg(m4a, "finishWriting", &[]) & 0xff, 1);
+        let bytes = std::fs::read(host_path(&mut b, "p.m4a")).unwrap();
+        assert_eq!(&bytes[4..12], b"ftypM4A ");
+
+        b.msg(mov, "addInput:", &[pass]);
+        assert_eq!(b.msg(mov, "startWriting", &[]) & 0xff, 1);
+        b.msg(mov, "startSessionAtSourceTime:", &words(secs(0)));
+        let f = Asbd::lpcm(8000, 2, 16, false, false);
+        let data: Vec<u8> = (0..400i16).flat_map(|v| v.to_le_bytes()).collect();
+        let sb = coremedia::new_audio_sample(&mut b.m, f, vec![data], 200, secs(0));
+        assert_eq!(b.msg(pass, "appendSampleBuffer:", &[sb]) & 0xff, 1);
+        b.msg(pass, "markAsFinished", &[]);
+        assert_eq!(b.msg(mov, "finishWriting", &[]) & 0xff, 1);
+        let bytes = std::fs::read(host_path(&mut b, "p.mov")).unwrap();
+        let tracks = crate::frameworks::movie::parse(&bytes).unwrap();
+        assert_eq!(tracks.len(), 1);
+        let t = &tracks[0];
+        assert_eq!((&t.format, t.channels, t.rate, t.samples.len()), (b"sowt", 2, 8000, 200));
+        let s = t.samples[1];
+        assert_eq!(&bytes[s.offset as usize..s.offset as usize + 4], &[2, 0, 3, 0]);
+    }
+
     #[test]
     fn pcm_input_is_converted_for_the_encoder() {
         let f = Asbd { rate: 44100.0, format: LPCM, flags: 4 | 8, bytes_per_packet: 4, frames_per_packet: 1, bytes_per_frame: 4, channels: 2, bits: 16 };
@@ -2268,7 +2369,7 @@ mod tests {
         let mut enc = new_encoder(&codec).unwrap().unwrap();
         let path = std::env::temp_dir().join(format!("appemulon-writer-{}.mov", std::process::id()));
         let mut mux = Muxer::create(&path, true).unwrap();
-        let (kind, ts) = track_kind(&codec);
+        let (kind, ts) = track_kind(&codec).unwrap();
         let t = mux.add_track(kind, ts);
         for k in 0..4u8 {
             let bgra: Vec<u8> = (0..64 * 48).flat_map(|i| [(i % 64) as u8 * 4, k * 40, 200, 255]).collect();

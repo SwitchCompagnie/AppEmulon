@@ -469,18 +469,6 @@ pub mod opt_plist_dicts {
     }
 }
 
-pub mod regex_text {
-    use super::*;
-
-    pub fn serialize<S: Serializer>(r: &regex::Regex, s: S) -> Result<S::Ok, S::Error> {
-        r.as_str().serialize(s)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<regex::Regex, D::Error> {
-        regex::Regex::new(&String::deserialize(d)?).map_err(D::Error::custom)
-    }
-}
-
 pub mod regex_bytes {
     use super::*;
 
