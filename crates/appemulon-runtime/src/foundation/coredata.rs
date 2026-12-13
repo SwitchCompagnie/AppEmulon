@@ -417,6 +417,22 @@ fn upper_first(name: &str) -> String {
     }
 }
 
+fn accessor_imps(m: &mut Machine) -> [GuestPtr; 6] {
+    if let Some(imps) = m.fw.foundation.core_data_accessors {
+        return imps;
+    }
+    let imps = [
+        host_fn_trampoline(m, "<Core Data attribute getter>", mo_get),
+        host_fn_trampoline(m, "<Core Data attribute setter>", mo_set),
+        host_fn_trampoline(m, "<Core Data relationship adder>", mo_add_many),
+        host_fn_trampoline(m, "<Core Data relationship remover>", mo_remove_many),
+        host_fn_trampoline(m, "<Core Data primitive getter>", mo_primitive_get),
+        host_fn_trampoline(m, "<Core Data primitive setter>", mo_primitive_set),
+    ];
+    m.fw.foundation.core_data_accessors = Some(imps);
+    imps
+}
+
 fn ensure_accessors(m: &mut Machine, entity: Id) {
     let cname = bag_obj(m, entity, "managedObjectClassName");
     let cls = if cname == NIL { objc::class_named(m, "NSManagedObject") } else {
@@ -426,12 +442,7 @@ fn ensure_accessors(m: &mut Machine, entity: Id) {
             None => m.crash(&format!("Core Data entity uses the missing class {n}")),
         }
     };
-    let getter = host_fn_trampoline(m, "<Core Data attribute getter>", mo_get);
-    let setter = host_fn_trampoline(m, "<Core Data attribute setter>", mo_set);
-    let adder = host_fn_trampoline(m, "<Core Data relationship adder>", mo_add_many);
-    let remover = host_fn_trampoline(m, "<Core Data relationship remover>", mo_remove_many);
-    let primitive_getter = host_fn_trampoline(m, "<Core Data primitive getter>", mo_primitive_get);
-    let primitive_setter = host_fn_trampoline(m, "<Core Data primitive setter>", mo_primitive_set);
+    let [getter, setter, adder, remover, primitive_getter, primitive_setter] = accessor_imps(m);
     let mut names: Vec<(String, bool)> = attributes(m, entity).into_iter().map(|(n, _)| (n, false)).collect();
     names.extend(rel::relationships(m, entity).into_iter().map(|r| (r.name, r.many)));
     for (name, many) in names {
@@ -2228,6 +2239,18 @@ mod object_id_tests {
         let k = b.string("name");
         let v = b.msg(o, "valueForKey:", &[k]);
         b.to_string(v).unwrap_or_default()
+    }
+
+    #[test]
+    fn inserting_objects_reuses_the_accessor_trampolines() {
+        let mut b = Bench::new();
+        let (_psc, ctx) = car_stack(&mut b);
+        insert_car(&mut b, ctx, "Mini");
+        let before = b.m.dyld.host_fns.len();
+        for i in 0..50 {
+            insert_car(&mut b, ctx, &format!("Car {i}"));
+        }
+        assert_eq!(b.m.dyld.host_fns.len(), before);
     }
 
     #[test]

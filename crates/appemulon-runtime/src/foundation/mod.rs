@@ -106,6 +106,8 @@ pub struct State {
     pub invoke_frames: Vec<invocation::InvokeFrame>,
     pub invoke_return: GuestPtr,
     pub merge_policies: HashMap<u32, Id>,
+    #[serde(default)]
+    pub core_data_accessors: Option<[GuestPtr; 6]>,
     pub thread_runloops: HashMap<u32, Id>,
     pub url_resources: HashMap<(String, String), Id>,
     pub bundles: HashMap<String, Id>,
