@@ -477,6 +477,40 @@ fn class_for_entity(m: &mut Machine, entity: Id) -> Class {
     }
 }
 
+fn alloc_with_entity(m: &mut Machine, cls: Class, entity: Id) -> Id {
+    let o = alloc_object(m, cls);
+    if entity != NIL {
+        let entity = objc::retain(m, entity);
+        m.objc.set_host(o, Managed { entity, context: NIL, values: HashMap::new(), id: NIL, many: HashMap::new(), rev: 0, committed: None });
+    }
+    o
+}
+
+fn c_alloc_with_entity(m: &mut Machine) {
+    let (cls, _sel, entity): (Class, Sel, Id) = m.args();
+    if entity != NIL {
+        ensure_accessors(m, entity);
+    }
+    let o = alloc_with_entity(m, cls, entity);
+    m.ret_u32(o);
+}
+
+fn c_alloc_batch(m: &mut Machine) {
+    let (cls, _sel, buf, entity, count): (Class, Sel, GuestPtr, Id, u32) = m.args();
+    if buf == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    if entity != NIL && count > 0 {
+        ensure_accessors(m, entity);
+    }
+    for i in 0..count {
+        let o = alloc_with_entity(m, cls, entity);
+        m.mem_mut().write_u32(buf + i * 4, o);
+    }
+    m.ret_u32(count);
+}
+
 fn mo_init(m: &mut Machine) {
     let (this, _sel, entity, ctx): (Id, Sel, Id, Id) = m.args();
     if entity == NIL {
@@ -489,6 +523,9 @@ fn mo_init(m: &mut Machine) {
         values.insert(name, v);
     }
     let entity = objc::retain(m, entity);
+    if let Some(old) = m.objc.host::<Managed>(this).map(|d| d.entity) {
+        objc::release(m, old);
+    }
     m.objc.set_host(this, Managed { entity, context: ctx, values, id: NIL, many: HashMap::new(), rev: 0, committed: None });
     if ctx != NIL {
         objc::retain(m, this);
@@ -914,9 +951,10 @@ fn load_store(m: &mut Machine, coord: Id, path: &str) {
                     values.insert(name.clone(), o);
                 }
             }
-            let o = alloc_object(m, cls);
-            let ent = objc::retain(m, entity);
-            m.objc.set_host(o, Managed { entity: ent, context: NIL, values, id: NIL, many: HashMap::new(), rev: 0, committed: None });
+            let o = alloc_with_entity(m, cls, entity);
+            if let Some(d) = m.objc.host_mut::<Managed>(o) {
+                d.values = values;
+            }
             if let Some(s) = m.objc.host_mut::<Store>(coord) {
                 s.objects.push(o);
             }
@@ -2078,7 +2116,7 @@ pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "NSManagedObject",
         superclass: Some("NSObject"),
-        class_methods: &[],
+        class_methods: &[("allocWithEntity:", c_alloc_with_entity), ("allocBatch:withEntity:count:", c_alloc_batch)],
         instance_methods: &[
             ("initWithEntity:insertIntoManagedObjectContext:", mo_init),
             ("entity", mo_entity),
@@ -2255,6 +2293,32 @@ mod object_id_tests {
         let k = b.string("name");
         let v = b.msg(dict, "objectForKey:", &[k]);
         assert_eq!(b.to_string(v).as_deref(), Some("Golf"));
+    }
+
+    #[test]
+    fn objects_allocated_with_an_entity_know_it_before_init() {
+        let mut b = Bench::new();
+        let (_psc, ctx) = car_stack(&mut b);
+        let en = b.string("Car");
+        let entity = b.class_msg("NSEntityDescription", "entityForName:inManagedObjectContext:", &[en, ctx]);
+        let car = b.class_msg("NSManagedObject", "allocWithEntity:", &[entity]);
+        assert_eq!(b.msg(car, "entity", &[]), entity);
+        assert_eq!(b.msg(car, "managedObjectContext", &[]), 0);
+        let car = b.msg(car, "initWithEntity:insertIntoManagedObjectContext:", &[entity, ctx]);
+        assert_eq!(b.msg(car, "managedObjectContext", &[]), ctx);
+        let k = b.string("name");
+        let v = b.string("Clio");
+        b.msg(car, "setValue:forKey:", &[v, k]);
+        assert_eq!(name_of(&mut b, car), "Clio");
+        let buf = b.alloc(12);
+        assert_eq!(b.class_msg("NSManagedObject", "allocBatch:withEntity:count:", &[buf, entity, 3]), 3);
+        let batch: Vec<u32> = (0..3).map(|i| b.read_u32(buf + i * 4)).collect();
+        assert!(batch[0] != batch[1] && batch[1] != batch[2] && batch[0] != batch[2]);
+        for o in batch {
+            assert_eq!(b.msg(o, "entity", &[]), entity);
+            assert_eq!(b.msg(o, "isInserted", &[]) & 0xff, 0);
+        }
+        assert_eq!(b.class_msg("NSManagedObject", "allocBatch:withEntity:count:", &[buf, entity, 0]), 0);
     }
 
     #[test]
