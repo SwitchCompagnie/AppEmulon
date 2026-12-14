@@ -1,5 +1,7 @@
 mod fuzz;
+mod fuzz_thumb;
 mod gen;
+mod gen_thumb;
 
 use super::*;
 use crate::watchdog::Handle;
@@ -51,6 +53,8 @@ backends! {
     exits_match_unicorn: Unicorn, Interp, Lockstep;
     self_modifying_code_is_seen: Unicorn, Interp, Lockstep;
 }
+
+mod thumb;
 
 struct Probe {
     cpu: Cpu,

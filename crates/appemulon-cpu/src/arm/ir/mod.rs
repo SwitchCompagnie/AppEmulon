@@ -2,6 +2,7 @@ mod display;
 pub mod neon;
 pub mod vfp;
 
+pub use display::{Encoding, ItState};
 pub use neon::NeonOp;
 pub use vfp::VfpOp;
 
@@ -327,6 +328,7 @@ pub enum Op {
     ClearExclusive,
     Branch { target: u32, link: bool },
     BranchLinkExchange { target: u32 },
+    BranchExchange { target: u32 },
     Bx { rm: Reg, link: bool },
     CompareBranch { nonzero: bool, rn: Reg, target: u32 },
     TableBranch { half: bool, rn: Reg, rm: Reg },
@@ -362,6 +364,6 @@ impl Instr {
     }
 
     pub fn is_branch(&self) -> bool {
-        matches!(self.op, Op::Branch { .. } | Op::BranchLinkExchange { .. } | Op::Bx { .. } | Op::CompareBranch { .. } | Op::TableBranch { .. })
+        matches!(self.op, Op::Branch { .. } | Op::BranchLinkExchange { .. } | Op::BranchExchange { .. } | Op::Bx { .. } | Op::CompareBranch { .. } | Op::TableBranch { .. })
     }
 }

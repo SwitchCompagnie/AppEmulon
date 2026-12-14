@@ -155,6 +155,7 @@ impl Display for Instr {
             Op::ClearExclusive => write!(o, "clrex"),
             Op::Branch { target, link } => write!(o, "b{}{c} {target:#x}", if link { "l" } else { "" }),
             Op::BranchLinkExchange { target } => write!(o, "blx {target:#x}"),
+            Op::BranchExchange { target } => write!(o, "bx {target:#x}"),
             Op::Bx { rm, link } => write!(o, "b{}x{c} {}", if link { "l" } else { "" }, R(rm)),
             Op::CompareBranch { nonzero, rn, target } => write!(o, "cb{}z {}, {target:#x}", if nonzero { "n" } else { "" }, R(rn)),
             Op::TableBranch { half, rn, rm } => write!(o, "tb{} [{}, {}]", if half { "h" } else { "b" }, R(rn), R(rm)),
@@ -179,5 +180,29 @@ impl Display for Instr {
             Op::Unsupported => write!(o, "unsupported"),
         };
         f.write_str(&s)
+    }
+}
+
+pub struct Encoding {
+    pub word: u32,
+    pub thumb: bool,
+}
+
+impl Display for Encoding {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        match (self.thumb, self.word > 0xffff) {
+            (true, true) => write!(f, "{:04x} {:04x}", self.word >> 16, self.word & 0xffff),
+            (true, false) => write!(f, "{:04x}", self.word),
+            (false, _) => write!(f, "{:08x}", self.word),
+        }
+    }
+}
+
+pub struct ItState(pub u8);
+
+impl Display for ItState {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        let cond = COND.get((self.0 >> 4) as usize).copied().filter(|c| !c.is_empty()).unwrap_or("al");
+        write!(f, "itstate {:#04x}, executes if {cond}, {} left", self.0, 4 - (self.0 & 0xf).trailing_zeros().min(4))
     }
 }

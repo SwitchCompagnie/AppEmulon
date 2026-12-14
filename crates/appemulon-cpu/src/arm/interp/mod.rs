@@ -150,7 +150,7 @@ impl Interp {
     pub fn execute(&mut self, instr: &Instr) -> Flow {
         let pc = self.st.r[15];
         let in_it = self.st.thumb && self.st.in_it_block() && !matches!(instr.op, Op::It { .. });
-        let cond = if in_it { super::ir::Cond::from_bits((self.st.it >> 4) as u32).unwrap_or(super::ir::Cond::Al) } else { instr.cond };
+        let cond = if in_it && !matches!(instr.op, Op::Bkpt { .. }) { super::ir::Cond::from_bits((self.st.it >> 4) as u32).unwrap_or(super::ir::Cond::Al) } else { instr.cond };
         let mut flow = if self.st.passes(cond) {
             self.exec(instr)
         } else if instr.is_branch() {

@@ -105,7 +105,10 @@ impl Interp {
     }
 
     fn address(&self, a: &Addressing) -> (u32, u32) {
-        let base = self.base(a.rn);
+        let base = match a.offset {
+            Offset::Imm(_) => self.base(a.rn),
+            Offset::Reg { .. } => self.rv(a.rn),
+        };
         let off = self.offset(a.offset);
         let target = if a.add { base.wrapping_add(off) } else { base.wrapping_sub(off) };
         (if a.index { target } else { base }, target)
@@ -403,6 +406,7 @@ impl Interp {
                 self.st.r[15] = target;
                 Flow::Jump
             }
+            Op::BranchExchange { target } => self.bx_write(target),
             Op::Bx { rm, link } => {
                 let target = self.rv(rm);
                 if link {
@@ -572,8 +576,13 @@ impl Interp {
         let a2 = a.wrapping_add(4);
         if load {
             let lo = mem!(self.mem.read32(a));
+            if rt != PC {
+                self.set(rt, lo);
+            }
             let hi = mem!(self.mem.read32(a2));
-            self.set(rt, lo);
+            if rt == PC {
+                self.set(rt, lo);
+            }
             self.set(rt2, hi);
             if addr.writeback {
                 let wb = if addr.index {
@@ -612,24 +621,29 @@ impl Interp {
             BlockMode::Db => (base.wrapping_sub(size), base.wrapping_sub(size)),
         };
         if load {
-            let mut vals = [0u32; 16];
+            let (mut loaded_base, mut loaded_pc) = (None, 0);
             let mut at = start;
-            for (r, v) in vals.iter_mut().enumerate() {
+            for r in 0..16u8 {
                 if list & (1 << r) != 0 {
-                    *v = mem!(self.mem.read32(at));
+                    let v = mem!(self.mem.read32(at));
                     at = at.wrapping_add(4);
+                    if r == rn {
+                        loaded_base = Some(v);
+                    } else if r == PC {
+                        loaded_pc = v;
+                    } else {
+                        self.st.r[r as usize] = v;
+                    }
                 }
             }
             if writeback {
                 self.set(rn, wb);
             }
-            for (r, v) in vals.iter().enumerate().take(15) {
-                if list & (1 << r) != 0 {
-                    self.st.r[r] = *v;
-                }
+            if let Some(v) = loaded_base {
+                self.st.r[rn as usize] = v;
             }
             if list & 0x8000 != 0 {
-                return self.bx_write(vals[15]);
+                return self.bx_write(loaded_pc);
             }
             Flow::Next
         } else {

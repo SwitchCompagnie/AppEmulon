@@ -7,19 +7,19 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 const SLOT: u32 = CODE + 0x800;
-const DATA_BASE: u32 = 0x20000;
-const DATA_SIZE: u32 = 0x8000;
+pub(super) const DATA_BASE: u32 = 0x20000;
+pub(super) const DATA_SIZE: u32 = 0x8000;
 const DATA_MID: u32 = DATA_BASE + DATA_SIZE / 2;
-const STATE_CPSR: u32 = 0xf80f_0000;
-const MAX_REPORTED: usize = 40;
-const READ_ONLY_PAGE: u32 = DATA_MID + 0x1000;
-const NO_ACCESS_PAGE: u32 = DATA_MID - 0x2000;
+pub(super) const STATE_CPSR: u32 = 0xf80f_0000;
+pub(super) const MAX_REPORTED: usize = 40;
+pub(super) const READ_ONLY_PAGE: u32 = DATA_MID + 0x1000;
+pub(super) const NO_ACCESS_PAGE: u32 = DATA_MID - 0x2000;
 
-fn env_u64(name: &str, default: u64) -> u64 {
+pub(super) fn env_u64(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
 }
 
-fn register_value(rng: &mut Rng) -> u32 {
+pub(super) fn register_value(rng: &mut Rng) -> u32 {
     match rng.below(8) {
         0..=3 => {
             let v = DATA_MID.wrapping_add(rng.below(0x1000)).wrapping_sub(0x800);
@@ -53,7 +53,7 @@ fn privileged(w: u32, op: &Op) -> bool {
         || (w & 0x0c00_0000 == 0x0c00_0000 && w & 0x0f00_0000 != 0x0f00_0000 && coproc != 10 && coproc != 11 && !user_coprocessor(op))
 }
 
-fn user_coprocessor(op: &Op) -> bool {
+pub(super) fn user_coprocessor(op: &Op) -> bool {
     matches!(op, Op::Mrc { reg: SysReg::Tpidruro | SysReg::Tpidrurw, .. } | Op::Mcr { reg: SysReg::Tpidrurw | SysReg::Barrier, .. })
 }
 
@@ -72,7 +72,7 @@ fn setup(cpu: &mut Cpu, word: u32, state: &CpuState) {
     cpu.restore(state);
 }
 
-fn describe(s: &CpuState) -> String {
+pub(super) fn describe(s: &CpuState) -> String {
     let mut out = String::new();
     for (i, r) in s.regs.iter().enumerate() {
         let _ = write!(out, "r{i}={r:#x} ");
@@ -81,7 +81,7 @@ fn describe(s: &CpuState) -> String {
     out
 }
 
-fn normalise(exit: RunExit, fault: Option<(bool, u64)>, pc: u32) -> (RunExit, Option<(bool, u64)>) {
+pub(super) fn normalise(exit: RunExit, fault: Option<(bool, u64)>, pc: u32) -> (RunExit, Option<(bool, u64)>) {
     match &exit {
         RunExit::Fault(m) if m.starts_with("FETCH_") && m.contains(&format!("at pc {pc:#x}:")) => (RunExit::Timeout, None),
         _ => (exit, fault),

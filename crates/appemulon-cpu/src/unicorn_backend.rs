@@ -147,8 +147,12 @@ impl UnicornCpu {
     }
 
     pub(crate) fn emu(&mut self, count: usize) -> Result<(), uc_error> {
+        self.emu_until(u64::MAX, count)
+    }
+
+    pub(crate) fn emu_until(&mut self, until: u64, count: usize) -> Result<(), uc_error> {
         let begin = self.pc_with_thumb() as u64;
-        let res = self.uc.emu_start(begin, u64::MAX, 0, count);
+        let res = self.uc.emu_start(begin, until, 0, count);
         if self.bad_access.get().is_some() {
             let _ = self.uc.ctl_flush_tlb();
         }

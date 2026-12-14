@@ -1,6 +1,6 @@
 use crate::arm::cpu::{stop_exit, InterpCpu};
 use crate::arm::interp::{Flow, Stop};
-use crate::arm::ir::Instr;
+use crate::arm::ir::{Cond, Encoding, Instr, ItState, Op};
 use crate::arm::state::{CPSR_IT, CPSR_T};
 use crate::core::Core;
 use crate::unicorn_backend::{state_of, UnicornCpu};
@@ -93,11 +93,13 @@ impl Inner {
     }
 
     fn diverged(&self, c: &Checked, what: &str) -> String {
+        let it = itstate(c.before.cpsr);
+        let block = if c.thumb && it & 0xf != 0 { format!(" ({})", ItState(it)) } else { String::new() };
         format!(
-            "lockstep divergence at pc {:#x} ({}) word {:#010x} `{}`: {what}; state before: {}; {}",
+            "lockstep divergence at pc {:#x} ({}) encoding {} `{}`{block}: {what}; state before: {}; {}",
             c.pc,
             mode(c.thumb),
-            c.word,
+            Encoding { word: c.word, thumb: c.thumb },
             c.instr,
             describe(&c.before),
             self.summary()
@@ -175,6 +177,9 @@ impl Inner {
                 return;
             }
         }
+        if self.cpu.interp.st.r[15] != addr {
+            self.skip_failed_it();
+        }
         let ipc = self.cpu.interp.st.r[15];
         if self.halt.is_some() || self.budget == 0 || self.stop.load(Ordering::Relaxed) {
             self.halt(uc, Halt::Timeout);
@@ -189,6 +194,22 @@ impl Inner {
             return;
         }
         self.step(uc);
+    }
+
+    fn skip_failed_it(&mut self) {
+        let interp = &mut self.cpu.interp;
+        while interp.st.thumb && interp.st.in_it_block() {
+            let cond = Cond::from_bits((interp.st.it >> 4) as u32).unwrap_or(Cond::Al);
+            if interp.st.passes(cond) {
+                return;
+            }
+            let Ok(instr) = interp.fetch() else { return };
+            if matches!(instr.op, Op::Bkpt { .. }) {
+                return;
+            }
+            interp.execute(&instr);
+            self.checked += 1;
+        }
     }
 
     fn step(&mut self, uc: &mut Unicorn<'_, ()>) {
@@ -228,6 +249,9 @@ impl Inner {
             self.halt(uc, Halt::Yield);
             return;
         }
+        if stop.is_none() {
+            self.skip_failed_it();
+        }
         let after = self.cpu.save();
         self.pending = Some(Step::Checked(Box::new(Checked { pc, thumb, word, instr, before, after, stop, writes })));
     }
@@ -240,6 +264,10 @@ fn forget_restored_condexec(uc: &mut Unicorn<'_, ()>) {
             let _ = uc.reg_write(RegisterARM::CPSR, (cpsr & !CPSR_IT) as u64);
         }
     }
+}
+
+fn itstate(cpsr: u32) -> u8 {
+    (((cpsr >> 25) & 3) | ((cpsr >> 10) & 0x3f) << 2) as u8
 }
 
 fn describe(s: &CpuState) -> String {
@@ -341,6 +369,9 @@ impl Lockstep {
                     let mut out = String::new();
                     if iexit != uexit || ifault != ufault {
                         let _ = write!(out, "the interpreter exits with {iexit:?} {ifault:?}, unicorn with {uexit:?} {ufault:?}; ");
+                    }
+                    if c.thumb && (c.after.cpsr ^ u.cpsr) & CPSR_IT != 0 {
+                        let _ = write!(out, "itstate: interp {:#04x} unicorn {:#04x}; ", itstate(c.after.cpsr), itstate(u.cpsr));
                     }
                     if matches!(s, Stop::Svc(_)) {
                         inner.compare_state(&c, &u, &mut out);
