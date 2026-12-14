@@ -30,6 +30,8 @@ pub struct Args {
     pub trace: bool,
     #[arg(long = "tap")]
     pub taps: Vec<String>,
+    #[arg(long)]
+    pub cpu: Option<crate::CpuBackend>,
 }
 
 struct Target {
@@ -101,6 +103,7 @@ pub fn main(a: Args) -> ExitCode {
 }
 
 fn run(a: Args) -> Result<u8, String> {
+    crate::select_cpu(a.cpu);
     let target = find_game(&a)?;
     let slug = catalog::slug(&target.name);
     let out = a.out.clone().unwrap_or_else(|| std::env::temp_dir().join("appemulon-diagnose").join(&slug));

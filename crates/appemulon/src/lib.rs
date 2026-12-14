@@ -2,9 +2,17 @@ pub mod bundle;
 pub mod compat;
 pub mod diagnose;
 
+pub use appemulon_cpu::Backend as CpuBackend;
+
 use appemulon_macho::MachOImage;
 use appemulon_runtime::Bundle;
 use std::path::{Path, PathBuf};
+
+pub fn select_cpu(backend: Option<CpuBackend>) {
+    if let Some(b) = backend {
+        std::env::set_var(CpuBackend::ENV, b.name());
+    }
+}
 
 pub fn data_dir() -> PathBuf {
     let base = if cfg!(windows) {

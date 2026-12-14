@@ -85,6 +85,8 @@ pub struct RunArgs {
     pub real_time: bool,
     #[arg(long)]
     pub baseline: Option<PathBuf>,
+    #[arg(long)]
+    pub cpu: Option<crate::CpuBackend>,
     #[command(flatten)]
     pub tolerances: ToleranceArgs,
 }
@@ -167,6 +169,7 @@ fn print_comparison(c: &Comparison) {
 }
 
 fn do_run(a: RunArgs) -> Result<bool, String> {
+    crate::select_cpu(a.cpu);
     let games = catalog::load(&a.games)?;
     let slugs = catalog::slugs(&games);
     let ipa_dir = a.ipa_dir.clone().or_else(default_ipa_dir).ok_or("no --ipa-dir given and no home directory found")?;

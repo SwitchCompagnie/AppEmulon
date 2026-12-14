@@ -77,6 +77,8 @@ enum Cmd {
         skip_unimplemented: bool,
         #[arg(long)]
         photos: Option<PathBuf>,
+        #[arg(long)]
+        cpu: Option<appemulon::CpuBackend>,
     },
     Diagnose(appemulon::diagnose::Args),
     Compat {
@@ -136,7 +138,10 @@ fn main() -> ExitCode {
             recent_calls,
             skip_unimplemented,
             photos,
-        } => do_run(
+            cpu,
+        } => {
+            appemulon::select_cpu(cpu);
+            do_run(
             &input,
             &work,
             RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls, language, skip_unimplemented, photos },
@@ -149,7 +154,8 @@ fn main() -> ExitCode {
             controls,
             render_scale,
             StateFlags { dir: state_dir, script: state_saves.into_iter().chain(state_loads).collect(), shots, window_shots, keys: keys.concat() },
-        ),
+            )
+        }
         Cmd::Compat { cmd } => return appemulon::compat::main(cmd),
         Cmd::Diagnose(a) => return appemulon::diagnose::main(a),
     };

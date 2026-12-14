@@ -18,6 +18,7 @@ path = "src/launcher/main.rs"
 [dependencies]
 appemulon-macho.workspace = true
 appemulon-runtime.workspace = true
+appemulon-cpu.workspace = true
 appemulon-host.workspace = true
 clap.workspace = true
 plist.workspace = true

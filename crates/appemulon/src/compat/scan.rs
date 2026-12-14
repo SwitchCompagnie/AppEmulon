@@ -59,6 +59,8 @@ pub struct ScanArgs {
     pub dry_run: bool,
     #[arg(long)]
     pub real_time: bool,
+    #[arg(long)]
+    pub cpu: Option<crate::CpuBackend>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -494,6 +496,7 @@ fn now_unix() -> u64 {
 }
 
 pub fn run(a: ScanArgs) -> Result<bool, String> {
+    crate::select_cpu(a.cpu);
     let begun = Instant::now();
     let started_unix = now_unix();
     let ipa_dir = a.ipa_dir.clone().or_else(super::default_ipa_dir).ok_or("no --ipa-dir given and no home directory found")?;
