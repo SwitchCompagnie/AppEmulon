@@ -1,7 +1,9 @@
 pub mod arm;
 mod core;
+mod jit;
 mod lockstep;
 mod memory;
+mod os;
 #[cfg(test)]
 mod tests;
 mod unicorn_backend;
@@ -11,6 +13,7 @@ pub use memory::{BytesMut, GuestPtr, Memory, Window, PAGE_SHIFT, PAGE_SIZE};
 
 use crate::arm::cpu::InterpCpu;
 use crate::core::Core;
+use crate::jit::JitCpu;
 use crate::lockstep::Lockstep;
 use crate::unicorn_backend::UnicornCpu;
 use crate::watchdog::{Stopper, Watchdog};
@@ -58,17 +61,21 @@ pub enum Backend {
     Unicorn,
     Interp,
     Lockstep,
+    Jit,
+    LockstepJit,
 }
 
 impl Backend {
     pub const ENV: &'static str = "APPEMULON_CPU";
-    pub const ALL: [Backend; 3] = [Backend::Unicorn, Backend::Interp, Backend::Lockstep];
+    pub const ALL: [Backend; 5] = [Backend::Unicorn, Backend::Interp, Backend::Lockstep, Backend::Jit, Backend::LockstepJit];
 
     pub fn name(self) -> &'static str {
         match self {
             Backend::Unicorn => "unicorn",
             Backend::Interp => "interp",
             Backend::Lockstep => "lockstep",
+            Backend::Jit => "jit",
+            Backend::LockstepJit => "lockstep-jit",
         }
     }
 
@@ -76,7 +83,7 @@ impl Backend {
         Backend::ALL
             .into_iter()
             .find(|b| b.name() == s.trim().to_ascii_lowercase())
-            .ok_or_else(|| format!("unknown cpu backend {s:?} (expected unicorn, interp or lockstep)"))
+            .ok_or_else(|| format!("unknown cpu backend {s:?} (expected unicorn, interp, lockstep, jit or lockstep-jit)"))
     }
 
     pub fn current() -> Result<Backend, CpuError> {
@@ -99,6 +106,7 @@ enum Engine {
     Unicorn(UnicornCpu),
     Interp(InterpCpu),
     Lockstep(Box<Lockstep>),
+    Jit(Box<JitCpu>),
 }
 
 pub struct Cpu {
@@ -125,6 +133,8 @@ impl Cpu {
             }
             Backend::Interp => (Engine::Interp(InterpCpu::new(&mut mem)), None),
             Backend::Lockstep => (Engine::Lockstep(Box::new(Lockstep::new(&mut mem, stop.clone())?)), None),
+            Backend::Jit => (Engine::Jit(Box::new(JitCpu::new(&mut mem, false))), None),
+            Backend::LockstepJit => (Engine::Jit(Box::new(JitCpu::new(&mut mem, true))), None),
         };
         let watchdog = Watchdog::new(Stopper { flag: stop.clone(), uc });
         Ok(Self { watchdog, engine, stop, backend, mem })
@@ -139,6 +149,7 @@ impl Cpu {
             Engine::Unicorn(e) => e,
             Engine::Interp(e) => e,
             Engine::Lockstep(e) => e.as_ref(),
+            Engine::Jit(e) => e.as_ref(),
         }
     }
 
@@ -147,6 +158,7 @@ impl Cpu {
             Engine::Unicorn(e) => e,
             Engine::Interp(e) => e,
             Engine::Lockstep(e) => e.as_mut(),
+            Engine::Jit(e) => e.as_mut(),
         }
     }
 
@@ -212,6 +224,7 @@ impl Cpu {
             Engine::Unicorn(e) => e,
             Engine::Interp(e) => e,
             Engine::Lockstep(e) => e.as_mut(),
+            Engine::Jit(e) => e.as_mut(),
         };
         core.remap(&mut self.mem, &pages)
     }
@@ -327,6 +340,11 @@ impl Cpu {
                 fired();
                 exit
             }
+            Engine::Jit(j) => {
+                let exit = j.run(&self.stop);
+                fired();
+                exit
+            }
         }
     }
 
@@ -341,6 +359,7 @@ impl Cpu {
             }
             Engine::Interp(i) => i.run(steps as u64, &self.stop),
             Engine::Lockstep(l) => l.run(&self.mem, steps as u64),
+            Engine::Jit(j) => j.run_steps(steps as u64, &self.stop),
         }
     }
 }

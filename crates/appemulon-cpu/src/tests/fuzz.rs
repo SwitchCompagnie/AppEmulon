@@ -107,8 +107,10 @@ fn random_arm_instructions_match_unicorn() {
         _ => unreachable!(),
     }
     let mut interp = Cpu::with_backend(Backend::Interp).unwrap();
+    let mut jit = jit_cpu();
+    let mut jit_failures: Vec<String> = Vec::new();
     let fill: Vec<u32> = (0..0x400).map(|i| 0xEF00_0000 | (0x100 + i)).collect();
-    for cpu in [&mut unicorn.cpu, &mut interp] {
+    for cpu in [&mut unicorn.cpu, &mut interp, &mut jit] {
         put(cpu, CODE, &fill);
         cpu.set_thread_register(0x1234_5678);
         assert!(cpu.protect(READ_ONLY_PAGE, PAGE_SIZE, 1));
@@ -126,6 +128,7 @@ fn random_arm_instructions_match_unicorn() {
             }
             unicorn.cpu.mem_mut().write_bytes(DATA_BASE, &data);
             interp.mem_mut().write_bytes(DATA_BASE, &data);
+            jit.mem_mut().write_bytes(DATA_BASE, &data);
         }
         let (class, word) = instruction(&mut rng);
         let instr = decode(word, &DecodeCtx { pc: SLOT, thumb: false, in_it: false, last_in_it: false });
@@ -147,6 +150,12 @@ fn random_arm_instructions_match_unicorn() {
         }
         setup(&mut unicorn.cpu, word, &state);
         setup(&mut interp, word, &state);
+        setup(&mut jit, word, &state);
+        if let Err(e) = jit_step(&mut jit, &state) {
+            if jit_failures.len() < MAX_REPORTED {
+                jit_failures.push(format!("case {case} {word:#010x} `{instr}`: {e}"));
+            }
+        }
         unicorn.writes.borrow_mut().clear();
         let uexit = unicorn.cpu.run_steps(1);
         let ufault = unicorn.cpu.take_fault();
@@ -200,6 +209,7 @@ fn random_arm_instructions_match_unicorn() {
             }
             unicorn.cpu.mem_mut().write_u8(a, b);
             interp.mem_mut().write_u8(a, b);
+            jit.mem_mut().write_u8(a, b);
         }
         checked += 1;
         if !diff.is_empty() {
@@ -212,5 +222,6 @@ fn random_arm_instructions_match_unicorn() {
     let mut cover: Vec<String> = CLASSES.iter().map(|c| format!("{} {}/{}", c.name, ran.get(c.name).map_or(0, |e| e.0), ran.get(c.name).map_or(0, |e| e.0 + e.1))).collect();
     cover.sort();
     eprintln!("fuzz: {checked} of {cases} cases compared (seed {seed:#x}); per class run/generated: {}", cover.join(", "));
+    assert!(jit_failures.is_empty(), "{} jit divergences from the interpreter:\n{}", jit_failures.len(), jit_failures.join("\n"));
     assert!(failures.is_empty(), "{diverged} divergences from unicorn:\n{}", failures.join("\n"));
 }

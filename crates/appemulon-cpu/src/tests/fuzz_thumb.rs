@@ -156,8 +156,10 @@ fn random_thumb_instructions_match_unicorn() {
         _ => unreachable!(),
     }
     let mut interp = Cpu::with_backend(Backend::Interp).unwrap();
+    let mut jit = jit_cpu();
+    let mut jit_failures: Vec<String> = Vec::new();
     let fill: Vec<u32> = (0..0x400u32).map(|i| 0xdf00_df00 | (i & 0xff) << 16 | ((i + 1) & 0xff)).collect();
-    for cpu in [&mut unicorn, &mut interp] {
+    for cpu in [&mut unicorn, &mut interp, &mut jit] {
         put(cpu, CODE, &fill);
         cpu.set_thread_register(0x1234_5678);
         assert!(cpu.protect(READ_ONLY_PAGE, PAGE_SIZE, 1));
@@ -175,6 +177,7 @@ fn random_thumb_instructions_match_unicorn() {
             }
             unicorn.mem_mut().write_bytes(DATA_BASE, &data);
             interp.mem_mut().write_bytes(DATA_BASE, &data);
+            jit.mem_mut().write_bytes(DATA_BASE, &data);
         }
         case += 1;
         let slots = sequence(&mut rng, &mut ran);
@@ -188,7 +191,7 @@ fn random_thumb_instructions_match_unicorn() {
         for d in state.d.iter_mut() {
             *d = d_value(&mut rng);
         }
-        for cpu in [&mut unicorn, &mut interp] {
+        for cpu in [&mut unicorn, &mut interp, &mut jit] {
             write_sequence(cpu, &slots);
             cpu.restore(&state);
         }
@@ -203,6 +206,11 @@ fn random_thumb_instructions_match_unicorn() {
                 i.interp.mem.start_journal();
             }
             let iexit = interp.run_steps(1);
+            if let Err(e) = jit_step(&mut jit, &before) {
+                if jit_failures.len() < MAX_REPORTED {
+                    jit_failures.push(format!("case {case} step {n} [{}] {}\n    {e}", slot.class, listing(&slots)));
+                }
+            }
             let ifault = interp.take_fault();
             if let Engine::Interp(i) = &mut interp.engine {
                 for &(a, b) in i.interp.mem.journal() {
@@ -316,6 +324,7 @@ fn random_thumb_instructions_match_unicorn() {
         for (&a, &b) in &old {
             unicorn.mem_mut().write_u8(a, b);
             interp.mem_mut().write_u8(a, b);
+            jit.mem_mut().write_u8(a, b);
         }
         checked += 1;
         if !diff.is_empty() {
@@ -331,5 +340,6 @@ fn random_thumb_instructions_match_unicorn() {
         "thumb fuzz: {checked} sequences, {steps} instructions compared ({in_block} inside IT blocks, {unpredictable} sequences cut at an unpredictable branch inside an IT block, {imprecise} at a memory fault inside an IT block that unicorn does not stop at, {uncheckable} at a branch to itself, an interworking branch unicorn overshoots or a store into the sequence), seed {seed:#x}; per class run/generated: {}",
         cover.join(", ")
     );
+    assert!(jit_failures.is_empty(), "{} jit divergences from the interpreter:\n{}", jit_failures.len(), jit_failures.join("\n"));
     assert!(failures.is_empty(), "{diverged} divergences from unicorn:\n{}", failures.join("\n"));
 }

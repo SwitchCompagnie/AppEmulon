@@ -5,7 +5,8 @@ pub const PERM_READ: u32 = 1;
 pub const PERM_WRITE: u32 = 2;
 pub const PERM_EXEC: u32 = 4;
 const PERMS: u32 = PERM_READ | PERM_WRITE | PERM_EXEC;
-const MAPPED: u32 = 8;
+pub const MAPPED: u32 = 8;
+pub const WATCH: u32 = 16;
 const OFFSET_MASK: u32 = PAGE_SIZE - 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,7 @@ pub struct GuestMem {
     base: *mut u8,
     pages: Box<[u32]>,
     journal: Option<Vec<(u32, u8)>>,
+    pub watch_hits: Vec<(u32, u32)>,
     #[cfg(test)]
     pub on_access: Option<Box<dyn FnMut()>>,
 }
@@ -59,6 +61,7 @@ impl GuestMem {
             base: mem.host_ptr_mut(0),
             pages,
             journal: None,
+            watch_hits: Vec::new(),
             #[cfg(test)]
             on_access: None,
         }
@@ -92,10 +95,51 @@ impl GuestMem {
         true
     }
 
+    pub fn host_base(&self) -> *mut u8 {
+        self.base
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
+    pub fn entry(&self, page: u32) -> u32 {
+        self.pages.get(page as usize).copied().unwrap_or(0)
+    }
+
+    pub fn poke(&mut self, addr: u32, v: u8) {
+        if let Some(p) = self.host(addr) {
+            unsafe { p.write(v) };
+        }
+    }
+
+    pub fn journaling(&self) -> bool {
+        self.journal.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn probed(&self) -> bool {
+        self.on_access.is_some()
+    }
+
+    #[cfg(not(test))]
+    pub fn probed(&self) -> bool {
+        false
+    }
+
+    pub fn set_watch(&mut self, page: u32, on: bool) {
+        if let Some(e) = self.pages.get_mut(page as usize) {
+            if *e & MAPPED != 0 {
+                *e = if on { *e | WATCH } else { *e & !WATCH };
+            }
+        }
+    }
+
     #[inline(always)]
     fn fast(&self, addr: u32, len: u32, need: u32) -> Option<*mut u8> {
         let e = *self.pages.get((addr >> PAGE_SHIFT) as usize)?;
-        if e & need == need && (addr & OFFSET_MASK) + len <= PAGE_SIZE {
+        let deny = if need == PERM_WRITE { WATCH } else { 0 };
+        if e & (need | deny) == need && (addr & OFFSET_MASK) + len <= PAGE_SIZE {
             Some(unsafe { self.base.add(((e & !OFFSET_MASK) | (addr & OFFSET_MASK)) as usize) })
         } else {
             None
@@ -183,6 +227,10 @@ impl GuestMem {
 
     fn write_slow(&mut self, addr: u32, len: u32, v: u64) -> Result<(), MemFault> {
         self.check(addr, len, PERM_WRITE, Access::Write)?;
+        let last = addr.wrapping_add(len - 1);
+        if (self.entry(addr >> PAGE_SHIFT) | self.entry(last >> PAGE_SHIFT)) & WATCH != 0 {
+            self.watch_hits.push((addr, len));
+        }
         for i in 0..len {
             let at = addr.wrapping_add(i);
             let p = self.host(at).expect("checked guest page");

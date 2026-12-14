@@ -5,12 +5,12 @@ const BX_PC: u16 = 0x4778;
 const NOP: u16 = 0xbf00;
 
 backends! {
-    thumb_multi_access_instructions_never_replay_after_a_stop: Unicorn, Interp;
-    thumb_exclusive_increments_stay_exact_across_stops: Unicorn, Interp;
-    thumb_instruction_count_stops_before_the_next_instruction: Unicorn, Interp, Lockstep;
-    it_block_steps_resume_with_the_right_state: Unicorn, Interp, Lockstep;
-    stops_inside_an_it_block_keep_its_state: Interp;
-    thumb_exits_match_unicorn: Unicorn, Interp, Lockstep;
+    thumb_multi_access_instructions_never_replay_after_a_stop: Unicorn, Interp, Jit;
+    thumb_exclusive_increments_stay_exact_across_stops: Unicorn, Interp, Jit;
+    thumb_instruction_count_stops_before_the_next_instruction: Unicorn, Interp, Lockstep, Jit, LockstepJit;
+    it_block_steps_resume_with_the_right_state: Unicorn, Interp, Lockstep, Jit, LockstepJit;
+    stops_inside_an_it_block_keep_its_state: Interp, Jit;
+    thumb_exits_match_unicorn: Unicorn, Interp, Lockstep, Jit, LockstepJit;
 }
 
 fn halfwords(cpu: &mut Cpu, at: u32, code: &[u16]) {
@@ -214,7 +214,7 @@ fn it_block_steps_resume_with_the_right_state(backend: Backend) {
         assert!(matches!(cpu.run_steps(n), RunExit::Timeout));
         let s = cpu.save();
         let at = (s.regs[15].wrapping_sub(CODE) / 2) as usize;
-        if backend == Backend::Interp {
+        if matches!(backend, Backend::Interp | Backend::Jit | Backend::LockstepJit) {
             assert_eq!(at, n, "run_steps({n}) is exact on the interpreter");
         }
         if s.cpsr & CPSR_THUMB != 0 && at <= 6 {
@@ -273,7 +273,7 @@ fn thumb_exits_match_unicorn(backend: Backend) {
         (&[0x4700], 0x7000_0001, RunExit::Fault("FETCH_UNMAPPED at pc 0x70000000: read of 2 bytes at 0x70000000".into()), 0x7000_0000, Some((false, 0x7000_0000))),
     ];
     for (body, r0, want, pc, fault) in cases {
-        if *body == in_it_fault && backend != Backend::Interp {
+        if *body == in_it_fault && !matches!(backend, Backend::Interp | Backend::Jit | Backend::LockstepJit) {
             continue;
         }
         let mut cpu = Cpu::with_backend(backend).unwrap();

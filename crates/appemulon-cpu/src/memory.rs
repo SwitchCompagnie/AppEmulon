@@ -1,3 +1,4 @@
+use crate::os::Region;
 use std::cell::UnsafeCell;
 use std::collections::BTreeMap;
 use std::ops::{Deref, DerefMut};
@@ -8,7 +9,7 @@ pub const PAGE_SHIFT: u32 = 12;
 pub const PAGE_SIZE: u32 = 1 << PAGE_SHIFT;
 
 pub struct Memory {
-    buf: Box<[u8]>,
+    buf: Region,
     aliases: BTreeMap<u32, u32>,
     spans: UnsafeCell<Vec<Box<[u8]>>>,
 }
@@ -58,7 +59,7 @@ impl Drop for BytesMut<'_> {
 impl Memory {
     pub fn new(size: usize) -> Self {
         Self {
-            buf: vec![0u8; size].into_boxed_slice(),
+            buf: Region::reserve(size),
             aliases: BTreeMap::new(),
             spans: UnsafeCell::new(Vec::new()),
         }
@@ -68,8 +69,31 @@ impl Memory {
         self.buf.len() as u32
     }
 
+    pub fn committed_bytes(&self) -> usize {
+        self.buf.committed_bytes()
+    }
+
+    fn data(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.buf.ptr(), self.buf.len()) }
+    }
+
+    fn data_mut(&mut self) -> &mut [u8] {
+        unsafe { std::slice::from_raw_parts_mut(self.buf.ptr(), self.buf.len()) }
+    }
+
+    fn slice(&self, host: usize, n: usize) -> &[u8] {
+        self.buf.ensure(host, n);
+        &self.data()[host..host + n]
+    }
+
+    fn slice_mut(&mut self, host: usize, n: usize) -> &mut [u8] {
+        self.buf.ensure(host, n);
+        &mut self.data_mut()[host..host + n]
+    }
+
     pub(crate) fn host_ptr_mut(&mut self, addr: GuestPtr) -> *mut u8 {
-        self.buf[addr as usize..].as_mut_ptr()
+        assert!((addr as usize) < self.buf.len(), "host pointer past guest memory at {addr:#x}");
+        unsafe { self.buf.ptr().add(addr as usize) }
     }
 
     pub(crate) fn release_spans(&mut self) {
@@ -140,11 +164,11 @@ impl Memory {
             return &[];
         }
         match self.span(addr, len) {
-            Span::One(a) => &self.buf[a..a + len as usize],
+            Span::One(a) => self.slice(a, len as usize),
             Span::Many(segments) => {
                 let mut data = Vec::with_capacity(len as usize);
                 for (host, n) in segments {
-                    data.extend_from_slice(&self.buf[host..host + n]);
+                    data.extend_from_slice(self.slice(host, n));
                 }
                 let boxed = data.into_boxed_slice();
                 let ptr = boxed.as_ptr();
@@ -161,13 +185,13 @@ impl Memory {
             return BytesMut::Direct(&mut []);
         }
         match self.span(addr, len) {
-            Span::One(a) => BytesMut::Direct(&mut self.buf[a..a + len as usize]),
+            Span::One(a) => BytesMut::Direct(self.slice_mut(a, len as usize)),
             Span::Many(segments) => {
                 let mut data = Vec::with_capacity(len as usize);
                 for &(host, n) in &segments {
-                    data.extend_from_slice(&self.buf[host..host + n]);
+                    data.extend_from_slice(self.slice(host, n));
                 }
-                BytesMut::Gathered { data, segments, buf: &mut self.buf }
+                BytesMut::Gathered { data, segments, buf: self.data_mut() }
             }
         }
     }
@@ -178,7 +202,7 @@ impl Memory {
             Span::Many(_) => panic!("guest memory window at {addr:#010x} of {len} bytes crosses remapped pages"),
         };
         Window {
-            ptr: self.buf[a..a + len as usize].as_mut_ptr(),
+            ptr: self.slice_mut(a, len as usize).as_mut_ptr(),
             len: len as usize,
         }
     }
@@ -191,7 +215,7 @@ impl Memory {
         let deps = self.dependents(page);
         let Some((&heir, rest)) = deps.split_first() else { return };
         let (from, to) = ((page << PAGE_SHIFT) as usize, (heir << PAGE_SHIFT) as usize);
-        self.buf.copy_within(from..from + PAGE_SIZE as usize, to);
+        self.data_mut().copy_within(from..from + PAGE_SIZE as usize, to);
         self.aliases.remove(&heir);
         changed.push(heir);
         for &d in rest {
@@ -290,7 +314,7 @@ impl Memory {
             return;
         }
         match (self.span(src, len), self.span(dst, len)) {
-            (Span::One(s), Span::One(d)) => self.buf.copy_within(s..s + len as usize, d),
+            (Span::One(s), Span::One(d)) => self.data_mut().copy_within(s..s + len as usize, d),
             _ => {
                 let data = self.bytes(src, len).to_vec();
                 self.write_bytes(dst, &data);
@@ -301,7 +325,7 @@ impl Memory {
     pub fn cstr_len(&self, addr: GuestPtr) -> u32 {
         let a = self.check(addr, 1);
         if self.aliases.is_empty() {
-            return match self.buf[a..].iter().position(|&b| b == 0) {
+            return match self.data()[a..].iter().position(|&b| b == 0) {
                 Some(n) => n as u32,
                 None => panic!("guest memory fault: unterminated string at {addr:#010x}"),
             };
@@ -317,7 +341,7 @@ impl Memory {
             };
             let host = if self.aliases.contains_key(&page) { ((self.physical_page(page) as u64) << PAGE_SHIFT) + (at & (PAGE_SIZE as u64 - 1)) } else { at } as usize;
             let n = (run_end - at) as usize;
-            if let Some(i) = self.buf[host..host + n].iter().position(|&b| b == 0) {
+            if let Some(i) = self.data()[host..host + n].iter().position(|&b| b == 0) {
                 return (at + i as u64 - addr as u64) as u32;
             }
             at = run_end;

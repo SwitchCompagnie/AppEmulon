@@ -41,19 +41,19 @@ macro_rules! backends {
 }
 
 backends! {
-    shared_pages_alias_for_the_cpu_and_the_host: Unicorn, Interp, Lockstep;
-    a_protected_page_faults_again_after_a_fault: Unicorn, Interp, Lockstep;
-    batched_save_restore_round_trips_every_register: Unicorn, Interp, Lockstep;
-    host_call_round_trip_cost: Unicorn, Interp, Lockstep;
-    multi_access_instructions_never_replay_after_a_stop: Unicorn, Interp;
-    swap_and_vector_stores_never_replay_after_a_stop: Unicorn, Interp;
-    interleaved_stores_land_exactly_once: Unicorn, Interp;
-    exclusive_increments_stay_exact_across_stops: Unicorn, Interp;
-    instruction_count_stops_before_the_next_instruction: Unicorn, Interp, Lockstep;
-    faulting_store_stops_before_later_stores: Unicorn, Interp;
-    watchdog_stops_a_tight_loop: Unicorn, Interp, Lockstep;
-    exits_match_unicorn: Unicorn, Interp, Lockstep;
-    self_modifying_code_is_seen: Unicorn, Interp, Lockstep;
+    shared_pages_alias_for_the_cpu_and_the_host: Unicorn, Interp, Lockstep, Jit, LockstepJit;
+    a_protected_page_faults_again_after_a_fault: Unicorn, Interp, Lockstep, Jit, LockstepJit;
+    batched_save_restore_round_trips_every_register: Unicorn, Interp, Lockstep, Jit, LockstepJit;
+    host_call_round_trip_cost: Unicorn, Interp, Lockstep, Jit, LockstepJit;
+    multi_access_instructions_never_replay_after_a_stop: Unicorn, Interp, Jit;
+    swap_and_vector_stores_never_replay_after_a_stop: Unicorn, Interp, Jit;
+    interleaved_stores_land_exactly_once: Unicorn, Interp, Jit;
+    exclusive_increments_stay_exact_across_stops: Unicorn, Interp, Jit;
+    instruction_count_stops_before_the_next_instruction: Unicorn, Interp, Lockstep, Jit, LockstepJit;
+    faulting_store_stops_before_later_stores: Unicorn, Interp, Jit;
+    watchdog_stops_a_tight_loop: Unicorn, Interp, Lockstep, Jit, LockstepJit;
+    exits_match_unicorn: Unicorn, Interp, Lockstep, Jit, LockstepJit;
+    self_modifying_code_is_seen: Unicorn, Interp, Lockstep, Jit, LockstepJit;
 }
 
 mod thumb;
@@ -103,6 +103,17 @@ impl Probe {
                     }
                 }));
             }
+            Engine::Jit(j) => {
+                j.jit.interp.mem.on_access = Some(Box::new(move || {
+                    c.set(c.get() + 1);
+                    if s.get() != 0 && c.get() == s.get() {
+                        let f = flag.clone();
+                        std::thread::scope(|scope| {
+                            scope.spawn(move || f.store(true, std::sync::atomic::Ordering::Release));
+                        });
+                    }
+                }));
+            }
             Engine::Lockstep(_) => panic!("the probe needs direct access to one backend"),
         }
         Probe { cpu, count, stop_at, _serial: serial }
@@ -124,6 +135,7 @@ impl Probe {
                 u.exit_of(&self.cpu.mem, res, true)
             }
             Engine::Interp(i) => i.run(u64::MAX, &self.cpu.stop),
+            Engine::Jit(j) => j.run(&self.cpu.stop),
             Engine::Lockstep(_) => panic!("the probe needs direct access to one backend"),
         }
     }
@@ -154,6 +166,20 @@ impl Probe {
             check(&self.cpu);
         }
         n
+    }
+}
+
+fn jit_cpu() -> Cpu {
+    let mut cpu = Cpu::with_backend(Backend::Interp).unwrap();
+    cpu.engine = Engine::Jit(Box::new(crate::jit::JitCpu::single(&mut cpu.mem)));
+    cpu
+}
+
+fn jit_step(cpu: &mut Cpu, state: &CpuState) -> Result<RunExit, String> {
+    cpu.restore(state);
+    match &mut cpu.engine {
+        Engine::Jit(j) => j.check_one(&cpu.stop),
+        _ => unreachable!(),
     }
 }
 
