@@ -172,6 +172,8 @@ pub enum Sse {
     Pxor,
     Pcmpeqd,
     Pcmpgtd,
+    Cvtdq2ps,
+    Cvttps2dq,
     Addps,
     Subps,
     Mulps,
@@ -216,6 +218,8 @@ impl Sse {
             Sse::Pxor => (Some(0x66), &[0xef]),
             Sse::Pcmpeqd => (Some(0x66), &[0x76]),
             Sse::Pcmpgtd => (Some(0x66), &[0x66]),
+            Sse::Cvtdq2ps => (None, &[0x5b]),
+            Sse::Cvttps2dq => (Some(0xf3), &[0x5b]),
             Sse::Addps => (None, &[0x58]),
             Sse::Subps => (None, &[0x5c]),
             Sse::Mulps => (None, &[0x59]),
@@ -616,6 +620,11 @@ impl Asm {
 
     pub fn sse_op_i(&mut self, op: Sse, dst: Xmm, src: Xm, imm: u8) {
         self.sse_op(op, dst, src);
+        self.byte(imm);
+    }
+
+    pub fn psrld_i(&mut self, x: Xmm, imm: u8) {
+        self.sse(Some(0x66), false, &[0x72], 2, Rm::R(Gp(x.0)));
         self.byte(imm);
     }
 

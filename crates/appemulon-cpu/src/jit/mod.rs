@@ -128,6 +128,10 @@ impl Jit {
                 p.add(CTX_ABS32 as usize + 4 * i).cast::<u32>().write(0x7fff_ffff);
                 p.add(CTX_NORM32 as usize + 4 * i).cast::<u32>().write(0x007f_ffff);
                 p.add(CTX_INF32 as usize + 4 * i).cast::<u32>().write(0x7f80_0000);
+                p.add(CTX_DNAN32 as usize + 4 * i).cast::<u32>().write(0x7fc0_0000);
+                p.add(CTX_F65536 as usize + 4 * i).cast::<u32>().write(0x4780_0000);
+                p.add(CTX_LO16 as usize + 4 * i).cast::<u32>().write(0xffff);
+                p.add(CTX_SIGNX4 as usize + 4 * i).cast::<u32>().write(0x8000_0000);
             }
         }
         jit.clear_lut();

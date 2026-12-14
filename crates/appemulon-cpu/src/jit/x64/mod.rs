@@ -70,7 +70,7 @@ pub fn trampoline(base: u64) -> (Vec<u8>, usize) {
     (a.finish(), epilogue)
 }
 
-fn st(off: usize) -> Mem {
+pub(super) fn st(off: usize) -> Mem {
     Mem::at(STATE, off as i32)
 }
 
@@ -195,7 +195,7 @@ impl<'a> Emitter<'a> {
             | Uop::SetS { .. }
             | Uop::GetLane { .. }
             | Uop::SetLane { .. } => self.float(u, mask),
-            Uop::Vec { .. } | Uop::VecScalar { .. } | Uop::VecImm { .. } | Uop::VecDup { .. } | Uop::VecDupLane { .. } => self.vector(u),
+            Uop::Vec { .. } | Uop::VecScalar { .. } | Uop::VecImm { .. } | Uop::VecMisc { .. } | Uop::VecDup { .. } | Uop::VecDupLane { .. } => self.vector(u),
             Uop::MulMost { .. } => self.mul_most(u),
             _ => self.integer(u, mask),
         }

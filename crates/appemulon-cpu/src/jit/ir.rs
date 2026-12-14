@@ -138,6 +138,17 @@ pub enum VOp {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VMisc {
+    FromSigned,
+    FromUnsigned,
+    ToSigned,
+    ToUnsigned,
+    Negf,
+    Absf,
+    Mvn,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum VImm {
     Mov,
     Orr,
@@ -187,6 +198,7 @@ pub enum Uop {
     Vec { op: VOp, q: bool, d: u16, n: u16, m: u16 },
     VecScalar { op: VOp, q: bool, d: u16, n: u16, m: u16 },
     VecImm { op: VImm, q: bool, d: u16, imm: u64 },
+    VecMisc { op: VMisc, q: bool, d: u16, m: u16 },
     VecDup { size: u8, q: bool, d: u16, s: V },
     VecDupLane { size: u8, q: bool, d: u16, m: u16 },
     Exit(Exit),
@@ -214,6 +226,7 @@ impl Uop {
                 | Uop::FToInt { .. }
                 | Uop::Vec { .. }
                 | Uop::VecScalar { .. }
+                | Uop::VecMisc { .. }
         )
     }
 }
@@ -379,6 +392,7 @@ pub fn visit_regs(u: &Uop, f: &mut impl FnMut(Reg, bool)) {
         | Uop::Vec { .. }
         | Uop::VecScalar { .. }
         | Uop::VecImm { .. }
+        | Uop::VecMisc { .. }
         | Uop::VecDupLane { .. }
         | Uop::Exit(_) => {}
     }

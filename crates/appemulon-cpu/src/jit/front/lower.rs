@@ -1,5 +1,5 @@
 use crate::arm::interp::vfp::{FPEXC_EN, FPSID, MVFR0, MVFR1};
-use crate::arm::ir::neon::{FloatOp, ImmOp, IntOp, LogicOp, ScalarOp};
+use crate::arm::ir::neon::{FloatOp, ImmOp, IntOp, LogicOp, MiscOp, ScalarOp};
 use crate::arm::ir::vfp::{FpSysReg, VfpUnary};
 use crate::arm::ir::*;
 use crate::jit::ir::*;
@@ -508,6 +508,19 @@ impl Lw {
                 };
                 Uop::VecImm { op, q, d: r(vd)?, imm }
             }
+            NeonOp::Misc { op, size, q, vd, vm } => {
+                let op = match (op, size) {
+                    (MiscOp::FromSigned, 2) => VMisc::FromSigned,
+                    (MiscOp::FromUnsigned, 2) => VMisc::FromUnsigned,
+                    (MiscOp::ToSigned, 2) => VMisc::ToSigned,
+                    (MiscOp::ToUnsigned, 2) => VMisc::ToUnsigned,
+                    (MiscOp::Negf, 2) => VMisc::Negf,
+                    (MiscOp::Absf, 2) => VMisc::Absf,
+                    (MiscOp::Mvn, 0) => VMisc::Mvn,
+                    _ => return None,
+                };
+                Uop::VecMisc { op, q, d: r(vd)?, m: r(vm)? }
+            }
             NeonOp::DupCore { size, q, vd, rt } if size <= 2 => Uop::VecDup { size, q, d: r(vd)?, s: self.rv(rt) },
             NeonOp::DupScalar { size, q, vd, dm, index } if size <= 2 && (index as u16) << size < 8 => {
                 Uop::VecDupLane { size, q, d: r(vd)?, m: r(dm)? + ((index as u16) << size) }
@@ -530,6 +543,7 @@ impl Lw {
         let top = match u {
             Uop::Vec { q: true, d, n, m, .. } => d.max(n).max(m),
             Uop::VecScalar { q: true, d, n, .. } => d.max(n),
+            Uop::VecMisc { q: true, d, m, .. } => d.max(m),
             Uop::VecImm { q: true, d, .. } | Uop::VecDup { q: true, d, .. } | Uop::VecDupLane { q: true, d, .. } => d,
             _ => 0,
         };

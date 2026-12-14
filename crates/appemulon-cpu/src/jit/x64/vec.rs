@@ -1,9 +1,10 @@
 use super::asm::*;
-use super::{fmem, Emitter, Hf, Loc, CTX};
-use crate::jit::ir::{Uop, VImm, VOp, V};
+use super::{fmem, st, Emitter, Hf, Loc, CTX};
+use crate::jit::ir::{Uop, VImm, VMisc, VOp, V};
 use crate::jit::layout::*;
 
 const IXC: u32 = 0x10;
+const IDC: i32 = 0x80;
 const X0: Xmm = Xmm(0);
 const X1: Xmm = Xmm(1);
 const X2: Xmm = Xmm(2);
@@ -32,7 +33,7 @@ impl Emitter<'_> {
         }
     }
 
-    fn check_floats(&mut self, r: Xmm, slow: Label) {
+    fn check_range(&mut self, r: Xmm, slow: Label) {
         self.a.sse_op(Sse::Movaps, X3, Xm::X(r));
         self.a.sse_op(Sse::Pand, X3, Xm::M(Mem::at(CTX, CTX_ABS32)));
         self.a.sse_op(Sse::Movaps, X4, Xm::X(X3));
@@ -40,15 +41,29 @@ impl Emitter<'_> {
         self.a.sse_op(Sse::Pxor, X5, Xm::X(X5));
         self.a.sse_op(Sse::Pcmpeqd, X5, Xm::X(X3));
         self.a.sse_op(Sse::Por, X4, Xm::X(X5));
-        self.a.sse_op(Sse::Movaps, X5, Xm::X(X3));
-        self.a.sse_op(Sse::Pcmpgtd, X5, Xm::M(Mem::at(CTX, CTX_INF32)));
-        self.a.sse_op(Sse::Pandn, X5, Xm::X(X4));
-        self.a.movmskps(RAX, X5);
+        self.a.movmskps(RAX, X4);
         self.a.alu_i(Alu::Cmp, W::D, RAX, 15);
         self.a.jcc(Cc::Ne, slow);
+    }
+
+    fn check_floats(&mut self, r: Xmm, slow: Label) -> Xmm {
         self.a.stmxcsr(Mem::at(CTX, CTX_SCRATCH));
         self.a.test_i(W::D, Mem::at(CTX, CTX_SCRATCH), 0x1f);
         self.a.jcc(Cc::Ne, slow);
+        self.check_range(r, slow);
+        self.a.sse_op(Sse::Pcmpgtd, X3, Xm::M(Mem::at(CTX, CTX_INF32)));
+        self.a.movmskps(RAX, X3);
+        let done = self.a.label();
+        self.a.test(W::D, RAX, RAX);
+        self.a.jcc(Cc::E, done);
+        self.a.test_i(W::D, st(OFF_FPSCR), IDC);
+        self.a.jcc(Cc::E, slow);
+        self.a.bind(done);
+        self.a.sse_op(Sse::Movaps, X4, Xm::X(X3));
+        self.a.sse_op(Sse::Pandn, X4, Xm::X(r));
+        self.a.sse_op(Sse::Pand, X3, Xm::M(Mem::at(CTX, CTX_DNAN32)));
+        self.a.sse_op(Sse::Por, X4, Xm::X(X3));
+        X4
     }
 
     fn int_op(&mut self, op: VOp, dst: Xmm, src: Xmm, slow: Label) {
@@ -93,20 +108,21 @@ impl Emitter<'_> {
                     _ => Sse::Mulps,
                 };
                 self.a.sse_op(sse, X0, Xm::X(X1));
-                self.check_floats(X0, slow);
-                self.vstore(q, d, X0);
+                let r = self.check_floats(X0, slow);
+                self.vstore(q, d, r);
             }
             VOp::FMla | VOp::FMls => {
                 self.a.sse_op(Sse::Mulps, X0, Xm::X(X1));
+                self.check_range(X0, slow);
                 self.vload(q, X2, d);
                 if op == VOp::FMla {
                     self.a.sse_op(Sse::Addps, X0, Xm::X(X2));
-                    self.check_floats(X0, slow);
-                    self.vstore(q, d, X0);
+                    let r = self.check_floats(X0, slow);
+                    self.vstore(q, d, r);
                 } else {
                     self.a.sse_op(Sse::Subps, X2, Xm::X(X0));
-                    self.check_floats(X2, slow);
-                    self.vstore(q, d, X2);
+                    let r = self.check_floats(X2, slow);
+                    self.vstore(q, d, r);
                 }
             }
             _ => unreachable!("not an arithmetic vector op"),
@@ -206,6 +222,50 @@ impl Emitter<'_> {
                     }
                 }
                 self.arith(op, q, d, slow);
+            }
+            Uop::VecMisc { op, q, d, m } => {
+                let slow = self.slow();
+                self.vload(q, X0, m);
+                let c = |off: i32| Xm::M(Mem::at(CTX, off));
+                match op {
+                    VMisc::Negf => self.a.sse_op(Sse::Pxor, X0, c(CTX_SIGNX4)),
+                    VMisc::Absf => self.a.sse_op(Sse::Pand, X0, c(CTX_ABS32)),
+                    VMisc::Mvn => {
+                        self.a.sse_op(Sse::Pcmpeqd, X1, Xm::X(X1));
+                        self.a.sse_op(Sse::Pxor, X0, Xm::X(X1));
+                    }
+                    VMisc::FromSigned => {
+                        self.guard_fpscr(IXC, IXC, slow);
+                        self.a.sse_op(Sse::Cvtdq2ps, X0, Xm::X(X0));
+                    }
+                    VMisc::FromUnsigned => {
+                        self.guard_fpscr(IXC, IXC, slow);
+                        self.a.sse_op(Sse::Movaps, X1, Xm::X(X0));
+                        self.a.psrld_i(X1, 16);
+                        self.a.sse_op(Sse::Cvtdq2ps, X1, Xm::X(X1));
+                        self.a.sse_op(Sse::Mulps, X1, c(CTX_F65536));
+                        self.a.sse_op(Sse::Pand, X0, c(CTX_LO16));
+                        self.a.sse_op(Sse::Cvtdq2ps, X0, Xm::X(X0));
+                        self.a.sse_op(Sse::Addps, X0, Xm::X(X1));
+                    }
+                    VMisc::ToSigned | VMisc::ToUnsigned => {
+                        self.guard_fpscr(IXC, IXC, slow);
+                        if op == VMisc::ToUnsigned {
+                            self.a.movmskps(RAX, X0);
+                            self.a.test(W::D, RAX, RAX);
+                            self.a.jcc(Cc::Ne, slow);
+                        }
+                        self.check_range(X0, slow);
+                        self.a.stmxcsr(Mem::at(CTX, CTX_SCRATCH));
+                        self.a.test_i(W::D, Mem::at(CTX, CTX_SCRATCH), 1);
+                        self.a.jcc(Cc::Ne, slow);
+                        self.a.sse_op(Sse::Cvttps2dq, X0, Xm::X(X0));
+                        self.a.stmxcsr(Mem::at(CTX, CTX_SCRATCH));
+                        self.a.test_i(W::D, Mem::at(CTX, CTX_SCRATCH), 1);
+                        self.a.jcc(Cc::Ne, slow);
+                    }
+                }
+                self.vstore(q, d, X0);
             }
             Uop::VecImm { op, q, d, imm } => {
                 self.a.mov_imm64(RAX, imm);
