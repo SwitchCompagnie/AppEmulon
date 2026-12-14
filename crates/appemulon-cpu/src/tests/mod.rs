@@ -1,5 +1,7 @@
 mod fuzz;
+mod fuzz_neon;
 mod fuzz_thumb;
+mod fuzz_vfp;
 mod gen;
 mod gen_thumb;
 

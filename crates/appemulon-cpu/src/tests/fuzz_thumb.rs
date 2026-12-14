@@ -1,11 +1,13 @@
 use super::fuzz::{
     describe, env_u64, normalise, register_value, user_coprocessor, DATA_BASE, DATA_SIZE, MAX_REPORTED, NO_ACCESS_PAGE, READ_ONLY_PAGE, STATE_CPSR,
 };
+use super::fuzz_vfp::harness::{d_value, fpscr_value};
 use super::gen::Rng;
 use super::gen_thumb::{pick_class, thumb_instruction, ThumbClass, IT_BLOCK, THUMB_CLASSES};
 use super::*;
 use crate::arm::decode::{decode, DecodeCtx};
-use crate::arm::ir::{Encoding, Hint, Instr, ItState, Op};
+use crate::arm::ir::vfp::FpSysReg;
+use crate::arm::ir::{Encoding, Hint, Instr, ItState, Op, VfpOp};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use crate::arm::state::CPSR_IT;
@@ -35,14 +37,13 @@ fn privileged(w: u32, op: &Op) -> bool {
     }
     let exception_return = w & 0xffff_8f00 == 0xea5f_0f00 || w & 0xfbff_8f00 == 0xf05f_0f00 || w & 0xff90_f0f0 == 0xfa10_f000 && (w >> 8) & 15 == 15;
     let srs_rfe = w & 0xfe40_0000 == 0xe800_0000 && matches!((w >> 23) & 3, 0 | 3);
-    let special_vfp_register = w & 0xffe0_0fff == 0xeee0_0a10 && (w >> 16) & 15 != 1;
     let cp = (w >> 8) & 15;
     let coprocessor = w & 0xec00_0000 == 0xec00_0000 && (w >> 24) & 3 != 3 && cp != 10 && cp != 11 && !user_coprocessor(op);
-    exception_return || srs_rfe || coprocessor || special_vfp_register
+    exception_return || srs_rfe || coprocessor
 }
 
 fn skipped(w: u32, op: &Op) -> bool {
-    matches!(op, Op::Unsupported | Op::Hint(Hint::Wfe) | Op::Hint(Hint::Wfi) | Op::SetEnd { big: true }) || privileged(w, op)
+    matches!(op, Op::Unsupported | Op::Hint(Hint::Wfe) | Op::Hint(Hint::Wfi) | Op::SetEnd { big: true } | Op::Vfp(VfpOp::WriteSys { reg: FpSysReg::Fpexc, .. })) || privileged(w, op)
 }
 
 fn advance(it: u8) -> u8 {
@@ -183,9 +184,9 @@ fn random_thumb_instructions_match_unicorn() {
         }
         state.regs[15] = SLOT;
         state.cpsr = (0x4000_01d3 & !STATE_CPSR) | (rng.u32() & STATE_CPSR) | CPSR_THUMB;
-        state.fpscr = rng.u32() & 0xf000_0000;
+        state.fpscr = fpscr_value(&mut rng, true);
         for d in state.d.iter_mut() {
-            *d = rng.next();
+            *d = d_value(&mut rng);
         }
         for cpu in [&mut unicorn, &mut interp] {
             write_sequence(cpu, &slots);

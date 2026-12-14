@@ -1,6 +1,7 @@
 mod alu;
 mod exec;
 mod neon;
+mod softfloat;
 mod vfp;
 
 use super::decode::{decode, thumb_is_32bit, DecodeCtx};
