@@ -1,6 +1,9 @@
 use super::*;
 use std::fmt::{self, Display, Formatter, Write};
 
+mod neon;
+mod vfp;
+
 const COND: [&str; 15] = ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", ""];
 
 struct R(Reg);
@@ -173,8 +176,8 @@ impl Display for Instr {
             Op::Bkpt { imm } => write!(o, "bkpt #{imm:#x}"),
             Op::Mrc { rt, reg } => write!(o, "mrc{c} {}, {}", R(rt), lower(reg)),
             Op::Mcr { rt, reg } => write!(o, "mcr{c} {}, {}", R(rt), lower(reg)),
-            Op::Vfp(v) => write!(o, "vfp{c} {v:?}"),
-            Op::Neon(n) => write!(o, "neon {n:?}"),
+            Op::Vfp(ref v) => write!(o, "{}", vfp::text(v, c)),
+            Op::Neon(ref n) => write!(o, "{}", neon::text(n)),
             Op::Undefined => write!(o, "undefined"),
             Op::Unsupported => write!(o, "unsupported"),
         };

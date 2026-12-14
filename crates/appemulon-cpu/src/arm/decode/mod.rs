@@ -1,4 +1,6 @@
 pub mod arm;
+pub mod neon;
+pub mod neon_ldst;
 pub mod thumb;
 pub mod vfp;
 

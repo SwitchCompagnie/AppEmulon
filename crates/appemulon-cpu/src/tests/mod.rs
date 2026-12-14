@@ -1,4 +1,6 @@
 mod fuzz;
+mod fuzz_neon;
+mod fuzz_vfp;
 mod gen;
 
 use super::*;

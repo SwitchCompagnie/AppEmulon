@@ -80,7 +80,7 @@ impl Interp {
         }
     }
 
-    fn set(&mut self, r: Reg, v: u32) {
+    pub(crate) fn set(&mut self, r: Reg, v: u32) {
         if r == PC {
             self.st.r[15] = if self.st.thumb { v & !1 } else { v & !3 };
             self.jumped = true;
