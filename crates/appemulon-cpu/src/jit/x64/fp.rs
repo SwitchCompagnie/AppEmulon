@@ -22,6 +22,10 @@ fn sse(double: bool, single: Sse, dbl: Sse) -> Sse {
 }
 
 impl Emitter<'_> {
+    pub(super) fn guard_fpscr(&mut self, mask: u32, want: u32, slow: Label) {
+        self.guard(mask, want, slow);
+    }
+
     fn guard(&mut self, mask: u32, want: u32, slow: Label) {
         self.a.load(W::D, RCX, st(OFF_FPSCR));
         self.a.alu_i(Alu::And, W::D, RCX, mask as i32);

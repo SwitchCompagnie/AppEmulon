@@ -48,7 +48,8 @@ pub(crate) struct Jit {
     epilogue: u64,
     blocks: Vec<Meta>,
     map: HashMap<u64, usize>,
-    by_phys: HashMap<u32, Vec<usize>>,
+    by_phys: HashMap<u32, Vec<(usize, u16, u16)>>,
+    code_mask: HashMap<u32, u64>,
     sites: HashMap<u64, u64>,
     watched: HashSet<u32>,
     aliases: HashMap<u32, Vec<u32>>,
@@ -58,7 +59,25 @@ pub(crate) struct Jit {
     generation: u64,
     opts: Options,
     profile: Option<HashMap<u32, Box<u64>>>,
-    helper_stats: Option<HashMap<String, u64>>,
+    helper_stats: Option<HelperStats>,
+    counts: Counts,
+}
+
+#[derive(Default)]
+struct HelperStats {
+    ids: HashMap<String, u32>,
+    names: Vec<String>,
+    counts: Vec<u64>,
+    of_arena: Vec<u32>,
+}
+
+#[derive(Default)]
+struct Counts {
+    compiled: u64,
+    invalidated: u64,
+    flushes: u64,
+    watch_hits: u64,
+    hit_pages: HashMap<u32, u64>,
 }
 
 fn key_of(st: &ArmState) -> u64 {
@@ -80,6 +99,7 @@ impl Jit {
             blocks: Vec::new(),
             map: HashMap::new(),
             by_phys: HashMap::new(),
+            code_mask: HashMap::new(),
             sites: HashMap::new(),
             watched: HashSet::new(),
             aliases: HashMap::new(),
@@ -90,6 +110,7 @@ impl Jit {
             opts,
             profile: None,
             helper_stats: None,
+            counts: Counts::default(),
         });
         let base = jit.code.rx() as u64;
         let (tramp, epilogue) = x64::trampoline(base);
@@ -102,6 +123,12 @@ impl Jit {
             let p = jit.ctx.ptr();
             p.add(CTX_SIGN32 as usize).cast::<u32>().write(0x8000_0000);
             p.add(CTX_SIGN64 as usize + 4).cast::<u32>().write(0x8000_0000);
+            p.add(CTX_MXCSR as usize).cast::<u32>().write(MXCSR);
+            for i in 0..4 {
+                p.add(CTX_ABS32 as usize + 4 * i).cast::<u32>().write(0x7fff_ffff);
+                p.add(CTX_NORM32 as usize + 4 * i).cast::<u32>().write(0x007f_ffff);
+                p.add(CTX_INF32 as usize + 4 * i).cast::<u32>().write(0x7f80_0000);
+            }
         }
         jit.clear_lut();
         for p in 0..jit.interp.mem.page_count() as u32 {
@@ -208,6 +235,7 @@ impl Jit {
         if !self.blocks[id].valid {
             return;
         }
+        self.counts.invalidated += 1;
         self.blocks[id].valid = false;
         let (key, entry, dispatch) = (self.blocks[id].key, self.blocks[id].entry, self.blocks[id].dispatch);
         if self.map.get(&key) == Some(&id) {
@@ -228,24 +256,61 @@ impl Jit {
         }
     }
 
-    fn invalidate_phys(&mut self, phys: u32) {
-        if let Some(ids) = self.by_phys.remove(&phys) {
-            for id in ids {
+    fn chunks(lo: u32, hi: u32) -> u64 {
+        let (a, b) = (lo >> 6, (hi - 1) >> 6);
+        (u64::MAX >> (63 - b)) & (u64::MAX << a)
+    }
+
+    fn invalidate_phys(&mut self, phys: u32, lo: u32, hi: u32) -> bool {
+        let mask = self.code_mask.get(&phys).copied().unwrap_or(0);
+        if mask & Self::chunks(lo, hi) == 0 {
+            return false;
+        }
+        let list = self.by_phys.remove(&phys).unwrap_or_default();
+        let mut keep = Vec::new();
+        let mut hit = false;
+        let mut mask = 0;
+        for (id, a, b) in list {
+            if !self.blocks[id].valid {
+                continue;
+            }
+            if (a as u32) < hi && lo < b as u32 {
                 self.invalidate_block(id);
+                hit = true;
+            } else {
+                mask |= Self::chunks(a as u32, b as u32);
+                keep.push((id, a, b));
             }
         }
-        self.unwatch(phys);
+        if keep.is_empty() {
+            self.code_mask.remove(&phys);
+            self.unwatch(phys);
+        } else {
+            self.code_mask.insert(phys, mask);
+            self.by_phys.insert(phys, keep);
+        }
+        hit
+    }
+
+    fn invalidate_bytes(&mut self, addr: u32, len: u32) -> bool {
+        let end = (addr as u64 + len.max(1) as u64).min(1 << 32);
+        let mut at = addr as u64;
+        let mut hit = false;
+        while at < end {
+            let page = (at >> PAGE_SHIFT) as u32;
+            let next = ((page as u64 + 1) << PAGE_SHIFT).min(end);
+            if (page as usize) < self.interp.mem.page_count() {
+                let phys = self.phys_of(page);
+                let base = (page as u64) << PAGE_SHIFT;
+                hit |= self.invalidate_phys(phys, (at - base) as u32, (next - base) as u32);
+            }
+            at = next;
+        }
+        hit
     }
 
     pub(crate) fn invalidate_range(&mut self, addr: u32, len: u32) {
-        let first = addr >> PAGE_SHIFT;
-        let last = (addr as u64 + len.max(1) as u64 - 1).min(u32::MAX as u64) as u32 >> PAGE_SHIFT;
-        for page in first..=last {
-            if (page as usize) < self.interp.mem.page_count() {
-                let phys = self.phys_of(page);
-                self.invalidate_phys(phys);
-            }
-        }
+        self.invalidate_bytes(addr, len);
         self.interp.invalidate(addr, len);
     }
 
@@ -253,10 +318,15 @@ impl Jit {
         if self.interp.mem.watch_hits.is_empty() {
             return false;
         }
+        let mut hit = false;
         for (addr, len) in std::mem::take(&mut self.interp.mem.watch_hits) {
-            self.invalidate_range(addr, len);
+            self.counts.watch_hits += 1;
+            if self.invalidate_bytes(addr, len) {
+                *self.counts.hit_pages.entry(addr >> PAGE_SHIFT).or_insert(0) += 1;
+                hit = true;
+            }
         }
-        true
+        hit
     }
 
     pub(crate) fn flush(&mut self) {
@@ -266,14 +336,19 @@ impl Jit {
         self.blocks.clear();
         self.map.clear();
         self.by_phys.clear();
+        self.code_mask.clear();
         self.sites.clear();
         self.arena.clear();
+        if let Some(h) = &mut self.helper_stats {
+            h.of_arena.clear();
+        }
         for phys in self.watched.clone() {
             self.unwatch(phys);
         }
         self.clear_lut();
         self.used = self.start;
         self.generation += 1;
+        self.counts.flushes += 1;
         if let Some(p) = &mut self.profile {
             p.retain(|_, c| **c != 0);
         }
@@ -283,14 +358,36 @@ impl Jit {
         let (pc, thumb, it) = (key as u32, (key >> 32) & 1 != 0, (key >> 40) as u8);
         let block = front::build(&self.interp.mem, pc, thumb, it, self.opts.limit)?;
         let alloc = front::allocate(&block, x64::SLOTS.len());
-        let env = Env { epilogue: self.epilogue, helper: helper_interp as *const () as u64, chain: self.opts.chain, count: self.opts.count, log_stores: self.opts.log_stores };
+        let env = Env {
+            epilogue: self.epilogue,
+            helper: helper_interp as *const () as u64,
+            chain: self.opts.chain,
+            count: self.opts.count,
+            log_stores: self.opts.log_stores,
+            sse41: std::arch::is_x86_feature_detected!("sse4.1"),
+        };
         let counter = self.profile.as_mut().map(|p| &mut **p.entry(pc).or_insert_with(|| Box::new(0)) as *mut u64 as u64);
         let bytes = (block.end.wrapping_sub(block.pc)) as u64;
         let mut attempt = 0;
         let emitted = loop {
             let base = self.code.rx() as u64 + self.used as u64;
             let arena = &mut self.arena;
+            let stats = &mut self.helper_stats;
             let mut push = |i: Instr| {
+                if let Some(h) = stats {
+                    let name = op_name(&i);
+                    let id = match h.ids.get(&name) {
+                        Some(&id) => id,
+                        None => {
+                            let id = h.names.len() as u32;
+                            h.ids.insert(name.clone(), id);
+                            h.names.push(name);
+                            h.counts.push(0);
+                            id
+                        }
+                    };
+                    h.of_arena.push(id);
+                }
                 arena.push(i);
                 arena.len() as u32 - 1
             };
@@ -306,12 +403,19 @@ impl Jit {
         self.code.write(offset, &e.code);
         self.used = (offset + e.code.len()).div_ceil(16) * 16;
         let id = self.blocks.len();
-        let mut phys: Vec<u32> = block.pages.iter().map(|&p| self.phys_of(p)).collect();
-        phys.sort_unstable();
-        phys.dedup();
-        for &p in &phys {
-            self.by_phys.entry(p).or_default().push(id);
-            self.watch(p);
+        self.counts.compiled += 1;
+        let mut at = block.pc as u64;
+        let end = if block.end <= block.pc { block.pc as u64 + 4 } else { block.end as u64 };
+        while at < end {
+            let page = (at >> PAGE_SHIFT) as u32;
+            let base = (page as u64) << PAGE_SHIFT;
+            let next = (base + (1 << PAGE_SHIFT)).min(end);
+            let phys = self.phys_of(page);
+            let (lo, hi) = ((at - base) as u32, (next - base) as u32);
+            self.by_phys.entry(phys).or_default().push((id, lo as u16, hi as u16));
+            *self.code_mask.entry(phys).or_insert(0) |= Self::chunks(lo, hi);
+            self.watch(phys);
+            at = next;
         }
         for (site, stub) in e.sites {
             self.sites.insert(base + site as u64, base + stub as u64);
@@ -441,7 +545,8 @@ impl Jit {
     fn helper(&mut self, idx: u32) -> u32 {
         let instr = self.arena[idx as usize];
         if let Some(h) = &mut self.helper_stats {
-            *h.entry(op_name(&instr)).or_insert(0) += 1;
+            let id = h.of_arena[idx as usize];
+            h.counts[id as usize] += 1;
         }
         if self.opts.log_stores {
             self.interp.mem.start_journal();
@@ -471,19 +576,8 @@ impl Jit {
 
 fn op_name(i: &Instr) -> String {
     let s = format!("{:?}", i.op);
-    match s.find([' ', '(', '{']) {
-        Some(n) => {
-            let head = &s[..n];
-            if head == "Vfp" || head == "Neon" {
-                let rest = &s[n + 1..];
-                let end = rest.find([' ', '(', '{']).unwrap_or(rest.len());
-                format!("{head}::{}", &rest[..end])
-            } else {
-                head.to_string()
-            }
-        }
-        None => s,
-    }
+    let end = s.find([',', '}']).unwrap_or(s.len());
+    s[..end].trim_end().to_string()
 }
 
 unsafe extern "sysv64" fn helper_interp(ctx: *mut u8, idx: u32) -> u32 {
@@ -623,20 +717,32 @@ impl Core for JitCpu {
 
     fn enable_profile(&mut self) -> Result<(), CpuError> {
         self.jit.profile = Some(HashMap::new());
-        self.jit.helper_stats = Some(HashMap::new());
+        self.jit.helper_stats = Some(HelperStats::default());
         self.jit.flush();
         Ok(())
     }
 
     fn profile_top(&self, n: usize) -> Vec<(u32, u64)> {
         if let Some(h) = &self.jit.helper_stats {
-            let mut v: Vec<(&String, &u64)> = h.iter().collect();
+            let mut v: Vec<(&String, &u64)> = h.names.iter().zip(h.counts.iter()).collect();
             v.sort_by(|a, b| b.1.cmp(a.1));
             for (name, count) in v.into_iter().take(n) {
                 eprintln!("[jit-helper] {count:>12} {name}");
             }
             let (used, committed) = self.jit.code_bytes();
-            eprintln!("[jit] code cache {used} bytes used, {committed} committed, ctx {} committed, memory blocks {}", self.jit.ctx.committed_bytes(), self.jit.blocks.len());
+            let c = &self.jit.counts;
+            let mut pages: Vec<(&u32, &u64)> = c.hit_pages.iter().collect();
+            pages.sort_by(|a, b| b.1.cmp(a.1));
+            pages.truncate(8);
+            eprintln!(
+                "[jit] code cache {used} bytes used, {committed} committed, ctx {} committed, {} live blocks, {} compiled, {} invalidated, {} flushes, {} watch hits {pages:x?}",
+                self.jit.ctx.committed_bytes(),
+                self.jit.map.len(),
+                c.compiled,
+                c.invalidated,
+                c.flushes,
+                c.watch_hits
+            );
         }
         let Some(p) = &self.jit.profile else { return Vec::new() };
         let mut v: Vec<(u32, u64)> = p.iter().map(|(a, c)| (*a, **c)).collect();

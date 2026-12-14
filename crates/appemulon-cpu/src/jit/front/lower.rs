@@ -1,4 +1,5 @@
 use crate::arm::interp::vfp::{FPEXC_EN, FPSID, MVFR0, MVFR1};
+use crate::arm::ir::neon::{FloatOp, ImmOp, IntOp, LogicOp, ScalarOp};
 use crate::arm::ir::vfp::{FpSysReg, VfpUnary};
 use crate::arm::ir::*;
 use crate::jit::ir::*;
@@ -112,6 +113,12 @@ impl Lw {
                 self.push(Uop::MulLong { signed, lo: D::R(rdlo), hi: D::R(rdhi), a: self.rv(rn), b: self.rv(rm), acc });
                 Some(())
             }
+            Op::MulMost { sub, round, rd, rn, rm, ra } if rd != PC => {
+                let acc = ra.map(|r| self.rv(r));
+                self.push(Uop::MulMost { sub, round, d: D::R(rd), a: self.rv(rn), b: self.rv(rm), acc });
+                Some(())
+            }
+            Op::Neon(n) => self.neon(n),
             Op::Div { signed, rd, rn, rm } if rd != PC => {
                 self.push(Uop::Div { signed, d: D::R(rd), a: self.rv(rn), b: self.rv(rm) });
                 Some(())
@@ -437,6 +444,99 @@ impl Lw {
         if load && list & 0x8000 != 0 {
             self.push(Uop::Exit(Exit::Indirect { v: V::T(1), kind: Ind::Bx }));
         }
+        Some(())
+    }
+
+    fn neon(&mut self, op: NeonOp) -> Option<()> {
+        let r = |x: u8| dreg(x);
+        let u = match op {
+            NeonOp::Int { op, size, q, vd, vn, vm, .. } => {
+                let op = match (op, size) {
+                    (IntOp::Add, s) => VOp::Add(s),
+                    (IntOp::Sub, s) => VOp::Sub(s),
+                    (IntOp::Mul, 1 | 2) => VOp::Mul(size),
+                    (IntOp::Mla, 1 | 2) => VOp::Mla(size),
+                    (IntOp::Mls, 1 | 2) => VOp::Mls(size),
+                    _ => return None,
+                };
+                Uop::Vec { op, q, d: r(vd)?, n: r(vn)?, m: r(vm)? }
+            }
+            NeonOp::Logic { op, q, vd, vn, vm } => {
+                let op = match op {
+                    LogicOp::And => VOp::And,
+                    LogicOp::Bic => VOp::Bic,
+                    LogicOp::Orr => VOp::Orr,
+                    LogicOp::Orn => VOp::Orn,
+                    LogicOp::Eor => VOp::Eor,
+                    LogicOp::Bsl => VOp::Bsl,
+                    LogicOp::Bit => VOp::Bit,
+                    LogicOp::Bif => VOp::Bif,
+                };
+                Uop::Vec { op, q, d: r(vd)?, n: r(vn)?, m: r(vm)? }
+            }
+            NeonOp::Float { op, q, vd, vn, vm } => {
+                let op = match op {
+                    FloatOp::Add => VOp::FAdd,
+                    FloatOp::Sub => VOp::FSub,
+                    FloatOp::Mul => VOp::FMul,
+                    FloatOp::Mla => VOp::FMla,
+                    FloatOp::Mls => VOp::FMls,
+                    _ => return None,
+                };
+                Uop::Vec { op, q, d: r(vd)?, n: r(vn)?, m: r(vm)? }
+            }
+            NeonOp::ByScalar { op, size, q, vd, vn, dm, index } => {
+                let op = match (op, size) {
+                    (ScalarOp::Mulf, 2) => VOp::FMul,
+                    (ScalarOp::Mlaf, 2) => VOp::FMla,
+                    (ScalarOp::Mlsf, 2) => VOp::FMls,
+                    (ScalarOp::Mul, 1 | 2) => VOp::Mul(size),
+                    (ScalarOp::Mla, 1 | 2) => VOp::Mla(size),
+                    (ScalarOp::Mls, 1 | 2) => VOp::Mls(size),
+                    _ => return None,
+                };
+                if (index as u16) << size >= 8 {
+                    return None;
+                }
+                Uop::VecScalar { op, q, d: r(vd)?, n: r(vn)?, m: r(dm)? + ((index as u16) << size) }
+            }
+            NeonOp::Imm { op, q, vd, imm } => {
+                let op = match op {
+                    ImmOp::Mov => VImm::Mov,
+                    ImmOp::Orr => VImm::Orr,
+                    ImmOp::And => VImm::And,
+                };
+                Uop::VecImm { op, q, d: r(vd)?, imm }
+            }
+            NeonOp::DupCore { size, q, vd, rt } if size <= 2 => Uop::VecDup { size, q, d: r(vd)?, s: self.rv(rt) },
+            NeonOp::DupScalar { size, q, vd, dm, index } if size <= 2 && (index as u16) << size < 8 => {
+                Uop::VecDupLane { size, q, d: r(vd)?, m: r(dm)? + ((index as u16) << size) }
+            }
+            NeonOp::Elements { load, regs, interleave: 1, vd, rn, rm, .. } if rn != PC && regs >= 1 && vd as u32 + regs as u32 <= 32 => {
+                let mut items = [Item::I(0); 16];
+                for (i, it) in items.iter_mut().enumerate().take(regs as usize) {
+                    *it = Item::Dd(r(vd + i as u8)?);
+                }
+                self.push(Uop::Multi { load, a: V::R(rn), off: 0, n: regs, items });
+                match rm {
+                    PC => {}
+                    13 => self.push(Uop::Bin { op: Bin::Add, d: Some(D::R(rn)), a: V::R(rn), b: V::I(regs as u32 * 8), f: Fl::No }),
+                    _ => self.push(Uop::Bin { op: Bin::Add, d: Some(D::R(rn)), a: V::R(rn), b: self.rv(rm), f: Fl::No }),
+                }
+                return Some(());
+            }
+            _ => return None,
+        };
+        let top = match u {
+            Uop::Vec { q: true, d, n, m, .. } => d.max(n).max(m),
+            Uop::VecScalar { q: true, d, n, .. } => d.max(n),
+            Uop::VecImm { q: true, d, .. } | Uop::VecDup { q: true, d, .. } | Uop::VecDupLane { q: true, d, .. } => d,
+            _ => 0,
+        };
+        if top >= 31 * 8 {
+            return None;
+        }
+        self.push(u);
         Some(())
     }
 

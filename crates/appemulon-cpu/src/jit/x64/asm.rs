@@ -156,29 +156,71 @@ pub enum Sse {
     Ucomisd,
     Movaps,
     Xorps,
+    Paddb,
+    Paddw,
+    Paddd,
+    Paddq,
+    Psubb,
+    Psubw,
+    Psubd,
+    Psubq,
+    Pmullw,
+    Pmulld,
+    Pand,
+    Pandn,
+    Por,
+    Pxor,
+    Pcmpeqd,
+    Pcmpgtd,
+    Addps,
+    Subps,
+    Mulps,
+    Shufps,
+    Pshufd,
 }
 
 impl Sse {
-    fn encoding(self) -> (Option<u8>, u8) {
+    fn encoding(self) -> (Option<u8>, &'static [u8]) {
         match self {
-            Sse::Movss => (Some(0xf3), 0x10),
-            Sse::Movsd => (Some(0xf2), 0x10),
-            Sse::Addss => (Some(0xf3), 0x58),
-            Sse::Addsd => (Some(0xf2), 0x58),
-            Sse::Subss => (Some(0xf3), 0x5c),
-            Sse::Subsd => (Some(0xf2), 0x5c),
-            Sse::Mulss => (Some(0xf3), 0x59),
-            Sse::Mulsd => (Some(0xf2), 0x59),
-            Sse::Divss => (Some(0xf3), 0x5e),
-            Sse::Divsd => (Some(0xf2), 0x5e),
-            Sse::Sqrtss => (Some(0xf3), 0x51),
-            Sse::Sqrtsd => (Some(0xf2), 0x51),
-            Sse::Cvtss2sd => (Some(0xf3), 0x5a),
-            Sse::Cvtsd2ss => (Some(0xf2), 0x5a),
-            Sse::Ucomiss => (None, 0x2e),
-            Sse::Ucomisd => (Some(0x66), 0x2e),
-            Sse::Movaps => (None, 0x28),
-            Sse::Xorps => (None, 0x57),
+            Sse::Movss => (Some(0xf3), &[0x10]),
+            Sse::Movsd => (Some(0xf2), &[0x10]),
+            Sse::Addss => (Some(0xf3), &[0x58]),
+            Sse::Addsd => (Some(0xf2), &[0x58]),
+            Sse::Subss => (Some(0xf3), &[0x5c]),
+            Sse::Subsd => (Some(0xf2), &[0x5c]),
+            Sse::Mulss => (Some(0xf3), &[0x59]),
+            Sse::Mulsd => (Some(0xf2), &[0x59]),
+            Sse::Divss => (Some(0xf3), &[0x5e]),
+            Sse::Divsd => (Some(0xf2), &[0x5e]),
+            Sse::Sqrtss => (Some(0xf3), &[0x51]),
+            Sse::Sqrtsd => (Some(0xf2), &[0x51]),
+            Sse::Cvtss2sd => (Some(0xf3), &[0x5a]),
+            Sse::Cvtsd2ss => (Some(0xf2), &[0x5a]),
+            Sse::Ucomiss => (None, &[0x2e]),
+            Sse::Ucomisd => (Some(0x66), &[0x2e]),
+            Sse::Movaps => (None, &[0x28]),
+            Sse::Xorps => (None, &[0x57]),
+            Sse::Paddb => (Some(0x66), &[0xfc]),
+            Sse::Paddw => (Some(0x66), &[0xfd]),
+            Sse::Paddd => (Some(0x66), &[0xfe]),
+            Sse::Paddq => (Some(0x66), &[0xd4]),
+            Sse::Psubb => (Some(0x66), &[0xf8]),
+            Sse::Psubw => (Some(0x66), &[0xf9]),
+            Sse::Psubd => (Some(0x66), &[0xfa]),
+            Sse::Psubq => (Some(0x66), &[0xfb]),
+            Sse::Pmullw => (Some(0x66), &[0xd5]),
+            Sse::Pmulld => (Some(0x66), &[0x38, 0x40]),
+            Sse::Pand => (Some(0x66), &[0xdb]),
+            Sse::Pandn => (Some(0x66), &[0xdf]),
+            Sse::Por => (Some(0x66), &[0xeb]),
+            Sse::Pxor => (Some(0x66), &[0xef]),
+            Sse::Pcmpeqd => (Some(0x66), &[0x76]),
+            Sse::Pcmpgtd => (Some(0x66), &[0x66]),
+            Sse::Addps => (None, &[0x58]),
+            Sse::Subps => (None, &[0x5c]),
+            Sse::Mulps => (None, &[0x59]),
+            Sse::Shufps => (None, &[0xc6]),
+            Sse::Pshufd => (Some(0x66), &[0x70]),
         }
     }
 }
@@ -569,7 +611,44 @@ impl Asm {
 
     pub fn sse_op(&mut self, op: Sse, dst: Xmm, src: Xm) {
         let (prefix, code) = op.encoding();
-        self.sse(prefix, false, &[code], dst.0, Self::xm(src));
+        self.sse(prefix, false, code, dst.0, Self::xm(src));
+    }
+
+    pub fn sse_op_i(&mut self, op: Sse, dst: Xmm, src: Xm, imm: u8) {
+        self.sse_op(op, dst, src);
+        self.byte(imm);
+    }
+
+    pub fn movq_load(&mut self, dst: Xmm, src: Mem) {
+        self.sse(Some(0xf3), false, &[0x7e], dst.0, Rm::M(src));
+    }
+
+    pub fn movq_store(&mut self, dst: Mem, src: Xmm) {
+        self.sse(Some(0x66), false, &[0xd6], src.0, Rm::M(dst));
+    }
+
+    pub fn movdqu_load(&mut self, dst: Xmm, src: Mem) {
+        self.sse(Some(0xf3), false, &[0x6f], dst.0, Rm::M(src));
+    }
+
+    pub fn movdqu_store(&mut self, dst: Mem, src: Xmm) {
+        self.sse(Some(0xf3), false, &[0x7f], src.0, Rm::M(dst));
+    }
+
+    pub fn movd_to_xmm(&mut self, w: W, dst: Xmm, src: impl Into<Rm>) {
+        self.sse(Some(0x66), w == W::Q, &[0x6e], dst.0, src.into());
+    }
+
+    pub fn movmskps(&mut self, dst: Gp, src: Xmm) {
+        self.sse(None, false, &[0x50], dst.0, Rm::R(Gp(src.0)));
+    }
+
+    pub fn stmxcsr(&mut self, dst: Mem) {
+        self.sse(None, false, &[0xae], 3, Rm::M(dst));
+    }
+
+    pub fn ldmxcsr(&mut self, src: Mem) {
+        self.sse(None, false, &[0xae], 2, Rm::M(src));
     }
 
     pub fn movss_store(&mut self, dst: Mem, src: Xmm) {

@@ -33,7 +33,7 @@ pub fn advance_it(it: u8) -> u8 {
 
 pub fn build(mem: &GuestMem, pc: u32, thumb: bool, it: u8, limit: usize) -> Result<Block, MemFault> {
     let page = pc >> PAGE_SHIFT;
-    let mut b = Block { pc, thumb, it, insns: Vec::new(), end: pc, pages: vec![page] };
+    let mut b = Block { pc, thumb, it, insns: Vec::new(), end: pc };
     let mut at = pc;
     let mut state = it;
     loop {
@@ -52,10 +52,6 @@ pub fn build(mem: &GuestMem, pc: u32, thumb: bool, it: u8, limit: usize) -> Resu
             _ => state,
         };
         let body = lower::lower(&instr, at, thumb);
-        let last_byte = at.wrapping_add(instr.len as u32 - 1);
-        if last_byte >> PAGE_SHIFT != page && !b.pages.contains(&(last_byte >> PAGE_SHIFT)) {
-            b.pages.push(last_byte >> PAGE_SHIFT);
-        }
         let stops = match &body {
             Body::Native(u) => u.iter().any(|u| matches!(u, super::ir::Uop::Exit(_) | super::ir::Uop::CondExit { .. })),
             Body::Helper => matches!(instr.op, Op::Undefined | Op::Unsupported | Op::Bkpt { .. }),

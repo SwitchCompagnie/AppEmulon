@@ -2,6 +2,7 @@ pub mod asm;
 mod alu;
 mod fp;
 mod mem;
+mod vec;
 
 use super::front::Alloc;
 use super::ir::{Block, Body, Exit, Ind, Uop, D, V};
@@ -20,6 +21,7 @@ pub struct Env {
     pub chain: bool,
     pub count: bool,
     pub log_stores: bool,
+    pub sse41: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -57,6 +59,7 @@ pub fn trampoline(base: u64) -> (Vec<u8>, usize) {
     a.alu_i(Alu::Sub, W::Q, RSP, 8);
     a.load(W::Q, RBX, RDI);
     a.load(W::Q, R15, RSI);
+    a.ldmxcsr(Mem::at(R15, CTX_MXCSR));
     a.jmp_rm(RDX);
     let epilogue = a.pos();
     a.alu_i(Alu::Add, W::Q, RSP, 8);
@@ -192,6 +195,8 @@ impl<'a> Emitter<'a> {
             | Uop::SetS { .. }
             | Uop::GetLane { .. }
             | Uop::SetLane { .. } => self.float(u, mask),
+            Uop::Vec { .. } | Uop::VecScalar { .. } | Uop::VecImm { .. } | Uop::VecDup { .. } | Uop::VecDupLane { .. } => self.vector(u),
+            Uop::MulMost { .. } => self.mul_most(u),
             _ => self.integer(u, mask),
         }
     }
@@ -279,6 +284,7 @@ impl<'a> Emitter<'a> {
         self.a.load(W::Q, RDI, CTX);
         self.a.mov_i(W::D, RSI, idx as i32);
         self.a.call_far(self.env.helper);
+        self.a.ldmxcsr(Mem::at(CTX, CTX_MXCSR));
         self.a.test(W::D, RAX, RAX);
         self.a.jcc_abs(Cc::Ne, self.env.epilogue);
     }

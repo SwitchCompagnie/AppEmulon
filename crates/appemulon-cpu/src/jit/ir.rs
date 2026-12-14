@@ -116,6 +116,35 @@ pub enum FUn {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VOp {
+    Add(u8),
+    Sub(u8),
+    Mul(u8),
+    Mla(u8),
+    Mls(u8),
+    And,
+    Bic,
+    Orr,
+    Orn,
+    Eor,
+    Bsl,
+    Bit,
+    Bif,
+    FAdd,
+    FSub,
+    FMul,
+    FMla,
+    FMls,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VImm {
+    Mov,
+    Orr,
+    And,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Uop {
     Mov { d: D, s: V },
     Bin { op: Bin, d: Option<D>, a: V, b: V, f: Fl },
@@ -154,6 +183,12 @@ pub enum Uop {
     FCvt { to_double: bool, d: u16, m: u16 },
     FFromInt { double: bool, signed: bool, d: u16, m: u16 },
     FToInt { double: bool, signed: bool, round_zero: bool, d: u16, m: u16 },
+    MulMost { sub: bool, round: bool, d: D, a: V, b: V, acc: Option<V> },
+    Vec { op: VOp, q: bool, d: u16, n: u16, m: u16 },
+    VecScalar { op: VOp, q: bool, d: u16, n: u16, m: u16 },
+    VecImm { op: VImm, q: bool, d: u16, imm: u64 },
+    VecDup { size: u8, q: bool, d: u16, s: V },
+    VecDupLane { size: u8, q: bool, d: u16, m: u16 },
     Exit(Exit),
     CondExit { s: V, nonzero: bool, exit: Exit },
 }
@@ -177,6 +212,8 @@ impl Uop {
                 | Uop::FCvt { .. }
                 | Uop::FFromInt { .. }
                 | Uop::FToInt { .. }
+                | Uop::Vec { .. }
+                | Uop::VecScalar { .. }
         )
     }
 }
@@ -222,7 +259,6 @@ pub struct Block {
     pub it: u8,
     pub insns: Vec<Insn>,
     pub end: u32,
-    pub pages: Vec<u32>,
 }
 
 impl Block {
@@ -275,6 +311,15 @@ pub fn visit_regs(u: &Uop, f: &mut impl FnMut(Reg, bool)) {
             w(lo, f);
             w(hi, f);
         }
+        Uop::MulMost { d, a, b, acc, .. } => {
+            r(a, f);
+            r(b, f);
+            if let Some(acc) = acc {
+                r(acc, f);
+            }
+            w(d, f);
+        }
+        Uop::VecDup { s, .. } => r(s, f),
         Uop::Div { d, a, b, .. } => {
             r(a, f);
             r(b, f);
@@ -331,6 +376,10 @@ pub fn visit_regs(u: &Uop, f: &mut impl FnMut(Reg, bool)) {
         | Uop::FCvt { .. }
         | Uop::FFromInt { .. }
         | Uop::FToInt { .. }
+        | Uop::Vec { .. }
+        | Uop::VecScalar { .. }
+        | Uop::VecImm { .. }
+        | Uop::VecDupLane { .. }
         | Uop::Exit(_) => {}
     }
 }
