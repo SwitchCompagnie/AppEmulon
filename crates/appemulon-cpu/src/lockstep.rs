@@ -1,6 +1,7 @@
 use crate::arm::cpu::{stop_exit, InterpCpu};
 use crate::arm::interp::{Flow, Stop};
 use crate::arm::ir::Instr;
+use crate::arm::state::{CPSR_IT, CPSR_T};
 use crate::core::Core;
 use crate::unicorn_backend::{state_of, UnicornCpu};
 use crate::{CpuError, CpuState, Memory, RunExit};
@@ -12,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use unicorn_engine::unicorn_const::{uc_error, HookType};
-use unicorn_engine::Unicorn;
+use unicorn_engine::{RegisterARM, Unicorn};
 
 const CPSR_COMPARED: u32 = 0xf80f_03ff;
 const REPORT_EVERY: Duration = Duration::from_secs(10);
@@ -163,7 +164,7 @@ impl Inner {
     }
 
     fn on_instruction(&mut self, uc: &mut Unicorn<'_, ()>, addr: u32) {
-        if self.halt.is_some() {
+        if matches!(self.halt, Some(Halt::Diverged(_) | Halt::Yield)) {
             let _ = uc.emu_stop();
             return;
         }
@@ -174,10 +175,9 @@ impl Inner {
                 return;
             }
         }
-        let (in_it, ipc) = (self.cpu.interp.st.in_it_block(), self.cpu.interp.st.r[15]);
-        if !in_it && (self.budget == 0 || self.stop.load(Ordering::Relaxed)) {
+        let ipc = self.cpu.interp.st.r[15];
+        if self.halt.is_some() || self.budget == 0 || self.stop.load(Ordering::Relaxed) {
             self.halt(uc, Halt::Timeout);
-            return;
         }
         self.budget = self.budget.saturating_sub(1);
         if (self.checked + self.fallback) & 0xffff == 0 {
@@ -233,6 +233,15 @@ impl Inner {
     }
 }
 
+fn forget_restored_condexec(uc: &mut Unicorn<'_, ()>) {
+    if let Ok(cpsr) = uc.reg_read(RegisterARM::CPSR) {
+        let cpsr = cpsr as u32;
+        if cpsr & CPSR_T != 0 && cpsr & CPSR_IT != 0 {
+            let _ = uc.reg_write(RegisterARM::CPSR, (cpsr & !CPSR_IT) as u64);
+        }
+    }
+}
+
 fn describe(s: &CpuState) -> String {
     let mut out = String::new();
     for (i, r) in s.regs.iter().enumerate() {
@@ -259,7 +268,8 @@ impl Lockstep {
         let hook = inner.clone();
         uc.uc.add_code_hook(1, 0, move |uc, addr, _size| hook.borrow_mut().on_instruction(uc, addr as u32))?;
         let hook = inner.clone();
-        uc.uc.add_mem_hook(HookType::MEM_WRITE, 1, 0, move |_uc, _kind, addr, size, _value| {
+        uc.uc.add_mem_hook(HookType::MEM_WRITE, 1, 0, move |uc, _kind, addr, size, _value| {
+            forget_restored_condexec(uc);
             let mut inner = hook.borrow_mut();
             for i in 0..size as u32 {
                 let a = (addr as u32).wrapping_add(i);
@@ -297,7 +307,17 @@ impl Lockstep {
                 eprintln!("{msg}");
                 return RunExit::Fault(msg);
             }
-            Some(Halt::Timeout) => return RunExit::Timeout,
+            Some(Halt::Timeout) => {
+                let u = state_of(&self.uc.uc);
+                if u.cpsr & CPSR_T != 0 && u.cpsr & CPSR_IT != 0 {
+                    self.uc.clear_condexec();
+                }
+                inner.pending = None;
+                inner.unicorn_writes.clear();
+                resync(&mut inner.cpu, &u);
+                inner.cpu.interp.st.it = 0;
+                return RunExit::Timeout;
+            }
             Some(Halt::Yield) => {
                 let st = &inner.cpu.interp.st;
                 let pc = st.r[15] | st.thumb as u32;

@@ -1,3 +1,4 @@
+use crate::arm::state::CPSR_IT;
 use crate::core::Core;
 use crate::watchdog::Handle;
 use crate::{CpuError, CpuState, Memory, RunExit, CPSR_THUMB, GUEST_MEMORY_SIZE, NULL_PAGE_SIZE, PAGE_SHIFT};
@@ -132,6 +133,11 @@ impl UnicornCpu {
 
     pub(crate) fn pc_with_thumb(&self) -> u32 {
         self.pc() | (self.thumb() as u32)
+    }
+
+    pub(crate) fn clear_condexec(&mut self) {
+        let cpsr = self.cpsr();
+        let _ = self.uc.reg_write(RegisterARM::CPSR, (cpsr & !CPSR_IT) as u64);
     }
 
     pub(crate) fn begin_run(&mut self) {
