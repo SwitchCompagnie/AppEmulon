@@ -152,6 +152,42 @@ fn ensure_gl(m: &mut Machine) {
     c.u_srgb = us;
 }
 
+const UNPACK_STATE: [(u32, i32); 4] = [(gl::UNPACK_ALIGNMENT, 4), (gl::UNPACK_ROW_LENGTH, 0), (gl::UNPACK_SKIP_ROWS, 0), (gl::UNPACK_SKIP_PIXELS, 0)];
+
+fn upload_rgba(g: &gl::Gles2, existing: Option<(u32, u32, u32)>, rgba: &[u8], w: u32, h: u32, wrap: u32) -> u32 {
+    let (w_px, h_px, px) = (w as i32, h as i32, rgba.as_ptr().cast());
+    unsafe {
+        let int = |p: u32| {
+            let mut v = 0i32;
+            g.GetIntegerv(p, &mut v);
+            v
+        };
+        let bound = int(gl::TEXTURE_BINDING_2D);
+        let buffer = int(gl::PIXEL_UNPACK_BUFFER_BINDING);
+        let unpack = UNPACK_STATE.map(|(p, _)| int(p));
+        g.BindBuffer(gl::PIXEL_UNPACK_BUFFER, 0);
+        for (p, v) in UNPACK_STATE {
+            g.PixelStorei(p, v);
+        }
+        let tex = existing.map(|e| e.0).filter(|t| *t != 0).unwrap_or_else(|| appemulon_host::reserved_texture(g));
+        g.BindTexture(gl::TEXTURE_2D, tex);
+        if existing == Some((tex, w, h)) {
+            g.TexSubImage2D(gl::TEXTURE_2D, 0, 0, 0, w_px, h_px, gl::RGBA, gl::UNSIGNED_BYTE, px);
+        } else {
+            g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as i32, w_px, h_px, 0, gl::RGBA, gl::UNSIGNED_BYTE, px);
+            set_filters(g);
+            g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, wrap as i32);
+            g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, wrap as i32);
+        }
+        g.BindTexture(gl::TEXTURE_2D, bound as u32);
+        for ((p, _), v) in UNPACK_STATE.into_iter().zip(unpack) {
+            g.PixelStorei(p, v);
+        }
+        g.BindBuffer(gl::PIXEL_UNPACK_BUFFER, buffer as u32);
+        tex
+    }
+}
+
 unsafe fn set_filters(g: &gl::Gles2) {
     g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR as i32);
     g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::LINEAR as i32);
@@ -847,17 +883,8 @@ fn gradient_texture(m: &mut Machine, layer: Id, g: &super::layer::Gradient, b: R
             [f(p[0]), f(p[1]), f(p[2]), p[3]]
         })
         .collect();
-    let old = m.fw.uikit.compositor.gradients.get(&layer).map(|x| x.0).unwrap_or(0);
-    let gl = host_gl(m);
-    let mut t = old;
-    unsafe {
-        if t == 0 {
-            t = appemulon_host::reserved_texture(gl);
-        }
-        gl.BindTexture(gl::TEXTURE_2D, t);
-        gl.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, rgba.as_ptr().cast());
-        set_filters(gl);
-    }
+    let existing = m.fw.uikit.compositor.gradients.get(&layer).map(|x| (x.0, x.2, x.3));
+    let t = upload_rgba(host_gl(m), existing, &rgba, w, h, gl::CLAMP_TO_EDGE);
     m.fw.uikit.compositor.gradients.insert(layer, (t, g.generation, w, h));
     Some(t)
 }
@@ -1164,26 +1191,7 @@ pub fn content_rect(mode: i32, b: Rect, iw: f32, ih: f32) -> Rect {
 
 fn upload(m: &mut Machine, v: Id, rgba: &[u8], w: u32, h: u32, source: Id, size: (f32, f32)) -> u32 {
     let existing = m.fw.uikit.compositor.views.get(&v).map(|c| (c.tex, c.w, c.h));
-    let g = host_gl(m);
-    let tex = unsafe {
-        match existing {
-            Some((t, cw, ch)) if cw == w && ch == h => {
-                g.BindTexture(gl::TEXTURE_2D, t);
-                g.TexSubImage2D(gl::TEXTURE_2D, 0, 0, 0, w as i32, h as i32, gl::RGBA, gl::UNSIGNED_BYTE, rgba.as_ptr().cast());
-                t
-            }
-            other => {
-                let mut t = other.map(|x| x.0).unwrap_or(0);
-                if t == 0 {
-                    t = appemulon_host::reserved_texture(g);
-                }
-                g.BindTexture(gl::TEXTURE_2D, t);
-                g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, rgba.as_ptr().cast());
-                set_filters(g);
-                t
-            }
-        }
-    };
+    let tex = upload_rgba(host_gl(m), existing, rgba, w, h, gl::CLAMP_TO_EDGE);
     m.fw.uikit.compositor.views.insert(v, Content { tex, w, h, source, size });
     tex
 }
@@ -1350,17 +1358,7 @@ fn pattern(m: &mut Machine, color: Id) -> Option<(u32, f32, f32)> {
             [f(p[0]), f(p[1]), f(p[2]), a as u8]
         })
         .collect();
-    let g = host_gl(m);
-    let t;
-    unsafe {
-        t = appemulon_host::reserved_texture(g);
-        g.BindTexture(gl::TEXTURE_2D, t);
-        g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, rgba.as_ptr().cast());
-        g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR as i32);
-        g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::LINEAR as i32);
-        g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::REPEAT as i32);
-        g.TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::REPEAT as i32);
-    }
+    let t = upload_rgba(host_gl(m), None, &rgba, w, h, gl::REPEAT);
     let s = if scale > 0.0 { scale } else { 1.0 };
     let r = (t, w as f32 / s, h as f32 / s);
     m.fw.uikit.compositor.patterns.insert(color, r);
@@ -1371,27 +1369,8 @@ pub fn set_video_frame(m: &mut Machine, v: Id, rgba: &[u8], w: u32, h: u32, mode
     if m.fw.uikit.host.is_none() || rgba.len() < (w * h * 4) as usize {
         return;
     }
-    let existing = m.fw.uikit.compositor.videos.get(&v).copied();
-    let g = host_gl(m);
-    let tex = unsafe {
-        match existing {
-            Some((t, cw, ch, _)) if cw == w && ch == h => {
-                g.BindTexture(gl::TEXTURE_2D, t);
-                g.TexSubImage2D(gl::TEXTURE_2D, 0, 0, 0, w as i32, h as i32, gl::RGBA, gl::UNSIGNED_BYTE, rgba.as_ptr().cast());
-                t
-            }
-            other => {
-                let mut t = other.map(|x| x.0).unwrap_or(0);
-                if t == 0 {
-                    t = appemulon_host::reserved_texture(g);
-                }
-                g.BindTexture(gl::TEXTURE_2D, t);
-                g.TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as i32, w as i32, h as i32, 0, gl::RGBA, gl::UNSIGNED_BYTE, rgba.as_ptr().cast());
-                set_filters(g);
-                t
-            }
-        }
-    };
+    let existing = m.fw.uikit.compositor.videos.get(&v).map(|x| (x.0, x.1, x.2));
+    let tex = upload_rgba(host_gl(m), existing, rgba, w, h, gl::CLAMP_TO_EDGE);
     m.fw.uikit.compositor.videos.insert(v, (tex, w, h, mode));
 }
 
