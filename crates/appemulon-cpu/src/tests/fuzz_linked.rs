@@ -10,11 +10,13 @@ const COUNTER: u32 = 11;
 const LINK: u32 = 14;
 const ROUNDS: u32 = 60;
 const ALWAYS: u32 = 14;
+const VERSIONS: u64 = 3;
 
 struct Program {
     words: Vec<u32>,
     heads: Vec<u32>,
     fixes: Vec<(usize, Target)>,
+    bodies: Vec<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -40,8 +42,8 @@ fn constant(words: &mut Vec<u32>, r: u32, v: u32) {
 }
 
 impl Program {
-    fn random(rng: &mut Rng) -> Vec<u32> {
-        let mut p = Program { words: Vec::new(), heads: Vec::new(), fixes: Vec::new() };
+    fn random(rng: &mut Rng) -> Program {
+        let mut p = Program { words: Vec::new(), heads: Vec::new(), fixes: Vec::new(), bodies: Vec::new() };
         for k in 0..SEGMENTS {
             p.heads.push(p.words.len() as u32);
             p.segment(rng, k);
@@ -59,7 +61,7 @@ impl Program {
             };
             p.words[i] |= to.wrapping_sub(i as u32 + 2) & 0xff_ffff;
         }
-        p.words
+        p
     }
 
     fn branch(&mut self, cond: u32, link: bool, to: Target) {
@@ -87,6 +89,7 @@ impl Program {
                     constant(&mut self.words, rm as u32, rng.below(16) * 4);
                 }
             }
+            self.bodies.push(self.words.len());
             self.words.push(w);
             left -= 1;
         }
@@ -116,9 +119,15 @@ struct Outcome {
     data: Vec<u8>,
 }
 
-fn execute(cpu: &mut Cpu, code: &[u8], data: &[u8], state: &CpuState) -> Outcome {
-    cpu.mem_mut().write_bytes(CODE, code);
-    cpu.invalidate_code(CODE, code.len() as u32).unwrap();
+fn write_code(cpu: &mut Cpu, first: usize, words: &[u32]) {
+    let at = CODE + 4 * first as u32;
+    for (i, w) in words.iter().enumerate() {
+        cpu.mem_mut().write_u32(at + 4 * i as u32, *w);
+    }
+    cpu.invalidate_code(at, 4 * words.len() as u32).unwrap();
+}
+
+fn execute(cpu: &mut Cpu, data: &[u8], state: &CpuState) -> Outcome {
     cpu.mem_mut().write_bytes(DATA_BASE, data);
     cpu.take_fault();
     cpu.restore(state);
@@ -149,8 +158,9 @@ fn run(seed: u64, programs: u64) {
         for chunk in data.chunks_mut(8) {
             chunk.copy_from_slice(&d_value(&mut rng).to_le_bytes());
         }
-        let words = Program::random(&mut rng);
-        let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let code = Program::random(&mut rng);
+        write_code(&mut jit, 0, &code.words);
+        write_code(&mut interp, 0, &code.words);
         let mut state = jit.save();
         for r in &mut state.regs[..15] {
             *r = address(&mut rng) & !7;
@@ -162,25 +172,32 @@ fn run(seed: u64, programs: u64) {
         for d in &mut state.d {
             *d = d_value(&mut rng);
         }
-        let (a, b) = (execute(&mut jit, &code, &data, &state), execute(&mut interp, &code, &data, &state));
-        completed += (b.exit == RunExit::Svc(0)) as u64;
-        let (x, y) = (describe(&a.state), describe(&b.state));
-        if a.exit != b.exit || a.fault != b.fault || x != y || a.state.d != b.state.d || a.state.fpscr != b.state.fpscr || a.data != b.data {
-            failures.push(format!("program {program}: jit {:?} {:x?}\n  {x}\n  interp {:?} {:x?}\n  {y}", a.exit, a.fault, b.exit, b.fault));
-            if failures.len() >= MAX_REPORTED {
-                break;
+        for version in 0..VERSIONS {
+            if version != 0 {
+                let (at, word) = (rng.pick(&code.bodies), 0xe280_0001 | rng.below(10) << 16 | rng.below(10) << 12);
+                write_code(&mut jit, at, &[word]);
+                write_code(&mut interp, at, &[word]);
+            }
+            let (a, b) = (execute(&mut jit, &data, &state), execute(&mut interp, &data, &state));
+            completed += (b.exit == RunExit::Svc(0)) as u64;
+            let (x, y) = (describe(&a.state), describe(&b.state));
+            if a.exit != b.exit || a.fault != b.fault || x != y || a.state.d != b.state.d || a.state.fpscr != b.state.fpscr || a.data != b.data {
+                failures.push(format!("program {program} version {version}: jit {:?} {:x?}\n  {x}\n  interp {:?} {:x?}\n  {y}", a.exit, a.fault, b.exit, b.fault));
             }
         }
+        if failures.len() >= MAX_REPORTED {
+            break;
+        }
     }
-    eprintln!("fuzz_linked: {programs} programs, {completed} ran to their end (seed {seed:#x})");
+    eprintln!("fuzz_linked: {programs} programs in {VERSIONS} versions, {completed} ran to their end (seed {seed:#x})");
     assert!(failures.is_empty(), "{} divergences from the interpreter:\n{}", failures.len(), failures.join("\n"));
-    assert!(completed * 4 > programs, "too few programs reach their end");
+    assert!(completed * 4 > programs * VERSIONS, "too few programs reach their end");
 }
 
 #[test]
 fn linked_programs_match_the_interpreter() {
     let _serial = serial();
-    run(0x011c_ed00_5eed_0005, env_u64("APPEMULON_FUZZ_PROGRAMS", 3_000));
+    run(0x011c_ed00_5eed_0005, env_u64("APPEMULON_FUZZ_PROGRAMS", 1_500));
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -188,6 +205,6 @@ fn linked_programs_match_the_interpreter() {
 fn linked_programs_survive_long_branches() {
     let _serial = serial();
     crate::jit::force_long_branches(true);
-    run(0x0fa2_b2a0_5eed_0006, env_u64("APPEMULON_FUZZ_PROGRAMS", 3_000) / 4);
+    run(0x0fa2_b2a0_5eed_0006, env_u64("APPEMULON_FUZZ_PROGRAMS", 1_500) / 4);
     crate::jit::force_long_branches(false);
 }
