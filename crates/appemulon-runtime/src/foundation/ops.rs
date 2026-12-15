@@ -258,7 +258,11 @@ fn op_is_concurrent(m: &mut Machine) {
 
 fn deps_done(m: &mut Machine, this: Id) -> bool {
     let deps = op(m, this).deps.clone();
-    deps.iter().all(|d| msg(m, *d, "isFinished", &[]) & 0xff != 0 && !m.objc.host::<OpData>(*d).is_some_and(|x| x.completing))
+    deps.iter().all(|d| has_left_main(m, *d) && !m.objc.host::<OpData>(*d).is_some_and(|x| x.completing))
+}
+
+fn has_left_main(m: &mut Machine, o: Id) -> bool {
+    !m.objc.host::<OpData>(o).is_some_and(|d| d.executing) && msg(m, o, "isFinished", &[]) & 0xff != 0
 }
 
 fn op_is_ready(m: &mut Machine) {
@@ -631,7 +635,7 @@ fn reap(m: &mut Machine, q: Id) {
         None => return,
     };
     for o in running {
-        if msg(m, o, "isFinished", &[]) & 0xff == 0 {
+        if !has_left_main(m, o) {
             continue;
         }
         let in_list = match m.objc.host_mut::<QueueData>(q) {
@@ -797,6 +801,7 @@ pub const CLASSES: &[ClassTemplate] = &[
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::testbench::Bench;
 
     fn flag_block(b: &mut Bench) -> u32 {
@@ -824,6 +829,39 @@ mod tests {
         b.msg(op, "start", &[]);
         assert_eq!(b.read_u32(block + 20), 1);
         assert_eq!(b.msg(op, "isFinished", &[]) & 0xff, 1);
+        assert_eq!(b.msg(dependent, "isReady", &[]) & 0xff, 1);
+    }
+
+    fn record_dependent_readiness(m: &mut Machine) {
+        let (this, _sel): (Id, Sel) = m.args();
+        let dependent = op(m, this).arg;
+        let ready = msg(m, dependent, "isReady", &[]) & 0xff;
+        op(m, this).priority = ready as i32;
+    }
+
+    #[test]
+    fn dependents_wait_for_main_even_when_a_subclass_reports_finished_early() {
+        let mut b = Bench::new();
+        let base = b.class_msg("NSOperation", "class", &[]);
+        let name = b.cstr("EarlyOperation");
+        let cls = b.call_u32("_objc_allocateClassPair", &[base, name, 0]);
+        let yes = b.bytes(&[0x01, 0x20, 0x70, 0x47]) | 1;
+        let main = host_fn_trampoline(&mut b.m, "<test operation main>", record_dependent_readiness);
+        for (sel, imp, types) in [("isFinished", yes, "c8@0:4"), ("main", main, "v8@0:4")] {
+            let s = objc::sel(&mut b.m, sel);
+            let t = b.cstr(types);
+            b.call_u32("_class_addMethod", &[cls, s, imp, t]);
+        }
+        b.call_u32("_objc_registerClassPair", &[cls]);
+        let early = b.msg(cls, "alloc", &[]);
+        let early = b.msg(early, "init", &[]);
+        let dependent = b.class_msg("NSOperation", "alloc", &[]);
+        let dependent = b.msg(dependent, "init", &[]);
+        b.msg(dependent, "addDependency:", &[early]);
+        op(&mut b.m, early).arg = objc::retain(&mut b.m, dependent);
+        op(&mut b.m, early).priority = -1;
+        b.msg(early, "start", &[]);
+        assert_eq!(op(&mut b.m, early).priority, 0);
         assert_eq!(b.msg(dependent, "isReady", &[]) & 0xff, 1);
     }
 }
