@@ -84,7 +84,7 @@ impl Checker {
         let r = jit.step(stop);
         let n = jit.icount();
         let entries = jit.log_len(&self.log);
-        assert!(entries <= LOG_ENTRIES, "lockstep-jit store log overflow");
+        assert!(entries <= LOG_ENTRIES, "lockstep store log overflow");
         if n == 0 {
             jit.process_watch();
             return Ok(r);
@@ -134,7 +134,7 @@ impl Checker {
         }
         if !out.is_empty() {
             return Err(format!(
-                "lockstep-jit divergence in block at {:#x} ({}) after {n} instructions: {out}state before: {}; {}{}",
+                "lockstep divergence in block at {:#x} ({}) after {n} instructions: {out}state before: {}; {}{}",
                 before.r[15],
                 if before.thumb { "thumb" } else { "arm" },
                 describe(&before),
@@ -146,7 +146,7 @@ impl Checker {
         self.insns += n;
         if self.last_report.elapsed() >= REPORT_EVERY {
             self.last_report = Instant::now();
-            eprintln!("lockstep-jit: {}", self.summary());
+            eprintln!("lockstep: {}", self.summary());
         }
         Ok(reference.map(Some))
     }

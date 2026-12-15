@@ -15,7 +15,7 @@ use crate::arm::mem::{GuestMem, MemFault, MAPPED, PERM_READ, PERM_WRITE, WATCH};
 use crate::arm::state::{ArmState, CPSR_T, FPSCR_MASK};
 use crate::core::Core;
 use crate::os::{ExecMem, Region};
-use crate::{CpuError, CpuState, Memory, RunExit, PAGE_SHIFT};
+use crate::{CpuState, Memory, RunExit, PAGE_SHIFT};
 use host::{Counter, Env, Host};
 use layout::*;
 use std::cell::Cell;
@@ -96,10 +96,10 @@ fn key_of(st: &ArmState) -> u64 {
 }
 
 impl Jit {
-    pub(crate) fn new(mem: &mut Memory, opts: Options) -> Box<Jit> {
+    pub(crate) fn new(mem: &mut Memory, opts: Options) -> Option<Box<Jit>> {
+        let mut code = ExecMem::new(CODE_SIZE)?;
         let interp = Interp::new(GuestMem::new(mem));
         let ctx = Region::reserve(CTX_SIZE);
-        let mut code = ExecMem::new(CODE_SIZE).expect("jit code cache");
         let (stub_code, stubs) = Native::stubs(code.rx() as u64);
         code.write(0, &stub_code);
         let start = stub_code.len().div_ceil(64) * 64;
@@ -135,7 +135,7 @@ impl Jit {
                 jit.aliases.entry(e >> PAGE_SHIFT).or_default().push(p);
             }
         }
-        jit
+        Some(jit)
     }
 
     fn ctx_u64(&self, off: usize) -> *mut u64 {
@@ -573,15 +573,15 @@ pub(crate) struct JitCpu {
 }
 
 impl JitCpu {
-    pub(crate) fn new(mem: &mut Memory, checked: bool) -> Self {
+    pub(crate) fn new(mem: &mut Memory, checked: bool) -> Option<Self> {
         let opts = Options { chain: !checked, count: checked, log_stores: checked, limit: BLOCK_LIMIT };
-        JitCpu { jit: Jit::new(mem, opts), check: checked.then(|| Box::new(check::Checker::new())), fault: Cell::new(None) }
+        Some(JitCpu { jit: Jit::new(mem, opts)?, check: checked.then(|| Box::new(check::Checker::new())), fault: Cell::new(None) })
     }
 
     #[cfg(test)]
     pub(crate) fn single(mem: &mut Memory) -> Self {
         let opts = Options { chain: false, count: true, log_stores: true, limit: 1 };
-        JitCpu { jit: Jit::new(mem, opts), check: Some(Box::new(check::Checker::new())), fault: Cell::new(None) }
+        JitCpu { jit: Jit::new(mem, opts).expect("executable memory"), check: Some(Box::new(check::Checker::new())), fault: Cell::new(None) }
     }
 
     #[cfg(test)]
@@ -687,25 +687,22 @@ impl Core for JitCpu {
         self.jit.protect(addr, size, prot & 7)
     }
 
-    fn remap(&mut self, mem: &mut Memory, pages: &[u32]) -> Result<(), CpuError> {
+    fn remap(&mut self, mem: &mut Memory, pages: &[u32]) {
         self.jit.remap(mem, pages);
-        Ok(())
     }
 
-    fn invalidate_code(&mut self, addr: u32, len: u32) -> Result<(), CpuError> {
+    fn invalidate_code(&mut self, addr: u32, len: u32) {
         self.jit.invalidate_range(addr, len);
-        Ok(())
     }
 
     fn take_fault(&self) -> Option<(bool, u64)> {
         self.fault.take()
     }
 
-    fn enable_profile(&mut self) -> Result<(), CpuError> {
+    fn enable_profile(&mut self) {
         self.jit.profile = Some(HashMap::new());
         self.jit.helper_stats = Some(HelperStats::default());
         self.jit.flush();
-        Ok(())
     }
 
     fn profile_top(&self, n: usize) -> Vec<(u32, u64)> {

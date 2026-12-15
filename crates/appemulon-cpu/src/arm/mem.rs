@@ -271,17 +271,6 @@ impl GuestMem {
         self.journal.as_deref().unwrap_or(&[])
     }
 
-    pub fn undo_journal(&mut self) {
-        if let Some(j) = self.journal.take() {
-            for &(at, old) in j.iter().rev() {
-                if let Some(p) = self.host(at) {
-                    unsafe { p.write(old) };
-                }
-            }
-            self.journal = Some(j);
-        }
-    }
-
     pub fn stop_journal(&mut self) {
         self.journal = None;
     }

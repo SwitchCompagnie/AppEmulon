@@ -2,12 +2,10 @@ pub mod arm;
 mod core;
 #[cfg(jit)]
 mod jit;
-mod lockstep;
 mod memory;
 mod os;
 #[cfg(test)]
 mod tests;
-mod unicorn_backend;
 mod watchdog;
 
 pub use memory::{BytesMut, GuestPtr, Memory, Window, PAGE_SHIFT, PAGE_SIZE};
@@ -16,32 +14,19 @@ use crate::arm::cpu::InterpCpu;
 use crate::core::Core;
 #[cfg(jit)]
 use crate::jit::JitCpu;
-use crate::lockstep::Lockstep;
-use crate::unicorn_backend::UnicornCpu;
-use crate::watchdog::{Stopper, Watchdog};
+use crate::watchdog::Watchdog;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
-use unicorn_engine::unicorn_const::uc_error;
 
 pub const GUEST_MEMORY_SIZE: usize = 0x4000_0000;
 pub const NULL_PAGE_SIZE: u32 = 0x1000;
 pub const CPSR_THUMB: u32 = 1 << 5;
 
 #[derive(Debug, Error)]
-pub enum CpuError {
-    #[error("unicorn: {0:?}")]
-    Unicorn(uc_error),
-    #[error("{0}")]
-    Backend(String),
-}
-
-impl From<uc_error> for CpuError {
-    fn from(e: uc_error) -> Self {
-        Self::Unicorn(e)
-    }
-}
+#[error("{0}")]
+pub struct CpuError(String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunExit {
@@ -60,24 +45,21 @@ pub struct CpuState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
-    Unicorn,
+    Jit,
     Interp,
     Lockstep,
-    Jit,
-    LockstepJit,
 }
 
 impl Backend {
     pub const ENV: &'static str = "APPEMULON_CPU";
-    pub const ALL: [Backend; 5] = [Backend::Unicorn, Backend::Interp, Backend::Lockstep, Backend::Jit, Backend::LockstepJit];
+    pub const ALL: [Backend; 3] = [Backend::Jit, Backend::Interp, Backend::Lockstep];
+    pub const DEFAULT: Backend = if cfg!(jit) { Backend::Jit } else { Backend::Interp };
 
     pub fn name(self) -> &'static str {
         match self {
-            Backend::Unicorn => "unicorn",
+            Backend::Jit => "jit",
             Backend::Interp => "interp",
             Backend::Lockstep => "lockstep",
-            Backend::Jit => "jit",
-            Backend::LockstepJit => "lockstep-jit",
         }
     }
 
@@ -85,13 +67,13 @@ impl Backend {
         Backend::ALL
             .into_iter()
             .find(|b| b.name() == s.trim().to_ascii_lowercase())
-            .ok_or_else(|| format!("unknown cpu backend {s:?} (expected unicorn, interp, lockstep, jit or lockstep-jit)"))
+            .ok_or_else(|| format!("unknown cpu backend {s:?} (expected jit, interp or lockstep)"))
     }
 
     pub fn current() -> Result<Backend, CpuError> {
         match std::env::var(Backend::ENV) {
-            Ok(v) if !v.trim().is_empty() => Backend::parse(&v).map_err(CpuError::Backend),
-            _ => Ok(Backend::Unicorn),
+            Ok(v) if !v.trim().is_empty() => Backend::parse(&v).map_err(CpuError),
+            _ => Ok(Backend::DEFAULT),
         }
     }
 }
@@ -105,18 +87,37 @@ impl std::str::FromStr for Backend {
 }
 
 enum Engine {
-    Unicorn(UnicornCpu),
     Interp(InterpCpu),
-    Lockstep(Box<Lockstep>),
     #[cfg(jit)]
     Jit(Box<JitCpu>),
+}
+
+impl Engine {
+    fn new(backend: Backend, mem: &mut Memory) -> Result<Engine, CpuError> {
+        #[cfg(jit)]
+        match backend {
+            Backend::Interp => {}
+            Backend::Jit => match JitCpu::new(mem, false) {
+                Some(j) => return Ok(Engine::Jit(Box::new(j))),
+                None => eprintln!("cpu: the system refused executable memory, so the slower interpreter runs instead"),
+            },
+            Backend::Lockstep => {
+                let j = JitCpu::new(mem, true).ok_or_else(|| CpuError("the lockstep backend needs executable memory, which the system refused".into()))?;
+                return Ok(Engine::Jit(Box::new(j)));
+            }
+        }
+        #[cfg(not(jit))]
+        if backend != Backend::Interp {
+            return Err(CpuError(format!("the {} backend needs an x86-64 or ARM64 host", backend.name())));
+        }
+        Ok(Engine::Interp(InterpCpu::new(mem)))
+    }
 }
 
 pub struct Cpu {
     watchdog: Watchdog,
     engine: Engine,
     stop: Arc<AtomicBool>,
-    backend: Backend,
     mem: Memory,
 }
 
@@ -127,35 +128,14 @@ impl Cpu {
 
     pub fn with_backend(backend: Backend) -> Result<Self, CpuError> {
         let mut mem = Memory::new(GUEST_MEMORY_SIZE);
+        let engine = Engine::new(backend, &mut mem)?;
         let stop = Arc::new(AtomicBool::new(false));
-        let (engine, uc) = match backend {
-            Backend::Unicorn => {
-                let u = UnicornCpu::new(&mut mem)?;
-                let h = u.handle();
-                (Engine::Unicorn(u), Some(h))
-            }
-            Backend::Interp => (Engine::Interp(InterpCpu::new(&mut mem)), None),
-            Backend::Lockstep => (Engine::Lockstep(Box::new(Lockstep::new(&mut mem, stop.clone())?)), None),
-            #[cfg(jit)]
-            Backend::Jit => (Engine::Jit(Box::new(JitCpu::new(&mut mem, false))), None),
-            #[cfg(jit)]
-            Backend::LockstepJit => (Engine::Jit(Box::new(JitCpu::new(&mut mem, true))), None),
-            #[cfg(not(jit))]
-            Backend::Jit | Backend::LockstepJit => return Err(CpuError::Backend(format!("the {} backend needs an x86-64 or ARM64 host", backend.name()))),
-        };
-        let watchdog = Watchdog::new(Stopper { flag: stop.clone(), uc });
-        Ok(Self { watchdog, engine, stop, backend, mem })
-    }
-
-    pub fn backend(&self) -> Backend {
-        self.backend
+        Ok(Self { watchdog: Watchdog::new(stop.clone()), engine, stop, mem })
     }
 
     fn core(&self) -> &dyn Core {
         match &self.engine {
-            Engine::Unicorn(e) => e,
             Engine::Interp(e) => e,
-            Engine::Lockstep(e) => e.as_ref(),
             #[cfg(jit)]
             Engine::Jit(e) => e.as_ref(),
         }
@@ -163,16 +143,14 @@ impl Cpu {
 
     fn core_mut(&mut self) -> &mut dyn Core {
         match &mut self.engine {
-            Engine::Unicorn(e) => e,
             Engine::Interp(e) => e,
-            Engine::Lockstep(e) => e.as_mut(),
             #[cfg(jit)]
             Engine::Jit(e) => e.as_mut(),
         }
     }
 
-    pub fn enable_profile(&mut self) -> Result<(), CpuError> {
-        self.core_mut().enable_profile()
+    pub fn enable_profile(&mut self) {
+        self.core_mut().enable_profile();
     }
 
     pub fn profile_top(&self, n: usize) -> Vec<(u32, u64)> {
@@ -183,8 +161,8 @@ impl Cpu {
         &self.mem
     }
 
-    pub fn invalidate_code(&mut self, addr: u32, len: u32) -> Result<(), CpuError> {
-        self.core_mut().invalidate_code(addr, len)
+    pub fn invalidate_code(&mut self, addr: u32, len: u32) {
+        self.core_mut().invalidate_code(addr, len);
     }
 
     pub fn mem_mut(&mut self) -> &mut Memory {
@@ -192,27 +170,27 @@ impl Cpu {
         &mut self.mem
     }
 
-    pub fn share_pages(&mut self, dst: GuestPtr, src: GuestPtr, len: u32) -> Result<(), CpuError> {
+    pub fn share_pages(&mut self, dst: GuestPtr, src: GuestPtr, len: u32) {
         let mut changed = Vec::new();
         for i in 0..len >> PAGE_SHIFT {
             changed.extend(self.mem.share_page((dst >> PAGE_SHIFT) + i, (src >> PAGE_SHIFT) + i));
         }
-        self.remap_pages(changed)
+        self.remap_pages(changed);
     }
 
-    pub fn release_pages(&mut self, addr: GuestPtr, len: u32) -> Result<(), CpuError> {
+    pub fn release_pages(&mut self, addr: GuestPtr, len: u32) {
         let mut changed = Vec::new();
         for i in 0..len >> PAGE_SHIFT {
             changed.extend(self.mem.drop_page((addr >> PAGE_SHIFT) + i));
         }
-        self.remap_pages(changed)
+        self.remap_pages(changed);
     }
 
     pub fn shared_pages(&self) -> Vec<(u32, u32)> {
         self.mem.aliases()
     }
 
-    pub fn set_shared_pages(&mut self, list: &[(u32, u32)]) -> Result<(), CpuError> {
+    pub fn set_shared_pages(&mut self, list: &[(u32, u32)]) {
         let mut changed = Vec::new();
         for (page, _) in self.mem.aliases() {
             changed.extend(self.mem.drop_page(page));
@@ -220,23 +198,21 @@ impl Cpu {
         for &(dst, src) in list {
             changed.extend(self.mem.share_page(dst, src));
         }
-        self.remap_pages(changed)
+        self.remap_pages(changed);
     }
 
-    fn remap_pages(&mut self, mut pages: Vec<u32>) -> Result<(), CpuError> {
+    fn remap_pages(&mut self, mut pages: Vec<u32>) {
         if pages.is_empty() {
-            return Ok(());
+            return;
         }
         pages.sort_unstable();
         pages.dedup();
         let core: &mut dyn Core = match &mut self.engine {
-            Engine::Unicorn(e) => e,
             Engine::Interp(e) => e,
-            Engine::Lockstep(e) => e.as_mut(),
             #[cfg(jit)]
             Engine::Jit(e) => e.as_mut(),
         };
-        core.remap(&mut self.mem, &pages)
+        core.remap(&mut self.mem, &pages);
     }
 
     pub fn reg(&self, n: usize) -> u32 {
@@ -331,45 +307,24 @@ impl Cpu {
         } else if ticked {
             self.watchdog.begin_untimed();
         }
-        let watchdog = &self.watchdog;
-        let fired = || if timeout_us != 0 { watchdog.disarm() } else { ticked && watchdog.end_untimed() };
-        match &mut self.engine {
-            Engine::Unicorn(u) => {
-                u.begin_run();
-                let res = u.emu(0);
-                let fired = fired();
-                u.exit_of(&self.mem, res, fired)
-            }
-            Engine::Interp(i) => {
-                let exit = i.run(u64::MAX, &self.stop);
-                fired();
-                exit
-            }
-            Engine::Lockstep(l) => {
-                let exit = l.run(&self.mem, u64::MAX);
-                fired();
-                exit
-            }
+        let exit = match &mut self.engine {
+            Engine::Interp(i) => i.run(u64::MAX, &self.stop),
             #[cfg(jit)]
-            Engine::Jit(j) => {
-                let exit = j.run(&self.stop);
-                fired();
-                exit
-            }
+            Engine::Jit(j) => j.run(&self.stop),
+        };
+        if timeout_us != 0 {
+            self.watchdog.disarm();
+        } else if ticked {
+            self.watchdog.end_untimed();
         }
+        exit
     }
 
     pub fn run_steps(&mut self, steps: usize) -> RunExit {
         self.stop.store(false, Ordering::Relaxed);
         let steps = steps.max(1);
         match &mut self.engine {
-            Engine::Unicorn(u) => {
-                u.begin_run();
-                let res = u.emu(steps);
-                u.exit_of(&self.mem, res, true)
-            }
             Engine::Interp(i) => i.run(steps as u64, &self.stop),
-            Engine::Lockstep(l) => l.run(&self.mem, steps as u64),
             #[cfg(jit)]
             Engine::Jit(j) => j.run_steps(steps as u64, &self.stop),
         }

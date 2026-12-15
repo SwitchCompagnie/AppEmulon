@@ -27,11 +27,6 @@ zip = "9.0.5"
 serde = { version = "1", features = ["derive", "rc"] }
 bincode = { version = "2", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
-unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_arm"] }
-unicorn-engine-sys = { version = "2.1.5", default-features = false, features = ["arch_arm"] }
-
-[patch.crates-io]
-unicorn-engine-sys = { path = "third_party/unicorn-engine-sys" }
 
 [profile.dev]
 opt-level = 1

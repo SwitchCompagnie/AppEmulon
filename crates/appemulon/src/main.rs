@@ -326,7 +326,7 @@ fn do_run(
     machine.options.skip_unimplemented = skip_unimplemented;
     machine.options.stats = stats || profile;
     if profile {
-        machine.cpu.enable_profile().map_err(|e| format!("{e:?}"))?;
+        machine.cpu.enable_profile();
     }
     machine.options.screenshot = screenshot;
     machine.options.screenshot_after_frames = screenshot_frame;

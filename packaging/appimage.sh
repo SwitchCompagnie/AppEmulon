@@ -14,7 +14,6 @@ cp "$root/packaging/appemulon.desktop" "$app/usr/share/applications/appemulon.de
 cp "$root/crates/appemulon/assets/appemulon-icon-256.png" "$app/appemulon.png"
 cp "$root/crates/appemulon/assets/appemulon-icon-256.png" "$app/usr/share/icons/hicolor/256x256/apps/appemulon.png"
 cp "$root/README.md" "$root/LICENSE" "$app/usr/share/doc/appemulon/"
-cp "$root/third_party/unicorn-engine-sys/COPYING" "$app/usr/share/doc/appemulon/licenses/Unicorn-COPYING.txt"
 cp "$root"/crates/appemulon/assets/OFL-*.txt "$app/usr/share/doc/appemulon/licenses/"
 mkdir -p "$(dirname "$out")"
 ARCH=x86_64 VERSION="$version" APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream "$app" "$out"

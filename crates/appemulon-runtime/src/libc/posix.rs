@@ -2199,9 +2199,7 @@ fn madvise(m: &mut Machine) {
 
 fn sys_icache_invalidate(m: &mut Machine) {
     let (addr, len): (GuestPtr, u32) = m.args();
-    if let Err(e) = m.cpu.invalidate_code(addr, len) {
-        m.crash(&format!("sys_icache_invalidate failed: {e}"));
-    }
+    m.cpu.invalidate_code(addr, len);
 }
 
 fn sysconf(m: &mut Machine) {

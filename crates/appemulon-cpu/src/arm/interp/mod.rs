@@ -122,22 +122,6 @@ impl Interp {
         Ok(instr)
     }
 
-    pub fn word_at_pc(&self) -> Option<u32> {
-        let pc = self.st.r[15];
-        let byte = |a: u32| self.mem.peek(a).map(|b| b as u32);
-        let half = |a: u32| Some(byte(a)? | byte(a.wrapping_add(1))? << 8);
-        if self.st.thumb {
-            let hw1 = half(pc)?;
-            if thumb_is_32bit(hw1) {
-                Some(hw1 << 16 | half(pc.wrapping_add(2))?)
-            } else {
-                Some(hw1)
-            }
-        } else {
-            Some(half(pc)? | half(pc.wrapping_add(2))? << 16)
-        }
-    }
-
     #[inline(always)]
     pub fn step(&mut self) -> Flow {
         let instr = match self.fetch() {

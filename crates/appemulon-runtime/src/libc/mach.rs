@@ -396,9 +396,7 @@ fn fill_holes(m: &mut Machine, start: u32, end: u32) {
 }
 
 fn release_pages(m: &mut Machine, start: u32, end: u32) {
-    if let Err(e) = m.cpu.release_pages(start, end - start) {
-        m.crash(&format!("unmapping the pages {start:#x}..{end:#x} failed in the CPU emulator: {e}"));
-    }
+    m.cpu.release_pages(start, end - start);
     m.fw.libc.mach.shared = m.cpu.shared_pages();
 }
 
@@ -436,9 +434,7 @@ fn vm_remap(m: &mut Machine) {
         t
     };
     if copy == 0 {
-        if let Err(e) = m.cpu.share_pages(target, start, len) {
-            m.crash(&format!("sharing the pages {start:#x}..{end:#x} at {target:#x} failed in the CPU emulator: {e}"));
-        }
+        m.cpu.share_pages(target, start, len);
         m.fw.libc.mach.shared = m.cpu.shared_pages();
     } else {
         release_pages(m, target, target + len);

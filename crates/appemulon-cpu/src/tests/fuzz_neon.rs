@@ -1,5 +1,6 @@
 use super::fuzz_vfp::harness::{run, Case};
 use super::gen::Rng;
+use super::recorded::Record;
 
 const CLASSES: &[&str] = &[
     "neon-3same",
@@ -15,6 +16,22 @@ const CLASSES: &[&str] = &[
     "neon-lanes",
     "neon-dup-core",
     "neon-random",
+];
+
+const RECORDED: &[Record] = &[
+    ("neon-2misc", 22776, 0x77e7f40cc29c4333),
+    ("neon-3diff", 22983, 0x3274e749dcc4dc78),
+    ("neon-3same", 23043, 0x9458a193f1bbce85),
+    ("neon-3same-float", 23312, 0x946ce2fbbc5762be),
+    ("neon-dup-core", 23113, 0x40214489c3dd2453),
+    ("neon-elements", 22163, 0xb4f57bdb72ebbffd),
+    ("neon-ext", 23310, 0xab07946d749f1537),
+    ("neon-imm", 22880, 0x1188420513a9d122),
+    ("neon-lanes", 22742, 0xc925398793fe4ee6),
+    ("neon-random", 22723, 0x7ed80494611160a4),
+    ("neon-scalar", 23259, 0x4aa962e409524a3c),
+    ("neon-shift", 23204, 0xb719869a154734c1),
+    ("neon-table-dup", 23089, 0x385cdd034a15127d),
 ];
 
 fn registers(rng: &mut Rng, w: u32, with_n: bool) -> u32 {
@@ -114,7 +131,6 @@ pub(super) fn generate(rng: &mut Rng) -> Case {
 }
 
 #[test]
-#[cfg_attr(target_arch = "aarch64", ignore = "Unicorn emits an undefined vector instruction on ARM64 hosts")]
-fn random_neon_instructions_match_unicorn() {
-    run("fuzz_neon", 0x0e0a_51d0_5eed_0002, CLASSES, false, generate);
+fn random_neon_instructions_keep_their_recorded_results() {
+    run(0x0e0a_51d0_5eed_0002, false, generate, RECORDED);
 }

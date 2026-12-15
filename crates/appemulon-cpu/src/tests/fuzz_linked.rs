@@ -124,7 +124,7 @@ fn write_code(cpu: &mut Cpu, first: usize, words: &[u32]) {
     for (i, w) in words.iter().enumerate() {
         cpu.mem_mut().write_u32(at + 4 * i as u32, *w);
     }
-    cpu.invalidate_code(at, 4 * words.len() as u32).unwrap();
+    cpu.invalidate_code(at, 4 * words.len() as u32);
 }
 
 fn execute(cpu: &mut Cpu, data: &[u8], state: &CpuState) -> Outcome {

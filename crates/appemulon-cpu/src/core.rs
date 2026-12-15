@@ -1,4 +1,4 @@
-use crate::{CpuError, CpuState, Memory};
+use crate::{CpuState, Memory};
 
 pub(crate) trait Core {
     fn reg(&self, n: usize) -> u32;
@@ -11,9 +11,9 @@ pub(crate) trait Core {
     fn save(&self) -> CpuState;
     fn restore(&mut self, s: &CpuState);
     fn protect(&mut self, addr: u32, size: u32, prot: u32) -> bool;
-    fn remap(&mut self, mem: &mut Memory, pages: &[u32]) -> Result<(), CpuError>;
-    fn invalidate_code(&mut self, addr: u32, len: u32) -> Result<(), CpuError>;
+    fn remap(&mut self, mem: &mut Memory, pages: &[u32]);
+    fn invalidate_code(&mut self, addr: u32, len: u32);
     fn take_fault(&self) -> Option<(bool, u64)>;
-    fn enable_profile(&mut self) -> Result<(), CpuError>;
+    fn enable_profile(&mut self);
     fn profile_top(&self, n: usize) -> Vec<(u32, u64)>;
 }

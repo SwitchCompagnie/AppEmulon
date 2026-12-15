@@ -15,7 +15,7 @@
 [![Apps](https://img.shields.io/badge/apps-iPhone%20OS%202%20to%20iOS%2010%20(32--bit)-d3b4f7?style=for-the-badge)](#what-you-need)
 <br>
 [![Made with Rust](https://img.shields.io/badge/made%20with-Rust-ce422b?style=for-the-badge&logo=rust&logoColor=white)](#building-it-yourself)
-[![License](https://img.shields.io/badge/license-MIT%20%2B%20GPL--2.0-ff006a?style=for-the-badge)](#licenses)
+[![License](https://img.shields.io/badge/license-MIT-ff006a?style=for-the-badge)](#licenses)
 [![Stars](https://img.shields.io/github/stars/SwitchCompagnie/AppEmulon?style=for-the-badge&color=f3ecff&labelColor=555)](https://github.com/SwitchCompagnie/AppEmulon/stargazers)
 [![Last commit](https://img.shields.io/github/last-commit/SwitchCompagnie/AppEmulon?style=for-the-badge&color=9a5fd6)](https://github.com/SwitchCompagnie/AppEmulon/commits/main)
 
@@ -166,7 +166,7 @@ The full list, with the version tested and how far each game gets, is in **[GAME
 
 ## 🛠️ Building it yourself
 
-You need [Rust](https://rustup.rs), CMake and a C compiler
+You need [Rust](https://rustup.rs) and a C++ compiler
 (on Windows: Visual Studio 2022 with *Desktop development with C++*).
 
 ```
@@ -181,7 +181,7 @@ You get two programs in `target/release/`: `appemulon-launcher` (the window with
 On Linux (Ubuntu 24.04 or similar), install the build dependencies first:
 
 ```
-sudo apt install cmake ninja-build libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+sudo apt install build-essential pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
   libxrandr-dev libxi-dev libegl1-mesa-dev libgles2-mesa-dev libgtk-3-dev libdbus-1-dev libudev-dev
 ```
 
@@ -311,7 +311,7 @@ The code is in `crates/`:
 | Folder | What it does |
 | --- | --- |
 | `appemulon-macho` | Reads app files |
-| `appemulon-cpu` | Runs the app's processor code |
+| `appemulon-cpu` | Runs the app's ARMv7 code: a recompiler for x86-64 and ARM64 computers, and an interpreter everywhere else |
 | `appemulon-runtime` | Recreates the system libraries apps expect |
 | `appemulon-host` | Window, graphics, sound and input on your PC |
 | `appemulon` | The launcher and the `appemulon` command |
@@ -338,11 +338,8 @@ describe compatibility.
 ### Licenses
 
 - **AppEmulon's own source code** is under the [MIT license](LICENSE).
-- **The programs you build** (`appemulon` and `appemulon-launcher`) include the [Unicorn](https://www.unicorn-engine.org)
-  processor emulator, which is under the GNU General Public License version 2. A built copy of AppEmulon as a whole
-  is therefore covered by the [GPL-2.0](third_party/unicorn-engine-sys/COPYING). If you share builds, share them
-  with their source code and include `LICENSE`, `third_party/unicorn-engine-sys/COPYING` and the font licenses
-  below.
+- **The programs you build** (`appemulon` and `appemulon-launcher`) contain that code and the libraries below. If you
+  share builds, include `LICENSE` and the font licenses.
 - **Launcher fonts**: Inter, Orbitron and Space Mono, under the SIL Open Font License
   ([Inter](crates/appemulon/assets/OFL-Inter.txt), [Orbitron](crates/appemulon/assets/OFL-Orbitron.txt),
   [Space Mono](crates/appemulon/assets/OFL-SpaceMono.txt)).

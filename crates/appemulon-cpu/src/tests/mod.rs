@@ -6,14 +6,13 @@ mod fuzz_thumb;
 mod fuzz_vfp;
 mod gen;
 mod gen_thumb;
+mod recorded;
 
 use super::*;
-use crate::watchdog::Handle;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Instant;
-use unicorn_engine::unicorn_const::HookType;
 
 const CODE: u32 = 0x1_0000;
 const DATA: u32 = 0x2_0000;
@@ -43,20 +42,20 @@ macro_rules! backends {
 }
 
 backends! {
-    shared_pages_alias_for_the_cpu_and_the_host: Unicorn, Interp, Lockstep, Jit, LockstepJit;
-    a_protected_page_faults_again_after_a_fault: Unicorn, Interp, Lockstep, Jit, LockstepJit;
-    batched_save_restore_round_trips_every_register: Unicorn, Interp, Lockstep, Jit, LockstepJit;
-    host_call_round_trip_cost: Unicorn, Interp, Lockstep, Jit, LockstepJit;
-    multi_access_instructions_never_replay_after_a_stop: Unicorn, Interp, Jit;
-    swap_and_vector_stores_never_replay_after_a_stop: Unicorn, Interp, Jit;
-    interleaved_stores_land_exactly_once: Unicorn, Interp, Jit;
-    exclusive_increments_stay_exact_across_stops: Unicorn, Interp, Jit;
-    instruction_count_stops_before_the_next_instruction: Unicorn, Interp, Lockstep, Jit, LockstepJit;
-    faulting_store_stops_before_later_stores: Unicorn, Interp, Jit;
-    watchdog_stops_a_tight_loop: Unicorn, Interp, Lockstep, Jit, LockstepJit;
-    exits_match_unicorn: Unicorn, Interp, Lockstep, Jit, LockstepJit;
-    self_modifying_code_is_seen: Unicorn, Interp, Lockstep, Jit, LockstepJit;
-    host_floats_ignore_the_guest_mode: Interp, Jit, LockstepJit;
+    shared_pages_alias_for_the_cpu_and_the_host: Interp, Jit, Lockstep;
+    a_protected_page_faults_again_after_a_fault: Interp, Jit, Lockstep;
+    batched_save_restore_round_trips_every_register: Interp, Jit, Lockstep;
+    host_call_round_trip_cost: Interp, Jit, Lockstep;
+    multi_access_instructions_never_replay_after_a_stop: Interp, Jit;
+    swap_and_vector_stores_never_replay_after_a_stop: Interp, Jit;
+    interleaved_stores_land_exactly_once: Interp, Jit;
+    exclusive_increments_stay_exact_across_stops: Interp, Jit;
+    instruction_count_stops_before_the_next_instruction: Interp, Jit, Lockstep;
+    faulting_store_stops_before_later_stores: Interp, Jit;
+    watchdog_stops_a_tight_loop: Interp, Jit, Lockstep;
+    exits_report_their_cause: Interp, Jit, Lockstep;
+    self_modifying_code_is_seen: Interp, Jit, Lockstep;
+    host_floats_ignore_the_guest_mode: Interp, Jit, Lockstep;
 }
 
 mod thumb;
@@ -77,24 +76,6 @@ impl Probe {
         let (c, s) = (count.clone(), stop_at.clone());
         let flag = cpu.stop.clone();
         match &mut cpu.engine {
-            Engine::Unicorn(u) => {
-                u.uc.add_mem_hook(HookType::MEM_READ | HookType::MEM_WRITE, 1, 0, move |uc, _kind, _addr, _size, _value| {
-                    c.set(c.get() + 1);
-                    if s.get() != 0 && c.get() == s.get() {
-                        let h = Handle(uc.get_handle());
-                        std::thread::scope(|scope| {
-                            scope.spawn(move || {
-                                let h = h;
-                                unsafe {
-                                    unicorn_engine_sys::uc_emu_stop(h.0);
-                                }
-                            });
-                        });
-                    }
-                    true
-                })
-                .unwrap();
-            }
             Engine::Interp(i) => {
                 i.interp.mem.on_access = Some(Box::new(move || {
                     c.set(c.get() + 1);
@@ -117,7 +98,6 @@ impl Probe {
                     }
                 }));
             }
-            Engine::Lockstep(_) => panic!("the probe needs direct access to one backend"),
         }
         Probe { cpu, count, stop_at, _serial: serial }
     }
@@ -126,20 +106,14 @@ impl Probe {
         for (i, w) in words.iter().enumerate() {
             self.cpu.mem_mut().write_u32(at + i as u32 * 4, *w);
         }
-        self.cpu.invalidate_code(at, words.len() as u32 * 4).unwrap();
+        self.cpu.invalidate_code(at, words.len() as u32 * 4);
     }
 
     fn go(&mut self) -> RunExit {
         self.cpu.stop.store(false, std::sync::atomic::Ordering::Relaxed);
         match &mut self.cpu.engine {
-            Engine::Unicorn(u) => {
-                u.begin_run();
-                let res = u.emu(0);
-                u.exit_of(&self.cpu.mem, res, true)
-            }
             Engine::Interp(i) => i.run(u64::MAX, &self.cpu.stop),
             Engine::Jit(j) => j.run(&self.cpu.stop),
-            Engine::Lockstep(_) => panic!("the probe needs direct access to one backend"),
         }
     }
 
@@ -217,10 +191,10 @@ fn shared_pages_alias_for_the_cpu_and_the_host(backend: Backend) {
     let mut cpu = Cpu::with_backend(backend).unwrap();
     let src = 0x30000;
     let dst = src + 2 * PAGE_SIZE;
-    cpu.share_pages(dst, src, 2 * PAGE_SIZE).unwrap();
+    cpu.share_pages(dst, src, 2 * PAGE_SIZE);
     assert_eq!(cpu.shared_pages(), vec![(dst >> PAGE_SHIFT, src >> PAGE_SHIFT), ((dst >> PAGE_SHIFT) + 1, (src >> PAGE_SHIFT) + 1)]);
     put(&mut cpu, CODE, &[0xE580_1000, 0xE593_2000, SVC0]);
-    cpu.invalidate_code(CODE, 12).unwrap();
+    cpu.invalidate_code(CODE, 12);
     cpu.mem_mut().write_u32(dst + 8, 0x1234);
     cpu.set_reg(0, dst + 4);
     cpu.set_reg(1, 0xabcd);
@@ -248,7 +222,7 @@ fn shared_pages_alias_for_the_cpu_and_the_host(backend: Backend) {
     cpu.set_pc_with_thumb(CODE);
     assert_eq!(cpu.run_for(0), RunExit::Svc(0));
     cpu.mem_mut().write_u32(src + 16, 77);
-    cpu.release_pages(src, PAGE_SIZE).unwrap();
+    cpu.release_pages(src, PAGE_SIZE);
     assert_eq!(cpu.mem().read_u32(dst + 16), 77);
     cpu.mem_mut().write_u32(src + 16, 78);
     assert_eq!(cpu.mem().read_u32(dst + 16), 77);
@@ -258,7 +232,7 @@ fn shared_pages_alias_for_the_cpu_and_the_host(backend: Backend) {
     cpu.set_pc_with_thumb(CODE);
     assert_eq!(cpu.run_for(0), RunExit::Svc(0));
     assert_eq!((cpu.mem().read_u32(dst + 16), cpu.mem().read_u32(src + 16)), (79, 78));
-    cpu.release_pages(dst, 2 * PAGE_SIZE).unwrap();
+    cpu.release_pages(dst, 2 * PAGE_SIZE);
     assert!(cpu.shared_pages().is_empty());
     cpu.mem_mut().write_u32(src + PAGE_SIZE, 5);
     assert_ne!(cpu.mem().read_u32(dst + PAGE_SIZE), 5);
@@ -268,7 +242,7 @@ fn a_protected_page_faults_again_after_a_fault(backend: Backend) {
     let _serial = serial();
     let mut cpu = Cpu::with_backend(backend).unwrap();
     put(&mut cpu, CODE, &[0xE590_1000, 0xE590_2004, SVC0]);
-    cpu.invalidate_code(CODE, 12).unwrap();
+    cpu.invalidate_code(CODE, 12);
     cpu.set_reg(0, DATA);
     cpu.set_pc_with_thumb(CODE);
     assert_eq!(cpu.run_for(0), RunExit::Svc(0));
@@ -318,7 +292,7 @@ fn host_call_round_trip_cost(backend: Backend) {
     for (i, w) in [0xEF00_0001u32, 0xEAFF_FFFD].iter().enumerate() {
         cpu.mem_mut().write_u32(CODE + i as u32 * 4, *w);
     }
-    cpu.invalidate_code(CODE, 8).unwrap();
+    cpu.invalidate_code(CODE, 8);
     cpu.set_pc_with_thumb(CODE);
     let untimed = round_trip_ns(&mut cpu, N, &|c| c.run());
     let sliced = round_trip_ns(&mut cpu, N, &|c| c.run_for(10_000));
@@ -498,7 +472,7 @@ fn instruction_count_stops_before_the_next_instruction(backend: Backend) {
     let mut code = vec![0xE280_0001u32; 64];
     code.push(SVC0);
     put(&mut cpu, CODE, &code);
-    cpu.invalidate_code(CODE, code.len() as u32 * 4).unwrap();
+    cpu.invalidate_code(CODE, code.len() as u32 * 4);
     for n in [1usize, 5, 37, 63] {
         cpu.set_reg(0, 0);
         cpu.set_pc_with_thumb(CODE);
@@ -529,7 +503,7 @@ fn watchdog_stops_a_tight_loop(backend: Backend) {
     let _serial = serial();
     let mut cpu = Cpu::with_backend(backend).unwrap();
     put(&mut cpu, CODE, &[0xE280_0001, 0xEAFF_FFFD]);
-    cpu.invalidate_code(CODE, 8).unwrap();
+    cpu.invalidate_code(CODE, 8);
     cpu.set_reg(0, 0);
     cpu.set_pc_with_thumb(CODE);
     let t0 = Instant::now();
@@ -543,7 +517,7 @@ fn watchdog_stops_a_tight_loop(backend: Backend) {
     cpu.set_tick(None);
 }
 
-fn exits_match_unicorn(backend: Backend) {
+fn exits_report_their_cause(backend: Backend) {
     let _serial = serial();
     let cases: &[(u32, u32, RunExit, u32, Option<(bool, u64)>)] = &[
         (0xE7F0_00F0, DATA, RunExit::Fault(format!("INSN_INVALID at pc {CODE:#x}")), CODE, None),
@@ -603,7 +577,7 @@ fn host_floats_ignore_the_guest_mode(backend: Backend) {
     for (i, w) in [0xeec0_0a81, 0xe594_1000, 0xeec0_1a81, SVC0].into_iter().enumerate() {
         cpu.mem_mut().write_u32(CODE + 4 * i as u32, w);
     }
-    cpu.invalidate_code(CODE, 16).unwrap();
+    cpu.invalidate_code(CODE, 16);
     for mode in [0x0040_0000, 0x0080_0000, 0x00c0_0000, 0x0100_0000, 0x03c0_0000] {
         for base in [DATA, DATA + PAGE_SIZE - 2] {
             cpu.set_fpscr(mode);

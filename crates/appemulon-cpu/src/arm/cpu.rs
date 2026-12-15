@@ -2,7 +2,7 @@ use super::interp::{Interp, Stop};
 use super::mem::GuestMem;
 use super::state::{CPSR_T, FPSCR_MASK};
 use crate::core::Core;
-use crate::{CpuError, CpuState, Memory, RunExit};
+use crate::{CpuState, Memory, RunExit};
 use std::cell::Cell;
 use std::sync::atomic::AtomicBool;
 
@@ -38,10 +38,6 @@ impl InterpCpu {
         let (exit, fault) = stop_exit(s, self.interp.st.r[15]);
         self.fault.set(fault);
         exit
-    }
-
-    pub(crate) fn set_fault(&self, f: Option<(bool, u64)>) {
-        self.fault.set(f);
     }
 }
 
@@ -101,24 +97,21 @@ impl Core for InterpCpu {
         self.interp.mem.protect(addr, size, prot & 7)
     }
 
-    fn remap(&mut self, mem: &mut Memory, pages: &[u32]) -> Result<(), CpuError> {
+    fn remap(&mut self, mem: &mut Memory, pages: &[u32]) {
         self.interp.mem.remap(mem, pages);
         self.interp.flush();
-        Ok(())
     }
 
-    fn invalidate_code(&mut self, addr: u32, len: u32) -> Result<(), CpuError> {
+    fn invalidate_code(&mut self, addr: u32, len: u32) {
         self.interp.invalidate(addr, len);
-        Ok(())
     }
 
     fn take_fault(&self) -> Option<(bool, u64)> {
         self.fault.take()
     }
 
-    fn enable_profile(&mut self) -> Result<(), CpuError> {
+    fn enable_profile(&mut self) {
         self.interp.enable_profile();
-        Ok(())
     }
 
     fn profile_top(&self, n: usize) -> Vec<(u32, u64)> {

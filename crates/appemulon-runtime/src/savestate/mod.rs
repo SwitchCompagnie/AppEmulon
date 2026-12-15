@@ -407,7 +407,7 @@ fn load_into(m: &mut Machine, path: &Path) -> Result<(), String> {
     let gl_bytes = get_bytes(&mut z, 1 << 34)?;
     let snap: gl::GlSnapshot = serial::decode(&gl_bytes)?;
     drop(gl_bytes);
-    m.cpu.set_shared_pages(&[]).map_err(|e| format!("the shared pages could not be reset: {e}"))?;
+    m.cpu.set_shared_pages(&[]);
     let fresh = ranges(image_end(m), m.data_bump, m.heap.high_water(), thread::stack_extent(m));
     let saved = ranges(image_end(m), core.data_bump, core.heap.high_water(), core.stack_extent);
     for (a, b) in fresh.iter().chain(saved.iter()) {
@@ -451,7 +451,7 @@ fn load_into(m: &mut Machine, path: &Path) -> Result<(), String> {
     }
     drop(snap);
     let shared = m.fw.libc.mach.shared.clone();
-    m.cpu.set_shared_pages(&shared).map_err(|e| format!("the shared pages could not be restored: {e}"))?;
+    m.cpu.set_shared_pages(&shared);
     for (s, e, p) in m.fw.libc.mach.applied.clone() {
         if !m.cpu.protect(s, e - s, p) {
             return Err(format!("the page protection of {s:#x}..{e:#x} could not be restored"));

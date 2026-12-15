@@ -1,9 +1,22 @@
 pub(super) mod harness;
 
 use super::gen::Rng;
+use super::recorded::Record;
 use harness::{run, Case};
 
 const CLASSES: &[&str] = &["vfp-arith", "vfp-extension", "vfp-transfer", "vfp-system", "vfp-scalar", "vfp-load-store", "vfp-multiple", "vfp-pair", "vfp-random"];
+
+const RECORDED: &[Record] = &[
+    ("vfp-arith", 33251, 0xaab5a00102de047a),
+    ("vfp-extension", 33358, 0x01cd80aae31d0430),
+    ("vfp-load-store", 33519, 0xd757ced12492281d),
+    ("vfp-multiple", 33458, 0x149b2e005d866f26),
+    ("vfp-pair", 33366, 0x6cca4e470a0cae68),
+    ("vfp-random", 33372, 0x66357ffffdce00af),
+    ("vfp-scalar", 33285, 0x672d75f0c95ffa56),
+    ("vfp-system", 31958, 0xc820549fdb402725),
+    ("vfp-transfer", 33329, 0x27fcb49abf58dd96),
+];
 
 fn cond(rng: &mut Rng) -> u32 {
     if rng.chance(3, 4) {
@@ -81,7 +94,6 @@ pub(super) fn generate(rng: &mut Rng) -> Case {
 }
 
 #[test]
-#[cfg_attr(target_arch = "aarch64", ignore = "Unicorn reports other inexact flags on ARM64 hosts")]
-fn random_vfp_instructions_match_unicorn() {
-    run("fuzz_vfp", 0x0f10_a7f0_5eed_0001, CLASSES, true, generate);
+fn random_vfp_instructions_keep_their_recorded_results() {
+    run(0x0f10_a7f0_5eed_0001, true, generate, RECORDED);
 }

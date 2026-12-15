@@ -95,7 +95,7 @@ fn write_block(cpu: &mut Cpu, rng: &mut Rng, f: &Family) -> Vec<Instr> {
     }
     let end = if f.thumb { 0xdf00_df00 } else { SVC0 };
     cpu.mem_mut().write_u32(at, end);
-    cpu.invalidate_code(SLOT & !0xfff, 0x1000).unwrap();
+    cpu.invalidate_code(SLOT & !0xfff, 0x1000);
     out
 }
 
@@ -127,7 +127,7 @@ fn run(f: &Family) {
     let cases = env_u64("APPEMULON_FUZZ_CASES", 300_000);
     let seed = env_u64("APPEMULON_FUZZ_SEED", 0) ^ f.seed;
     let mut rng = Rng::new(seed);
-    let mut cpu = Cpu::with_backend(Backend::LockstepJit).unwrap();
+    let mut cpu = Cpu::with_backend(Backend::Lockstep).unwrap();
     cpu.set_thread_register(0x1234_5678);
     assert!(cpu.protect(READ_ONLY_PAGE, PAGE_SIZE, 1));
     assert!(cpu.protect(NO_ACCESS_PAGE, PAGE_SIZE, 0));

@@ -1,19 +1,71 @@
-use super::gen::{instruction, Rng, CLASSES};
+use super::gen::{instruction, Rng};
+use super::recorded::{Record, Recorder};
 use super::*;
 use crate::arm::decode::{decode, DecodeCtx};
 use crate::arm::ir::{Hint, Op, SysReg};
-use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 const SLOT: u32 = CODE + 0x800;
 pub(super) const DATA_BASE: u32 = 0x20000;
 pub(super) const DATA_SIZE: u32 = 0x8000;
-const DATA_MID: u32 = DATA_BASE + DATA_SIZE / 2;
+pub(super) const DATA_MID: u32 = DATA_BASE + DATA_SIZE / 2;
 pub(super) const STATE_CPSR: u32 = 0xf80f_0000;
 pub(super) const MAX_REPORTED: usize = 40;
+pub(super) const CASES: u64 = 300_000;
 pub(super) const READ_ONLY_PAGE: u32 = DATA_MID + 0x1000;
 pub(super) const NO_ACCESS_PAGE: u32 = DATA_MID - 0x2000;
+
+const RECORDED: &[Record] = &[
+    ("alu-imm", 5611, 0x477cb0262afacc40),
+    ("alu-reg", 5800, 0x902a247cd9f3222b),
+    ("alu-reg-shift", 6001, 0x4667cbf818e5d56d),
+    ("barriers", 5912, 0x9a6e0edbf6b68c86),
+    ("bfi-bfc", 6194, 0x65194601e91b5901),
+    ("bitfield", 6252, 0xff15ca15fa0398f8),
+    ("block", 3025, 0x495b2b333472de52),
+    ("block-plain", 6087, 0x1215f8b1061c32fe),
+    ("blx-imm", 6250, 0x92734dcad17888e3),
+    ("branch", 6227, 0x2adb6482ae1b0c7c),
+    ("bx-clz", 6144, 0x183a40c7f7721653),
+    ("clrex", 6127, 0xaeceead43103141b),
+    ("coprocessor", 866, 0xe37c3de5da4ee92c),
+    ("coprocessor-reg", 795, 0x7e9720e90947d23c),
+    ("cp15-barrier", 1466, 0x482708a8b1f97c45),
+    ("divide", 6096, 0x2cc401ab4e218fe1),
+    ("dual", 6182, 0xafb19070fcbab0e5),
+    ("exclusive", 6206, 0xa29ffe3dd0da9d78),
+    ("exclusive-loose", 6229, 0x977dfb0f9b78a43f),
+    ("extend", 6096, 0x4623125c9c998754),
+    ("extra-load-store", 5998, 0x992e99f69b917e14),
+    ("half-multiply", 4777, 0x24b98da92d709098),
+    ("halfword", 6140, 0xec1dbac10fa91110),
+    ("hint", 6022, 0x58dd097c207d4517),
+    ("load-store-imm", 6061, 0x822de54f89ff3a98),
+    ("load-store-reg", 6208, 0x992808a5a74c087f),
+    ("misc", 5440, 0x2ac795deccdcc36f),
+    ("misc-uncond", 6117, 0xd4c04ff48fca0f63),
+    ("movw-movt", 6158, 0x705e119ee116d78f),
+    ("mrs", 3108, 0x0f1f59e8aa7143b7),
+    ("msr-imm-hint", 787, 0x8eb1a35ab2ac373d),
+    ("msr-reg", 775, 0x99cfbda866bd6187),
+    ("multiply", 6061, 0x914e7bd72fdce89c),
+    ("multiply-long", 6170, 0x21c299a7f39c74c0),
+    ("pack-saturate-reverse", 6147, 0x63ac0042a1183035),
+    ("parallel", 6134, 0x569273c9953fee2d),
+    ("preload", 6048, 0x73fc99c0e8242a97),
+    ("random", 4761, 0x3fd3c1331072b3fa),
+    ("random-uncond", 5293, 0xab97802f49ac845c),
+    ("saturating-add", 6076, 0x7b863957abe9c3ab),
+    ("signed-multiply", 6082, 0x07c9fe30c9232685),
+    ("svc", 6112, 0x9746334055b33acf),
+    ("swap", 6160, 0xf9b2f25d341110f2),
+    ("tls", 5804, 0x6f160553509c9fb1),
+    ("tls-rw", 5884, 0xf0a915363fa764fb),
+    ("udf", 6150, 0x5ad3bba5d80507ef),
+    ("usad8", 5972, 0xd3610702b5903000),
+    ("vfp-load-store", 6049, 0x2f9ff7c6dc265e36),
+    ("vfp-status", 6113, 0xfb6585d5a5364a34),
+];
 
 pub(super) fn env_u64(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
@@ -61,17 +113,6 @@ fn skipped(w: u32, op: &Op) -> bool {
     matches!(op, Op::Unsupported | Op::Hint(Hint::Wfe) | Op::Hint(Hint::Wfi) | Op::SetEnd { big: true }) || privileged(w, op)
 }
 
-struct Side {
-    cpu: Cpu,
-    writes: Rc<RefCell<Vec<(u32, u32)>>>,
-}
-
-fn setup(cpu: &mut Cpu, word: u32, state: &CpuState) {
-    cpu.mem_mut().write_u32(SLOT, word);
-    cpu.invalidate_code(SLOT & !0xfff, 0x1000).unwrap();
-    cpu.restore(state);
-}
-
 pub(super) fn describe(s: &CpuState) -> String {
     let mut out = String::new();
     for (i, r) in s.regs.iter().enumerate() {
@@ -81,65 +122,27 @@ pub(super) fn describe(s: &CpuState) -> String {
     out
 }
 
-pub(super) fn normalise(exit: RunExit, fault: Option<(bool, u64)>, pc: u32) -> (RunExit, Option<(bool, u64)>) {
-    match &exit {
-        RunExit::Fault(m) if m.starts_with("FETCH_") && m.contains(&format!("at pc {pc:#x}:")) => (RunExit::Timeout, None),
-        _ => (exit, fault),
-    }
-}
-
 #[test]
-#[cfg_attr(target_arch = "aarch64", ignore = "Unicorn emits an undefined vector instruction on ARM64 hosts")]
-fn random_arm_instructions_match_unicorn() {
+fn random_arm_instructions_keep_their_recorded_results() {
     let _serial = serial();
-    let cases = env_u64("APPEMULON_FUZZ_CASES", 300_000);
-    let seed = env_u64("APPEMULON_FUZZ_SEED", 0x00c0_ffee_1234_5678);
-    let mut rng = Rng::new(seed);
-    let mut unicorn = Side { cpu: Cpu::with_backend(Backend::Unicorn).unwrap(), writes: Rc::new(RefCell::new(Vec::new())) };
-    let log = unicorn.writes.clone();
-    match &mut unicorn.cpu.engine {
-        Engine::Unicorn(u) => {
-            u.uc.add_mem_hook(HookType::MEM_WRITE, 1, 0, move |_uc, _kind, addr, size, _value| {
-                log.borrow_mut().push((addr as u32, size as u32));
-                true
-            })
-            .unwrap();
-        }
-        _ => unreachable!(),
-    }
-    let mut interp = Cpu::with_backend(Backend::Interp).unwrap();
-    let mut jit = jit_cpu();
-    let mut jit_failures: Vec<String> = Vec::new();
-    let fill: Vec<u32> = (0..0x400).map(|i| 0xEF00_0000 | (0x100 + i)).collect();
-    for cpu in [&mut unicorn.cpu, &mut interp, &mut jit] {
-        put(cpu, CODE, &fill);
-        cpu.set_thread_register(0x1234_5678);
-        assert!(cpu.protect(READ_ONLY_PAGE, PAGE_SIZE, 1));
-        assert!(cpu.protect(NO_ACCESS_PAGE, PAGE_SIZE, 0));
-    }
-    let mut ran: HashMap<&'static str, (u64, u64)> = HashMap::new();
-    let mut failures: Vec<String> = Vec::new();
-    let mut checked = 0u64;
-    let mut diverged = 0u64;
+    let mut rng = Rng::new(0x00c0_ffee_1234_5678);
+    let fill: Vec<u32> = (0..0x400).map(|i| SVC0 | (0x100 + i)).collect();
+    let mut rec = Recorder::new(&fill);
+    rec.each(|cpu| cpu.set_thread_register(0x1234_5678));
     let mut data = vec![0u8; DATA_SIZE as usize];
-    for case in 0..cases {
+    for case in 0..CASES {
         if case % 512 == 0 {
             for b in data.iter_mut() {
                 *b = rng.u32() as u8;
             }
-            unicorn.cpu.mem_mut().write_bytes(DATA_BASE, &data);
-            interp.mem_mut().write_bytes(DATA_BASE, &data);
-            jit.mem_mut().write_bytes(DATA_BASE, &data);
+            rec.fill(&data);
         }
         let (class, word) = instruction(&mut rng);
         let instr = decode(word, &DecodeCtx { pc: SLOT, thumb: false, in_it: false, last_in_it: false });
-        let entry = ran.entry(class.name).or_default();
         if skipped(word, &instr.op) {
-            entry.1 += 1;
             continue;
         }
-        entry.0 += 1;
-        let mut state = unicorn.cpu.save();
+        let mut state = rec.state();
         for r in 0..15 {
             state.regs[r] = register_value(&mut rng);
         }
@@ -149,80 +152,14 @@ fn random_arm_instructions_match_unicorn() {
         for d in state.d.iter_mut() {
             *d = rng.next();
         }
-        setup(&mut unicorn.cpu, word, &state);
-        setup(&mut interp, word, &state);
-        setup(&mut jit, word, &state);
-        if let Err(e) = jit_step(&mut jit, &state) {
-            if jit_failures.len() < MAX_REPORTED {
-                jit_failures.push(format!("case {case} {word:#010x} `{instr}`: {e}"));
-            }
-        }
-        unicorn.writes.borrow_mut().clear();
-        let uexit = unicorn.cpu.run_steps(1);
-        let ufault = unicorn.cpu.take_fault();
-        let mut old: BTreeMap<u32, u8> = BTreeMap::new();
-        for &(addr, size) in unicorn.writes.borrow().iter() {
-            for i in 0..size {
-                let a = addr.wrapping_add(i);
-                if interp.mem().is_valid(a, 1) {
-                    old.entry(a).or_insert(interp.mem().read_u8(a));
-                }
-            }
-        }
-        if let Engine::Interp(i) = &mut interp.engine {
-            i.interp.mem.start_journal();
-        }
-        let iexit = interp.run_steps(1);
-        let ifault = interp.take_fault();
-        if let Engine::Interp(i) = &mut interp.engine {
-            for &(a, b) in i.interp.mem.journal() {
-                old.entry(a).or_insert(b);
-            }
-            i.interp.mem.stop_journal();
-        }
-        let (u, i) = (unicorn.cpu.save(), interp.save());
-        let mut diff = String::new();
-        let (uexit, ufault) = normalise(uexit, ufault, u.regs[15]);
-        let same_fault = ufault.is_some() && uexit == iexit && ufault == ifault;
-        if uexit != iexit || ufault != ifault {
-            let _ = write!(diff, "exit: unicorn {uexit:?} {ufault:?}, interp {iexit:?} {ifault:?}; ");
-        }
-        for r in 0..16 {
-            if u.regs[r] != i.regs[r] {
-                let _ = write!(diff, "r{r}: unicorn {:#x} interp {:#x}; ", u.regs[r], i.regs[r]);
-            }
-        }
-        if u.cpsr != i.cpsr {
-            let _ = write!(diff, "cpsr: unicorn {:#010x} interp {:#010x}; ", u.cpsr, i.cpsr);
-        }
-        if u.fpscr != i.fpscr {
-            let _ = write!(diff, "fpscr: unicorn {:#010x} interp {:#010x}; ", u.fpscr, i.fpscr);
-        }
-        for d in 0..32 {
-            if u.d[d] != i.d[d] {
-                let _ = write!(diff, "d{d}: unicorn {:#x} interp {:#x}; ", u.d[d], i.d[d]);
-            }
-        }
-        for (&a, &b) in &old {
-            let (x, y) = (unicorn.cpu.mem().read_u8(a), interp.mem().read_u8(a));
-            if x != y && !same_fault {
-                let _ = write!(diff, "mem {a:#x}: unicorn {x:#04x} interp {y:#04x}; ");
-            }
-            unicorn.cpu.mem_mut().write_u8(a, b);
-            interp.mem_mut().write_u8(a, b);
-            jit.mem_mut().write_u8(a, b);
-        }
-        checked += 1;
-        if !diff.is_empty() {
-            diverged += 1;
-        }
-        if !diff.is_empty() && failures.len() < MAX_REPORTED {
-            failures.push(format!("case {case} [{}] {word:#010x} `{instr}`: {}\n    before: {}", class.name, diff.trim_end_matches("; "), describe(&state)));
-        }
+        rec.each(|cpu| {
+            cpu.mem_mut().write_u32(SLOT, word);
+            cpu.invalidate_code(SLOT & !0xfff, 0x1000);
+        });
+        rec.restore(&state);
+        let step = rec.step(|| format!("case {case} [{}] {word:#010x} `{instr}`", class.name));
+        rec.record(class.name, &step);
+        rec.rewind();
     }
-    let mut cover: Vec<String> = CLASSES.iter().map(|c| format!("{} {}/{}", c.name, ran.get(c.name).map_or(0, |e| e.0), ran.get(c.name).map_or(0, |e| e.0 + e.1))).collect();
-    cover.sort();
-    eprintln!("fuzz: {checked} of {cases} cases compared (seed {seed:#x}); per class run/generated: {}", cover.join(", "));
-    assert!(jit_failures.is_empty(), "{} jit divergences from the interpreter:\n{}", jit_failures.len(), jit_failures.join("\n"));
-    assert!(failures.is_empty(), "{diverged} divergences from unicorn:\n{}", failures.join("\n"));
+    rec.finish(RECORDED);
 }
