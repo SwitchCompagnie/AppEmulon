@@ -54,6 +54,8 @@ pub struct MovieData {
     load_failed: bool,
     #[serde(default)]
     preload_pending: bool,
+    #[serde(default)]
+    stage: Id,
 }
 
 fn airplay_default() -> bool {
@@ -94,6 +96,7 @@ fn movie(m: &mut Machine, this: Id) -> &mut MovieData {
                 media_types: 0,
                 load_failed: false,
                 preload_pending: false,
+                stage: NIL,
             },
         );
     }
@@ -362,6 +365,7 @@ fn present(m: &mut Machine, this: Id) {
         return;
     }
     let v = ensure_view(m, this);
+    drop_abandoned_stage(m, this);
     if crate::uikit::view::window_of(m, v) != NIL {
         return;
     }
@@ -379,10 +383,14 @@ fn present(m: &mut Machine, this: Id) {
     let (w, h) = if matches!(orientation, 3 | 4) { (b.h, b.w) } else { (b.w, b.h) };
     msg(m, v, "setTransform:", &[1f32.to_bits(), 0, 0, 1f32.to_bits(), 0, 0]);
     msg(m, v, "setFrame:", &rect_words(0.0, 0.0, w, h));
-    msg(m, v, "setCenter:", &[(b.w / 2.0).to_bits(), (b.h / 2.0).to_bits()]);
+    let stage = msg_class(m, "UIView", "alloc", &[]);
+    let stage = msg(m, stage, "initWithFrame:", &rect_words(0.0, 0.0, w, h));
+    msg(m, stage, "setCenter:", &[(b.w / 2.0).to_bits(), (b.h / 2.0).to_bits()]);
     let (sin, cos) = angle.sin_cos();
-    msg(m, v, "setTransform:", &[cos.to_bits(), sin.to_bits(), (-sin).to_bits(), cos.to_bits(), 0, 0]);
-    msg(m, win, "addSubview:", &[v]);
+    msg(m, stage, "setTransform:", &[cos.to_bits(), sin.to_bits(), (-sin).to_bits(), cos.to_bits(), 0, 0]);
+    msg(m, stage, "addSubview:", &[v]);
+    msg(m, win, "addSubview:", &[stage]);
+    movie(m, this).stage = stage;
     movie(m, this).presented = true;
     let device = m.fw.uikit.device_orientation;
     if matches!(orientation, 3 | 4) && !matches!(device, 3 | 4) {
@@ -419,10 +427,32 @@ fn fullscreen_orientation(m: &Machine) -> i32 {
     }
 }
 
+fn on_stage(m: &mut Machine, this: Id) -> bool {
+    let (v, stage) = (movie(m, this).view, movie(m, this).stage);
+    stage != NIL && msg(m, v, "superview", &[]) == stage
+}
+
+fn drop_stage(m: &mut Machine, this: Id) {
+    let stage = std::mem::replace(&mut movie(m, this).stage, NIL);
+    if stage != NIL {
+        msg(m, stage, "removeFromSuperview", &[]);
+        objc::release(m, stage);
+    }
+}
+
+fn drop_abandoned_stage(m: &mut Machine, this: Id) {
+    if movie(m, this).stage != NIL && !on_stage(m, this) {
+        drop_stage(m, this);
+    }
+}
+
 fn dismiss(m: &mut Machine, this: Id) {
     if std::mem::replace(&mut movie(m, this).presented, false) {
-        let v = movie(m, this).view;
-        msg(m, v, "removeFromSuperview", &[]);
+        if on_stage(m, this) {
+            let v = movie(m, this).view;
+            msg(m, v, "removeFromSuperview", &[]);
+        }
+        drop_stage(m, this);
         if let Some(o) = movie(m, this).restore_orientation.take() {
             crate::uikit::set_device_orientation(m, o);
         }
@@ -518,6 +548,7 @@ fn tick_one(m: &mut Machine, this: Id) {
     };
     let end_time = movie(m, this).end_time;
     let view = content_view(m, this);
+    drop_abandoned_stage(m, this);
     let Some(mut p) = movie(m, this).playback.take() else { return };
     let mut fresh = false;
     if let Some(v) = p.video.as_mut() {
@@ -959,6 +990,7 @@ fn cancel_thumbnails(m: &mut Machine) {
 fn dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     release_playback(m, this);
+    drop_stage(m, this);
     if let Some(d) = m.objc.host::<MovieData>(this) {
         let all = [d.url, d.view, d.background, d.content];
         crate::foundation::util::release_all(m, &all);
@@ -1032,7 +1064,8 @@ ClassTemplate { name: "MPVideoView", superclass: Some("UIView"), class_methods: 
 
 #[cfg(test)]
 mod tests {
-    use super::movie;
+    use super::{drop_abandoned_stage, movie, rect_words};
+    use crate::objc::Id;
     use crate::testbench::Bench;
 
     #[test]
@@ -1132,6 +1165,37 @@ mod tests {
         assert_eq!(content, movie(&mut b.m, p).content);
         assert_eq!(b.msg(content, "isUserInteractionEnabled", &[]) & 0xff, 0);
         assert_eq!(b.msg(subs, "objectAtIndex:", &[2]), overlay);
+    }
+
+    #[test]
+    fn a_full_screen_movie_view_moved_by_the_app_is_not_rotated_twice() {
+        let mut b = Bench::new();
+        let screen = crate::uikit::screen_bounds();
+        b.m.fw.uikit.application = b.class_msg("UIApplication", "new", &[]);
+        let window = b.class_msg("UIWindow", "alloc", &[]);
+        let window = b.msg(window, "initWithFrame:", &rect_words(0.0, 0.0, screen.w, screen.h));
+        b.msg(window, "makeKeyAndVisible", &[]);
+        let p = b.class_msg("MPMoviePlayerController", "new", &[]);
+        b.msg(p, "setOrientation:animated:", &[3, 0]);
+        b.msg(p, "setFullscreen:", &[1]);
+        let v = b.msg(p, "view", &[]);
+        let stage = b.msg(v, "superview", &[]);
+        assert_eq!(b.msg(stage, "superview", &[]), window);
+        let angle = crate::uikit::orientation_angle(3);
+        let rotation = |b: &mut Bench, v: Id| {
+            let t = crate::uikit::view::view_data(&b.m, v).expect("view").transform;
+            (t.a, t.b)
+        };
+        assert_eq!(rotation(&mut b, stage), (angle.cos(), angle.sin()));
+        assert_eq!(rotation(&mut b, v), (1.0, 0.0));
+        let host = b.class_msg("UIView", "new", &[]);
+        b.msg(window, "addSubview:", &[host]);
+        b.msg(host, "addSubview:", &[v]);
+        drop_abandoned_stage(&mut b.m, p);
+        let subs = b.msg(window, "subviews", &[]);
+        assert_eq!(b.msg(subs, "count", &[]), 1);
+        b.msg(p, "setFullscreen:", &[0]);
+        assert_eq!(b.msg(v, "superview", &[]), host);
     }
 
     #[test]
