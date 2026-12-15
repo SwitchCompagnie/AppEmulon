@@ -1,4 +1,5 @@
-use super::{front, Jit};
+use super::host::Host;
+use super::{front, Jit, Native};
 use crate::arm::interp::Stop;
 use crate::arm::state::ArmState;
 use std::collections::BTreeMap;
@@ -56,13 +57,18 @@ impl Checker {
         Checker { log: vec![[0; 2]; LOG_ENTRIES], never: AtomicBool::new(false), blocks: 0, insns: 0, last_report: Instant::now() }
     }
 
+    #[cfg(test)]
+    pub(crate) fn checked(&self) -> (u64, u64) {
+        (self.blocks, self.insns)
+    }
+
     fn summary(&self) -> String {
         format!("{} blocks, {} instructions checked", self.blocks, self.insns)
     }
 
     fn listing(jit: &Jit, st: &ArmState) -> String {
         let mut s = String::new();
-        if let Ok(b) = front::build(&jit.interp.mem, st.r[15], st.thumb, st.it, jit.opts.limit) {
+        if let Ok(b) = front::build(&jit.interp.mem, st.r[15], st.thumb, st.it, jit.opts.limit, Native::takes) {
             for i in &b.insns {
                 let native = if matches!(i.body, super::ir::Body::Helper) { "helper" } else { "native" };
                 let _ = write!(s, "\n  {:#010x} {} [{native}]", i.pc, i.instr);

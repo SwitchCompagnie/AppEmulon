@@ -1,12 +1,16 @@
 mod flags;
 mod lower;
+#[cfg(target_arch = "x86_64")]
 mod regalloc;
 
+#[cfg(target_arch = "aarch64")]
+pub use flags::cond_reads;
+#[cfg(target_arch = "x86_64")]
 pub use regalloc::{allocate, Alloc};
 
 use super::ir::{Block, Body, Insn};
 use crate::arm::decode::{decode, thumb_is_32bit, DecodeCtx};
-use crate::arm::ir::{Cond, Op};
+use crate::arm::ir::{Cond, NeonOp, Op};
 use crate::arm::mem::{GuestMem, MemFault};
 use crate::PAGE_SHIFT;
 
@@ -31,7 +35,7 @@ pub fn advance_it(it: u8) -> u8 {
     }
 }
 
-pub fn build(mem: &GuestMem, pc: u32, thumb: bool, it: u8, limit: usize) -> Result<Block, MemFault> {
+pub fn build(mem: &GuestMem, pc: u32, thumb: bool, it: u8, limit: usize, takes: fn(&NeonOp) -> bool) -> Result<Block, MemFault> {
     let page = pc >> PAGE_SHIFT;
     let mut b = Block { pc, thumb, it, insns: Vec::new(), end: pc };
     let mut at = pc;
@@ -51,7 +55,7 @@ pub fn build(mem: &GuestMem, pc: u32, thumb: bool, it: u8, limit: usize) -> Resu
             _ if in_it => advance_it(state),
             _ => state,
         };
-        let body = lower::lower(&instr, at, thumb);
+        let body = lower::lower(&instr, at, thumb, takes);
         let stops = match &body {
             Body::Native(u) => u.iter().any(|u| matches!(u, super::ir::Uop::Exit(_) | super::ir::Uop::CondExit { .. })),
             Body::Helper => matches!(instr.op, Op::Undefined | Op::Unsupported | Op::Bkpt { .. }),

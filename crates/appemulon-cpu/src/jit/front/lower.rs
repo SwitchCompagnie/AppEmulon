@@ -9,10 +9,11 @@ struct Lw {
     thumb: bool,
     len: u8,
     u: Vec<Uop>,
+    takes: fn(&NeonOp) -> bool,
 }
 
-pub fn lower(i: &Instr, pc: u32, thumb: bool) -> Body {
-    let mut l = Lw { pc, thumb, len: i.len, u: Vec::new() };
+pub fn lower(i: &Instr, pc: u32, thumb: bool, takes: fn(&NeonOp) -> bool) -> Body {
+    let mut l = Lw { pc, thumb, len: i.len, u: Vec::new(), takes };
     match l.op(&i.op) {
         Some(()) => Body::Native(l.u),
         None => Body::Helper,
@@ -85,8 +86,7 @@ impl Lw {
                 Some(())
             }
             Op::Movt { rd, imm } if rd != PC => {
-                self.push(Uop::Bin { op: Bin::And, d: Some(D::T(0)), a: V::R(rd), b: V::I(0xffff), f: Fl::No });
-                self.push(Uop::Bin { op: Bin::Orr, d: Some(D::R(rd)), a: V::T(0), b: V::I((imm as u32) << 16), f: Fl::No });
+                self.push(Uop::MovTop { d: rd, imm });
                 Some(())
             }
             Op::Mul { op, s, rd, rn, rm, ra } if rd != PC => {
@@ -118,7 +118,7 @@ impl Lw {
                 self.push(Uop::MulMost { sub, round, d: D::R(rd), a: self.rv(rn), b: self.rv(rm), acc });
                 Some(())
             }
-            Op::Neon(n) => self.neon(n),
+            Op::Neon(n) => self.neon(n).or_else(|| self.host_neon(n)),
             Op::Div { signed, rd, rn, rm } if rd != PC => {
                 self.push(Uop::Div { signed, d: D::R(rd), a: self.rv(rn), b: self.rv(rm) });
                 Some(())
@@ -463,6 +463,28 @@ impl Lw {
         Some(())
     }
 
+    fn stride(&mut self, rn: Reg, rm: Reg, bytes: u32) {
+        let b = match rm {
+            PC => return,
+            13 => V::I(bytes),
+            _ => self.rv(rm),
+        };
+        self.push(Uop::Bin { op: Bin::Add, d: Some(D::R(rn)), a: V::R(rn), b, f: Fl::No });
+    }
+
+    fn host_neon(&mut self, op: NeonOp) -> Option<()> {
+        if !(self.takes)(&op) {
+            return None;
+        }
+        self.push(Uop::Neon(op));
+        match op {
+            NeonOp::Elements { regs, interleave, rn, rm, .. } => self.stride(rn, rm, regs as u32 * interleave as u32 * 8),
+            NeonOp::AllLanes { size, count, rn, rm, .. } | NeonOp::Lane { size, count, rn, rm, .. } => self.stride(rn, rm, (count as u32) << size),
+            _ => {}
+        }
+        Some(())
+    }
+
     fn neon(&mut self, op: NeonOp) -> Option<()> {
         let r = |x: u8| dreg(x);
         let u = match op {
@@ -564,11 +586,7 @@ impl Lw {
                     *it = Item::Dd(r(vd + i as u8)?);
                 }
                 self.push(Uop::Multi { load, a: V::R(rn), off: 0, n: regs, items });
-                match rm {
-                    PC => {}
-                    13 => self.push(Uop::Bin { op: Bin::Add, d: Some(D::R(rn)), a: V::R(rn), b: V::I(regs as u32 * 8), f: Fl::No }),
-                    _ => self.push(Uop::Bin { op: Bin::Add, d: Some(D::R(rn)), a: V::R(rn), b: self.rv(rm), f: Fl::No }),
-                }
+                self.stride(rn, rm, regs as u32 * 8);
                 return Some(());
             }
             _ => return None,

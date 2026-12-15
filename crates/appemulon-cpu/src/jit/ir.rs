@@ -1,5 +1,5 @@
 use crate::arm::ir::vfp::VfpArith;
-use crate::arm::ir::{Cond, Instr, Reg};
+use crate::arm::ir::{Cond, Instr, NeonOp, Reg};
 
 pub type Tmp = u8;
 
@@ -186,6 +186,7 @@ pub enum Uop {
     Ext { signed: bool, half: bool, d: D, s: V, rot: u8 },
     Rev { op: RevK, d: D, s: V },
     Clz { d: D, s: V },
+    MovTop { d: Reg, imm: u16 },
     Bfi { d: Reg, s: V, lsb: u8, width: u8 },
     Bfx { signed: bool, d: D, s: V, lsb: u8, width: u8 },
     Load { size: Size, signed: bool, d: D, a: V, off: i32 },
@@ -218,6 +219,7 @@ pub enum Uop {
     VecTrn { size: u8, q: bool, d: u16, m: u16 },
     VecDup { size: u8, q: bool, d: u16, s: V },
     VecDupLane { size: u8, q: bool, d: u16, m: u16 },
+    Neon(NeonOp),
     Exit(Exit),
     CondExit { s: V, nonzero: bool, exit: Exit },
 }
@@ -245,6 +247,7 @@ impl Uop {
                 | Uop::VecScalar { .. }
                 | Uop::VecMisc { .. }
                 | Uop::VecTrn { .. }
+                | Uop::Neon(_)
         )
     }
 }
@@ -299,17 +302,18 @@ impl Block {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn visit_regs(u: &Uop, f: &mut impl FnMut(Reg, bool)) {
-    let r = |v: V, f: &mut dyn FnMut(Reg, bool)| {
-        if let V::R(x) = v {
-            f(x, false)
+    visit_values(u, &mut |v, write| {
+        if let V::R(r) = v {
+            f(r, write)
         }
-    };
-    let w = |d: D, f: &mut dyn FnMut(Reg, bool)| {
-        if let D::R(x) = d {
-            f(x, true)
-        }
-    };
+    });
+}
+
+pub fn visit_values(u: &Uop, f: &mut impl FnMut(V, bool)) {
+    let r = |v: V, f: &mut dyn FnMut(V, bool)| f(v, false);
+    let w = |d: D, f: &mut dyn FnMut(V, bool)| f(d.v(), true);
     match *u {
         Uop::Mov { d, s } | Uop::Not { d, s } | Uop::Rev { d, s, .. } | Uop::Clz { d, s } | Uop::Ext { d, s, .. } | Uop::Bfx { d, s, .. } => {
             r(s, f);
@@ -358,8 +362,12 @@ pub fn visit_regs(u: &Uop, f: &mut impl FnMut(Reg, bool)) {
         }
         Uop::Bfi { d, s, .. } => {
             r(s, f);
-            f(d, false);
-            f(d, true);
+            f(V::R(d), false);
+            f(V::R(d), true);
+        }
+        Uop::MovTop { d, .. } => {
+            f(V::R(d), false);
+            f(V::R(d), true);
         }
         Uop::Load { d, a, .. } => {
             r(a, f);
@@ -382,12 +390,15 @@ pub fn visit_regs(u: &Uop, f: &mut impl FnMut(Reg, bool)) {
         Uop::Multi { load, a, n, items, .. } => {
             r(a, f);
             for it in &items[..n as usize] {
-                if let Item::G(x) = *it {
-                    f(x, load);
+                match *it {
+                    Item::G(x) => f(V::R(x), load),
+                    Item::T(t) => f(V::T(t), load),
+                    _ => {}
                 }
             }
         }
         Uop::LoadF { a, .. } | Uop::StoreF { a, .. } => r(a, f),
+        Uop::Neon(NeonOp::Elements { rn, .. } | NeonOp::AllLanes { rn, .. } | NeonOp::Lane { rn, .. }) => f(V::R(rn), false),
         Uop::GetField { d, .. } | Uop::GetS { d, .. } | Uop::GetLane { d, .. } => w(d, f),
         Uop::SetField { s, .. } | Uop::SetS { s, .. } | Uop::SetLane { s, .. } => r(s, f),
         Uop::Exit(Exit::Indirect { v, .. }) => r(v, f),
@@ -413,6 +424,7 @@ pub fn visit_regs(u: &Uop, f: &mut impl FnMut(Reg, bool)) {
         | Uop::VecMisc { .. }
         | Uop::VecTrn { .. }
         | Uop::VecDupLane { .. }
+        | Uop::Neon(_)
         | Uop::Exit(_) => {}
     }
 }

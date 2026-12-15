@@ -1,3 +1,5 @@
+#[cfg(target_arch = "aarch64")]
+mod a64;
 pub(crate) mod check;
 mod front;
 mod host;
@@ -19,10 +21,17 @@ use layout::*;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_arch = "aarch64")]
+use a64::A64 as Native;
 #[cfg(target_arch = "x86_64")]
 use x64::X64 as Native;
 
 const CODE_SIZE: usize = 64 << 20;
+#[cfg(all(test, target_arch = "aarch64"))]
+pub(crate) fn force_long_branches(on: bool) {
+    a64::LONG_BRANCHES.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 const BLOCK_LIMIT: usize = 48;
 const EMPTY_KEY: u64 = u64::MAX;
 
@@ -338,7 +347,7 @@ impl Jit {
 
     fn compile(&mut self, key: u64) -> Result<u64, MemFault> {
         let (pc, thumb, it) = (key as u32, (key >> 32) & 1 != 0, (key >> 40) as u8);
-        let block = front::build(&self.interp.mem, pc, thumb, it, self.opts.limit)?;
+        let block = front::build(&self.interp.mem, pc, thumb, it, self.opts.limit, Native::takes)?;
         let env = Env { stubs: self.stubs, chain: self.opts.chain, count: self.opts.count, log_stores: self.opts.log_stores };
         let bytes = (block.end.wrapping_sub(block.pc)) as u64;
         let counter = self.profile.as_mut().map(|p| Counter { at: &mut **p.entry(pc).or_insert_with(|| Box::new(0)) as *mut u64 as u64, bytes });
@@ -573,6 +582,11 @@ impl JitCpu {
     pub(crate) fn single(mem: &mut Memory) -> Self {
         let opts = Options { chain: false, count: true, log_stores: true, limit: 1 };
         JitCpu { jit: Jit::new(mem, opts), check: Some(Box::new(check::Checker::new())), fault: Cell::new(None) }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn checked(&self) -> (u64, u64) {
+        self.check.as_ref().expect("a checked jit").checked()
     }
 
     #[cfg(test)]

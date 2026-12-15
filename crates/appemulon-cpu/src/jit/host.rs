@@ -1,5 +1,5 @@
 use super::ir::Block;
-use crate::arm::ir::Instr;
+use crate::arm::ir::{Instr, NeonOp};
 use crate::arm::state::ArmState;
 
 pub struct Env<S> {
@@ -28,6 +28,8 @@ pub trait Host {
     fn stubs(base: u64) -> (Vec<u8>, Self::Stubs);
 
     fn init_context(ctx: *mut u8);
+
+    fn takes(op: &NeonOp) -> bool;
 
     fn emit(base: u64, env: &Env<Self::Stubs>, block: &Block, helper: &mut dyn FnMut(Instr) -> u32, counter: Option<Counter>) -> Emitted;
 

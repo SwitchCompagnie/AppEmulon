@@ -158,6 +158,14 @@ impl Emitter<'_> {
                 self.put(d, RAX);
                 self.hf = Hf::No;
             }
+            Uop::MovTop { d, imm } => {
+                let r = self.work(D::R(d), None);
+                self.get(V::R(d), r);
+                self.a.alu_i(Alu::And, W::D, r, 0xffff);
+                self.a.alu_i(Alu::Or, W::D, r, ((imm as u32) << 16) as i32);
+                self.put(D::R(d), r);
+                self.hf = Hf::No;
+            }
             Uop::Bfi { d, s, lsb, width } => {
                 let mask = if width >= 32 { u32::MAX } else { ((1u32 << width) - 1) << lsb };
                 self.get(s, RCX);

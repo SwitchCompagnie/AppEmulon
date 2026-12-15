@@ -9,7 +9,7 @@ use super::front::{allocate, Alloc};
 use super::host::{Counter, Emitted, Env, Host};
 use super::ir::{Block, Body, Exit, Ind, Uop, D, V};
 use super::layout::*;
-use crate::arm::ir::{Cond, Instr};
+use crate::arm::ir::{Cond, Instr, NeonOp};
 use crate::arm::state::ArmState;
 use asm::*;
 use context::*;
@@ -34,6 +34,10 @@ impl Host for X64 {
 
     fn init_context(ctx: *mut u8) {
         context::init(ctx);
+    }
+
+    fn takes(_: &NeonOp) -> bool {
+        false
     }
 
     fn emit(base: u64, env: &Env<u64>, block: &Block, helper: &mut dyn FnMut(Instr) -> u32, counter: Option<Counter>) -> Emitted {
