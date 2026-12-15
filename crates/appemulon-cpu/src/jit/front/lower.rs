@@ -450,13 +450,21 @@ impl Lw {
     fn neon(&mut self, op: NeonOp) -> Option<()> {
         let r = |x: u8| dreg(x);
         let u = match op {
-            NeonOp::Int { op, size, q, vd, vn, vm, .. } => {
+            NeonOp::Int { op, size, unsigned, q, vd, vn, vm } => {
                 let op = match (op, size) {
                     (IntOp::Add, s) => VOp::Add(s),
                     (IntOp::Sub, s) => VOp::Sub(s),
                     (IntOp::Mul, 1 | 2) => VOp::Mul(size),
                     (IntOp::Mla, 1 | 2) => VOp::Mla(size),
                     (IntOp::Mls, 1 | 2) => VOp::Mls(size),
+                    (IntOp::Cgt, 0..=2) => VOp::Cgt(size, unsigned),
+                    (IntOp::Cge, 0..=2) => VOp::Cge(size, unsigned),
+                    (IntOp::Ceq, 0..=2) => VOp::Ceq(size),
+                    (IntOp::Tst, 0..=2) => VOp::Tst(size),
+                    (IntOp::Max, 0..=2) => VOp::Max(size, unsigned),
+                    (IntOp::Min, 0..=2) => VOp::Min(size, unsigned),
+                    (IntOp::Qadd, 0 | 1) => VOp::Qadd(size, unsigned),
+                    (IntOp::Qsub, 0 | 1) => VOp::Qsub(size, unsigned),
                     _ => return None,
                 };
                 Uop::Vec { op, q, d: r(vd)?, n: r(vn)?, m: r(vm)? }
@@ -481,6 +489,14 @@ impl Lw {
                     FloatOp::Mul => VOp::FMul,
                     FloatOp::Mla => VOp::FMla,
                     FloatOp::Mls => VOp::FMls,
+                    FloatOp::Max => VOp::FMax,
+                    FloatOp::Min => VOp::FMin,
+                    FloatOp::Padd if !q => VOp::FPadd,
+                    FloatOp::Ceq => VOp::FCeq,
+                    FloatOp::Cge => VOp::FCge,
+                    FloatOp::Cgt => VOp::FCgt,
+                    FloatOp::Acge => VOp::FAcge,
+                    FloatOp::Acgt => VOp::FAcgt,
                     _ => return None,
                 };
                 Uop::Vec { op, q, d: r(vd)?, n: r(vn)?, m: r(vm)? }
@@ -508,6 +524,7 @@ impl Lw {
                 };
                 Uop::VecImm { op, q, d: r(vd)?, imm }
             }
+            NeonOp::Misc { op: MiscOp::Trn, size, q, vd, vm } if size <= 2 && vd != vm => Uop::VecTrn { size, q, d: r(vd)?, m: r(vm)? },
             NeonOp::Misc { op, size, q, vd, vm } => {
                 let op = match (op, size) {
                     (MiscOp::FromSigned, 2) => VMisc::FromSigned,
@@ -543,7 +560,7 @@ impl Lw {
         let top = match u {
             Uop::Vec { q: true, d, n, m, .. } => d.max(n).max(m),
             Uop::VecScalar { q: true, d, n, .. } => d.max(n),
-            Uop::VecMisc { q: true, d, m, .. } => d.max(m),
+            Uop::VecMisc { q: true, d, m, .. } | Uop::VecTrn { q: true, d, m, .. } => d.max(m),
             Uop::VecImm { q: true, d, .. } | Uop::VecDup { q: true, d, .. } | Uop::VecDupLane { q: true, d, .. } => d,
             _ => 0,
         };

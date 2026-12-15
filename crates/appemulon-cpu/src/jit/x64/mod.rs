@@ -195,7 +195,7 @@ impl<'a> Emitter<'a> {
             | Uop::SetS { .. }
             | Uop::GetLane { .. }
             | Uop::SetLane { .. } => self.float(u, mask),
-            Uop::Vec { .. } | Uop::VecScalar { .. } | Uop::VecImm { .. } | Uop::VecMisc { .. } | Uop::VecDup { .. } | Uop::VecDupLane { .. } => self.vector(u),
+            Uop::Vec { .. } | Uop::VecScalar { .. } | Uop::VecImm { .. } | Uop::VecMisc { .. } | Uop::VecTrn { .. } | Uop::VecDup { .. } | Uop::VecDupLane { .. } => self.vector(u),
             Uop::MulMost { .. } => self.mul_most(u),
             _ => self.integer(u, mask),
         }

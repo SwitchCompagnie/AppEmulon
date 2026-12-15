@@ -132,6 +132,10 @@ impl Jit {
                 p.add(CTX_F65536 as usize + 4 * i).cast::<u32>().write(0x4780_0000);
                 p.add(CTX_LO16 as usize + 4 * i).cast::<u32>().write(0xffff);
                 p.add(CTX_SIGNX4 as usize + 4 * i).cast::<u32>().write(0x8000_0000);
+                p.add(CTX_SIGN8 as usize + 4 * i).cast::<u32>().write(0x8080_8080);
+                p.add(CTX_SIGN16 as usize + 4 * i).cast::<u32>().write(0x8000_8000);
+                p.add(CTX_LO8 as usize + 4 * i).cast::<u32>().write(0x00ff_00ff);
+                p.add(CTX_LO32 as usize + 4 * i).cast::<u32>().write(if i % 2 == 0 { 0xffff_ffff } else { 0 });
             }
         }
         jit.clear_lut();

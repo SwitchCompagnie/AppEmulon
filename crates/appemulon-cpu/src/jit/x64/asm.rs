@@ -172,6 +172,22 @@ pub enum Sse {
     Pxor,
     Pcmpeqd,
     Pcmpgtd,
+    Pcmpeqb,
+    Pcmpeqw,
+    Pcmpgtb,
+    Pcmpgtw,
+    Paddsb,
+    Paddsw,
+    Psubsb,
+    Psubsw,
+    Paddusb,
+    Paddusw,
+    Psubusb,
+    Psubusw,
+    Maxps,
+    Minps,
+    Cmpps,
+    Punpcklqdq,
     Cvtdq2ps,
     Cvttps2dq,
     Addps,
@@ -218,6 +234,22 @@ impl Sse {
             Sse::Pxor => (Some(0x66), &[0xef]),
             Sse::Pcmpeqd => (Some(0x66), &[0x76]),
             Sse::Pcmpgtd => (Some(0x66), &[0x66]),
+            Sse::Pcmpeqb => (Some(0x66), &[0x74]),
+            Sse::Pcmpeqw => (Some(0x66), &[0x75]),
+            Sse::Pcmpgtb => (Some(0x66), &[0x64]),
+            Sse::Pcmpgtw => (Some(0x66), &[0x65]),
+            Sse::Paddsb => (Some(0x66), &[0xec]),
+            Sse::Paddsw => (Some(0x66), &[0xed]),
+            Sse::Psubsb => (Some(0x66), &[0xe8]),
+            Sse::Psubsw => (Some(0x66), &[0xe9]),
+            Sse::Paddusb => (Some(0x66), &[0xdc]),
+            Sse::Paddusw => (Some(0x66), &[0xdd]),
+            Sse::Psubusb => (Some(0x66), &[0xd8]),
+            Sse::Psubusw => (Some(0x66), &[0xd9]),
+            Sse::Maxps => (None, &[0x5f]),
+            Sse::Minps => (None, &[0x5d]),
+            Sse::Cmpps => (None, &[0xc2]),
+            Sse::Punpcklqdq => (Some(0x66), &[0x6c]),
             Sse::Cvtdq2ps => (None, &[0x5b]),
             Sse::Cvttps2dq => (Some(0xf3), &[0x5b]),
             Sse::Addps => (None, &[0x58]),
@@ -624,8 +656,16 @@ impl Asm {
     }
 
     pub fn psrld_i(&mut self, x: Xmm, imm: u8) {
-        self.sse(Some(0x66), false, &[0x72], 2, Rm::R(Gp(x.0)));
+        self.pshift_i(x, 2, false, imm);
+    }
+
+    pub fn pshift_i(&mut self, x: Xmm, size: u8, left: bool, imm: u8) {
+        self.sse(Some(0x66), false, &[0x70 + size], if left { 6 } else { 2 }, Rm::R(Gp(x.0)));
         self.byte(imm);
+    }
+
+    pub fn pmovmskb(&mut self, dst: Gp, src: Xmm) {
+        self.sse(Some(0x66), false, &[0xd7], dst.0, Rm::R(Gp(src.0)));
     }
 
     pub fn movq_load(&mut self, dst: Xmm, src: Mem) {

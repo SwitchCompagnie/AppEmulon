@@ -135,6 +135,22 @@ pub enum VOp {
     FMul,
     FMla,
     FMls,
+    Cgt(u8, bool),
+    Cge(u8, bool),
+    Ceq(u8),
+    Tst(u8),
+    Max(u8, bool),
+    Min(u8, bool),
+    Qadd(u8, bool),
+    Qsub(u8, bool),
+    FMax,
+    FMin,
+    FPadd,
+    FCeq,
+    FCge,
+    FCgt,
+    FAcge,
+    FAcgt,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -199,6 +215,7 @@ pub enum Uop {
     VecScalar { op: VOp, q: bool, d: u16, n: u16, m: u16 },
     VecImm { op: VImm, q: bool, d: u16, imm: u64 },
     VecMisc { op: VMisc, q: bool, d: u16, m: u16 },
+    VecTrn { size: u8, q: bool, d: u16, m: u16 },
     VecDup { size: u8, q: bool, d: u16, s: V },
     VecDupLane { size: u8, q: bool, d: u16, m: u16 },
     Exit(Exit),
@@ -227,6 +244,7 @@ impl Uop {
                 | Uop::Vec { .. }
                 | Uop::VecScalar { .. }
                 | Uop::VecMisc { .. }
+                | Uop::VecTrn { .. }
         )
     }
 }
@@ -393,6 +411,7 @@ pub fn visit_regs(u: &Uop, f: &mut impl FnMut(Reg, bool)) {
         | Uop::VecScalar { .. }
         | Uop::VecImm { .. }
         | Uop::VecMisc { .. }
+        | Uop::VecTrn { .. }
         | Uop::VecDupLane { .. }
         | Uop::Exit(_) => {}
     }

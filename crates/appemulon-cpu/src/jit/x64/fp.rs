@@ -21,6 +21,13 @@ fn sse(double: bool, single: Sse, dbl: Sse) -> Sse {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Zero {
+    Slow,
+    Ok,
+    Inputs(u16, u16),
+}
+
 impl Emitter<'_> {
     pub(super) fn guard_fpscr(&mut self, mask: u32, want: u32, slow: Label) {
         self.guard(mask, want, slow);
@@ -50,13 +57,29 @@ impl Emitter<'_> {
     }
 
     fn range(&mut self, double: bool, x: Xmm, zero_ok: bool, slow: Label) {
+        self.range_with(double, x, if zero_ok { Zero::Ok } else { Zero::Slow }, slow);
+    }
+
+    fn range_with(&mut self, double: bool, x: Xmm, zero: Zero, slow: Label) {
         let ok = self.a.label();
         let w = if double { W::Q } else { W::D };
         self.a.movd_from_xmm(w, RCX, x);
         self.a.load(w, RDX, RCX);
         self.a.shift_i(Shf::Shl, w, RDX, 1);
-        if zero_ok {
-            self.a.jcc(Cc::E, ok);
+        match zero {
+            Zero::Slow => {}
+            Zero::Ok => self.a.jcc(Cc::E, ok),
+            Zero::Inputs(a, b) => {
+                let nonzero = self.a.label();
+                self.a.jcc(Cc::Ne, nonzero);
+                for f in [a, b] {
+                    self.a.load(w, RDX, fmem(f));
+                    self.a.shift_i(Shf::Shl, w, RDX, 1);
+                    self.a.jcc(Cc::E, ok);
+                }
+                self.a.jmp(slow);
+                self.a.bind(nonzero);
+            }
         }
         self.a.shift_i(Shf::Shr, w, RDX, if double { 53 } else { 24 });
         self.a.alu_i(Alu::Sub, W::D, RDX, 2);
@@ -141,20 +164,20 @@ impl Emitter<'_> {
                     VfpArith::Add | VfpArith::Sub => {
                         self.fload(double, X0, n);
                         self.a.sse_op(if op == VfpArith::Add { add } else { sub }, X0, Xm::M(fmem(m)));
-                        true
+                        Zero::Ok
                     }
                     VfpArith::Mul | VfpArith::Nmul => {
                         self.mul(double, X0, n, m);
-                        false
+                        Zero::Inputs(n, m)
                     }
                     VfpArith::Div => {
                         self.fload(double, X0, n);
                         self.a.sse_op(div, X0, Xm::M(fmem(m)));
-                        false
+                        Zero::Inputs(n, n)
                     }
                     VfpArith::Mla | VfpArith::Mls | VfpArith::Nmls | VfpArith::Nmla => {
                         self.mul(double, X1, n, m);
-                        self.range(double, X1, false, slow);
+                        self.range_with(double, X1, Zero::Inputs(n, m), slow);
                         match op {
                             VfpArith::Mla => {
                                 self.fload(double, X0, d);
@@ -175,10 +198,10 @@ impl Emitter<'_> {
                                 self.a.sse_op(add, X0, Xm::X(X1));
                             }
                         }
-                        true
+                        Zero::Ok
                     }
                 };
-                self.range(double, X0, zero_ok, slow);
+                self.range_with(double, X0, zero_ok, slow);
                 if op == VfpArith::Nmul {
                     self.negate(double, X0);
                 }
