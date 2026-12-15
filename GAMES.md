@@ -118,6 +118,7 @@ out; the method count is approximate.
 | FINAL FANTASY AGITO | 15.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Call of Mini™ Zombies 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Rabbids Big Bang | 1.0.1 | 3/10 | Reaches its title or menus | auto |  |
+| TheBotSquad | 1.1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Hunter Sam 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Ice Age | 1.13.911 | 3/10 | Reaches its title or menus | auto | 3: `-[UIWindow setLevel:]`, `@selector(isForMainFrame)`, … |
 | Mafia Wars 1.4 | 1.4 | 3/10 | Reaches its title or menus | auto |  |
@@ -129,6 +130,7 @@ out; the method count is approximate.
 | Garfield's Wild Ride | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Guitar Hero | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Gun Bros. | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
+| Halo Waypoint | 1.2 | 3/10 | Reaches its title or menus | auto |  |
 | Indestructible | 0.1.0 | 3/10 | Reaches its title or menus | auto | 2: `-[ADBannerView adSpace]`, `-[ADInterstitialAd adSpace]` |
 | Micro Battles 3 | 1.00.0 | 3/10 | Reaches its title or menus | auto |  |
 | Island Tribe 2 | 1.055 | 3/10 | Reaches its title or menus | auto |  |
@@ -196,9 +198,7 @@ out; the method count is approximate.
 | Bomb Squad | 1.1 | 2/10 | Stays on its first screen | auto |  |
 | MicroDJ | 1.2 | 2/10 | Stays on its first screen | auto |  |
 | Beatbox | 1.0.1 | 2/10 | Stays on its first screen | auto |  |
-| TheBotSquad | 1.1.0 | 2/10 | Stays on its first screen | auto |  |
 | ZombiU | 1.1.1 | 2/10 | Stays on its first screen | auto | 2: `-[AVAssetWriterInput setNaturalSize:]`, `-[AVMutableComposition setNaturalSize:]` |
-| Halo Waypoint | 1.2 | 2/10 | Stays on its first screen | auto |  |
 | Jurassic Park | 4.9.0 | 2/10 | Stays on its first screen | auto |  |
 | Epic Run | 1.0.0 | 2/10 | Freezes after its first screens | auto | 2: `@selector(dataType)`, `@selector(valueForAttribute:)` |
 | MicroPool | 1.0 | 2/10 | Stays on its first screen | auto |  |

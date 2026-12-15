@@ -1497,8 +1497,8 @@ frames = 600
 name = "TheBotSquad"
 bundle_id = "com.ubisoft.strategy.thebotsquad"
 version = "1.1.0"
-score = 2
-status = "Stays on its first screen"
+score = 3
+status = "Reaches its title or menus"
 ipa = "com.ubisoft.strategy.thebotsquad_1.1.0.34004_ios-5.1.1_thebotsquad_cdd630fe.ipa"
 frames = 600
 
@@ -1647,8 +1647,8 @@ frames = 600
 name = "Halo Waypoint"
 bundle_id = "com.microsoft.halowaypoint"
 version = "1.2"
-score = 2
-status = "Stays on its first screen"
+score = 3
+status = "Reaches its title or menus"
 ipa = "Halo Waypoint-(com.microsoft.halowaypoint)-1.2-(iOS_4.3)-a9ce58abc5570cb11bdb75eae1852089.ipa"
 frames = 600
 
