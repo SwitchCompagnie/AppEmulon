@@ -124,6 +124,7 @@ out; the method count is approximate.
 | Darkness Reborn | 1.3.7 | 3/10 | Reaches its title or menus | auto | 2: `@selector(attributes)`, `@selector(setSampleCount:)` |
 | DRAGON QUEST II | 1.0.5 | 3/10 | Reaches its title or menus | auto |  |
 | FINAL FANTASY DIMENSIONS II | 1.0.1 | 3/10 | Reaches its title or menus | auto |  |
+| Fruit Ninja HD | 1.3 | 3/10 | Reaches its title or menus | auto |  |
 | Gameloft Action Pack | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Garfield's Wild Ride | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Guitar Hero | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
@@ -197,7 +198,6 @@ out; the method count is approximate.
 | Beatbox | 1.0.1 | 2/10 | Stays on its first screen | auto |  |
 | TheBotSquad | 1.1.0 | 2/10 | Stays on its first screen | auto |  |
 | ZombiU | 1.1.1 | 2/10 | Stays on its first screen | auto | 2: `-[AVAssetWriterInput setNaturalSize:]`, `-[AVMutableComposition setNaturalSize:]` |
-| Fruit Ninja HD | 1.3 | 2/10 | Stays on its first screen | auto |  |
 | Halo Waypoint | 1.2 | 2/10 | Stays on its first screen | auto |  |
 | Jurassic Park | 4.9.0 | 2/10 | Stays on its first screen | auto |  |
 | Epic Run | 1.0.0 | 2/10 | Freezes after its first screens | auto | 2: `@selector(dataType)`, `@selector(valueForAttribute:)` |
