@@ -511,6 +511,7 @@ pub fn vc_init_with_coder(m: &mut Machine) {
     let title = coder::decode_object(m, c, "UITitle");
     let title = if title == NIL { NIL } else { msg(m, title, "copy", &[]) };
     m.objc.set_host(this, view::ControllerData { view: NIL, nib_name: nib, title, nib_bundle: NIL, nib_view_pending: false });
+    super::controller::links(m, this).full_screen = coder::decode_bool(m, c, "UIWantsFullScreenLayout");
     super::storyboard::decode_controller(m, this, c);
     let v = coder::decode_object(m, c, "UIView");
     if v != NIL {

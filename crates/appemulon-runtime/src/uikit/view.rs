@@ -979,11 +979,17 @@ fn window_add_subview(m: &mut Machine) {
     if first {
         m.fw.uikit.rotating_windows.insert(this, vc);
         let o = m.fw.uikit.status_bar_orientation;
-        if !super::orientation::adopt_supported(m, vc, this) && o != 1 && super::controller::supports(m, vc, o) {
-            if super::device::os_at_least(m, 8) {
-                super::controller::fit_to_window(m, vc, this);
-            } else {
-                super::orientation::rotate_controller(m, vc, this, 1, o);
+        if !super::orientation::adopt_supported(m, vc, this) {
+            if o == 1 {
+                if super::controller::keeps_nib_frame(m, vc) {
+                    super::controller::fit_to_window(m, vc, this);
+                }
+            } else if super::controller::supports(m, vc, o) {
+                if super::device::os_at_least(m, 8) {
+                    super::controller::fit_to_window(m, vc, this);
+                } else {
+                    super::orientation::rotate_controller(m, vc, this, 1, o);
+                }
             }
         }
         super::controller::appear(m, vc, true, false);
@@ -1047,6 +1053,7 @@ fn vc_load_view(m: &mut Machine) {
             let reason = format!("Could not load NIB in bundle with name '{n}'");
             objc::raise_exception(m, "NSInternalInconsistencyException", &reason);
         }
+        super::controller::remember_nib_frame(m, this);
         return;
     }
     let b = super::screen_bounds();
@@ -1834,5 +1841,36 @@ mod tests {
         let r = bounds_of(&mut b.m, v);
         assert_eq!((r.w, r.h), (screen.h, screen.w));
         assert_eq!(b.msg(vc, "interfaceOrientation", &[]), 3);
+    }
+
+    fn nib_controller_in_window(b: &mut Bench, mask: u32, moved: bool) -> Rect {
+        let screen = super::super::screen_bounds();
+        let win = b.class_msg("UIWindow", "alloc", &[]);
+        let win = b.msg(win, "initWithFrame:", &[0, 0, screen.w.to_bits(), screen.h.to_bits()]);
+        let vc = b.class_msg("UIViewController", "new", &[]);
+        let v = b.class_msg("UIView", "alloc", &[]);
+        let v = b.msg(v, "initWithFrame:", &[0, 0, screen.w.to_bits(), (screen.h - 20.0).to_bits()]);
+        b.msg(v, "setAutoresizingMask:", &[mask]);
+        b.msg(vc, "setView:", &[v]);
+        crate::uikit::controller::remember_nib_frame(&mut b.m, vc);
+        if moved {
+            b.msg(v, "setFrame:", &[0, 0, screen.w.to_bits(), 100f32.to_bits()]);
+        }
+        b.msg(win, "addSubview:", &[v]);
+        frame_of(&b.m, v)
+    }
+
+    #[test]
+    fn resizable_nib_views_added_to_a_window_fill_the_interface() {
+        let mut b = Bench::new();
+        b.m.fw.uikit.status_bar_orientation = 1;
+        let screen = super::super::screen_bounds();
+        let below_bar = Rect::new(0.0, 20.0, screen.w, screen.h - 20.0);
+        b.m.fw.uikit.status_bar_hidden = true;
+        assert_eq!(nib_controller_in_window(&mut b, 18, false), screen);
+        assert_eq!(nib_controller_in_window(&mut b, 0, false), Rect::new(0.0, 0.0, screen.w, screen.h - 20.0));
+        assert_eq!(nib_controller_in_window(&mut b, 18, true), Rect::new(0.0, 0.0, screen.w, 100.0));
+        b.m.fw.uikit.status_bar_hidden = false;
+        assert_eq!(nib_controller_in_window(&mut b, 18, false), below_bar);
     }
 }

@@ -1,5 +1,5 @@
 use super::geometry::{Affine, Point, Rect};
-use super::view::{add_subview, bounds_of, remove_from_superview, set_geometry, window_of};
+use super::view::{add_subview, bounds_of, frame_of, remove_from_superview, set_geometry, view_data, window_of};
 use super::{ext, ext_get, ext_take};
 use crate::objc::{self, msg, msg_class, Id, Sel, NIL};
 use crate::Machine;
@@ -80,6 +80,26 @@ pub fn fit_to_window(m: &mut Machine, vc: Id, win: Id) {
     let within = if win != NIL { bounds_of(m, win) } else { super::screen_bounds() };
     place_in_interface(m, v, r, o, within);
     super::navigation::relayout_container(m, vc);
+}
+
+const FLEXIBLE_SIZE: u32 = 2 | 16;
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct NibFrame(Option<Rect>);
+
+pub fn remember_nib_frame(m: &mut Machine, vc: Id) {
+    let v = loaded_view(m, vc);
+    if v != NIL {
+        let f = frame_of(m, v);
+        ext::<NibFrame>(m, vc).0 = Some(f);
+    }
+}
+
+pub fn keeps_nib_frame(m: &mut Machine, vc: Id) -> bool {
+    let Some(f) = ext::<NibFrame>(m, vc).0 else { return false };
+    let v = loaded_view(m, vc);
+    let resizable = view_data(m, v).is_some_and(|d| d.autoresizing & FLEXIBLE_SIZE == FLEXIBLE_SIZE);
+    resizable && frame_of(m, v) == f
 }
 
 pub fn appear(m: &mut Machine, vc: Id, will: bool, animated: bool) {
