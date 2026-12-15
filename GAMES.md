@@ -97,6 +97,7 @@ out; the method count is approximate.
 | RoboCop™ | 1.0.2 | 3/10 | Reaches its title or menus | by hand | 1: `@selector(valueForAttribute:)` |
 | Death Dome | 0.3.0 | 3/10 | Reaches its title or menus | auto | 1: `@selector(valueForAttribute:)` |
 | iZombieland | 1.4.9 | 3/10 | Reaches its title or menus | auto | 1: `@selector(imageWithSize:)` |
+| 007 Pack | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | 1 vs 100 | 1.1.1 | 3/10 | Reaches its title or menus | auto |  |
 | Asphalt 9: Legends | 0.2.9 | 3/10 | Reaches its title or menus | auto | 9: `-[UIView didAddSubview:]`, `@selector(index)`, … |
 | Vector for iPhone | 1.0.3 | 3/10 | Reaches its title or menus | auto |  |
@@ -104,6 +105,7 @@ out; the method count is approximate.
 | Bongo Touch | 1.12 | 3/10 | Reaches its title or menus | auto |  |
 | Call of Duty: Black Ops Zombies 1.0.0 | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Call of Duty | 1.4.1 | 3/10 | Reaches its title or menus | auto | 4: `-[NSManagedObject didAccessValueForKey:]`, `-[NSManagedObject didChangeValueForKey:withSetMutation:usingObjects:]`, … |
+| Circus Atari | 1.4.0 | 3/10 | Reaches its title or menus | auto |  |
 | Victory Day | 1.2.7 | 3/10 | Reaches its title or menus | auto |  |
 | Men in Black 3 | 1.0.0 | 3/10 | Reaches its title or menus | auto | 2: `-[ADBannerView adSpace]`, `-[ADInterstitialAd adSpace]` |
 | James Bond: World of Espionage | 0.1.0 | 3/10 | Reaches its title or menus | auto |  |
@@ -111,21 +113,21 @@ out; the method count is approximate.
 | Transformers: Alliance 3 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Transformers: Defiance 1 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | StormBorn | 4.39.109 | 3/10 | Reaches its title or menus | auto | 5: `-[UIWindow setLevel:]`, `@selector(depth)`, … |
+| Galaxy Squad | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Ava's Quest | 1.2 | 3/10 | Reaches its title or menus | auto |  |
 | FINAL FANTASY AGITO | 15.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Call of Mini™ Zombies 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Rabbids Big Bang | 1.0.1 | 3/10 | Reaches its title or menus | auto |  |
-| TheBotSquad | 1.1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Hunter Sam 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Ice Age | 1.13.911 | 3/10 | Reaches its title or menus | auto | 3: `-[UIWindow setLevel:]`, `@selector(isForMainFrame)`, … |
 | Mafia Wars 1.4 | 1.4 | 3/10 | Reaches its title or menus | auto |  |
+| Darkness Reborn | 1.3.7 | 3/10 | Reaches its title or menus | auto | 2: `@selector(attributes)`, `@selector(setSampleCount:)` |
 | DRAGON QUEST II | 1.0.5 | 3/10 | Reaches its title or menus | auto |  |
 | FINAL FANTASY DIMENSIONS II | 1.0.1 | 3/10 | Reaches its title or menus | auto |  |
 | Gameloft Action Pack | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Garfield's Wild Ride | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Guitar Hero | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Gun Bros. | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
-| Halo Waypoint | 1.2 | 3/10 | Reaches its title or menus | auto |  |
 | Indestructible | 0.1.0 | 3/10 | Reaches its title or menus | auto | 2: `-[ADBannerView adSpace]`, `-[ADInterstitialAd adSpace]` |
 | Micro Battles 3 | 1.00.0 | 3/10 | Reaches its title or menus | auto |  |
 | Island Tribe 2 | 1.055 | 3/10 | Reaches its title or menus | auto |  |
@@ -145,6 +147,7 @@ out; the method count is approximate.
 | Zombie Lane 1.4.4 | 1.4.4 | 3/10 | Reaches its title or menus | auto |  |
 | Wipeout 2 | 1.0.2 | 3/10 | Reaches its title or menus | auto |  |
 | SwordAndPoker | 1.1 | 3/10 | Reaches its title or menus | auto |  |
+| ４２８ ～封鎖された渋谷で～ | 1.0.1 | 3/10 | Reaches its title or menus | auto |  |
 | gta3 | 1.3.4 | 3/10 | Reaches its title or menus | auto | 1: `@selector(valueForAttribute:)` |
 | Asphalt 7: Heat | 1.0.0 | 2/10 | Reaches the title screen (first start takes about a minute) | by hand |  |
 | Iron Man 2 HD (iPad) | 1.0.0 | 2/10 | Reaches the title screen | by hand |  |
@@ -187,22 +190,19 @@ out; the method count is approximate.
 | Jump Fever | 1.6.1 | 2/10 | Age entry screen | by hand |  |
 | Time Crisis 2nd Strike HD (iPad) | 1.4.0 | 2/10 | Upgrade notice, then plays its intro movie | by hand |  |
 | Galaga Wars | 2.2.3 | 2/10 | Black screen | by hand | 6: `@selector(attributes)`, `@selector(setArrayLength:)`, … |
-| 007 Pack | 1.0 | 2/10 | Stays on its first screen | auto |  |
 | Assassin's Creed 2 Experience | 1.0 | 2/10 | Stays on its first screen | auto | 1: `+[NSDate dateWithNaturalLanguageString:]` |
-| Circus Atari | 1.4.0 | 2/10 | Stays on its first screen | auto |  |
 | Theme Park 1.7.2 | 1.7.2 | 2/10 | Stays on its first screen | auto | 1: `@selector(interstitialAd)` |
-| Galaxy Squad | 1.0 | 2/10 | Stays on its first screen | auto |  |
 | Bomb Squad | 1.1 | 2/10 | Stays on its first screen | auto |  |
 | MicroDJ | 1.2 | 2/10 | Stays on its first screen | auto |  |
 | Beatbox | 1.0.1 | 2/10 | Stays on its first screen | auto |  |
+| TheBotSquad | 1.1.0 | 2/10 | Stays on its first screen | auto |  |
 | ZombiU | 1.1.1 | 2/10 | Stays on its first screen | auto | 2: `-[AVAssetWriterInput setNaturalSize:]`, `-[AVMutableComposition setNaturalSize:]` |
-| Darkness Reborn | 1.3.7 | 2/10 | Stays on its first screen | auto | 2: `@selector(attributes)`, `@selector(setSampleCount:)` |
 | Fruit Ninja HD | 1.3 | 2/10 | Stays on its first screen | auto |  |
+| Halo Waypoint | 1.2 | 2/10 | Stays on its first screen | auto |  |
 | Jurassic Park | 4.9.0 | 2/10 | Stays on its first screen | auto |  |
 | Epic Run | 1.0.0 | 2/10 | Freezes after its first screens | auto | 2: `@selector(dataType)`, `@selector(valueForAttribute:)` |
 | MicroPool | 1.0 | 2/10 | Stays on its first screen | auto |  |
 | SAS 3 | 1.3.5 | 2/10 | Stays on its first screen | auto |  |
-| ４２８ ～封鎖された渋谷で～ | 1.0.1 | 2/10 | Stays on its first screen | auto |  |
 | Akinator | 4.8 | 2/10 | Stays on its first screen | auto |  |
 | Bubble Island | 3.0.2 | 2/10 | Stays on its first screen | auto |  |
 | Dungeon Raid | 1.3.4 | 2/10 | Stays on its first screen | auto |  |

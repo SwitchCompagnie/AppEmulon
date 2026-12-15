@@ -1,6 +1,6 @@
 use super::analyze::{self, Analysis, Drift, Mode, Why};
 use super::catalog::{self, Game};
-use super::compare::load_png;
+use super::compare::{load_png, Image};
 use super::games_md;
 use super::ipa::{self, Arch, IpaInfo};
 use super::observe::{self, End, LoadError, Observation, RunLog, Shot};
@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const SHOT_POINTS: [f64; 3] = [0.25, 0.6, 0.97];
+const EARLY_POINTS: [f64; 2] = [0.05, 0.12];
 pub const NEUTRAL_TAPS: [f64; 2] = [0.58, 0.75];
 const DEFAULT_GAME_SECONDS: f64 = 75.0;
 const STATIC_JOBS: usize = 8;
@@ -314,9 +315,11 @@ fn shot_path(s: &Settings, slug: &str, k: usize) -> (String, PathBuf) {
 }
 
 fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Result<Observation, String> {
-    let times: Vec<f64> = SHOT_POINTS.iter().map(|p| (job.timeout * p * 10.0).round() / 10.0).collect();
+    let seconds = |p: &f64| (job.timeout * p * 10.0).round() / 10.0;
+    let times: Vec<f64> = SHOT_POINTS.iter().map(seconds).collect();
     let shots: Vec<(String, PathBuf)> = (0..times.len()).map(|k| shot_path(s, &job.slug, k)).collect();
-    for (_, p) in &shots {
+    let early: Vec<(f64, PathBuf)> = EARLY_POINTS.iter().enumerate().map(|(k, p)| (seconds(p), shot_path(s, &format!("{}-early", job.slug), k).1)).collect();
+    for p in shots.iter().map(|(_, p)| p).chain(early.iter().map(|(_, p)| p)) {
         let _ = std::fs::remove_file(p);
     }
     let mut cmd = Command::new(&s.exe);
@@ -324,7 +327,7 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
     if s.turbo {
         cmd.arg("--turbo");
     }
-    for (t, (_, p)) in times.iter().zip(&shots) {
+    for (t, p) in early.iter().map(|(t, p)| (t, p)).chain(times.iter().zip(shots.iter().map(|(_, p)| p))) {
         cmd.arg("--shot").arg(format!("{t}:{}", p.display()));
     }
     for t in &job.taps {
@@ -383,14 +386,20 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
             Err(_) => taken.push(Shot { at_s: *t, file: None, look: None }),
         }
     }
-    let changing = images.windows(2).any(|w| observe::differs(&w[0], &w[1]));
+    let frames_seen = images.len() as u64;
+    let mut sequence: Vec<Image> = early.iter().filter_map(|(_, p)| load_png(p).ok()).filter(|i| !observe::look(i).blank()).collect();
+    for (_, p) in &early {
+        let _ = std::fs::remove_file(p);
+    }
+    sequence.append(&mut images);
+    let changing = sequence.windows(2).any(|w| observe::differs(&w[0], &w[1]));
     let mut all = missing;
     all.extend(run.missing.iter().cloned());
     let called = observe::order_missing(run.missing.clone());
     Ok(Observation {
         load_error: None,
         missing: observe::order_missing(all),
-        frames: run.frames.max(images.len() as u64),
+        frames: run.frames.max(frames_seen),
         fps_max: run.fps.iter().copied().fold(0.0, f64::max),
         fps_last: run.fps.last().copied().unwrap_or(0.0),
         run_s: if matches!(end, End::Survived) { run.last_t.max(job.timeout) } else { at_s },
