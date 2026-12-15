@@ -16,8 +16,21 @@ struct Family {
     generate: fn(&mut Rng) -> u32,
 }
 
+fn flag_chain(rng: &mut Rng) -> u32 {
+    let op = rng.pick(&[0, 2, 5, 5, 6, 6, 7, 8, 9, 10, 13, 13, 15]);
+    let s = (matches!(op, 8..=10) || rng.chance(3, 4)) as u32;
+    let cond = if rng.chance(1, 4) { rng.below(14) } else { 14 };
+    let (rd, rn) = (if matches!(op, 8..=10) { 0 } else { rng.below(13) }, if matches!(op, 13 | 15) { 0 } else { rng.below(13) });
+    let shift = if rng.chance(1, 2) { rng.below(128) << 5 } else { 0 };
+    cond << 28 | op << 21 | s << 20 | rn << 16 | rd << 12 | shift | rng.below(13)
+}
+
 fn arm(rng: &mut Rng) -> u32 {
-    super::gen::instruction(rng).1
+    if rng.chance(1, 4) {
+        flag_chain(rng)
+    } else {
+        super::gen::instruction(rng).1
+    }
 }
 
 fn vfp(rng: &mut Rng) -> u32 {
@@ -86,10 +99,19 @@ fn write_block(cpu: &mut Cpu, rng: &mut Rng, f: &Family) -> Vec<Instr> {
     out
 }
 
+fn page_edge(rng: &mut Rng) -> u32 {
+    let page = rng.pick(&[READ_ONLY_PAGE, NO_ACCESS_PAGE]) + rng.pick(&[0, PAGE_SIZE]);
+    page.wrapping_sub(rng.pick(&[1, 1, 2, 3, 4, 7, 8, 12]))
+}
+
 fn random_state(rng: &mut Rng, f: &Family, state: &mut CpuState) {
     let calm = rng.chance(3, 4);
     for r in &mut state.regs[..15] {
-        *r = if calm && rng.chance(15, 16) { address(rng) & !7 } else { register_value(rng) };
+        *r = match rng.below(16) {
+            0 => page_edge(rng),
+            1..=14 if calm => address(rng) & !7,
+            _ => register_value(rng),
+        };
     }
     state.regs[15] = SLOT;
     state.cpsr = 0x1d3 | (rng.u32() & STATE_CPSR) | if f.thumb { CPSR_THUMB } else { 0 };
