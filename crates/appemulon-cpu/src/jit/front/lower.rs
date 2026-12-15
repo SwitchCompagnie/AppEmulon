@@ -141,6 +141,19 @@ impl Lw {
                 }
                 Some(())
             }
+            Op::Pkh { top, rd, rn, rm, amount } if rd != PC && amount < 32 => {
+                let b = if amount == 0 {
+                    self.rv(rm)
+                } else {
+                    self.push(Uop::ShiftImm { op: if top { Sh::Asr } else { Sh::Lsl }, d: D::T(0), a: self.rv(rm), n: amount, carry: false });
+                    V::T(0)
+                };
+                let (ma, mb) = if top { (0xffff_0000, 0xffff) } else { (0xffff, 0xffff_0000) };
+                self.push(Uop::Bin { op: Bin::And, d: Some(D::T(0)), a: b, b: V::I(mb), f: Fl::No });
+                self.push(Uop::Bin { op: Bin::And, d: Some(D::T(1)), a: self.rv(rn), b: V::I(ma), f: Fl::No });
+                self.push(Uop::Bin { op: Bin::Orr, d: Some(D::R(rd)), a: V::T(0), b: V::T(1), f: Fl::No });
+                Some(())
+            }
             Op::Rev { op, rd, rm } if rd != PC => {
                 let op = match op {
                     RevOp::Rev => RevK::Rev,
