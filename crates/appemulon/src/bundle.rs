@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -63,10 +64,13 @@ fn extract_ipa(ipa: &Path, dest: &Path) -> Result<(), BundleError> {
 }
 
 fn extract_all(ipa: &Path, out: &Path) -> Result<(), BundleError> {
-    let count = ZipArchive::new(fs::File::open(ipa)?)?.len();
+    let mut archive = ZipArchive::new(fs::File::open(ipa)?)?;
+    let count = archive.len();
+    let hidden = hidden_entries(&mut archive, ignores_case(out))?;
+    let hidden = &hidden;
     let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 8).min(count.max(1));
     std::thread::scope(|s| {
-        let handles: Vec<_> = (0..workers).map(|first| s.spawn(move || extract_share(ipa, out, first, workers))).collect();
+        let handles: Vec<_> = (0..workers).map(|first| s.spawn(move || extract_share(ipa, out, hidden, first, workers))).collect();
         handles
             .into_iter()
             .map(|h| h.join().unwrap_or_else(|_| Err(BundleError::Msg("an extraction thread panicked".into()))))
@@ -75,9 +79,46 @@ fn extract_all(ipa: &Path, out: &Path) -> Result<(), BundleError> {
     Ok(())
 }
 
-fn extract_share(ipa: &Path, out: &Path, first: usize, step: usize) -> Result<(), BundleError> {
+fn ignores_case(dir: &Path) -> bool {
+    let Some(name) = dir.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return false;
+    };
+    [name.to_uppercase(), name.to_lowercase()].iter().any(|other| *other != name && dir.with_file_name(other).exists())
+}
+
+fn hidden_entries<R: io::Read + io::Seek>(archive: &mut ZipArchive<R>, ignore_case: bool) -> Result<HashSet<usize>, BundleError> {
+    let mut kept: HashMap<PathBuf, (usize, u64)> = HashMap::new();
+    let mut hidden = HashSet::new();
+    for i in 0..archive.len() {
+        let file = archive.by_index_raw(i)?;
+        if file.is_dir() {
+            continue;
+        }
+        let Some(path) = entry_path(&file.name()?) else {
+            continue;
+        };
+        let key = if ignore_case { PathBuf::from(path.to_string_lossy().to_lowercase()) } else { path };
+        let size = file.size();
+        match kept.get(&key) {
+            Some((_, other)) if *other >= size => {
+                hidden.insert(i);
+            }
+            _ => {
+                if let Some((smaller, _)) = kept.insert(key, (i, size)) {
+                    hidden.insert(smaller);
+                }
+            }
+        }
+    }
+    Ok(hidden)
+}
+
+fn extract_share(ipa: &Path, out: &Path, hidden: &HashSet<usize>, first: usize, step: usize) -> Result<(), BundleError> {
     let mut archive = ZipArchive::new(fs::File::open(ipa)?)?;
     for i in (first..archive.len()).step_by(step) {
+        if hidden.contains(&i) {
+            continue;
+        }
         let mut file = archive.by_index(i)?;
         let raw = file.name()?;
         let name = entry_path(&raw).ok_or_else(|| BundleError::Msg(format!("bad zip path: {raw}")))?;
@@ -140,8 +181,24 @@ fn find_app(payload: &Path) -> Result<PathBuf, BundleError> {
 
 #[cfg(test)]
 mod tests {
-    use super::entry_path;
+    use super::{entry_path, hidden_entries};
+    use std::collections::HashSet;
+    use std::io::{Cursor, Write};
     use std::path::PathBuf;
+    use zip::write::SimpleFileOptions;
+    use zip::{ZipArchive, ZipWriter};
+
+    #[test]
+    fn entries_sharing_a_path_keep_the_largest_file() {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, size) in [("Payload/A.app/GAME", 100), ("Payload/A.app/Game", 16), ("Payload/A.app/b", 1), ("Payload/A.app/B", 2), ("Payload/A.app/c", 5)] {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(&vec![7; size]).unwrap();
+        }
+        let mut archive = ZipArchive::new(zip.finish().unwrap()).unwrap();
+        assert_eq!(hidden_entries(&mut archive, true).unwrap(), HashSet::from([1, 2]));
+        assert_eq!(hidden_entries(&mut archive, false).unwrap(), HashSet::new());
+    }
 
     #[test]
     fn entry_paths() {
