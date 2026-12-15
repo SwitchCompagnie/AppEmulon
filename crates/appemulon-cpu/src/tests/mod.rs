@@ -56,6 +56,7 @@ backends! {
     watchdog_stops_a_tight_loop: Unicorn, Interp, Lockstep, Jit, LockstepJit;
     exits_match_unicorn: Unicorn, Interp, Lockstep, Jit, LockstepJit;
     self_modifying_code_is_seen: Unicorn, Interp, Lockstep, Jit, LockstepJit;
+    host_floats_ignore_the_guest_mode: Interp, Jit, LockstepJit;
 }
 
 mod thumb;
@@ -588,4 +589,28 @@ fn self_modifying_code_is_seen(backend: Backend) {
     cpu.set_pc_with_thumb(CODE);
     assert_eq!(cpu.run(), RunExit::Svc(0));
     assert_eq!(cpu.reg(0), 2);
+}
+
+fn host_floats() -> [u32; 4] {
+    let (one, three, tiny) = std::hint::black_box((1.0f32, 3.0f32, f32::from_bits(0x0020_0000)));
+    [one / three, -one / three, tiny * three, tiny / three].map(f32::to_bits)
+}
+
+fn host_floats_ignore_the_guest_mode(backend: Backend) {
+    let _serial = serial();
+    let expected = host_floats();
+    let mut cpu = Cpu::with_backend(backend).unwrap();
+    for (i, w) in [0xeec0_0a81, 0xe594_1000, 0xeec0_1a81, SVC0].into_iter().enumerate() {
+        cpu.mem_mut().write_u32(CODE + 4 * i as u32, w);
+    }
+    cpu.invalidate_code(CODE, 16).unwrap();
+    for mode in [0x0040_0000, 0x0080_0000, 0x00c0_0000, 0x0100_0000, 0x03c0_0000] {
+        for base in [DATA, DATA + PAGE_SIZE - 2] {
+            cpu.set_fpscr(mode);
+            cpu.set_reg(4, base);
+            cpu.set_pc_with_thumb(CODE);
+            assert!(matches!(cpu.run(), RunExit::Svc(0)));
+            assert_eq!(host_floats(), expected, "guest mode {mode:#x}");
+        }
+    }
 }
