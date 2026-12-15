@@ -1,5 +1,6 @@
 pub mod arm;
 mod core;
+#[cfg(target_arch = "x86_64")]
 mod jit;
 mod lockstep;
 mod memory;
@@ -13,6 +14,7 @@ pub use memory::{BytesMut, GuestPtr, Memory, Window, PAGE_SHIFT, PAGE_SIZE};
 
 use crate::arm::cpu::InterpCpu;
 use crate::core::Core;
+#[cfg(target_arch = "x86_64")]
 use crate::jit::JitCpu;
 use crate::lockstep::Lockstep;
 use crate::unicorn_backend::UnicornCpu;
@@ -106,6 +108,7 @@ enum Engine {
     Unicorn(UnicornCpu),
     Interp(InterpCpu),
     Lockstep(Box<Lockstep>),
+    #[cfg(target_arch = "x86_64")]
     Jit(Box<JitCpu>),
 }
 
@@ -133,8 +136,12 @@ impl Cpu {
             }
             Backend::Interp => (Engine::Interp(InterpCpu::new(&mut mem)), None),
             Backend::Lockstep => (Engine::Lockstep(Box::new(Lockstep::new(&mut mem, stop.clone())?)), None),
+            #[cfg(target_arch = "x86_64")]
             Backend::Jit => (Engine::Jit(Box::new(JitCpu::new(&mut mem, false))), None),
+            #[cfg(target_arch = "x86_64")]
             Backend::LockstepJit => (Engine::Jit(Box::new(JitCpu::new(&mut mem, true))), None),
+            #[cfg(not(target_arch = "x86_64"))]
+            Backend::Jit | Backend::LockstepJit => return Err(CpuError::Backend(format!("the {} backend needs an x86-64 host", backend.name()))),
         };
         let watchdog = Watchdog::new(Stopper { flag: stop.clone(), uc });
         Ok(Self { watchdog, engine, stop, backend, mem })
@@ -149,6 +156,7 @@ impl Cpu {
             Engine::Unicorn(e) => e,
             Engine::Interp(e) => e,
             Engine::Lockstep(e) => e.as_ref(),
+            #[cfg(target_arch = "x86_64")]
             Engine::Jit(e) => e.as_ref(),
         }
     }
@@ -158,6 +166,7 @@ impl Cpu {
             Engine::Unicorn(e) => e,
             Engine::Interp(e) => e,
             Engine::Lockstep(e) => e.as_mut(),
+            #[cfg(target_arch = "x86_64")]
             Engine::Jit(e) => e.as_mut(),
         }
     }
@@ -224,6 +233,7 @@ impl Cpu {
             Engine::Unicorn(e) => e,
             Engine::Interp(e) => e,
             Engine::Lockstep(e) => e.as_mut(),
+            #[cfg(target_arch = "x86_64")]
             Engine::Jit(e) => e.as_mut(),
         };
         core.remap(&mut self.mem, &pages)
@@ -340,6 +350,7 @@ impl Cpu {
                 fired();
                 exit
             }
+            #[cfg(target_arch = "x86_64")]
             Engine::Jit(j) => {
                 let exit = j.run(&self.stop);
                 fired();
@@ -359,6 +370,7 @@ impl Cpu {
             }
             Engine::Interp(i) => i.run(steps as u64, &self.stop),
             Engine::Lockstep(l) => l.run(&self.mem, steps as u64),
+            #[cfg(target_arch = "x86_64")]
             Engine::Jit(j) => j.run_steps(steps as u64, &self.stop),
         }
     }

@@ -91,6 +91,7 @@ impl Drop for Region {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub struct ExecMem {
     rw: *mut u8,
     rx: *mut u8,
@@ -99,8 +100,10 @@ pub struct ExecMem {
     handle: sys::ExecHandle,
 }
 
+#[cfg(target_arch = "x86_64")]
 unsafe impl Send for ExecMem {}
 
+#[cfg(target_arch = "x86_64")]
 impl ExecMem {
     pub fn new(len: usize) -> Option<ExecMem> {
         let (rw, rx, handle) = sys::exec_map(len)?;
@@ -134,6 +137,7 @@ impl ExecMem {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 impl Drop for ExecMem {
     fn drop(&mut self) {
         sys::exec_unmap(&self.handle, self.rw, self.rx, self.len);

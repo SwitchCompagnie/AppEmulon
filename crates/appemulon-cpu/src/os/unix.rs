@@ -5,7 +5,9 @@ pub const LAZY: bool = false;
 
 const PROT_READ: i32 = 1;
 const PROT_WRITE: i32 = 2;
+#[cfg(target_arch = "x86_64")]
 const PROT_EXEC: i32 = 4;
+#[cfg(target_arch = "x86_64")]
 const MAP_SHARED: i32 = 0x01;
 const MAP_PRIVATE: i32 = 0x02;
 #[cfg(target_os = "macos")]
@@ -16,18 +18,21 @@ const MAP_ANONYMOUS: i32 = 0x20;
 const MAP_NORESERVE: i32 = 0x40;
 #[cfg(not(target_os = "macos"))]
 const MAP_NORESERVE: i32 = 0x4000;
-#[cfg(any(target_os = "linux", target_os = "android"))]
-const SYS_MEMFD_CREATE: i64 = 319;
+#[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "x86_64"))]
+const SYS_MEMFD_CREATE: isize = 319;
 const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
 
 extern "C" {
-    fn mmap(addr: *mut c_void, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut c_void;
+    fn mmap(addr: *mut c_void, len: usize, prot: i32, flags: i32, fd: i32, offset: isize) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> i32;
+    #[cfg(target_arch = "x86_64")]
     fn mprotect(addr: *mut c_void, len: usize, prot: i32) -> i32;
-    fn ftruncate(fd: i32, len: i64) -> i32;
+    #[cfg(target_arch = "x86_64")]
+    fn ftruncate(fd: i32, len: isize) -> i32;
+    #[cfg(target_arch = "x86_64")]
     fn close(fd: i32) -> i32;
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    fn syscall(number: i64, ...) -> i64;
+    #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "x86_64"))]
+    fn syscall(number: isize, ...) -> isize;
 }
 
 pub fn reserve(len: usize) -> (*mut u8, bool) {
@@ -50,29 +55,31 @@ pub fn release(ptr: *mut u8, len: usize) {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub struct ExecHandle {
     dual: bool,
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "x86_64"))]
 fn shared_file(len: usize) -> Option<i32> {
     let name = b"appemulon-jit\0";
     let fd = unsafe { syscall(SYS_MEMFD_CREATE, name.as_ptr(), 1u32) } as i32;
     if fd < 0 {
         return None;
     }
-    if unsafe { ftruncate(fd, len as i64) } != 0 {
+    if unsafe { ftruncate(fd, len as isize) } != 0 {
         unsafe { close(fd) };
         return None;
     }
     Some(fd)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(all(not(any(target_os = "linux", target_os = "android")), target_arch = "x86_64"))]
 fn shared_file(_len: usize) -> Option<i32> {
     None
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn exec_map(len: usize) -> Option<(*mut u8, *mut u8, ExecHandle)> {
     unsafe {
         if let Some(fd) = shared_file(len) {
@@ -97,14 +104,17 @@ pub fn exec_map(len: usize) -> Option<(*mut u8, *mut u8, ExecHandle)> {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn exec_commit(_h: &ExecHandle, _rw: *mut u8, _offset: usize, _len: usize) {}
 
+#[cfg(target_arch = "x86_64")]
 fn page_span(rx: *mut u8, offset: usize, len: usize) -> (*mut c_void, usize) {
     let start = (rx as usize + offset) & !0xfff;
     let end = (rx as usize + offset + len + 0xfff) & !0xfff;
     (start as *mut c_void, end - start)
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn exec_begin_write(h: &ExecHandle, rx: *mut u8, offset: usize, len: usize) {
     if !h.dual {
         let (p, n) = page_span(rx, offset, len);
@@ -113,6 +123,7 @@ pub fn exec_begin_write(h: &ExecHandle, rx: *mut u8, offset: usize, len: usize) 
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn exec_end_write(h: &ExecHandle, rx: *mut u8, offset: usize, len: usize) {
     if !h.dual {
         let (p, n) = page_span(rx, offset, len);
@@ -121,6 +132,7 @@ pub fn exec_end_write(h: &ExecHandle, rx: *mut u8, offset: usize, len: usize) {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 pub fn exec_unmap(h: &ExecHandle, rw: *mut u8, rx: *mut u8, len: usize) {
     unsafe {
         munmap(rx.cast(), len);
