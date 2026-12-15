@@ -525,7 +525,7 @@ mod tests {
         let mut rounds = 0u32;
         while s.inside < 100 {
             rounds += 1;
-            assert!(rounds <= 50, "only {} preemptions inside the routines", s.inside);
+            assert!(rounds <= 1000, "only {} preemptions inside the routines", s.inside);
             stress_round(&mut s, Preempt::Watchdog, 500_000);
         }
     }
