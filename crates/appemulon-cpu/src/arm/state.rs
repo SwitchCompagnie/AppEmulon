@@ -20,6 +20,7 @@ pub struct Exclusive {
 }
 
 #[derive(Clone, Debug)]
+#[repr(C, align(16))]
 pub struct ArmState {
     pub r: [u32; 16],
     pub n: bool,

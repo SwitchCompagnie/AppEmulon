@@ -1,4 +1,5 @@
 use super::asm::*;
+use super::context::*;
 use super::{fmem, st, Emitter, Hf, Loc, CTX};
 use crate::jit::ir::{Uop, VImm, VMisc, VOp, V};
 use crate::jit::layout::*;
@@ -273,7 +274,7 @@ impl Emitter<'_> {
             VOp::Sub(_) => Sse::Psubq,
             VOp::Mul(1) | VOp::Mla(1) | VOp::Mls(1) => Sse::Pmullw,
             VOp::Mul(_) | VOp::Mla(_) | VOp::Mls(_) => {
-                if !self.env.sse41 {
+                if !self.sse41 {
                     self.a.jmp(slow);
                 }
                 Sse::Pmulld

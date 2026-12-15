@@ -1,4 +1,5 @@
 use super::asm::*;
+use super::context::*;
 use super::{fmem, st, Emitter, Hf, Loc, CTX};
 use crate::arm::ir::vfp::VfpArith;
 use crate::jit::ir::{FUn, Uop, V};

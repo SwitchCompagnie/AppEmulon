@@ -95,51 +95,8 @@ impl GuestMem {
         true
     }
 
-    #[cfg(target_arch = "x86_64")]
-    pub fn host_base(&self) -> *mut u8 {
-        self.base
-    }
-
-    #[cfg(target_arch = "x86_64")]
-    pub fn page_count(&self) -> usize {
-        self.pages.len()
-    }
-
     pub fn entry(&self, page: u32) -> u32 {
         self.pages.get(page as usize).copied().unwrap_or(0)
-    }
-
-    #[cfg(target_arch = "x86_64")]
-    pub fn poke(&mut self, addr: u32, v: u8) {
-        if let Some(p) = self.host(addr) {
-            unsafe { p.write(v) };
-        }
-    }
-
-    #[cfg(target_arch = "x86_64")]
-    pub fn journaling(&self) -> bool {
-        self.journal.is_some()
-    }
-
-    #[cfg(target_arch = "x86_64")]
-    #[cfg(test)]
-    pub fn probed(&self) -> bool {
-        self.on_access.is_some()
-    }
-
-    #[cfg(target_arch = "x86_64")]
-    #[cfg(not(test))]
-    pub fn probed(&self) -> bool {
-        false
-    }
-
-    #[cfg(target_arch = "x86_64")]
-    pub fn set_watch(&mut self, page: u32, on: bool) {
-        if let Some(e) = self.pages.get_mut(page as usize) {
-            if *e & MAPPED != 0 {
-                *e = if on { *e | WATCH } else { *e & !WATCH };
-            }
-        }
     }
 
     #[inline(always)]
@@ -327,5 +284,44 @@ impl GuestMem {
 
     pub fn stop_journal(&mut self) {
         self.journal = None;
+    }
+}
+
+#[cfg(jit)]
+impl GuestMem {
+    pub fn host_base(&self) -> *mut u8 {
+        self.base
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
+    pub fn poke(&mut self, addr: u32, v: u8) {
+        if let Some(p) = self.host(addr) {
+            unsafe { p.write(v) };
+        }
+    }
+
+    pub fn journaling(&self) -> bool {
+        self.journal.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn probed(&self) -> bool {
+        self.on_access.is_some()
+    }
+
+    #[cfg(not(test))]
+    pub fn probed(&self) -> bool {
+        false
+    }
+
+    pub fn set_watch(&mut self, page: u32, on: bool) {
+        if let Some(e) = self.pages.get_mut(page as usize) {
+            if *e & MAPPED != 0 {
+                *e = if on { *e | WATCH } else { *e & !WATCH };
+            }
+        }
     }
 }

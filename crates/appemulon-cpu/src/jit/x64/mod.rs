@@ -1,27 +1,62 @@
-pub mod asm;
 mod alu;
+mod asm;
+mod context;
 mod fp;
 mod mem;
 mod vec;
 
-use super::front::Alloc;
+use super::front::{allocate, Alloc};
+use super::host::{Counter, Emitted, Env, Host};
 use super::ir::{Block, Body, Exit, Ind, Uop, D, V};
 use super::layout::*;
 use crate::arm::ir::{Cond, Instr};
+use crate::arm::state::ArmState;
 use asm::*;
+use context::*;
 
-pub const TEMP: [Gp; 4] = [RSI, RDI, R8, R9];
-pub const SLOTS: [Gp; 6] = [RBP, R12, R13, R14, R10, R11];
+const TEMP: [Gp; 4] = [RSI, RDI, R8, R9];
+const SLOTS: [Gp; 6] = [RBP, R12, R13, R14, R10, R11];
 const STATE: Gp = RBX;
 const CTX: Gp = R15;
 
-pub struct Env {
-    pub epilogue: u64,
-    pub helper: u64,
-    pub chain: bool,
-    pub count: bool,
-    pub log_stores: bool,
-    pub sse41: bool,
+type Enter = unsafe extern "sysv64" fn(*mut ArmState, *mut u8, u64) -> u32;
+
+pub struct X64;
+
+impl Host for X64 {
+    type Stubs = u64;
+    type Jump = [u8; 5];
+
+    fn stubs(base: u64) -> (Vec<u8>, u64) {
+        let (code, epilogue) = trampoline(base);
+        (code, base + epilogue as u64)
+    }
+
+    fn init_context(ctx: *mut u8) {
+        context::init(ctx);
+    }
+
+    fn emit(base: u64, env: &Env<u64>, block: &Block, helper: &mut dyn FnMut(Instr) -> u32, counter: Option<Counter>) -> Emitted {
+        Emitter::emit(base, env, block, helper, counter)
+    }
+
+    fn jump(from: u64, to: u64) -> [u8; 5] {
+        let r = Self::relink(from + 1, to);
+        [0xe9, r[0], r[1], r[2], r[3]]
+    }
+
+    fn relink(site: u64, to: u64) -> [u8; 4] {
+        ((to as i64 - (site as i64 + 4)) as i32).to_le_bytes()
+    }
+
+    unsafe fn enter(stubs: *const u8, st: *mut ArmState, ctx: *mut u8, entry: u64) -> u32 {
+        let enter: Enter = unsafe { std::mem::transmute::<*const u8, Enter>(stubs) };
+        unsafe { enter(st, ctx, entry) }
+    }
+}
+
+unsafe extern "sysv64" fn helper_interp(ctx: *mut u8, idx: u32) -> u32 {
+    unsafe { super::run_helper(ctx, idx) }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -45,13 +80,7 @@ enum Cold {
     Stop { at: Label },
 }
 
-pub struct Emitted {
-    pub code: Vec<u8>,
-    pub dispatch: usize,
-    pub sites: Vec<(usize, usize)>,
-}
-
-pub fn trampoline(base: u64) -> (Vec<u8>, usize) {
+fn trampoline(base: u64) -> (Vec<u8>, usize) {
     let mut a = Asm::new(base);
     for r in [RBP, RBX, R12, R13, R14, R15] {
         a.push(r);
@@ -82,9 +111,9 @@ fn fmem(f: u16) -> Mem {
     st(OFF_D + f as usize)
 }
 
-pub struct Emitter<'a> {
+struct Emitter<'a> {
     a: Asm,
-    env: &'a Env,
+    env: &'a Env<u64>,
     b: &'a Block,
     alloc: Alloc,
     dirty: u16,
@@ -94,15 +123,31 @@ pub struct Emitter<'a> {
     end: Label,
     helper_ids: Vec<Option<u32>>,
     arena: &'a mut dyn FnMut(Instr) -> u32,
-    counter: Option<(u64, u64)>,
+    counter: Option<Counter>,
+    sse41: bool,
     sites: Vec<(usize, usize)>,
 }
 
 impl<'a> Emitter<'a> {
-    pub fn emit(base: u64, env: &'a Env, b: &'a Block, alloc: Alloc, arena: &'a mut dyn FnMut(Instr) -> u32, counter: Option<(u64, u64)>) -> Emitted {
+    fn emit(base: u64, env: &'a Env<u64>, b: &'a Block, arena: &'a mut dyn FnMut(Instr) -> u32, counter: Option<Counter>) -> Emitted {
         let mut a = Asm::new(base);
         let end = a.label();
-        let mut e = Emitter { a, env, b, alloc, dirty: 0, hf: Hf::No, cold: Vec::new(), insn: 0, end, helper_ids: vec![None; b.insns.len()], arena, counter, sites: Vec::new() };
+        let mut e = Emitter {
+            a,
+            env,
+            b,
+            alloc: allocate(b, SLOTS.len()),
+            dirty: 0,
+            hf: Hf::No,
+            cold: Vec::new(),
+            insn: 0,
+            end,
+            helper_ids: vec![None; b.insns.len()],
+            arena,
+            counter,
+            sse41: std::arch::is_x86_feature_detected!("sse4.1"),
+            sites: Vec::new(),
+        };
         e.body();
         let dispatch = e.cold_code();
         let sites = std::mem::take(&mut e.sites);
@@ -115,9 +160,9 @@ impl<'a> Emitter<'a> {
         let stop = self.a.label();
         self.a.jcc(Cc::Ne, stop);
         self.cold.push(Cold::Stop { at: stop });
-        if let Some((counter, bytes)) = self.counter {
-            self.a.mov_imm64(RAX, counter);
-            self.a.alu_i(Alu::Add, W::Q, Mem::at(RAX, 0), bytes as i32);
+        if let Some(c) = self.counter {
+            self.a.mov_imm64(RAX, c.at);
+            self.a.alu_i(Alu::Add, W::Q, Mem::at(RAX, 0), c.bytes as i32);
         }
         for (r, s) in self.alloc.regs() {
             if self.alloc.load & (1 << r) != 0 {
@@ -264,7 +309,7 @@ impl<'a> Emitter<'a> {
 
     fn leave(&mut self, status: u32) {
         self.a.mov_i(W::D, RAX, status as i32);
-        self.a.jmp_abs(self.env.epilogue);
+        self.a.jmp_abs(self.env.stubs);
     }
 
     fn helper_index(&mut self, insn: usize) -> u32 {
@@ -283,10 +328,10 @@ impl<'a> Emitter<'a> {
         self.set_pc(i.pc, self.b.thumb, i.it_before);
         self.a.load(W::Q, RDI, CTX);
         self.a.mov_i(W::D, RSI, idx as i32);
-        self.a.call_far(self.env.helper);
+        self.a.call_far(helper_interp as *const () as u64);
         self.a.ldmxcsr(Mem::at(CTX, CTX_MXCSR));
         self.a.test(W::D, RAX, RAX);
-        self.a.jcc_abs(Cc::Ne, self.env.epilogue);
+        self.a.jcc_abs(Cc::Ne, self.env.stubs);
     }
 
     fn slow(&mut self) -> Label {

@@ -1,3 +1,5 @@
+#[cfg(jit)]
+mod exec;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -7,6 +9,9 @@ mod windows;
 use unix as sys;
 #[cfg(windows)]
 use windows as sys;
+
+#[cfg(jit)]
+pub use exec::ExecMem;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -88,58 +93,5 @@ impl Drop for Region {
             sys::unregister(slot);
         }
         sys::release(self.ptr, self.len);
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
-pub struct ExecMem {
-    rw: *mut u8,
-    rx: *mut u8,
-    len: usize,
-    committed: usize,
-    handle: sys::ExecHandle,
-}
-
-#[cfg(target_arch = "x86_64")]
-unsafe impl Send for ExecMem {}
-
-#[cfg(target_arch = "x86_64")]
-impl ExecMem {
-    pub fn new(len: usize) -> Option<ExecMem> {
-        let (rw, rx, handle) = sys::exec_map(len)?;
-        Some(ExecMem { rw, rx, len, committed: 0, handle })
-    }
-
-    pub fn rx(&self) -> *const u8 {
-        self.rx
-    }
-
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    pub fn committed(&self) -> usize {
-        self.committed
-    }
-
-    pub fn write(&mut self, offset: usize, bytes: &[u8]) {
-        let end = offset + bytes.len();
-        assert!(end <= self.len, "code cache write past its end");
-        if end > self.committed {
-            let upto = end.div_ceil(CHUNK * 16) * CHUNK * 16;
-            let upto = upto.min(self.len);
-            sys::exec_commit(&self.handle, self.rw, self.committed, upto - self.committed);
-            self.committed = upto;
-        }
-        sys::exec_begin_write(&self.handle, self.rx, offset, bytes.len());
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.rw.add(offset), bytes.len()) };
-        sys::exec_end_write(&self.handle, self.rx, offset, bytes.len());
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
-impl Drop for ExecMem {
-    fn drop(&mut self) {
-        sys::exec_unmap(&self.handle, self.rw, self.rx, self.len);
     }
 }

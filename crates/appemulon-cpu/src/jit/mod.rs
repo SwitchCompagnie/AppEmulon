@@ -1,7 +1,9 @@
 pub(crate) mod check;
 mod front;
+mod host;
 mod ir;
 mod layout;
+#[cfg(target_arch = "x86_64")]
 mod x64;
 
 use crate::arm::cpu::stop_exit;
@@ -12,17 +14,17 @@ use crate::arm::state::{ArmState, CPSR_T, FPSCR_MASK};
 use crate::core::Core;
 use crate::os::{ExecMem, Region};
 use crate::{CpuError, CpuState, Memory, RunExit, PAGE_SHIFT};
+use host::{Counter, Env, Host};
 use layout::*;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use x64::{Emitter, Env};
+#[cfg(target_arch = "x86_64")]
+use x64::X64 as Native;
 
 const CODE_SIZE: usize = 64 << 20;
 const BLOCK_LIMIT: usize = 48;
 const EMPTY_KEY: u64 = u64::MAX;
-
-type Enter = unsafe extern "sysv64" fn(*mut ArmState, *mut u8, u64) -> u32;
 
 struct Meta {
     key: u64,
@@ -45,7 +47,7 @@ pub(crate) struct Jit {
     code: ExecMem,
     used: usize,
     start: usize,
-    epilogue: u64,
+    stubs: <Native as Host>::Stubs,
     blocks: Vec<Meta>,
     map: HashMap<u64, usize>,
     by_phys: HashMap<u32, Vec<(usize, u16, u16)>>,
@@ -88,14 +90,17 @@ impl Jit {
     pub(crate) fn new(mem: &mut Memory, opts: Options) -> Box<Jit> {
         let interp = Interp::new(GuestMem::new(mem));
         let ctx = Region::reserve(CTX_SIZE);
-        let code = ExecMem::new(CODE_SIZE).expect("jit code cache");
+        let mut code = ExecMem::new(CODE_SIZE).expect("jit code cache");
+        let (stub_code, stubs) = Native::stubs(code.rx() as u64);
+        code.write(0, &stub_code);
+        let start = stub_code.len().div_ceil(64) * 64;
         let mut jit = Box::new(Jit {
             interp,
             ctx,
             code,
-            used: 0,
-            start: 0,
-            epilogue: 0,
+            used: start,
+            start,
+            stubs,
             blocks: Vec::new(),
             map: HashMap::new(),
             by_phys: HashMap::new(),
@@ -112,32 +117,8 @@ impl Jit {
             helper_stats: None,
             counts: Counts::default(),
         });
-        let base = jit.code.rx() as u64;
-        let (tramp, epilogue) = x64::trampoline(base);
-        jit.code.write(0, &tramp);
-        jit.epilogue = base + epilogue as u64;
-        jit.start = tramp.len().div_ceil(64) * 64;
-        jit.used = jit.start;
         jit.ctx.ensure(0, CTX_READ as usize);
-        unsafe {
-            let p = jit.ctx.ptr();
-            p.add(CTX_SIGN32 as usize).cast::<u32>().write(0x8000_0000);
-            p.add(CTX_SIGN64 as usize + 4).cast::<u32>().write(0x8000_0000);
-            p.add(CTX_MXCSR as usize).cast::<u32>().write(MXCSR);
-            for i in 0..4 {
-                p.add(CTX_ABS32 as usize + 4 * i).cast::<u32>().write(0x7fff_ffff);
-                p.add(CTX_NORM32 as usize + 4 * i).cast::<u32>().write(0x007f_ffff);
-                p.add(CTX_INF32 as usize + 4 * i).cast::<u32>().write(0x7f80_0000);
-                p.add(CTX_DNAN32 as usize + 4 * i).cast::<u32>().write(0x7fc0_0000);
-                p.add(CTX_F65536 as usize + 4 * i).cast::<u32>().write(0x4780_0000);
-                p.add(CTX_LO16 as usize + 4 * i).cast::<u32>().write(0xffff);
-                p.add(CTX_SIGNX4 as usize + 4 * i).cast::<u32>().write(0x8000_0000);
-                p.add(CTX_SIGN8 as usize + 4 * i).cast::<u32>().write(0x8080_8080);
-                p.add(CTX_SIGN16 as usize + 4 * i).cast::<u32>().write(0x8000_8000);
-                p.add(CTX_LO8 as usize + 4 * i).cast::<u32>().write(0x00ff_00ff);
-                p.add(CTX_LO32 as usize + 4 * i).cast::<u32>().write(if i % 2 == 0 { 0xffff_ffff } else { 0 });
-            }
-        }
+        Native::init_context(jit.ctx.ptr());
         jit.clear_lut();
         for p in 0..jit.interp.mem.page_count() as u32 {
             let e = jit.interp.mem.entry(p);
@@ -233,12 +214,6 @@ impl Jit {
         self.code.write(off, bytes);
     }
 
-    fn jmp_bytes(from: u64, to: u64) -> [u8; 5] {
-        let rel = (to as i64 - (from as i64 + 5)) as i32;
-        let r = rel.to_le_bytes();
-        [0xe9, r[0], r[1], r[2], r[3]]
-    }
-
     fn invalidate_block(&mut self, id: usize) {
         if !self.blocks[id].valid {
             return;
@@ -255,11 +230,10 @@ impl Jit {
                 slot.write(EMPTY_KEY);
             }
         }
-        self.write_code(entry, &Self::jmp_bytes(entry, dispatch));
+        self.write_code(entry, Native::jump(entry, dispatch).as_ref());
         for site in std::mem::take(&mut self.blocks[id].incoming) {
             if let Some(&stub) = self.sites.get(&site) {
-                let rel = (stub as i64 - (site as i64 + 4)) as i32;
-                self.write_code(site, &rel.to_le_bytes());
+                self.write_code(site, &Native::relink(site, stub));
             }
         }
     }
@@ -365,17 +339,9 @@ impl Jit {
     fn compile(&mut self, key: u64) -> Result<u64, MemFault> {
         let (pc, thumb, it) = (key as u32, (key >> 32) & 1 != 0, (key >> 40) as u8);
         let block = front::build(&self.interp.mem, pc, thumb, it, self.opts.limit)?;
-        let alloc = front::allocate(&block, x64::SLOTS.len());
-        let env = Env {
-            epilogue: self.epilogue,
-            helper: helper_interp as *const () as u64,
-            chain: self.opts.chain,
-            count: self.opts.count,
-            log_stores: self.opts.log_stores,
-            sse41: std::arch::is_x86_feature_detected!("sse4.1"),
-        };
-        let counter = self.profile.as_mut().map(|p| &mut **p.entry(pc).or_insert_with(|| Box::new(0)) as *mut u64 as u64);
+        let env = Env { stubs: self.stubs, chain: self.opts.chain, count: self.opts.count, log_stores: self.opts.log_stores };
         let bytes = (block.end.wrapping_sub(block.pc)) as u64;
+        let counter = self.profile.as_mut().map(|p| Counter { at: &mut **p.entry(pc).or_insert_with(|| Box::new(0)) as *mut u64 as u64, bytes });
         let mut attempt = 0;
         let emitted = loop {
             let base = self.code.rx() as u64 + self.used as u64;
@@ -399,7 +365,7 @@ impl Jit {
                 arena.push(i);
                 arena.len() as u32 - 1
             };
-            let e = Emitter::emit(base, &env, &block, alloc, &mut push, counter.map(|c| (c, bytes)));
+            let e = Native::emit(base, &env, &block, &mut push, counter);
             if self.used + e.code.len() <= self.code.len() || attempt > 0 {
                 break (base, e);
             }
@@ -454,8 +420,7 @@ impl Jit {
             return;
         }
         let id = self.map[&key];
-        let rel = (target as i64 - (site as i64 + 4)) as i32;
-        self.write_code(site, &rel.to_le_bytes());
+        self.write_code(site, &Native::relink(site, target));
         self.blocks[id].incoming.push(site);
     }
 
@@ -478,8 +443,7 @@ impl Jit {
             Ok(e) => e,
             Err(f) => return Some(Some(Stop::Fault(f))),
         };
-        let enter: Enter = unsafe { std::mem::transmute::<*const u8, Enter>(self.code.rx()) };
-        let status = unsafe { enter(&mut self.interp.st, self.ctx.ptr(), entry) };
+        let status = unsafe { Native::enter(self.code.rx(), &mut self.interp.st, self.ctx.ptr(), entry) };
         match status {
             ST_DISPATCH => None,
             ST_LINK => {
@@ -588,7 +552,7 @@ fn op_name(i: &Instr) -> String {
     s[..end].trim_end().to_string()
 }
 
-unsafe extern "sysv64" fn helper_interp(ctx: *mut u8, idx: u32) -> u32 {
+unsafe fn run_helper(ctx: *mut u8, idx: u32) -> u32 {
     let jit = unsafe { &mut *(ctx.add(CTX_RT as usize).cast::<*mut Jit>().read()) };
     jit.helper(idx)
 }
