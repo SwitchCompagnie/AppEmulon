@@ -140,7 +140,7 @@ fn pump_events(m: &mut Machine) {
             appemulon_host::HostEvent::Key(k) => super::textinput::key(m, k),
             appemulon_host::HostEvent::RotateDevice => super::orientation::turn_by_hand(m),
             appemulon_host::HostEvent::Pad(input) => crate::frameworks::gamecontroller::handle_input(m, input),
-            appemulon_host::HostEvent::Quit => terminate(m),
+            appemulon_host::HostEvent::Quit => close(m),
         }
     }
 }
@@ -174,28 +174,57 @@ fn post(m: &mut Machine, name: &str) {
     notification::post(m, note);
 }
 
-fn terminate(m: &mut Machine) -> ! {
-    let app = m.fw.uikit.application;
-    let delegate = m.fw.uikit.delegate;
+fn resign_active(m: &mut Machine) {
+    let (app, delegate) = (m.fw.uikit.application, m.fw.uikit.delegate);
     if responds_to(m, delegate, "applicationWillResignActive:") {
         msg(m, delegate, "applicationWillResignActive:", &[app]);
     }
     post(m, "UIApplicationWillResignActiveNotification");
+}
+
+fn enter_background(m: &mut Machine) {
+    let (app, delegate) = (m.fw.uikit.application, m.fw.uikit.delegate);
     if responds_to(m, delegate, "applicationDidEnterBackground:") {
         msg(m, delegate, "applicationDidEnterBackground:", &[app]);
     }
     post(m, "UIApplicationDidEnterBackgroundNotification");
+}
+
+fn announce_termination(m: &mut Machine) {
+    let (app, delegate) = (m.fw.uikit.application, m.fw.uikit.delegate);
     if responds_to(m, delegate, "applicationWillTerminate:") {
         msg(m, delegate, "applicationWillTerminate:", &[app]);
     }
     post(m, "UIApplicationWillTerminateNotification");
+}
+
+fn suspends_in_background(m: &mut Machine) -> bool {
+    let exits = m.bundle.info.get("UIApplicationExitsOnSuspend").and_then(|v| v.as_boolean()).unwrap_or(false);
+    let delegate = m.fw.uikit.delegate;
+    !exits && super::linked_sdk_major(m) >= 4 && responds_to(m, delegate, "applicationDidEnterBackground:")
+}
+
+fn leave(m: &mut Machine) {
+    resign_active(m);
+    if suspends_in_background(m) {
+        enter_background(m);
+    } else {
+        announce_termination(m);
+    }
     crate::foundation::defaults::synchronize(m);
-    crate::libc::exit_process(m, 0)
+}
+
+fn close(m: &mut Machine) -> ! {
+    leave(m);
+    crate::libc::end_process(m, 0)
 }
 
 fn app_terminate(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
-    terminate(m)
+    resign_active(m);
+    announce_termination(m);
+    crate::foundation::defaults::synchronize(m);
+    crate::libc::exit_process(m, 0)
 }
 
 pub fn display_name(m: &Machine) -> String {
@@ -609,3 +638,50 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
         ("supportedInterfaceOrientationsForWindow:", app_supported_orientations_for_window),
     ],
 }];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testbench::Bench;
+
+    fn count_background(m: &mut Machine) {
+        m.fw.uikit.badge += 1;
+    }
+
+    fn count_termination(m: &mut Machine) {
+        m.fw.uikit.badge += 100;
+    }
+
+    fn callbacks_on_close(sdk: &str, exits_on_suspend: bool, background: bool) -> i32 {
+        let mut b = Bench::new();
+        b.m.bundle.info.insert("DTSDKName".into(), sdk.into());
+        b.m.bundle.info.insert("UIApplicationExitsOnSuspend".into(), exits_on_suspend.into());
+        let base = b.class_msg("NSObject", "class", &[]);
+        let name = b.cstr("ClosingDelegate");
+        let cls = b.call_u32("_objc_allocateClassPair", &[base, name, 0]);
+        let types = b.cstr("v12@0:4@8");
+        let entered = crate::dyld::host_fn_trampoline(&mut b.m, "<test background>", count_background);
+        let terminated = crate::dyld::host_fn_trampoline(&mut b.m, "<test termination>", count_termination);
+        let mut methods = vec![("applicationWillTerminate:", terminated)];
+        if background {
+            methods.push(("applicationDidEnterBackground:", entered));
+        }
+        for (sel, imp) in methods {
+            let s = objc::sel(&mut b.m, sel);
+            b.call_u32("_class_addMethod", &[cls, s, imp, types]);
+        }
+        b.call_u32("_objc_registerClassPair", &[cls]);
+        b.m.fw.uikit.application = b.class_msg("UIApplication", "new", &[]);
+        b.m.fw.uikit.delegate = b.msg(cls, "new", &[]);
+        leave(&mut b.m);
+        b.m.fw.uikit.badge
+    }
+
+    #[test]
+    fn a_suspended_app_is_never_told_that_it_terminates() {
+        assert_eq!(callbacks_on_close("iphoneos5.0", false, true), 1);
+        assert_eq!(callbacks_on_close("iphoneos5.0", false, false), 100);
+        assert_eq!(callbacks_on_close("iphoneos5.0", true, true), 100);
+        assert_eq!(callbacks_on_close("iphoneos3.1", false, true), 100);
+    }
+}

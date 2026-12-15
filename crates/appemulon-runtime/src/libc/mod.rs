@@ -174,6 +174,10 @@ pub fn exit_process(m: &mut Machine, code: i32) -> ! {
     while let Some((f, arg)) = m.fw.libc.atexit.pop() {
         m.call_guest(f, &[arg]);
     }
+    end_process(m, code)
+}
+
+pub fn end_process(m: &mut Machine, code: i32) -> ! {
     stdio::flush_all(m);
     m.report_end();
     std::process::exit(code)
