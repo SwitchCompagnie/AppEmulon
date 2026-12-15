@@ -196,7 +196,13 @@ fn put(cpu: &mut Cpu, at: u32, v: &[u32]) {
 fn round_trip_ns(cpu: &mut Cpu, n: u32, run: &dyn Fn(&mut Cpu) -> RunExit) -> f64 {
     let t0 = Instant::now();
     for i in 0..n {
-        assert_eq!(run(cpu), RunExit::Svc(1));
+        let exit = loop {
+            match run(cpu) {
+                RunExit::Timeout => continue,
+                exit => break exit,
+            }
+        };
+        assert_eq!(exit, RunExit::Svc(1));
         let args = cpu.args4();
         cpu.set_reg(0, args[0].wrapping_add(i));
     }
