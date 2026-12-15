@@ -407,6 +407,9 @@ impl Lw {
         if rt == PC || rt2 == PC || (a.writeback && (a.rn == PC || (load && (a.rn == rt || a.rn == rt2)))) {
             return None;
         }
+        if load && a.writeback && matches!(a.offset, Offset::Reg { rm, .. } if rm == rt || rm == rt2) {
+            return None;
+        }
         let (addr, off, wb) = self.address(a);
         let wb = if a.writeback { wb } else { None };
         if load {
