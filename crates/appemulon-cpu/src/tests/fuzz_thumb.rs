@@ -137,6 +137,7 @@ fn listing(slots: &[Slot]) -> String {
 }
 
 #[test]
+#[cfg_attr(target_arch = "aarch64", ignore = "Unicorn emits an undefined vector instruction on ARM64 hosts")]
 fn random_thumb_instructions_match_unicorn() {
     let _serial = serial();
     let cases = env_u64("APPEMULON_FUZZ_CASES", 300_000);

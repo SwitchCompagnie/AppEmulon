@@ -30,7 +30,7 @@ fn core(rng: &mut Rng, w: u32, shift: u32) -> u32 {
     (w & !(0xf << shift)) | r << shift
 }
 
-fn generate(rng: &mut Rng) -> Case {
+pub(super) fn generate(rng: &mut Rng) -> Case {
     let class = CLASSES[rng.below(CLASSES.len() as u32) as usize];
     let r = rng.u32();
     let word = match class {
@@ -81,6 +81,7 @@ fn generate(rng: &mut Rng) -> Case {
 }
 
 #[test]
+#[cfg_attr(target_arch = "aarch64", ignore = "Unicorn reports other inexact flags on ARM64 hosts")]
 fn random_vfp_instructions_match_unicorn() {
     run("fuzz_vfp", 0x0f10_a7f0_5eed_0001, CLASSES, true, generate);
 }

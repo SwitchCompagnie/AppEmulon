@@ -60,7 +60,7 @@ fn two_misc(rng: &mut Rng, r: u32) -> u32 {
     0xf3b0_0000 | (r & 0x0040_f060) | size << 18 | (op >> 4) << 16 | (op & 15) << 7 | (r & 0xf)
 }
 
-fn generate(rng: &mut Rng) -> Case {
+pub(super) fn generate(rng: &mut Rng) -> Case {
     let class = CLASSES[rng.below(CLASSES.len() as u32) as usize];
     let r = rng.u32();
     let u = r & 0x0100_0000;
@@ -114,6 +114,7 @@ fn generate(rng: &mut Rng) -> Case {
 }
 
 #[test]
+#[cfg_attr(target_arch = "aarch64", ignore = "Unicorn emits an undefined vector instruction on ARM64 hosts")]
 fn random_neon_instructions_match_unicorn() {
     run("fuzz_neon", 0x0e0a_51d0_5eed_0002, CLASSES, false, generate);
 }

@@ -1,4 +1,6 @@
 mod fuzz;
+mod fuzz_jit;
+mod fuzz_linked;
 mod fuzz_neon;
 mod fuzz_thumb;
 mod fuzz_vfp;
