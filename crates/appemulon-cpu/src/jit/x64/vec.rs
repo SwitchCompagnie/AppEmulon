@@ -1,6 +1,8 @@
 use super::asm::*;
 use super::context::*;
 use super::{fmem, st, Emitter, Hf, Loc, CTX};
+use crate::arm::ir::neon::{FloatOp, MiscOp};
+use crate::arm::ir::NeonOp;
 use crate::jit::ir::{Uop, VImm, VMisc, VOp, V};
 use crate::jit::layout::*;
 
@@ -38,6 +40,18 @@ fn sign_const(size: u8) -> i32 {
 
 fn c(off: i32) -> Xm {
     Xm::M(Mem::at(CTX, off))
+}
+
+fn dreg(r: u8) -> u16 {
+    r as u16 * 8
+}
+
+pub(super) fn takes_float(op: &NeonOp) -> bool {
+    match *op {
+        NeonOp::Float { op: FloatOp::Recps | FloatOp::Rsqrts, vd, vn, vm, .. } => vd < 32 && vn < 32 && vm < 32,
+        NeonOp::Misc { op: MiscOp::Ceq0f | MiscOp::Cge0f | MiscOp::Cgt0f | MiscOp::Cle0f | MiscOp::Clt0f, size: 2, vd, vm, .. } => vd < 32 && vm < 32,
+        _ => false,
+    }
 }
 
 impl Emitter<'_> {
@@ -240,6 +254,61 @@ impl Emitter<'_> {
                 self.a.bind(done);
                 self.vstore(q, d, r);
             }
+        }
+    }
+
+    pub(super) fn float_neon(&mut self, op: NeonOp) {
+        let slow = self.slow();
+        match op {
+            NeonOp::Float { op, q, vd, vn, vm } => {
+                self.guard_fpscr(IXC, IXC, slow);
+                let ins = [In { scalar: false, off: dreg(vn) }, In { scalar: false, off: dreg(vm) }];
+                self.vload(q, X0, dreg(vn));
+                self.vload(q, X1, dreg(vm));
+                self.a.sse_op(Sse::Mulps, X0, Xm::X(X1));
+                self.check_range(X0, slow);
+                let base = if op == FloatOp::Recps { CTX_F2X4 } else { CTX_F3X4 };
+                self.a.movdqu_load(X2, Mem::at(CTX, base));
+                self.a.sse_op(Sse::Subps, X2, Xm::X(X0));
+                if op == FloatOp::Rsqrts {
+                    self.a.sse_op(Sse::Mulps, X2, c(CTX_HALFX4));
+                }
+                let r = self.check_floats(X2, slow, q, &ins);
+                self.vstore(q, dreg(vd), r);
+            }
+            NeonOp::Misc { op, q, vd, vm, .. } => {
+                self.denormal_inputs(q, &[In { scalar: false, off: dreg(vm) }], slow);
+                self.vload(q, X0, dreg(vm));
+                self.a.sse_op(Sse::Movaps, X3, Xm::X(X0));
+                self.a.sse_op_i(Sse::Cmpps, X3, Xm::X(X0), 3);
+                self.a.sse_op(Sse::Pxor, X1, Xm::X(X1));
+                let r = match op {
+                    MiscOp::Ceq0f => {
+                        self.a.sse_op_i(Sse::Cmpps, X0, Xm::X(X1), 0);
+                        X0
+                    }
+                    MiscOp::Clt0f => {
+                        self.a.sse_op_i(Sse::Cmpps, X0, Xm::X(X1), 1);
+                        X0
+                    }
+                    MiscOp::Cle0f => {
+                        self.a.sse_op_i(Sse::Cmpps, X0, Xm::X(X1), 2);
+                        X0
+                    }
+                    MiscOp::Cgt0f => {
+                        self.a.sse_op_i(Sse::Cmpps, X1, Xm::X(X0), 1);
+                        X1
+                    }
+                    _ => {
+                        self.a.sse_op_i(Sse::Cmpps, X1, Xm::X(X0), 2);
+                        X1
+                    }
+                };
+                let done = self.nan_lanes(X3, slow);
+                self.a.bind(done);
+                self.vstore(q, dreg(vd), r);
+            }
+            _ => unreachable!("not a float operation taken whole"),
         }
     }
 

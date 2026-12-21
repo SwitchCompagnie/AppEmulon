@@ -142,3 +142,43 @@ fn halfword_multiplies_extends_and_narrowing_match_the_interpreter() {
         }
     }
 }
+
+#[test]
+fn vector_reciprocal_steps_and_zero_compares_match_the_interpreter() {
+    let values: [u32; 12] = [0x3fc0_0000, 0xbf80_0000, 0x0000_0000, 0x8000_0000, 0x7f80_0000, 0xff80_0000, 0x7fc0_0000, 0x7fa0_0000, 0x0000_0123, 0x8040_0000, 0x7f7f_ffff, 0x4040_0000];
+    let lanes: Vec<[u32; 8]> = (0..values.len())
+        .map(|i| std::array::from_fn(|k| values[(i + k * 5) % values.len()]))
+        .chain([[0x3fc0_0000, 0x4000_0000, 0xc0a0_0000, 0x3e80_0000, 0x4040_0000, 0x3f00_0000, 0xbf40_0000, 0x4120_0000]])
+        .collect();
+    let mut words = Vec::new();
+    for q in [0, 0x40] {
+        for base in [0xF200_0F10u32, 0xF220_0F10] {
+            words.push(base | 2 << 16 | 4 | q);
+        }
+        for op in 0..5u32 {
+            words.push(0xF3B9_0402 | op << 7 | q);
+        }
+    }
+    let run = |backend: Backend, word: u32, lanes: [u32; 8], fpscr: u32| {
+        let mut cpu = Cpu::with_backend(backend).unwrap();
+        put(&mut cpu, CODE, &[word, SVC0]);
+        cpu.invalidate_code(CODE, 8);
+        let mut s = cpu.save();
+        for k in 0..4 {
+            s.d[2 + k] = lanes[2 * k] as u64 | (lanes[2 * k + 1] as u64) << 32;
+        }
+        s.fpscr = fpscr;
+        cpu.restore(&s);
+        cpu.set_pc_with_thumb(CODE);
+        assert_eq!(cpu.run(), RunExit::Svc(0));
+        let s = cpu.save();
+        (s.d[0], s.d[1], s.fpscr)
+    };
+    for word in words {
+        for fpscr in [0, 0x10, 0x11, 0x91, 0x0300_0011] {
+            for &l in &lanes {
+                assert_eq!(run(Backend::Jit, word, l, fpscr), run(Backend::Interp, word, l, fpscr), "{word:#x} fpscr {fpscr:#x} lanes {l:x?}");
+            }
+        }
+    }
+}

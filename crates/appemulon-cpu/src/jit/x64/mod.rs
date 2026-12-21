@@ -39,7 +39,7 @@ impl Host for X64 {
 
     fn takes(op: &Op) -> bool {
         match op {
-            Op::Neon(n) => permute::takes(n),
+            Op::Neon(n) => permute::takes(n) || vec::takes_float(n),
             _ => matches!(op, Op::LoadExclusive { .. } | Op::StoreExclusive { .. } | Op::ClearExclusive | Op::MulHalf { op: HalfMulOp::Smla, .. }),
         }
     }
@@ -251,6 +251,7 @@ impl<'a> Emitter<'a> {
             | Uop::SetLane { .. } => self.float(u, mask),
             Uop::Vec { .. } | Uop::VecScalar { .. } | Uop::VecImm { .. } | Uop::VecMisc { .. } | Uop::VecTrn { .. } | Uop::VecDup { .. } | Uop::VecDupLane { .. } => self.vector(u),
             Uop::MulMost { .. } => self.mul_most(u),
+            Uop::Neon(n) if vec::takes_float(&n) => self.float_neon(n),
             Uop::Neon(n) => self.permute(n),
             _ => self.integer(u, mask),
         }

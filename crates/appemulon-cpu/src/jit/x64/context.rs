@@ -15,6 +15,9 @@ pub const CTX_SIGN8: i32 = CTX_HOST + 160;
 pub const CTX_SIGN16: i32 = CTX_HOST + 176;
 pub const CTX_LO8: i32 = CTX_HOST + 192;
 pub const CTX_LO32: i32 = CTX_HOST + 208;
+pub const CTX_F2X4: i32 = CTX_HOST + 224;
+pub const CTX_F3X4: i32 = CTX_HOST + 240;
+pub const CTX_HALFX4: i32 = CTX_HOST + 256;
 const MXCSR: u32 = 0x1f80;
 
 pub fn init(ctx: *mut u8) {
@@ -34,5 +37,8 @@ pub fn init(ctx: *mut u8) {
         word(CTX_SIGN16 + 4 * i, 0x8000_8000);
         word(CTX_LO8 + 4 * i, 0x00ff_00ff);
         word(CTX_LO32 + 4 * i, if i % 2 == 0 { 0xffff_ffff } else { 0 });
+        word(CTX_F2X4 + 4 * i, 0x4000_0000);
+        word(CTX_F3X4 + 4 * i, 0x4040_0000);
+        word(CTX_HALFX4 + 4 * i, 0x3f00_0000);
     }
 }
