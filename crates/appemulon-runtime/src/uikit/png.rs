@@ -245,6 +245,25 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded, String> {
     Ok(Decoded { width: h.width, height: h.height, rgba, has_alpha, gray })
 }
 
+pub fn has_content(rgba: &[u8]) -> bool {
+    let px: Vec<&[u8]> = rgba.chunks_exact(4).step_by(2).collect();
+    if px.is_empty() {
+        return false;
+    }
+    let n = px.len() as f64;
+    let mut mean = [0f64; 3];
+    for p in &px {
+        for (c, m) in mean.iter_mut().enumerate() {
+            *m += p[c] as f64;
+        }
+    }
+    for m in &mut mean {
+        *m /= n;
+    }
+    let near = px.iter().filter(|p| (0..3).all(|c| (p[c] as f64 - mean[c]).abs() <= 10.0)).count() as f64;
+    near / n < 0.995
+}
+
 pub fn encode(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     use flate2::write::ZlibEncoder;
     use std::io::Write;
@@ -283,4 +302,29 @@ fn crc32(data: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_content;
+
+    fn frame(f: impl Fn(usize) -> [u8; 3]) -> Vec<u8> {
+        (0..64 * 64).flat_map(|i| {
+            let [r, g, b] = f(i);
+            [r, g, b, 255]
+        }).collect()
+    }
+
+    #[test]
+    fn a_uniform_frame_has_no_content() {
+        assert!(!has_content(&frame(|_| [0, 0, 0])));
+        assert!(!has_content(&frame(|_| [128, 40, 200])));
+        assert!(!has_content(&frame(|i| [100 + (i % 5) as u8, 100, 100])));
+        assert!(!has_content(&[]));
+    }
+
+    #[test]
+    fn a_frame_with_a_drawn_shape_has_content() {
+        assert!(has_content(&frame(|i| if i % 64 < 8 && i / 64 < 8 { [255, 255, 255] } else { [0, 0, 0] })));
+    }
 }

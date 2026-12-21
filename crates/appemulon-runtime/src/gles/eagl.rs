@@ -181,6 +181,7 @@ pub fn capture(m: &mut Machine) {
             None => eprintln!("[shot] the window cannot be read for {}", path.display()),
         }
     }
+    first_content(m);
     let Some(path) = m.options.screenshot.clone() else {
         return;
     };
@@ -190,7 +191,34 @@ pub fn capture(m: &mut Machine) {
     write_screenshot(m, &path);
 }
 
+const FIRST_CONTENT_FRAMES: u64 = 900;
+
+fn first_content(m: &mut Machine) {
+    if m.options.first_content_shot.is_none() {
+        return;
+    }
+    if m.options.frames_presented > FIRST_CONTENT_FRAMES {
+        m.options.first_content_shot = None;
+        return;
+    }
+    let (w, h, px) = read_frame(m);
+    if !crate::uikit::png::has_content(&px) {
+        return;
+    }
+    if let Some(path) = m.options.first_content_shot.take() {
+        let _ = std::fs::write(path, crate::uikit::png::encode(w, h, &px));
+    }
+}
+
 fn write_screenshot(m: &mut Machine, path: &std::path::Path) {
+    let (w, h, px) = read_frame(m);
+    let _ = std::fs::write(path, crate::uikit::png::encode(w, h, &px));
+    if m.options.trace {
+        crate::uikit::view::dump_tree(m);
+    }
+}
+
+fn read_frame(m: &mut Machine) -> (u32, u32, Vec<u8>) {
     let (w, h) = m.fw.uikit.host.as_ref().map(|h| h.framebuffer_size()).unwrap_or((0, 0));
     let mut px = vec![0u8; (w * h * 4) as usize];
     let fb = crate::uikit::game_framebuffer(m);
@@ -210,11 +238,7 @@ fn write_screenshot(m: &mut Machine, path: &std::path::Path) {
     for p in flipped.chunks_exact_mut(4) {
         p[3] = 255;
     }
-    let png = crate::uikit::png::encode(w, h, &flipped);
-    let _ = std::fs::write(path, png);
-    if m.options.trace {
-        crate::uikit::view::dump_tree(m);
-    }
+    (w, h, flipped)
 }
 
 const VSYNC: f64 = 1.0 / 60.0;

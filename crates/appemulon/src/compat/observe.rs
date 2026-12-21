@@ -342,6 +342,9 @@ impl RunLog {
 }
 
 pub fn look(img: &Image) -> Look {
+    if appemulon_runtime::frame_has_content(&img.rgba) {
+        return Look::Content;
+    }
     let px: Vec<&[u8]> = img.rgba.chunks_exact(4).step_by(2).collect();
     if px.is_empty() {
         return Look::Black;
@@ -349,18 +352,11 @@ pub fn look(img: &Image) -> Look {
     let n = px.len() as f64;
     let mut mean = [0f64; 3];
     for p in &px {
-        for c in 0..3 {
-            mean[c] += p[c] as f64;
+        for (c, m) in mean.iter_mut().enumerate() {
+            *m += p[c] as f64;
         }
     }
-    for m in &mut mean {
-        *m /= n;
-    }
-    let near = px.iter().filter(|p| (0..3).all(|c| (p[c] as f64 - mean[c]).abs() <= 10.0)).count() as f64;
-    if near / n < 0.995 {
-        return Look::Content;
-    }
-    let lum = (mean[0] + mean[1] + mean[2]) / 3.0;
+    let lum = mean.iter().sum::<f64>() / n / 3.0;
     if lum < 24.0 {
         Look::Black
     } else if lum > 232.0 {

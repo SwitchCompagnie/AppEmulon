@@ -319,7 +319,8 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
     let times: Vec<f64> = SHOT_POINTS.iter().map(seconds).collect();
     let shots: Vec<(String, PathBuf)> = (0..times.len()).map(|k| shot_path(s, &job.slug, k)).collect();
     let early: Vec<(f64, PathBuf)> = EARLY_POINTS.iter().enumerate().map(|(k, p)| (seconds(p), shot_path(s, &format!("{}-early", job.slug), k).1)).collect();
-    for p in shots.iter().map(|(_, p)| p).chain(early.iter().map(|(_, p)| p)) {
+    let first = shot_path(s, &format!("{}-first", job.slug), 0).1;
+    for p in shots.iter().map(|(_, p)| p).chain(early.iter().map(|(_, p)| p)).chain([&first]) {
         let _ = std::fs::remove_file(p);
     }
     let mut cmd = Command::new(&s.exe);
@@ -327,6 +328,7 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
     if s.turbo {
         cmd.arg("--turbo");
     }
+    cmd.arg("--first-content-shot").arg(&first);
     for (t, p) in early.iter().map(|(t, p)| (t, p)).chain(times.iter().zip(shots.iter().map(|(_, p)| p))) {
         cmd.arg("--shot").arg(format!("{t}:{}", p.display()));
     }
@@ -387,7 +389,8 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
         }
     }
     let frames_seen = images.len() as u64;
-    let mut sequence: Vec<Image> = early.iter().filter_map(|(_, p)| load_png(p).ok()).filter(|i| !observe::look(i).blank()).collect();
+    let mut sequence: Vec<Image> = [&first].into_iter().chain(early.iter().map(|(_, p)| p)).filter_map(|p| load_png(p).ok()).filter(|i| !observe::look(i).blank()).collect();
+    let _ = std::fs::remove_file(&first);
     for (_, p) in &early {
         let _ = std::fs::remove_file(p);
     }

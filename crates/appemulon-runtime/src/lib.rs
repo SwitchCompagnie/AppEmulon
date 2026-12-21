@@ -21,6 +21,7 @@ mod uikit;
 
 pub use bundle::Bundle;
 pub use gles::{set_render_scale, MAX_RENDER_SCALE};
+pub use uikit::png::has_content as frame_has_content;
 
 pub fn app_icon_rgba(bundle: &Bundle, max_size: u32) -> Option<(u32, Vec<u8>)> {
     let icon = uikit::icon::find_bundle_icon(bundle)?;
@@ -155,6 +156,7 @@ pub struct Options {
     pub photos_dir: Option<std::path::PathBuf>,
     pub state_script: Vec<(f64, appemulon_host::StateRequest)>,
     pub shots: Vec<(f64, std::path::PathBuf)>,
+    pub first_content_shot: Option<std::path::PathBuf>,
     pub clock: Option<f64>,
     pub exit_after: Option<f64>,
     pub recent_calls: usize,

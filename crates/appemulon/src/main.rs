@@ -67,6 +67,8 @@ enum Cmd {
         shots: Vec<(f64, PathBuf)>,
         #[arg(long = "window-shot", hide = true, value_parser = parse_shot)]
         window_shots: Vec<(f64, PathBuf)>,
+        #[arg(long = "first-content-shot", hide = true)]
+        first_content_shot: Option<PathBuf>,
         #[arg(long = "key", hide = true, value_parser = parse_key)]
         keys: Vec<Vec<(f64, String, bool)>>,
         #[arg(long)]
@@ -135,6 +137,7 @@ fn main() -> ExitCode {
             state_loads,
             shots,
             window_shots,
+            first_content_shot,
             keys,
             turbo,
             exit_after,
@@ -156,7 +159,7 @@ fn main() -> ExitCode {
             pad.concat(),
             controls,
             render_scale,
-            StateFlags { dir: state_dir, script: state_saves.into_iter().chain(state_loads).collect(), shots, window_shots, keys: keys.concat() },
+            StateFlags { dir: state_dir, script: state_saves.into_iter().chain(state_loads).collect(), shots, window_shots, first_content_shot, keys: keys.concat() },
             )
         }
         Cmd::Compat { cmd } => return appemulon::compat::main(cmd),
@@ -263,6 +266,7 @@ struct StateFlags {
     script: Vec<(f64, appemulon_host::StateRequest)>,
     shots: Vec<(f64, PathBuf)>,
     window_shots: Vec<(f64, PathBuf)>,
+    first_content_shot: Option<PathBuf>,
     keys: Vec<(f64, String, bool)>,
 }
 
@@ -345,6 +349,7 @@ fn do_run(
     machine.options.state_script = states.script;
     machine.options.shots = states.shots;
     machine.options.window_shots = states.window_shots;
+    machine.options.first_content_shot = states.first_content_shot;
     machine.options.key_script = states.keys;
     machine.options.exit_after = exit_after;
     machine.options.recent_calls = recent_calls;
