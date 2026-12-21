@@ -85,6 +85,7 @@ pub mod capture;
 pub mod coreimage;
 pub mod aacenc;
 pub mod avwriter;
+pub mod videocomposition;
 pub mod coremedia;
 pub mod facedetect;
 pub mod mp4mux;
@@ -434,6 +435,7 @@ pub fn class_lists() -> Vec<&'static [ClassTemplate]> {
     v.push(capture::CLASSES);
     v.push(coreimage::CLASSES);
     v.push(avwriter::CLASSES);
+    v.push(videocomposition::CLASSES);
     v.push(coremedia::CLASSES);
     v.push(security::CLASSES);
     v.push(sectrust::CLASSES);

@@ -41,6 +41,8 @@ enum Cmd {
         taps: Vec<(f32, f32, f64)>,
         #[arg(long = "center-tap")]
         center_taps: Vec<f64>,
+        #[arg(long = "swipe", value_parser = appemulon::compat::catalog::parse_swipe)]
+        swipes: Vec<Vec<(f64, appemulon_host::TouchPhase, f32, f32)>>,
         #[arg(long)]
         phone: bool,
         #[arg(long, default_value_t = 30.0)]
@@ -120,6 +122,7 @@ fn main() -> ExitCode {
             screenshot_frame,
             taps,
             center_taps,
+            swipes,
             phone,
             tilt_angle,
             pad,
@@ -147,7 +150,7 @@ fn main() -> ExitCode {
             RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls, language, skip_unimplemented, photos },
             screenshot,
             screenshot_frame,
-            Taps { at: taps, center: center_taps },
+            Taps { at: taps, center: center_taps, swipes: swipes.concat() },
             phone,
             tilt_angle,
             pad.concat(),
@@ -279,6 +282,7 @@ struct RunFlags {
 struct Taps {
     at: Vec<(f32, f32, f64)>,
     center: Vec<f64>,
+    swipes: Vec<(f64, appemulon_host::TouchPhase, f32, f32)>,
 }
 
 fn do_run(
@@ -332,6 +336,7 @@ fn do_run(
     machine.options.screenshot_after_frames = screenshot_frame;
     machine.options.taps = taps.at;
     machine.options.center_taps = taps.center;
+    machine.options.touch_script = taps.swipes;
     machine.options.pad_script = pad;
     machine.options.states_dir = Some(states_dir);
     let photos = photos.unwrap_or_else(appemulon::photos_dir);

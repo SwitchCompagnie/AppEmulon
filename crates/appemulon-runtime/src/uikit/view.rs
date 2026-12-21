@@ -1861,6 +1861,34 @@ mod tests {
     }
 
     #[test]
+    fn a_window_adopts_the_view_its_root_controller_swapped_in() {
+        let mut b = Bench::new();
+        b.m.fw.uikit.status_bar_hidden = true;
+        let screen = super::super::screen_bounds();
+        let win = b.class_msg("UIWindow", "alloc", &[]);
+        let win = b.msg(win, "initWithFrame:", &[0, 0, screen.w.to_bits(), screen.h.to_bits()]);
+        b.msg(win, "makeKeyAndVisible", &[]);
+        let vc = b.class_msg("UIViewController", "new", &[]);
+        b.msg(win, "setRootViewController:", &[vc]);
+        let first = b.msg(vc, "view", &[]);
+        assert_eq!(view_data(&b.m, first).map(|d| d.superview), Some(win));
+        let canvas = b.class_msg("UIView", "alloc", &[]);
+        let canvas = b.msg(canvas, "initWithFrame:", &[0, 0, 10f32.to_bits(), 10f32.to_bits()]);
+        b.msg(vc, "setView:", &[canvas]);
+        super::super::controller::adopt_replaced_root_view(&mut b.m, win);
+        assert_eq!(view_data(&b.m, canvas).map(|d| d.superview), Some(win));
+        assert_ne!(view_data(&b.m, first).map(|d| d.superview), Some(win));
+        assert_eq!(frame_of(&b.m, canvas), screen);
+        let holder = b.class_msg("UIView", "new", &[]);
+        let other = b.class_msg("UIView", "new", &[]);
+        b.msg(holder, "addSubview:", &[other]);
+        b.msg(vc, "setView:", &[other]);
+        super::super::controller::adopt_replaced_root_view(&mut b.m, win);
+        assert_eq!(view_data(&b.m, other).map(|d| d.superview), Some(holder));
+        assert_eq!(view_data(&b.m, canvas).map(|d| d.superview), Some(win));
+    }
+
+    #[test]
     fn resizable_nib_views_added_to_a_window_fill_the_interface() {
         let mut b = Bench::new();
         b.m.fw.uikit.status_bar_orientation = 1;

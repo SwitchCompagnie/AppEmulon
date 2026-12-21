@@ -82,6 +82,26 @@ pub fn parse_tap(s: &str) -> Result<(f32, f32, f64), String> {
     Ok((x, y, t))
 }
 
+pub fn parse_swipe(s: &str) -> Result<Vec<(f64, appemulon_host::TouchPhase, f32, f32)>, String> {
+    let v: Vec<f64> = s.split(',').map(|p| p.trim().parse::<f64>().map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
+    let [x0, y0, x1, y1, t] = v[..] else {
+        return Err("expected x0,y0,x1,y1,seconds in screen points".into());
+    };
+    const STEPS: usize = 12;
+    const STEP: f64 = 1.0 / 30.0;
+    let at = |k: usize| {
+        let f = k as f64 / STEPS as f64;
+        ((x0 + (x1 - x0) * f) as f32, (y0 + (y1 - y0) * f) as f32)
+    };
+    let mut out = vec![(t, appemulon_host::TouchPhase::Began, x0 as f32, y0 as f32)];
+    for k in 1..=STEPS {
+        let (x, y) = at(k);
+        out.push((t + k as f64 * STEP, appemulon_host::TouchPhase::Moved, x, y));
+    }
+    out.push((t + (STEPS + 1) as f64 * STEP, appemulon_host::TouchPhase::Ended, x1 as f32, y1 as f32));
+    Ok(out)
+}
+
 pub fn parse(text: &str) -> Result<Vec<Game>, String> {
     let catalog: Catalog = toml::from_str(text).map_err(|e| e.to_string())?;
     let mut names = HashSet::new();

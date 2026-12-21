@@ -1892,6 +1892,26 @@ fn export_run(m: &mut Machine) {
     crate::foundation::runloop::call_block_later_raw(m, block, &[], &[]);
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ExportComposition {
+    video: Id,
+}
+
+fn export_video_composition(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    export(m, this);
+    let r = crate::uikit::ext::<ExportComposition>(m, this).video;
+    m.ret_u32(r);
+}
+
+fn export_set_video_composition(m: &mut Machine) {
+    let (this, _sel, c): (Id, Sel, Id) = m.args();
+    export(m, this);
+    let c = if c == NIL { NIL } else { msg(m, c, "copy", &[]) };
+    let old = std::mem::replace(&mut crate::uikit::ext::<ExportComposition>(m, this).video, c);
+    objc::release(m, old);
+}
+
 fn export_cancel(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let d = export(m, this);
@@ -1904,6 +1924,9 @@ fn export_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     if let Some(d) = m.objc.host::<ExportData>(this).map(|d| [d.asset, d.preset, d.url, d.file_type, d.error]) {
         crate::foundation::util::release_all(m, &d);
+    }
+    if let Some(c) = crate::uikit::ext_take::<ExportComposition>(m, this) {
+        objc::release(m, c.video);
     }
     objc::free_object(m, this);
 }
@@ -2118,6 +2141,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("progress", export_progress),
             ("exportAsynchronouslyWithCompletionHandler:", export_run),
             ("cancelExport", export_cancel),
+            ("videoComposition", export_video_composition),
+            ("setVideoComposition:", export_set_video_composition),
             ("dealloc", export_dealloc),
         ],
     },
@@ -2361,6 +2386,41 @@ mod tests {
         let out = r.run(&[0.0, 1.0, 0.0, 1.0]);
         assert!(out.len() >= 6 && out.len() <= 8, "{}", out.len());
         assert!(out.iter().all(|x| (0.0..=1.0).contains(x)));
+    }
+
+    #[test]
+    fn a_truncated_trailing_h264_sample_is_dropped() {
+        let codec = Codec::H264 { width: 64, height: 48, bitrate: 200_000, keyframes: 30 };
+        let mut enc = new_encoder(&codec).unwrap().unwrap();
+        let path = std::env::temp_dir().join(format!("appemulon-truncated-{}.mov", std::process::id()));
+        let mut mux = Muxer::create(&path, true).unwrap();
+        let (kind, ts) = track_kind(&codec).unwrap();
+        let t = mux.add_track(kind, ts);
+        let mut last = Vec::new();
+        for k in 0..4u8 {
+            let bgra: Vec<u8> = (0..64 * 48).flat_map(|i| [(i % 64) as u8 * 4 + k * 9, k * 40, 200, 255]).collect();
+            let f = encode_h264(&mut enc, &bgra, 64, 48).unwrap().unwrap();
+            if let Some(c) = f.avcc {
+                mux.set_kind(t, Kind::H264 { width: 64, height: 48, avcc: c });
+            }
+            mux.write_sample(t, &f.sample, 3000, 0, f.sync).unwrap();
+            last = f.sample;
+        }
+        let mut cut = vec![0, 0, 0, 9];
+        cut.extend_from_slice(&last[4..13]);
+        mux.write_sample(t, &cut, 3000, 0, false).unwrap();
+        mux.finish(false).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let tracks = crate::frameworks::movie::parse(&bytes).unwrap();
+        let mut v = crate::frameworks::movie::Video::new(&tracks[0], &bytes).unwrap();
+        let mut rgba = Vec::new();
+        let mut frames = 0;
+        while v.decode_next(&bytes, &mut rgba).unwrap() {
+            frames += 1;
+        }
+        assert!(frames >= 4, "{frames}");
+        assert_eq!(v.shown, v.display.len());
     }
 
     #[test]

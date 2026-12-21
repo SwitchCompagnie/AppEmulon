@@ -144,6 +144,7 @@ pub struct Options {
     pub taps: Vec<(f32, f32, f64)>,
     pub center_taps: Vec<f64>,
     pub tap_releases: Vec<(f32, f32, f64)>,
+    pub touch_script: Vec<(f64, appemulon_host::TouchPhase, f32, f32)>,
     pub pad_script: Vec<(f64, appemulon_host::PadInput)>,
     pub key_script: Vec<(f64, String, bool)>,
     pub window_shots: Vec<(f64, std::path::PathBuf)>,

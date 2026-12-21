@@ -157,6 +157,23 @@ pub fn attach_root(m: &mut Machine, win: Id, vc: Id) {
     m.fw.uikit.root_views.insert(win, v);
 }
 
+pub fn adopt_replaced_root_view(m: &mut Machine, win: Id) {
+    let vc = m.fw.uikit.root_controllers.get(&win).copied().unwrap_or(NIL);
+    let old = m.fw.uikit.root_views.get(&win).copied().unwrap_or(NIL);
+    if vc == NIL || old == NIL {
+        return;
+    }
+    let v = loaded_view(m, vc);
+    let superview = |m: &Machine, x: Id| view_data(m, x).map(|d| d.superview).unwrap_or(NIL);
+    if v == NIL || v == old || superview(m, v) != NIL || superview(m, old) != win {
+        return;
+    }
+    remove_from_superview(m, old);
+    fit_to_window(m, vc, win);
+    add_subview(m, win, v);
+    m.fw.uikit.root_views.insert(win, v);
+}
+
 fn present(m: &mut Machine, this: Id, vc: Id, animated: bool, completion: GuestPtr) {
     if vc == NIL || links(m, this).presented != NIL {
         return;

@@ -303,6 +303,7 @@ pub struct Video {
     pub shown: usize,
     pub width: u32,
     pub height: u32,
+    decoded: bool,
 }
 
 fn new_decoder() -> Result<Decoder, String> {
@@ -369,7 +370,7 @@ impl Video {
         for d in display.iter_mut() {
             *d -= first;
         }
-        let mut v = Video { decoder, native, header, length_size, samples: track.samples.clone(), timescale, next: 0, display, shown: 0, width: track.width, height: track.height };
+        let mut v = Video { decoder, native, header, length_size, samples: track.samples.clone(), timescale, next: 0, display, shown: 0, width: track.width, height: track.height, decoded: false };
         v.restart()?;
         Ok(v)
     }
@@ -451,7 +452,13 @@ impl Video {
                 return Err("movie sample lies outside the file".into());
             };
             let nal = annexb(self.length_size, data);
-            if let Some(f) = decoder.decode(&nal).map_err(|e| format!("H.264 decode: {e}"))? {
+            let out = match decoder.decode(&nal) {
+                Ok(out) => out,
+                Err(_) if self.decoded => continue,
+                Err(e) => return Err(format!("H.264 decode: {e}")),
+            };
+            if let Some(f) = out {
+                self.decoded = true;
                 let (w, h) = f.dimensions();
                 rgba.resize(w * h * 4, 0);
                 f.write_rgba8(rgba);

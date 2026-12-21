@@ -499,10 +499,11 @@ pub fn layout_cells(m: &mut Machine, this: Id) {
         return;
     }
     let b = bounds_of(m, this);
-    let (ds, th, tf, secs, selected, sep) = {
+    let (ds, th, tf, secs, sep) = {
         let t = table(m, this);
-        (t.data_source, t.table_header, t.table_footer, t.sections.clone(), t.selected, t.separator_style)
+        (t.data_source, t.table_header, t.table_footer, t.sections.clone(), t.separator_style)
     };
+    let selected = selection(m, this);
     let mut y = 0.0;
     if th != NIL {
         let h = header_height_of(m, th);
@@ -565,7 +566,7 @@ pub fn layout_cells(m: &mut Machine, this: Id) {
         };
         set_frame(m, cell, r);
         cell_data(m, cell).separator = sep != 0;
-        let sel = selected == Some(key);
+        let sel = selected.contains(&key);
         set_cell_selected(m, cell, sel);
         add_subview(m, this, cell);
     }
@@ -597,20 +598,85 @@ fn set_cell_selected(m: &mut Machine, cell: Id, v: bool) {
     }
 }
 
-fn select_row(m: &mut Machine, this: Id, key: Option<(u32, u32)>) {
-    let old = table(m, this).selected;
-    table(m, this).selected = key;
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct TableSelection {
+    multiple: bool,
+    multiple_during_editing: bool,
+    rows: Vec<(u32, u32)>,
+}
+
+fn multiple(m: &mut Machine, this: Id) -> bool {
+    ext::<TableSelection>(m, this).multiple
+}
+
+fn selection(m: &mut Machine, this: Id) -> Vec<(u32, u32)> {
+    if multiple(m, this) {
+        ext::<TableSelection>(m, this).rows.clone()
+    } else {
+        table(m, this).selected.into_iter().collect()
+    }
+}
+
+fn set_selection(m: &mut Machine, this: Id, mut rows: Vec<(u32, u32)>) {
+    rows.sort_unstable();
+    rows.dedup();
+    let old = selection(m, this);
+    table(m, this).selected = rows.first().copied();
+    ext::<TableSelection>(m, this).rows = rows.clone();
     let vis = table(m, this).visible.clone();
     for (k, c) in vis {
-        let s = Some(k) == key;
-        if Some(k) == old || s {
+        let s = rows.contains(&k);
+        if s != old.contains(&k) {
             set_cell_selected(m, c, s);
         }
     }
 }
 
+fn select_row(m: &mut Machine, this: Id, key: Option<(u32, u32)>) {
+    let rows = match key {
+        Some(k) if multiple(m, this) => {
+            let mut rows = selection(m, this);
+            rows.push(k);
+            rows
+        }
+        Some(k) => vec![k],
+        None => Vec::new(),
+    };
+    set_selection(m, this, rows);
+}
+
+fn deselect_row(m: &mut Machine, this: Id, key: (u32, u32)) {
+    let mut rows = selection(m, this);
+    if let Some(i) = rows.iter().position(|k| *k == key) {
+        rows.remove(i);
+        set_selection(m, this, rows);
+    }
+}
+
+fn user_deselect(m: &mut Machine, this: Id, key: (u32, u32)) {
+    let dl = table(m, this).delegate;
+    let ip = index_path(m, key.0, key.1);
+    let mut target = key;
+    if dl != NIL && responds_to(m, dl, "tableView:willDeselectRowAtIndexPath:") {
+        let r = msg(m, dl, "tableView:willDeselectRowAtIndexPath:", &[this, ip]);
+        if r == NIL {
+            return;
+        }
+        target = path_of(m, r);
+    }
+    deselect_row(m, this, target);
+    let tip = index_path(m, target.0, target.1);
+    if dl != NIL && responds_to(m, dl, "tableView:didDeselectRowAtIndexPath:") {
+        msg(m, dl, "tableView:didDeselectRowAtIndexPath:", &[this, tip]);
+    }
+}
+
 fn user_select(m: &mut Machine, this: Id, key: (u32, u32)) {
     if !table(m, this).allows_selection {
+        return;
+    }
+    if multiple(m, this) && selection(m, this).contains(&key) {
+        user_deselect(m, this, key);
         return;
     }
     let dl = table(m, this).delegate;
@@ -623,7 +689,7 @@ fn user_select(m: &mut Machine, this: Id, key: (u32, u32)) {
         }
         target = path_of(m, r);
     }
-    if let Some(prev) = table(m, this).selected.filter(|p| *p != target) {
+    if let Some(prev) = table(m, this).selected.filter(|p| *p != target && !multiple(m, this)) {
         let pip = index_path(m, prev.0, prev.1);
         if dl != NIL && responds_to(m, dl, "tableView:willDeselectRowAtIndexPath:") {
             msg(m, dl, "tableView:willDeselectRowAtIndexPath:", &[this, pip]);
@@ -896,12 +962,12 @@ fn index_paths_in_rect(m: &mut Machine) {
 
 fn selected_paths(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let r = match table(m, this).selected {
-        Some(k) => {
-            let ip = index_path(m, k.0, k.1);
-            crate::foundation::array::new_array_autoreleased(m, &[ip])
-        }
-        None => NIL,
+    let rows = selection(m, this);
+    let r = if rows.is_empty() {
+        NIL
+    } else {
+        let paths: Vec<Id> = rows.iter().map(|k| index_path(m, k.0, k.1)).collect();
+        crate::foundation::array::new_array_autoreleased(m, &paths)
     };
     m.ret_u32(r);
 }
@@ -909,11 +975,40 @@ fn selected_paths(m: &mut Machine) {
 fn move_row(m: &mut Machine) {
     let (this, _sel, from, to): (Id, Sel, Id, Id) = m.args();
     let (f, t) = (path_of(m, from), path_of(m, to));
-    let sel = table(m, this).selected;
+    let sel = selection(m, this);
     reload(m, this);
-    if sel == Some(f) {
+    if sel.contains(&f) {
+        deselect_row(m, this, f);
         select_row(m, this, Some(t));
     }
+}
+
+fn allows_multiple_selection(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = multiple(m, this);
+    m.ret_bool(r);
+}
+
+fn set_allows_multiple_selection(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    if v == multiple(m, this) {
+        return;
+    }
+    let rows = selection(m, this);
+    ext::<TableSelection>(m, this).multiple = v;
+    let keep = if v { rows } else { rows.into_iter().take(1).collect() };
+    set_selection(m, this, keep);
+}
+
+fn allows_multiple_selection_during_editing(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<TableSelection>(m, this).multiple_during_editing;
+    m.ret_bool(r);
+}
+
+fn set_allows_multiple_selection_during_editing(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, bool) = m.args();
+    ext::<TableSelection>(m, this).multiple_during_editing = v;
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -1098,9 +1193,7 @@ fn select_row_at(m: &mut Machine) {
 fn deselect_row_at(m: &mut Machine) {
     let (this, _sel, ip, _animated): (Id, Sel, Id, bool) = m.args();
     let key = path_of(m, ip);
-    if table(m, this).selected == Some(key) {
-        select_row(m, this, None);
-    }
+    deselect_row(m, this, key);
 }
 
 fn scroll_to(m: &mut Machine, this: Id, key: (u32, u32), position: i32) {
@@ -2134,6 +2227,10 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("estimatedSectionFooterHeight", estimated_footer_height),
             ("setEstimatedSectionFooterHeight:", set_estimated_footer_height),
             ("indexPathsForSelectedRows", selected_paths),
+            ("allowsMultipleSelection", allows_multiple_selection),
+            ("setAllowsMultipleSelection:", set_allows_multiple_selection),
+            ("allowsMultipleSelectionDuringEditing", allows_multiple_selection_during_editing),
+            ("setAllowsMultipleSelectionDuringEditing:", set_allows_multiple_selection_during_editing),
             ("moveRowAtIndexPath:toIndexPath:", move_row),
             ("allowsSelectionDuringEditing", allows_selection_during_editing),
             ("setAllowsSelectionDuringEditing:", set_allows_selection_during_editing),
@@ -2209,5 +2306,41 @@ mod tests {
         let rid = b.msg(c, "reuseIdentifier", &[]);
         assert_eq!(b.to_string(rid).as_deref(), Some("cell"));
         assert_eq!(b.msg(t, "indexPathsForSelectedRows", &[]), NIL);
+    }
+
+    fn selected_keys(b: &mut crate::testbench::Bench, t: Id) -> Vec<(u32, u32)> {
+        let list = b.msg(t, "indexPathsForSelectedRows", &[]);
+        crate::foundation::array::items_of(&mut b.m, list).into_iter().map(|ip| path_of(&b.m, ip)).collect()
+    }
+
+    #[test]
+    fn multiple_selection_keeps_every_row_and_taps_toggle_them() {
+        let mut b = crate::testbench::Bench::new();
+        let t = b.class_msg("UITableView", "alloc", &[]);
+        let t = b.msg(t, "initWithFrame:style:", &[0, 0, 320f32.to_bits(), 480f32.to_bits(), 0]);
+        assert_eq!(b.msg(t, "allowsMultipleSelection", &[]), 0);
+        b.msg(t, "setAllowsMultipleSelection:", &[1]);
+        assert_eq!(b.msg(t, "allowsMultipleSelection", &[]), 1);
+        for row in [3, 1] {
+            let ip = index_path(&mut b.m, 0, row);
+            b.msg(t, "selectRowAtIndexPath:animated:scrollPosition:", &[ip, 0, 0]);
+        }
+        assert_eq!(selected_keys(&mut b, t), vec![(0, 1), (0, 3)]);
+        let first = b.msg(t, "indexPathForSelectedRow", &[]);
+        assert_eq!(path_of(&b.m, first), (0, 1));
+        user_select(&mut b.m, t, (0, 3));
+        assert_eq!(selected_keys(&mut b, t), vec![(0, 1)]);
+        user_select(&mut b.m, t, (0, 2));
+        assert_eq!(selected_keys(&mut b, t), vec![(0, 1), (0, 2)]);
+        let ip = index_path(&mut b.m, 0, 1);
+        b.msg(t, "deselectRowAtIndexPath:animated:", &[ip, 0]);
+        assert_eq!(selected_keys(&mut b, t), vec![(0, 2)]);
+        user_select(&mut b.m, t, (0, 4));
+        b.msg(t, "setAllowsMultipleSelection:", &[0]);
+        assert_eq!(selected_keys(&mut b, t), vec![(0, 2)]);
+        user_select(&mut b.m, t, (0, 5));
+        assert_eq!(selected_keys(&mut b, t), vec![(0, 5)]);
+        b.msg(t, "setAllowsMultipleSelectionDuringEditing:", &[1]);
+        assert_eq!(b.msg(t, "allowsMultipleSelectionDuringEditing", &[]), 1);
     }
 }

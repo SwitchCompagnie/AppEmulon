@@ -32,6 +32,7 @@ pub fn pump_host(m: &mut Machine) {
     let p = m.phase_start();
     let windows = m.fw.uikit.windows.clone();
     for w in windows {
+        super::controller::adopt_replaced_root_view(m, w);
         super::view::layout_tree(m, w);
     }
     m.phase_end(1, p);
@@ -111,6 +112,16 @@ fn pump_events(m: &mut Machine) {
             m.options.taps.remove(i);
             events.push(appemulon_host::HostEvent::Touch { phase: appemulon_host::TouchPhase::Began, x: x / dw, y: y / dh });
             m.options.tap_releases.push((x, y, now + 0.1));
+        } else {
+            i += 1;
+        }
+    }
+    let mut i = 0;
+    while i < m.options.touch_script.len() {
+        let (t, phase, x, y) = m.options.touch_script[i];
+        if now >= t {
+            m.options.touch_script.remove(i);
+            events.push(appemulon_host::HostEvent::Touch { phase, x: x / dw, y: y / dh });
         } else {
             i += 1;
         }

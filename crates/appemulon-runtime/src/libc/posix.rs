@@ -272,6 +272,12 @@ fn open(m: &mut Machine) {
     m.ret_i32(r);
 }
 
+fn creat(m: &mut Machine) {
+    let (path, _mode): (GuestPtr, u32) = m.args();
+    let r = open_path(m, path, O_WRONLY | O_CREAT | O_TRUNC);
+    m.ret_i32(r);
+}
+
 fn open_dprotected_np(m: &mut Machine) {
     let (path, flags, class, _dpflags, _mode): (GuestPtr, i32, i32, i32, u32) = m.args();
     if !(-1..=7).contains(&class) {
@@ -1460,6 +1466,7 @@ fn getservbyname(m: &mut Machine) {
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_open", open),
+    ("_creat", creat),
     ("_openat", openat),
     ("_open_dprotected_np", open_dprotected_np),
     ("_close", close),
@@ -2250,6 +2257,26 @@ fn utime(m: &mut Machine) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn creat_truncates_and_opens_for_writing_only() {
+        let mut b = crate::testbench::Bench::new();
+        let p = format!("{}/tmp/creat.bin", b.m.fs.guest_home());
+        let path = b.cstr(&p);
+        let data = b.alloc(8);
+        b.write(data, b"abcdefgh");
+        let fd = b.call_u32("_creat", &[path, 0o644]);
+        assert!(fd as i32 >= 3);
+        assert_eq!(b.call_u32("_write", &[fd, data, 8]), 8);
+        assert_eq!(b.call_u32("_read", &[fd, data, 8]) as i32, -1);
+        assert_eq!(b.call_u32("_close", &[fd]), 0);
+        let fd = b.call_u32("_creat", &[path, 0o644]);
+        assert_eq!(b.call_u32("_write", &[fd, data, 3]), 3);
+        b.call_u32("_close", &[fd]);
+        let st = b.alloc(108);
+        assert_eq!(b.call_u32("_stat", &[path, st]), 0);
+        assert_eq!(b.read_u32(st + 60), 3);
+    }
+
     #[test]
     fn random_devices_stat_as_character_devices() {
         let mut b = crate::testbench::Bench::new();
