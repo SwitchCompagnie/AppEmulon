@@ -9,10 +9,10 @@ struct Lw {
     thumb: bool,
     len: u8,
     u: Vec<Uop>,
-    takes: fn(&NeonOp) -> bool,
+    takes: fn(&Op) -> bool,
 }
 
-pub fn lower(i: &Instr, pc: u32, thumb: bool, takes: fn(&NeonOp) -> bool) -> Body {
+pub fn lower(i: &Instr, pc: u32, thumb: bool, takes: fn(&Op) -> bool) -> Body {
     let mut l = Lw { pc, thumb, len: i.len, u: Vec::new(), takes };
     match l.op(&i.op) {
         Some(()) => Body::Native(l.u),
@@ -119,8 +119,29 @@ impl Lw {
                 Some(())
             }
             Op::Neon(n) => self.neon(n).or_else(|| self.host_neon(n)),
+            Op::LoadExclusive { .. } | Op::StoreExclusive { .. } | Op::ClearExclusive if (self.takes)(op) => self.exclusive(op),
             Op::Div { signed, rd, rn, rm } if rd != PC => {
                 self.push(Uop::Div { signed, d: D::R(rd), a: self.rv(rn), b: self.rv(rm) });
+                Some(())
+            }
+            Op::Extend { op: ExtendOp::Uxtb16, rd, rn: None, rm, rotate } if rd != PC => {
+                let mut s = self.rv(rm);
+                if rotate != 0 {
+                    self.push(Uop::ShiftImm { op: Sh::Ror, d: D::T(0), a: s, n: rotate, carry: false });
+                    s = V::T(0);
+                }
+                self.push(Uop::Bin { op: Bin::And, d: Some(D::R(rd)), a: s, b: V::I(0x00ff_00ff), f: Fl::No });
+                Some(())
+            }
+            Op::MulHalf { op: half @ (HalfMulOp::Smul | HalfMulOp::Smla), rd, rn, rm, ra, n_top, m_top } if rd != PC && (half == HalfMulOp::Smul || (self.takes)(op)) => {
+                self.half(rn, n_top, 0);
+                self.half(rm, m_top, 1);
+                if half == HalfMulOp::Smla {
+                    self.push(Uop::Bin { op: Bin::Mul, d: Some(D::T(0)), a: V::T(0), b: V::T(1), f: Fl::No });
+                    self.push(Uop::AddQ { d: D::R(rd), a: V::T(0), b: self.rv(ra) });
+                } else {
+                    self.push(Uop::Bin { op: Bin::Mul, d: Some(D::R(rd)), a: V::T(0), b: V::T(1), f: Fl::No });
+                }
                 Some(())
             }
             Op::Extend { op, rd, rn, rm, rotate } if rd != PC => {
@@ -403,6 +424,41 @@ impl Lw {
         Some(())
     }
 
+    fn half(&mut self, r: Reg, top: bool, t: u8) {
+        let s = self.rv(r);
+        if top {
+            self.push(Uop::ShiftImm { op: Sh::Asr, d: D::T(t), a: s, n: 16, carry: false });
+        } else {
+            self.push(Uop::Ext { signed: true, half: true, d: D::T(t), s, rot: 0 });
+        }
+    }
+
+    fn exclusive(&mut self, op: &Op) -> Option<()> {
+        match *op {
+            Op::LoadExclusive { size, rt, rt2, rn, imm } => {
+                let double = size == MemSize::Double;
+                if rt == PC || (double && rt2 == PC) {
+                    return None;
+                }
+                self.push(Uop::LoadEx { bytes: size.bytes() as u8, lo: D::T(2), hi: D::T(3), a: self.base(rn), off: imm as i32 });
+                if double {
+                    self.push(Uop::Mov { d: D::R(rt2), s: V::T(3) });
+                }
+                self.push(Uop::Mov { d: D::R(rt), s: V::T(2) });
+            }
+            Op::StoreExclusive { size, rd, rt, rt2, rn, imm } => {
+                if rd == PC {
+                    return None;
+                }
+                let hi = if size == MemSize::Double { self.rv(rt2) } else { V::I(0) };
+                self.push(Uop::StoreEx { bytes: size.bytes() as u8, status: D::T(2), lo: self.rv(rt), hi, a: self.base(rn), off: imm as i32 });
+                self.push(Uop::Mov { d: D::R(rd), s: V::T(2) });
+            }
+            _ => self.push(Uop::ClearEx),
+        }
+        Some(())
+    }
+
     fn dual(&mut self, load: bool, rt: Reg, rt2: Reg, a: &Addressing) -> Option<()> {
         if rt == PC || rt2 == PC || (a.writeback && (a.rn == PC || (load && (a.rn == rt || a.rn == rt2)))) {
             return None;
@@ -473,7 +529,7 @@ impl Lw {
     }
 
     fn host_neon(&mut self, op: NeonOp) -> Option<()> {
-        if !(self.takes)(&op) {
+        if !(self.takes)(&Op::Neon(op)) {
             return None;
         }
         self.push(Uop::Neon(op));

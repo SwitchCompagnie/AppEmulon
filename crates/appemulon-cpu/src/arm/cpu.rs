@@ -33,7 +33,7 @@ impl InterpCpu {
 
     pub(crate) fn run(&mut self, budget: u64, stop: &AtomicBool) -> RunExit {
         self.fault.set(None);
-        self.interp.st.monitor = None;
+        self.interp.st.monitor.clear();
         let s = self.interp.run(budget, stop);
         let (exit, fault) = stop_exit(s, self.interp.st.r[15]);
         self.fault.set(fault);
@@ -51,7 +51,7 @@ impl Core for InterpCpu {
         if n == 15 {
             st.thumb = v & 1 != 0;
             st.r[15] = v & !1;
-            st.monitor = None;
+            st.monitor.clear();
         } else {
             st.r[n] = v;
         }
@@ -90,7 +90,7 @@ impl Core for InterpCpu {
         st.thumb = s.cpsr & CPSR_T != 0;
         st.fpscr = s.fpscr & FPSCR_MASK;
         st.d = s.d;
-        st.monitor = None;
+        st.monitor.clear();
     }
 
     fn protect(&mut self, addr: u32, size: u32, prot: u32) -> bool {

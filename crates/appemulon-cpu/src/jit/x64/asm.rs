@@ -195,6 +195,19 @@ pub enum Sse {
     Mulps,
     Shufps,
     Pshufd,
+    Pshuflw,
+    Pshufhw,
+    Pminsw,
+    Pmaxsw,
+    Packssdw,
+    Packsswb,
+    Packuswb,
+    Punpcklbw,
+    Punpcklwd,
+    Punpckldq,
+    Punpckhbw,
+    Punpckhwd,
+    Punpckhdq,
 }
 
 impl Sse {
@@ -257,6 +270,19 @@ impl Sse {
             Sse::Mulps => (None, &[0x59]),
             Sse::Shufps => (None, &[0xc6]),
             Sse::Pshufd => (Some(0x66), &[0x70]),
+            Sse::Pshuflw => (Some(0xf2), &[0x70]),
+            Sse::Pshufhw => (Some(0xf3), &[0x70]),
+            Sse::Pminsw => (Some(0x66), &[0xea]),
+            Sse::Pmaxsw => (Some(0x66), &[0xee]),
+            Sse::Packssdw => (Some(0x66), &[0x6b]),
+            Sse::Packsswb => (Some(0x66), &[0x63]),
+            Sse::Packuswb => (Some(0x66), &[0x67]),
+            Sse::Punpcklbw => (Some(0x66), &[0x60]),
+            Sse::Punpcklwd => (Some(0x66), &[0x61]),
+            Sse::Punpckldq => (Some(0x66), &[0x62]),
+            Sse::Punpckhbw => (Some(0x66), &[0x68]),
+            Sse::Punpckhwd => (Some(0x66), &[0x69]),
+            Sse::Punpckhdq => (Some(0x66), &[0x6a]),
         }
     }
 }
@@ -661,6 +687,16 @@ impl Asm {
 
     pub fn pshift_i(&mut self, x: Xmm, size: u8, left: bool, imm: u8) {
         self.sse(Some(0x66), false, &[0x70 + size], if left { 6 } else { 2 }, Rm::R(Gp(x.0)));
+        self.byte(imm);
+    }
+
+    pub fn psra_i(&mut self, x: Xmm, size: u8, imm: u8) {
+        self.sse(Some(0x66), false, &[0x70 + size], 4, Rm::R(Gp(x.0)));
+        self.byte(imm);
+    }
+
+    pub fn pbyteshift_i(&mut self, x: Xmm, left: bool, imm: u8) {
+        self.sse(Some(0x66), false, &[0x73], if left { 7 } else { 3 }, Rm::R(Gp(x.0)));
         self.byte(imm);
     }
 

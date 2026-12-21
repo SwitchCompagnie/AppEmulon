@@ -10,7 +10,7 @@ pub use regalloc::{allocate, Alloc};
 
 use super::ir::{Block, Body, Insn};
 use crate::arm::decode::{decode, thumb_is_32bit, DecodeCtx};
-use crate::arm::ir::{Cond, NeonOp, Op};
+use crate::arm::ir::{Cond, Op};
 use crate::arm::mem::{GuestMem, MemFault};
 use crate::PAGE_SHIFT;
 
@@ -35,7 +35,7 @@ pub fn advance_it(it: u8) -> u8 {
     }
 }
 
-pub fn build(mem: &GuestMem, pc: u32, thumb: bool, it: u8, limit: usize, takes: fn(&NeonOp) -> bool) -> Result<Block, MemFault> {
+pub fn build(mem: &GuestMem, pc: u32, thumb: bool, it: u8, limit: usize, takes: fn(&Op) -> bool) -> Result<Block, MemFault> {
     let page = pc >> PAGE_SHIFT;
     let mut b = Block { pc, thumb, it, insns: Vec::new(), end: pc };
     let mut at = pc;

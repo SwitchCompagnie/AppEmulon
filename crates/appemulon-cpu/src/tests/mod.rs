@@ -6,6 +6,8 @@ mod fuzz_thumb;
 mod fuzz_vfp;
 mod gen;
 mod gen_thumb;
+#[cfg(jit)]
+mod jit_ops;
 mod recorded;
 
 use super::*;

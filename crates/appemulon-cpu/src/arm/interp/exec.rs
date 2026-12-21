@@ -2,7 +2,7 @@ use super::alu::{add_with_carry, parallel, shift_c, signed_sat, unsigned_sat};
 use super::{Flow, Interp, Stop};
 use crate::arm::ir::*;
 use crate::arm::mem::MemFault;
-use crate::arm::state::{Exclusive, MRS_MASK};
+use crate::arm::state::MRS_MASK;
 
 const ALIGNMENT_EXCEPTION: u32 = 4;
 const BKPT_EXCEPTION: u32 = 7;
@@ -361,7 +361,7 @@ impl Interp {
                     return Flow::Exit(Stop::Exception(ALIGNMENT_EXCEPTION));
                 }
                 let v = mem!(self.read_sized(size, a));
-                self.st.monitor = Some(Exclusive { addr: a, value: v });
+                self.st.monitor.set(a, v);
                 if size == MemSize::Double {
                     self.set(rt2, (v >> 32) as u32);
                 }
@@ -369,7 +369,7 @@ impl Interp {
             }
             Op::StoreExclusive { size, rd, rt, rt2, rn, imm } => {
                 let a = self.base(rn).wrapping_add(imm);
-                let status = match self.st.monitor {
+                let status = match self.st.monitor.get() {
                     Some(m) if m.addr == a => {
                         if a & (size.bytes() - 1) != 0 {
                             return Flow::Exit(Stop::Exception(ALIGNMENT_EXCEPTION));
@@ -383,12 +383,12 @@ impl Interp {
                     }
                     _ => 1,
                 };
-                self.st.monitor = None;
+                self.st.monitor.clear();
                 self.set(rd, status);
                 Flow::Next
             }
             Op::ClearExclusive => {
-                self.st.monitor = None;
+                self.st.monitor.clear();
                 Flow::Next
             }
             Op::Branch { target, link } => {

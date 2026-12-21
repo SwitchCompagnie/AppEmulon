@@ -3,13 +3,14 @@ mod asm;
 mod context;
 mod fp;
 mod mem;
+mod permute;
 mod vec;
 
 use super::front::{allocate, Alloc};
 use super::host::{Counter, Emitted, Env, Host};
 use super::ir::{Block, Body, Exit, Ind, Uop, D, V};
 use super::layout::*;
-use crate::arm::ir::{Cond, Instr, NeonOp};
+use crate::arm::ir::{Cond, HalfMulOp, Instr, Op};
 use crate::arm::state::ArmState;
 use asm::*;
 use context::*;
@@ -36,8 +37,11 @@ impl Host for X64 {
         context::init(ctx);
     }
 
-    fn takes(_: &NeonOp) -> bool {
-        false
+    fn takes(op: &Op) -> bool {
+        match op {
+            Op::Neon(n) => permute::takes(n),
+            _ => matches!(op, Op::LoadExclusive { .. } | Op::StoreExclusive { .. } | Op::ClearExclusive | Op::MulHalf { op: HalfMulOp::Smla, .. }),
+        }
     }
 
     fn emit(base: u64, env: &Env<u64>, block: &Block, helper: &mut dyn FnMut(Instr) -> u32, counter: Option<Counter>) -> Emitted {
@@ -231,6 +235,7 @@ impl<'a> Emitter<'a> {
             Uop::Exit(e) => self.exit(e),
             Uop::CondExit { s, nonzero, exit } => self.cond_exit(s, nonzero, exit),
             Uop::Load { .. } | Uop::Store { .. } | Uop::Load64 { .. } | Uop::Store64 { .. } | Uop::Multi { .. } | Uop::LoadF { .. } | Uop::StoreF { .. } => self.memory(u),
+            Uop::LoadEx { .. } | Uop::StoreEx { .. } | Uop::ClearEx => self.exclusive(u),
             Uop::FArith { .. }
             | Uop::FUnary { .. }
             | Uop::FMov { .. }
@@ -246,6 +251,7 @@ impl<'a> Emitter<'a> {
             | Uop::SetLane { .. } => self.float(u, mask),
             Uop::Vec { .. } | Uop::VecScalar { .. } | Uop::VecImm { .. } | Uop::VecMisc { .. } | Uop::VecTrn { .. } | Uop::VecDup { .. } | Uop::VecDupLane { .. } => self.vector(u),
             Uop::MulMost { .. } => self.mul_most(u),
+            Uop::Neon(n) => self.permute(n),
             _ => self.integer(u, mask),
         }
     }

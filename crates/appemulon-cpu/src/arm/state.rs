@@ -19,6 +19,42 @@ pub struct Exclusive {
     pub value: u64,
 }
 
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct Monitor {
+    pub value: u64,
+    pub addr: u32,
+    pub armed: u32,
+}
+
+impl Monitor {
+    pub fn get(&self) -> Option<Exclusive> {
+        (self.armed != 0).then_some(Exclusive { addr: self.addr, value: self.value })
+    }
+
+    pub fn set(&mut self, addr: u32, value: u64) {
+        *self = Monitor { value, addr, armed: 1 };
+    }
+
+    pub fn clear(&mut self) {
+        self.armed = 0;
+    }
+}
+
+impl PartialEq for Monitor {
+    fn eq(&self, other: &Monitor) -> bool {
+        self.get() == other.get()
+    }
+}
+
+impl Eq for Monitor {}
+
+impl std::fmt::Debug for Monitor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.get().fmt(f)
+    }
+}
+
 #[derive(Clone, Debug)]
 #[repr(C, align(16))]
 pub struct ArmState {
@@ -34,7 +70,7 @@ pub struct ArmState {
     pub cpsr_rest: u32,
     pub fpscr: u32,
     pub d: [u64; 32],
-    pub monitor: Option<Exclusive>,
+    pub monitor: Monitor,
     pub tpidruro: u32,
     pub tpidrurw: u32,
 }
@@ -54,7 +90,7 @@ impl Default for ArmState {
             cpsr_rest: 0,
             fpscr: 0,
             d: [0; 32],
-            monitor: None,
+            monitor: Monitor::default(),
             tpidruro: 0,
             tpidrurw: 0,
         };

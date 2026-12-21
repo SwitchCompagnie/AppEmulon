@@ -41,7 +41,7 @@ fn c(off: i32) -> Xm {
 }
 
 impl Emitter<'_> {
-    fn vload(&mut self, q: bool, x: Xmm, off: u16) {
+    pub(super) fn vload(&mut self, q: bool, x: Xmm, off: u16) {
         if q {
             self.a.movdqu_load(x, fmem(off));
         } else {
@@ -49,7 +49,7 @@ impl Emitter<'_> {
         }
     }
 
-    fn vstore(&mut self, q: bool, off: u16, x: Xmm) {
+    pub(super) fn vstore(&mut self, q: bool, off: u16, x: Xmm) {
         if q {
             self.a.movdqu_store(fmem(off), x);
         } else {
@@ -457,21 +457,26 @@ impl Emitter<'_> {
                         self.a.sse_op(Sse::Cvtdq2ps, X0, Xm::X(X0));
                         self.a.sse_op(Sse::Addps, X0, Xm::X(X1));
                     }
-                    VMisc::ToSigned | VMisc::ToUnsigned => {
+                    VMisc::ToSigned => {
                         self.guard_fpscr(IXC, IXC, slow);
-                        if op == VMisc::ToUnsigned {
-                            self.a.movmskps(RAX, X0);
-                            self.a.test(W::D, RAX, RAX);
-                            self.a.jcc(Cc::Ne, slow);
-                        }
                         self.check_range(X0, slow);
-                        self.a.stmxcsr(Mem::at(CTX, CTX_SCRATCH));
-                        self.a.test_i(W::D, Mem::at(CTX, CTX_SCRATCH), 1);
+                        let exact = self.a.label();
+                        let done = self.a.label();
+                        self.a.test_i(W::D, st(OFF_FPSCR), IOC);
+                        self.a.jcc(Cc::E, exact);
+                        self.saturating_to_signed();
+                        self.a.jmp(done);
+                        self.a.bind(exact);
+                        self.exact_to_int(slow);
+                        self.a.bind(done);
+                    }
+                    VMisc::ToUnsigned => {
+                        self.guard_fpscr(IXC, IXC, slow);
+                        self.a.movmskps(RAX, X0);
+                        self.a.test(W::D, RAX, RAX);
                         self.a.jcc(Cc::Ne, slow);
-                        self.a.sse_op(Sse::Cvttps2dq, X0, Xm::X(X0));
-                        self.a.stmxcsr(Mem::at(CTX, CTX_SCRATCH));
-                        self.a.test_i(W::D, Mem::at(CTX, CTX_SCRATCH), 1);
-                        self.a.jcc(Cc::Ne, slow);
+                        self.check_range(X0, slow);
+                        self.exact_to_int(slow);
                     }
                 }
                 self.vstore(q, d, X0);
@@ -507,6 +512,32 @@ impl Emitter<'_> {
             }
             _ => unreachable!("not a vector uop: {u:?}"),
         }
+    }
+
+    fn exact_to_int(&mut self, slow: Label) {
+        self.a.stmxcsr(Mem::at(CTX, CTX_SCRATCH));
+        self.a.test_i(W::D, Mem::at(CTX, CTX_SCRATCH), 1);
+        self.a.jcc(Cc::Ne, slow);
+        self.a.sse_op(Sse::Cvttps2dq, X0, Xm::X(X0));
+        self.a.stmxcsr(Mem::at(CTX, CTX_SCRATCH));
+        self.a.test_i(W::D, Mem::at(CTX, CTX_SCRATCH), 1);
+        self.a.jcc(Cc::Ne, slow);
+    }
+
+    fn saturating_to_signed(&mut self) {
+        self.a.sse_op(Sse::Movaps, X1, Xm::X(X0));
+        self.a.sse_op(Sse::Cvttps2dq, X1, Xm::X(X1));
+        self.a.sse_op(Sse::Movaps, X2, Xm::X(X0));
+        self.a.sse_op_i(Sse::Cmpps, X2, Xm::X(X2), 3);
+        self.a.sse_op(Sse::Pxor, X5, Xm::X(X5));
+        self.a.sse_op(Sse::Pcmpgtd, X5, Xm::X(X0));
+        self.a.sse_op(Sse::Movaps, X3, Xm::X(X1));
+        self.a.sse_op(Sse::Pcmpeqd, X3, Xm::M(Mem::at(CTX, CTX_SIGNX4)));
+        self.a.sse_op(Sse::Pandn, X5, Xm::X(X3));
+        self.a.sse_op(Sse::Pxor, X1, Xm::X(X5));
+        self.a.sse_op(Sse::Pandn, X2, Xm::X(X1));
+        self.a.sse_op(Sse::Movaps, X0, Xm::X(X2));
+        self.a.ldmxcsr(Mem::at(CTX, CTX_MXCSR));
     }
 
     pub(super) fn mul_most(&mut self, u: &Uop) {

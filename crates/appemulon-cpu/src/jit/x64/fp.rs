@@ -27,6 +27,7 @@ enum Zero {
     Slow,
     Ok,
     Inputs(u16, u16),
+    Double(u16),
 }
 
 impl Emitter<'_> {
@@ -78,6 +79,15 @@ impl Emitter<'_> {
                     self.a.shift_i(Shf::Shl, w, RDX, 1);
                     self.a.jcc(Cc::E, ok);
                 }
+                self.a.jmp(slow);
+                self.a.bind(nonzero);
+            }
+            Zero::Double(f) => {
+                let nonzero = self.a.label();
+                self.a.jcc(Cc::Ne, nonzero);
+                self.a.load(W::Q, RDX, fmem(f));
+                self.a.shift_i(Shf::Shl, W::Q, RDX, 1);
+                self.a.jcc(Cc::E, ok);
                 self.a.jmp(slow);
                 self.a.bind(nonzero);
             }
@@ -248,7 +258,7 @@ impl Emitter<'_> {
                 } else {
                     self.guard(RMODE | FZ | IXC, IXC, slow);
                     self.a.sse_op(Sse::Cvtsd2ss, X0, Xm::M(fmem(m)));
-                    self.range(false, X0, false, slow);
+                    self.range_with(false, X0, Zero::Double(m), slow);
                     self.fstore(false, d, X0);
                 }
             }

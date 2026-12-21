@@ -1,7 +1,11 @@
 use super::asm::*;
 use super::{st, Emitter, Hf, Loc};
 use crate::jit::ir::{Bin, Field, Fl, RevK, Sh, Uop, D, V};
+use crate::arm::state::ArmState;
 use crate::jit::layout::*;
+use std::mem::offset_of;
+
+const OFF_Q: usize = offset_of!(ArmState, q);
 
 impl Emitter<'_> {
     fn alu_v(&mut self, op: Alu, dst: Gp, b: V) {
@@ -41,6 +45,20 @@ impl Emitter<'_> {
                 }
                 self.store_flags(mask & 12, Hf::Logic);
                 self.hf = Hf::Logic;
+            }
+            Uop::AddQ { d, a, b } => {
+                let fits = self.a.label();
+                self.get(a, RAX);
+                match self.loc(b) {
+                    Loc::I(x) => self.a.alu_i(Alu::Add, W::D, RAX, x as i32),
+                    Loc::G(g) => self.a.alu(Alu::Add, W::D, RAX, g),
+                    Loc::M(m) => self.a.alu_r(Alu::Add, W::D, RAX, m),
+                }
+                self.a.jcc(Cc::No, fits);
+                self.a.mov_i(W::B, st(OFF_Q), 1);
+                self.a.bind(fits);
+                self.put(d, RAX);
+                self.hf = Hf::No;
             }
             Uop::Not { d, s } => {
                 let r = self.work(d, None);

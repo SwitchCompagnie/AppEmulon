@@ -415,7 +415,15 @@ impl Jit {
 
     fn entry_for(&mut self, key: u64) -> Result<u64, MemFault> {
         match self.map.get(&key) {
-            Some(&id) => Ok(self.blocks[id].entry),
+            Some(&id) => {
+                let entry = self.blocks[id].entry;
+                unsafe {
+                    let slot = self.lut_slot(key);
+                    slot.write(key);
+                    slot.add(1).write(entry);
+                }
+                Ok(entry)
+            }
             None => self.compile(key),
         }
     }
@@ -434,7 +442,7 @@ impl Jit {
     }
 
     pub(crate) fn prepare(&mut self, stop: &AtomicBool) {
-        self.interp.st.monitor = None;
+        self.interp.st.monitor.clear();
         self.sync_mode();
         self.process_watch();
         unsafe {
@@ -619,7 +627,7 @@ impl JitCpu {
 
     pub(crate) fn run_steps(&mut self, steps: u64, stop: &AtomicBool) -> RunExit {
         self.fault.set(None);
-        self.jit.interp.st.monitor = None;
+        self.jit.interp.st.monitor.clear();
         let s = self.jit.interp.run(steps, stop);
         self.jit.process_watch();
         let (exit, fault) = stop_exit(s, self.jit.interp.st.r[15]);
@@ -635,7 +643,7 @@ pub(crate) fn core_restore(st: &mut ArmState, s: &CpuState) {
     st.thumb = s.cpsr & CPSR_T != 0;
     st.fpscr = s.fpscr & FPSCR_MASK;
     st.d = s.d;
-    st.monitor = None;
+    st.monitor.clear();
 }
 
 impl Core for JitCpu {
@@ -648,7 +656,7 @@ impl Core for JitCpu {
         if n == 15 {
             st.thumb = v & 1 != 0;
             st.r[15] = v & !1;
-            st.monitor = None;
+            st.monitor.clear();
         } else {
             st.r[n] = v;
         }
@@ -732,5 +740,28 @@ impl Core for JitCpu {
         v.sort_by(|a, b| b.1.cmp(&a.1));
         v.truncate(n);
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_pushed_out_of_the_lookup_table_comes_back_on_its_next_dispatch() {
+        let mut mem = Memory::new(crate::GUEST_MEMORY_SIZE);
+        let a: u32 = 0x1_0000;
+        let b = a + (2 << LUT_BITS);
+        mem.write_u32(a, 0xEF00_0000);
+        mem.write_u32(b, 0xEF00_0000);
+        let mut jit = Jit::new(&mut mem, Options { chain: true, count: false, log_stores: false, limit: BLOCK_LIMIT }).expect("executable memory");
+        let (ka, kb) = (a as u64, b as u64);
+        assert_eq!(jit.lut_slot(ka), jit.lut_slot(kb));
+        let ea = jit.entry_for(ka).expect("first block");
+        let eb = jit.entry_for(kb).expect("second block");
+        let slot = jit.lut_slot(ka);
+        assert_eq!(unsafe { (slot.read(), slot.add(1).read()) }, (kb, eb));
+        assert_eq!(jit.entry_for(ka).expect("first block again"), ea);
+        assert_eq!(unsafe { (slot.read(), slot.add(1).read()) }, (ka, ea));
     }
 }

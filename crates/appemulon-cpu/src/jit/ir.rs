@@ -183,6 +183,7 @@ pub enum Uop {
     SetC { c: bool },
     MulLong { signed: bool, lo: D, hi: D, a: V, b: V, acc: bool },
     Div { signed: bool, d: D, a: V, b: V },
+    AddQ { d: D, a: V, b: V },
     Ext { signed: bool, half: bool, d: D, s: V, rot: u8 },
     Rev { op: RevK, d: D, s: V },
     Clz { d: D, s: V },
@@ -196,6 +197,9 @@ pub enum Uop {
     Multi { load: bool, a: V, off: i32, n: u8, items: [Item; 16] },
     LoadF { double: bool, f: u16, a: V, off: i32 },
     StoreF { double: bool, f: u16, a: V, off: i32 },
+    LoadEx { bytes: u8, lo: D, hi: D, a: V, off: i32 },
+    StoreEx { bytes: u8, status: D, lo: V, hi: V, a: V, off: i32 },
+    ClearEx,
     GetField { d: D, field: Field },
     SetField { field: Field, s: V },
     GetS { d: D, f: u16 },
@@ -235,6 +239,8 @@ impl Uop {
                 | Uop::Multi { .. }
                 | Uop::LoadF { .. }
                 | Uop::StoreF { .. }
+                | Uop::LoadEx { .. }
+                | Uop::StoreEx { .. }
                 | Uop::FArith { .. }
                 | Uop::FUnary { .. }
                 | Uop::FMov { .. }
@@ -355,7 +361,7 @@ pub fn visit_values(u: &Uop, f: &mut impl FnMut(V, bool)) {
             w(d, f);
         }
         Uop::VecDup { s, .. } => r(s, f),
-        Uop::Div { d, a, b, .. } => {
+        Uop::Div { d, a, b, .. } | Uop::AddQ { d, a, b } => {
             r(a, f);
             r(b, f);
             w(d, f);
@@ -398,6 +404,21 @@ pub fn visit_values(u: &Uop, f: &mut impl FnMut(V, bool)) {
             }
         }
         Uop::LoadF { a, .. } | Uop::StoreF { a, .. } => r(a, f),
+        Uop::LoadEx { bytes, lo, hi, a, .. } => {
+            r(a, f);
+            w(lo, f);
+            if bytes == 8 {
+                w(hi, f);
+            }
+        }
+        Uop::StoreEx { bytes, status, lo, hi, a, .. } => {
+            r(lo, f);
+            if bytes == 8 {
+                r(hi, f);
+            }
+            r(a, f);
+            w(status, f);
+        }
         Uop::Neon(NeonOp::Elements { rn, .. } | NeonOp::AllLanes { rn, .. } | NeonOp::Lane { rn, .. }) => f(V::R(rn), false),
         Uop::GetField { d, .. } | Uop::GetS { d, .. } | Uop::GetLane { d, .. } => w(d, f),
         Uop::SetField { s, .. } | Uop::SetS { s, .. } | Uop::SetLane { s, .. } => r(s, f),
@@ -409,6 +430,7 @@ pub fn visit_values(u: &Uop, f: &mut impl FnMut(V, bool)) {
             }
         }
         Uop::SetC { .. }
+        | Uop::ClearEx
         | Uop::FpscrFlags
         | Uop::FArith { .. }
         | Uop::FUnary { .. }

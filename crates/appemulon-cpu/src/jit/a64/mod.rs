@@ -15,7 +15,7 @@ use super::front::cond_reads;
 use super::host::{Counter, Emitted, Env, Host};
 use super::ir::{Block, Body, Exit, Ind, Insn, Uop, D, V};
 use super::layout::*;
-use crate::arm::ir::{Cond, Instr, NeonOp};
+use crate::arm::ir::{Cond, Instr, Op};
 use crate::arm::state::ArmState;
 use asm::*;
 use cold::Cold;
@@ -58,8 +58,8 @@ impl Host for A64 {
             .expect("a block within branch range")
     }
 
-    fn takes(op: &NeonOp) -> bool {
-        neon::takes(op)
+    fn takes(op: &Op) -> bool {
+        matches!(op, Op::Neon(n) if neon::takes(n))
     }
 
     fn jump(from: u64, to: u64) -> [u8; 4] {
