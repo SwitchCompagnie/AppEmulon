@@ -182,7 +182,6 @@ fn thumb_exclusive_increments_stay_exact_across_stops(backend: Backend) {
 }
 
 fn thumb_instruction_count_stops_before_the_next_instruction(backend: Backend) {
-    let _serial = serial();
     let mut cpu = Cpu::with_backend(backend).unwrap();
     let mut body = vec![0x3001u16; 48];
     for _ in 0..8 {
@@ -203,7 +202,6 @@ fn thumb_instruction_count_stops_before_the_next_instruction(backend: Backend) {
 const IT_BODY: [u16; 6] = [0x2000, 0xbf0b, 0x3001, 0x3002, 0x3004, 0x3008];
 
 fn it_block_steps_resume_with_the_right_state(backend: Backend) {
-    let _serial = serial();
     let mut cpu = Cpu::with_backend(backend).unwrap();
     thumb_program(&mut cpu, &IT_BODY);
     let expected_it = [0, 0, 0x0b, 0x16, 0x0c, 0x18, 0];
@@ -257,7 +255,6 @@ fn stops_inside_an_it_block_keep_its_state(backend: Backend) {
 }
 
 fn thumb_exits_report_their_cause(backend: Backend) {
-    let _serial = serial();
     let in_it_fault: &[u16] = &[0x2800, 0xbf1c, 0x6001, 0x3001];
     let cases: &[(&[u16], u32, RunExit, u32, Option<(bool, u64)>)] = &[
         (&[0xde00], DATA, RunExit::Fault(format!("INSN_INVALID at pc {CODE:#x}")), CODE, None),

@@ -123,7 +123,6 @@ fn random_state(rng: &mut Rng, f: &Family, state: &mut CpuState) {
 }
 
 fn run(f: &Family) {
-    let _serial = serial();
     let cases = env_u64("APPEMULON_FUZZ_CASES", 300_000);
     let seed = env_u64("APPEMULON_FUZZ_SEED", 0) ^ f.seed;
     let mut rng = Rng::new(seed);

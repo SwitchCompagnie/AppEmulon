@@ -196,14 +196,12 @@ fn run(seed: u64, programs: u64) {
 
 #[test]
 fn linked_programs_match_the_interpreter() {
-    let _serial = serial();
     run(0x011c_ed00_5eed_0005, env_u64("APPEMULON_FUZZ_PROGRAMS", 1_500));
 }
 
 #[cfg(target_arch = "aarch64")]
 #[test]
 fn linked_programs_survive_long_branches() {
-    let _serial = serial();
     crate::jit::force_long_branches(true);
     run(0x0fa2_b2a0_5eed_0006, env_u64("APPEMULON_FUZZ_PROGRAMS", 1_500) / 4);
     crate::jit::force_long_branches(false);

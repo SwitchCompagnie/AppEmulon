@@ -124,7 +124,6 @@ pub(super) fn describe(s: &CpuState) -> String {
 
 #[test]
 fn random_arm_instructions_keep_their_recorded_results() {
-    let _serial = serial();
     let mut rng = Rng::new(0x00c0_ffee_1234_5678);
     let fill: Vec<u32> = (0..0x400).map(|i| SVC0 | (0x100 + i)).collect();
     let mut rec = Recorder::new(&fill);

@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn vector_float_to_int_matches_the_interpreter_on_invalid_lanes() {
-    let _serial = serial();
     let lanes: [[u32; 4]; 3] = [
         [0x7fc0_0000, 0x4f32_d05e, 0xcf32_d05e, 0xbfc0_0000],
         [0x7f80_0000, 0xff80_0000, 0x4f00_0000, 0xcf00_0000],
@@ -33,7 +32,6 @@ fn vector_float_to_int_matches_the_interpreter_on_invalid_lanes() {
 
 #[test]
 fn exclusive_sequences_match_the_interpreter() {
-    let _serial = serial();
     let (ldrex, strex, add, str5, clrex) = (0xE190_1F9F, 0xE180_2F91, 0xE281_1001, 0xE580_5000, 0xF57F_F01F);
     let programs: [&[u32]; 9] = [
         &[ldrex, add, strex],
@@ -67,7 +65,6 @@ fn exclusive_sequences_match_the_interpreter() {
 
 #[test]
 fn vector_permutations_match_the_interpreter() {
-    let _serial = serial();
     let mut words = Vec::new();
     for q in [0, 0x40] {
         for op in 0..3u32 {
@@ -109,7 +106,6 @@ fn vector_permutations_match_the_interpreter() {
 
 #[test]
 fn halfword_multiplies_extends_and_narrowing_match_the_interpreter() {
-    let _serial = serial();
     let mut words = Vec::new();
     for xy in 0..4u32 {
         words.push(0xE100_3281 | xy << 5);

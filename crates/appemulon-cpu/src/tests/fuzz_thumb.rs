@@ -209,7 +209,6 @@ fn run_sequence(rec: &mut Recorder, rng: &mut Rng, case: u64, slots: &[Slot]) {
 
 #[test]
 fn random_thumb_instructions_keep_their_recorded_results() {
-    let _serial = serial();
     let mut rng = Rng::new(0x7468_756d_6232_3021);
     let fill: Vec<u32> = (0..0x400u32).map(|i| 0xdf00_df00 | (i & 0xff) << 16 | ((i + 1) & 0xff)).collect();
     let mut rec = Recorder::new(&fill);

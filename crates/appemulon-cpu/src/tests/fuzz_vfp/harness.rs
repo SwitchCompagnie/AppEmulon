@@ -128,7 +128,6 @@ fn skipped(instr: &Instr) -> bool {
 }
 
 pub fn run(seed: u64, vectors: bool, generate: impl Fn(&mut Rng) -> Case, recorded: &[Record]) {
-    let _serial = serial();
     let mut rng = Rng::new(seed);
     let fill: Vec<u32> = (0..0x400).map(|i| SVC0 | (0x100 + i)).collect();
     let mut rec = Recorder::new(&fill);

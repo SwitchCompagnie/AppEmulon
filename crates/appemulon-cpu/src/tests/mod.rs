@@ -189,7 +189,6 @@ fn round_trip_ns(cpu: &mut Cpu, n: u32, run: &dyn Fn(&mut Cpu) -> RunExit) -> f6
 }
 
 fn shared_pages_alias_for_the_cpu_and_the_host(backend: Backend) {
-    let _serial = serial();
     let mut cpu = Cpu::with_backend(backend).unwrap();
     let src = 0x30000;
     let dst = src + 2 * PAGE_SIZE;
@@ -241,7 +240,6 @@ fn shared_pages_alias_for_the_cpu_and_the_host(backend: Backend) {
 }
 
 fn a_protected_page_faults_again_after_a_fault(backend: Backend) {
-    let _serial = serial();
     let mut cpu = Cpu::with_backend(backend).unwrap();
     put(&mut cpu, CODE, &[0xE590_1000, 0xE590_2004, SVC0]);
     cpu.invalidate_code(CODE, 12);
@@ -264,7 +262,6 @@ fn a_protected_page_faults_again_after_a_fault(backend: Backend) {
 }
 
 fn batched_save_restore_round_trips_every_register(backend: Backend) {
-    let _serial = serial();
     let mut cpu = Cpu::with_backend(backend).unwrap();
     let mut s = cpu.save();
     for (i, r) in s.regs.iter_mut().enumerate() {
@@ -469,7 +466,6 @@ fn exclusive_increments_stay_exact_across_stops(backend: Backend) {
 }
 
 fn instruction_count_stops_before_the_next_instruction(backend: Backend) {
-    let _serial = serial();
     let mut cpu = Cpu::with_backend(backend).unwrap();
     let mut code = vec![0xE280_0001u32; 64];
     code.push(SVC0);
@@ -520,7 +516,6 @@ fn watchdog_stops_a_tight_loop(backend: Backend) {
 }
 
 fn exits_report_their_cause(backend: Backend) {
-    let _serial = serial();
     let cases: &[(u32, u32, RunExit, u32, Option<(bool, u64)>)] = &[
         (0xE7F0_00F0, DATA, RunExit::Fault(format!("INSN_INVALID at pc {CODE:#x}")), CODE, None),
         (0xE120_0070, DATA, RunExit::Fault(format!("unexpected cpu exception 7 at pc {CODE:#x}")), CODE, None),
@@ -552,7 +547,6 @@ fn exits_report_their_cause(backend: Backend) {
 }
 
 fn self_modifying_code_is_seen(backend: Backend) {
-    let _serial = serial();
     let mut cpu = Cpu::with_backend(backend).unwrap();
     put(&mut cpu, CODE, &[0xE3A0_0001, SVC0, 0xE581_2000, SVC0]);
     cpu.set_pc_with_thumb(CODE);
@@ -573,7 +567,6 @@ fn host_floats() -> [u32; 4] {
 }
 
 fn host_floats_ignore_the_guest_mode(backend: Backend) {
-    let _serial = serial();
     let expected = host_floats();
     let mut cpu = Cpu::with_backend(backend).unwrap();
     for (i, w) in [0xeec0_0a81, 0xe594_1000, 0xeec0_1a81, SVC0].into_iter().enumerate() {
