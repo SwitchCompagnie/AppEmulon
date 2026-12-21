@@ -250,7 +250,7 @@ fn native_rand(m: &mut Machine) -> GuestPtr {
         return *p;
     }
     let cell = rand_cell(m);
-    let p = m.alloc_static(RAND.len() as u32 * 4 + 8);
+    let p = m.alloc_code(RAND.len() as u32 * 4 + 8);
     for (i, w) in RAND.iter().chain([cell, 1103515245].iter()).enumerate() {
         m.mem_mut().write_u32(p + i as u32 * 4, *w);
     }
@@ -280,7 +280,7 @@ pub fn self_cell(m: &mut Machine) -> GuestPtr {
 }
 
 pub fn thumb_code(m: &mut Machine, halfwords: &[u16]) -> GuestPtr {
-    let code = m.alloc_static(halfwords.len() as u32 * 2 + 4);
+    let code = m.alloc_code(halfwords.len() as u32 * 2 + 4);
     for (i, h) in halfwords.iter().enumerate() {
         m.mem_mut().write_u16(code + i as u32 * 2, *h);
     }

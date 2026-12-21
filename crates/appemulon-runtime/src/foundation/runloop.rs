@@ -418,11 +418,26 @@ fn invalidate(m: &mut Machine, t: Id) {
 }
 
 pub fn run_due(m: &mut Machine) -> bool {
+    let (main, threads) = run_due_parts(m);
+    main || threads
+}
+
+const THREAD_ONLY_PUMP_GAP: Duration = Duration::from_millis(1);
+
+fn pump_after(m: &mut Machine, main: bool, threads: bool) {
+    let recent = m.last_host_pump.is_some_and(|t| t.elapsed() < THREAD_ONLY_PUMP_GAP);
+    if main || !threads || !recent {
+        crate::uikit::app::pump_host(m);
+        m.last_host_pump = Some(std::time::Instant::now());
+    }
+}
+
+fn run_due_parts(m: &mut Machine) -> (bool, bool) {
     let tid = thread::current_id(m);
     if !thread::is_main(m) {
         let did = run_thread_items(m, tid);
         super::undo::end_event(m, tid);
-        return did;
+        return (did, false);
     }
     let mut did = run_thread_items(m, 0);
     let work_limit = m.fw.foundation.main_enqueued;
@@ -479,15 +494,13 @@ pub fn run_due(m: &mut Machine) -> bool {
         did = true;
     }
     crate::frameworks::devices::pump(m);
-    if thread::run_ready_threads(m) {
-        did = true;
-    }
+    let threads = thread::run_ready_threads(m);
     super::undo::end_event(m, tid);
     let pending = std::mem::take(&mut m.fw.foundation.deferred_free);
     for p in pending {
         m.heap.free(p);
     }
-    did
+    (did, threads)
 }
 
 pub fn next_event_time(m: &Machine) -> Option<f64> {
@@ -532,9 +545,10 @@ pub fn run_until(m: &mut Machine, limit: f64) {
         }
         objc::push_pool(m);
         let p = m.phase_start();
-        let did = run_due(m);
+        let (main, threads) = run_due_parts(m);
         m.phase_end(0, p);
-        crate::uikit::app::pump_host(m);
+        pump_after(m, main, threads);
+        let did = main || threads;
         objc::pop_pool(m);
         let now = m.now_seconds();
         if now >= limit || m.fw.cf3.stopped_threads.remove(&0) {

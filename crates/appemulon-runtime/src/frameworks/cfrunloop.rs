@@ -293,6 +293,9 @@ fn timer_create_with_handler(m: &mut Machine) {
 }
 
 fn new_cf_timer(m: &mut Machine, target: Id, fire: f64, interval: f64) -> Id {
+    if m.options.trace {
+        crate::libc::write_stderr(format!("[trace]   CFRunLoopTimer interval={interval}\n").as_bytes());
+    }
     let cls = objc::class_named(m, "NSTimer");
     let t = alloc_object(m, cls);
     let fire_at = m.now_seconds() + (fire - absolute_now()).max(0.0);

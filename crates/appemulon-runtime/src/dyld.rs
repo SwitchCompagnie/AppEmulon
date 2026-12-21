@@ -306,7 +306,7 @@ pub fn resolve_symbol(m: &mut Machine, name: &str) -> Result<GuestPtr, String> {
     } else if let Some(p) = crate::libc::fast::install(m, name) {
         p
     } else if let Some((_, code, fallback)) = crate::libc::math::GUEST_CODE.iter().chain(crate::libc::pthread::GUEST_CODE).chain(crate::cxx::tree::GUEST_CODE).chain(crate::libc::fast::GUEST_CODE).find(|(n, _, _)| *n == name) {
-        let p = m.alloc_static(code.len() as u32 * 4);
+        let p = m.alloc_code(code.len() as u32 * 4);
         for (i, w) in code.iter().enumerate() {
             m.mem_mut().write_u32(p + i as u32 * 4, *w);
         }

@@ -39,7 +39,7 @@ pub fn install(m: &mut Machine, name: &str, host: HostFn) -> Option<GuestPtr> {
     };
     let t = table(m);
     let fallback = crate::dyld::host_fn_trampoline(m, name, host);
-    let p = m.alloc_static(code.len() as u32 * 4);
+    let p = m.alloc_code(code.len() as u32 * 4);
     for (i, w) in code.iter().enumerate() {
         m.mem_mut().write_u32(p + i as u32 * 4, *w);
     }

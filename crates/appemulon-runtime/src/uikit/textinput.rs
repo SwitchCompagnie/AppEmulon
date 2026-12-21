@@ -789,9 +789,20 @@ fn forget_attributed_placeholder(m: &mut Machine, this: Id) {
     }
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct CaretBlink {
+    shown: Option<bool>,
+}
+
 fn edit_tick(m: &mut Machine) {
     let v = m.fw.uikit.first_responder;
-    if is_text_input(m, v) && data(m, v).editing {
+    if !is_text_input(m, v) || !data(m, v).editing {
+        return;
+    }
+    let shown = caret_visible(m);
+    let last = &mut ext::<CaretBlink>(m, v).shown;
+    if *last != Some(shown) {
+        *last = Some(shown);
         set_needs_display(m, v);
     }
 }

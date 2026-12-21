@@ -103,11 +103,13 @@ pub struct Machine {
     pub bundle: Bundle,
     pub fs: fs::Fs,
     data_bump: GuestPtr,
+    code_tail: Option<(GuestPtr, GuestPtr)>,
     host_frames: Vec<String>,
     current_host_fn: Option<u32>,
     backtrace_shown: bool,
     preempt_counter: u32,
     last_preempt: Instant,
+    pub(crate) last_host_pump: Option<Instant>,
     pub(crate) guest_levels: Vec<u32>,
     entry_args: Vec<[u32; 4]>,
     pub threads: thread::Threads,
@@ -229,11 +231,13 @@ impl Machine {
             bundle,
             fs,
             data_bump: DATA_BASE,
+            code_tail: None,
             host_frames: Vec::new(),
             current_host_fn: None,
             backtrace_shown: false,
             preempt_counter: 0,
             last_preempt: Instant::now(),
+            last_host_pump: None,
             guest_levels: Vec::new(),
             entry_args: Vec::new(),
             threads: thread::Threads::default(),
@@ -261,6 +265,26 @@ impl Machine {
             panic!("runtime static data region exhausted");
         }
         self.data_bump = end;
+        p
+    }
+
+    pub fn alloc_code(&mut self, size: u32) -> GuestPtr {
+        const PAGE: GuestPtr = 0x1000;
+        let size = size.max(1);
+        if let Some((cursor, end)) = self.code_tail {
+            let p = (cursor + 15) & !15;
+            if self.data_bump == end && p + size <= end {
+                self.code_tail = Some((p + size, end));
+                return p;
+            }
+        }
+        let p = (self.data_bump + PAGE - 1) & !(PAGE - 1);
+        let end = (p + size + PAGE - 1) & !(PAGE - 1);
+        if end > DATA_END {
+            panic!("runtime static data region exhausted");
+        }
+        self.data_bump = end;
+        self.code_tail = Some((p + size, end));
         p
     }
 

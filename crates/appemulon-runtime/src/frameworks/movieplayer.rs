@@ -429,7 +429,7 @@ fn fullscreen_orientation(m: &Machine) -> i32 {
 
 fn on_stage(m: &mut Machine, this: Id) -> bool {
     let (v, stage) = (movie(m, this).view, movie(m, this).stage);
-    stage != NIL && msg(m, v, "superview", &[]) == stage
+    stage != NIL && crate::uikit::view::view_data(m, v).is_some_and(|d| d.superview == stage)
 }
 
 fn drop_stage(m: &mut Machine, this: Id) {

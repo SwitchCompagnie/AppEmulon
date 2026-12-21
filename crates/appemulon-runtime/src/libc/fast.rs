@@ -142,8 +142,7 @@ pub fn install(m: &mut Machine, name: &str) -> Option<GuestPtr> {
     }
     let pre = prefix(m, b);
     let words = link(b.code, b.literals, &pre, &hosts);
-    let pages = (words.len() as u32 * 4 + 0xfff) & !0xfff;
-    let at = (m.alloc_static(pages + 0xfff) + 0xfff) & !0xfff;
+    let at = m.alloc_code(words.len() as u32 * 4);
     for (i, w) in words.iter().enumerate() {
         m.mem_mut().write_u32(at + i as u32 * 4, *w);
     }
