@@ -138,6 +138,7 @@ out; the method count is approximate.
 | Indestructible | 0.1.0 | 3/10 | Reaches its title or menus | auto | 2: `-[ADBannerView adSpace]`, `-[ADInterstitialAd adSpace]` |
 | Micro Battles 3 | 1.00.0 | 3/10 | Reaches its title or menus | auto |  |
 | Island Tribe 2 | 1.055 | 3/10 | Reaches its title or menus | auto |  |
+| Epic Run | 1.0.0 | 3/10 | Reaches its title or menus | auto | 2: `@selector(dataType)`, `@selector(valueForAttribute:)` |
 | MAPPY by NAMCO | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Minecraft: Pocket Edition | 0.16.1 | 3/10 | Reaches its title or menus | auto | 2: `-[NSDictionary getObjects:andKeys:]`, `@selector(debugQuickLookObject)` |
 | NOVA | 1.1.0 | 3/10 | Reaches its title or menus | auto |  |
@@ -204,8 +205,8 @@ out; the method count is approximate.
 | Beatbox | 1.0.1 | 2/10 | Stays on its first screen | auto |  |
 | ZombiU | 1.1.1 | 2/10 | Stays on its first screen | auto | 2: `-[AVAssetWriterInput setNaturalSize:]`, `-[AVMutableComposition setNaturalSize:]` |
 | Jurassic Park | 4.9.0 | 2/10 | Stays on its first screen | auto |  |
-| Epic Run | 1.0.0 | 2/10 | Freezes after its first screens | auto | 2: `@selector(dataType)`, `@selector(valueForAttribute:)` |
 | MicroPool | 1.0 | 2/10 | Stays on its first screen | auto |  |
+| Mr. Robot:1.51exfiltrati0n.ipa | 1.0.6 | 2/10 | Black screen | auto | 5: `-[UIWindow setLevel:]`, `@selector(attributes)`, … |
 | SAS 3 | 1.3.5 | 2/10 | Stays on its first screen | auto |  |
 | Akinator | 4.8 | 2/10 | Stays on its first screen | auto |  |
 | Bubble Island | 3.0.2 | 2/10 | Stays on its first screen | auto |  |
@@ -223,7 +224,6 @@ out; the method count is approximate.
 | Tom Clancy's H.A.W.X | 1.1.3 | 0/10 | Crashes at start: READ_UNMAPPED | by hand |  |
 | Valiant Hearts: The Great War | 1.0.2 | 0/10 | Crashes at start: WRITE_UNMAPPED | by hand | 1: `@selector(valueForAttribute:)` |
 | FF1 | 1.0.4 | 0/10 | 64-bit only | auto |  |
-| Mr. Robot:1.51exfiltrati0n.ipa | 1.0.6 | 0/10 | Draws nothing in 65 s | auto | 5: `-[UIWindow setLevel:]`, `@selector(attributes)`, … |
 | Snoopy's Town | 4.3.8 | 0/10 | 64-bit only | auto |  |
 | RabbidsAppisodes | 1.18 | 0/10 | 64-bit only | auto |  |
 | Rayman | 4.0 | 0/10 | 64-bit only | auto |  |
