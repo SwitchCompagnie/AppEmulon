@@ -349,6 +349,7 @@ pub fn add_subview(m: &mut Machine, this: Id, sub: Id) {
         super::appearance::apply_to_tree(m, sub);
         msg(m, sub, "didMoveToWindow", &[]);
     }
+    msg(m, this, "didAddSubview:", &[sub]);
     msg(m, sub, "didMoveToSuperview", &[]);
 }
 
@@ -357,6 +358,7 @@ pub fn remove_from_superview(m: &mut Machine, v: Id) {
     if sup == NIL {
         return;
     }
+    msg(m, sup, "willRemoveSubview:", &[v]);
     if let Some(sd) = m.objc.host_mut::<ViewData>(sup) {
         sd.subviews.retain(|x| *x != v);
     }
@@ -1372,6 +1374,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("layoutIfNeeded", view_layout_if_needed),
             ("didMoveToWindow", noop),
             ("didMoveToSuperview", noop),
+            ("didAddSubview:", noop1),
+            ("willRemoveSubview:", noop1),
             ("drawRect:", noop1),
             ("nextResponder", view_next_responder),
         ],
@@ -1900,5 +1904,44 @@ mod tests {
         assert_eq!(nib_controller_in_window(&mut b, 18, true), Rect::new(0.0, 0.0, screen.w, 100.0));
         b.m.fw.uikit.status_bar_hidden = false;
         assert_eq!(nib_controller_in_window(&mut b, 18, false), below_bar);
+    }
+
+    thread_local! {
+        static SUBVIEW_EVENTS: std::cell::RefCell<Vec<(&'static str, Id)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn record_added(m: &mut Machine) {
+        let (_this, _sel, sub): (Id, Sel, Id) = m.args();
+        SUBVIEW_EVENTS.with(|e| e.borrow_mut().push(("added", sub)));
+    }
+
+    fn record_removing(m: &mut Machine) {
+        let (this, _sel, sub): (Id, Sel, Id) = m.args();
+        let still = view_data(m, sub).map(|d| d.superview) == Some(this);
+        SUBVIEW_EVENTS.with(|e| e.borrow_mut().push((if still { "removing" } else { "late" }, sub)));
+    }
+
+    #[test]
+    fn a_superview_hears_about_added_and_removed_subviews() {
+        let mut b = Bench::new();
+        let base = b.cstr("UIView");
+        let base = b.call_u32("_objc_getClass", &[base]);
+        let name = b.cstr("BenchWatchingView");
+        let cls = b.call_u32("_objc_allocateClassPair", &[base, name, 0]);
+        let types = b.cstr("v12@0:4@8");
+        for (sel, f) in [("didAddSubview:", record_added as fn(&mut Machine)), ("willRemoveSubview:", record_removing)] {
+            let imp = crate::dyld::host_fn_trampoline(&mut b.m, sel, f);
+            let s = objc::sel(&mut b.m, sel);
+            b.call_u32("_class_addMethod", &[cls, s, imp, types]);
+        }
+        b.call_u32("_objc_registerClassPair", &[cls]);
+        let parent = b.msg(cls, "new", &[]);
+        let child = b.class_msg("UIView", "new", &[]);
+        b.msg(parent, "addSubview:", &[child]);
+        b.msg(child, "removeFromSuperview", &[]);
+        let plain = b.class_msg("UIView", "new", &[]);
+        b.msg(plain, "addSubview:", &[child]);
+        b.msg(child, "removeFromSuperview", &[]);
+        assert_eq!(SUBVIEW_EVENTS.with(|e| e.borrow().clone()), [("added", child), ("removing", child)]);
     }
 }

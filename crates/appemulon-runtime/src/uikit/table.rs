@@ -1106,6 +1106,20 @@ fn forget_extras(m: &mut Machine, this: Id) {
     }
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct NoIndentWhileEditing(bool);
+
+fn should_indent_while_editing(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = !ext_get::<NoIndentWhileEditing>(m, this).is_some_and(|n| n.0);
+    m.ret_bool(r);
+}
+
+fn set_should_indent_while_editing(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, u32) = m.args();
+    ext::<NoIndentWhileEditing>(m, this).0 = v & 0xff == 0;
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Indentation {
     level: i32,
@@ -2210,6 +2224,8 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
             ("setIndentationLevel:", set_indentation_level),
             ("indentationWidth", indentation_width),
             ("setIndentationWidth:", set_indentation_width),
+            ("shouldIndentWhileEditing", should_indent_while_editing),
+            ("setShouldIndentWhileEditing:", set_should_indent_while_editing),
         ],
     },
     CategoryTemplate {

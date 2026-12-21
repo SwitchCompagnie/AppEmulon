@@ -653,6 +653,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_yn", yn),
     ("_nanf", nanf),
     ("_lround", lround),
+    ("_lroundl", lround),
     ("_llround", llround),
     ("_lroundf", lroundf),
     ("_modf", modf),

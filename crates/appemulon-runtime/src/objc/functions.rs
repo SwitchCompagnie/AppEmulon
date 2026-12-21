@@ -1337,6 +1337,43 @@ fn object_get_ivar(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn object_get_instance_variable(m: &mut Machine) {
+    let (obj, name, out): (Id, GuestPtr, GuestPtr) = m.args();
+    if obj == NIL || name == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let n = m.mem().cstr(name);
+    let cls = isa(m, obj);
+    let Some(iv) = find_ivar(m, cls, &n) else {
+        m.ret_u32(0);
+        return;
+    };
+    if out != 0 {
+        let off = m.mem().read_u32(m.mem().read_u32(iv.handle));
+        let v = m.mem().read_u32(obj + off);
+        m.mem_mut().write_u32(out, v);
+    }
+    m.ret_u32(iv.handle);
+}
+
+fn object_set_instance_variable(m: &mut Machine) {
+    let (obj, name, value): (Id, GuestPtr, u32) = m.args();
+    if obj == NIL || name == 0 {
+        m.ret_u32(0);
+        return;
+    }
+    let n = m.mem().cstr(name);
+    let cls = isa(m, obj);
+    let Some(iv) = find_ivar(m, cls, &n) else {
+        m.ret_u32(0);
+        return;
+    };
+    let off = m.mem().read_u32(m.mem().read_u32(iv.handle));
+    m.mem_mut().write_u32(obj + off, value);
+    m.ret_u32(iv.handle);
+}
+
 fn object_get_indexed_ivars(m: &mut Machine) {
     let (obj,): (Id,) = m.args();
     if obj == NIL {
@@ -1489,6 +1526,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_objc_getRequiredClass", objc_get_required_class),
     ("_object_setClass", object_set_class),
     ("_object_getIvar", object_get_ivar),
+    ("_object_getInstanceVariable", object_get_instance_variable),
+    ("_object_setInstanceVariable", object_set_instance_variable),
     ("_object_getIndexedIvars", object_get_indexed_ivars),
     ("_method_exchangeImplementations", method_exchange_implementations),
     ("_objc_getProtocol", objc_get_protocol),
@@ -1633,5 +1672,28 @@ mod tests {
         b.call_u32("_class_replaceProperty", &[cls, name, attrs, 1]);
         let a = b.call_u32("_property_getAttributes", &[prop]);
         assert_eq!(b.read_cstr(a), "T@\"NSString\"");
+    }
+
+    #[test]
+    fn instance_variables_read_and_write_by_name() {
+        let mut b = Bench::new();
+        let base = b.cstr("NSObject");
+        let base = b.call_u32("_objc_getClass", &[base]);
+        let name = b.cstr("BenchNamedIvars");
+        let cls = b.call_u32("_objc_allocateClassPair", &[base, name, 0]);
+        let iv = b.cstr("_count");
+        let ty = b.cstr("i");
+        b.call_u32("_class_addIvar", &[cls, iv, 4, 2, ty]);
+        b.call_u32("_objc_registerClassPair", &[cls]);
+        let obj = b.call_u32("_class_createInstance", &[cls, 0]);
+        let handle = b.call_u32("_class_getInstanceVariable", &[cls, iv]);
+        assert_eq!(b.call_u32("_object_setInstanceVariable", &[obj, iv, 42]), handle);
+        let out = b.alloc(4);
+        assert_eq!(b.call_u32("_object_getInstanceVariable", &[obj, iv, out]), handle);
+        assert_eq!(b.read_u32(out), 42);
+        assert_eq!(b.call_u32("_object_getIvar", &[obj, handle]), 42);
+        let missing = b.cstr("_missing");
+        assert_eq!(b.call_u32("_object_getInstanceVariable", &[obj, missing, out]), 0);
+        assert_eq!(b.read_u32(out), 42);
     }
 }

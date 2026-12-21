@@ -1526,6 +1526,10 @@ fn ctx_refresh(m: &mut Machine) {
     }
 }
 
+fn mo_access_value(m: &mut Machine) {
+    let (_this, _sel, _key): (Id, Sel, Id) = m.args();
+}
+
 fn mo_is_fault(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
     m.ret_bool(false);
@@ -2141,6 +2145,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isDeleted", mo_is_deleted),
             ("hasChanges", mo_has_changes),
             ("isFault", mo_is_fault),
+            ("willAccessValueForKey:", mo_access_value),
+            ("didAccessValueForKey:", mo_access_value),
             ("changedValues", mo_changed_values),
             ("committedValuesForKeys:", mo_committed_values),
             ("validateValue:forKey:error:", mo_validate_value),

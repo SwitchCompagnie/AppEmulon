@@ -266,6 +266,20 @@ fn enumerate_with_block(m: &mut Machine) {
     m.heap.free(stop);
 }
 
+fn index_passing(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let items = items_of(m, this);
+    let r = super::array::first_passing(m, &items, block, 0);
+    m.ret_u32(r);
+}
+
+fn index_options_passing(m: &mut Machine) {
+    let (this, _sel, options, block): (Id, Sel, u32, GuestPtr) = m.args();
+    let items = items_of(m, this);
+    let r = super::array::first_passing(m, &items, block, options);
+    m.ret_u32(r);
+}
+
 fn objects_at_indexes(m: &mut Machine) {
     let (this, _sel, set): (Id, Sel, Id) = m.args();
     let a = msg(m, this, "array", &[]);
@@ -486,6 +500,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("reversedOrderedSet", reversed),
             ("countByEnumeratingWithState:objects:count:", fast_enumeration),
             ("enumerateObjectsUsingBlock:", enumerate_with_block),
+            ("indexOfObjectPassingTest:", index_passing),
+            ("indexOfObjectWithOptions:passingTest:", index_options_passing),
             ("objectsAtIndexes:", objects_at_indexes),
             ("isEqualToOrderedSet:", is_equal_to_ordered_set),
             ("isEqual:", is_equal_to_ordered_set),

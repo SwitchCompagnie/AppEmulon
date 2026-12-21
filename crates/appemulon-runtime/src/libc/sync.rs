@@ -730,6 +730,23 @@ fn atomic_cas32(m: &mut Machine) {
     m.ret_bool(ok);
 }
 
+fn atomic_enqueue(m: &mut Machine) {
+    let (head, item, offset): (GuestPtr, GuestPtr, u32) = m.args();
+    let first = m.mem().read_u32(head);
+    m.mem_mut().write_u32(item + offset, first);
+    m.mem_mut().write_u32(head, item);
+}
+
+fn atomic_dequeue(m: &mut Machine) {
+    let (head, offset): (GuestPtr, u32) = m.args();
+    let item = m.mem().read_u32(head);
+    if item != 0 {
+        let next = m.mem().read_u32(item + offset);
+        m.mem_mut().write_u32(head, next);
+    }
+    m.ret_u32(item);
+}
+
 fn atomic_or32(m: &mut Machine) {
     let (mask, p): (u32, GuestPtr) = m.args();
     let v = m.mem().read_u32(p) | mask;
@@ -847,6 +864,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_OSAtomicDecrement32", atomic_dec32),
     ("_OSAtomicDecrement32Barrier", atomic_dec32),
     ("_OSAtomicCompareAndSwap32", atomic_cas32),
+    ("_OSAtomicEnqueue", atomic_enqueue),
+    ("_OSAtomicDequeue", atomic_dequeue),
     ("_OSAtomicCompareAndSwap32Barrier", atomic_cas32),
     ("_OSAtomicCompareAndSwapInt", atomic_cas32),
     ("_OSAtomicCompareAndSwapIntBarrier", atomic_cas32),
@@ -923,4 +942,24 @@ fn test_and_set(m: &mut Machine) {
 
 fn test_and_clear(m: &mut Machine) {
     test_and_change(m, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn atomic_queues_are_last_in_first_out_through_the_link_offset() {
+        let mut b = Bench::new();
+        let head = b.alloc(8);
+        let items: Vec<u32> = (0..3).map(|_| b.alloc(12)).collect();
+        for &it in &items {
+            b.call("_OSAtomicEnqueue", &[head, it, 4]);
+        }
+        assert_eq!(b.read_u32(items[2] + 4), items[1]);
+        for &it in items.iter().rev() {
+            assert_eq!(b.call_u32("_OSAtomicDequeue", &[head, 4]), it);
+        }
+        assert_eq!(b.call_u32("_OSAtomicDequeue", &[head, 4]), 0);
+    }
 }

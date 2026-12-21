@@ -1007,6 +1007,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         class_methods: &[],
         instance_methods: &[
             ("indexOfObjectPassingTest:", array_index_passing),
+            ("indexOfObjectWithOptions:passingTest:", array_index_options_passing),
             ("indexesOfObjectsPassingTest:", array_indexes_passing),
             ("enumerateObjectsWithOptions:usingBlock:", array_enumerate_options),
             ("sortedArrayUsingComparator:", array_sorted_comparator),
@@ -1051,13 +1052,17 @@ pub(crate) fn call_block(m: &mut Machine, block: GuestPtr, args: &[u32]) -> u32 
     m.call_guest(invoke, &all).0
 }
 
-fn array_index_passing(m: &mut Machine) {
-    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
-    let items = super::array::items_of(m, this);
+const ENUMERATION_REVERSE: u32 = 2;
+
+pub(super) fn first_passing(m: &mut Machine, items: &[Id], block: GuestPtr, options: u32) -> u32 {
     let stop = new_stop(m);
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    if options & ENUMERATION_REVERSE != 0 {
+        order.reverse();
+    }
     let mut r = 0x7fff_ffff;
-    for (i, o) in items.iter().enumerate() {
-        if call_block(m, block, &[*o, i as u32, stop]) & 0xff != 0 {
+    for i in order {
+        if call_block(m, block, &[items[i], i as u32, stop]) & 0xff != 0 {
             r = i as u32;
             break;
         }
@@ -1066,6 +1071,20 @@ fn array_index_passing(m: &mut Machine) {
         }
     }
     m.heap.free(stop);
+    r
+}
+
+fn array_index_passing(m: &mut Machine) {
+    let (this, _sel, block): (Id, Sel, GuestPtr) = m.args();
+    let items = super::array::items_of(m, this);
+    let r = first_passing(m, &items, block, 0);
+    m.ret_u32(r);
+}
+
+fn array_index_options_passing(m: &mut Machine) {
+    let (this, _sel, options, block): (Id, Sel, u32, GuestPtr) = m.args();
+    let items = super::array::items_of(m, this);
+    let r = first_passing(m, &items, block, options);
     m.ret_u32(r);
 }
 
@@ -1245,5 +1264,32 @@ mod tests {
         let n = b.msg(a, "count", &[]);
         let got: Vec<String> = (0..n).map(|i| { let o = b.msg(a, "objectAtIndex:", &[i]); b.to_string(o).unwrap() }).collect();
         assert_eq!(got, ["a", "x", "y", "z", "d"]);
+    }
+
+    fn starts_with_b(m: &mut crate::Machine) {
+        let (_block, o, _i, _stop): (u32, u32, u32, u32) = m.args();
+        let r = crate::foundation::string::to_rust(m, o).starts_with('b');
+        m.ret_bool(r);
+    }
+
+    #[test]
+    fn index_of_object_with_options_searches_from_the_end_when_reversed() {
+        let mut b = Bench::new();
+        let invoke = crate::dyld::host_fn_trampoline(&mut b.m, "test.starts_with_b", starts_with_b);
+        let desc = b.alloc(8);
+        b.write(desc, &[0, 0, 0, 0, 20, 0, 0, 0]);
+        let block = b.alloc(20);
+        let bytes: Vec<u8> = [0u32, 1 << 28, 0, invoke, desc].iter().flat_map(|w| w.to_le_bytes()).collect();
+        b.write(block, &bytes);
+        let items: Vec<u32> = ["a", "b1", "c", "b2"].iter().map(|s| b.string(s)).collect();
+        let arr = crate::foundation::array::new_array_autoreleased(&mut b.m, &items);
+        assert_eq!(b.msg(arr, "indexOfObjectPassingTest:", &[block]), 1);
+        assert_eq!(b.msg(arr, "indexOfObjectWithOptions:passingTest:", &[0, block]), 1);
+        assert_eq!(b.msg(arr, "indexOfObjectWithOptions:passingTest:", &[2, block]), 3);
+        let set = b.class_msg("NSOrderedSet", "orderedSetWithArray:", &[arr]);
+        assert_eq!(b.msg(set, "indexOfObjectPassingTest:", &[block]), 1);
+        assert_eq!(b.msg(set, "indexOfObjectWithOptions:passingTest:", &[2, block]), 3);
+        let none = crate::foundation::array::new_array_autoreleased(&mut b.m, &items[2..3]);
+        assert_eq!(b.msg(none, "indexOfObjectWithOptions:passingTest:", &[2, block]), 0x7fff_ffff);
     }
 }

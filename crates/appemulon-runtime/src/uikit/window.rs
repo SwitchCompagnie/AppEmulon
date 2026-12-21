@@ -24,7 +24,7 @@ fn set_screen(m: &mut Machine) {
 
 pub const CATEGORIES: &[CategoryTemplate] = &[
     CategoryTemplate { class: "UIWindow", class_methods: &[], instance_methods: &[("isKeyWindow", is_key_window), ("setScreen:", set_screen)] },
-    CategoryTemplate { class: "UIWindow", class_methods: &[], instance_methods: &[("windowLevel", window_level), ("setWindowLevel:", set_window_level)] },
+    CategoryTemplate { class: "UIWindow", class_methods: &[], instance_methods: &[("windowLevel", window_level), ("setWindowLevel:", set_window_level), ("level", window_level), ("setLevel:", set_window_level)] },
 ];
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
