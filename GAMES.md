@@ -49,7 +49,7 @@ out; the method count is approximate.
 | Bejeweled Blitz | 1.11.0 | 7/10 | Playable, a bit slow | by hand |  |
 | Cut the Rope Original™ | 2.5 | 7/10 | Playable; slide the age wheel, then tap OK | by hand | 16: `-[NSArray indexOfObjectWithOptions:passingTest:]`, `-[NSManagedObject didChange:valuesAtIndexes:forKey:]`, … |
 | Cut the Rope HD | 2.5 | 7/10 | Playable; slide the age wheel, then tap OK | by hand | 16: `-[NSArray indexOfObjectWithOptions:passingTest:]`, `-[NSManagedObject didChange:valuesAtIndexes:forKey:]`, … |
-| Penumbear | 1.2 | 6/10 | Intro and first level play; Brag mode replay export not supported yet | by hand | 8: `-[AVMutableComposition insertEmptyTimeRange:]`, `_CGImageSourceCreateIncremental`, … |
+| Penumbear | 1.2 | 6/10 | Intro and first level play; Brag mode stays off because Kamcord needs iOS 5 | by hand | 8: `-[AVMutableComposition insertEmptyTimeRange:]`, `_CGImageSourceCreateIncremental`, … |
 | Michael Jackson: The Experience HD | 1.0.3 | 5/10 | Reaches the dance gameplay; controls not tested | by hand |  |
 | Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand |  |
 | Tekken Bowl | 1.0.2 | 4/10 | Reaches gameplay | by hand |  |
