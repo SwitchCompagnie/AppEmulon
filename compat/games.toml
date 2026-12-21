@@ -2001,3 +2001,46 @@ score = 2
 status = "Stays on its first screen"
 ipa = "DungeonRaid_v1.3.4_os31.ipa"
 frames = 600
+
+[[game]]
+name = "Chuzzle"
+bundle_id = "com.popcap.Chuzzle"
+version = "1.0"
+score = 4
+status = "Reaches the How to Play screen; gameplay not tested"
+ipa = "Chuzzle.ipa"
+frames = 600
+verified = true
+
+[[game]]
+name = "Cut the Rope Original™"
+bundle_id = "com.chillingo.cuttherope"
+version = "2.5"
+score = 7
+status = "Playable; slide the age wheel, then tap OK"
+ipa = "Cut the Rope 2.5 [iOS5.0].ipa"
+frames = 600
+verified = true
+missing = ["-[NSArray indexOfObjectWithOptions:passingTest:]", "-[NSManagedObject didChange:valuesAtIndexes:forKey:]", "-[NSManagedObject willChange:valuesAtIndexes:forKey:]", "-[NSOrderedSet indexOfObjectWithOptions:passingTest:]", "_OSAtomicDequeue", "_OSAtomicEnqueue", "__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKwm", "__objc_msgForward", "_lroundl", "_object_getInstanceVariable", "@selector(URI)", "@selector(numberOfBytesTransferred)", "@selector(numberOfDroppedVideoFrames)", "@selector(observedBitrate)", "@selector(readInBackgroundAndNotify)", "@selector(updateLocale:)"]
+
+[[game]]
+name = "Cut the Rope HD"
+bundle_id = "com.chillingo.cuttheropehd"
+version = "2.5"
+score = 7
+status = "Playable; slide the age wheel, then tap OK"
+ipa = "Cut_the_Rope_HD_2.5_www.iPhoneCake.com_.ipa"
+frames = 600
+verified = true
+missing = ["-[NSArray indexOfObjectWithOptions:passingTest:]", "-[NSManagedObject didChange:valuesAtIndexes:forKey:]", "-[NSManagedObject willChange:valuesAtIndexes:forKey:]", "-[NSOrderedSet indexOfObjectWithOptions:passingTest:]", "_OSAtomicDequeue", "_OSAtomicEnqueue", "__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKwm", "__objc_msgForward", "_lroundl", "_object_getInstanceVariable", "@selector(URI)", "@selector(numberOfBytesTransferred)", "@selector(numberOfDroppedVideoFrames)", "@selector(observedBitrate)", "@selector(readInBackgroundAndNotify)", "@selector(updateLocale:)"]
+
+[[game]]
+name = "Penumbear"
+bundle_id = "com.bulkypix.penumbear"
+version = "1.2"
+score = 6
+status = "Intro and first level play; Brag mode replay export not supported yet"
+ipa = "Penumbear_v1_2.ipa"
+frames = 600
+verified = true
+missing = ["-[AVMutableComposition insertEmptyTimeRange:]", "_CGImageSourceCreateIncremental", "_CGImageSourceUpdateData", "_CMAudioSampleBufferCreateWithPacketDescriptions", "_CMBlockBufferCreateContiguous", "_CMBlockBufferCreateWithMemoryBlock", "@selector(segmentForTrackTime:)", "@selector(timeMapping)"]

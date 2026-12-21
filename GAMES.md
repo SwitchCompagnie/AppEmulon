@@ -47,6 +47,9 @@ out; the method count is approximate.
 | Jetpack Joyride | 1.6.2 | 8/10 | Playable (first start takes about 25 seconds) | by hand |  |
 | Cooking Mama | 2.0.0 | 8/10 | Playable | by hand |  |
 | Bejeweled Blitz | 1.11.0 | 7/10 | Playable, a bit slow | by hand |  |
+| Cut the Rope Original™ | 2.5 | 7/10 | Playable; slide the age wheel, then tap OK | by hand | 16: `-[NSArray indexOfObjectWithOptions:passingTest:]`, `-[NSManagedObject didChange:valuesAtIndexes:forKey:]`, … |
+| Cut the Rope HD | 2.5 | 7/10 | Playable; slide the age wheel, then tap OK | by hand | 16: `-[NSArray indexOfObjectWithOptions:passingTest:]`, `-[NSManagedObject didChange:valuesAtIndexes:forKey:]`, … |
+| Penumbear | 1.2 | 6/10 | Intro and first level play; Brag mode replay export not supported yet | by hand | 8: `-[AVMutableComposition insertEmptyTimeRange:]`, `_CGImageSourceCreateIncremental`, … |
 | Michael Jackson: The Experience HD | 1.0.3 | 5/10 | Reaches the dance gameplay; controls not tested | by hand |  |
 | Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand |  |
 | Tekken Bowl | 1.0.2 | 4/10 | Reaches gameplay | by hand |  |
@@ -54,6 +57,7 @@ out; the method count is approximate.
 | The Simpsons Arcade | 1.1.43 | 4/10 | Reaches gameplay | by hand |  |
 | Despicable Me: Minion Mania | 1.1.0 | 4/10 | Reaches the first level | by hand |  |
 | Geometry Dash Meltdown | 1.00 | 4/10 | Reaches gameplay (plays the first level after Everyplay's "build has expired" alert) | by hand |  |
+| Chuzzle | 1.0 | 4/10 | Reaches the How to Play screen; gameplay not tested | by hand |  |
 | Zombie Carnaval | 1.0.0 | 3/10 | Reaches the main menu | by hand |  |
 | The Karate Kid | 2.0 | 3/10 | Reaches the main menu | by hand |  |
 | Minecraft – Pocket Edition Lite | 0.1.2 | 3/10 | Reaches the main menu | by hand |  |
