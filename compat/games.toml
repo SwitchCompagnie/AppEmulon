@@ -979,7 +979,6 @@ ipa = "FarmVille by Zynga [Zynga] (v2.01 Univ LP os30).rc333_616.ipa"
 frames = 600
 verified = true
 reference = true
-missing = ["-[NSManagedObject didAccessValueForKey:]", "-[NSManagedObject willAccessValueForKey:]"]
 
 [[game]]
 name = "Mafia Wars"
@@ -1093,7 +1092,6 @@ status = "Title screen"
 ipa = "FINAL FANTASY VI v1.0.1.ipa"
 frames = 600
 verified = true
-missing = ["-[UIView willRemoveSubview:]"]
 
 [[game]]
 name = "Jump Fever"
@@ -1156,7 +1154,6 @@ status = "Starts, then stops at its \"unable to connect to server\" alert (onlin
 ipa = "com.ubisoft.assassin.memories_1.0_ios-6.0_ac%3a-memories_0d268857.ipa"
 frames = 600
 verified = true
-missing = ["-[UITableViewCell setShouldIndentWhileEditing:]"]
 
 [[game]]
 name = "The Dark Knight Rises"
@@ -1248,7 +1245,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "31924-Asphalt-9-Legends-v0-2-9.ipa"
 frames = 600
-missing = ["-[UIView didAddSubview:]", "@selector(index)", "@selector(openURL:completionHandler:)", "@selector(setArrayLength:)", "@selector(setClientVersion:)", "@selector(setDepth:)", "@selector(setEventName:)", "@selector(setFormat:)", "@selector(setSampleCount:)"]
+missing = ["@selector(index)", "@selector(openURL:completionHandler:)", "@selector(setArrayLength:)", "@selector(setClientVersion:)", "@selector(setDepth:)", "@selector(setEventName:)", "@selector(setFormat:)", "@selector(setSampleCount:)"]
 
 [[game]]
 name = "Vector for iPhone"
@@ -1304,7 +1301,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.activision.callofduty.mobile-iOS6.0-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["-[NSManagedObject didAccessValueForKey:]", "-[NSManagedObject didChangeValueForKey:withSetMutation:usingObjects:]", "-[NSManagedObject willAccessValueForKey:]", "-[NSManagedObject willChangeValueForKey:withSetMutation:usingObjects:]"]
+missing = ["-[NSManagedObject didChangeValueForKey:withSetMutation:usingObjects:]", "-[NSManagedObject willChangeValueForKey:withSetMutation:usingObjects:]"]
 
 [[game]]
 name = "Circus Atari"
@@ -1343,7 +1340,6 @@ status = "Stops: message retain sent to invalid object 0x1067dde0 (isa 0x1314e52
 ipa = "com.gameloft.disneykingdom-iOS8.0-(Clutch-2.0.4).ipa"
 frames = 600
 verified = true
-missing = ["-[UIView didAddSubview:]"]
 
 [[game]]
 name = "Men in Black 3"
@@ -1399,7 +1395,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.juiceboxgames.guildmaster-iOS6.0-(Clutch-2.0 RC8).ipa"
 frames = 600
-missing = ["-[UIWindow setLevel:]", "@selector(depth)", "@selector(setDepth:)", "@selector(setNetworks:)", "@selector(setViewport:)"]
+missing = ["@selector(depth)", "@selector(setDepth:)", "@selector(setNetworks:)", "@selector(setViewport:)"]
 
 [[game]]
 name = "Galaxy Squad"
@@ -1438,13 +1434,14 @@ score = 2
 status = "Stays on its first screen"
 ipa = "com.posimotion.BombSquad - BOMB SQUAD PRO 1.1-Igamer.ipa"
 frames = 600
+verified = true
 
 [[game]]
 name = "MicroDJ"
 bundle_id = "com.psychobearstudios.microdjfree"
 version = "1.2"
-score = 2
-status = "Stays on its first screen"
+score = 3
+status = "Reaches its title or menus"
 ipa = "com.psychobearstudios.microdjfree-iOS4.3-(Clutch-2.0.4).ipa"
 frames = 600
 
@@ -1510,6 +1507,7 @@ score = 2
 status = "Stays on its first screen"
 ipa = "com.ubisoft.zombie.zombiU-iOS5.0-(Clutch-2.0.4).ipa"
 frames = 600
+verified = true
 missing = ["-[AVAssetWriterInput setNaturalSize:]", "-[AVMutableComposition setNaturalSize:]"]
 
 [[game]]
@@ -1529,7 +1527,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.zynga.iceagematch3-iOS7.0-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["-[UIWindow setLevel:]", "@selector(isForMainFrame)", "@selector(setDepth:)"]
+missing = ["@selector(isForMainFrame)", "@selector(setDepth:)"]
 
 [[game]]
 name = "Mafia Wars 1.4"
@@ -1756,7 +1754,7 @@ score = 2
 status = "Black screen"
 ipa = "Mr_Robot_v1_0_6.ipa"
 frames = 600
-missing = ["-[UIWindow setLevel:]", "@selector(attributes)", "@selector(setFormat:)", "@selector(setHeight:)", "@selector(setOffset:)"]
+missing = ["@selector(attributes)", "@selector(setFormat:)", "@selector(setHeight:)", "@selector(setOffset:)"]
 
 [[game]]
 name = "NOVA"
@@ -1802,6 +1800,7 @@ score = 2
 status = "Stays on its first screen"
 ipa = "SAS ZA3 HD 1.3.5.ipa"
 frames = 600
+verified = true
 
 [[game]]
 name = "SAS 4"
@@ -1887,7 +1886,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "TrialsFrontier110.ipa"
 frames = 600
-missing = ["-[UITableViewCell setShouldIndentWhileEditing:]"]
 
 [[game]]
 name = "Valiant Hearts: The Great War"
@@ -1997,8 +1995,8 @@ missing = ["@selector(valueForAttribute:)"]
 name = "Dungeon Raid"
 bundle_id = "com.fireflame.DungeonRaid"
 version = "1.3.4"
-score = 2
-status = "Stays on its first screen"
+score = 3
+status = "Reaches its title or menus"
 ipa = "DungeonRaid_v1.3.4_os31.ipa"
 frames = 600
 
@@ -2021,7 +2019,7 @@ status = "Playable; slide the age wheel, then tap OK"
 ipa = "Cut the Rope 2.5 [iOS5.0].ipa"
 frames = 600
 verified = true
-missing = ["-[NSArray indexOfObjectWithOptions:passingTest:]", "-[NSManagedObject didChange:valuesAtIndexes:forKey:]", "-[NSManagedObject willChange:valuesAtIndexes:forKey:]", "-[NSOrderedSet indexOfObjectWithOptions:passingTest:]", "_OSAtomicDequeue", "_OSAtomicEnqueue", "__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKwm", "__objc_msgForward", "_lroundl", "_object_getInstanceVariable", "@selector(URI)", "@selector(numberOfBytesTransferred)", "@selector(numberOfDroppedVideoFrames)", "@selector(observedBitrate)", "@selector(readInBackgroundAndNotify)", "@selector(updateLocale:)"]
+missing = ["-[NSManagedObject didChange:valuesAtIndexes:forKey:]", "-[NSManagedObject willChange:valuesAtIndexes:forKey:]", "__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKwm", "__objc_msgForward", "@selector(URI)", "@selector(numberOfBytesTransferred)", "@selector(numberOfDroppedVideoFrames)", "@selector(observedBitrate)", "@selector(readInBackgroundAndNotify)", "@selector(updateLocale:)"]
 
 [[game]]
 name = "Cut the Rope HD"
@@ -2032,7 +2030,7 @@ status = "Playable; slide the age wheel, then tap OK"
 ipa = "Cut_the_Rope_HD_2.5_www.iPhoneCake.com_.ipa"
 frames = 600
 verified = true
-missing = ["-[NSArray indexOfObjectWithOptions:passingTest:]", "-[NSManagedObject didChange:valuesAtIndexes:forKey:]", "-[NSManagedObject willChange:valuesAtIndexes:forKey:]", "-[NSOrderedSet indexOfObjectWithOptions:passingTest:]", "_OSAtomicDequeue", "_OSAtomicEnqueue", "__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKwm", "__objc_msgForward", "_lroundl", "_object_getInstanceVariable", "@selector(URI)", "@selector(numberOfBytesTransferred)", "@selector(numberOfDroppedVideoFrames)", "@selector(observedBitrate)", "@selector(readInBackgroundAndNotify)", "@selector(updateLocale:)"]
+missing = ["-[NSManagedObject didChange:valuesAtIndexes:forKey:]", "-[NSManagedObject willChange:valuesAtIndexes:forKey:]", "__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKwm", "__objc_msgForward", "@selector(URI)", "@selector(numberOfBytesTransferred)", "@selector(numberOfDroppedVideoFrames)", "@selector(observedBitrate)", "@selector(readInBackgroundAndNotify)", "@selector(updateLocale:)"]
 
 [[game]]
 name = "Penumbear"

@@ -47,8 +47,8 @@ out; the method count is approximate.
 | Jetpack Joyride | 1.6.2 | 8/10 | Playable (first start takes about 25 seconds) | by hand |  |
 | Cooking Mama | 2.0.0 | 8/10 | Playable | by hand |  |
 | Bejeweled Blitz | 1.11.0 | 7/10 | Playable, a bit slow | by hand |  |
-| Cut the Rope Original™ | 2.5 | 7/10 | Playable; slide the age wheel, then tap OK | by hand | 16: `-[NSArray indexOfObjectWithOptions:passingTest:]`, `-[NSManagedObject didChange:valuesAtIndexes:forKey:]`, … |
-| Cut the Rope HD | 2.5 | 7/10 | Playable; slide the age wheel, then tap OK | by hand | 16: `-[NSArray indexOfObjectWithOptions:passingTest:]`, `-[NSManagedObject didChange:valuesAtIndexes:forKey:]`, … |
+| Cut the Rope Original™ | 2.5 | 7/10 | Playable; slide the age wheel, then tap OK | by hand | 10: `-[NSManagedObject didChange:valuesAtIndexes:forKey:]`, `-[NSManagedObject willChange:valuesAtIndexes:forKey:]`, … |
+| Cut the Rope HD | 2.5 | 7/10 | Playable; slide the age wheel, then tap OK | by hand | 10: `-[NSManagedObject didChange:valuesAtIndexes:forKey:]`, `-[NSManagedObject willChange:valuesAtIndexes:forKey:]`, … |
 | Penumbear | 1.2 | 6/10 | Intro and first level play; Brag mode stays off because Kamcord needs iOS 5 | by hand | 8: `-[AVMutableComposition insertEmptyTimeRange:]`, `_CGImageSourceCreateIncremental`, … |
 | Michael Jackson: The Experience HD | 1.0.3 | 5/10 | Reaches the dance gameplay; controls not tested | by hand |  |
 | Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand |  |
@@ -103,12 +103,12 @@ out; the method count is approximate.
 | iZombieland | 1.4.9 | 3/10 | Reaches its title or menus | auto | 1: `@selector(imageWithSize:)` |
 | 007 Pack | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | 1 vs 100 | 1.1.1 | 3/10 | Reaches its title or menus | auto |  |
-| Asphalt 9: Legends | 0.2.9 | 3/10 | Reaches its title or menus | auto | 9: `-[UIView didAddSubview:]`, `@selector(index)`, … |
+| Asphalt 9: Legends | 0.2.9 | 3/10 | Reaches its title or menus | auto | 8: `@selector(index)`, `@selector(openURL:completionHandler:)`, … |
 | Vector for iPhone | 1.0.3 | 3/10 | Reaches its title or menus | auto |  |
 | Story Game | 1.4 | 3/10 | Reaches its title or menus | auto |  |
 | Bongo Touch | 1.12 | 3/10 | Reaches its title or menus | auto |  |
 | Call of Duty: Black Ops Zombies 1.0.0 | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
-| Call of Duty | 1.4.1 | 3/10 | Reaches its title or menus | auto | 4: `-[NSManagedObject didAccessValueForKey:]`, `-[NSManagedObject didChangeValueForKey:withSetMutation:usingObjects:]`, … |
+| Call of Duty | 1.4.1 | 3/10 | Reaches its title or menus | auto | 2: `-[NSManagedObject didChangeValueForKey:withSetMutation:usingObjects:]`, `-[NSManagedObject willChangeValueForKey:withSetMutation:usingObjects:]` |
 | Circus Atari | 1.4.0 | 3/10 | Reaches its title or menus | auto |  |
 | Victory Day | 1.2.7 | 3/10 | Reaches its title or menus | auto |  |
 | Men in Black 3 | 1.0.0 | 3/10 | Reaches its title or menus | auto | 2: `-[ADBannerView adSpace]`, `-[ADInterstitialAd adSpace]` |
@@ -116,15 +116,16 @@ out; the method count is approximate.
 | Transformers: Alliance 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Transformers: Alliance 3 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Transformers: Defiance 1 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
-| StormBorn | 4.39.109 | 3/10 | Reaches its title or menus | auto | 5: `-[UIWindow setLevel:]`, `@selector(depth)`, … |
+| StormBorn | 4.39.109 | 3/10 | Reaches its title or menus | auto | 4: `@selector(depth)`, `@selector(setDepth:)`, … |
 | Galaxy Squad | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Ava's Quest | 1.2 | 3/10 | Reaches its title or menus | auto |  |
+| MicroDJ | 1.2 | 3/10 | Reaches its title or menus | auto |  |
 | FINAL FANTASY AGITO | 15.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Call of Mini™ Zombies 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Rabbids Big Bang | 1.0.1 | 3/10 | Reaches its title or menus | auto |  |
 | TheBotSquad | 1.1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Hunter Sam 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
-| Ice Age | 1.13.911 | 3/10 | Reaches its title or menus | auto | 3: `-[UIWindow setLevel:]`, `@selector(isForMainFrame)`, … |
+| Ice Age | 1.13.911 | 3/10 | Reaches its title or menus | auto | 2: `@selector(isForMainFrame)`, `@selector(setDepth:)` |
 | Mafia Wars 1.4 | 1.4 | 3/10 | Reaches its title or menus | auto |  |
 | Darkness Reborn | 1.3.7 | 3/10 | Reaches its title or menus | auto | 2: `@selector(attributes)`, `@selector(setSampleCount:)` |
 | DRAGON QUEST II | 1.0.5 | 3/10 | Reaches its title or menus | auto |  |
@@ -150,13 +151,14 @@ out; the method count is approximate.
 | 太鼓の達人 | 1.1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Terraria | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Tony Hawk | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
-| Trials Frontier | 1.1.0 | 3/10 | Reaches its title or menus | auto | 1: `-[UITableViewCell setShouldIndentWhileEditing:]` |
+| Trials Frontier | 1.1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Watch_Dogs Companion: ctOS Mobile | 1.3 | 3/10 | Reaches its title or menus | auto |  |
 | Zombie Lane 1.4.4 | 1.4.4 | 3/10 | Reaches its title or menus | auto |  |
 | Wipeout 2 | 1.0.2 | 3/10 | Reaches its title or menus | auto |  |
 | SwordAndPoker | 1.1 | 3/10 | Reaches its title or menus | auto |  |
 | ４２８ ～封鎖された渋谷で～ | 1.0.1 | 3/10 | Reaches its title or menus | auto |  |
 | gta3 | 1.3.4 | 3/10 | Reaches its title or menus | auto | 1: `@selector(valueForAttribute:)` |
+| Dungeon Raid | 1.3.4 | 3/10 | Reaches its title or menus | auto |  |
 | Asphalt 7: Heat | 1.0.0 | 2/10 | Reaches the title screen (first start takes about a minute) | by hand |  |
 | Iron Man 2 HD (iPad) | 1.0.0 | 2/10 | Reaches the title screen | by hand |  |
 | Zombie Infection | 1.0.0 | 2/10 | Reaches the title screen | by hand |  |
@@ -194,32 +196,30 @@ out; the method count is approximate.
 | Call of Duty: Black Ops Zombies | 1.3.1 | 2/10 | Title screen | by hand |  |
 | The Idolm@ster Mobile i | 1.4.1 | 2/10 | Title screen | by hand |  |
 | Bravoman: Binja Bash! | 1.01 | 2/10 | Plays its intro comic | by hand | 1: `@selector(valueForAttribute:)` |
-| Final Fantasy VI | 1.0.1 | 2/10 | Title screen | by hand | 1: `-[UIView willRemoveSubview:]` |
+| Final Fantasy VI | 1.0.1 | 2/10 | Title screen | by hand |  |
 | Jump Fever | 1.6.1 | 2/10 | Age entry screen | by hand |  |
 | Time Crisis 2nd Strike HD (iPad) | 1.4.0 | 2/10 | Upgrade notice, then plays its intro movie | by hand |  |
+| Bomb Squad | 1.1 | 2/10 | Stays on its first screen | by hand |  |
+| ZombiU | 1.1.1 | 2/10 | Stays on its first screen | by hand | 2: `-[AVAssetWriterInput setNaturalSize:]`, `-[AVMutableComposition setNaturalSize:]` |
 | Galaga Wars | 2.2.3 | 2/10 | Black screen | by hand | 6: `@selector(attributes)`, `@selector(setArrayLength:)`, … |
+| SAS 3 | 1.3.5 | 2/10 | Stays on its first screen | by hand |  |
 | Assassin's Creed 2 Experience | 1.0 | 2/10 | Stays on its first screen | auto | 1: `+[NSDate dateWithNaturalLanguageString:]` |
 | Theme Park 1.7.2 | 1.7.2 | 2/10 | Stays on its first screen | auto | 1: `@selector(interstitialAd)` |
-| Bomb Squad | 1.1 | 2/10 | Stays on its first screen | auto |  |
-| MicroDJ | 1.2 | 2/10 | Stays on its first screen | auto |  |
 | Beatbox | 1.0.1 | 2/10 | Stays on its first screen | auto |  |
-| ZombiU | 1.1.1 | 2/10 | Stays on its first screen | auto | 2: `-[AVAssetWriterInput setNaturalSize:]`, `-[AVMutableComposition setNaturalSize:]` |
 | Jurassic Park | 4.9.0 | 2/10 | Stays on its first screen | auto |  |
 | MicroPool | 1.0 | 2/10 | Stays on its first screen | auto |  |
-| Mr. Robot:1.51exfiltrati0n.ipa | 1.0.6 | 2/10 | Black screen | auto | 5: `-[UIWindow setLevel:]`, `@selector(attributes)`, … |
-| SAS 3 | 1.3.5 | 2/10 | Stays on its first screen | auto |  |
+| Mr. Robot:1.51exfiltrati0n.ipa | 1.0.6 | 2/10 | Black screen | auto | 4: `@selector(attributes)`, `@selector(setFormat:)`, … |
 | Akinator | 4.8 | 2/10 | Stays on its first screen | auto |  |
 | Bubble Island | 3.0.2 | 2/10 | Stays on its first screen | auto |  |
-| Dungeon Raid | 1.3.4 | 2/10 | Stays on its first screen | auto |  |
 | Galaxy Life: Pocket Adventures | 35.1 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
-| FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand | 2: `-[NSManagedObject didAccessValueForKey:]`, `-[NSManagedObject willAccessValueForKey:]` |
+| FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
 | Mafia Wars | 1.73 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
 | CityVille Hometown | 1.035.14141 | 1/10 | Starts, then stops at its "connection lost" screen (online-only game) | by hand | 1: `@selector(adSpace)` |
 | The Sims FreePlay | 1.0.1 | 1/10 | Starts, then stops at its "unable to connect" screen (online-only game) | by hand | 2: `-[ADBannerView adSpace]`, `-[ADInterstitialAd adSpace]` |
 | Minion Rush | 1.0.0 | 1/10 | Starts, then stops at its "no internet connection" screen (downloads its content online) | by hand |  |
-| Assassin's Creed Memories | 1.0 | 1/10 | Starts, then stops at its "unable to connect to server" alert (online-only game) | by hand | 1: `-[UITableViewCell setShouldIndentWhileEditing:]` |
+| Assassin's Creed Memories | 1.0 | 1/10 | Starts, then stops at its "unable to connect to server" alert (online-only game) | by hand |  |
 | RollerCoaster Tycoon 4 Mobile | 1.1.1 | 1/10 | Starts, then stops at its "connection error" screen (online-only game) | by hand |  |
-| Kingdoms | 1.0.4 | 1/10 | Stops: message retain sent to invalid object 0x1067dde0 (isa 0x1314e520) | by hand | 1: `-[UIView didAddSubview:]` |
+| Kingdoms | 1.0.4 | 1/10 | Stops: message retain sent to invalid object 0x1067dde0 (isa 0x1314e520) | by hand |  |
 | Spooky Pop | 0.2.10 | 1/10 | Needs its online service | auto |  |
 | Tom Clancy's H.A.W.X | 1.1.3 | 0/10 | Crashes at start: READ_UNMAPPED | by hand |  |
 | Valiant Hearts: The Great War | 1.0.2 | 0/10 | Crashes at start: WRITE_UNMAPPED | by hand | 1: `@selector(valueForAttribute:)` |
