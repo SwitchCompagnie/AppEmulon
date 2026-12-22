@@ -1217,7 +1217,7 @@ fn class_get_method_implementation(m: &mut Machine) {
     let (cls, sel): (Class, Sel) = m.args();
     let r = match m.objc.lookup_imp(cls, sel) {
         Some(imp) => imp,
-        None => crate::dyld::lookup_existing(m, "_objc_msgForward").unwrap_or(0),
+        None => crate::dyld::resolve_symbol(m, "__objc_msgForward").unwrap_or(0),
     };
     m.ret_u32(r);
 }
@@ -1439,8 +1439,8 @@ fn protocol_get_name(m: &mut Machine) {
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_objc_msgSend", objc_msg_send),
     ("_objc_msgSend_stret", objc_msg_send_stret),
-    ("_objc_msgForward", msg_forward),
-    ("_objc_msgForward_stret", msg_forward_stret),
+    ("__objc_msgForward", msg_forward),
+    ("__objc_msgForward_stret", msg_forward_stret),
     ("_objc_msgSendSuper2", objc_msg_send_super2),
     ("_objc_msgSendSuper", objc_msg_send_super),
     ("_objc_msgSendSuper_stret", objc_msg_send_super_stret),
@@ -1599,10 +1599,11 @@ mod tests {
         b.call_u32("_objc_registerClassPair", &[cls]);
         let obj = b.call_u32("_class_createInstance", &[cls, 0]);
         let length = crate::objc::sel(&mut b.m, "length");
-        assert_eq!(b.call_u32("_objc_msgForward", &[obj, length]), 9);
-        assert_eq!(b.call_u32("_objc_msgForward", &[0, length]), 0);
-        let forward = crate::dyld::resolve_symbol(&mut b.m, "_objc_msgForward").expect("_objc_msgForward");
-        assert_eq!(b.call_u32("_class_getMethodImplementation", &[cls, length]), forward);
+        let unknown = b.call_u32("_class_getMethodImplementation", &[cls, length]);
+        assert_eq!(b.call_u32("__objc_msgForward", &[obj, length]), 9);
+        assert_eq!(b.call_u32("__objc_msgForward", &[0, length]), 0);
+        let forward = crate::dyld::resolve_symbol(&mut b.m, "__objc_msgForward").expect("__objc_msgForward");
+        assert_eq!(unknown, forward);
     }
 
     #[test]
