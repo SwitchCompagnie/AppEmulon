@@ -47,9 +47,9 @@ out; the method count is approximate.
 | Jetpack Joyride | 1.6.2 | 8/10 | Playable (first start takes about 25 seconds) | by hand |  |
 | Cooking Mama | 2.0.0 | 8/10 | Playable | by hand |  |
 | Bejeweled Blitz | 1.11.0 | 7/10 | Playable, a bit slow | by hand |  |
-| Cut the Rope Original™ | 2.5 | 7/10 | Playable; slide the age wheel, then tap OK | by hand | 10: `-[NSManagedObject didChange:valuesAtIndexes:forKey:]`, `-[NSManagedObject willChange:valuesAtIndexes:forKey:]`, … |
-| Cut the Rope HD | 2.5 | 7/10 | Playable; slide the age wheel, then tap OK | by hand | 10: `-[NSManagedObject didChange:valuesAtIndexes:forKey:]`, `-[NSManagedObject willChange:valuesAtIndexes:forKey:]`, … |
-| Penumbear | 1.2 | 6/10 | Intro and first level play; Brag mode stays off because Kamcord needs iOS 5 | by hand | 8: `-[AVMutableComposition insertEmptyTimeRange:]`, `_CGImageSourceCreateIncremental`, … |
+| Cut the Rope Original™ | 2.5 | 7/10 | Playable; slide the age wheel, then tap OK | by hand | 1: `@selector(updateLocale:)` |
+| Cut the Rope HD | 2.5 | 7/10 | Playable; slide the age wheel, then tap OK | by hand | 1: `@selector(updateLocale:)` |
+| Penumbear | 1.2 | 6/10 | Intro and first level play; Brag mode stays off because Kamcord needs iOS 5 | by hand |  |
 | Michael Jackson: The Experience HD | 1.0.3 | 5/10 | Reaches the dance gameplay; controls not tested | by hand |  |
 | Ninja (Ketchapp) | 1.1.1 | 4/10 | Reaches gameplay | by hand |  |
 | Tekken Bowl | 1.0.2 | 4/10 | Reaches gameplay | by hand |  |
@@ -64,7 +64,7 @@ out; the method count is approximate.
 | The Karate Kid | 2.0 | 3/10 | Reaches the main menu | by hand |  |
 | Minecraft – Pocket Edition Lite | 0.1.2 | 3/10 | Reaches the main menu | by hand |  |
 | Beyond: Touch | 1.04 | 3/10 | Reaches the main menu | by hand |  |
-| Tentacles: Enter the Dolphin | 1.1 | 3/10 | Reaches the main menu | by hand | 1: `-[ADBannerView adSpace]` |
+| Tentacles: Enter the Dolphin | 1.1 | 3/10 | Reaches the main menu | by hand |  |
 | Geometry Dash Lite | 1.0 | 3/10 | Reaches the main menu | by hand |  |
 | Alpine Racer | 1.0.0 | 3/10 | Reaches the character selection | by hand |  |
 | Sky Gamblers: Air Supremacy | 1.0.1 | 3/10 | Reaches the main menu | by hand |  |
@@ -91,45 +91,47 @@ out; the method count is approximate.
 | Monsters Run | 1.3.1 | 3/10 | Main menu | by hand |  |
 | SpongeBob Bikini Bottom Sports | 1.0 | 3/10 | Main menu | by hand |  |
 | Kinectimals | 1.1 | 3/10 | Main menu | by hand |  |
-| Hungry Shark Evolution | 1.0.1 | 3/10 | Main menu | by hand | 2: `-[ADBannerView adSpace]`, `-[ADInterstitialAd adSpace]` |
+| Hungry Shark Evolution | 1.0.1 | 3/10 | Main menu | by hand |  |
 | LEGO 4+ | 1.0 | 3/10 | Main menu | by hand |  |
 | Lost Oddies | 1.0.3 | 3/10 | Main menu | by hand |  |
 | The Dark Knight Rises | 1.0.0 | 3/10 | Main menu (first loading takes about a minute and a half) | by hand |  |
 | Battlefield: Bad Company 2 (iPad) | 1.0.2 | 3/10 | Main menu | by hand |  |
-| RollerCoaster Tycoon Classic | 1.1.4 | 3/10 | Main menu and expansion shop; slow (about 5 fps) | by hand | 1: `@selector(valueForAttribute:)` |
+| RollerCoaster Tycoon Classic | 1.1.4 | 3/10 | Main menu and expansion shop; slow (about 5 fps) | by hand |  |
 | Voltron: Defender of the Universe | 1.0 | 3/10 | Main menu | by hand |  |
-| Playhouse | 1.2.0 | 3/10 | Reaches its title or menus | by hand | 4: `@selector(attributes)`, `@selector(isForMainFrame)`, … |
-| Micro Machines | 1.0.0 | 3/10 | Reaches its title or menus | by hand | 1: `@selector(valueForAttribute:)` |
-| RoboCop™ | 1.0.2 | 3/10 | Reaches its title or menus | by hand | 1: `@selector(valueForAttribute:)` |
-| Death Dome | 0.3.0 | 3/10 | Reaches its title or menus | auto | 1: `@selector(valueForAttribute:)` |
-| iZombieland | 1.4.9 | 3/10 | Reaches its title or menus | auto | 1: `@selector(imageWithSize:)` |
+| Playhouse | 1.2.0 | 3/10 | Reaches its title or menus | by hand |  |
+| MicroDJ | 1.2 | 3/10 | Reaches its title or menus | by hand |  |
+| Halo Waypoint | 1.2 | 3/10 | Reaches its title or menus | by hand |  |
+| Micro Machines | 1.0.0 | 3/10 | Reaches its title or menus | by hand |  |
+| Tony Hawk | 1.0.0 | 3/10 | Reaches its title or menus | by hand |  |
+| RoboCop™ | 1.0.2 | 3/10 | Reaches its title or menus | by hand |  |
+| Death Dome | 0.3.0 | 3/10 | Reaches its title or menus | auto |  |
+| iZombieland | 1.4.9 | 3/10 | Reaches its title or menus | auto |  |
 | 007 Pack | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | 1 vs 100 | 1.1.1 | 3/10 | Reaches its title or menus | auto |  |
-| Asphalt 9: Legends | 0.2.9 | 3/10 | Reaches its title or menus | auto | 8: `@selector(index)`, `@selector(openURL:completionHandler:)`, … |
+| Asphalt 9: Legends | 0.2.9 | 3/10 | Reaches its title or menus | auto | 2: `@selector(setClientVersion:)`, `@selector(setEventName:)` |
 | Vector for iPhone | 1.0.3 | 3/10 | Reaches its title or menus | auto |  |
 | Story Game | 1.4 | 3/10 | Reaches its title or menus | auto |  |
 | Bongo Touch | 1.12 | 3/10 | Reaches its title or menus | auto |  |
 | Call of Duty: Black Ops Zombies 1.0.0 | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
-| Call of Duty | 1.4.1 | 3/10 | Reaches its title or menus | auto | 2: `-[NSManagedObject didChangeValueForKey:withSetMutation:usingObjects:]`, `-[NSManagedObject willChangeValueForKey:withSetMutation:usingObjects:]` |
+| Call of Duty | 1.4.1 | 3/10 | Reaches its title or menus | auto |  |
 | Circus Atari | 1.4.0 | 3/10 | Reaches its title or menus | auto |  |
 | Victory Day | 1.2.7 | 3/10 | Reaches its title or menus | auto |  |
-| Men in Black 3 | 1.0.0 | 3/10 | Reaches its title or menus | auto | 2: `-[ADBannerView adSpace]`, `-[ADInterstitialAd adSpace]` |
+| Men in Black 3 | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | James Bond: World of Espionage | 0.1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Transformers: Alliance 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Transformers: Alliance 3 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Transformers: Defiance 1 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
-| StormBorn | 4.39.109 | 3/10 | Reaches its title or menus | auto | 4: `@selector(depth)`, `@selector(setDepth:)`, … |
+| StormBorn | 4.39.109 | 3/10 | Reaches its title or menus | auto | 2: `@selector(setNetworks:)`, `@selector(setViewport:)` |
 | Galaxy Squad | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Ava's Quest | 1.2 | 3/10 | Reaches its title or menus | auto |  |
-| MicroDJ | 1.2 | 3/10 | Reaches its title or menus | auto |  |
 | FINAL FANTASY AGITO | 15.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Call of Mini™ Zombies 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Rabbids Big Bang | 1.0.1 | 3/10 | Reaches its title or menus | auto |  |
 | TheBotSquad | 1.1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Hunter Sam 2 | 1.0 | 3/10 | Reaches its title or menus | auto |  |
-| Ice Age | 1.13.911 | 3/10 | Reaches its title or menus | auto | 2: `@selector(isForMainFrame)`, `@selector(setDepth:)` |
+| Ice Age | 1.13.911 | 3/10 | Reaches its title or menus | auto |  |
 | Mafia Wars 1.4 | 1.4 | 3/10 | Reaches its title or menus | auto |  |
-| Darkness Reborn | 1.3.7 | 3/10 | Reaches its title or menus | auto | 2: `@selector(attributes)`, `@selector(setSampleCount:)` |
+| Darkness Reborn | 1.3.7 | 3/10 | Reaches its title or menus | auto |  |
 | DRAGON QUEST II | 1.0.5 | 3/10 | Reaches its title or menus | auto |  |
 | FINAL FANTASY DIMENSIONS II | 1.0.1 | 3/10 | Reaches its title or menus | auto |  |
 | Fruit Ninja HD | 1.3 | 3/10 | Reaches its title or menus | auto |  |
@@ -137,29 +139,27 @@ out; the method count is approximate.
 | Garfield's Wild Ride | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Guitar Hero | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Gun Bros. | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
-| Halo Waypoint | 1.2 | 3/10 | Reaches its title or menus | auto |  |
-| Indestructible | 0.1.0 | 3/10 | Reaches its title or menus | auto | 2: `-[ADBannerView adSpace]`, `-[ADInterstitialAd adSpace]` |
+| Indestructible | 0.1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Micro Battles 3 | 1.00.0 | 3/10 | Reaches its title or menus | auto |  |
 | Island Tribe 2 | 1.055 | 3/10 | Reaches its title or menus | auto |  |
-| Epic Run | 1.0.0 | 3/10 | Reaches its title or menus | auto | 2: `@selector(dataType)`, `@selector(valueForAttribute:)` |
+| Epic Run | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | MAPPY by NAMCO | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
-| Minecraft: Pocket Edition | 0.16.1 | 3/10 | Reaches its title or menus | auto | 2: `-[NSDictionary getObjects:andKeys:]`, `@selector(debugQuickLookObject)` |
+| Minecraft: Pocket Edition | 0.16.1 | 3/10 | Reaches its title or menus | auto | 1: `@selector(debugQuickLookObject)` |
 | NOVA | 1.1.0 | 3/10 | Reaches its title or menus | auto |  |
-| SAS 4 | 1.6.1 | 3/10 | Reaches its title or menus | auto | 1: `@selector(openURL:completionHandler:)` |
-| SAS 4 1.9 | 1.9 | 3/10 | Reaches its title or menus | auto | 2: `@selector(openURL:completionHandler:)`, `@selector(valueForAttribute:)` |
-| SpongeBob: Sponge on the Run | 77 | 3/10 | Reaches its title or menus | auto | 1: `@selector(attributes)` |
+| SAS 4 | 1.6.1 | 3/10 | Reaches its title or menus | auto |  |
+| SAS 4 1.9 | 1.9 | 3/10 | Reaches its title or menus | auto |  |
+| SpongeBob: Sponge on the Run | 77 | 3/10 | Reaches its title or menus | auto |  |
 | Stick Hero | 1.5 | 3/10 | Reaches its title or menus | auto | 1: `@selector(setNetworks:)` |
 | Streaker Run | 1.7.3 | 3/10 | Reaches its title or menus | auto |  |
 | 太鼓の達人 | 1.1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Terraria | 1.0 | 3/10 | Reaches its title or menus | auto |  |
-| Tony Hawk | 1.0.0 | 3/10 | Reaches its title or menus | auto |  |
 | Trials Frontier | 1.1.0 | 3/10 | Reaches its title or menus | auto |  |
 | Watch_Dogs Companion: ctOS Mobile | 1.3 | 3/10 | Reaches its title or menus | auto |  |
 | Zombie Lane 1.4.4 | 1.4.4 | 3/10 | Reaches its title or menus | auto |  |
 | Wipeout 2 | 1.0.2 | 3/10 | Reaches its title or menus | auto |  |
 | SwordAndPoker | 1.1 | 3/10 | Reaches its title or menus | auto |  |
 | ４２８ ～封鎖された渋谷で～ | 1.0.1 | 3/10 | Reaches its title or menus | auto |  |
-| gta3 | 1.3.4 | 3/10 | Reaches its title or menus | auto | 1: `@selector(valueForAttribute:)` |
+| gta3 | 1.3.4 | 3/10 | Reaches its title or menus | auto |  |
 | Dungeon Raid | 1.3.4 | 3/10 | Reaches its title or menus | auto |  |
 | Iron Man 2 HD (iPad) | 1.0.0 | 2/10 | Reaches the title screen | by hand |  |
 | Zombie Infection | 1.0.0 | 2/10 | Reaches the title screen | by hand |  |
@@ -191,39 +191,39 @@ out; the method count is approximate.
 | The Game of Life | 1.0.0 | 2/10 | Reaches the language and sound setup | by hand |  |
 | Arcane Stones | 1.0 | 2/10 | Reaches the title screen | by hand |  |
 | SpongeBob Tickler Lite | 1.20 | 2/10 | Reaches its start screen | by hand |  |
-| Jurassic Park Builder | 1.0 | 2/10 | Reaches the title screen | by hand | 1: `-[ADBannerView adSpace]` |
+| Jurassic Park Builder | 1.0 | 2/10 | Reaches the title screen | by hand |  |
 | The Walking Dead | 1.0.59 | 2/10 | Reaches the title screen | by hand |  |
 | Invaders HD (iPad) | 1.0.1 | 2/10 | Starts; the game screen shows behind an OpenFeint welcome panel that draws incompletely | by hand |  |
 | Call of Duty: Black Ops Zombies | 1.3.1 | 2/10 | Title screen | by hand |  |
 | The Idolm@ster Mobile i | 1.4.1 | 2/10 | Title screen | by hand |  |
-| Bravoman: Binja Bash! | 1.01 | 2/10 | Plays its intro comic | by hand | 1: `@selector(valueForAttribute:)` |
+| Bravoman: Binja Bash! | 1.01 | 2/10 | Plays its intro comic | by hand |  |
 | Final Fantasy VI | 1.0.1 | 2/10 | Title screen | by hand |  |
 | Jump Fever | 1.6.1 | 2/10 | Age entry screen | by hand |  |
 | Time Crisis 2nd Strike HD (iPad) | 1.4.0 | 2/10 | Upgrade notice, then plays its intro movie | by hand |  |
 | Bomb Squad | 1.1 | 2/10 | Stays on its first screen | by hand |  |
-| ZombiU | 1.1.1 | 2/10 | Stays on its first screen | by hand | 2: `-[AVAssetWriterInput setNaturalSize:]`, `-[AVMutableComposition setNaturalSize:]` |
-| Galaga Wars | 2.2.3 | 2/10 | Black screen | by hand | 6: `@selector(attributes)`, `@selector(setArrayLength:)`, … |
+| ZombiU | 1.1.1 | 2/10 | Stays on its first screen | by hand |  |
+| Galaga Wars | 2.2.3 | 2/10 | Black screen | by hand |  |
 | SAS 3 | 1.3.5 | 2/10 | Stays on its first screen | by hand |  |
-| Assassin's Creed 2 Experience | 1.0 | 2/10 | Stays on its first screen | auto | 1: `+[NSDate dateWithNaturalLanguageString:]` |
-| Theme Park 1.7.2 | 1.7.2 | 2/10 | Stays on its first screen | auto | 1: `@selector(interstitialAd)` |
+| Assassin's Creed 2 Experience | 1.0 | 2/10 | Stays on its first screen | auto |  |
+| Theme Park 1.7.2 | 1.7.2 | 2/10 | Stays on its first screen | auto |  |
 | Beatbox | 1.0.1 | 2/10 | Stays on its first screen | auto |  |
-| Jurassic Park | 4.9.0 | 2/10 | Stays on its first screen | auto |  |
-| MicroPool | 1.0 | 2/10 | Stays on its first screen | auto |  |
-| Mr. Robot:1.51exfiltrati0n.ipa | 1.0.6 | 2/10 | Black screen | auto | 4: `@selector(attributes)`, `@selector(setFormat:)`, … |
+| Jurassic Park | 4.9.0 | 2/10 | Black screen | auto |  |
+| MicroPool | 1.0 | 2/10 | Freezes after its first screens | auto |  |
+| Mr. Robot:1.51exfiltrati0n.ipa | 1.0.6 | 2/10 | Black screen | auto |  |
 | Akinator | 4.8 | 2/10 | Stays on its first screen | auto |  |
-| Bubble Island | 3.0.2 | 2/10 | Stays on its first screen | auto |  |
+| Bubble Island | 3.0.2 | 2/10 | Freezes after its first screens | auto |  |
 | Galaxy Life: Pocket Adventures | 35.1 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
 | FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
 | Mafia Wars | 1.73 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
-| CityVille Hometown | 1.035.14141 | 1/10 | Starts, then stops at its "connection lost" screen (online-only game) | by hand | 1: `@selector(adSpace)` |
-| The Sims FreePlay | 1.0.1 | 1/10 | Starts, then stops at its "unable to connect" screen (online-only game) | by hand | 2: `-[ADBannerView adSpace]`, `-[ADInterstitialAd adSpace]` |
+| CityVille Hometown | 1.035.14141 | 1/10 | Starts, then stops at its "connection lost" screen (online-only game) | by hand |  |
+| The Sims FreePlay | 1.0.1 | 1/10 | Starts, then stops at its "unable to connect" screen (online-only game) | by hand |  |
 | Minion Rush | 1.0.0 | 1/10 | Starts, then stops at its "no internet connection" screen (downloads its content online) | by hand |  |
 | Assassin's Creed Memories | 1.0 | 1/10 | Starts, then stops at its "unable to connect to server" alert (online-only game) | by hand |  |
 | RollerCoaster Tycoon 4 Mobile | 1.1.1 | 1/10 | Starts, then stops at its "connection error" screen (online-only game) | by hand |  |
 | Kingdoms | 1.0.4 | 1/10 | Stops: message retain sent to invalid object 0x1067dde0 (isa 0x1314e520) | by hand |  |
 | Spooky Pop | 0.2.10 | 1/10 | Needs its online service | auto |  |
 | Tom Clancy's H.A.W.X | 1.1.3 | 0/10 | Crashes at start: READ_UNMAPPED | by hand |  |
-| Valiant Hearts: The Great War | 1.0.2 | 0/10 | Crashes at start: WRITE_UNMAPPED | by hand | 1: `@selector(valueForAttribute:)` |
+| Valiant Hearts: The Great War | 1.0.2 | 0/10 | Crashes at start: WRITE_UNMAPPED | by hand |  |
 | FF1 | 1.0.4 | 0/10 | 64-bit only | auto |  |
 | Snoopy's Town | 4.3.8 | 0/10 | 64-bit only | auto |  |
 | RabbidsAppisodes | 1.18 | 0/10 | 64-bit only | auto |  |

@@ -309,7 +309,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Death Dome-(com.glu.ddome)-0.3.0-(iOS_4.3)-8da36372544ff82c3f55e313ba363655.ipa"
 frames = 600
-missing = ["@selector(valueForAttribute:)"]
 
 [[game]]
 name = "Shrek Kart"
@@ -399,7 +398,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "iZombieland 1.4.9-SparkyHERO.ipa"
 frames = 600
-missing = ["@selector(imageWithSize:)"]
 
 [[game]]
 name = "Tentacles: Enter the Dolphin"
@@ -410,7 +408,6 @@ status = "Reaches the main menu"
 ipa = "Tentacles Enter The Dolphin - Below IOS 7.ipa"
 frames = 600
 verified = true
-missing = ["-[ADBannerView adSpace]"]
 
 [[game]]
 name = "Transformers: Revenge of the Fallen CyberToy"
@@ -827,7 +824,6 @@ status = "Reaches the title screen"
 ipa = "Jurassic Park-(com.ludia.jurassicpark)-1.0-(iOS_4.2)-f9c4ee6dfded37111f10ccf36b743032.ipa"
 frames = 600
 verified = true
-missing = ["-[ADBannerView adSpace]"]
 
 [[game]]
 name = "Back to the Future: The Game (iPad)"
@@ -999,7 +995,6 @@ status = "Starts, then stops at its \"connection lost\" screen (online-only game
 ipa = "CityVille-v1.035.14141-TheDiscoverer.ipa"
 frames = 600
 verified = true
-missing = ["@selector(adSpace)"]
 
 [[game]]
 name = "The Sims FreePlay"
@@ -1010,7 +1005,6 @@ status = "Starts, then stops at its \"unable to connect\" screen (online-only ga
 ipa = "FreePlay-(com.ea.sims3deluxe.ipad.inc)-1.0.1-(iOS_3.0)-8b53298562c12c2679c573acf50cd96a.ipa"
 frames = 600
 verified = true
-missing = ["-[ADBannerView adSpace]", "-[ADInterstitialAd adSpace]"]
 
 [[game]]
 name = "Call of Duty: Black Ops Zombies"
@@ -1081,7 +1075,6 @@ status = "Plays its intro comic"
 ipa = "Bravoman V 1.01 HS.ipa"
 frames = 600
 verified = true
-missing = ["@selector(valueForAttribute:)"]
 
 [[game]]
 name = "Final Fantasy VI"
@@ -1123,7 +1116,6 @@ ipa = "com.fgol.HungrySharkEvolution-iOS4.3-(Clutch-2.0.4).ipa"
 frames = 600
 verified = true
 reference = true
-missing = ["-[ADBannerView adSpace]", "-[ADInterstitialAd adSpace]"]
 
 [[game]]
 name = "LEGO 4+"
@@ -1197,7 +1189,6 @@ status = "Main menu and expansion shop; slow (about 5 fps)"
 ipa = "RollerCoaster Tycoon Classic v1.1.4.ipa"
 frames = 300
 verified = true
-missing = ["@selector(valueForAttribute:)"]
 
 [[game]]
 name = "Voltron: Defender of the Universe"
@@ -1245,7 +1236,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "31924-Asphalt-9-Legends-v0-2-9.ipa"
 frames = 600
-missing = ["@selector(index)", "@selector(openURL:completionHandler:)", "@selector(setArrayLength:)", "@selector(setClientVersion:)", "@selector(setDepth:)", "@selector(setEventName:)", "@selector(setFormat:)", "@selector(setSampleCount:)"]
+missing = ["@selector(setClientVersion:)", "@selector(setEventName:)"]
 
 [[game]]
 name = "Vector for iPhone"
@@ -1273,7 +1264,6 @@ score = 2
 status = "Stays on its first screen"
 ipa = "AC2 Experience -v1.0-iDexRiky-iOS3.0-(Clutch-1.4.6).ipa"
 frames = 600
-missing = ["+[NSDate dateWithNaturalLanguageString:]"]
 
 [[game]]
 name = "Bongo Touch"
@@ -1301,7 +1291,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.activision.callofduty.mobile-iOS6.0-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["-[NSManagedObject didChangeValueForKey:withSetMutation:usingObjects:]", "-[NSManagedObject willChangeValueForKey:withSetMutation:usingObjects:]"]
 
 [[game]]
 name = "Circus Atari"
@@ -1329,7 +1318,6 @@ score = 2
 status = "Stays on its first screen"
 ipa = "com.ea.themepark.inc-iOS5.1.1-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["@selector(interstitialAd)"]
 
 [[game]]
 name = "Kingdoms"
@@ -1349,7 +1337,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.gameloft.mib3_1.0.0_ios-4.0_meninblack3_171bc5a6.ipa"
 frames = 600
-missing = ["-[ADBannerView adSpace]", "-[ADInterstitialAd adSpace]"]
 
 [[game]]
 name = "James Bond: World of Espionage"
@@ -1395,7 +1382,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.juiceboxgames.guildmaster-iOS6.0-(Clutch-2.0 RC8).ipa"
 frames = 600
-missing = ["@selector(depth)", "@selector(setDepth:)", "@selector(setNetworks:)", "@selector(setViewport:)"]
+missing = ["@selector(setNetworks:)", "@selector(setViewport:)"]
 
 [[game]]
 name = "Galaxy Squad"
@@ -1424,7 +1411,6 @@ status = "Reaches its title or menus"
 ipa = "com.pokemon.pokemonplayhouse-iOS8.0-(Clutch-2.0.4).ipa"
 frames = 600
 verified = true
-missing = ["@selector(attributes)", "@selector(isForMainFrame)", "@selector(setHeight:)", "@selector(setOffset:)"]
 
 [[game]]
 name = "Bomb Squad"
@@ -1444,6 +1430,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.psychobearstudios.microdjfree-iOS4.3-(Clutch-2.0.4).ipa"
 frames = 600
+verified = true
 
 [[game]]
 name = "FINAL FANTASY AGITO"
@@ -1508,7 +1495,6 @@ status = "Stays on its first screen"
 ipa = "com.ubisoft.zombie.zombiU-iOS5.0-(Clutch-2.0.4).ipa"
 frames = 600
 verified = true
-missing = ["-[AVAssetWriterInput setNaturalSize:]", "-[AVMutableComposition setNaturalSize:]"]
 
 [[game]]
 name = "Hunter Sam 2"
@@ -1527,7 +1513,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "com.zynga.iceagematch3-iOS7.0-(Clutch-2.0.4).ipa"
 frames = 600
-missing = ["@selector(isForMainFrame)", "@selector(setDepth:)"]
 
 [[game]]
 name = "Mafia Wars 1.4"
@@ -1546,7 +1531,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Darkness-Reborn-v1.3.7.ipa"
 frames = 600
-missing = ["@selector(attributes)", "@selector(setSampleCount:)"]
 
 [[game]]
 name = "DRAGON QUEST II"
@@ -1593,7 +1577,6 @@ status = "Black screen"
 ipa = "Galaga_Wars.ipa"
 frames = 600
 verified = true
-missing = ["@selector(attributes)", "@selector(setArrayLength:)", "@selector(setDepth:)", "@selector(setMipmapLevelCount:)", "@selector(setSampleCount:)", "@selector(vertexDescriptor)"]
 
 [[game]]
 name = "Gameloft Action Pack"
@@ -1649,6 +1632,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Halo Waypoint-(com.microsoft.halowaypoint)-1.2-(iOS_4.3)-a9ce58abc5570cb11bdb75eae1852089.ipa"
 frames = 600
+verified = true
 
 [[game]]
 name = "Tom Clancy's H.A.W.X"
@@ -1668,7 +1652,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "indestructible_0.1.0_ios-4.3_indestructible_2017c8a3.ipa"
 frames = 600
-missing = ["-[ADBannerView adSpace]", "-[ADInterstitialAd adSpace]"]
 
 [[game]]
 name = "Micro Battles 3"
@@ -1693,7 +1676,7 @@ name = "Jurassic Park"
 bundle_id = "com.ludia.jurassicpark"
 version = "4.9.0"
 score = 2
-status = "Stays on its first screen"
+status = "Black screen"
 ipa = "Jurassic Park-(com.ludia.jurassicpark)-4.9.0-(iOS_7.0)-daa5116c8978739c7c8a2ae4151392ad.ipa"
 frames = 600
 
@@ -1705,7 +1688,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "ljlsspk.ipa"
 frames = 600
-missing = ["@selector(dataType)", "@selector(valueForAttribute:)"]
 
 [[game]]
 name = "MAPPY by NAMCO"
@@ -1725,14 +1707,13 @@ status = "Reaches its title or menus"
 ipa = "MicroMachinesv10.ipa"
 frames = 600
 verified = true
-missing = ["@selector(valueForAttribute:)"]
 
 [[game]]
 name = "MicroPool"
 bundle_id = "com.botond-fm.MicroPool"
 version = "1.0"
 score = 2
-status = "Stays on its first screen"
+status = "Freezes after its first screens"
 ipa = "MicroPool - Below IOS 8.ipa"
 frames = 600
 
@@ -1744,7 +1725,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Minecraft Pocket Edition v0.16.1 (iOS 8.0) (2016-11-04).ipa"
 frames = 600
-missing = ["-[NSDictionary getObjects:andKeys:]", "@selector(debugQuickLookObject)"]
+missing = ["@selector(debugQuickLookObject)"]
 
 [[game]]
 name = "Mr. Robot:1.51exfiltrati0n.ipa"
@@ -1754,7 +1735,6 @@ score = 2
 status = "Black screen"
 ipa = "Mr_Robot_v1_0_6.ipa"
 frames = 600
-missing = ["@selector(attributes)", "@selector(setFormat:)", "@selector(setHeight:)", "@selector(setOffset:)"]
 
 [[game]]
 name = "NOVA"
@@ -1810,7 +1790,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "SAS ZA4 1.6.1.ipa"
 frames = 600
-missing = ["@selector(openURL:completionHandler:)"]
 
 [[game]]
 name = "SAS 4 1.9"
@@ -1820,7 +1799,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "SAS ZA4 1.9.0.ipa"
 frames = 600
-missing = ["@selector(openURL:completionHandler:)", "@selector(valueForAttribute:)"]
 
 [[game]]
 name = "SpongeBob: Sponge on the Run"
@@ -1830,7 +1808,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "SpongeBob - Sponge on the Run v1.2.1 (IOS 7.0+).ipa"
 frames = 600
-missing = ["@selector(attributes)"]
 
 [[game]]
 name = "Stick Hero"
@@ -1877,6 +1854,7 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "Tony Hawk's Shred Session HD.ipa"
 frames = 600
+verified = true
 
 [[game]]
 name = "Trials Frontier"
@@ -1896,7 +1874,6 @@ status = "Crashes at start: WRITE_UNMAPPED"
 ipa = "Valiant-Hearts-The-Great-War-1.0.2.ipa"
 frames = 600
 verified = true
-missing = ["@selector(valueForAttribute:)"]
 
 [[game]]
 name = "Watch_Dogs Companion: ctOS Mobile"
@@ -1943,7 +1920,6 @@ status = "Reaches its title or menus"
 ipa = "RoboCop_1.0.2_ios-5.1_robocop_245dbc3d.ipa"
 frames = 600
 verified = true
-missing = ["@selector(valueForAttribute:)"]
 
 [[game]]
 name = "SwordAndPoker"
@@ -1977,7 +1953,7 @@ name = "Bubble Island"
 bundle_id = "net.wooga.bubbleisland"
 version = "3.0.2"
 score = 2
-status = "Stays on its first screen"
+status = "Freezes after its first screens"
 ipa = "Bubble Island-(net.wooga.bubbleisland)-116-(iOS_5.1)-e18b393d2dd192a650caea261576f76f.ipa"
 frames = 600
 
@@ -1989,7 +1965,6 @@ score = 3
 status = "Reaches its title or menus"
 ipa = "GTA III(v1.3.4).ipa"
 frames = 600
-missing = ["@selector(valueForAttribute:)"]
 
 [[game]]
 name = "Dungeon Raid"
@@ -2019,7 +1994,7 @@ status = "Playable; slide the age wheel, then tap OK"
 ipa = "Cut the Rope 2.5 [iOS5.0].ipa"
 frames = 600
 verified = true
-missing = ["-[NSManagedObject didChange:valuesAtIndexes:forKey:]", "-[NSManagedObject willChange:valuesAtIndexes:forKey:]", "__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKwm", "__objc_msgForward", "@selector(URI)", "@selector(numberOfBytesTransferred)", "@selector(numberOfDroppedVideoFrames)", "@selector(observedBitrate)", "@selector(readInBackgroundAndNotify)", "@selector(updateLocale:)"]
+missing = ["@selector(updateLocale:)"]
 
 [[game]]
 name = "Cut the Rope HD"
@@ -2030,7 +2005,7 @@ status = "Playable; slide the age wheel, then tap OK"
 ipa = "Cut_the_Rope_HD_2.5_www.iPhoneCake.com_.ipa"
 frames = 600
 verified = true
-missing = ["-[NSManagedObject didChange:valuesAtIndexes:forKey:]", "-[NSManagedObject willChange:valuesAtIndexes:forKey:]", "__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKwm", "__objc_msgForward", "@selector(URI)", "@selector(numberOfBytesTransferred)", "@selector(numberOfDroppedVideoFrames)", "@selector(observedBitrate)", "@selector(readInBackgroundAndNotify)", "@selector(updateLocale:)"]
+missing = ["@selector(updateLocale:)"]
 
 [[game]]
 name = "Penumbear"
@@ -2041,7 +2016,6 @@ status = "Intro and first level play; Brag mode stays off because Kamcord needs 
 ipa = "Penumbear_v1_2.ipa"
 frames = 600
 verified = true
-missing = ["-[AVMutableComposition insertEmptyTimeRange:]", "_CGImageSourceCreateIncremental", "_CGImageSourceUpdateData", "_CMAudioSampleBufferCreateWithPacketDescriptions", "_CMBlockBufferCreateContiguous", "_CMBlockBufferCreateWithMemoryBlock", "@selector(segmentForTrackTime:)", "@selector(timeMapping)"]
 
 [[game]]
 name = "Army of Darkness Defense HD"
