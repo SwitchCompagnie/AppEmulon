@@ -68,6 +68,8 @@ enum Action {
     Remove(usize),
     Report(usize),
     Network(usize, bool),
+    Device(usize, crate::devices::Device),
+    DetectDevice(usize),
     BackupSaves(usize),
     RestoreSaves(usize),
 }
@@ -293,6 +295,19 @@ impl App {
                     self.save();
                 }
             }
+            Some(Action::Device(i, d)) => {
+                if let Some(id) = self.entries.get(i).map(|e| e.bundle_id.clone()) {
+                    if let Err(e) = self.devices.set(&id, d) {
+                        self.notice = Some(e);
+                    }
+                }
+            }
+            Some(Action::DetectDevice(i)) => {
+                if let Some(e) = self.entries.get_mut(i) {
+                    e.universal = Some(crate::devices::is_universal(&e.path).unwrap_or(false));
+                    self.save();
+                }
+            }
             Some(Action::BackupSaves(i)) => self.backup_saves(i),
             Some(Action::RestoreSaves(i)) => self.restore_saves(i),
             Some(Action::Network(i, on)) => {
@@ -458,6 +473,22 @@ impl App {
             if theme::checkbox(ui, &mut online, "Allow internet access").on_hover_text("On by default: the game can reach its servers through this PC. Turn it off to make the game see a device without internet (takes effect at the next launch).").changed() {
                 action = Some(Action::Network(i, online));
             }
+            match e.universal {
+                Some(true) => {
+                    use crate::devices::Device;
+                    ui.separator();
+                    ui.label("Play as");
+                    let mut chosen = self.devices.get(&e.bundle_id);
+                    let ipad = ui.radio_value(&mut chosen, Device::IPad, "iPad").on_hover_text("The default: the game sees an iPad and uses its iPad screens and art (takes effect at the next launch)");
+                    let iphone = ui.radio_value(&mut chosen, Device::IPhone, "iPhone").on_hover_text("The game sees an iPhone 4S and uses its iPhone screens and art (takes effect at the next launch)");
+                    if ipad.changed() || iphone.changed() {
+                        action = Some(Action::Device(i, chosen));
+                    }
+                    ui.separator();
+                }
+                Some(false) => {}
+                None => action = Some(Action::DetectDevice(i)),
+            }
             if ui.button("Back up saves").on_hover_text("Save this game's Documents and Library folders to a .zip file").clicked() {
                 action = Some(Action::BackupSaves(i));
                 ui.close_menu();
@@ -529,7 +560,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn entry(name: &str, id: &str, added: u64, last: u64, status: Status) -> Entry {
-        Entry { path: PathBuf::from(format!("{name}.ipa")), name: name.into(), bundle_id: id.into(), version: "1.0".into(), min_os: "3.0".into(), icon: None, added, last_played: last, status, checked_with: String::new() }
+        Entry { path: PathBuf::from(format!("{name}.ipa")), name: name.into(), bundle_id: id.into(), version: "1.0".into(), min_os: "3.0".into(), icon: None, added, last_played: last, status, checked_with: String::new(), universal: None }
     }
 
     fn library() -> Vec<Entry> {

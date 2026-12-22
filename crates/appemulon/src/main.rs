@@ -46,6 +46,8 @@ struct RunArgs {
     network: bool,
     #[arg(long, default_value = "en", value_parser = parse_language)]
     language: String,
+    #[arg(long, default_value = "auto", value_parser = parse_device)]
+    device: DeviceArg,
     #[arg(long = "state-dir", hide = true)]
     state_dir: Option<PathBuf>,
     #[arg(long = "state-save", hide = true, value_parser = parse_state_save)]
@@ -157,6 +159,18 @@ fn parse_shot(s: &str) -> Result<(f64, PathBuf), String> {
     Ok((at, PathBuf::from(path)))
 }
 
+#[derive(Clone, Copy, Debug)]
+struct DeviceArg(Option<appemulon_runtime::Device>);
+
+fn parse_device(s: &str) -> Result<DeviceArg, String> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "auto" => Ok(DeviceArg(None)),
+        "iphone" => Ok(DeviceArg(Some(appemulon_runtime::Device::IPhone4S))),
+        "ipad" => Ok(DeviceArg(Some(appemulon_runtime::Device::IPad))),
+        _ => Err(format!("{s:?} is not auto, iphone or ipad")),
+    }
+}
+
 fn parse_language(s: &str) -> Result<String, String> {
     let ok = !s.is_empty() && s.len() <= 16 && s.split('-').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric()));
     if ok {
@@ -242,6 +256,7 @@ fn do_run(args: RunArgs) -> Result<(), String> {
         render_scale,
         network,
         language,
+        device,
         state_dir,
         state_saves,
         state_loads,
@@ -264,6 +279,7 @@ fn do_run(args: RunArgs) -> Result<(), String> {
     let state_script: Vec<_> = state_saves.into_iter().chain(state_loads).collect();
     let watch = appemulon_runtime::ScreenWatch::new(first_content_shot, confirm_change_shot, confirm_change_after);
     appemulon_runtime::set_render_scale(render_scale);
+    appemulon_runtime::prefer_device(device.0);
     let (bundle, image) = load(&input, &work)?;
     let controls = controls.unwrap_or_else(|| appemulon::controls_file(bundle.identifier()));
     let states_dir = state_dir.unwrap_or_else(|| appemulon::states_dir(bundle.identifier()));

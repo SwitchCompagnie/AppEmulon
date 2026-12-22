@@ -75,7 +75,7 @@ fn version() -> String {
 
 fn slot_path(m: &Machine, slot: u32) -> Result<PathBuf, String> {
     let dir = m.options.states_dir.clone().ok_or("save states are not available in this session")?;
-    Ok(dir.join(format!("slot{slot}.state")))
+    Ok(dir.join(format!("slot{slot}{}.state", crate::uikit::device_modifier())))
 }
 
 fn notify(m: &mut Machine, text: &str) {

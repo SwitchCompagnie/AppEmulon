@@ -21,6 +21,7 @@ mod thread;
 mod uikit;
 
 pub use bundle::Bundle;
+pub use uikit::{device_families, is_universal, prefer_device, Device};
 pub use gles::{set_render_scale, ScreenWatch, MAX_RENDER_SCALE};
 pub use uikit::png::{cell_means, frames_differ, has_content as frame_has_content};
 

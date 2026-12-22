@@ -52,6 +52,7 @@ pub struct Entry {
     pub last_played: u64,
     pub status: Status,
     pub checked_with: String,
+    pub universal: Option<bool>,
 }
 
 impl Entry {
@@ -110,6 +111,7 @@ pub fn load(data: &Path) -> Vec<Entry> {
             last_played: get_u64(d, "last_played"),
             status: Status::decode(&get_str(d, "status")),
             checked_with: get_str(d, "checked_with"),
+            universal: d.get("universal").and_then(|v| v.as_boolean()),
         });
     }
     out
@@ -131,6 +133,9 @@ pub fn save(data: &Path, entries: &[Entry]) -> Result<(), String> {
             d.insert("last_played".into(), Value::Integer(e.last_played.into()));
             d.insert("status".into(), Value::String(e.status.encode()));
             d.insert("checked_with".into(), Value::String(e.checked_with.clone()));
+            if let Some(u) = e.universal {
+                d.insert("universal".into(), Value::Boolean(u));
+            }
             Value::Dictionary(d)
         })
         .collect();
@@ -153,5 +158,6 @@ pub fn inspect(path: &Path, data: &Path) -> Result<Entry, String> {
         Some(file)
     });
     let status = if image.ensure_decrypted().is_err() { Status::Encrypted } else { Status::New };
-    Ok(Entry { path: path.to_path_buf(), name, bundle_id, version, min_os, icon, added: now(), last_played: 0, status, checked_with: String::new() })
+    let universal = Some(appemulon_runtime::is_universal(&bundle.info));
+    Ok(Entry { path: path.to_path_buf(), name, bundle_id, version, min_os, icon, added: now(), last_played: 0, status, checked_with: String::new(), universal })
 }

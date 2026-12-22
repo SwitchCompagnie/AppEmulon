@@ -49,6 +49,7 @@ pub struct App {
     language: String,
     settings_open: bool,
     network: crate::network::NetworkAccess,
+    devices: crate::devices::DeviceChoice,
     updater: crate::update::Updater,
 }
 
@@ -278,8 +279,9 @@ impl App {
         let signature = runner::emulator_signature();
         let browse = cards::Browse::new(&cc.egui_ctx, &data);
         let network = crate::network::NetworkAccess::load(&data);
+        let devices = crate::devices::DeviceChoice::load(&data);
         let updater = crate::update::Updater::new(&data);
-        let mut app = App { data, entries, browse, importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None, launch_choice: None, phone_view: false, tilt_angle: DEFAULT_TILT, render_scale: 1, language: String::new(), settings_open: false, network, updater };
+        let mut app = App { data, entries, browse, importing: 0, tx, rx, running: None, report: None, notice: None, filter: String::new(), capture: std::env::var_os("APPEMULON_LAUNCHER_SCREENSHOT").map(|p| (PathBuf::from(p), 0)), pending_play: None, logo, checking: HashSet::new(), check_tx, check_rx, signature, copied: None, launch_choice: None, phone_view: false, tilt_angle: DEFAULT_TILT, render_scale: 1, language: String::new(), settings_open: false, network, devices, updater };
         app.tilt_angle = load_tilt(&app.data);
         app.render_scale = load_render_scale(&app.data);
         app.language = load_language(&app.data);
@@ -414,7 +416,8 @@ impl App {
         }
         let e = &self.entries[index];
         let network = self.network.allowed(&e.bundle_id);
-        let opts = runner::LaunchOptions { uses_phone: phone, tilt_angle: self.tilt_angle, render_scale: self.render_scale, network, language: &self.language };
+        let device = self.devices.get(&e.bundle_id).arg();
+        let opts = runner::LaunchOptions { uses_phone: phone, tilt_angle: self.tilt_angle, render_scale: self.render_scale, network, language: &self.language, device };
         match runner::launch(index, &e.path, &library::work_dir(&self.data), &opts) {
             Ok(r) => {
                 self.running = Some(r);

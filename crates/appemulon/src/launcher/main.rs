@@ -2,6 +2,7 @@
 
 mod compat;
 mod covers;
+mod devices;
 mod images;
 mod issue;
 mod library;

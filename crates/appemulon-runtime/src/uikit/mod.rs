@@ -108,13 +108,45 @@ pub fn device_modifier() -> &'static str {
     }
 }
 
-pub fn device_for_bundle(info: &plist::Dictionary) -> Device {
-    let families: Vec<u64> = match info.get("UIDeviceFamily") {
-        Some(plist::Value::Array(a)) => a.iter().filter_map(|v| v.as_unsigned_integer().or_else(|| v.as_string().and_then(|s| s.parse().ok()))).collect(),
-        Some(v) => v.as_unsigned_integer().or_else(|| v.as_string().and_then(|s| s.parse().ok())).into_iter().collect(),
-        None => Vec::new(),
+static PREFERRED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn prefer_device(d: Option<Device>) {
+    let v = match d {
+        None => 0,
+        Some(Device::IPhone4S) => 1,
+        Some(Device::IPad) => 2,
     };
-    if families.contains(&2) {
+    PREFERRED.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn preferred_device() -> Option<Device> {
+    match PREFERRED.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => Some(Device::IPhone4S),
+        2 => Some(Device::IPad),
+        _ => None,
+    }
+}
+
+pub fn device_families(info: &plist::Dictionary) -> Vec<u64> {
+    match info.get("UIDeviceFamily") {
+        Some(plist::Value::Array(a)) => a.iter().filter_map(|v| v.as_unsigned_integer().or_else(|| v.as_string().and_then(|s| s.trim().parse().ok()))).collect(),
+        Some(v) => v.as_unsigned_integer().or_else(|| v.as_string().and_then(|s| s.trim().parse().ok())).into_iter().collect(),
+        None => Vec::new(),
+    }
+}
+
+pub fn is_universal(info: &plist::Dictionary) -> bool {
+    let families = device_families(info);
+    families.contains(&1) && families.contains(&2)
+}
+
+pub fn device_for_bundle(info: &plist::Dictionary) -> Device {
+    if is_universal(info) {
+        if let Some(d) = preferred_device() {
+            return d;
+        }
+    }
+    if device_families(info).contains(&2) {
         Device::IPad
     } else {
         Device::IPhone4S
@@ -803,4 +835,32 @@ pub const CATEGORIES: &[objc::CategoryTemplate] = &[
 
 pub fn game_framebuffer(m: &mut Machine) -> u32 {
     m.fw.uikit.host.as_mut().map(|h| h.game_framebuffer()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{device_for_bundle, is_universal, prefer_device, Device};
+
+    fn info(families: &[u64]) -> plist::Dictionary {
+        let mut d = plist::Dictionary::new();
+        d.insert("UIDeviceFamily".into(), plist::Value::Array(families.iter().map(|f| plist::Value::Integer((*f).into())).collect()));
+        d
+    }
+
+    #[test]
+    fn a_device_preference_only_applies_to_universal_apps() {
+        let phone = info(&[1]);
+        let pad = info(&[2]);
+        let both = info(&[1, 2]);
+        assert!(is_universal(&both) && !is_universal(&phone) && !is_universal(&pad));
+        assert_eq!(device_for_bundle(&both), Device::IPad);
+        prefer_device(Some(Device::IPhone4S));
+        assert_eq!(device_for_bundle(&both), Device::IPhone4S);
+        assert_eq!(device_for_bundle(&pad), Device::IPad);
+        prefer_device(Some(Device::IPad));
+        assert_eq!(device_for_bundle(&phone), Device::IPhone4S);
+        assert_eq!(device_for_bundle(&both), Device::IPad);
+        prefer_device(None);
+        assert_eq!(device_for_bundle(&both), Device::IPad);
+    }
 }
