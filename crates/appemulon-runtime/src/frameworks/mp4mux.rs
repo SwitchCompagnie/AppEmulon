@@ -32,6 +32,7 @@ pub struct Track {
     timescale: u32,
     samples: Vec<Sample>,
     matrix: [f64; 6],
+    size: Option<(f64, f64)>,
 }
 
 pub struct Muxer {
@@ -182,13 +183,19 @@ impl Muxer {
     }
 
     pub fn add_track(&mut self, kind: Kind, timescale: u32) -> usize {
-        self.tracks.push(Track { kind, timescale: timescale.max(1), samples: Vec::new(), matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] });
+        self.tracks.push(Track { kind, timescale: timescale.max(1), samples: Vec::new(), matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], size: None });
         self.tracks.len() - 1
     }
 
     pub fn set_matrix(&mut self, track: usize, m: [f64; 6]) {
         if let Some(t) = self.tracks.get_mut(track) {
             t.matrix = m;
+        }
+    }
+
+    pub fn set_natural_size(&mut self, track: usize, w: f64, h: f64) {
+        if let Some(t) = self.tracks.get_mut(track) {
+            t.size = (w > 0.0 && h > 0.0).then_some((w, h));
         }
     }
 
@@ -366,12 +373,13 @@ impl Muxer {
             tkhd.extend_from_slice(&(if t.kind.is_video() { 0u16 } else { 0x0100 }).to_be_bytes());
             tkhd.extend_from_slice(&[0u8; 2]);
             tkhd.extend_from_slice(&matrix_bytes(&t.matrix));
-            let (w, h) = match &t.kind {
-                Kind::H264 { width, height, .. } | Kind::Jpeg { width, height } => (*width, *height),
-                _ => (0, 0),
+            let (w, h) = match (&t.kind, t.size) {
+                (Kind::H264 { .. } | Kind::Jpeg { .. }, Some(size)) => size,
+                (Kind::H264 { width, height, .. } | Kind::Jpeg { width, height }, None) => (*width as f64, *height as f64),
+                _ => (0.0, 0.0),
             };
-            tkhd.extend_from_slice(&(w << 16).to_be_bytes());
-            tkhd.extend_from_slice(&(h << 16).to_be_bytes());
+            tkhd.extend_from_slice(&((w * 65536.0).round() as u32).to_be_bytes());
+            tkhd.extend_from_slice(&((h * 65536.0).round() as u32).to_be_bytes());
             trak.extend_from_slice(&full_box(b"tkhd", 0, 3, &tkhd));
             let mut mdia = Vec::new();
             let mut mdhd = Vec::new();
@@ -446,6 +454,9 @@ mod tests {
             let avcc = vec![1, 66, 0, 30, 0xff, 0xe1, 0, 4, 0x67, 66, 0, 30, 1, 0, 2, 0x68, 0xce];
             let v = mux.add_track(Kind::H264 { width: 64, height: 48, avcc: avcc.clone() }, 600);
             let a = mux.add_track(Kind::Pcm { channels: 2, rate: 44100, bits: 16, big_endian: false }, 44100);
+            if fast {
+                mux.set_natural_size(v, 32.0, 24.0);
+            }
             mux.write_sample(v, &[0, 0, 0, 2, 0x65, 0x88], 20, 0, true).unwrap();
             mux.write_frames(a, &[0u8; 400], 4).unwrap();
             mux.write_sample(v, &[0, 0, 0, 2, 0x41, 0x9a], 20, 0, false).unwrap();
@@ -457,6 +468,11 @@ mod tests {
             let t = &tracks[0];
             assert_eq!(&t.format, b"avc1");
             assert_eq!((t.width, t.height, t.timescale), (64, 48, 600));
+            let k = bytes.windows(4).position(|w| w == b"tkhd").unwrap();
+            let size = u32::from_be_bytes(bytes[k - 4..k].try_into().unwrap()) as usize;
+            let end = k - 4 + size;
+            let dims = [u32::from_be_bytes(bytes[end - 8..end - 4].try_into().unwrap()), u32::from_be_bytes(bytes[end - 4..end].try_into().unwrap())];
+            assert_eq!(dims, if fast { [32 << 16, 24 << 16] } else { [64 << 16, 48 << 16] });
             assert_eq!(t.config, avcc);
             assert_eq!(t.samples.len(), 2);
             assert!(t.samples[0].sync && !t.samples[1].sync);

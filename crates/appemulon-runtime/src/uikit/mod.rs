@@ -107,7 +107,7 @@ pub fn device_for_bundle(info: &plist::Dictionary) -> Device {
         Some(v) => v.as_unsigned_integer().or_else(|| v.as_string().and_then(|s| s.parse().ok())).into_iter().collect(),
         None => Vec::new(),
     };
-    if families.contains(&2) && !families.contains(&1) {
+    if families.contains(&2) {
         Device::IPad
     } else {
         Device::IPhone4S

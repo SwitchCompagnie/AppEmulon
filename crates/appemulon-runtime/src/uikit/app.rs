@@ -293,7 +293,7 @@ pub fn device_key(base: &str) -> &'static str {
 }
 
 fn main_nib_name(m: &Machine) -> Option<String> {
-    m.bundle.string(device_key("NSMainNibFile")).or_else(|| m.bundle.string("NSMainNibFile")).map(str::to_string)
+    m.bundle.string(device_key("NSMainNibFile")).or_else(|| m.bundle.string("NSMainNibFile")).filter(|n| !n.is_empty()).map(str::to_string)
 }
 
 fn launch_display(m: &mut Machine) -> (i32, u32, u32) {
@@ -654,6 +654,15 @@ pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
 mod tests {
     use super::*;
     use crate::testbench::Bench;
+
+    #[test]
+    fn an_empty_device_main_nib_means_no_main_nib() {
+        let mut b = Bench::new();
+        b.m.bundle.info.insert("NSMainNibFile".into(), "MainWindow".into());
+        assert_eq!(main_nib_name(&b.m).as_deref(), Some("MainWindow"));
+        b.m.bundle.info.insert(device_key("NSMainNibFile").into(), "".into());
+        assert_eq!(main_nib_name(&b.m), None);
+    }
 
     fn count_background(m: &mut Machine) {
         m.fw.uikit.badge += 1;

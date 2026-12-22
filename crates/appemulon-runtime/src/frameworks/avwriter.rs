@@ -512,6 +512,8 @@ fn writer_start(m: &mut Machine) {
         let Some((kind, timescale)) = track_kind(&codec) else { continue };
         let track = muxer.add_track(kind, timescale);
         muxer.set_matrix(track, [t[0] as f64, t[1] as f64, t[2] as f64, t[3] as f64, t[4] as f64, t[5] as f64]);
+        let size = crate::uikit::ext::<InputSize>(m, i);
+        muxer.set_natural_size(track, size.0 as f64, size.1 as f64);
         input(m, i).track = track;
         if let Codec::Aac { channels, rate, bitrate } = codec {
             match aacenc::Encoder::new(rate, channels, bitrate) {
@@ -740,13 +742,34 @@ fn input_transform(m: &mut Machine) {
     m.ret_struct(dest, Affine { a: t[0], b: t[1], c: t[2], d: t[3], tx: t[4], ty: t[5] });
 }
 
-fn input_set_transform(m: &mut Machine) {
-    let (this, _sel, t): (Id, Sel, Affine) = m.args();
+fn input_require_unstarted(m: &mut Machine, this: Id, what: &str) {
     let w = input(m, this).writer;
     if w != NIL && writer(m, w).status != STATUS_UNKNOWN {
-        objc::raise_exception(m, "NSInternalInconsistencyException", "*** -[AVAssetWriterInput setTransform:] Cannot call method after writing has started");
+        objc::raise_exception(m, "NSInternalInconsistencyException", &format!("*** -[AVAssetWriterInput {what}] Cannot call method after writing has started"));
     }
+}
+
+fn input_set_transform(m: &mut Machine) {
+    let (this, _sel, t): (Id, Sel, Affine) = m.args();
+    input_require_unstarted(m, this, "setTransform:");
     input(m, this).transform = [t.a, t.b, t.c, t.d, t.tx, t.ty];
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct InputSize(f32, f32);
+
+fn input_natural_size(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    input(m, this);
+    let s = crate::uikit::ext::<InputSize>(m, this);
+    let size = crate::uikit::geometry::Size { w: s.0, h: s.1 };
+    m.ret_struct(dest, size);
+}
+
+fn input_set_natural_size(m: &mut Machine) {
+    let (this, _sel, size): (Id, Sel, crate::uikit::geometry::Size) = m.args();
+    input_require_unstarted(m, this, "setNaturalSize:");
+    *crate::uikit::ext::<InputSize>(m, this) = InputSize(size.w, size.h);
 }
 
 fn is_ready(m: &mut Machine, i: Id) -> bool {
@@ -2137,6 +2160,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setExpectsMediaDataInRealTime:", input_set_realtime),
             ("transform", input_transform),
             ("setTransform:", input_set_transform),
+            ("naturalSize", input_natural_size),
+            ("setNaturalSize:", input_set_natural_size),
             ("isReadyForMoreMediaData", input_ready),
             ("appendSampleBuffer:", input_append_sample),
             ("markAsFinished", input_mark_finished),
@@ -2358,6 +2383,9 @@ mod tests {
         let mov = writer(&mut b, "a.mov", "com.apple.quicktime-movie");
         let audio = input(&mut b, "soun", &aac);
         assert_eq!(b.msg(mp4, "canAddInput:", &[audio]) & 0xff, 1);
+        b.msg(audio, "setNaturalSize:", &[320f32.to_bits(), 240f32.to_bits()]);
+        let size = crate::uikit::ext::<InputSize>(&mut b.m, audio);
+        assert_eq!((size.0, size.1), (320.0, 240.0));
         b.msg(mp4, "addInput:", &[audio]);
         let inputs = b.msg(mp4, "inputs", &[]);
         assert_eq!(b.msg(inputs, "count", &[]), 1);
