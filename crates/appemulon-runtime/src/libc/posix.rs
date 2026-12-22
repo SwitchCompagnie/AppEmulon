@@ -1615,7 +1615,7 @@ fn rmdir(m: &mut Machine) {
         Some(hp) if !hp.host.exists() => Err(ENOENT),
         Some(hp) if !hp.host.is_dir() => Err(ENOTDIR),
         Some(hp) => {
-            if std::fs::read_dir(&hp.host).map(|mut d| d.next().is_some()).unwrap_or(false) {
+            if crate::payload::read_dir(&hp.host).map(|mut d| d.next().is_some()).unwrap_or(false) {
                 Err(ENOTEMPTY)
             } else {
                 std::fs::remove_dir(&hp.host).map_err(|_| EACCES)

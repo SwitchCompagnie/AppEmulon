@@ -166,10 +166,9 @@ impl Fs {
             return Some(HostPath { host: h.clone(), writable: false });
         }
         if let Some(rest) = strip_dir(&norm, &self.bundle_guest) {
-            return Some(HostPath {
-                host: join_rel(&self.bundle_host, rest),
-                writable: false,
-            });
+            let host = join_rel(&self.bundle_host, rest);
+            crate::payload::ensure(&host);
+            return Some(HostPath { host, writable: false });
         }
         if let Some(rest) = strip_dir(&norm, &self.home) {
             return Some(HostPath {

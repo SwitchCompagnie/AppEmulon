@@ -64,7 +64,9 @@ fn candidates(m: &Machine, orientation: i32) -> Vec<String> {
 
 fn find(m: &Machine, orientation: i32) -> Option<Decoded> {
     for name in candidates(m, orientation) {
-        let Ok(bytes) = std::fs::read(m.bundle.root.join(&name)) else {
+        let path = m.bundle.root.join(&name);
+        crate::payload::ensure(&path);
+        let Ok(bytes) = std::fs::read(path) else {
             continue;
         };
         if let Ok(d) = png::decode(&bytes) {

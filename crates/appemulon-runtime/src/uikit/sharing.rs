@@ -622,6 +622,7 @@ fn bundle_image(m: &mut Machine, name: &str) -> Vec<(u32, Id)> {
     let mut out = Vec::new();
     for f in files {
         let path = m.bundle.root.join(&f);
+        crate::payload::ensure(&path);
         let Ok(bytes) = std::fs::read(&path) else { continue };
         let scale = if f.contains("@2x") { 2.0 } else { 1.0 };
         let Ok(d) = super::image::decode_image(&bytes) else { continue };
@@ -1178,7 +1179,7 @@ mod tests {
     }
 
     fn string_of(b: &mut Bench, o: Id) -> Option<String> {
-        b.to_string(o)
+        b.string_of(o)
     }
 
     fn declare(b: &mut Bench, key: &str, value: plist::Value) {
@@ -1354,7 +1355,7 @@ mod tests {
     fn preview_shows_the_document_in_quick_look_until_done() {
         let mut b = Bench::new();
         let home = b.call_u32("_NSHomeDirectory", &[]);
-        let home = b.to_string(home).expect("home");
+        let home = b.string_of(home).expect("home");
         let guest = format!("{home}/Documents/notes.txt");
         let host = b.m.fs.resolve(&guest).expect("sandbox path").host;
         std::fs::create_dir_all(host.parent().unwrap()).unwrap();
@@ -1372,7 +1373,7 @@ mod tests {
         let view = b.msg(ql, "view", &[]);
         let text = find_text_view(&mut b, view).expect("text preview");
         let shown = b.msg(text, "text", &[]);
-        assert_eq!(b.to_string(shown).as_deref(), Some("level 3 unlocked"));
+        assert_eq!(b.string_of(shown).as_deref(), Some("level 3 unlocked"));
         b.msg(ql, "_appemulonDone:", &[NIL]);
         assert_eq!(b.read_u32(d + 4), c);
         assert_eq!(doc(&mut b.m, c).preview, NIL);
@@ -1386,8 +1387,8 @@ mod tests {
         assert_eq!(b.msg(g, "count", &[]), 2);
         assert_eq!(b.msg(c, "gestureRecognizers", &[]), g);
         let hold = b.msg(g, "objectAtIndex:", &[0]);
-        assert!(crate::objc::is_kind_of(&mut b.m, hold, "UILongPressGestureRecognizer"));
+        assert!(crate::objc::is_kind_of(&b.m, hold, "UILongPressGestureRecognizer"));
         let tap = b.msg(g, "objectAtIndex:", &[1]);
-        assert!(crate::objc::is_kind_of(&mut b.m, tap, "UITapGestureRecognizer"));
+        assert!(crate::objc::is_kind_of(&b.m, tap, "UITapGestureRecognizer"));
     }
 }

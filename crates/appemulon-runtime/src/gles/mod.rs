@@ -6,6 +6,8 @@ mod pvrtc;
 mod query;
 mod scale;
 mod sso;
+mod watch;
+pub use watch::ScreenWatch;
 pub(crate) mod tex;
 
 use crate::frameworks::DataFn;
@@ -1831,7 +1833,7 @@ fn read_pixels(m: &mut Machine) {
     }
     let s = scale::framebuffer_scale(m, gl::READ_FRAMEBUFFER_BINDING);
     if s > 1 {
-        scale::read_pixels(m, s, x, y, w, h, format, ty, out);
+        scale::read_pixels(m, s, (x, y, w, h), format, ty, out);
         return;
     }
     let mut align = 4;
@@ -1854,7 +1856,7 @@ fn read_pixels(m: &mut Machine) {
     if format == gl::BGRA_EXT {
         for r in 0..h as usize {
             let s = r * row as usize;
-            for p in tmp[s..s + w as usize * 4].chunks_exact_mut(4) {
+            for p in tmp[s..s + w as usize * 4].as_chunks_mut::<4>().0.iter_mut() {
                 p.swap(0, 2);
             }
         }
@@ -2009,13 +2011,11 @@ fn vertex_attrib4fv(m: &mut Machine) {
 
 fn debug_marker(m: &mut Machine) {
     if !require_context(m) {
-        return;
     }
 }
 
 fn label_object(m: &mut Machine) {
     if !require_context(m) {
-        return;
     }
 }
 

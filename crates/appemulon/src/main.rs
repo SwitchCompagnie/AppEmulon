@@ -11,6 +11,75 @@ struct Cli {
     cmd: Cmd,
 }
 
+#[derive(clap::Args, Debug)]
+struct RunArgs {
+    input: PathBuf,
+    #[arg(long, default_value = ".appemulon-work")]
+    work: PathBuf,
+    #[arg(long)]
+    trace: bool,
+    #[arg(long)]
+    stats: bool,
+    #[arg(long)]
+    profile: bool,
+    #[arg(long)]
+    screenshot: Option<PathBuf>,
+    #[arg(long, default_value_t = 120)]
+    screenshot_frame: u64,
+    #[arg(long = "tap", value_parser = appemulon::compat::catalog::parse_tap)]
+    taps: Vec<(f32, f32, f64)>,
+    #[arg(long = "center-tap")]
+    center_taps: Vec<f64>,
+    #[arg(long = "swipe", value_parser = appemulon::compat::catalog::parse_swipe)]
+    swipes: Vec<Vec<(f64, appemulon_host::TouchPhase, f32, f32)>>,
+    #[arg(long)]
+    phone: bool,
+    #[arg(long, default_value_t = 30.0)]
+    tilt_angle: f64,
+    #[arg(long = "pad", hide = true, value_parser = parse_pad)]
+    pad: Vec<Vec<(f64, appemulon_host::PadInput)>>,
+    #[arg(long, hide = true)]
+    controls: Option<PathBuf>,
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=appemulon_runtime::MAX_RENDER_SCALE as i64))]
+    render_scale: u32,
+    #[arg(long)]
+    network: bool,
+    #[arg(long, default_value = "en", value_parser = parse_language)]
+    language: String,
+    #[arg(long = "state-dir", hide = true)]
+    state_dir: Option<PathBuf>,
+    #[arg(long = "state-save", hide = true, value_parser = parse_state_save)]
+    state_saves: Vec<(f64, appemulon_host::StateRequest)>,
+    #[arg(long = "state-load", hide = true, value_parser = parse_state_load)]
+    state_loads: Vec<(f64, appemulon_host::StateRequest)>,
+    #[arg(long = "shot", hide = true, value_parser = parse_shot)]
+    shots: Vec<(f64, PathBuf)>,
+    #[arg(long = "window-shot", hide = true, value_parser = parse_shot)]
+    window_shots: Vec<(f64, PathBuf)>,
+    #[arg(long = "extract-on-demand", hide = true)]
+    extract_on_demand: bool,
+    #[arg(long = "first-content-shot", hide = true)]
+    first_content_shot: Option<PathBuf>,
+    #[arg(long = "confirm-change-shot", hide = true)]
+    confirm_change_shot: Option<PathBuf>,
+    #[arg(long = "confirm-change-after", hide = true, default_value_t = 0.0)]
+    confirm_change_after: f64,
+    #[arg(long = "key", hide = true, value_parser = parse_key)]
+    keys: Vec<Vec<(f64, String, bool)>>,
+    #[arg(long)]
+    turbo: bool,
+    #[arg(long = "exit-after", hide = true)]
+    exit_after: Option<f64>,
+    #[arg(long = "recent-calls", hide = true, default_value_t = 0)]
+    recent_calls: usize,
+    #[arg(long)]
+    skip_unimplemented: bool,
+    #[arg(long)]
+    photos: Option<PathBuf>,
+    #[arg(long)]
+    cpu: Option<appemulon::CpuBackend>,
+}
+
 #[derive(Subcommand, Debug)]
 enum Cmd {
     Info {
@@ -23,67 +92,7 @@ enum Cmd {
         #[arg(long, default_value = ".appemulon-work")]
         work: PathBuf,
     },
-    Run {
-        input: PathBuf,
-        #[arg(long, default_value = ".appemulon-work")]
-        work: PathBuf,
-        #[arg(long)]
-        trace: bool,
-        #[arg(long)]
-        stats: bool,
-        #[arg(long)]
-        profile: bool,
-        #[arg(long)]
-        screenshot: Option<PathBuf>,
-        #[arg(long, default_value_t = 120)]
-        screenshot_frame: u64,
-        #[arg(long = "tap", value_parser = appemulon::compat::catalog::parse_tap)]
-        taps: Vec<(f32, f32, f64)>,
-        #[arg(long = "center-tap")]
-        center_taps: Vec<f64>,
-        #[arg(long = "swipe", value_parser = appemulon::compat::catalog::parse_swipe)]
-        swipes: Vec<Vec<(f64, appemulon_host::TouchPhase, f32, f32)>>,
-        #[arg(long)]
-        phone: bool,
-        #[arg(long, default_value_t = 30.0)]
-        tilt_angle: f64,
-        #[arg(long = "pad", hide = true, value_parser = parse_pad)]
-        pad: Vec<Vec<(f64, appemulon_host::PadInput)>>,
-        #[arg(long, hide = true)]
-        controls: Option<PathBuf>,
-        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=appemulon_runtime::MAX_RENDER_SCALE as i64))]
-        render_scale: u32,
-        #[arg(long)]
-        network: bool,
-        #[arg(long, default_value = "en", value_parser = parse_language)]
-        language: String,
-        #[arg(long = "state-dir", hide = true)]
-        state_dir: Option<PathBuf>,
-        #[arg(long = "state-save", hide = true, value_parser = parse_state_save)]
-        state_saves: Vec<(f64, appemulon_host::StateRequest)>,
-        #[arg(long = "state-load", hide = true, value_parser = parse_state_load)]
-        state_loads: Vec<(f64, appemulon_host::StateRequest)>,
-        #[arg(long = "shot", hide = true, value_parser = parse_shot)]
-        shots: Vec<(f64, PathBuf)>,
-        #[arg(long = "window-shot", hide = true, value_parser = parse_shot)]
-        window_shots: Vec<(f64, PathBuf)>,
-        #[arg(long = "first-content-shot", hide = true)]
-        first_content_shot: Option<PathBuf>,
-        #[arg(long = "key", hide = true, value_parser = parse_key)]
-        keys: Vec<Vec<(f64, String, bool)>>,
-        #[arg(long)]
-        turbo: bool,
-        #[arg(long = "exit-after", hide = true)]
-        exit_after: Option<f64>,
-        #[arg(long = "recent-calls", hide = true, default_value_t = 0)]
-        recent_calls: usize,
-        #[arg(long)]
-        skip_unimplemented: bool,
-        #[arg(long)]
-        photos: Option<PathBuf>,
-        #[arg(long)]
-        cpu: Option<appemulon::CpuBackend>,
-    },
+    Run(Box<RunArgs>),
     Diagnose(appemulon::diagnose::Args),
     Compat {
         #[command(subcommand)]
@@ -114,54 +123,7 @@ fn main() -> ExitCode {
     let res = match cli.cmd {
         Cmd::Info { input, work } => do_info(&input, &work),
         Cmd::Check { input, work } => do_check(&input, &work),
-        Cmd::Run {
-            input,
-            work,
-            trace,
-            stats,
-            profile,
-            screenshot,
-            screenshot_frame,
-            taps,
-            center_taps,
-            swipes,
-            phone,
-            tilt_angle,
-            pad,
-            controls,
-            render_scale,
-            network,
-            language,
-            state_dir,
-            state_saves,
-            state_loads,
-            shots,
-            window_shots,
-            first_content_shot,
-            keys,
-            turbo,
-            exit_after,
-            recent_calls,
-            skip_unimplemented,
-            photos,
-            cpu,
-        } => {
-            appemulon::select_cpu(cpu);
-            do_run(
-            &input,
-            &work,
-            RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls, language, skip_unimplemented, photos },
-            screenshot,
-            screenshot_frame,
-            Taps { at: taps, center: center_taps, swipes: swipes.concat() },
-            phone,
-            tilt_angle,
-            pad.concat(),
-            controls,
-            render_scale,
-            StateFlags { dir: state_dir, script: state_saves.into_iter().chain(state_loads).collect(), shots, window_shots, first_content_shot, keys: keys.concat() },
-            )
-        }
+        Cmd::Run(args) => do_run(*args),
         Cmd::Compat { cmd } => return appemulon::compat::main(cmd),
         Cmd::Diagnose(a) => return appemulon::diagnose::main(a),
     };
@@ -261,53 +223,50 @@ fn do_check(input: &Path, work: &Path) -> Result<(), String> {
     Ok(())
 }
 
-struct StateFlags {
-    dir: Option<PathBuf>,
-    script: Vec<(f64, appemulon_host::StateRequest)>,
-    shots: Vec<(f64, PathBuf)>,
-    window_shots: Vec<(f64, PathBuf)>,
-    first_content_shot: Option<PathBuf>,
-    keys: Vec<(f64, String, bool)>,
-}
-
-struct RunFlags {
-    trace: bool,
-    stats: bool,
-    profile: bool,
-    network: bool,
-    turbo: bool,
-    exit_after: Option<f64>,
-    recent_calls: usize,
-    language: String,
-    skip_unimplemented: bool,
-    photos: Option<PathBuf>,
-}
-
-struct Taps {
-    at: Vec<(f32, f32, f64)>,
-    center: Vec<f64>,
-    swipes: Vec<(f64, appemulon_host::TouchPhase, f32, f32)>,
-}
-
-fn do_run(
-    input: &Path,
-    work: &Path,
-    flags: RunFlags,
-    screenshot: Option<PathBuf>,
-    screenshot_frame: u64,
-    taps: Taps,
-    phone: bool,
-    tilt_angle: f64,
-    pad: Vec<(f64, appemulon_host::PadInput)>,
-    controls: Option<PathBuf>,
-    render_scale: u32,
-    states: StateFlags,
-) -> Result<(), String> {
-    let RunFlags { trace, stats, profile, network, turbo, exit_after, recent_calls, language, skip_unimplemented, photos } = flags;
+fn do_run(args: RunArgs) -> Result<(), String> {
+    let RunArgs {
+        input,
+        work,
+        trace,
+        stats,
+        profile,
+        screenshot,
+        screenshot_frame,
+        taps,
+        center_taps,
+        swipes,
+        phone,
+        tilt_angle,
+        pad,
+        controls,
+        render_scale,
+        network,
+        language,
+        state_dir,
+        state_saves,
+        state_loads,
+        shots,
+        window_shots,
+        extract_on_demand,
+        first_content_shot,
+        confirm_change_shot,
+        confirm_change_after,
+        keys,
+        turbo,
+        exit_after,
+        recent_calls,
+        skip_unimplemented,
+        photos,
+        cpu,
+    } = args;
+    appemulon::select_cpu(cpu);
+    appemulon::bundle::extract_on_demand(extract_on_demand);
+    let state_script: Vec<_> = state_saves.into_iter().chain(state_loads).collect();
+    let watch = appemulon_runtime::ScreenWatch::new(first_content_shot, confirm_change_shot, confirm_change_after);
     appemulon_runtime::set_render_scale(render_scale);
-    let (bundle, image) = load(input, work)?;
-    let controls = controls.unwrap_or_else(|| appemulon::controls_file(&bundle.identifier()));
-    let states_dir = states.dir.unwrap_or_else(|| appemulon::states_dir(&bundle.identifier()));
+    let (bundle, image) = load(&input, &work)?;
+    let controls = controls.unwrap_or_else(|| appemulon::controls_file(bundle.identifier()));
+    let states_dir = state_dir.unwrap_or_else(|| appemulon::states_dir(bundle.identifier()));
     let mut machine = Machine::new(bundle, image).map_err(|e| e.to_string())?;
     machine.fw.uikit.tilt_angle = tilt_angle.clamp(1.0, 90.0);
     if phone {
@@ -338,19 +297,19 @@ fn do_run(
     }
     machine.options.screenshot = screenshot;
     machine.options.screenshot_after_frames = screenshot_frame;
-    machine.options.taps = taps.at;
-    machine.options.center_taps = taps.center;
-    machine.options.touch_script = taps.swipes;
-    machine.options.pad_script = pad;
+    machine.options.taps = taps;
+    machine.options.center_taps = center_taps;
+    machine.options.touch_script = swipes.concat();
+    machine.options.pad_script = pad.concat();
     machine.options.states_dir = Some(states_dir);
     let photos = photos.unwrap_or_else(appemulon::photos_dir);
     let _ = std::fs::create_dir_all(&photos);
     machine.options.photos_dir = Some(photos);
-    machine.options.state_script = states.script;
-    machine.options.shots = states.shots;
-    machine.options.window_shots = states.window_shots;
-    machine.options.first_content_shot = states.first_content_shot;
-    machine.options.key_script = states.keys;
+    machine.options.state_script = state_script;
+    machine.options.shots = shots;
+    machine.options.window_shots = window_shots;
+    machine.options.watch = watch;
+    machine.options.key_script = keys.concat();
     machine.options.exit_after = exit_after;
     machine.options.recent_calls = recent_calls;
     machine.options.language = language;

@@ -56,6 +56,12 @@ impl Clock {
         }
     }
 
+    pub fn exclude(&mut self, d: Duration) {
+        if self.mode == Mode::Virtual {
+            self.skipped -= d.as_secs_f64();
+        }
+    }
+
     pub fn sleep_until(&mut self, t: f64) {
         let left = t - self.now();
         if left > 0.0 {
@@ -107,6 +113,10 @@ pub fn sleep(d: Duration) {
     CLOCK.with(|c| c.borrow_mut().sleep(d));
 }
 
+pub fn exclude(d: Duration) {
+    CLOCK.with(|c| c.borrow_mut().exclude(d));
+}
+
 pub fn sleep_until(t: f64) {
     CLOCK.with(|c| c.borrow_mut().sleep_until(t));
 }
@@ -134,6 +144,19 @@ mod tests {
         assert!(real.elapsed() < Duration::from_millis(500));
         assert!(c.now() - t0 >= 45.0);
         assert!((c.unix() - u0 - (c.now() - t0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn excluded_host_time_does_not_reach_virtual_time() {
+        let mut c = Clock::new(Mode::Virtual);
+        let t0 = c.now();
+        let busy = Instant::now();
+        std::thread::sleep(Duration::from_millis(30));
+        c.exclude(busy.elapsed());
+        assert!(c.now() - t0 < 0.01);
+        let mut r = Clock::new(Mode::Real);
+        r.exclude(Duration::from_secs(5));
+        assert_eq!(r.skipped(), 0.0);
     }
 
     #[test]

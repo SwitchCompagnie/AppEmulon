@@ -1,7 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use appemulon_runtime::payload::{entry_path, hidden_entries};
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use thiserror::Error;
 use zip::ZipArchive;
 
@@ -13,6 +15,12 @@ pub enum BundleError {
     Zip(#[from] zip::result::ZipError),
     #[error("{0}")]
     Msg(String),
+}
+
+static LAZY: AtomicBool = AtomicBool::new(false);
+
+pub fn extract_on_demand(on: bool) {
+    LAZY.store(on, Ordering::Relaxed);
 }
 
 pub fn locate_app(path: &Path, work: &Path) -> Result<PathBuf, BundleError> {
@@ -27,6 +35,15 @@ pub fn locate_app(path: &Path, work: &Path) -> Result<PathBuf, BundleError> {
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "app".into()),
         );
+        let partial = dest.join(".on-demand");
+        if LAZY.load(Ordering::Relaxed) && (!dest.join("Payload").is_dir() || partial.is_file()) {
+            fs::create_dir_all(&dest)?;
+            fs::write(&partial, b"")?;
+            return appemulon_runtime::payload::open_lazily(path, &dest).map_err(BundleError::Msg);
+        }
+        if partial.is_file() {
+            fs::remove_dir_all(&dest)?;
+        }
         if !dest.join("Payload").is_dir() {
             extract_ipa(path, &dest)?;
         }
@@ -86,33 +103,6 @@ fn ignores_case(dir: &Path) -> bool {
     [name.to_uppercase(), name.to_lowercase()].iter().any(|other| *other != name && dir.with_file_name(other).exists())
 }
 
-fn hidden_entries<R: io::Read + io::Seek>(archive: &mut ZipArchive<R>, ignore_case: bool) -> Result<HashSet<usize>, BundleError> {
-    let mut kept: HashMap<PathBuf, (usize, u64)> = HashMap::new();
-    let mut hidden = HashSet::new();
-    for i in 0..archive.len() {
-        let file = archive.by_index_raw(i)?;
-        if file.is_dir() {
-            continue;
-        }
-        let Some(path) = entry_path(&file.name()?) else {
-            continue;
-        };
-        let key = if ignore_case { PathBuf::from(path.to_string_lossy().to_lowercase()) } else { path };
-        let size = file.size();
-        match kept.get(&key) {
-            Some((_, other)) if *other >= size => {
-                hidden.insert(i);
-            }
-            _ => {
-                if let Some((smaller, _)) = kept.insert(key, (i, size)) {
-                    hidden.insert(smaller);
-                }
-            }
-        }
-    }
-    Ok(hidden)
-}
-
 fn extract_share(ipa: &Path, out: &Path, hidden: &HashSet<usize>, first: usize, step: usize) -> Result<(), BundleError> {
     let mut archive = ZipArchive::new(fs::File::open(ipa)?)?;
     for i in (first..archive.len()).step_by(step) {
@@ -135,34 +125,6 @@ fn extract_share(ipa: &Path, out: &Path, hidden: &HashSet<usize>, first: usize, 
         outfile.flush()?;
     }
     Ok(())
-}
-
-fn entry_path(name: &str) -> Option<PathBuf> {
-    let mut path = PathBuf::new();
-    for part in name.split('/') {
-        if part == ".." {
-            return None;
-        }
-        if part.is_empty() || part == "." {
-            continue;
-        }
-        let part = part.trim_end_matches(['.', ' ']);
-        if part.is_empty()
-            || part.contains(['\\', ':', '<', '>', '"', '|', '?', '*'])
-            || part.chars().any(|c| c.is_control())
-            || reserved_device(part)
-        {
-            return None;
-        }
-        path.push(part);
-    }
-    (path.components().count() > 0).then_some(path)
-}
-
-fn reserved_device(part: &str) -> bool {
-    let stem = part.split('.').next().unwrap_or(part).trim_end().to_ascii_uppercase();
-    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit())
 }
 
 fn find_app(payload: &Path) -> Result<PathBuf, BundleError> {

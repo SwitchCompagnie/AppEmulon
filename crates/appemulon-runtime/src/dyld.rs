@@ -90,7 +90,7 @@ impl Dyld {
     }
 
     pub fn host_fn_index(addr: GuestPtr) -> Option<u32> {
-        if (TRAMPOLINE_BASE..TRAMPOLINE_BASE + TRAMPOLINE_SIZE).contains(&addr) && addr % 8 == 0 {
+        if (TRAMPOLINE_BASE..TRAMPOLINE_BASE + TRAMPOLINE_SIZE).contains(&addr) && addr.is_multiple_of(8) {
             Some((addr - TRAMPOLINE_BASE) / 8)
         } else {
             None
@@ -782,11 +782,7 @@ fn parent_dir(path: &str) -> String {
 pub fn expand_rpath(rpath: &str, loader_dir: &str) -> Option<String> {
     if let Some(rest) = rpath.strip_prefix("@executable_path") {
         Some(join_path("", rest))
-    } else if let Some(rest) = rpath.strip_prefix("@loader_path") {
-        Some(join_path(loader_dir, rest))
-    } else {
-        None
-    }
+    } else { rpath.strip_prefix("@loader_path").map(|rest| join_path(loader_dir, rest)) }
 }
 
 pub fn resolve_install_path(name: &str, loader_dir: &str, rpaths: &[String], exists: &dyn Fn(&str) -> bool) -> Option<String> {
@@ -814,7 +810,11 @@ struct Loader<'a> {
 
 impl Loader<'_> {
     fn exists(&self, rel: &str) -> bool {
-        !rel.is_empty() && self.root.join(rel).is_file()
+        !rel.is_empty() && {
+            let path = self.root.join(rel);
+            crate::payload::ensure(&path);
+            path.is_file()
+        }
     }
 
     fn deps(&mut self, image: &MachOImage, path: &str, inherited: &[String]) -> Result<Vec<Option<usize>>, String> {
@@ -848,7 +848,9 @@ impl Loader<'_> {
         if self.visiting.iter().any(|p| p == rel) {
             return Err(format!("embedded libraries depend on each other in a cycle through {rel}"));
         }
-        let image = MachOImage::load_file(&self.root.join(rel)).map_err(|e| format!("cannot load embedded library {rel}: {e}"))?;
+        let path = self.root.join(rel);
+        crate::payload::ensure(&path);
+        let image = MachOImage::load_file(&path).map_err(|e| format!("cannot load embedded library {rel}: {e}"))?;
         image.ensure_decrypted().map_err(|e| format!("cannot load embedded library {rel}: {e}"))?;
         if !image.cpu.is_arm32() || !image.is_dylib() {
             return Err(format!("embedded library {rel} has no 32-bit ARM dynamic library slice"));

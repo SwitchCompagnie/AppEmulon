@@ -91,17 +91,17 @@ fn sample(row: &[u8], i: usize, depth: u8) -> u16 {
 fn to_rgba(
     h: &Header,
     pixels: &[u8],
-    w: u32,
-    hh: u32,
+    size: (u32, u32),
     plte: &[u8],
     trns: &[u8],
     out: &mut [u8],
     place: &dyn Fn(u32, u32) -> (u32, u32),
 ) {
+    let (w, hh) = size;
     let ch = channels(h.color);
     let bits = ch * h.depth as usize;
     let row_bytes = (w as usize * bits).div_ceil(8);
-    let maxv = ((1u32 << h.depth) - 1) as u32;
+    let maxv = (1u32 << h.depth) - 1;
     let scale = |v: u16| -> u8 {
         if h.depth == 16 {
             (v >> 8) as u8
@@ -211,7 +211,7 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded, String> {
     if h.interlace == 0 {
         let row_bytes = (h.width as usize * ch * h.depth as usize).div_ceil(8);
         let px = unfilter(&raw, h.width, h.height, bpp, row_bytes).ok_or("PNG filter data is corrupt")?;
-        to_rgba(&h, &px, h.width, h.height, &plte, &trns, &mut rgba, &|x, y| (x, y));
+        to_rgba(&h, &px, (h.width, h.height), &plte, &trns, &mut rgba, &|x, y| (x, y));
     } else {
         let passes = [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)];
         let mut off = 0;
@@ -226,11 +226,11 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded, String> {
             let part = raw.get(off..off + len).ok_or("PNG interlaced data is truncated")?;
             off += len;
             let px = unfilter(part, pw, ph, bpp, row_bytes).ok_or("PNG filter data is corrupt")?;
-            to_rgba(&h, &px, pw, ph, &plte, &trns, &mut rgba, &|x, y| (sx + x * dx, sy + y * dy));
+            to_rgba(&h, &px, (pw, ph), &plte, &trns, &mut rgba, &|x, y| (sx + x * dx, sy + y * dy));
         }
     }
     if cgbi {
-        for p in rgba.chunks_exact_mut(4) {
+        for p in rgba.as_chunks_mut::<4>().0.iter_mut() {
             p.swap(0, 2);
             let a = p[3] as u32;
             if a != 0 && a != 255 {
@@ -246,13 +246,14 @@ pub fn decode(bytes: &[u8]) -> Result<Decoded, String> {
 }
 
 pub fn has_content(rgba: &[u8]) -> bool {
-    let px: Vec<&[u8]> = rgba.chunks_exact(4).step_by(2).collect();
-    if px.is_empty() {
+    let px = || rgba.as_chunks::<4>().0.iter().step_by(2);
+    let count = px().len();
+    if count == 0 {
         return false;
     }
-    let n = px.len() as f64;
+    let n = count as f64;
     let mut mean = [0f64; 3];
-    for p in &px {
+    for p in px() {
         for (c, m) in mean.iter_mut().enumerate() {
             *m += p[c] as f64;
         }
@@ -260,8 +261,42 @@ pub fn has_content(rgba: &[u8]) -> bool {
     for m in &mut mean {
         *m /= n;
     }
-    let near = px.iter().filter(|p| (0..3).all(|c| (p[c] as f64 - mean[c]).abs() <= 10.0)).count() as f64;
+    let near = px().filter(|p| (0..3).all(|c| (p[c] as f64 - mean[c]).abs() <= 10.0)).count() as f64;
     near / n < 0.995
+}
+
+const DIFF_GRID: usize = 32;
+const DIFF_THRESHOLD: f64 = 6.0;
+
+pub fn cell_means(rgba: &[u8], width: u32, height: u32, grid: u32) -> Vec<[f64; 3]> {
+    let (w, h, g) = (width as usize, height as usize, grid as usize);
+    let mut sums = vec![[0f64; 4]; g * g];
+    for y in 0..h {
+        let cy = y * g / h.max(1);
+        for x in 0..w {
+            let cx = x * g / w.max(1);
+            let Some(p) = rgba.get((y * w + x) * 4..(y * w + x) * 4 + 3) else {
+                continue;
+            };
+            let s = &mut sums[cy * g + cx];
+            s[0] += p[0] as f64;
+            s[1] += p[1] as f64;
+            s[2] += p[2] as f64;
+            s[3] += 1.0;
+        }
+    }
+    sums.iter()
+        .map(|s| {
+            let n = s[3].max(1.0);
+            [s[0] / n, s[1] / n, s[2] / n]
+        })
+        .collect()
+}
+
+pub fn frames_differ(a: &[u8], b: &[u8], width: u32, height: u32) -> bool {
+    let grid = (DIFF_GRID as u32).clamp(1, width.min(height).max(1));
+    let (ma, mb) = (cell_means(a, width, height, grid), cell_means(b, width, height, grid));
+    ma.iter().zip(&mb).any(|(x, y)| (0..3).any(|i| (x[i] - y[i]).abs() > DIFF_THRESHOLD))
 }
 
 pub fn encode(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
@@ -306,7 +341,7 @@ fn crc32(data: &[u8]) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::has_content;
+    use super::{frames_differ, has_content};
 
     fn frame(f: impl Fn(usize) -> [u8; 3]) -> Vec<u8> {
         (0..64 * 64).flat_map(|i| {
@@ -326,5 +361,15 @@ mod tests {
     #[test]
     fn a_frame_with_a_drawn_shape_has_content() {
         assert!(has_content(&frame(|i| if i % 64 < 8 && i / 64 < 8 { [255, 255, 255] } else { [0, 0, 0] })));
+    }
+
+    #[test]
+    fn frames_differ_only_when_a_region_changes_visibly() {
+        let base = frame(|i| [(i % 64) as u8 * 2, 80, 160]);
+        assert!(!frames_differ(&base, &base, 64, 64));
+        let noise = frame(|i| [(i % 64) as u8 * 2 + (i % 3) as u8, 80, 160]);
+        assert!(!frames_differ(&base, &noise, 64, 64));
+        let moved = frame(|i| if i / 64 < 4 && i % 64 < 4 { [255, 255, 255] } else { [(i % 64) as u8 * 2, 80, 160] });
+        assert!(frames_differ(&base, &moved, 64, 64));
     }
 }

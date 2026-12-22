@@ -64,7 +64,11 @@ pub fn check_time_limit(m: &mut Machine) {
         return;
     }
     m.options.exit_after = None;
-    crate::libc::write_stderr(format!("[diag] stopped after {limit} s of emulated time\n").as_bytes());
+    stop(m, &format!("stopped after {limit} s of emulated time"));
+}
+
+pub fn stop(m: &mut Machine, why: &str) -> ! {
+    crate::libc::write_stderr(format!("[diag] {why}\n").as_bytes());
     crate::libc::stdio::flush_all(m);
     m.report_end();
     std::process::exit(0);

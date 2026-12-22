@@ -207,114 +207,68 @@ To make the Windows installer, install [NSIS](https://nsis.sourceforge.io) and r
 
 <br>
 
-`appemulon run game.ipa` starts a game straight from a terminal. Add `--stats` to print performance figures
-every few seconds, or `--trace` to log every system call the game makes. `--render-scale 2` (up to 4) renders the
-game at two to four times its original resolution, and `--photos DIR` uses another folder as the photo library. `appemulon check game.ipa` lists what a
-game needs that AppEmulon doesn't have yet (a method shows as `-[Class method]` when the iOS class it belongs to is known). `appemulon run --help` lists all options.
-To test controller support without a controller, `--pad connect,1 --pad a,3 --pad lx=-1,4` simulates a controller
-connecting at 1 s, A pressed at 3 s and the left stick pushed left at 4 s (`--controls file.txt` picks the mapping file).
-To test save states, `--state-save 1@30 --state-load 1@50 --shot 29:before.png --shot 52:after.png` saves slot 1
-30 s after launch, loads it at 50 s and captures the game screen at those wall-clock times (`--state-dir DIR`
-stores the states elsewhere).
+**Running a game from a terminal.** `appemulon run game.ipa` starts it; `appemulon run --help` lists every option.
+The useful ones: `--stats` (performance figures every few seconds), `--trace` (every system call), `--render-scale 2`
+(up to 4), `--photos DIR`, `--pad connect,1 --pad a,3` (a simulated controller), `--state-save 1@30 --state-load 1@50`
+(save states) and `--shot 29:before.png`. `appemulon check game.ipa` lists what a game needs that AppEmulon lacks.
 
-**To investigate a game:** `cargo fast` then `target\fast\appemulon.exe diagnose <game>` (an `.ipa` path or a name
-from `compat/games.toml`). One run of 60 emulated seconds (`--seconds`) prints a short report: whether it loaded,
-crashed (with the guest backtrace and registers) or survived, the unimplemented functions and methods it actually
-hit, the last 30 host calls, every thread and what it waits on, frames and fps, whether the screen is blank or
-frozen over time and the alerts still open. Three screenshots and the full log go to `--out` (a temporary folder by
-default). Exit code: 0 content on screen, 1 crash or load failure, 2 blank or frozen screen. Use it instead of
-repeated `run --trace` / `--stats` runs.
+**Investigating a game.** `appemulon diagnose <game>` (an `.ipa` path or a name from `compat/games.toml`) runs it for
+60 emulated seconds and prints one report: load errors, crashes with the guest backtrace, the unimplemented functions
+it hit, the last host calls, every thread and what it waits on, fps, and whether the screen stays blank or frozen.
+Screenshots and the full log go to `--out`. Exit code: 0 content on screen, 1 crash or load failure, 2 blank or frozen.
 
-**Turbo mode.** `run --turbo` runs the game as fast as the computer allows instead of in real time: every clock the
-game can read (mach_absolute_time, gettimeofday, NSDate, CACurrentMediaTime, timers, display links, sleeps, timed
-waits, audio playback) follows an emulated clock that skips the waiting, so a game that idles between frames runs
-several times faster (Geometry Dash Lite and Bejeweled 2: 8-10x), while a game whose own code keeps the CPU busy runs
-at about real speed. Network waits stay in real time. `--shot`, `--tap` and scan timeouts are in emulated seconds.
-`diagnose`, `compat scan` and `compat run` use turbo by default (`--real-time` turns it off); the launcher and plain
-`run` stay in real time.
+**Turbo mode.** `run --turbo` follows an emulated clock that skips idle time (timers, sleeps, display links, audio),
+so a game that waits between frames runs several times faster; network waits stay real. `diagnose` and `compat` use it
+by default (`--real-time` turns it off); the launcher and plain `run` run in real time.
 
-**Implementing a system API: test it first, without a game.** `crates/appemulon-runtime/src/testbench.rs` builds a
-real emulator machine with no app loaded. Write a `#[test]` next to your code with `Bench::new()`, call functions by
-their exported name (`b.call_u32("_CFHTTPMessageCreateEmpty", &[0, 1])`), send messages (`b.msg`, `b.class_msg`)
-and build or read guest memory, strings, data and dictionaries (`b.bytes`, `b.string`, `b.data_bytes`...), then run
-`cargo test -p appemulon-runtime --lib <name>` (a few seconds after an edit). The tests in `frameworks/cf3.rs` are an
-example. Use `appemulon compat scan --only <game>` only at the end, to check the game itself.
+**Testing a system API without a game.** `crates/appemulon-runtime/src/testbench.rs` builds a real machine with no
+app loaded. Write a `#[test]` with `Bench::new()`, call exported functions (`b.call_u32("_CFHTTPMessageCreateEmpty",
+&[0, 1])`) or send messages (`b.msg`, `b.class_msg`), then run `cargo test -p appemulon-runtime --lib <name>`. Tests
+never start a game.
 
-**Fast builds while working.** `cargo fast` builds `target\fast\appemulon.exe` with the `fast` profile (release
-optimisations, incremental, many codegen units): after an edit it rebuilds in about 25 s instead of about 2 min for
-`--release`, and the emulator runs at nearly the same speed, so use it for `run` and `compat scan --only`. On Windows
-`.cargo/config.toml` links with `rust-lld`, which is faster than `link.exe`. Keep `cargo build --release` for the final
-check and for releases.
+**Fast builds.** `cargo fast` builds `target/fast/appemulon` with release optimisations and incremental compilation:
+about 25 s after an edit instead of about 2 min for `--release`, at nearly the same speed.
 
 **Compatibility scan: run it before every push.** [`compat/games.toml`](compat/games.toml) lists every tested game
-with its score out of 10, its status, its `.ipa` file name, the frame to capture (`frames`), optional `taps` (same
-syntax as `--tap`), `verified = true` when a person checked the score, and `missing`: what the game uses that
-AppEmulon does not implement. [GAMES.md](GAMES.md) is generated from it. Both are kept up to date by one command:
+with its score out of 10, status, file name, optional `taps`, `verified = true` when a person checked it, and what it
+uses that AppEmulon lacks. [GAMES.md](GAMES.md) is generated from it.
 
 ```
-appemulon compat scan                 # static analysis of every .ipa in Downloads + the reference games run (pre-push)
-appemulon compat scan --run           # also runs new IPAs and those whose missing features changed since their last run
-appemulon compat scan --run-all       # runs every game, the longest ones first
-appemulon compat scan --static-only   # static analysis only, nothing is started
+appemulon compat scan                 # static analysis of every .ipa + the 10 reference games
+appemulon compat scan --run           # also runs new games and games whose missing features changed
+appemulon compat scan --run-all       # runs every game
+appemulon compat scan --static-only   # analyses the files only (a few seconds)
 appemulon compat scan --only "temple run"
 ```
 
-The scan reads each `.ipa` (name, bundle id, version, executable), skips identical copies, then analyses every
-executable straight from the archive, in parallel (`--static-jobs`, all cores by default): FairPlay encryption,
-architectures, the imports and methods AppEmulon does not implement (what `appemulon check` lists), the engine
-(Unity Mono/IL2CPP, cocos2d, Marmalade, Gameloft, Unreal...), ad/analytics SDKs, online-only signals (login screens,
-socket and game-server libraries) and the subsystems the game uses (GLES1/GLES2, OpenAL, Audio Queue/Unit, video,
-StoreKit, networking...). A game that cannot load (encrypted or 64-bit only) scores 0 without being
-started. A game never run gets a predicted ceiling: 3 when nothing is missing, 2 when some features are not
-implemented, 1 when core UIKit/Foundation/CoreFoundation/GL functions are missing. A game that already ran keeps its
-runtime result (the source of truth for 1-3 and for regressions); the scan flags it when its missing-feature list
-shrank (worth re-running) or grew (regression risk). The 10 games marked `reference = true` in `games.toml` are
-run on every scan, so the default scan takes a few minutes; the scan prints how long `--run` would take. Games are
-started as many at a time as the free memory allows (each one takes about 1.5 GB; `--jobs` sets the number),
-`--timeout 60` seconds each, in a temporary folder that is deleted right after. Games run past the functions, methods, classes and constants AppEmulon
-lacks (`run --skip-unimplemented`), and the scan records
-what the app imports or calls that AppEmulon lacks, crashes, frames and fps, alert boxes, and three screenshots
-(at 25%, 60% and 97% of the run), and turns them into a score: 0 encrypted, 64-bit only, or a crash or
-nothing drawn before the first frame · 1 stops after drawing, or ends on an online/update alert · 2 blank, frozen or
-unchanging screen · 3 the screen keeps changing until the end with no crash. A game that called 1 to 3 things
-AppEmulon lacks loses 1 point, 2 points if it called more (never below 1 once it draws). It never gives more than 3; higher
-scores come from a person (set the score and status by hand: the entry is then treated as verified). A verified
-score is kept as long as the game still draws, does not crash and does not stay blank (score 1: still draws
-something); otherwise the scan prints a **regression** (with the screenshot) and exits with 1, and `--accept` writes
-the lower automatic score instead. New IPAs are added, missing ones stay listed (`--prune` removes them). The
-report (`scan.md`, `scan.json`, `shots/`, `logs/`) goes to `--out` (a temporary folder by default) and the per-IPA
-results (runtime observations and static analyses) are cached in `%LOCALAPPDATA%\AppEmulon\compat-cache.json`;
-`--only` runs the picked games whatever the mode; `--dry-run` writes nothing
-but the report. `appemulon compat games-md` regenerates only GAMES.md (`--check` fails if it is out of date).
+The static pass reads every executable straight from its archive, in parallel: encryption, architectures, missing
+imports and methods, engine, SDKs, online-only signals and subsystems. Encrypted and 64-bit-only games score 0 there.
 
-**Compatibility runs.** For screenshot-by-screenshot comparisons between two builds:
+Games then run in turbo, at low priority, several at a time (as many as cores and free memory allow, `--jobs` to
+override), with only the files they open extracted. Each run is as short as its known score allows:
 
-```
-appemulon compat run --out runs/base --ipa-dir D:\ipas --jobs 3
-appemulon compat run --out runs/new --ipa-dir D:\ipas --jobs 3 --baseline runs/base
-appemulon compat compare --baseline runs/base --current runs/new
-```
+- a game that last reached its menus (3) stops as soon as its screen changes after 8 emulated seconds, or at
+  `--timeout` (60 s);
+- any other known game runs `--quick` seconds (20) and is run again in full only if it scores lower than before;
+- a new game runs in full.
 
-`compat run` starts every game whose `.ipa` is in `--ipa-dir` (default: `Downloads` in your home folder), each
-with a fresh save folder, and stops it a few seconds (`--settle`) after the screenshot frame, or after `--timeout`
-seconds. It writes `report.md`, `report.json`, `shots/` and `logs/` to `--out`, with frames, fps and crash lines
-taken from `--stats`. With `--baseline` (or `compat compare`) it lists the regressions: a game that now crashes or
-no longer reaches its frame, a screenshot that changed too much (the screenshot is cut into a 24×24 grid and a
-cell counts as changed when its average colour moves by more than `--shot-threshold`; more than
-`--shot-tolerance` percent of changed cells is a regression, and a red diff image goes to `diffs/`), or a peak fps
-drop above `--fps-tolerance` percent. Small animations stay under the defaults. It exits with 1 when
-it finds a regression and 2 when the run itself fails. `--only <name>` and `--min-score <n>` pick games, and
-`--keep-work` keeps the extracted apps (in `--work`, a temporary folder by default) for the next run.
+A run scores 0 for a crash or nothing drawn, 1 when it stops after drawing or ends on an online/update alert, 2 for a
+blank or unchanging screen, and 3 when the screen keeps changing with no crash, minus a point when it called things
+AppEmulon lacks. Scores above 3 come from a person and are kept while the game still draws without crashing;
+otherwise the scan reports a **regression** and exits with 1 (`--accept` writes the automatic score). The report
+(`scan.md`, `scan.json`, `shots/`, `logs/`) goes to `--out`; results are cached in
+`%LOCALAPPDATA%\AppEmulon\compat-cache.json`. `appemulon compat games-md` regenerates GAMES.md only.
 
-The code is in `crates/`:
+`compat run --out runs/new --baseline runs/base` and `compat compare` compare two builds screenshot by screenshot and
+list games that now crash, look different or lost fps.
 
 | Folder | What it does |
 | --- | --- |
-| `appemulon-macho` | Reads app files |
-| `appemulon-cpu` | Runs the app's ARMv7 code: a recompiler for x86-64 and ARM64 computers, and an interpreter everywhere else |
-| `appemulon-runtime` | Recreates the system libraries apps expect |
-| `appemulon-host` | Window, graphics, sound and input on your PC |
-| `appemulon` | The launcher and the `appemulon` command |
+| `crates/appemulon-macho` | Reads app files |
+| `crates/appemulon-cpu` | Runs the app's ARMv7 code: a recompiler for x86-64 and ARM64, and an interpreter elsewhere |
+| `crates/appemulon-runtime` | Recreates the system libraries apps expect |
+| `crates/appemulon-host` | Window, graphics, sound and input on your PC |
+| `crates/appemulon` | The launcher and the `appemulon` command |
 
 Contributions are welcome. Two rules: code must work for every app (no fixes for one particular game), and
 anything AppEmulon cannot do must stop with a clear message rather than pretend it worked.

@@ -264,8 +264,8 @@ fn register_bytes(m: &mut Machine, bytes: Vec<u8>, file: Option<String>) -> bool
     let rc = Rc::new(bytes);
     let mut used = false;
     for n in names {
-        if !m.fw.coretext.registered.contains_key(&n) {
-            m.fw.coretext.registered.insert(n, rc.clone());
+        if let std::collections::hash_map::Entry::Vacant(e) = m.fw.coretext.registered.entry(n) {
+            e.insert(rc.clone());
             used = true;
         }
     }
@@ -289,6 +289,7 @@ fn load_app_fonts(m: &mut Machine) {
         .unwrap_or_default();
     for f in files {
         let path = m.bundle.root.join(&f);
+        crate::payload::ensure(&path);
         if let Ok(bytes) = std::fs::read(&path) {
             register_bytes(m, bytes, Some(f));
         }

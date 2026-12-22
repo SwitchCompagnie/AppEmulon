@@ -1,4 +1,4 @@
-use super::compare::{self, Image};
+use super::compare::Image;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -345,13 +345,13 @@ pub fn look(img: &Image) -> Look {
     if appemulon_runtime::frame_has_content(&img.rgba) {
         return Look::Content;
     }
-    let px: Vec<&[u8]> = img.rgba.chunks_exact(4).step_by(2).collect();
-    if px.is_empty() {
+    let px = img.rgba.as_chunks::<4>().0.iter().step_by(2);
+    if px.len() == 0 {
         return Look::Black;
     }
     let n = px.len() as f64;
     let mut mean = [0f64; 3];
-    for p in &px {
+    for p in px {
         for (c, m) in mean.iter_mut().enumerate() {
             *m += p[c] as f64;
         }
@@ -370,7 +370,7 @@ pub fn differs(a: &Image, b: &Image) -> bool {
     if (a.width, a.height) != (b.width, b.height) {
         return true;
     }
-    compare::diff(a, b, 32, 6).0 > 0.0
+    appemulon_runtime::frames_differ(&a.rgba, &b.rgba, a.width, a.height)
 }
 
 #[cfg(test)]

@@ -40,7 +40,7 @@ fn dir_entries(m: &Machine, p: &str) -> Result<Vec<(String, u8)>, i32> {
     }
     let mut names: Vec<(String, u8)> = vec![(".".into(), 4), ("..".into(), 4)];
     if let Some(hp) = m.fs.resolve(p) {
-        if let Ok(rd) = std::fs::read_dir(&hp.host) {
+        if let Ok(rd) = crate::payload::read_dir(&hp.host) {
             let mut v: Vec<(String, u8)> = rd.flatten().map(|e| (crate::fs::guest_name(&e.file_name().to_string_lossy()), if e.path().is_dir() { 4 } else { 8 })).collect();
             v.sort();
             names.extend(v);

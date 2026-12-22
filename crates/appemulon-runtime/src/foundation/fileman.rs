@@ -155,7 +155,7 @@ fn copy_item(m: &mut Machine) {
 pub fn hard_link_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     if std::fs::symlink_metadata(from)?.is_dir() {
         std::fs::create_dir(to)?;
-        for entry in std::fs::read_dir(from)? {
+        for entry in crate::payload::read_dir(from)? {
             let entry = entry?;
             hard_link_tree(&entry.path(), &to.join(entry.file_name()))?;
         }
@@ -198,7 +198,7 @@ fn move_item(m: &mut Machine) {
 
 fn list_dir(m: &mut Machine, path: &str) -> Option<Vec<String>> {
     let hp = m.fs.resolve(path)?;
-    let rd = std::fs::read_dir(&hp.host).ok()?;
+    let rd = crate::payload::read_dir(&hp.host).ok()?;
     let mut v: Vec<String> = rd.flatten().map(|e| crate::fs::guest_name(&e.file_name().to_string_lossy())).collect();
     v.extend(m.fs.links_in(path));
     v.sort();

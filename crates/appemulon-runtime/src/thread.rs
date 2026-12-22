@@ -555,6 +555,8 @@ mod tests {
         m.mem_mut().write_u32(FLAG.get(), 1);
     }
 
+    fn idle(_m: &mut Machine) {}
+
     fn wait_flag(m: &mut Machine) {
         let holder = HOLDER.get();
         let ok = wait_until_held(m, "the test flag", flag_set, move |_| holder);
@@ -620,9 +622,9 @@ mod tests {
         HOLDER.set(Some(0));
         INNER.set(host_fn_trampoline(&mut m, "<test wait>", wait_flag));
         let waiter = host_fn_trampoline(&mut m, "<test nested>", nested_wait);
-        let setter = host_fn_trampoline(&mut m, "<test set>", set_flag);
+        let other = host_fn_trampoline(&mut m, "<test idle>", idle);
         let a = spawn(&mut m, waiter, &[], 0);
-        spawn(&mut m, setter, &[], 0);
+        spawn(&mut m, other, &[], 0);
         run_until_done(&mut m, &[a]);
     }
 

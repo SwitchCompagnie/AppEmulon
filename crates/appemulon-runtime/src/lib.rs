@@ -12,6 +12,7 @@ mod fs;
 mod gles;
 mod libc;
 mod net;
+pub mod payload;
 pub mod objc;
 mod savestate;
 #[cfg(test)]
@@ -20,8 +21,8 @@ mod thread;
 mod uikit;
 
 pub use bundle::Bundle;
-pub use gles::{set_render_scale, MAX_RENDER_SCALE};
-pub use uikit::png::has_content as frame_has_content;
+pub use gles::{set_render_scale, ScreenWatch, MAX_RENDER_SCALE};
+pub use uikit::png::{cell_means, frames_differ, has_content as frame_has_content};
 
 pub fn app_icon_rgba(bundle: &Bundle, max_size: u32) -> Option<(u32, Vec<u8>)> {
     let icon = uikit::icon::find_bundle_icon(bundle)?;
@@ -156,7 +157,7 @@ pub struct Options {
     pub photos_dir: Option<std::path::PathBuf>,
     pub state_script: Vec<(f64, appemulon_host::StateRequest)>,
     pub shots: Vec<(f64, std::path::PathBuf)>,
-    pub first_content_shot: Option<std::path::PathBuf>,
+    pub watch: gles::ScreenWatch,
     pub clock: Option<f64>,
     pub exit_after: Option<f64>,
     pub recent_calls: usize,
@@ -687,7 +688,7 @@ impl Machine {
 "));
         }
         let mut samples: Vec<(u32, u64)> = self.stats.samples.iter().map(|(k, v)| (*k, *v)).collect();
-        samples.sort_by(|a, b| b.1.cmp(&a.1));
+        samples.sort_by_key(|x| std::cmp::Reverse(x.1));
         let total: u64 = samples.iter().map(|x| x.1).sum();
         for (addr, n) in samples.iter().take(10) {
             s.push_str(&format!("[sample] {:>5.1}% {addr:#010x} {}
@@ -763,8 +764,8 @@ impl Machine {
         let st = self.cpu.save();
         let mut report = String::new();
         report.push_str(&format!("guest crash: {msg}\n"));
-        for i in 0..16 {
-            report.push_str(&format!("  r{:<2} = {:#010x}", i, st.regs[i]));
+        for (i, r) in st.regs.iter().enumerate().take(16) {
+            report.push_str(&format!("  r{:<2} = {:#010x}", i, r));
             if i % 4 == 3 {
                 report.push('\n');
             }

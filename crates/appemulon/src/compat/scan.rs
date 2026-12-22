@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 const SHOT_POINTS: [f64; 3] = [0.25, 0.6, 0.97];
 const EARLY_POINTS: [f64; 2] = [0.05, 0.12];
 pub const NEUTRAL_TAPS: [f64; 2] = [0.58, 0.75];
+const CONFIRM_AFTER_S: f64 = 8.0;
+const CONFIRMED_SCORE: u8 = 3;
 const DEFAULT_GAME_SECONDS: f64 = 75.0;
 const STATIC_JOBS: usize = 8;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(600);
@@ -42,6 +44,8 @@ pub struct ScanArgs {
     pub jobs: Option<usize>,
     #[arg(long, default_value_t = 60)]
     pub timeout: u64,
+    #[arg(long, default_value_t = 20)]
+    pub quick: u64,
     #[arg(long)]
     pub only: Vec<String>,
     #[arg(long, conflicts_with_all = ["run_all", "static_only"])]
@@ -75,6 +79,8 @@ struct CacheEntry {
     statics: Option<StaticEntry>,
     #[serde(default)]
     run_missing: Option<Vec<String>>,
+    #[serde(default)]
+    needs_full: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -138,9 +144,49 @@ struct Job {
     ipa: PathBuf,
     slug: String,
     timeout: f64,
+    full: f64,
+    baseline: Option<u8>,
+    guard: Option<u8>,
+    confirm: bool,
+    long: bool,
     expected: f64,
     taps: Vec<String>,
     missing: Option<Vec<String>>,
+}
+
+struct Ran {
+    obs: Observation,
+    escalated: bool,
+    needs_full: bool,
+}
+
+const HOST_GRAPHICS_FAILED: &str = "function was not loaded";
+const HOST_RETRY_PAUSE: Duration = Duration::from_secs(5);
+
+fn host_failed(o: &Observation) -> bool {
+    o.frames == 0 && matches!(&o.end, End::Crashed { reason, .. } if reason.contains(HOST_GRAPHICS_FAILED))
+}
+
+fn attempt(s: &Settings, job: &Job) -> Observation {
+    let obs = process(s, job);
+    if !host_failed(&obs) {
+        return obs;
+    }
+    std::thread::sleep(HOST_RETRY_PAUSE);
+    process(s, job)
+}
+
+fn optimistic(s: &Settings, job: &Job) -> Ran {
+    let obs = attempt(s, job);
+    let quick = score::auto_score(&obs).0;
+    let held = job.guard.is_none_or(|g| score::shortfall(g, &obs).is_none());
+    if job.timeout >= job.full || (job.baseline.is_none_or(|b| quick >= b) && held) {
+        return Ran { obs, escalated: false, needs_full: job.long };
+    }
+    let long = Job { timeout: job.full, confirm: false, taps: job.taps.clone(), missing: job.missing.clone(), ipa: job.ipa.clone(), slug: job.slug.clone(), ..*job };
+    let obs_full = attempt(s, &long);
+    let needs_full = score::auto_score(&obs_full).0 > quick;
+    Ran { obs: obs_full, escalated: true, needs_full }
 }
 
 struct Settings {
@@ -247,10 +293,21 @@ pub(crate) struct Child {
     log: Arc<Mutex<BufWriter<File>>>,
 }
 
+#[cfg(windows)]
+fn background_priority(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+    cmd.creation_flags(BELOW_NORMAL_PRIORITY_CLASS);
+}
+
+#[cfg(not(windows))]
+fn background_priority(_cmd: &mut Command) {}
+
 impl Child {
     pub(crate) fn spawn(mut cmd: Command, log_path: &Path, run: Option<Arc<Mutex<RunLog>>>, text: Option<Arc<Mutex<String>>>) -> Result<Child, String> {
         let file = File::create(log_path).map_err(|e| format!("cannot create {}: {e}", log_path.display()))?;
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        background_priority(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| format!("cannot start the emulator: {e}"))?;
         let log = Arc::new(Mutex::new(BufWriter::new(file)));
         let mut readers = Vec::new();
@@ -320,7 +377,8 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
     let shots: Vec<(String, PathBuf)> = (0..times.len()).map(|k| shot_path(s, &job.slug, k)).collect();
     let early: Vec<(f64, PathBuf)> = EARLY_POINTS.iter().enumerate().map(|(k, p)| (seconds(p), shot_path(s, &format!("{}-early", job.slug), k).1)).collect();
     let first = shot_path(s, &format!("{}-first", job.slug), 0).1;
-    for p in shots.iter().map(|(_, p)| p).chain(early.iter().map(|(_, p)| p)).chain([&first]) {
+    let confirmed = shot_path(s, &job.slug, times.len());
+    for p in shots.iter().map(|(_, p)| p).chain(early.iter().map(|(_, p)| p)).chain([&first, &confirmed.1]) {
         let _ = std::fs::remove_file(p);
     }
     let mut cmd = Command::new(&s.exe);
@@ -329,6 +387,10 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
         cmd.arg("--turbo");
     }
     cmd.arg("--first-content-shot").arg(&first);
+    cmd.arg("--extract-on-demand");
+    if job.confirm {
+        cmd.arg("--confirm-change-shot").arg(&confirmed.1).arg("--confirm-change-after").arg(CONFIRM_AFTER_S.to_string());
+    }
     for (t, p) in early.iter().map(|(t, p)| (t, p)).chain(times.iter().zip(shots.iter().map(|(_, p)| p))) {
         cmd.arg("--shot").arg(format!("{t}:{}", p.display()));
     }
@@ -369,8 +431,11 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
     let status = child.finish(status);
     let run = std::mem::take(&mut *run.lock().unwrap_or_else(|p| p.into_inner()));
     let at_s = run.end_t.unwrap_or(run.last_t);
+    let confirmed_img = load_png(&confirmed.1).ok();
+    let was_confirmed = confirmed_img.is_some();
     let end = match status {
         None => End::Survived,
+        Some(st) if st.success() && was_confirmed => End::Survived,
         Some(st) if st.success() => End::Exited { code: 0, at_s },
         Some(st) => {
             let reason = run.crash.as_deref().map(observe::short_reason).unwrap_or_else(|| format!("exit code {}", st.code().unwrap_or(-1)));
@@ -385,8 +450,13 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
                 taken.push(Shot { at_s: *t, file: Some(rel.clone()), look: Some(observe::look(&img)) });
                 images.push(img);
             }
+            Err(_) if was_confirmed => {}
             Err(_) => taken.push(Shot { at_s: *t, file: None, look: None }),
         }
+    }
+    if let Some(img) = confirmed_img {
+        taken.push(Shot { at_s, file: Some(confirmed.0.clone()), look: Some(observe::look(&img)) });
+        images.push(img);
     }
     let frames_seen = images.len() as u64;
     let mut sequence: Vec<Image> = [&first].into_iter().chain(early.iter().map(|(_, p)| p)).filter_map(|p| load_png(p).ok()).filter(|i| !observe::look(i).blank()).collect();
@@ -405,7 +475,7 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
         frames: run.frames.max(frames_seen),
         fps_max: run.fps.iter().copied().fold(0.0, f64::max),
         fps_last: run.fps.last().copied().unwrap_or(0.0),
-        run_s: if matches!(end, End::Survived) { run.last_t.max(job.timeout) } else { at_s },
+        run_s: if was_confirmed { at_s } else if matches!(end, End::Survived) { run.last_t.max(job.timeout) } else { at_s },
         open_alerts: run.open_alerts(),
         end,
         shots: taken,
@@ -660,9 +730,17 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
         if whys[ti].is_none() {
             continue;
         }
-        let timeout = entry.and_then(|g| g.timeout).map(|s| s as f64).unwrap_or(a.timeout as f64).max(10.0);
+        let set = entry.and_then(|g| g.timeout).map(|s| s as f64);
+        let full = set.unwrap_or(a.timeout as f64).max(10.0);
+        let taps = entry.map(|g| g.taps.clone()).unwrap_or_default();
+        let baseline = usable[ti].as_ref().map(|(o, _)| score::auto_score(o).0);
+        let guard = entry.filter(|g| g.verified).map(|g| g.score);
+        let long = prior.is_some_and(|c| c.needs_full);
+        let free = set.is_none() && taps.is_empty();
+        let confirm = free && baseline == Some(CONFIRMED_SCORE);
+        let timeout = if free && !confirm && baseline.is_some() && !long && a.quick > 0 { (a.quick as f64).clamp(10.0, full) } else { full };
         estimate += duration;
-        jobs.push(Job { target: ti, ipa: ipa_dir.join(&info.file), slug: t.slug.clone(), timeout, expected: duration, taps: entry.map(|g| g.taps.clone()).unwrap_or_default(), missing: now });
+        jobs.push(Job { target: ti, ipa: ipa_dir.join(&info.file), slug: t.slug.clone(), timeout, full, baseline, guard, confirm, long: long && !confirm, expected: duration, taps, missing: now });
     }
     jobs.sort_by(|a, b| b.expected.total_cmp(&a.expected));
     let jobs_n = a.jobs.unwrap_or_else(resources::default_run_jobs).max(1);
@@ -680,20 +758,32 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
         let settings = settings.clone();
         move |job: Job| {
             let t0 = Instant::now();
-            let o = process(&settings, &job);
+            let r = optimistic(&settings, &job);
+            let o = r.obs;
             let d = t0.elapsed().as_secs_f64();
+            let how = if r.escalated {
+                ", full run after a drop".to_string()
+            } else if job.confirm && o.run_s < job.timeout {
+                format!(", confirmed at {:.0} s", o.run_s)
+            } else if job.timeout < job.full {
+                ", quick run".to_string()
+            } else {
+                String::new()
+            };
             let n = done.lock().map(|mut d| {
                 *d += 1;
                 *d
             });
             let (sc, st) = score::auto_score(&o);
-            println!("[{}/{total}] {}: {sc}/10 {st} ({} frames, {:.0} fps, {:.0} s)", n.unwrap_or(0), names[job.target], o.frames, o.fps_max, d);
-            (job.target, o, d)
+            println!("[{}/{total}] {}: {sc}/10 {st} ({} frames, {:.0} fps, {:.0} s{how})", n.unwrap_or(0), names[job.target], o.frames, o.fps_max, d);
+            (job.target, o, d, r.needs_full)
         }
     });
     let mut fresh_runs: Vec<Option<(Observation, f64)>> = vec![None; targets.len()];
-    for (ti, o, d) in ran {
+    let mut needs_full: Vec<Option<bool>> = vec![None; targets.len()];
+    for (ti, o, d, long) in ran {
         fresh_runs[ti] = Some((o, d));
+        needs_full[ti] = Some(long);
     }
     let _ = std::fs::remove_dir(&work);
 
@@ -788,6 +878,7 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
                 written: (!g.verified).then(|| (g.score, g.status.clone())),
                 statics: analysis.map(|analysis| StaticEntry { emulator: emulator.clone(), analysis }),
                 run_missing: if ran_now { Some(missing) } else { baselines[ti].clone() },
+                needs_full: needs_full[ti].unwrap_or_else(|| prior.as_ref().is_some_and(|c| c.needs_full)),
             },
         );
         entries.push(entry);
@@ -803,7 +894,7 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
         if let Some(c) = cache.ipas.get_mut(&info.file) {
             c.info = info.clone();
         } else if info.error.is_none() {
-            cache.ipas.insert(info.file.clone(), CacheEntry { info: info.clone(), emulator: String::new(), obs: None, duration_s: 0.0, written: None, statics: None, run_missing: None });
+            cache.ipas.insert(info.file.clone(), CacheEntry { info: info.clone(), emulator: String::new(), obs: None, duration_s: 0.0, written: None, statics: None, run_missing: None, needs_full: false });
         }
     }
     let matched_entries: HashSet<usize> = targets.iter().filter_map(|t| t.entry).collect();

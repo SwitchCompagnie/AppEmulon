@@ -112,7 +112,7 @@ fn getattrlist(m: &mut Machine) {
         w32(&mut fixed, 1);
     }
     if dir & DIR_ENTRYCOUNT != 0 {
-        let n = m.fs.resolve(&p).and_then(|h| std::fs::read_dir(&h.host).ok()).map(|d| d.count()).unwrap_or(0);
+        let n = m.fs.resolve(&p).and_then(|h| crate::payload::read_dir(&h.host).ok()).map(|d| d.count()).unwrap_or(0);
         w32(&mut fixed, n as u32);
     }
     let len = meta.len();

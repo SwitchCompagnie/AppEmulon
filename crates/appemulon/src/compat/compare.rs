@@ -57,25 +57,7 @@ pub fn save_png(path: &Path, img: &Image) -> Result<(), String> {
 }
 
 fn cell_means(img: &Image, grid: u32) -> Vec<[f64; 3]> {
-    let (w, h) = (img.width as usize, img.height as usize);
-    let g = grid as usize;
-    let mut sums = vec![[0f64; 4]; g * g];
-    for y in 0..h {
-        let cy = y * g / h.max(1);
-        for x in 0..w {
-            let cx = x * g / w.max(1);
-            let p = &img.rgba[(y * w + x) * 4..(y * w + x) * 4 + 3];
-            let s = &mut sums[cy * g + cx];
-            s[0] += p[0] as f64;
-            s[1] += p[1] as f64;
-            s[2] += p[2] as f64;
-            s[3] += 1.0;
-        }
-    }
-    sums.iter().map(|s| {
-        let n = s[3].max(1.0);
-        [s[0] / n, s[1] / n, s[2] / n]
-    }).collect()
+    appemulon_runtime::cell_means(&img.rgba, img.width, img.height, grid)
 }
 
 pub fn diff(a: &Image, b: &Image, grid: u32, threshold: u8) -> (f64, Image) {

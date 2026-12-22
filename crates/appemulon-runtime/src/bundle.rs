@@ -12,6 +12,7 @@ pub struct Bundle {
 impl Bundle {
     pub fn from_app_dir(app: &Path, sandbox_root: &Path) -> Result<Self, String> {
         let info_path = app.join("Info.plist");
+        crate::payload::ensure(&info_path);
         let value = Value::from_file(&info_path)
             .map_err(|e| format!("{}: {e}", info_path.display()))?;
         let info = value
@@ -23,6 +24,7 @@ impl Bundle {
             .ok_or_else(|| "Info.plist has no CFBundleExecutable".to_string())?
             .to_string();
         let executable = app.join(&exec_name);
+        crate::payload::ensure(&executable);
         if !executable.is_file() {
             return Err(format!("executable missing: {}", executable.display()));
         }
@@ -49,7 +51,9 @@ impl Bundle {
     }
 
     pub fn entitlements(&self) -> Option<Dictionary> {
-        if let Ok(Value::Dictionary(d)) = Value::from_file(self.root.join("Entitlements.plist")) {
+        let entitlements = self.root.join("Entitlements.plist");
+        crate::payload::ensure(&entitlements);
+        if let Ok(Value::Dictionary(d)) = Value::from_file(entitlements) {
             return Some(d);
         }
         let bin = std::fs::read(&self.executable).ok()?;

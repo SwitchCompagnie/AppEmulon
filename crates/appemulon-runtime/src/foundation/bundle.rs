@@ -197,7 +197,7 @@ fn executable_path(m: &mut Machine) {
 fn localizations_in(m: &Machine, base: &str) -> Vec<String> {
     let mut v = Vec::new();
     if let Some(hp) = m.fs.resolve(base) {
-        if let Ok(rd) = std::fs::read_dir(&hp.host) {
+        if let Ok(rd) = crate::payload::read_dir(&hp.host) {
             for e in rd.flatten() {
                 let n = crate::fs::guest_name(&e.file_name().to_string_lossy());
                 if let Some(l) = n.strip_suffix(".lproj") {
@@ -341,7 +341,7 @@ fn resources_of_type(m: &Machine, base: &str, ext: &str, dir: &str) -> Vec<Strin
         return Vec::new();
     };
     let mut out = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(&hp.host) {
+    if let Ok(rd) = crate::payload::read_dir(&hp.host) {
         for e in rd.flatten() {
             let n = crate::fs::guest_name(&e.file_name().to_string_lossy());
             if ext.is_empty() || super::string::path_extension(&n) == ext.trim_start_matches('.') {
@@ -506,8 +506,8 @@ fn load_strings_table(m: &mut Machine, base: &str, table: &str) -> Option<plist:
     let text = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
         let be = bytes[0] == 0xfe;
         let units: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
-            .map(|c| if be { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) })
+            .as_chunks::<2>().0.iter()
+            .map(|c| if be { u16::from_be_bytes(*c) } else { u16::from_le_bytes(*c) })
             .collect();
         String::from_utf16_lossy(&units)
     } else {
@@ -773,7 +773,7 @@ mod tests {
         assert_eq!(b.msg(main, "unload", &[]) & 0xff, 0);
         assert_eq!(b.msg(main, "isLoaded", &[]) & 0xff, 1);
         let home = b.call_u32("_NSHomeDirectory", &[]);
-        let home = b.to_string(home).expect("home");
+        let home = b.string_of(home).expect("home");
         let path = b.string(&format!("{home}/Documents/Plugin.bundle"));
         let fm = b.class_msg("NSFileManager", "defaultManager", &[]);
         assert_eq!(b.msg(fm, "createDirectoryAtPath:withIntermediateDirectories:attributes:error:", &[path, 1, 0, 0]) & 0xff, 1);

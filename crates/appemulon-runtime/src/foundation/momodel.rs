@@ -428,7 +428,7 @@ pub fn bundle_model_accessors(root: &Path) -> HashSet<String> {
     let mut out = HashSet::new();
     let mut dirs = vec![root.to_path_buf()];
     while let Some(dir) = dirs.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let Ok(rd) = crate::payload::read_dir(&dir) else { continue };
         for e in rd.flatten() {
             let path = e.path();
             if e.file_type().is_ok_and(|t| t.is_dir()) {
@@ -466,7 +466,7 @@ fn model_file(dir: &Path) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let mut moms: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "mom")).collect();
+    let mut moms: Vec<PathBuf> = crate::payload::read_dir(dir).ok()?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "mom")).collect();
     moms.sort();
     if moms.len() == 1 { moms.pop() } else { None }
 }
@@ -519,7 +519,7 @@ fn bundle_models(m: &mut Machine, bundle: Id) -> Vec<String> {
     }
     let guest = to_rust(m, p);
     let Some(hp) = m.fs.resolve(&guest) else { return Vec::new() };
-    let Ok(rd) = std::fs::read_dir(&hp.host) else { return Vec::new() };
+    let Ok(rd) = crate::payload::read_dir(&hp.host) else { return Vec::new() };
     let mut names: Vec<String> = rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".mom") || n.ends_with(".momd")).collect();
     names.sort();
     names.into_iter().map(|n| format!("{}/{n}", guest.trim_end_matches('/'))).collect()

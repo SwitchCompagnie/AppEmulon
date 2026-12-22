@@ -262,11 +262,11 @@ pub fn open_temp_file(m: &mut Machine, path: &str) -> GuestPtr {
     f
 }
 
-fn file_entry<'a>(m: &'a mut Machine, f: GuestPtr) -> &'a mut GuestFile {
+fn file_entry(m: &mut Machine, f: GuestPtr) -> &mut GuestFile {
     file(m, f)
 }
 
-fn file<'a>(m: &'a mut Machine, f: GuestPtr) -> &'a mut GuestFile {
+fn file(m: &mut Machine, f: GuestPtr) -> &mut GuestFile {
     ensure_std_files(m);
     if !m.fw.libc.files.contains_key(&f) {
         m.crash(&format!("stdio call on invalid FILE* {f:#x}"));
@@ -909,7 +909,7 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path, recursive: bool) -> s
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
         }
         std::fs::create_dir_all(to)?;
-        for e in std::fs::read_dir(from)? {
+        for e in crate::payload::read_dir(from)? {
             let e = e?;
             copy_tree(&e.path(), &to.join(e.file_name()), true)?;
         }

@@ -108,7 +108,7 @@ fn snapshot_of(m: &Machine, v: &Vnode) -> Option<Snapshot> {
     };
     let entries = match (&v.path, meta.is_dir()) {
         (Some(p), true) => {
-            let mut names: Vec<String> = std::fs::read_dir(p).ok()?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            let mut names: Vec<String> = crate::payload::read_dir(p).ok()?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
             names.sort();
             Some(names)
         }

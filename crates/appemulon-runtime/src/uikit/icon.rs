@@ -38,6 +38,9 @@ fn candidates(bundle: &crate::Bundle, name: &str) -> Vec<PathBuf> {
     for suffix in ["@2x.png", ".png", "@2x~iphone.png", "~iphone.png", "@2x~ipad.png", "~ipad.png"] {
         out.push(root.join(format!("{stem}{suffix}")));
     }
+    for p in &out {
+        crate::payload::ensure(p);
+    }
     out
 }
 

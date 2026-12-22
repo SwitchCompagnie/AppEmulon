@@ -181,7 +181,7 @@ pub fn capture(m: &mut Machine) {
             None => eprintln!("[shot] the window cannot be read for {}", path.display()),
         }
     }
-    first_content(m);
+    super::watch::on_present(m);
     let Some(path) = m.options.screenshot.clone() else {
         return;
     };
@@ -189,25 +189,6 @@ pub fn capture(m: &mut Machine) {
         return;
     }
     write_screenshot(m, &path);
-}
-
-const FIRST_CONTENT_FRAMES: u64 = 900;
-
-fn first_content(m: &mut Machine) {
-    if m.options.first_content_shot.is_none() {
-        return;
-    }
-    if m.options.frames_presented > FIRST_CONTENT_FRAMES {
-        m.options.first_content_shot = None;
-        return;
-    }
-    let (w, h, px) = read_frame(m);
-    if !crate::uikit::png::has_content(&px) {
-        return;
-    }
-    if let Some(path) = m.options.first_content_shot.take() {
-        let _ = std::fs::write(path, crate::uikit::png::encode(w, h, &px));
-    }
 }
 
 fn write_screenshot(m: &mut Machine, path: &std::path::Path) {
@@ -218,7 +199,7 @@ fn write_screenshot(m: &mut Machine, path: &std::path::Path) {
     }
 }
 
-fn read_frame(m: &mut Machine) -> (u32, u32, Vec<u8>) {
+pub(super) fn read_frame(m: &mut Machine) -> (u32, u32, Vec<u8>) {
     let (w, h) = m.fw.uikit.host.as_ref().map(|h| h.framebuffer_size()).unwrap_or((0, 0));
     let mut px = vec![0u8; (w * h * 4) as usize];
     let fb = crate::uikit::game_framebuffer(m);
@@ -235,7 +216,7 @@ fn read_frame(m: &mut Machine) -> (u32, u32, Vec<u8>) {
     for row in (0..h as usize).rev() {
         flipped.extend_from_slice(&px[row * w as usize * 4..(row + 1) * w as usize * 4]);
     }
-    for p in flipped.chunks_exact_mut(4) {
+    for p in flipped.as_chunks_mut::<4>().0.iter_mut() {
         p[3] = 255;
     }
     (w, h, flipped)
@@ -361,7 +342,7 @@ mod tests {
         let tail = b.string(" view");
         b.msg(label, "appendString:", &[tail]);
         let got = b.msg(ctx, "debugLabel", &[]);
-        assert_eq!(b.to_string(got).as_deref(), Some("Main"));
+        assert_eq!(b.string_of(got).as_deref(), Some("Main"));
         b.msg(ctx, "setDebugLabel:", &[NIL]);
         assert_eq!(b.msg(ctx, "debugLabel", &[]), NIL);
     }
