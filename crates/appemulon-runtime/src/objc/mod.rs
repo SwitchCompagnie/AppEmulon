@@ -691,6 +691,11 @@ fn forward_or_fail(m: &mut Machine, recv: Id, cls: Class, sel: Sel) -> GuestPtr 
         return imp;
     }
     let stret = !(m.cpu.reg(0) == recv && m.cpu.reg(1) == sel) && m.cpu.reg(1) == recv && m.cpu.reg(2) == sel;
+    forward_message(m, recv, cls, sel, stret)
+}
+
+pub fn forward_message(m: &mut Machine, recv: Id, cls: Class, sel: Sel, stret: bool) -> GuestPtr {
+    let meta = m.objc.classes.get(&cls).is_some_and(|c| c.is_meta);
     let fwd_target = self::sel(m, "forwardingTargetForSelector:");
     if sel != fwd_target && !meta && m.objc.lookup_imp(cls, fwd_target).is_some() {
         let saved = m.cpu.save();
