@@ -411,6 +411,28 @@ fn all_values(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn get_objects_and_keys(m: &mut Machine) {
+    let (this, _sel, objects, keys): (Id, Sel, GuestPtr, GuestPtr) = m.args();
+    write_entries(m, this, objects, keys, u32::MAX);
+}
+
+fn get_objects_and_keys_count(m: &mut Machine) {
+    let (this, _sel, objects, keys, count): (Id, Sel, GuestPtr, GuestPtr, u32) = m.args();
+    write_entries(m, this, objects, keys, count);
+}
+
+fn write_entries(m: &mut Machine, d: Id, objects: GuestPtr, keys: GuestPtr, limit: u32) {
+    for (i, (k, v)) in entries(m, d).into_iter().take(limit as usize).enumerate() {
+        let at = 4 * i as u32;
+        if objects != 0 {
+            m.mem_mut().write_u32(objects + at, v);
+        }
+        if keys != 0 {
+            m.mem_mut().write_u32(keys + at, k);
+        }
+    }
+}
+
 fn all_keys_for_object(m: &mut Machine) {
     let (this, _sel, obj): (Id, Sel, Id) = m.args();
     let pairs = entries(m, this);
@@ -702,6 +724,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("allKeys", all_keys),
             ("allValues", all_values),
             ("allKeysForObject:", all_keys_for_object),
+            ("getObjects:andKeys:", get_objects_and_keys),
+            ("getObjects:andKeys:count:", get_objects_and_keys_count),
             ("keyEnumerator", key_enumerator),
             ("objectEnumerator", object_enumerator),
             ("countByEnumeratingWithState:objects:count:", count_by_enumerating),
@@ -911,5 +935,28 @@ mod tests {
         let got = b.dict_strings(r);
         assert_eq!(got.get("first").map(String::as_str), Some("x"));
         assert_eq!(got.get("second").map(String::as_str), Some("y"));
+    }
+
+    #[test]
+    fn objects_and_keys_fill_parallel_buffers() {
+        let mut b = Bench::new();
+        let d = b.dict(&[("a", "1"), ("b", "2")]);
+        let objs = b.alloc(8);
+        let keys = b.alloc(8);
+        b.msg(d, "getObjects:andKeys:", &[objs, keys]);
+        let mut got: Vec<(String, String)> = (0..2)
+            .map(|i| {
+                let k = b.read_u32(keys + 4 * i);
+                let v = b.read_u32(objs + 4 * i);
+                (b.string_of(k).unwrap(), b.string_of(v).unwrap())
+            })
+            .collect();
+        got.sort();
+        assert_eq!(got, [("a".to_string(), "1".to_string()), ("b".to_string(), "2".to_string())]);
+        let one = b.alloc(8);
+        b.write(one + 4, &7u32.to_le_bytes());
+        b.msg(d, "getObjects:andKeys:count:", &[one, 0, 1]);
+        assert_ne!(b.read_u32(one), 0);
+        assert_eq!(b.read_u32(one + 4), 7);
     }
 }

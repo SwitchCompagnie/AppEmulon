@@ -277,7 +277,7 @@ fn new_device_motion(m: &mut Machine) -> Id {
     let attitude = new_attitude(m, quat_from_gravity(gravity));
     let cls = objc::class_named(m, "CMDeviceMotion");
     let o = alloc_object(m, cls);
-    let t = 3600.0 + m.now_seconds();
+    let t = m.now_seconds();
     m.objc.set_host(o, DeviceMotionData { attitude, gravity, rate, t });
     autorelease(m, o)
 }
@@ -773,7 +773,7 @@ fn new_vec3(m: &mut Machine, class: &str, accel: bool) -> Id {
     let cls = objc::class_named(m, class);
     let o = alloc_object(m, cls);
     let (x, y, z) = if accel { gravity(m) } else { m.fw.uikit.phone_rotation };
-    let t = 3600.0 + m.now_seconds();
+    let t = m.now_seconds();
     m.objc.set_host(o, Vec3Data { x, y, z, t });
     autorelease(m, o)
 }

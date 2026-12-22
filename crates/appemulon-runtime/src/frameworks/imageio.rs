@@ -44,6 +44,37 @@ fn create_with_url(m: &mut Machine) {
     m.ret_u32(r);
 }
 
+fn create_incremental(m: &mut Machine) {
+    let (_options,): (Id,) = m.args();
+    let r = new_source(m, Vec::new());
+    m.ret_u32(r);
+}
+
+fn update_data(m: &mut Machine) {
+    let (s, data, _final): (Id, Id, bool) = m.args();
+    let bytes = if data == NIL { Vec::new() } else { crate::foundation::data::bytes_of(m, data) };
+    if let Some(d) = m.objc.host_mut::<ImageSourceData>(s) {
+        d.bytes = bytes;
+    }
+}
+
+const STATUS_COMPLETE: i32 = 0;
+const STATUS_INCOMPLETE: i32 = -1;
+const STATUS_READING_HEADER: i32 = -2;
+
+fn get_status(m: &mut Machine) {
+    let (s,): (Id,) = m.args();
+    let empty = m.objc.host::<ImageSourceData>(s).is_none_or(|d| d.bytes.is_empty());
+    let r = if empty {
+        STATUS_READING_HEADER
+    } else if decode(m, s).is_some() {
+        STATUS_COMPLETE
+    } else {
+        STATUS_INCOMPLETE
+    };
+    m.ret_i32(r);
+}
+
 fn get_count(m: &mut Machine) {
     let (s,): (Id,) = m.args();
     let r = decode(m, s).is_some() as u32;
@@ -149,6 +180,9 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CGImageSourceCreateWithData", create_with_data),
     ("_CGImageSourceCreateWithURL", create_with_url),
     ("_CGImageSourceGetCount", get_count),
+    ("_CGImageSourceCreateIncremental", create_incremental),
+    ("_CGImageSourceUpdateData", update_data),
+    ("_CGImageSourceGetStatus", get_status),
     ("_CGImageSourceCreateImageAtIndex", create_image_at_index),
     ("_CGImageSourceCopyPropertiesAtIndex", copy_properties_at_index),
     ("_CGImageSourceCreateThumbnailAtIndex", create_thumbnail_at_index),
@@ -166,5 +200,22 @@ mod tests {
         assert_eq!(t.rgba, vec![200; 8]);
         let same = scale_down(&d, 10);
         assert_eq!((same.width, same.height), (4, 2));
+    }
+
+    #[test]
+    fn incremental_sources_decode_once_the_data_is_complete() {
+        let mut b = crate::testbench::Bench::new();
+        let png = crate::encode_png(2, 3, &[255; 24]);
+        let src = b.call_u32("_CGImageSourceCreateIncremental", &[0]);
+        assert_eq!(b.call_u32("_CGImageSourceGetStatus", &[src]) as i32, STATUS_READING_HEADER);
+        let half = b.data(&png[..png.len() / 2]);
+        b.call("_CGImageSourceUpdateData", &[src, half, 0]);
+        assert_eq!(b.call_u32("_CGImageSourceGetStatus", &[src]) as i32, STATUS_INCOMPLETE);
+        assert_eq!(b.call_u32("_CGImageSourceGetCount", &[src]), 0);
+        let all = b.data(&png);
+        b.call("_CGImageSourceUpdateData", &[src, all, 1]);
+        assert_eq!(b.call_u32("_CGImageSourceGetStatus", &[src]) as i32, STATUS_COMPLETE);
+        let img = b.call_u32("_CGImageSourceCreateImageAtIndex", &[src, 0, 0]);
+        assert_eq!(b.call_u32("_CGImageGetHeight", &[img]), 3);
     }
 }

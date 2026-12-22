@@ -28,8 +28,38 @@ pub fn encode_cp1252(c: char) -> Option<u8> {
     CP1252_HIGH.iter().position(|x| *x as u32 == u).map(|i| 0x80 + i as u8)
 }
 
+pub const UTF32: u32 = 0x8C00_0100;
+pub const UTF32_BE: u32 = 0x9800_0100;
+pub const UTF32_LE: u32 = 0x9C00_0100;
+
+pub fn is_utf32(enc: u32) -> bool {
+    matches!(enc, UTF32 | UTF32_BE | UTF32_LE)
+}
+
+pub fn encode_utf32(s: &str, enc: u32) -> Vec<u8> {
+    let bom = if enc == UTF32 { Some(0xFEFF) } else { None };
+    bom.into_iter()
+        .chain(s.chars().map(u32::from))
+        .flat_map(|c| if enc == UTF32_BE { c.to_be_bytes() } else { c.to_le_bytes() })
+        .collect()
+}
+
+pub fn decode_utf32(bytes: &[u8], enc: u32) -> Option<String> {
+    let (be, body) = match enc {
+        UTF32 if bytes.starts_with(&[0, 0, 0xFE, 0xFF]) => (true, &bytes[4..]),
+        UTF32 if bytes.starts_with(&[0xFF, 0xFE, 0, 0]) => (false, &bytes[4..]),
+        _ => (enc == UTF32_BE, bytes),
+    };
+    body.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| char::from_u32(if be { u32::from_be_bytes(*c) } else { u32::from_le_bytes(*c) }))
+        .collect()
+}
+
 pub fn encode_bytes(s: &str, enc: u32) -> Option<Vec<u8>> {
     match enc {
+        e if is_utf32(e) => Some(encode_utf32(s, e)),
         4 => Some(s.as_bytes().to_vec()),
         1 => s.is_ascii().then(|| s.as_bytes().to_vec()),
         5 => s.chars().map(|c| u8::try_from(c as u32).ok()).collect(),
@@ -44,6 +74,7 @@ pub fn encode_bytes(s: &str, enc: u32) -> Option<Vec<u8>> {
 
 pub fn decode_bytes(bytes: &[u8], enc: u32) -> Option<String> {
     match enc {
+        e if is_utf32(e) => decode_utf32(bytes, e),
         4 => String::from_utf8(bytes.to_vec()).ok(),
         1 => bytes.iter().all(|b| *b < 0x80).then(|| bytes.iter().map(|b| *b as char).collect()),
         5 => Some(bytes.iter().map(|b| *b as char).collect()),
@@ -77,5 +108,19 @@ mod tests {
         assert!(super::encode_bytes("\u{20AC}", 5).is_none());
         assert!(super::encode_bytes("\u{E9}", 1).is_none());
         assert_eq!(super::decode_bytes(&super::encode_bytes("\u{E9}t\u{E9}", 10).unwrap(), 10).as_deref(), Some("\u{E9}t\u{E9}"));
+    }
+
+    #[test]
+    fn utf32_reads_both_byte_orders_and_its_byte_order_mark() {
+        let text = "Ok \u{1F600}";
+        for enc in [super::UTF32, super::UTF32_BE, super::UTF32_LE] {
+            let bytes = super::encode_bytes(text, enc).unwrap();
+            assert_eq!(super::decode_bytes(&bytes, enc).as_deref(), Some(text));
+        }
+        let le = super::encode_bytes("Hi", super::UTF32_LE).unwrap();
+        assert_eq!(le, [b'H', 0, 0, 0, b'i', 0, 0, 0]);
+        let be_marked = [0, 0, 0xFE, 0xFF, 0, 0, 0, b'A'];
+        assert_eq!(super::decode_bytes(&be_marked, super::UTF32).as_deref(), Some("A"));
+        assert_eq!(super::decode_bytes(&[0, 0, 0x11, 0], super::UTF32_LE), None);
     }
 }

@@ -1504,6 +1504,50 @@ fn composition_dealloc(m: &mut Machine) {
     objc::free_object(m, this);
 }
 
+fn shift_segments(segments: &mut [Segment], at: CmTime, duration: CmTime) {
+    for s in segments.iter_mut() {
+        if s.at.compare(&at).is_ge() {
+            s.at = add(s.at, duration, false);
+        }
+    }
+}
+
+fn empty_range(m: &Machine) -> Option<(CmTime, CmTime)> {
+    let at = time_arg(m, 2);
+    let duration = time_arg(m, 8);
+    (at.is_numeric() && duration.is_numeric() && duration.value > 0).then_some((at, duration))
+}
+
+fn comp_insert_empty(m: &mut Machine) {
+    let this: Id = crate::arg(m, 0);
+    if let Some((at, duration)) = empty_range(m) {
+        shift_segments(&mut comp_track(m, this).segments, at, duration);
+    }
+}
+
+fn composition_insert_empty(m: &mut Machine) {
+    let this: Id = crate::arg(m, 0);
+    let Some((at, duration)) = empty_range(m) else { return };
+    for t in composition(m, this).tracks.clone() {
+        shift_segments(&mut comp_track(m, t).segments, at, duration);
+    }
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct CompositionSize(f32, f32);
+
+fn composition_natural_size(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let s = crate::uikit::ext::<CompositionSize>(m, this);
+    let size = crate::uikit::geometry::Size { w: s.0, h: s.1 };
+    m.ret_struct(dest, size);
+}
+
+fn composition_set_natural_size(m: &mut Machine) {
+    let (this, _sel, size): (Id, Sel, crate::uikit::geometry::Size) = m.args();
+    *crate::uikit::ext::<CompositionSize>(m, this) = CompositionSize(size.w, size.h);
+}
+
 fn comp_insert(m: &mut Machine) {
     let this: Id = crate::arg(m, 0);
     let start = time_arg(m, 2);
@@ -1523,11 +1567,7 @@ fn comp_insert(m: &mut Machine) {
     }
     let source = objc::retain(m, source);
     let segments = &mut comp_track(m, this).segments;
-    for s in segments.iter_mut() {
-        if s.at.compare(&at).is_ge() {
-            s.at = add(s.at, duration, false);
-        }
-    }
+    shift_segments(segments, at, duration);
     segments.push(Segment { source, start, duration, at, scaled: None });
     if error != 0 {
         m.mem_mut().write_u32(error, NIL);
@@ -2156,6 +2196,9 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("addMutableTrackWithMediaType:preferredTrackID:", composition_add_track),
             ("insertTimeRange:ofAsset:atTime:error:", composition_insert_asset),
             ("scaleTimeRange:toDuration:", composition_scale),
+            ("insertEmptyTimeRange:", composition_insert_empty),
+            ("naturalSize", composition_natural_size),
+            ("setNaturalSize:", composition_set_natural_size),
             ("tracks", composition_tracks),
             ("tracksWithMediaType:", composition_tracks_with_type),
             ("duration", composition_duration),
@@ -2169,6 +2212,7 @@ pub const CLASSES: &[ClassTemplate] = &[
         class_methods: &[],
         instance_methods: &[
             ("insertTimeRange:ofTrack:atTime:error:", comp_insert),
+            ("insertEmptyTimeRange:", comp_insert_empty),
             ("mediaType", comp_track_media),
             ("trackID", comp_track_id),
             ("timeRange", comp_track_range),
@@ -2263,6 +2307,12 @@ mod tests {
         args.extend(words(secs(8)));
         b.msg(c, "scaleTimeRange:toDuration:", &args);
         assert_eq!(track_end(&mut b.m, t).seconds(), 8.0);
+        let mut gap = words(secs(0));
+        gap.extend(words(secs(1)));
+        b.msg(c, "insertEmptyTimeRange:", &gap);
+        assert_eq!(track_end(&mut b.m, t).seconds(), 9.0);
+        b.msg(t, "insertEmptyTimeRange:", &gap);
+        assert_eq!(track_end(&mut b.m, t).seconds(), 10.0);
         let none = b.class_msg("AVMutableComposition", "composition", &[]);
         let err = b.alloc(4);
         let mut args = words(secs(0));

@@ -824,6 +824,13 @@ fn fh_wait_for_data(m: &mut Machine) {
     super::runloop::schedule_perform_current(m, this, s, NIL, 0.0);
 }
 
+fn fh_read_in_background(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    fh_open_or_raise(m, this, "readInBackgroundAndNotify");
+    let s = objc::sel(m, "_appemulonReadAvailable");
+    super::runloop::schedule_perform_current(m, this, s, NIL, 0.0);
+}
+
 fn fh_accept_connection(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     fh_open_or_raise(m, this, "acceptConnectionInBackgroundAndNotify");
@@ -839,16 +846,34 @@ fn fh_post(m: &mut Machine, this: Id, name: &str, info: Id) {
 
 fn fh_data_available(m: &mut Machine) {
     let (this, _sel, _arg): (Id, Sel, Id) = m.args();
+    if fh_waiting(m, this, "_appemulonDataAvailable") {
+        return;
+    }
+    fh_post(m, this, "NSFileHandleDataAvailableNotification", NIL);
+}
+
+fn fh_waiting(m: &mut Machine, this: Id, again: &str) -> bool {
     let pending = match m.objc.host::<FileHandleData>(this) {
         Some(d) if d.std == LIBC_FD => !crate::libc::posix::pipe_has(m, d.fd, 1),
         _ => false,
     };
     if pending {
-        let s = objc::sel(m, "_appemulonDataAvailable");
+        let s = objc::sel(m, again);
         super::runloop::schedule_perform_current(m, this, s, NIL, 0.01);
+    }
+    pending
+}
+
+fn fh_read_available(m: &mut Machine) {
+    let (this, _sel, _arg): (Id, Sel, Id) = m.args();
+    if fh_waiting(m, this, "_appemulonReadAvailable") {
         return;
     }
-    fh_post(m, this, "NSFileHandleDataAvailableNotification", NIL);
+    let data = msg(m, this, "availableData", &[]);
+    let key = new_autoreleased(m, "NSFileHandleNotificationDataItem");
+    let info = super::dictionary::new_dict(m, &[(key, data)]);
+    let info = autorelease(m, info);
+    fh_post(m, this, "NSFileHandleReadCompletionNotification", info);
 }
 
 fn fh_accept_failed(m: &mut Machine) {
@@ -1045,7 +1070,7 @@ fn pi_cpus(m: &mut Machine) {
 
 fn pi_uptime(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
-    let r = 3600.0 + m.now_seconds();
+    let r = m.now_seconds();
     m.ret_f64(r);
 }
 
@@ -1388,8 +1413,11 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("synchronizeFile", fh_sync),
             ("closeFile", fh_close),
             ("waitForDataInBackgroundAndNotify", fh_wait_for_data),
+            ("readInBackgroundAndNotify", fh_read_in_background),
+            ("readInBackgroundAndNotifyForModes:", fh_read_in_background),
             ("acceptConnectionInBackgroundAndNotify", fh_accept_connection),
             ("_appemulonDataAvailable", fh_data_available),
+            ("_appemulonReadAvailable", fh_read_available),
             ("_appemulonAcceptFailed", fh_accept_failed),
             ("dealloc", fh_dealloc),
         ],
@@ -1493,5 +1521,24 @@ mod pipe_tests {
         assert_eq!(b.msg(rest, "length", &[]), 1);
         let end = b.msg(r, "readDataToEndOfFile", &[]);
         assert_eq!(b.msg(end, "length", &[]), 0);
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use crate::testbench::Bench;
+
+    fn f64_of((lo, hi): (u32, u32)) -> f64 {
+        f64::from_bits(((hi as u64) << 32) | lo as u64)
+    }
+
+    #[test]
+    fn uptime_and_media_time_share_one_clock() {
+        let mut b = Bench::new();
+        let info = b.class_msg("NSProcessInfo", "processInfo", &[]);
+        let s = crate::objc::sel(&mut b.m, "systemUptime");
+        let uptime = f64_of(crate::objc::msg_send(&mut b.m, info, s, &[]));
+        let media = f64_of(b.call("_CACurrentMediaTime", &[]));
+        assert!((uptime - media).abs() < 1.0, "{uptime} vs {media}");
     }
 }

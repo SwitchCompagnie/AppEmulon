@@ -340,6 +340,41 @@ fn did_change_value(m: &mut Machine) {
     super::kvo::notify(m, this, key);
 }
 
+fn indexed_change(m: &mut Machine) -> (Id, String, super::kvo::ToMany) {
+    let (this, _sel, kind, indexes, key): (Id, Sel, u32, Id, Id) = m.args();
+    (this, to_rust(m, key), super::kvo::ToMany { kind, indexes })
+}
+
+fn will_change_indexes(m: &mut Machine) {
+    let (this, key, many) = indexed_change(m);
+    super::kvo::will_change_many(m, this, &key, Some(many));
+}
+
+fn did_change_indexes(m: &mut Machine) {
+    let (this, key, many) = indexed_change(m);
+    super::kvo::did_change_many(m, this, &key, Some(many));
+}
+
+fn set_change(m: &mut Machine) -> (Id, String, super::kvo::ToMany) {
+    let (this, _sel, key, mutation, _objects): (Id, Sel, Id, u32, Id) = m.args();
+    let kind = match mutation {
+        1 => super::kvo::INSERTION,
+        2 | 3 => super::kvo::REMOVAL,
+        _ => super::kvo::REPLACEMENT,
+    };
+    (this, to_rust(m, key), super::kvo::ToMany { kind, indexes: NIL })
+}
+
+fn will_change_set(m: &mut Machine) {
+    let (this, key, many) = set_change(m);
+    super::kvo::will_change_many(m, this, &key, Some(many));
+}
+
+fn did_change_set(m: &mut Machine) {
+    let (this, key, many) = set_change(m);
+    super::kvo::did_change_many(m, this, &key, Some(many));
+}
+
 fn add_observer(m: &mut Machine) {
     let (this, _sel, observer, key, options, context): (Id, Sel, Id, Id, u32, GuestPtr) = m.args();
     super::kvo::add(m, this, observer, key, options, context);
@@ -579,6 +614,10 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("isProxy", zone_m),
             ("willChangeValueForKey:", will_change_value),
             ("didChangeValueForKey:", did_change_value),
+            ("willChange:valuesAtIndexes:forKey:", will_change_indexes),
+            ("didChange:valuesAtIndexes:forKey:", did_change_indexes),
+            ("willChangeValueForKey:withSetMutation:usingObjects:", will_change_set),
+            ("didChangeValueForKey:withSetMutation:usingObjects:", did_change_set),
             (
                 "addObserver:forKeyPath:options:context:",
                 add_observer,

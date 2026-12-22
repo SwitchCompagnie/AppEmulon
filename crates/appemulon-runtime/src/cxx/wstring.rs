@@ -380,6 +380,13 @@ fn replace_cstr(m: &mut Machine) {
     m.ret_u32(s);
 }
 
+fn replace_buf(m: &mut Machine) {
+    let (s, pos, n1, p, n2): (GuestPtr, u32, u32, GuestPtr, u32) = m.args();
+    let chars = read_chars(m, p, n2);
+    replace_chars(m, s, pos, n1, &chars);
+    m.ret_u32(s);
+}
+
 fn compare_ptr(m: &mut Machine) {
     let (s, p): (GuestPtr, GuestPtr) = m.args();
     let a = contents(m, s);
@@ -718,6 +725,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSbIwSt11char_traitsIwESaIwEE6insertEN9__gnu_cxx17__normal_iteratorIPwS2_EEmw", insert_iter_fill),
     ("__ZNSbIwSt11char_traitsIwESaIwEE6insertEmRKS2_mm", insert_substr),
     ("__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKw", replace_cstr),
+    ("__ZNSbIwSt11char_traitsIwESaIwEE7replaceEmmPKwm", replace_buf),
 ];
 
 pub const DATA: &[(&str, crate::frameworks::DataFn)] = &[
@@ -764,9 +772,10 @@ mod tests {
         assert_eq!(b.call_u32(&format!("{K}12find_last_ofEwm"), &[w, 'o' as u32, u32::MAX]), 7);
         let big = wide(&mut b, "WORLD");
         b.call_u32(&format!("{P}7replaceEmmPKw"), &[w, 6, 5, big]);
+        b.call_u32(&format!("{P}7replaceEmmPKwm"), &[w, 0, 1, big, 1]);
         let begin = b.call_u32(&format!("{P}5beginEv"), &[w]);
         b.call_u32(&format!("{P}6insertEN9__gnu_cxx17__normal_iteratorIPwS2_EEmw"), &[w, begin, 2, '>' as u32]);
-        assert_eq!(text(&mut b, w), ">>hello WORLD!??");
+        assert_eq!(text(&mut b, w), ">>Wello WORLD!??");
         assert_eq!(b.call_u32(&format!("{K}5emptyEv"), &[w]) & 0xff, 0);
     }
 }

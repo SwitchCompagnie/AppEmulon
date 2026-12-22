@@ -76,8 +76,23 @@ fn extract_ipa(ipa: &Path, dest: &Path) -> Result<(), BundleError> {
     if dest.exists() {
         fs::remove_dir_all(dest)?;
     }
-    fs::rename(&staging, dest)?;
+    if let Err(e) = rename_when_released(&staging, dest) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(e.into());
+    }
     Ok(())
+}
+
+fn rename_when_released(from: &Path, to: &Path) -> io::Result<()> {
+    let mut wait = std::time::Duration::from_millis(50);
+    for _ in 0..8 {
+        match fs::rename(from, to) {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => std::thread::sleep(wait),
+            r => return r,
+        }
+        wait *= 2;
+    }
+    fs::rename(from, to)
 }
 
 fn extract_all(ipa: &Path, out: &Path) -> Result<(), BundleError> {

@@ -645,12 +645,45 @@ fn block_create_empty(m: &mut Machine) {
     m.ret_i32(0);
 }
 
+fn block_create_with_memory_block(m: &mut Machine) {
+    let (_alloc, mem, block_len, allocator, _source, offset, data_len, _flags, out): (GuestPtr, GuestPtr, u32, GuestPtr, GuestPtr, u32, u32, u32, GuestPtr) = m.args();
+    if out == 0 || offset.saturating_add(data_len) > block_len {
+        m.ret_i32(-12702);
+        return;
+    }
+    let b = new_block(m, &[]);
+    m.mem_mut().write_u32(out, b);
+    append_memory(m, b, mem, allocator, offset, data_len);
+}
+
+fn block_create_contiguous(m: &mut Machine) {
+    let (_alloc, src, _block_alloc, _source, offset, data_len, _flags, out): (GuestPtr, Id, GuestPtr, GuestPtr, u32, u32, u32, GuestPtr) = m.args();
+    if src == NIL || out == 0 {
+        m.ret_i32(-12702);
+        return;
+    }
+    let (data, len) = block(m, src);
+    let end = if data_len == 0 { len } else { offset.saturating_add(data_len) };
+    if offset > len || end > len {
+        m.ret_i32(-12702);
+        return;
+    }
+    let bytes = m.mem().bytes(data + offset, end - offset).to_vec();
+    let b = new_block(m, &bytes);
+    m.mem_mut().write_u32(out, b);
+    m.ret_i32(0);
+}
+
 fn block_append_memory_block(m: &mut Machine) {
     let (b, mem, block_len, allocator, _source, offset, data_len, _flags): (Id, GuestPtr, u32, GuestPtr, GuestPtr, u32, u32, u32) = m.args();
     if b == NIL || offset.saturating_add(data_len) > block_len {
         m.ret_i32(-12702);
         return;
     }
+    append_memory(m, b, mem, allocator, offset, data_len);
+}
+
+fn append_memory(m: &mut Machine, b: Id, mem: GuestPtr, allocator: GuestPtr, offset: u32, data_len: u32) {
     let added = if mem == 0 { vec![0u8; data_len as usize] } else { m.mem().bytes(mem + offset, data_len).to_vec() };
     let (old, len) = block(m, b);
     let mut bytes = m.mem().bytes(old, len).to_vec();
@@ -1607,6 +1640,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CMSampleBufferGetAudioStreamPacketDescriptionsPtr", get_audio_packet_descriptions_ptr),
     ("_CMBlockBufferCreateEmpty", block_create_empty),
     ("_CMBlockBufferAppendMemoryBlock", block_append_memory_block),
+    ("_CMBlockBufferCreateWithMemoryBlock", block_create_with_memory_block),
+    ("_CMBlockBufferCreateContiguous", block_create_contiguous),
     ("_CMClockGetHostTimeClock", clock_get_host_time_clock),
     ("_CMAudioClockCreate", audio_clock_create),
     ("_CMTimebaseCreateWithMasterClock", timebase_create_with_master_clock),
@@ -1750,6 +1785,16 @@ mod tests {
         assert_eq!(b.call_u32("_CMBlockBufferIsRangeContiguous", &[bb, 1, 2]) & 0xff, 1);
         assert_eq!(b.call_u32("_CMBlockBufferIsRangeContiguous", &[bb, 2, 2]) & 0xff, 0);
         assert_eq!(b.call_u32("_CMBlockBufferIsRangeContiguous", &[bb, 3, 0]) & 0xff, 0);
+        assert_eq!(b.call_u32("_CMBlockBufferCreateContiguous", &[0, bb, 0, 0, 1, 0, 0, out]), 0);
+        let tail = b.read_u32(out);
+        assert_eq!(b.call_u32("_CMBlockBufferGetDataLength", &[tail]), 2);
+        assert_eq!(b.call_u32("_CMBlockBufferCopyDataBytes", &[tail, 0, 2, copy]), 0);
+        assert_eq!(b.read(copy, 2), vec![3, 4]);
+        assert_eq!(b.call_u32("_CMBlockBufferCreateWithMemoryBlock", &[0, src, 4, null, 0, 2, 2, 0, out]), 0);
+        let wrapped = b.read_u32(out);
+        assert_eq!(b.call_u32("_CMBlockBufferCopyDataBytes", &[wrapped, 0, 2, copy]), 0);
+        assert_eq!(b.read(copy, 2), vec![3, 4]);
+        assert_ne!(b.call_u32("_CMBlockBufferCreateWithMemoryBlock", &[0, src, 4, null, 0, 3, 2, 0, out]), 0);
         let clock = b.call_u32("_CMClockGetHostTimeClock", &[]);
         assert_eq!(b.call_u32("_CMTimebaseCreateWithMasterClock", &[0, clock, out]), 0);
         let tb = b.read_u32(out);

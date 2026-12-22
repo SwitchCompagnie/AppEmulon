@@ -85,6 +85,17 @@ const OLD: u32 = 2;
 const INITIAL: u32 = 4;
 const PRIOR: u32 = 8;
 
+pub const SETTING: u32 = 1;
+pub const INSERTION: u32 = 2;
+pub const REMOVAL: u32 = 3;
+pub const REPLACEMENT: u32 = 4;
+
+#[derive(Clone, Copy)]
+pub struct ToMany {
+    pub kind: u32,
+    pub indexes: Id,
+}
+
 enum Phase {
     Initial,
     Prior,
@@ -103,7 +114,7 @@ pub fn add(m: &mut Machine, target: Id, observer: Id, key: Id, options: u32, con
     hook_path(m, target, &key);
     if options & INITIAL != 0 {
         let c = Change { owner: target, observer, path: key, options, context, old: None };
-        deliver(m, &c, Phase::Initial);
+        deliver(m, &c, Phase::Initial, None);
     }
 }
 
@@ -134,19 +145,48 @@ fn null_if_nil(m: &mut Machine, v: Id) -> Id {
     msg(m, cls, "null", &[])
 }
 
-fn deliver(m: &mut Machine, c: &Change, phase: Phase) {
+fn part(m: &mut Machine, collection: Id, many: ToMany, other: Option<Id>) -> Id {
+    if collection == NIL {
+        return NIL;
+    }
+    if many.indexes != NIL {
+        return msg(m, collection, "objectsAtIndexes:", &[many.indexes]);
+    }
+    let r = msg(m, collection, "mutableCopy", &[]);
+    if let Some(o) = other.filter(|&o| o != NIL) {
+        msg(m, r, "minusSet:", &[o]);
+    }
+    objc::autorelease(m, r)
+}
+
+fn deliver(m: &mut Machine, c: &Change, phase: Phase, many: Option<ToMany>) {
     let kind_key = super::string::get_or_constant(m, "kind");
-    let kind = super::number::new_number_autoreleased(m, NumberData::Int(1));
+    let kind = super::number::new_number_autoreleased(m, NumberData::Int(many.map_or(SETTING, |t| t.kind) as i64));
     let mut pairs = vec![(kind_key, kind)];
-    if c.options & NEW != 0 && !matches!(phase, Phase::Prior) {
+    if let Some(t) = many.filter(|t| t.indexes != NIL) {
+        let ik = super::string::get_or_constant(m, "indexes");
+        pairs.push((ik, t.indexes));
+    }
+    let gives_new = many.is_none_or(|t| t.kind != REMOVAL);
+    let gives_old = many.is_none_or(|t| t.kind != INSERTION);
+    if c.options & NEW != 0 && gives_new && !matches!(phase, Phase::Prior) {
         let v = path_value(m, c.owner, &c.path);
-        let v = null_if_nil(m, v);
+        let v = match many {
+            Some(t) => part(m, v, t, c.old),
+            None => null_if_nil(m, v),
+        };
         let nk = super::string::get_or_constant(m, "new");
         pairs.push((nk, v));
     }
-    if c.options & OLD != 0 {
+    if c.options & OLD != 0 && gives_old {
         if let Some(old) = c.old {
-            let v = null_if_nil(m, old);
+            let v = match many {
+                Some(t) => {
+                    let now = path_value(m, c.owner, &c.path);
+                    part(m, old, t, (!matches!(phase, Phase::Prior)).then_some(now))
+                }
+                None => null_if_nil(m, old),
+            };
             let ok = super::string::get_or_constant(m, "old");
             pairs.push((ok, v));
         }
@@ -195,21 +235,30 @@ fn affected(m: &mut Machine, target: Id, key: &str) -> Vec<Change> {
 }
 
 pub fn will_change(m: &mut Machine, target: Id, key: &str) {
+    will_change_many(m, target, key, None);
+}
+
+pub fn will_change_many(m: &mut Machine, target: Id, key: &str, many: Option<ToMany>) {
     let mut changes = affected(m, target, key);
     for c in changes.iter_mut() {
-        if c.options & (OLD | PRIOR) != 0 {
+        if c.options & (OLD | PRIOR) != 0 || many.is_some() {
             let v = path_value(m, c.owner, &c.path);
-            c.old = Some(objc::retain(m, v));
+            let v = if many.is_some() && v != NIL { msg(m, v, "copy", &[]) } else { objc::retain(m, v) };
+            c.old = Some(v);
         }
         if c.options & PRIOR != 0 {
             let prior = c.clone();
-            deliver(m, &prior, Phase::Prior);
+            deliver(m, &prior, Phase::Prior, many);
         }
     }
     m.fw.foundation.kvo.pending.push(Pending { target, key: key.to_string(), changes });
 }
 
 pub fn did_change(m: &mut Machine, target: Id, key: &str) {
+    did_change_many(m, target, key, None);
+}
+
+pub fn did_change_many(m: &mut Machine, target: Id, key: &str, many: Option<ToMany>) {
     let pending = &mut m.fw.foundation.kvo.pending;
     let changes = match pending.iter().rposition(|p| p.target == target && p.key == key) {
         Some(i) => pending.remove(i).changes,
@@ -217,7 +266,7 @@ pub fn did_change(m: &mut Machine, target: Id, key: &str) {
     };
     for c in changes {
         hook_path(m, c.owner, &c.path);
-        deliver(m, &c, Phase::After);
+        deliver(m, &c, Phase::After, many);
         if let Some(old) = c.old {
             objc::release(m, old);
         }
@@ -612,5 +661,49 @@ mod tests {
         assert_eq!(b.msg(score, "observationInfo", &[]), 0);
         b.msg(score, "setObservationInfo:", &[0x1234]);
         assert_eq!(b.msg(score, "observationInfo", &[]), 0x1234);
+    }
+
+    #[test]
+    fn to_many_changes_report_their_kind_indexes_and_objects() {
+        let mut b = Bench::new();
+        class(&mut b, "BenchKvoBag", &["_items"], &[("items", "@8@0:4", GET), ("setItems:", "v12@0:4@8", SET)]);
+        class(&mut b, "BenchKvoBagWatcher", &["_change", "_count"], &[("observeValueForKeyPath:ofObject:change:context:", "v24@0:4@8@12@16^v20", OBSERVE)]);
+        let bag = b.class_msg("BenchKvoBag", "new", &[]);
+        let watcher = b.class_msg("BenchKvoBagWatcher", "new", &[]);
+        let (x, y) = (b.string("x"), b.string("y"));
+        let list = b.class_msg("NSMutableArray", "array", &[]);
+        b.msg(list, "addObject:", &[x]);
+        b.msg(list, "addObject:", &[y]);
+        b.msg(bag, "setItems:", &[list]);
+        let key = b.string("items");
+        b.msg(bag, "addObserver:forKeyPath:options:context:", &[watcher, key, 3, 0]);
+
+        let at = b.class_msg("NSIndexSet", "indexSetWithIndex:", &[1]);
+        b.msg(bag, "willChange:valuesAtIndexes:forKey:", &[3, at, key]);
+        b.msg(list, "removeObjectAtIndex:", &[1]);
+        b.msg(bag, "didChange:valuesAtIndexes:forKey:", &[3, at, key]);
+        assert_eq!(b.read_u32(watcher + 8), 1);
+        let kind = change_value(&mut b, watcher, "kind");
+        assert_eq!(b.msg(kind, "intValue", &[]), 3);
+        assert_eq!(change_value(&mut b, watcher, "indexes"), at);
+        assert_eq!(change_value(&mut b, watcher, "new"), 0);
+        let old = change_value(&mut b, watcher, "old");
+        assert_eq!(b.msg(old, "count", &[]), 1);
+        assert_eq!(b.msg(old, "objectAtIndex:", &[0]), y);
+
+        let tags = b.class_msg("NSMutableSet", "set", &[]);
+        b.msg(tags, "addObject:", &[x]);
+        b.msg(bag, "setItems:", &[tags]);
+        let added = b.class_msg("NSSet", "setWithObject:", &[y]);
+        b.msg(bag, "willChangeValueForKey:withSetMutation:usingObjects:", &[key, 1, added]);
+        b.msg(tags, "addObject:", &[y]);
+        b.msg(bag, "didChangeValueForKey:withSetMutation:usingObjects:", &[key, 1, added]);
+        assert_eq!(b.read_u32(watcher + 8), 3);
+        let kind = change_value(&mut b, watcher, "kind");
+        assert_eq!(b.msg(kind, "intValue", &[]), 2);
+        let new = change_value(&mut b, watcher, "new");
+        assert_eq!(b.msg(new, "count", &[]), 1);
+        assert_ne!(b.msg(new, "containsObject:", &[y]) & 0xff, 0);
+        assert_eq!(change_value(&mut b, watcher, "old"), 0);
     }
 }

@@ -141,6 +141,7 @@ pub fn format_objc(m: &mut Machine, fmt: Id, va: &mut VaList) -> String {
 
 pub fn decode_bytes(bytes: &[u8], encoding: u32) -> Option<String> {
     match encoding {
+        e if super::textenc::is_utf32(e) => super::textenc::decode_utf32(bytes, e),
         NS_UTF8 => String::from_utf8(bytes.to_vec()).ok(),
         NS_UTF16 | 0x9400_0100 | 0x9000_0100 => {
             let mut start = 0;
@@ -171,6 +172,7 @@ pub fn decode_bytes(bytes: &[u8], encoding: u32) -> Option<String> {
 
 fn encode(s: &str, encoding: u32) -> Option<Vec<u8>> {
     match encoding {
+        e if super::textenc::is_utf32(e) => Some(super::textenc::encode_utf32(s, e)),
         NS_UTF8 => Some(s.as_bytes().to_vec()),
         NS_ASCII => {
             if s.is_ascii() {

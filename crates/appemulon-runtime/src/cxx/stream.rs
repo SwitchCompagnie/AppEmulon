@@ -1007,6 +1007,25 @@ fn ios_imbue(m: &mut Machine) {
     m.ret_u32(out);
 }
 
+fn locale_name_of(m: &mut Machine, loc: GuestPtr) -> &'static str {
+    let imp = m.mem().read_u32(loc);
+    if imp == locale_impl(m) { "C" } else { "*" }
+}
+
+fn locale_name(m: &mut Machine) {
+    let (dest, (this,)): (GuestPtr, (GuestPtr,)) = m.args_stret();
+    let name = locale_name_of(m, this);
+    cxxstr::construct(m, dest, name.as_bytes());
+}
+
+fn locale_equal(m: &mut Machine) {
+    let (this, other): (GuestPtr, GuestPtr) = m.args();
+    let same = m.mem().read_u32(this) == m.mem().read_u32(other);
+    let named = locale_name_of(m, this);
+    let r = same || (named != "*" && named == locale_name_of(m, other));
+    m.ret_bool(r);
+}
+
 fn locale_dtor(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
     m.ret_u32(this);
@@ -3351,6 +3370,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZSt9use_facetISt5ctypeIwEERKT_RKSt6locale", use_facet_ctype_wchar),
     ("__ZNSt6localeC2Ev", locale_ctor),
     ("__ZNSt6localeD1Ev", locale_dtor),
+    ("__ZNKSt6localeeqERKS_", locale_equal),
+    ("__ZNKSt6locale4nameEv", locale_name),
     ("__ZNSt6localeD2Ev", locale_dtor),
     ("__ZNSt8ios_baseC2Ev", ios_base_ctor),
     ("__ZNSt9basic_iosIcSt11char_traitsIcEE4initEPSt15basic_streambufIcS1_E", basic_ios_init),
@@ -3810,6 +3831,21 @@ fn sstream_ztv(m: &mut Machine) -> GuestPtr {
 #[cfg(test)]
 mod filebuf_tests {
     use crate::testbench::Bench;
+
+    #[test]
+    fn locales_compare_and_name_themselves() {
+        let mut b = Bench::new();
+        let (x, y) = (b.alloc(4), b.alloc(4));
+        b.call("__ZNSt6localeC1Ev", &[x]);
+        let c = b.cstr("C");
+        b.call("__ZNSt6localeC1EPKc", &[y, c]);
+        let classic = b.call_u32("__ZNSt6locale7classicEv", &[]);
+        assert_eq!(b.call_u32("__ZNKSt6localeeqERKS_", &[x, y]) & 0xff, 1);
+        assert_eq!(b.call_u32("__ZNKSt6localeeqERKS_", &[x, classic]) & 0xff, 1);
+        let name = b.alloc(4);
+        b.call("__ZNKSt6locale4nameEv", &[name, x]);
+        assert_eq!(super::cxxstr::contents(&b.m, name), b"C");
+    }
 
     #[test]
     fn standalone_filebuf_writes_and_reads_through_an_istream() {
