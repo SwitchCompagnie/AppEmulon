@@ -2,7 +2,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "1.3.5"
+  !define VERSION "1.3.6"
 !endif
 
 !define APP "AppEmulon"
