@@ -87,7 +87,7 @@ impl std::str::FromStr for Backend {
 }
 
 enum Engine {
-    Interp(InterpCpu),
+    Interp(Box<InterpCpu>),
     #[cfg(jit)]
     Jit(Box<JitCpu>),
 }
@@ -110,7 +110,7 @@ impl Engine {
         if backend != Backend::Interp {
             return Err(CpuError(format!("the {} backend needs an x86-64 or ARM64 host", backend.name())));
         }
-        Ok(Engine::Interp(InterpCpu::new(mem)))
+        Ok(Engine::Interp(Box::new(InterpCpu::new(mem))))
     }
 }
 
@@ -135,7 +135,7 @@ impl Cpu {
 
     fn core(&self) -> &dyn Core {
         match &self.engine {
-            Engine::Interp(e) => e,
+            Engine::Interp(e) => e.as_ref(),
             #[cfg(jit)]
             Engine::Jit(e) => e.as_ref(),
         }
@@ -143,7 +143,7 @@ impl Cpu {
 
     fn core_mut(&mut self) -> &mut dyn Core {
         match &mut self.engine {
-            Engine::Interp(e) => e,
+            Engine::Interp(e) => e.as_mut(),
             #[cfg(jit)]
             Engine::Jit(e) => e.as_mut(),
         }
@@ -208,7 +208,7 @@ impl Cpu {
         pages.sort_unstable();
         pages.dedup();
         let core: &mut dyn Core = match &mut self.engine {
-            Engine::Interp(e) => e,
+            Engine::Interp(e) => e.as_mut(),
             #[cfg(jit)]
             Engine::Jit(e) => e.as_mut(),
         };

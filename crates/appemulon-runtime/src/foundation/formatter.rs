@@ -777,9 +777,7 @@ fn distance(req: &[Field], cand: &[Field]) -> Option<(i32, Vec<char>)> {
     let mut missing = Vec::new();
     for c in cand {
         let k = field_kind(c.letter)?;
-        if kind_of(req, k).is_none() {
-            return None;
-        }
+        kind_of(req, k)?;
     }
     for r in req {
         let k = field_kind(r.letter)?;
@@ -1252,68 +1250,6 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCFDateFormatterShortWeekdaySymbols", k_short_weekdays),
 ];
 
-#[cfg(test)]
-mod tests {
-    use crate::testbench::Bench;
-
-    #[test]
-    fn templates_resolve_to_locale_patterns() {
-        for (template, want) in [
-            ("yMMMd", "MMM d, y"),
-            ("yMMMMd", "MMMM d, y"),
-            ("yyyyMMdd", "MM/dd/yyyy"),
-            ("yMd", "M/d/y"),
-            ("MMM", "LLL"),
-            ("EEEEdMMMM", "EEEE, MMMM d"),
-            ("jm", "h:mm a"),
-            ("jjmmss", "h:mm:ss a"),
-            ("Hm", "HH:mm"),
-            ("yMMMdjmm", "MMM d, y, h:mm a"),
-            ("hmsSSS", "h:mm:ss.SSS a"),
-            ("Ehm", "E h:mm a"),
-        ] {
-            assert_eq!(super::pattern_for_template(template).as_deref(), Some(want), "{template}");
-        }
-        let mut b = Bench::new();
-        let t = b.string("yMMMd");
-        let r = b.class_msg("NSDateFormatter", "dateFormatFromTemplate:options:locale:", &[t, 0, 0]);
-        assert_eq!(b.to_string(r).as_deref(), Some("MMM d, y"));
-    }
-
-    #[test]
-    fn cf_date_formatter_round_trip() {
-        let mut b = Bench::new();
-        let f = b.call_u32("_CFDateFormatterCreate", &[0, 0, 0, 0]);
-        let tzk = crate::dyld::resolve_symbol(&mut b.m, "_kCFDateFormatterTimeZone").expect("key");
-        let tzk = b.read_u32(tzk);
-        let gmt = b.string("GMT");
-        let zone = b.class_msg("NSTimeZone", "timeZoneWithAbbreviation:", &[gmt]);
-        b.call_u32("_CFDateFormatterSetProperty", &[f, tzk, zone]);
-        let fmt = b.string("yyyy-MM-dd HH:mm:ss");
-        b.call_u32("_CFDateFormatterSetFormat", &[f, fmt]);
-        let got = b.call_u32("_CFDateFormatterGetFormat", &[f]);
-        assert_eq!(b.to_string(got).as_deref(), Some("yyyy-MM-dd HH:mm:ss"));
-        let t: f64 = 1_000_000_000.0;
-        let bits = t.to_bits();
-        let s = b.call_u32("_CFDateFormatterCreateStringWithAbsoluteTime", &[0, f, bits as u32, (bits >> 32) as u32]);
-        assert_eq!(b.to_string(s).as_deref(), Some("2032-09-09 01:46:40"));
-        let date = b.class_msg("NSDate", "dateWithTimeIntervalSinceReferenceDate:", &[bits as u32, (bits >> 32) as u32]);
-        let s2 = b.call_u32("_CFDateFormatterCreateStringWithDate", &[0, f, date]);
-        assert_eq!(b.to_string(s2).as_deref(), Some("2032-09-09 01:46:40"));
-        let range = b.alloc(8);
-        b.write(range, &[0u32.to_le_bytes(), 19u32.to_le_bytes()].concat());
-        let out = b.alloc(8);
-        let ok = b.call_u32("_CFDateFormatterGetAbsoluteTimeFromString", &[f, s, range, out]) & 0xff;
-        assert_eq!(ok, 1);
-        let back = f64::from_le_bytes(b.read(out, 8).try_into().expect("f64"));
-        assert_eq!(back, t);
-        assert_ne!(b.call_u32("_CFDateFormatterCreateDateFromString", &[0, f, s, 0]), 0);
-        let bad = b.string("nope");
-        assert_eq!(b.call_u32("_CFDateFormatterCreateDateFromString", &[0, f, bad, 0]), 0);
-        assert_eq!(b.call_u32("_CFDateFormatterCopyProperty", &[f, tzk]), zone);
-    }
-}
-
 fn formatter_parse(m: &mut Machine, this: Id, text: Id) -> Id {
     if text == NIL {
         return NIL;
@@ -1369,3 +1305,65 @@ pub const CATEGORIES: &[CategoryTemplate] = &[
         instance_methods: &[("getObjectValue:forString:range:error:", formatter_get_object_range), ("getObjectValue:forString:errorDescription:", formatter_get_object_desc)],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn templates_resolve_to_locale_patterns() {
+        for (template, want) in [
+            ("yMMMd", "MMM d, y"),
+            ("yMMMMd", "MMMM d, y"),
+            ("yyyyMMdd", "MM/dd/yyyy"),
+            ("yMd", "M/d/y"),
+            ("MMM", "LLL"),
+            ("EEEEdMMMM", "EEEE, MMMM d"),
+            ("jm", "h:mm a"),
+            ("jjmmss", "h:mm:ss a"),
+            ("Hm", "HH:mm"),
+            ("yMMMdjmm", "MMM d, y, h:mm a"),
+            ("hmsSSS", "h:mm:ss.SSS a"),
+            ("Ehm", "E h:mm a"),
+        ] {
+            assert_eq!(super::pattern_for_template(template).as_deref(), Some(want), "{template}");
+        }
+        let mut b = Bench::new();
+        let t = b.string("yMMMd");
+        let r = b.class_msg("NSDateFormatter", "dateFormatFromTemplate:options:locale:", &[t, 0, 0]);
+        assert_eq!(b.string_of(r).as_deref(), Some("MMM d, y"));
+    }
+
+    #[test]
+    fn cf_date_formatter_round_trip() {
+        let mut b = Bench::new();
+        let f = b.call_u32("_CFDateFormatterCreate", &[0, 0, 0, 0]);
+        let tzk = crate::dyld::resolve_symbol(&mut b.m, "_kCFDateFormatterTimeZone").expect("key");
+        let tzk = b.read_u32(tzk);
+        let gmt = b.string("GMT");
+        let zone = b.class_msg("NSTimeZone", "timeZoneWithAbbreviation:", &[gmt]);
+        b.call_u32("_CFDateFormatterSetProperty", &[f, tzk, zone]);
+        let fmt = b.string("yyyy-MM-dd HH:mm:ss");
+        b.call_u32("_CFDateFormatterSetFormat", &[f, fmt]);
+        let got = b.call_u32("_CFDateFormatterGetFormat", &[f]);
+        assert_eq!(b.string_of(got).as_deref(), Some("yyyy-MM-dd HH:mm:ss"));
+        let t: f64 = 1_000_000_000.0;
+        let bits = t.to_bits();
+        let s = b.call_u32("_CFDateFormatterCreateStringWithAbsoluteTime", &[0, f, bits as u32, (bits >> 32) as u32]);
+        assert_eq!(b.string_of(s).as_deref(), Some("2032-09-09 01:46:40"));
+        let date = b.class_msg("NSDate", "dateWithTimeIntervalSinceReferenceDate:", &[bits as u32, (bits >> 32) as u32]);
+        let s2 = b.call_u32("_CFDateFormatterCreateStringWithDate", &[0, f, date]);
+        assert_eq!(b.string_of(s2).as_deref(), Some("2032-09-09 01:46:40"));
+        let range = b.alloc(8);
+        b.write(range, &[0u32.to_le_bytes(), 19u32.to_le_bytes()].concat());
+        let out = b.alloc(8);
+        let ok = b.call_u32("_CFDateFormatterGetAbsoluteTimeFromString", &[f, s, range, out]) & 0xff;
+        assert_eq!(ok, 1);
+        let back = f64::from_le_bytes(b.read(out, 8).try_into().expect("f64"));
+        assert_eq!(back, t);
+        assert_ne!(b.call_u32("_CFDateFormatterCreateDateFromString", &[0, f, s, 0]), 0);
+        let bad = b.string("nope");
+        assert_eq!(b.call_u32("_CFDateFormatterCreateDateFromString", &[0, f, bad, 0]), 0);
+        assert_eq!(b.call_u32("_CFDateFormatterCopyProperty", &[f, tzk]), zone);
+    }
+}

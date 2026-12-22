@@ -295,7 +295,7 @@ mod tests {
         let arr = crate::foundation::array::new_array_autoreleased(&mut b.m, &frames);
         let img = b.class_msg("UIImage", "animatedImageWithImages:duration:", &[arr, 0, 0x3ff0_0000]);
         assert_ne!(img, NIL);
-        assert_eq!(b.msg(img, "images", &[]) != NIL, true);
+        assert!(b.msg(img, "images", &[]) != NIL);
         assert_eq!(crate::uikit::image::point_size_pub(&b.m, img), (4.0, 2.0));
         let v = b.class_msg("UIImageView", "alloc", &[]);
         let v = b.msg(v, "initWithImage:", &[img]);

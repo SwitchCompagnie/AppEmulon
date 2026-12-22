@@ -52,7 +52,7 @@ pub fn decode_bytes(bytes: &[u8], enc: u32) -> Option<String> {
         10 | 0x9400_0100 | 0x9000_0100 => {
             let be = enc == 0x9000_0100 || (enc == 10 && bytes.starts_with(&[0xFE, 0xFF]));
             let body = if enc == 10 && (bytes.starts_with(&[0xFE, 0xFF]) || bytes.starts_with(&[0xFF, 0xFE])) { &bytes[2..] } else { bytes };
-            let units: Vec<u16> = body.chunks_exact(2).map(|c| if be { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) }).collect();
+            let units: Vec<u16> = body.as_chunks::<2>().0.iter().map(|c| if be { u16::from_be_bytes(*c) } else { u16::from_le_bytes(*c) }).collect();
             String::from_utf16(&units).ok()
         }
         _ => None,

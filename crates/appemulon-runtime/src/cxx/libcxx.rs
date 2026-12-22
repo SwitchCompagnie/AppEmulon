@@ -829,12 +829,12 @@ fn next_prime(m: &mut Machine) {
         if v < 4 {
             return true;
         }
-        if v % 2 == 0 {
+        if v.is_multiple_of(2) {
             return false;
         }
         let mut d = 3u64;
         while d * d <= v as u64 {
-            if v as u64 % d == 0 {
+            if (v as u64).is_multiple_of(d) {
                 return false;
             }
             d += 2;

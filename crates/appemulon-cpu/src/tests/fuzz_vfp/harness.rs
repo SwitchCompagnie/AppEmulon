@@ -39,7 +39,7 @@ pub fn f32_value(rng: &mut Rng) -> u32 {
     sign | match rng.below(16) {
         0 => 0,
         1 => 0x7f80_0000,
-        2 => 0x7fc0_0000 | (frac & 0x003f_ffff) * rng.below(2),
+        2 => 0x7fc0_0000 | ((frac & 0x003f_ffff) * rng.below(2)),
         3 => 0x7f80_0000 | (frac & 0x003f_ffff).max(1),
         4 => frac.max(1) >> rng.below(23),
         5 => rng.pick(&[0x0080_0000, 0x7f7f_ffff, 0x007f_ffff, 0x0000_0001, 0x0080_0001, 0x00ff_ffff]),
@@ -60,7 +60,7 @@ pub fn f64_value(rng: &mut Rng) -> u64 {
     sign | match rng.below(16) {
         0 => 0,
         1 => 0x7ff0_0000_0000_0000,
-        2 => 0x7ff8_0000_0000_0000 | (frac & 0x0007_ffff_ffff_ffff) * rng.below(2) as u64,
+        2 => 0x7ff8_0000_0000_0000 | ((frac & 0x0007_ffff_ffff_ffff) * rng.below(2) as u64),
         3 => 0x7ff0_0000_0000_0000 | (frac & 0x0007_ffff_ffff_ffff).max(1),
         4 => frac.max(1) >> rng.below(52),
         5 => rng.pick(&[0x0010_0000_0000_0000, 0x7fef_ffff_ffff_ffff, 0x000f_ffff_ffff_ffff, 1, 0x380f_ffff_e000_0000, 0x3690_0000_0000_0000, 0x47ef_ffff_e000_0000]),
@@ -146,8 +146,8 @@ pub fn run(seed: u64, vectors: bool, generate: impl Fn(&mut Rng) -> Case, record
             continue;
         }
         let mut state = rec.state();
-        for r in 0..15 {
-            state.regs[r] = register_value(&mut rng);
+        for r in state.regs.iter_mut().take(15) {
+            *r = register_value(&mut rng);
         }
         state.regs[15] = SLOT;
         state.cpsr = (0x4000_01d3 & !STATE_CPSR) | (rng.u32() & STATE_CPSR);

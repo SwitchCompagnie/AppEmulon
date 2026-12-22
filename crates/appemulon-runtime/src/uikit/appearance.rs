@@ -338,7 +338,7 @@ pub fn apply_to(m: &mut Machine, obj: Id, containers: &[Id]) {
         for a in args.iter().skip(2) {
             let mut b = a.clone();
             b.resize(b.len().div_ceil(4).max(1) * 4, 0);
-            words.extend(b.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])));
+            words.extend(b.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)));
         }
         let imp = objc::receiver_lookup(m, obj, s);
         objc::call_imp(m, imp, &words);

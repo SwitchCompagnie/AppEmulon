@@ -337,7 +337,7 @@ fn text_draw(m: &mut Machine) {
     };
     crate::frameworks::cg::set_fill_rgba(m, ctx, [c.r, c.g, c.b, c.a]);
     let b = geom(m, this).map(|g| g.bounds).unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
-    super::strings::draw_text_block(m, ctx, &text, ui_font, b, alignment_of_mode(&alignment), if wrapped { 0 } else { 1 }, false);
+    super::strings::draw_text_block(m, ctx, &text, ui_font, b, (alignment_of_mode(&alignment), if wrapped { 0 } else { 1 }), false);
 }
 
 fn text_dealloc(m: &mut Machine) {

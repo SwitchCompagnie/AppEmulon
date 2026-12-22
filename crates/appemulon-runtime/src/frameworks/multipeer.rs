@@ -499,7 +499,7 @@ mod tests {
         let peer = b.class_msg("MCPeerID", "alloc", &[]);
         let peer = b.msg(peer, "initWithDisplayName:", &[name]);
         let dn = b.msg(peer, "displayName", &[]);
-        assert_eq!(b.to_string(dn).as_deref(), Some("Player"));
+        assert_eq!(b.string_of(dn).as_deref(), Some("Player"));
         let session = b.class_msg("MCSession", "alloc", &[]);
         let session = b.msg(session, "initWithPeer:securityIdentity:encryptionPreference:", &[peer, 0, 0]);
         assert_eq!(b.msg(session, "myPeerID", &[]), peer);
@@ -516,7 +516,7 @@ mod tests {
         let adv = b.msg(adv, "initWithPeer:discoveryInfo:serviceType:", &[peer, 0, service]);
         b.msg(adv, "startAdvertisingPeer", &[]);
         let st = b.msg(adv, "serviceType", &[]);
-        assert_eq!(b.to_string(st).as_deref(), Some("mm-race"));
+        assert_eq!(b.string_of(st).as_deref(), Some("mm-race"));
         b.msg(adv, "stopAdvertisingPeer", &[]);
         let vc = b.class_msg("MCBrowserViewController", "alloc", &[]);
         let vc = b.msg(vc, "initWithServiceType:session:", &[service, session]);

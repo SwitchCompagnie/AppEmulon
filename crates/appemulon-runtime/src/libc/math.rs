@@ -703,6 +703,132 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("___sincosf_stret", sincosf_stret),
 ];
 
+fn lrintf(m: &mut Machine) {
+    let (v,): (f32,) = m.args();
+    let r = v.round_ties_even();
+    m.ret_i32(r as i32);
+}
+
+fn lrint(m: &mut Machine) {
+    let (v,): (f64,) = m.args();
+    m.ret_i32(v.round_ties_even() as i32);
+}
+
+fn round_in_mode(x: f64, fpscr: u32) -> f64 {
+    match (fpscr >> 22) & 3 {
+        1 => x.ceil(),
+        2 => x.floor(),
+        3 => x.trunc(),
+        _ => x.round_ties_even(),
+    }
+}
+
+fn llrint(m: &mut Machine) {
+    let (v,): (f64,) = m.args();
+    let r = round_in_mode(v, m.cpu.fpscr());
+    m.ret_u64(r as i64 as u64);
+}
+
+fn llrintf(m: &mut Machine) {
+    let (v,): (f32,) = m.args();
+    let r = round_in_mode(v as f64, m.cpu.fpscr());
+    m.ret_u64(r as i64 as u64);
+}
+
+fn sinhf(m: &mut Machine) {
+    let (v,): (f32,) = m.args();
+    m.ret_f32(v.sinh());
+}
+
+fn coshf(m: &mut Machine) {
+    let (v,): (f32,) = m.args();
+    m.ret_f32(v.cosh());
+}
+
+fn tanhf(m: &mut Machine) {
+    let (v,): (f32,) = m.args();
+    m.ret_f32(v.tanh());
+}
+
+fn exp2f(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_f32(x.exp2());
+}
+
+fn rint(m: &mut Machine) {
+    let (x,): (f64,) = m.args();
+    m.ret_f64(x.round_ties_even());
+}
+
+fn rintf(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_f32(x.round_ties_even());
+}
+
+fn exp10(m: &mut Machine) {
+    let (x,): (f64,) = m.args();
+    m.ret_f64(10f64.powf(x));
+}
+
+fn exp10f(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_f32(10f64.powf(x as f64) as f32);
+}
+
+fn isfinited(m: &mut Machine) {
+    let (x,): (f64,) = m.args();
+    m.ret_i32(x.is_finite() as i32);
+}
+
+fn isnand(m: &mut Machine) {
+    let (x,): (f64,) = m.args();
+    m.ret_i32(x.is_nan() as i32);
+}
+
+fn isinfd(m: &mut Machine) {
+    let (x,): (f64,) = m.args();
+    m.ret_i32(x.is_infinite() as i32);
+}
+
+fn isnanf(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_i32(x.is_nan() as i32);
+}
+
+fn isinff(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_i32(x.is_infinite() as i32);
+}
+
+fn isfinitef(m: &mut Machine) {
+    let (x,): (f32,) = m.args();
+    m.ret_i32(x.is_finite() as i32);
+}
+
+fn sincos_stret(m: &mut Machine) {
+    let (dest, (x,)): (GuestPtr, (f64,)) = m.args_stret();
+    let (s, c) = x.sin_cos();
+    m.mem_mut().write_u64(dest, s.to_bits());
+    m.mem_mut().write_u64(dest + 8, c.to_bits());
+}
+
+fn sincosf_stret(m: &mut Machine) {
+    let (dest, (x,)): (GuestPtr, (f32,)) = m.args_stret();
+    let (s, c) = x.sin_cos();
+    m.mem_mut().write_u32(dest, s.to_bits());
+    m.mem_mut().write_u32(dest + 4, c.to_bits());
+}
+
+fn modff(m: &mut Machine) {
+    let (x, ip): (f32, GuestPtr) = m.args();
+    let i = x.trunc();
+    if ip != 0 {
+        m.mem_mut().write_u32(ip, i.to_bits());
+    }
+    let f = if x.is_infinite() { 0.0f32.copysign(x) } else { x - i };
+    m.ret_f32(f);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -797,12 +923,10 @@ mod tests {
         let s = r.load(&FLOATDISF, false);
         let us = r.load(&FLOATUNDISF, false);
         for i in 0..200_000 {
-            let v = if i < EDGES.len() {
-                EDGES[i]
-            } else if i % 2 == 0 {
-                r.int()
-            } else {
-                r.next()
+            let v = match EDGES.get(i) {
+                Some(&e) => e,
+                None if i % 2 == 0 => r.int(),
+                None => r.next(),
             };
             let (lo, hi) = lo_hi(v);
             assert_eq!(join(r.call(d, [lo, hi, 0, 0]).unwrap()), (v as i64 as f64).to_bits(), "floatdidf {v:#x}");
@@ -1025,9 +1149,9 @@ mod tests {
         let f = r.load(&MEMSET, true);
         for _ in 0..20_000 {
             let n = (r.next() % 700) as u32;
-            let n = if r.next() % 2 == 0 { n % 40 } else { n };
+            let n = if r.next().is_multiple_of(2) { n % 40 } else { n };
             let src = BUF + 0x40 + (r.next() % 8) as u32;
-            let dst = if r.next() % 3 == 0 { src + (r.next() % 48) as u32 - 16 } else { BUF + 0x1000 + (r.next() % 8) as u32 };
+            let dst = if r.next().is_multiple_of(3) { src + (r.next() % 48) as u32 - 16 } else { BUF + 0x1000 + (r.next() % 8) as u32 };
             let data: Vec<u8> = (0..0x1800).map(|_| r.next() as u8).collect();
             r.cpu.mem_mut().write_bytes(BUF, &data);
             match r.call(c, [dst, src, n, 0]) {
@@ -1135,130 +1259,4 @@ mod tests {
         assert_eq!(b.call_u32("___signbitf", &[(-0.0f32).to_bits()]), 1);
         assert_eq!(b.call_u32("___signbitf", &[1.0f32.to_bits()]), 0);
     }
-}
-
-fn lrintf(m: &mut Machine) {
-    let (v,): (f32,) = m.args();
-    let r = v.round_ties_even();
-    m.ret_i32(r as i32);
-}
-
-fn lrint(m: &mut Machine) {
-    let (v,): (f64,) = m.args();
-    m.ret_i32(v.round_ties_even() as i32);
-}
-
-fn round_in_mode(x: f64, fpscr: u32) -> f64 {
-    match (fpscr >> 22) & 3 {
-        1 => x.ceil(),
-        2 => x.floor(),
-        3 => x.trunc(),
-        _ => x.round_ties_even(),
-    }
-}
-
-fn llrint(m: &mut Machine) {
-    let (v,): (f64,) = m.args();
-    let r = round_in_mode(v, m.cpu.fpscr());
-    m.ret_u64(r as i64 as u64);
-}
-
-fn llrintf(m: &mut Machine) {
-    let (v,): (f32,) = m.args();
-    let r = round_in_mode(v as f64, m.cpu.fpscr());
-    m.ret_u64(r as i64 as u64);
-}
-
-fn sinhf(m: &mut Machine) {
-    let (v,): (f32,) = m.args();
-    m.ret_f32(v.sinh());
-}
-
-fn coshf(m: &mut Machine) {
-    let (v,): (f32,) = m.args();
-    m.ret_f32(v.cosh());
-}
-
-fn tanhf(m: &mut Machine) {
-    let (v,): (f32,) = m.args();
-    m.ret_f32(v.tanh());
-}
-
-fn exp2f(m: &mut Machine) {
-    let (x,): (f32,) = m.args();
-    m.ret_f32(x.exp2());
-}
-
-fn rint(m: &mut Machine) {
-    let (x,): (f64,) = m.args();
-    m.ret_f64(x.round_ties_even());
-}
-
-fn rintf(m: &mut Machine) {
-    let (x,): (f32,) = m.args();
-    m.ret_f32(x.round_ties_even());
-}
-
-fn exp10(m: &mut Machine) {
-    let (x,): (f64,) = m.args();
-    m.ret_f64(10f64.powf(x));
-}
-
-fn exp10f(m: &mut Machine) {
-    let (x,): (f32,) = m.args();
-    m.ret_f32(10f64.powf(x as f64) as f32);
-}
-
-fn isfinited(m: &mut Machine) {
-    let (x,): (f64,) = m.args();
-    m.ret_i32(x.is_finite() as i32);
-}
-
-fn isnand(m: &mut Machine) {
-    let (x,): (f64,) = m.args();
-    m.ret_i32(x.is_nan() as i32);
-}
-
-fn isinfd(m: &mut Machine) {
-    let (x,): (f64,) = m.args();
-    m.ret_i32(x.is_infinite() as i32);
-}
-
-fn isnanf(m: &mut Machine) {
-    let (x,): (f32,) = m.args();
-    m.ret_i32(x.is_nan() as i32);
-}
-
-fn isinff(m: &mut Machine) {
-    let (x,): (f32,) = m.args();
-    m.ret_i32(x.is_infinite() as i32);
-}
-
-fn isfinitef(m: &mut Machine) {
-    let (x,): (f32,) = m.args();
-    m.ret_i32(x.is_finite() as i32);
-}
-
-fn sincos_stret(m: &mut Machine) {
-    let (dest, (x,)): (GuestPtr, (f64,)) = m.args_stret();
-    let (s, c) = x.sin_cos();
-    m.mem_mut().write_u64(dest, s.to_bits());
-    m.mem_mut().write_u64(dest + 8, c.to_bits());
-}
-
-fn sincosf_stret(m: &mut Machine) {
-    let (dest, (x,)): (GuestPtr, (f32,)) = m.args_stret();
-    let (s, c) = x.sin_cos();
-    m.mem_mut().write_u32(dest, s.to_bits());
-    m.mem_mut().write_u32(dest + 4, c.to_bits());
-}
-
-fn modff(m: &mut Machine) {
-    let (x, ip): (f32, GuestPtr) = m.args();
-    let i = x.trunc();
-    if ip != 0 {
-        m.mem_mut().write_u32(ip, i.to_bits());
-    }
-    let f = if x.is_infinite() { 0.0f32.copysign(x) } else { x - i };
-    m.ret_f32(f);
 }

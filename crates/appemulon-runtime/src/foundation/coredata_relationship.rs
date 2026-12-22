@@ -746,7 +746,7 @@ mod tests {
         b.msg(ents, "addObject:", &[song]);
         b.msg(model, "setEntities:", &[ents]);
         let home = b.call_u32("_NSHomeDirectory", &[]);
-        let home = b.to_string(home).unwrap();
+        let home = b.string_of(home).unwrap();
         let fm = b.class_msg("NSFileManager", "defaultManager", &[]);
         let dir = b.string(&format!("{home}/Documents"));
         b.msg(fm, "createDirectoryAtPath:withIntermediateDirectories:attributes:error:", &[dir, 1, 0, 0]);
@@ -833,7 +833,7 @@ mod tests {
         assert_eq!(b.msg(by, "count", &[]), 2);
 
         let home = b.call_u32("_NSHomeDirectory", &[]);
-        let home = b.to_string(home).unwrap();
+        let home = b.string_of(home).unwrap();
         let fm = b.class_msg("NSFileManager", "defaultManager", &[]);
         let dir = b.string(&format!("{home}/Documents"));
         b.msg(fm, "createDirectoryAtPath:withIntermediateDirectories:attributes:error:", &[dir, 1, 0, 0]);
@@ -843,9 +843,9 @@ mod tests {
         let v = b.string("Band");
         b.msg(a, "setPrimitiveName:", &[v]);
         let got = b.msg(a, "primitiveName", &[]);
-        assert_eq!(b.to_string(got).as_deref(), Some("Band"));
+        assert_eq!(b.string_of(got).as_deref(), Some("Band"));
         let named = get(&mut b, a, "name");
-        assert_eq!(b.to_string(named).as_deref(), Some("Band"));
+        assert_eq!(b.string_of(named).as_deref(), Some("Band"));
         let sn = b.string("Song");
         let s = b.class_msg("NSEntityDescription", "insertNewObjectForEntityForName:inManagedObjectContext:", &[sn, ctx]);
         let set = b.class_msg("NSSet", "setWithObject:", &[s]);

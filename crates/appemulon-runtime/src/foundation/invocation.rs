@@ -479,8 +479,8 @@ fn start_invoke(m: &mut Machine, this: Id, target: Id) {
     for a in inv(m, this).args.iter().skip(2) {
         let mut b = a.clone();
         b.resize(b.len().div_ceil(4).max(1) * 4, 0);
-        for c in b.chunks_exact(4) {
-            all.push(u32::from_le_bytes(c.try_into().unwrap()));
+        for c in b.as_chunks::<4>().0.iter() {
+            all.push(u32::from_le_bytes(*c));
         }
     }
     objc::retain(m, this);

@@ -453,7 +453,7 @@ fn minute_interval(m: &mut Machine) {
 
 fn set_minute_interval(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, i32) = m.args();
-    if v >= 1 && v <= 30 && 60 % v == 0 {
+    if (1..=30).contains(&v) && 60 % v == 0 {
         data(m, this).interval = v;
         sync_picker(m, this);
     }

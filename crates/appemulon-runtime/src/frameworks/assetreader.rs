@@ -54,7 +54,7 @@ struct AudioLive {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 enum Live {
-    Video(VideoLive),
+    Video(Box<VideoLive>),
     Audio(AudioLive),
 }
 
@@ -237,7 +237,7 @@ fn prepare_video(m: &mut Machine, o: Id, start: f64) -> Result<Live, String> {
     let mut video = Video::new(t, &media.file)?;
     video.seek(start)?;
     let timescale = t.timescale.max(1) as i32;
-    Ok(Live::Video(VideoLive { video, media: media.clone(), timescale, frame: Vec::new() }))
+    Ok(Live::Video(Box::new(VideoLive { video, media: media.clone(), timescale, frame: Vec::new() })))
 }
 
 fn resample(frames: &[f32], from: u32, to: u32) -> Vec<f32> {
@@ -464,7 +464,7 @@ fn next_video(m: &mut Machine, o: Id, start: f64, end: f64) -> Result<Id, String
         Ok(Some(at)) => {
             let (w, h) = (v.video.width, v.video.height);
             let mut bgra = v.frame.clone();
-            for px in bgra.chunks_exact_mut(4) {
+            for px in bgra.as_chunks_mut::<4>().0.iter_mut() {
                 px.swap(0, 2);
             }
             let pb = super::capture::new_pixel_buffer(m, &bgra, w, h);

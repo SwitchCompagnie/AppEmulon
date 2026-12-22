@@ -306,6 +306,6 @@ mod tests {
         assert_eq!(b.msg(s, "editedMask", &[]), 0);
         assert_eq!(edited_range(&mut b, s).0, NOT_FOUND);
         let r = b.msg(s, "string", &[]);
-        assert_eq!(b.to_string(r).as_deref(), Some("Jyello"));
+        assert_eq!(b.string_of(r).as_deref(), Some("Jyello"));
     }
 }

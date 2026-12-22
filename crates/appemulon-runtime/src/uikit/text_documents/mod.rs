@@ -499,7 +499,7 @@ mod tests {
     fn check_styles(b: &mut Bench, s: Id) {
         let font = attribute(b, s, "NSFont", 0);
         let name = b.msg(font, "fontName", &[]);
-        assert_eq!(b.to_string(name).as_deref(), Some("Helvetica-Bold"));
+        assert_eq!(b.string_of(name).as_deref(), Some("Helvetica-Bold"));
         assert_eq!(f32::from_bits(b.msg(font, "pointSize", &[])), 18.0);
         let color = attribute(b, s, "NSColor", 6);
         let out = b.alloc(16);
@@ -510,7 +510,7 @@ mod tests {
         assert_eq!(b.msg(underline, "integerValue", &[]), 1);
         let link = attribute(b, s, "NSLink", 10);
         let abs = b.msg(link, "absoluteString", &[]);
-        assert_eq!(b.to_string(abs).as_deref(), Some("https://example.com/x"));
+        assert_eq!(b.string_of(abs).as_deref(), Some("https://example.com/x"));
         assert_eq!(attribute(b, s, "NSLink", 2), NIL);
     }
 
@@ -525,7 +525,7 @@ mod tests {
         let (back, attrs, err) = import(&mut b, data, NIL);
         assert_eq!(err, NIL);
         let text = b.msg(back, "string", &[]);
-        assert_eq!(b.to_string(text).as_deref(), Some("Hello world"));
+        assert_eq!(b.string_of(text).as_deref(), Some("Hello world"));
         assert_eq!(b.dict_strings(attrs).get("DocumentType").map(String::as_str), Some("NSRTF"));
         check_styles(&mut b, back);
     }
@@ -542,7 +542,7 @@ mod tests {
         let (back, attrs, err) = import(&mut b, data, opts);
         assert_eq!(err, NIL);
         let text = b.msg(back, "string", &[]);
-        assert_eq!(b.to_string(text).as_deref(), Some("Hello world\n"));
+        assert_eq!(b.string_of(text).as_deref(), Some("Hello world\n"));
         let info = b.dict_strings(attrs);
         assert_eq!(info.get("DocumentType").map(String::as_str), Some("NSHTML"));
         assert_eq!(info.get("CharacterEncoding").map(String::as_str), Some("4"));
@@ -566,7 +566,7 @@ mod tests {
         let opts = options(&mut b, &[("DocumentType", ty), ("CharacterEncoding", latin)]);
         let (back, attrs, _) = import(&mut b, data, opts);
         let got = b.msg(back, "string", &[]);
-        assert_eq!(b.to_string(got).as_deref(), Some("h\u{e9}llo\nworld"));
+        assert_eq!(b.string_of(got).as_deref(), Some("h\u{e9}llo\nworld"));
         assert_eq!(b.dict_strings(attrs).get("CharacterEncoding").map(String::as_str), Some("12"));
         let font = attribute(&mut b, back, "NSFont", 0);
         assert_eq!(f32::from_bits(b.msg(font, "pointSize", &[])), 12.0);

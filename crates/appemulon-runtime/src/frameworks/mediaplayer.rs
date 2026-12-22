@@ -1155,8 +1155,8 @@ mod tests {
         let slider = b.msg(subs, "objectAtIndex:", &[0]);
         let cls = b.msg(slider, "class", &[]);
         let name = b.call_u32("_NSStringFromClass", &[cls]);
-        assert_eq!(b.to_string(name).as_deref(), Some("MPVolumeSlider"));
-        assert!(crate::objc::is_kind_of(&mut b.m, slider, "UISlider"));
+        assert_eq!(b.string_of(name).as_deref(), Some("MPVolumeSlider"));
+        assert!(crate::objc::is_kind_of(&b.m, slider, "UISlider"));
         assert_eq!(f32::from_bits(b.msg(slider, "value", &[])), super::system_volume(&b.m));
         b.msg(slider, "setValue:", &[0.25f32.to_bits()]);
         b.msg(slider, "sendActionsForControlEvents:", &[super::VALUE_CHANGED]);

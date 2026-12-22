@@ -1070,7 +1070,7 @@ fn group(int_part: &str, sep: &str, size: usize) -> String {
     let mut out = String::new();
     let len = int_part.len();
     for (i, c) in int_part.chars().enumerate() {
-        if i > 0 && (len - i) % size == 0 {
+        if i > 0 && (len - i).is_multiple_of(size) {
             out.push_str(sep);
         }
         out.push(c);
@@ -1520,13 +1520,13 @@ mod tests {
         b.msg(f, "setPositivePrefix:", &[plus]);
         let n = b.class_msg("NSNumber", "numberWithDouble:", &[0, 0x40934a00]);
         let s = b.msg(f, "stringFromNumber:", &[n]);
-        assert_eq!(b.to_string(s).as_deref(), Some("+1.234,5"));
+        assert_eq!(b.string_of(s).as_deref(), Some("+1.234,5"));
         let p = b.msg(f, "positivePrefix", &[]);
-        assert_eq!(b.to_string(p).as_deref(), Some("+"));
+        assert_eq!(b.string_of(p).as_deref(), Some("+"));
         let neg = b.msg(f, "negativePrefix", &[]);
-        assert_eq!(b.to_string(neg).as_deref(), Some("-+"));
+        assert_eq!(b.string_of(neg).as_deref(), Some("-+"));
         let sep = b.msg(f, "decimalSeparator", &[]);
-        assert_eq!(b.to_string(sep).as_deref(), Some(","));
+        assert_eq!(b.string_of(sep).as_deref(), Some(","));
         let text = b.string("2.500,25");
         let parsed = b.msg(f, "numberFromString:", &[text]);
         assert_eq!(super::super::number::number_of(&mut b.m, parsed).map(|v| v.as_f64()), Some(2500.25));

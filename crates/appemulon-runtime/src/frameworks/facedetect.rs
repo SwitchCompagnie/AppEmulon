@@ -221,7 +221,7 @@ pub fn detect(rgba: &[u8], width: usize, height: usize, min_size: f32) -> Vec<Fa
             },
         ));
     }
-    faces.sort_by(|a, b| b.0.cmp(&a.0));
+    faces.sort_by_key(|f| std::cmp::Reverse(f.0));
     faces.into_iter().map(|f| f.1).collect()
 }
 

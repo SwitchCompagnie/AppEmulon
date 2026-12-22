@@ -423,12 +423,12 @@ fn sigreturn(m: &mut Machine) {
     let mem = m.mem();
     let mask = mem.read_u32(mctx - UCONTEXT_SIZE + 4);
     let mut s = m.cpu.save();
-    for i in 0..16 {
-        s.regs[i] = mem.read_u32(mctx + MC_SS + i as u32 * 4);
+    for (i, r) in s.regs.iter_mut().enumerate().take(16) {
+        *r = mem.read_u32(mctx + MC_SS + i as u32 * 4);
     }
     s.cpsr = mem.read_u32(mctx + MC_SS + 64);
-    for i in 0..32 {
-        s.d[i] = mem.read_u64(mctx + MC_FS + i as u32 * 8);
+    for (i, d) in s.d.iter_mut().enumerate().take(32) {
+        *d = mem.read_u64(mctx + MC_FS + i as u32 * 8);
     }
     s.fpscr = mem.read_u32(mctx + MC_FS + 256);
     if s.regs[15] & 1 != 0 {

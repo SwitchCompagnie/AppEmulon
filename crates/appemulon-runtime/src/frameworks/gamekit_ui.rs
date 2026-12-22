@@ -296,7 +296,8 @@ pub struct BannerData {
 
 const BANNER_SECONDS: f64 = 3.0;
 
-fn banner_label(m: &mut Machine, parent: Id, text: Id, y: f32, w: f32, size: f32, bold: bool, color: &str) {
+fn banner_label(m: &mut Machine, parent: Id, text: Id, y: f32, w: f32, style: (f32, bool), color: &str) {
+    let (size, bold) = style;
     let l = msg_class(m, "UILabel", "alloc", &[]);
     let l = msg(m, l, "initWithFrame:", &[12f32.to_bits(), y.to_bits(), (w - 24.0).to_bits(), 20f32.to_bits()]);
     msg(m, l, "setText:", &[text]);
@@ -319,8 +320,8 @@ fn show_banner(m: &mut Machine, cls: Class, title: Id, message: Id, seconds: f64
     msg(m, v, "setBackgroundColor:", &[bg]);
     let layer = msg(m, v, "layer", &[]);
     msg(m, layer, "setCornerRadius:", &[10f32.to_bits()]);
-    banner_label(m, v, title, 8.0, w, 15.0, true, "whiteColor");
-    banner_label(m, v, message, 28.0, w, 13.0, false, "lightGrayColor");
+    banner_label(m, v, title, 8.0, w, (15.0, true), "whiteColor");
+    banner_label(m, v, message, 28.0, w, (13.0, false), "lightGrayColor");
     let app = msg_class(m, "UIApplication", "sharedApplication", &[]);
     let win = msg(m, app, "keyWindow", &[]);
     if win != NIL {
@@ -434,7 +435,8 @@ fn new_view(m: &mut Machine, parent: Id, frame: [u32; 4], color: Id) -> Id {
     v
 }
 
-fn new_label(m: &mut Machine, parent: Id, frame: [u32; 4], text: &str, size: f32, bold: bool, color: Id, align: u32) -> Id {
+fn new_label(m: &mut Machine, parent: Id, frame: [u32; 4], text: &str, style: (f32, bool), color: Id, align: u32) -> Id {
+    let (size, bold) = style;
     let l = msg_class(m, "UILabel", "alloc", &[]);
     let l = msg(m, l, "initWithFrame:", &frame);
     let s = new_autoreleased(m, text);
@@ -504,7 +506,7 @@ fn build_overlay(m: &mut Machine, panel_h: f32, title: &str) -> (Id, Id) {
     let edge = msg(m, edge, "CGColor", &[]);
     msg(m, layer, "setBorderColor:", &[edge]);
     let white = msg_class(m, "UIColor", "whiteColor", &[]);
-    new_label(m, panel, rect(PANEL_INSET, 10.0, PANEL_W - 2.0 * PANEL_INSET, 26.0), title, 18.0, true, white, 1);
+    new_label(m, panel, rect(PANEL_INSET, 10.0, PANEL_W - 2.0 * PANEL_INSET, 26.0), title, (18.0, true), white, 1);
     (overlay, panel)
 }
 
@@ -652,7 +654,7 @@ fn start_nearby(m: &mut Machine, this: Id) {
     msg(m, spinner, "startAnimating", &[]);
     let gray = msg_class(m, "UIColor", "darkGrayColor", &[]);
     let text = format!("Searching for available {}…", device_plural());
-    let status = new_label(m, list, rect(40.0, 0.0, PANEL_W - 2.0 * PANEL_INSET - 48.0, ROW_H), &text, 14.0, false, gray, 0);
+    let status = new_label(m, list, rect(40.0, 0.0, PANEL_W - 2.0 * PANEL_INSET - 48.0, ROW_H), &text, (14.0, false), gray, 0);
     panel_button(m, panel, this, 178.0, "Cancel", "_appemulonCancel:", 0);
     {
         let d = picker(m, this);
@@ -1033,14 +1035,14 @@ mod tests {
     }
 
     fn texts(b: &mut Bench, v: Id, out: &mut Vec<(String, Id)>) {
-        if crate::objc::is_kind_of(&mut b.m, v, "UIButton") {
+        if crate::objc::is_kind_of(&b.m, v, "UIButton") {
             let t = b.msg(v, "titleForState:", &[0]);
-            if let Some(s) = b.to_string(t) {
+            if let Some(s) = b.string_of(t) {
                 out.push((s, v));
             }
-        } else if crate::objc::is_kind_of(&mut b.m, v, "UILabel") {
+        } else if crate::objc::is_kind_of(&b.m, v, "UILabel") {
             let t = b.msg(v, "text", &[]);
-            if let Some(s) = b.to_string(t) {
+            if let Some(s) = b.string_of(t) {
                 out.push((s, v));
             }
         }

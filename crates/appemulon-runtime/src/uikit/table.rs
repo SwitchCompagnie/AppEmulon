@@ -1141,7 +1141,9 @@ fn indentation_level(m: &mut Machine) {
 fn set_indentation_level(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, i32) = m.args();
     ext::<Indentation>(m, this).level = v;
-    m.objc.host_mut::<ViewData>(this).map(|d| d.needs_layout = true);
+    if let Some(d) = m.objc.host_mut::<ViewData>(this) {
+        d.needs_layout = true;
+    }
 }
 
 fn indentation_width(m: &mut Machine) {
@@ -1153,7 +1155,9 @@ fn indentation_width(m: &mut Machine) {
 fn set_indentation_width(m: &mut Machine) {
     let (this, _sel, v): (Id, Sel, f32) = m.args();
     ext::<Indentation>(m, this).width = v;
-    m.objc.host_mut::<ViewData>(this).map(|d| d.needs_layout = true);
+    if let Some(d) = m.objc.host_mut::<ViewData>(this) {
+        d.needs_layout = true;
+    }
 }
 
 fn indentation_of(m: &Machine, cell: Id) -> f32 {
@@ -1591,7 +1595,9 @@ fn lazy_label(m: &mut Machine, this: Id, detail: bool) -> Id {
     } else {
         cell_data(m, this).text_label = l;
     }
-    m.objc.host_mut::<ViewData>(this).map(|d| d.needs_layout = true);
+    if let Some(d) = m.objc.host_mut::<ViewData>(this) {
+        d.needs_layout = true;
+    }
     l
 }
 
@@ -1729,7 +1735,7 @@ fn cell_draw(m: &mut Machine) {
     if let Some((g, c)) = glyph {
         crate::frameworks::cg::set_fill_rgba(m, ctx, c);
         let font = msg_class(m, "UIFont", "boldSystemFontOfSize:", &[18f32.to_bits()]);
-        super::strings::draw_text_block(m, ctx, g, font, Rect::new(b.w - 28.0, b.y, 20.0, b.h), 1, 1, true);
+        super::strings::draw_text_block(m, ctx, g, font, Rect::new(b.w - 28.0, b.y, 20.0, b.h), (1, 1), true);
     }
     if sep {
         let inset = effective_separator_inset(m, this);
@@ -1749,7 +1755,9 @@ macro_rules! cell_int {
             let (this, _sel, v): (Id, Sel, i32) = m.args();
             cell_data(m, this).$field = v;
             set_needs_display(m, this);
-            m.objc.host_mut::<ViewData>(this).map(|d| d.needs_layout = true);
+            if let Some(d) = m.objc.host_mut::<ViewData>(this) {
+                d.needs_layout = true;
+            }
         }
     };
 }
@@ -1773,7 +1781,9 @@ macro_rules! cell_obj {
                 remove_from_superview(m, old);
             }
             objc::release(m, old);
-            m.objc.host_mut::<ViewData>(this).map(|d| d.needs_layout = true);
+            if let Some(d) = m.objc.host_mut::<ViewData>(this) {
+                d.needs_layout = true;
+            }
         }
     };
 }
@@ -2320,7 +2330,7 @@ mod tests {
         let c = b.msg(t, "dequeueReusableCellWithIdentifier:", &[ident]);
         assert!(objc::is_kind_of(&b.m, c, "UITableViewCell"));
         let rid = b.msg(c, "reuseIdentifier", &[]);
-        assert_eq!(b.to_string(rid).as_deref(), Some("cell"));
+        assert_eq!(b.string_of(rid).as_deref(), Some("cell"));
         assert_eq!(b.msg(t, "indexPathsForSelectedRows", &[]), NIL);
     }
 

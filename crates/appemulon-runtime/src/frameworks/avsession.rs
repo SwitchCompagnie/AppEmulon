@@ -788,7 +788,7 @@ mod tests {
         for (sym, want) in [("_ACFacebookAudienceOnlyMe", "me"), ("_ACFacebookAudienceFriends", "friends"), ("_ACFacebookAppIdKey", "ACFacebookAppIdKey")] {
             let cell = crate::dyld::resolve_symbol(&mut b.m, sym).unwrap();
             let s = b.read_u32(cell);
-            assert_eq!(b.to_string(s).as_deref(), Some(want));
+            assert_eq!(b.string_of(s).as_deref(), Some(want));
         }
     }
 }

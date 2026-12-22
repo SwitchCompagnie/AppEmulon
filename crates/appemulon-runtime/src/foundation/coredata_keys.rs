@@ -226,7 +226,7 @@ mod tests {
         assert_eq!(b.msg(s, "indexForKey:", &[age]), 1);
         assert_eq!(b.msg(s, "fastIndexForKnownKey:", &[age]), 1);
         assert_eq!(b.msg(s, "fastIndexForKnownKey:", &[stored[2]]), 2);
-        assert_eq!(b.to_string(stored[0]).as_deref(), Some("name"));
+        assert_eq!(b.string_of(stored[0]).as_deref(), Some("name"));
         let other = b.string("zip");
         assert_eq!(b.msg(s, "indexForKey:", &[other]), NOT_FOUND);
         assert_eq!(b.msg(s, "fastIndexForKnownKey:", &[other]), NOT_FOUND);

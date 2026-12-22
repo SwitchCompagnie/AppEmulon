@@ -83,7 +83,7 @@ pub(super) fn register_value(rng: &mut Rng) -> u32 {
         }
         4 => rng.below(40),
         5 => rng.pick(&[0, 1, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff, 0xffff, 0x8000, 0x7f, 0x80, 0xff, 32, 31]),
-        6 => CODE + rng.below(0x1000) & !3,
+        6 => (CODE + rng.below(0x1000)) & !3,
         _ => rng.u32(),
     }
 }
@@ -142,8 +142,8 @@ fn random_arm_instructions_keep_their_recorded_results() {
             continue;
         }
         let mut state = rec.state();
-        for r in 0..15 {
-            state.regs[r] = register_value(&mut rng);
+        for r in state.regs.iter_mut().take(15) {
+            *r = register_value(&mut rng);
         }
         state.regs[15] = SLOT;
         state.cpsr = (0x4000_01d3 & !STATE_CPSR) | (rng.u32() & STATE_CPSR);

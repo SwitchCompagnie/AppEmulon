@@ -428,7 +428,7 @@ fn writer_can_apply(m: &mut Machine) {
         MEDIA_VIDEO if audio_only => false,
         MEDIA_VIDEO => {
             let codec = string(m, settings, "AVVideoCodecKey").unwrap_or_default();
-            let sized = number(m, settings, "AVVideoWidthKey").is_some_and(|w| w > 0.0 && w as u32 % 2 == 0) && number(m, settings, "AVVideoHeightKey").is_some_and(|h| h > 0.0 && h as u32 % 2 == 0);
+            let sized = number(m, settings, "AVVideoWidthKey").is_some_and(|w| w > 0.0 && (w as u32).is_multiple_of(2)) && number(m, settings, "AVVideoHeightKey").is_some_and(|h| h > 0.0 && (h as u32).is_multiple_of(2));
             sized && (codec == "avc1" || (codec == "jpeg" && quicktime))
         }
         MEDIA_AUDIO => {
@@ -910,7 +910,7 @@ fn encode_frame(m: &mut Machine, w: Id, i: Id, codec: Codec, pb: Id) -> Result<O
         }
         Codec::Jpeg { width, height, quality } => {
             let bgra = frame_bgra(m, pb, width, height);
-            let rgb: Vec<u8> = bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+            let rgb: Vec<u8> = bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]).collect();
             let mut out = Vec::new();
             jpeg_encoder::Encoder::new(&mut out, quality).encode(&rgb, width as u16, height as u16, jpeg_encoder::ColorType::Rgb).map_err(|e| format!("JPEG encoder: {e}"))?;
             Ok(Some((out, true)))
@@ -1014,7 +1014,7 @@ fn append_audio(m: &mut Machine, i: Id, sb: Id) -> bool {
     let buffers = coremedia::sample(m, sb).audio.clone();
     let mut data = interleave(&f, &buffers);
     if bits == 16 && src_big != big_endian {
-        for p in data.chunks_exact_mut(2) {
+        for p in data.as_chunks_mut::<2>().0.iter_mut() {
             p.swap(0, 1);
         }
     }
@@ -2191,7 +2191,7 @@ mod tests {
     }
 
     fn words(t: CmTime) -> Vec<u32> {
-        t.bytes().chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+        t.bytes().as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect()
     }
 
     fn span(s: &Segment) -> (f64, f64, f64, f64) {
@@ -2225,7 +2225,7 @@ mod tests {
             file.extend_from_slice(&body);
         }
         let home = b.call_u32("_NSHomeDirectory", &[]);
-        let home = b.to_string(home).unwrap();
+        let home = b.string_of(home).unwrap();
         let path = format!("{home}/{name}");
         let host = b.m.fs.resolve(&path).unwrap().host;
         std::fs::write(&host, &file).unwrap();
@@ -2253,7 +2253,7 @@ mod tests {
         assert_eq!(b.msg(tracks, "count", &[]), 1);
         let t = b.msg(tracks, "objectAtIndex:", &[0]);
         let media = b.msg(t, "mediaType", &[]);
-        assert_eq!(b.to_string(media).as_deref(), Some("soun"));
+        assert_eq!(b.string_of(media).as_deref(), Some("soun"));
         let mut ats: Vec<f64> = comp_track(&mut b.m, t).segments.iter().map(|s| s.at.seconds()).collect();
         ats.sort_by(f64::total_cmp);
         assert_eq!(ats, vec![0.0, 2.0]);
@@ -2286,7 +2286,7 @@ mod tests {
 
     fn writer(b: &mut Bench, name: &str, file_type: &str) -> Id {
         let home = b.call_u32("_NSHomeDirectory", &[]);
-        let home = b.to_string(home).unwrap();
+        let home = b.string_of(home).unwrap();
         let p = b.string(&format!("{home}/{name}"));
         let url = b.class_msg("NSURL", "fileURLWithPath:", &[p]);
         let t = b.string(file_type);
@@ -2323,7 +2323,7 @@ mod tests {
 
     fn host_path(b: &mut Bench, name: &str) -> std::path::PathBuf {
         let home = b.call_u32("_NSHomeDirectory", &[]);
-        let home = b.to_string(home).unwrap();
+        let home = b.string_of(home).unwrap();
         b.m.fs.resolve(&format!("{home}/{name}")).unwrap().host.to_path_buf()
     }
 

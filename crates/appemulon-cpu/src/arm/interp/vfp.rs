@@ -91,9 +91,9 @@ pub fn to_int(fp: &mut Fp, x: u64, f: &Fmt, round: Round, scale: i32, signed: bo
     }
     if signed {
         let max = (1i64 << (bits - 1)) - 1;
-        fp.to_int(x, f, round, scale, -max - 1, max) as u64
+        fp.float_to_int(x, f, round, scale, -max - 1, max) as u64
     } else {
-        fp.to_uint(x, f, round, scale, (1u64 << bits) - 1)
+        fp.float_to_uint(x, f, round, scale, (1u64 << bits) - 1)
     }
 }
 
@@ -269,7 +269,7 @@ impl Interp {
             VfpOp::FromInt { double, signed, vd, vm } => {
                 let mut fp = Fp::from_fpscr(self.st.fpscr);
                 let x = self.st.s(vm as usize);
-                let v = if signed { fp.from_int(x as i32 as i64, 0, fmt(double)) } else { fp.from_uint(x as u64, 0, fmt(double)) };
+                let v = if signed { fp.int_to_float(x as i32 as i64, 0, fmt(double)) } else { fp.uint_to_float(x as u64, 0, fmt(double)) };
                 self.set_fpreg(double, vd, v);
                 self.st.fpscr |= fp.flags;
             }
@@ -286,10 +286,10 @@ impl Interp {
                 let f = fmt(double);
                 let scale = -(frac as i32);
                 let v = match (half, signed) {
-                    (true, true) => fp.from_int(raw as u16 as i16 as i64, scale, f),
-                    (true, false) => fp.from_uint(raw as u16 as u64, scale, f),
-                    (false, true) => fp.from_int(raw as u32 as i32 as i64, scale, f),
-                    (false, false) => fp.from_uint(raw as u32 as u64, scale, f),
+                    (true, true) => fp.int_to_float(raw as u16 as i16 as i64, scale, f),
+                    (true, false) => fp.uint_to_float(raw as u16 as u64, scale, f),
+                    (false, true) => fp.int_to_float(raw as u32 as i32 as i64, scale, f),
+                    (false, false) => fp.uint_to_float(raw as u32 as u64, scale, f),
                 };
                 self.set_fpreg(double, vd, v);
                 self.st.fpscr |= fp.flags;

@@ -715,7 +715,7 @@ mod tests {
     }
 
     fn strings(b: &mut Bench, arr: Id) -> Vec<String> {
-        crate::foundation::array::items_of(&mut b.m, arr).into_iter().map(|s| b.to_string(s).unwrap_or_default()).collect()
+        crate::foundation::array::items_of(&mut b.m, arr).into_iter().map(|s| b.string_of(s).unwrap_or_default()).collect()
     }
 
     #[test]
@@ -750,6 +750,6 @@ mod tests {
         assert_eq!(strings(&mut b, now), ["z", "y"]);
         assert_eq!(strings(&mut b, initial), ["x"]);
         let last = b.msg(proxy2, "lastObject", &[]);
-        assert_eq!(b.to_string(last).as_deref(), Some("y"));
+        assert_eq!(b.string_of(last).as_deref(), Some("y"));
     }
 }

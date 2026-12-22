@@ -1042,10 +1042,10 @@ mod tests {
         let x = b.string("XY");
         b.msg(storage, "replaceCharactersInRange:withString:", &[1, 1, x]);
         let text = b.msg(v, "text", &[]);
-        assert_eq!(b.to_string(text).as_deref(), Some("aXYc"));
+        assert_eq!(b.string_of(text).as_deref(), Some("aXYc"));
         let t2 = b.string("new");
         b.msg(v, "setText:", &[t2]);
         let s = b.msg(storage, "string", &[]);
-        assert_eq!(b.to_string(s).as_deref(), Some("new"));
+        assert_eq!(b.string_of(s).as_deref(), Some("new"));
     }
 }

@@ -256,7 +256,7 @@ fn stops_inside_an_it_block_keep_its_state(backend: Backend) {
 
 fn thumb_exits_report_their_cause(backend: Backend) {
     let in_it_fault: &[u16] = &[0x2800, 0xbf1c, 0x6001, 0x3001];
-    let cases: &[(&[u16], u32, RunExit, u32, Option<(bool, u64)>)] = &[
+    let cases: &[super::ExitCase<&[u16]>] = &[
         (&[0xde00], DATA, RunExit::Fault(format!("INSN_INVALID at pc {CODE:#x}")), CODE, None),
         (&[0xbe00], DATA, RunExit::Fault(format!("unexpected cpu exception 7 at pc {CODE:#x}")), CODE, None),
         (&[0xdf12], DATA, RunExit::Fault(format!("thumb svc #18 at pc {CODE:#x}")), CODE + 2, None),

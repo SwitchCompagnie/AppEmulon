@@ -56,7 +56,7 @@ fn convert_argb8888_to_rgb565(m: &mut Machine) {
     let px = read_pixels(m, &s, 4);
     let scale = |v: u8, bits: u32| ((v as u32 * ((1 << bits) - 1) + 127) / 255) as u16;
     let mut out = Vec::with_capacity(px.len() / 2);
-    for p in px.chunks_exact(4) {
+    for p in px.as_chunks::<4>().0.iter() {
         let v = (scale(p[1], 5) << 11) | (scale(p[2], 6) << 5) | scale(p[3], 5);
         out.extend_from_slice(&v.to_le_bytes());
     }
@@ -157,7 +157,7 @@ fn matrix_multiply_argb8888(m: &mut Machine) {
     let pre_bias: Vec<i32> = (0..4).map(|i| if pre == 0 { 0 } else { m.mem().read_u16(pre + i * 2) as i16 as i32 }).collect();
     let post_bias: Vec<i32> = (0..4).map(|i| if post == 0 { 0 } else { m.mem().read_i32(post + i * 4) }).collect();
     let mut px = read_pixels(m, &s, 4);
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0.iter_mut() {
         let input: Vec<i32> = (0..4).map(|r| p[r] as i32 + pre_bias[r]).collect();
         for c in 0..4 {
             let sum: i32 = (0..4).map(|r| input[r] * mat[r * 4 + c]).sum::<i32>() + post_bias[c];

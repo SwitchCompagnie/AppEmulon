@@ -36,9 +36,7 @@ fn webview_scroll_view(m: &mut Machine) {
 }
 
 fn webview(m: &mut Machine, this: Id) -> &mut WebViewData {
-    if !m.fw.uikit.webview_data.contains_key(&this) {
-        m.fw.uikit.webview_data.insert(this, WebViewData { delegate: NIL, loading: false, inline_media: false, media_needs_action: true, media_airplay: true, scroll: NIL });
-    }
+    m.fw.uikit.webview_data.entry(this).or_insert(WebViewData { delegate: NIL, loading: false, inline_media: false, media_needs_action: true, media_airplay: true, scroll: NIL });
     m.fw.uikit.webview_data.get_mut(&this).expect("webview")
 }
 
@@ -740,7 +738,7 @@ fn store_remove_data(m: &mut Machine) {
         let jar = store_cookies(m, this);
         let gone: Vec<Id> = match m.objc.host_mut::<CookieJar>(jar) {
             Some(j) => {
-                let (drop, keep): (Vec<(Id, f64)>, Vec<(Id, f64)>) = j.cookies.drain(..).partition(|(_, t)| *t >= from);
+                let (drop, keep): (Vec<_>, Vec<_>) = j.cookies.drain(..).partition(|(_, t)| *t >= from);
                 j.cookies = keep;
                 drop.into_iter().map(|(c, _)| c).collect()
             }

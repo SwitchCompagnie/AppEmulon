@@ -345,8 +345,8 @@ impl Interp {
                     let x = get(&m, 2, i);
                     let v = match (to_fixed, unsigned) {
                         (true, _) => to_int(&mut fp, x, &F32, Round::Zero, frac, !unsigned, 32),
-                        (false, true) => fp.from_uint(x, -frac, &F32),
-                        (false, false) => fp.from_int(x as u32 as i32 as i64, -frac, &F32),
+                        (false, true) => fp.uint_to_float(x, -frac, &F32),
+                        (false, false) => fp.int_to_float(x as u32 as i32 as i64, -frac, &F32),
                     };
                     put(&mut r, 2, i, v);
                 }
@@ -361,7 +361,7 @@ impl Interp {
                 };
                 self.set_vec(vd, q, [f(d[0]), f(d[1])]);
             }
-            NeonOp::Misc { op, size, q, vd, vm } => self.neon_misc(op, size, q, vd, vm, &mut fp, &mut qc),
+            NeonOp::Misc { op, size, q, vd, vm } => self.neon_misc(op, size, q, (vd, vm), &mut fp, &mut qc),
             NeonOp::Ext { q, vd, vn, vm, imm } => {
                 let (n, m) = (self.vec(vn, q), self.vec(vm, q));
                 let len = if q { 16 } else { 8 };

@@ -47,7 +47,7 @@ impl Asbd {
         m.mem_mut().write_bytes(p, &bytes);
     }
 
-    pub fn to_bytes(&self) -> [u8; 40] {
+    pub fn to_bytes(self) -> [u8; 40] {
         let mut out = [0u8; 40];
         out[..8].copy_from_slice(&self.rate.to_le_bytes());
         let words = [self.format, self.flags, self.bytes_per_packet, self.frames_per_packet, self.bytes_per_frame, self.channels, self.bits, 0];
@@ -283,7 +283,9 @@ pub fn caf_format(desc: &[u8]) -> Asbd {
     Asbd { rate, format, flags, bytes_per_packet: bpp, frames_per_packet: fpp, bytes_per_frame: bpf, channels: channels.max(1), bits }
 }
 
-pub fn caf_packet_table(pakt: &[u8]) -> Result<(Vec<u32>, (i64, i32, i32)), String> {
+pub type PacketTableInfo = (i64, i32, i32);
+
+pub fn caf_packet_table(pakt: &[u8]) -> Result<(Vec<u32>, PacketTableInfo), String> {
     if pakt.len() < 24 {
         return Err("AudioFile: truncated CAF packet table".into());
     }
@@ -398,7 +400,7 @@ pub(crate) fn decode_ima4(data: &[u8], channels: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len() / block * 64 * channels * 2);
     for packet in data.chunks_exact(block) {
         let mut samples = vec![[0i16; 64]; channels];
-        for (ch, chunk) in packet.chunks_exact(34).enumerate() {
+        for (ch, chunk) in packet.as_chunks::<34>().0.iter().enumerate() {
             let header = u16::from_be_bytes([chunk[0], chunk[1]]);
             let mut pred = (header & 0xff80) as i16 as i32;
             let mut idx = ((header & 0x7f) as i32).min(88);
@@ -825,7 +827,7 @@ fn caf_flags(f: &Asbd) -> u32 {
 }
 
 fn layout_to_be(layout: &[u8]) -> Vec<u8> {
-    layout.chunks_exact(4).flat_map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]).to_be_bytes()).collect()
+    layout.as_chunks::<4>().0.iter().flat_map(|w| u32::from_le_bytes(*w).to_be_bytes()).collect()
 }
 
 fn layout_channels(layout: &[u8]) -> u32 {
@@ -1422,7 +1424,10 @@ fn read_bytes(m: &mut Machine) {
     m.ret_i32(if n < want { ERR_EOF } else { 0 });
 }
 
-fn read_packets_into(m: &mut Machine, h: GuestPtr, bytes_out: GuestPtr, descs: GuestPtr, start: i64, io_packets: GuestPtr, out: GuestPtr, capacity: Option<u32>) {
+type ReadPacketsArgs = (GuestPtr, u32, GuestPtr, GuestPtr, i64, GuestPtr, GuestPtr);
+
+fn read_packets_into(m: &mut Machine, args: ReadPacketsArgs, capacity: Option<u32>) {
+    let (h, _cache, bytes_out, descs, start, io_packets, out) = args;
     let want = m.mem().read_u32(io_packets) as u64;
     let Some(f) = m.fw.audiofile.files.get(&h) else {
         m.ret_i32(ERR_BAD_PARAM);
@@ -1471,14 +1476,14 @@ fn read_packets_into(m: &mut Machine, h: GuestPtr, bytes_out: GuestPtr, descs: G
 }
 
 fn read_packets(m: &mut Machine) {
-    let (h, _cache, bytes_out, descs, start, io_packets, out): (GuestPtr, u32, GuestPtr, GuestPtr, i64, GuestPtr, GuestPtr) = m.args();
-    read_packets_into(m, h, bytes_out, descs, start, io_packets, out, None);
+    let args: ReadPacketsArgs = m.args();
+    read_packets_into(m, args, None);
 }
 
 fn read_packet_data(m: &mut Machine) {
-    let (h, _cache, io_bytes, descs, start, io_packets, out): (GuestPtr, u32, GuestPtr, GuestPtr, i64, GuestPtr, GuestPtr) = m.args();
-    let cap = m.mem().read_u32(io_bytes);
-    read_packets_into(m, h, io_bytes, descs, start, io_packets, out, Some(cap));
+    let args: ReadPacketsArgs = m.args();
+    let cap = m.mem().read_u32(args.2);
+    read_packets_into(m, args, Some(cap));
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[

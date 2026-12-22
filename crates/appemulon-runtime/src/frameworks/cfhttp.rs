@@ -417,7 +417,7 @@ fn message_add_authentication(m: &mut Machine) {
     } else {
         String::new()
     };
-    let scheme = if scheme.starts_with("kCFHTTPAuthenticationScheme") { scheme["kCFHTTPAuthenticationScheme".len()..].to_string() } else { scheme };
+    let scheme = if let Some(rest) = scheme.strip_prefix("kCFHTTPAuthenticationScheme") { rest.to_string() } else { scheme };
     if !scheme.eq_ignore_ascii_case("Basic") {
         m.crash(&format!("CFHTTPMessageAddAuthentication with the \"{scheme}\" scheme is not implemented (only Basic)"));
     }
@@ -689,177 +689,10 @@ pub fn new_response_message(m: &mut Machine, head: &crate::net::http::Head) -> I
     o
 }
 
-pub fn request_parts(m: &Machine, message: Id) -> Option<(String, Id, Vec<(String, String)>, Id)> {
+pub type RequestParts = (String, Id, Vec<(String, String)>, Id);
+
+pub fn request_parts(m: &Machine, message: Id) -> Option<RequestParts> {
     m.objc.host::<HttpMessage>(message).filter(|h| h.request).map(|h| (h.method.clone(), h.url, h.headers.clone(), h.body))
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::testbench::Bench;
-
-    const RESPONSE: &[u8] = b"HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nX-Folded: first\r\n  second\r\nSet-Thing: 1\r\nset-thing: 2\r\nContent-Length: 11\r\n\r\nhello world";
-    const REQUEST: &[u8] = b"POST /api/v1?x=1 HTTP/1.1\r\nHost: example.test:8080\r\nContent-Length: 4\r\nAccept: */*\r\n\r\nabcd";
-
-    fn head_len(raw: &[u8]) -> usize {
-        raw.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4).unwrap_or(raw.len())
-    }
-
-    fn feed(b: &mut Bench, msg: u32, raw: &[u8], seed: u64, max: u64) -> bool {
-        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
-        let mut at = 0;
-        while at < raw.len() {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            let n = (1 + (state % max) as usize).min(raw.len() - at);
-            let p = b.bytes(&raw[at..at + n]);
-            if b.call_u32("_CFHTTPMessageAppendBytes", &[msg, p, n as u32]) & 0xff == 0 {
-                return false;
-            }
-            at += n;
-            let complete = b.call_u32("_CFHTTPMessageIsHeaderComplete", &[msg]) & 0xff != 0;
-            assert_eq!(complete, at >= head_len(raw), "header completion after {at} bytes");
-        }
-        true
-    }
-
-    fn parse(b: &mut Bench, request: bool, raw: &[u8], seed: u64, max: u64) -> u32 {
-        let msg = b.call_u32("_CFHTTPMessageCreateEmpty", &[0, request as u32]);
-        assert!(feed(b, msg, raw, seed, max), "parse with seed {seed}");
-        msg
-    }
-
-    fn header(b: &mut Bench, msg: u32, name: &str) -> Option<String> {
-        let f = b.string(name);
-        let v = b.call_u32("_CFHTTPMessageCopyHeaderFieldValue", &[msg, f]);
-        b.to_string(v)
-    }
-
-    fn body(b: &mut Bench, msg: u32) -> Option<Vec<u8>> {
-        let d = b.call_u32("_CFHTTPMessageCopyBody", &[msg]);
-        b.data_bytes(d)
-    }
-
-    fn serialized(b: &mut Bench, msg: u32) -> Vec<u8> {
-        let d = b.call_u32("_CFHTTPMessageCopySerializedMessage", &[msg]);
-        b.data_bytes(d).expect("serialized message")
-    }
-
-    fn text(b: &mut Bench, f: &str, msg: u32) -> Option<String> {
-        let v = b.call_u32(f, &[msg]);
-        b.to_string(v)
-    }
-
-    #[test]
-    fn http_response_parses_in_random_chunks() {
-        let mut b = Bench::new();
-        for seed in 1..=24 {
-            let max = if seed == 24 { RESPONSE.len() as u64 } else { 1 + seed % 9 };
-            let msg = parse(&mut b, false, RESPONSE, seed, max);
-            assert_eq!(b.call_u32("_CFHTTPMessageGetResponseStatusCode", &[msg]), 404);
-            assert_eq!(text(&mut b, "_CFHTTPMessageCopyResponseStatusLine", msg).as_deref(), Some("HTTP/1.1 404 Not Found"));
-            assert_eq!(text(&mut b, "_CFHTTPMessageCopyVersion", msg).as_deref(), Some("HTTP/1.1"));
-            assert_eq!(header(&mut b, msg, "content-TYPE").as_deref(), Some("text/plain"));
-            assert_eq!(header(&mut b, msg, "X-Folded").as_deref(), Some("first second"));
-            assert_eq!(header(&mut b, msg, "Set-Thing").as_deref(), Some("1, 2"));
-            assert_eq!(header(&mut b, msg, "Missing"), None);
-            let length: usize = header(&mut b, msg, "Content-Length").expect("length").parse().expect("number");
-            let data = body(&mut b, msg).expect("body");
-            assert_eq!(data.len(), length);
-            assert_eq!(data, b"hello world");
-            let all = b.call_u32("_CFHTTPMessageCopyAllHeaderFields", &[msg]);
-            let all = b.dict_strings(all);
-            assert_eq!(all.len(), 4);
-            assert_eq!(all.get("Content-Type").map(String::as_str), Some("text/plain"));
-            let type_id = b.call_u32("_CFHTTPMessageGetTypeID", &[]);
-            assert_eq!(b.call_u32("_CFGetTypeID", &[msg]), type_id);
-        }
-    }
-
-    #[test]
-    fn http_request_parses_in_random_chunks() {
-        let mut b = Bench::new();
-        for seed in 1..=16 {
-            let msg = parse(&mut b, true, REQUEST, seed, 1 + seed % 7);
-            assert_eq!(text(&mut b, "_CFHTTPMessageCopyRequestMethod", msg).as_deref(), Some("POST"));
-            let url = b.call_u32("_CFHTTPMessageCopyRequestURL", &[msg]);
-            let abs = b.msg(url, "absoluteString", &[]);
-            assert_eq!(b.to_string(abs).as_deref(), Some("http://example.test:8080/api/v1?x=1"));
-            assert_eq!(header(&mut b, msg, "accept").as_deref(), Some("*/*"));
-            assert_eq!(body(&mut b, msg).as_deref(), Some(&b"abcd"[..]));
-            assert_eq!(text(&mut b, "_CFHTTPMessageCopyResponseStatusLine", msg), None);
-            assert_eq!(serialized(&mut b, msg), REQUEST);
-        }
-    }
-
-    #[test]
-    fn http_head_without_body_has_no_body() {
-        let mut b = Bench::new();
-        let msg = parse(&mut b, false, b"HTTP/1.0 204\r\n\r\n", 3, 4);
-        assert_eq!(b.call_u32("_CFHTTPMessageGetResponseStatusCode", &[msg]), 204);
-        assert_eq!(text(&mut b, "_CFHTTPMessageCopyResponseStatusLine", msg).as_deref(), Some("HTTP/1.0 204"));
-        assert_eq!(body(&mut b, msg), None);
-        let empty = b.call_u32("_CFHTTPMessageCreateEmpty", &[0, 0]);
-        assert_eq!(b.call_u32("_CFHTTPMessageIsHeaderComplete", &[empty]) & 0xff, 0);
-    }
-
-    #[test]
-    fn http_malformed_data_is_rejected() {
-        let mut b = Bench::new();
-        for (request, raw) in [
-            (false, &b"HTTP/1.1 abc OK\r\n\r\n"[..]),
-            (false, b"HTTX/1.1 200 OK\r\n\r\n"),
-            (false, b"HTTP/1.1 200 OK\r\nNoColon\r\n\r\n"),
-            (false, b"HTTP/1.1 200 OK\r\n folded-first\r\n\r\n"),
-            (true, b"GET /\r\n\r\n"),
-            (true, b"HTTP/1.1 200 OK\r\n\r\n"),
-            (true, b"GET / HTTP/1.1\r\nBad Name: x\r\n\r\n"),
-        ] {
-            let msg = b.call_u32("_CFHTTPMessageCreateEmpty", &[0, request as u32]);
-            assert!(!feed(&mut b, msg, raw, 5, 6), "{}", String::from_utf8_lossy(raw));
-        }
-    }
-
-    #[test]
-    fn http_response_round_trips_through_serialization() {
-        let mut b = Bench::new();
-        let reason = b.string("Created Fine");
-        let version = b.string("HTTP/1.0");
-        let msg = b.call_u32("_CFHTTPMessageCreateResponse", &[0, 201, reason, version]);
-        assert_eq!(b.call_u32("_CFHTTPMessageIsHeaderComplete", &[msg]) & 0xff, 1);
-        let (k, v) = (b.string("Location"), b.string("/things/7"));
-        b.call("_CFHTTPMessageSetHeaderFieldValue", &[msg, k, v]);
-        let data = b.data(b"{\"id\":7}");
-        b.call("_CFHTTPMessageSetBody", &[msg, data]);
-        let wire = serialized(&mut b, msg);
-        assert_eq!(wire, b"HTTP/1.0 201 Created Fine\r\nLocation: /things/7\r\n\r\n{\"id\":7}");
-        for seed in 1..=8 {
-            let back = parse(&mut b, false, &wire, seed, 5);
-            assert_eq!(b.call_u32("_CFHTTPMessageGetResponseStatusCode", &[back]), 201);
-            assert_eq!(header(&mut b, back, "location").as_deref(), Some("/things/7"));
-            assert_eq!(body(&mut b, back).as_deref(), Some(&b"{\"id\":7}"[..]));
-            assert_eq!(serialized(&mut b, back), wire);
-        }
-    }
-
-    #[test]
-    fn http_request_round_trips_through_serialization() {
-        let mut b = Bench::new();
-        let (method, text_url, version) = (b.string("PUT"), b.string("http://host.test/p/q?r=1"), b.string("HTTP/1.1"));
-        let url = b.class_msg("NSURL", "URLWithString:", &[text_url]);
-        let msg = b.call_u32("_CFHTTPMessageCreateRequest", &[0, method, url, version]);
-        let (k, v) = (b.string("Content-Length"), b.string("3"));
-        b.call("_CFHTTPMessageSetHeaderFieldValue", &[msg, k, v]);
-        let data = b.data(b"xyz");
-        b.call("_CFHTTPMessageSetBody", &[msg, data]);
-        let wire = serialized(&mut b, msg);
-        assert_eq!(wire, b"PUT /p/q?r=1 HTTP/1.1\r\nHost: host.test\r\nContent-Length: 3\r\n\r\nxyz");
-        let back = parse(&mut b, true, &wire, 11, 3);
-        assert_eq!(serialized(&mut b, back), wire);
-        let url = b.call_u32("_CFHTTPMessageCopyRequestURL", &[back]);
-        let abs = b.msg(url, "absoluteString", &[]);
-        assert_eq!(b.to_string(abs).as_deref(), Some("http://host.test/p/q?r=1"));
-    }
 }
 
 pub const FUNCTIONS: &[(&str, HostFn)] = &[
@@ -965,4 +798,173 @@ fn http_message_type_id(m: &mut Machine) {
 
 fn s_http_autoredirect(m: &mut Machine) -> GuestPtr {
     string_cell(m, "kCFStreamPropertyHTTPShouldAutoredirect")
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+
+    const RESPONSE: &[u8] = b"HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nX-Folded: first\r\n  second\r\nSet-Thing: 1\r\nset-thing: 2\r\nContent-Length: 11\r\n\r\nhello world";
+    const REQUEST: &[u8] = b"POST /api/v1?x=1 HTTP/1.1\r\nHost: example.test:8080\r\nContent-Length: 4\r\nAccept: */*\r\n\r\nabcd";
+
+    fn head_len(raw: &[u8]) -> usize {
+        raw.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4).unwrap_or(raw.len())
+    }
+
+    fn feed(b: &mut Bench, msg: u32, raw: &[u8], seed: u64, max: u64) -> bool {
+        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut at = 0;
+        while at < raw.len() {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let n = (1 + (state % max) as usize).min(raw.len() - at);
+            let p = b.bytes(&raw[at..at + n]);
+            if b.call_u32("_CFHTTPMessageAppendBytes", &[msg, p, n as u32]) & 0xff == 0 {
+                return false;
+            }
+            at += n;
+            let complete = b.call_u32("_CFHTTPMessageIsHeaderComplete", &[msg]) & 0xff != 0;
+            assert_eq!(complete, at >= head_len(raw), "header completion after {at} bytes");
+        }
+        true
+    }
+
+    fn parse(b: &mut Bench, request: bool, raw: &[u8], seed: u64, max: u64) -> u32 {
+        let msg = b.call_u32("_CFHTTPMessageCreateEmpty", &[0, request as u32]);
+        assert!(feed(b, msg, raw, seed, max), "parse with seed {seed}");
+        msg
+    }
+
+    fn header(b: &mut Bench, msg: u32, name: &str) -> Option<String> {
+        let f = b.string(name);
+        let v = b.call_u32("_CFHTTPMessageCopyHeaderFieldValue", &[msg, f]);
+        b.string_of(v)
+    }
+
+    fn body(b: &mut Bench, msg: u32) -> Option<Vec<u8>> {
+        let d = b.call_u32("_CFHTTPMessageCopyBody", &[msg]);
+        b.data_bytes(d)
+    }
+
+    fn serialized(b: &mut Bench, msg: u32) -> Vec<u8> {
+        let d = b.call_u32("_CFHTTPMessageCopySerializedMessage", &[msg]);
+        b.data_bytes(d).expect("serialized message")
+    }
+
+    fn text(b: &mut Bench, f: &str, msg: u32) -> Option<String> {
+        let v = b.call_u32(f, &[msg]);
+        b.string_of(v)
+    }
+
+    #[test]
+    fn http_response_parses_in_random_chunks() {
+        let mut b = Bench::new();
+        for seed in 1..=24 {
+            let max = if seed == 24 { RESPONSE.len() as u64 } else { 1 + seed % 9 };
+            let msg = parse(&mut b, false, RESPONSE, seed, max);
+            assert_eq!(b.call_u32("_CFHTTPMessageGetResponseStatusCode", &[msg]), 404);
+            assert_eq!(text(&mut b, "_CFHTTPMessageCopyResponseStatusLine", msg).as_deref(), Some("HTTP/1.1 404 Not Found"));
+            assert_eq!(text(&mut b, "_CFHTTPMessageCopyVersion", msg).as_deref(), Some("HTTP/1.1"));
+            assert_eq!(header(&mut b, msg, "content-TYPE").as_deref(), Some("text/plain"));
+            assert_eq!(header(&mut b, msg, "X-Folded").as_deref(), Some("first second"));
+            assert_eq!(header(&mut b, msg, "Set-Thing").as_deref(), Some("1, 2"));
+            assert_eq!(header(&mut b, msg, "Missing"), None);
+            let length: usize = header(&mut b, msg, "Content-Length").expect("length").parse().expect("number");
+            let data = body(&mut b, msg).expect("body");
+            assert_eq!(data.len(), length);
+            assert_eq!(data, b"hello world");
+            let all = b.call_u32("_CFHTTPMessageCopyAllHeaderFields", &[msg]);
+            let all = b.dict_strings(all);
+            assert_eq!(all.len(), 4);
+            assert_eq!(all.get("Content-Type").map(String::as_str), Some("text/plain"));
+            let type_id = b.call_u32("_CFHTTPMessageGetTypeID", &[]);
+            assert_eq!(b.call_u32("_CFGetTypeID", &[msg]), type_id);
+        }
+    }
+
+    #[test]
+    fn http_request_parses_in_random_chunks() {
+        let mut b = Bench::new();
+        for seed in 1..=16 {
+            let msg = parse(&mut b, true, REQUEST, seed, 1 + seed % 7);
+            assert_eq!(text(&mut b, "_CFHTTPMessageCopyRequestMethod", msg).as_deref(), Some("POST"));
+            let url = b.call_u32("_CFHTTPMessageCopyRequestURL", &[msg]);
+            let abs = b.msg(url, "absoluteString", &[]);
+            assert_eq!(b.string_of(abs).as_deref(), Some("http://example.test:8080/api/v1?x=1"));
+            assert_eq!(header(&mut b, msg, "accept").as_deref(), Some("*/*"));
+            assert_eq!(body(&mut b, msg).as_deref(), Some(&b"abcd"[..]));
+            assert_eq!(text(&mut b, "_CFHTTPMessageCopyResponseStatusLine", msg), None);
+            assert_eq!(serialized(&mut b, msg), REQUEST);
+        }
+    }
+
+    #[test]
+    fn http_head_without_body_has_no_body() {
+        let mut b = Bench::new();
+        let msg = parse(&mut b, false, b"HTTP/1.0 204\r\n\r\n", 3, 4);
+        assert_eq!(b.call_u32("_CFHTTPMessageGetResponseStatusCode", &[msg]), 204);
+        assert_eq!(text(&mut b, "_CFHTTPMessageCopyResponseStatusLine", msg).as_deref(), Some("HTTP/1.0 204"));
+        assert_eq!(body(&mut b, msg), None);
+        let empty = b.call_u32("_CFHTTPMessageCreateEmpty", &[0, 0]);
+        assert_eq!(b.call_u32("_CFHTTPMessageIsHeaderComplete", &[empty]) & 0xff, 0);
+    }
+
+    #[test]
+    fn http_malformed_data_is_rejected() {
+        let mut b = Bench::new();
+        for (request, raw) in [
+            (false, &b"HTTP/1.1 abc OK\r\n\r\n"[..]),
+            (false, b"HTTX/1.1 200 OK\r\n\r\n"),
+            (false, b"HTTP/1.1 200 OK\r\nNoColon\r\n\r\n"),
+            (false, b"HTTP/1.1 200 OK\r\n folded-first\r\n\r\n"),
+            (true, b"GET /\r\n\r\n"),
+            (true, b"HTTP/1.1 200 OK\r\n\r\n"),
+            (true, b"GET / HTTP/1.1\r\nBad Name: x\r\n\r\n"),
+        ] {
+            let msg = b.call_u32("_CFHTTPMessageCreateEmpty", &[0, request as u32]);
+            assert!(!feed(&mut b, msg, raw, 5, 6), "{}", String::from_utf8_lossy(raw));
+        }
+    }
+
+    #[test]
+    fn http_response_round_trips_through_serialization() {
+        let mut b = Bench::new();
+        let reason = b.string("Created Fine");
+        let version = b.string("HTTP/1.0");
+        let msg = b.call_u32("_CFHTTPMessageCreateResponse", &[0, 201, reason, version]);
+        assert_eq!(b.call_u32("_CFHTTPMessageIsHeaderComplete", &[msg]) & 0xff, 1);
+        let (k, v) = (b.string("Location"), b.string("/things/7"));
+        b.call("_CFHTTPMessageSetHeaderFieldValue", &[msg, k, v]);
+        let data = b.data(b"{\"id\":7}");
+        b.call("_CFHTTPMessageSetBody", &[msg, data]);
+        let wire = serialized(&mut b, msg);
+        assert_eq!(wire, b"HTTP/1.0 201 Created Fine\r\nLocation: /things/7\r\n\r\n{\"id\":7}");
+        for seed in 1..=8 {
+            let back = parse(&mut b, false, &wire, seed, 5);
+            assert_eq!(b.call_u32("_CFHTTPMessageGetResponseStatusCode", &[back]), 201);
+            assert_eq!(header(&mut b, back, "location").as_deref(), Some("/things/7"));
+            assert_eq!(body(&mut b, back).as_deref(), Some(&b"{\"id\":7}"[..]));
+            assert_eq!(serialized(&mut b, back), wire);
+        }
+    }
+
+    #[test]
+    fn http_request_round_trips_through_serialization() {
+        let mut b = Bench::new();
+        let (method, text_url, version) = (b.string("PUT"), b.string("http://host.test/p/q?r=1"), b.string("HTTP/1.1"));
+        let url = b.class_msg("NSURL", "URLWithString:", &[text_url]);
+        let msg = b.call_u32("_CFHTTPMessageCreateRequest", &[0, method, url, version]);
+        let (k, v) = (b.string("Content-Length"), b.string("3"));
+        b.call("_CFHTTPMessageSetHeaderFieldValue", &[msg, k, v]);
+        let data = b.data(b"xyz");
+        b.call("_CFHTTPMessageSetBody", &[msg, data]);
+        let wire = serialized(&mut b, msg);
+        assert_eq!(wire, b"PUT /p/q?r=1 HTTP/1.1\r\nHost: host.test\r\nContent-Length: 3\r\n\r\nxyz");
+        let back = parse(&mut b, true, &wire, 11, 3);
+        assert_eq!(serialized(&mut b, back), wire);
+        let url = b.call_u32("_CFHTTPMessageCopyRequestURL", &[back]);
+        let abs = b.msg(url, "absoluteString", &[]);
+        assert_eq!(b.string_of(abs).as_deref(), Some("http://host.test/p/q?r=1"));
+    }
 }

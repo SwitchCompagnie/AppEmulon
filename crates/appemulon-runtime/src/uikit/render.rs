@@ -185,7 +185,7 @@ fn draw_gradient(m: &mut Machine, ctx: Id, gr: &super::layer::Gradient, b: Rect)
 fn draw_gl(m: &mut Machine, ctx: Id, layer: Id, b: Rect) {
     let Some((mut rgba, w, h)) = super::compositor::gl_layer_pixels(m, layer) else { return };
     let opaque = m.objc.host::<LayerData>(layer).is_some_and(|l| l.opaque);
-    for p in rgba.chunks_exact_mut(4) {
+    for p in rgba.as_chunks_mut::<4>().0.iter_mut() {
         let a = p[3] as u32;
         if opaque {
             p[3] = 255;

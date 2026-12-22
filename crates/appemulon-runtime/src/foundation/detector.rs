@@ -532,7 +532,9 @@ fn resolve(day: Option<Day>, time: Option<(u32, u32, u32)>, now: f64, offset: i3
     Some(local - offset as f64)
 }
 
-fn date_at(toks: &[Token], i: usize) -> Option<(usize, Option<Day>, Option<(u32, u32, u32)>)> {
+type DateMatch = (usize, Option<Day>, Option<(u32, u32, u32)>);
+
+fn date_at(toks: &[Token], i: usize) -> Option<DateMatch> {
     if let Some((j, day)) = day_at(toks, i) {
         let k = if punct(toks, j, ',') { j + 1 } else { j };
         if let Some((l, t)) = time_at(toks, k, true) {

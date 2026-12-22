@@ -527,15 +527,15 @@ mod tests {
         assert_eq!(b.msg(found, "count", &[]), 1);
         let c = b.msg(found, "objectAtIndex:", &[0]);
         let name = b.msg(c, "givenName", &[]);
-        assert_eq!(b.to_string(name).as_deref(), Some("Ada"));
+        assert_eq!(b.string_of(name).as_deref(), Some("Ada"));
         let nums = b.msg(c, "phoneNumbers", &[]);
         assert_eq!(b.msg(nums, "count", &[]), 1);
         let lv = b.msg(nums, "objectAtIndex:", &[0]);
         let l = b.msg(lv, "label", &[]);
-        assert_eq!(b.to_string(l).as_deref(), Some("_$!<Mobile>!$_"));
+        assert_eq!(b.string_of(l).as_deref(), Some("_$!<Mobile>!$_"));
         let v = b.msg(lv, "value", &[]);
         let s = b.msg(v, "stringValue", &[]);
-        assert_eq!(b.to_string(s).as_deref(), Some("555-0100"));
+        assert_eq!(b.string_of(s).as_deref(), Some("555-0100"));
         let family = b.string("familyName");
         assert_eq!(b.msg(c, "isKeyAvailable:", &[family]) & 0xff, 0);
     }

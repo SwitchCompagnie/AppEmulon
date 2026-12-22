@@ -985,7 +985,8 @@ fn disable_client_state(m: &mut Machine) {
     client_state(m, false)
 }
 
-fn make_array(m: &mut Machine, size: i32, ty: u32, stride: i32, ptr: GuestPtr, sizes: &[i32], types: &[u32], normalized: bool) -> Option<Attrib> {
+fn make_array(m: &mut Machine, size: i32, ty: u32, stride: i32, ptr: GuestPtr, allowed: (&[i32], &[u32]), normalized: bool) -> Option<Attrib> {
+    let (sizes, types) = allowed;
     if !require_context(m) {
         return None;
     }
@@ -1008,7 +1009,7 @@ fn keep_enabled(old: &Attrib, mut a: Attrib) -> Attrib {
 
 fn vertex_pointer(m: &mut Machine) {
     let (size, ty, stride, ptr): (i32, u32, i32, GuestPtr) = m.args();
-    if let Some(a) = make_array(m, size, ty, stride, ptr, &[2, 3, 4], &[gl::BYTE, gl::SHORT, gl::FIXED, gl::FLOAT], false) {
+    if let Some(a) = make_array(m, size, ty, stride, ptr, (&[2, 3, 4], &[gl::BYTE, gl::SHORT, gl::FIXED, gl::FLOAT]), false) {
         let s = st(m);
         s.vertex_arr = keep_enabled(&s.vertex_arr, a);
     }
@@ -1016,7 +1017,7 @@ fn vertex_pointer(m: &mut Machine) {
 
 fn color_pointer(m: &mut Machine) {
     let (size, ty, stride, ptr): (i32, u32, i32, GuestPtr) = m.args();
-    if let Some(a) = make_array(m, size, ty, stride, ptr, &[4], &[gl::UNSIGNED_BYTE, gl::FIXED, gl::FLOAT], true) {
+    if let Some(a) = make_array(m, size, ty, stride, ptr, (&[4], &[gl::UNSIGNED_BYTE, gl::FIXED, gl::FLOAT]), true) {
         let s = st(m);
         s.color_arr = keep_enabled(&s.color_arr, a);
     }
@@ -1024,7 +1025,7 @@ fn color_pointer(m: &mut Machine) {
 
 fn matrix_index_pointer(m: &mut Machine) {
     let (size, ty, stride, ptr): (i32, u32, i32, GuestPtr) = m.args();
-    if let Some(a) = make_array(m, size, ty, stride, ptr, &[1, 2, 3, 4], &[gl::UNSIGNED_BYTE], false) {
+    if let Some(a) = make_array(m, size, ty, stride, ptr, (&[1, 2, 3, 4], &[gl::UNSIGNED_BYTE]), false) {
         let s = st(m);
         s.midx_arr = keep_enabled(&s.midx_arr, a);
     }
@@ -1032,7 +1033,7 @@ fn matrix_index_pointer(m: &mut Machine) {
 
 fn weight_pointer(m: &mut Machine) {
     let (size, ty, stride, ptr): (i32, u32, i32, GuestPtr) = m.args();
-    if let Some(a) = make_array(m, size, ty, stride, ptr, &[1, 2, 3, 4], &[gl::FIXED, gl::FLOAT], false) {
+    if let Some(a) = make_array(m, size, ty, stride, ptr, (&[1, 2, 3, 4], &[gl::FIXED, gl::FLOAT]), false) {
         let s = st(m);
         s.weight_arr = keep_enabled(&s.weight_arr, a);
     }
@@ -1074,7 +1075,7 @@ fn draw_texsv(m: &mut Machine) {
 
 fn normal_pointer(m: &mut Machine) {
     let (ty, stride, ptr): (u32, i32, GuestPtr) = m.args();
-    if let Some(a) = make_array(m, 3, ty, stride, ptr, &[3], &[gl::BYTE, gl::SHORT, gl::FIXED, gl::FLOAT], true) {
+    if let Some(a) = make_array(m, 3, ty, stride, ptr, (&[3], &[gl::BYTE, gl::SHORT, gl::FIXED, gl::FLOAT]), true) {
         let s = st(m);
         s.normal_arr = keep_enabled(&s.normal_arr, a);
     }
@@ -1082,7 +1083,7 @@ fn normal_pointer(m: &mut Machine) {
 
 fn tex_coord_pointer(m: &mut Machine) {
     let (size, ty, stride, ptr): (i32, u32, i32, GuestPtr) = m.args();
-    if let Some(a) = make_array(m, size, ty, stride, ptr, &[2, 3, 4], &[gl::BYTE, gl::SHORT, gl::FIXED, gl::FLOAT], false) {
+    if let Some(a) = make_array(m, size, ty, stride, ptr, (&[2, 3, 4], &[gl::BYTE, gl::SHORT, gl::FIXED, gl::FLOAT]), false) {
         let s = st(m);
         let cu = s.client_unit;
         s.tex_arr[cu] = keep_enabled(&s.tex_arr[cu], a);
@@ -1091,7 +1092,7 @@ fn tex_coord_pointer(m: &mut Machine) {
 
 fn point_size_pointer(m: &mut Machine) {
     let (ty, stride, ptr): (u32, i32, GuestPtr) = m.args();
-    if let Some(a) = make_array(m, 1, ty, stride, ptr, &[1], &[gl::FIXED, gl::FLOAT], false) {
+    if let Some(a) = make_array(m, 1, ty, stride, ptr, (&[1], &[gl::FIXED, gl::FLOAT]), false) {
         let s = st(m);
         s.psize_arr = keep_enabled(&s.psize_arr, a);
     }
@@ -1729,9 +1730,7 @@ fn tex_envxv(m: &mut Machine) {
 
 fn tex_env_values(m: &mut Machine, target: u32, pname: u32) -> Option<(Vec<f32>, bool)> {
     let unit = m.fw.gles.active_unit;
-    let Some(e) = ctx(m).map(|c| c.env[unit]) else {
-        return None;
-    };
+    let e = ctx(m).map(|c| c.env[unit])?;
     if target == CAP_POINT_SPRITE && pname == COORD_REPLACE {
         return Some((vec![e.coord_replace as i32 as f32], false));
     }

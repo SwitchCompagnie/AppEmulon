@@ -1396,14 +1396,14 @@ mod tests {
         let t = b.string("Stadium");
         let loc = b.class_msg("EKStructuredLocation", "locationWithTitle:", &[t]);
         let got = b.msg(loc, "title", &[]);
-        assert_eq!(b.to_string(got).as_deref(), Some("Stadium"));
+        assert_eq!(b.string_of(got).as_deref(), Some("Stadium"));
         let a = b.class_msg("EKAlarm", "alarmWithRelativeOffset:", &[0, 0]);
         b.msg(a, "setStructuredLocation:", &[loc]);
         b.msg(a, "setProximity:", &[1]);
         let copy = b.msg(a, "structuredLocation", &[]);
         assert_ne!(copy, 0);
         let got = b.msg(copy, "title", &[]);
-        assert_eq!(b.to_string(got).as_deref(), Some("Stadium"));
+        assert_eq!(b.string_of(got).as_deref(), Some("Stadium"));
         assert_eq!(b.msg(a, "proximity", &[]), 1);
     }
 

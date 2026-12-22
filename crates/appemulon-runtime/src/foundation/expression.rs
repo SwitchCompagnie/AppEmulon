@@ -739,10 +739,10 @@ mod tests {
         let e = format(&mut b, "2 ** 3 ** 2");
         assert_eq!(value(&mut b, e), 512.0);
         let d = b.msg(e, "description", &[]);
-        assert_eq!(b.to_string(d).as_deref(), Some("2 ** (3 ** 2)"));
+        assert_eq!(b.string_of(d).as_deref(), Some("2 ** (3 ** 2)"));
         assert_eq!(b.msg(e, "expressionType", &[]), 4);
         let f = b.msg(e, "function", &[]);
-        assert_eq!(b.to_string(f).as_deref(), Some("raise:toPower:"));
+        assert_eq!(b.string_of(f).as_deref(), Some("raise:toPower:"));
         let args = b.msg(e, "arguments", &[]);
         assert_eq!(b.msg(args, "count", &[]), 2);
     }

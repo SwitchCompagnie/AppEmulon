@@ -163,7 +163,7 @@ impl ArmState {
 
     pub fn s(&self, n: usize) -> u32 {
         let d = self.d[n / 2];
-        if n % 2 == 0 {
+        if n.is_multiple_of(2) {
             d as u32
         } else {
             (d >> 32) as u32
@@ -172,7 +172,7 @@ impl ArmState {
 
     pub fn set_s(&mut self, n: usize, v: u32) {
         let d = &mut self.d[n / 2];
-        *d = if n % 2 == 0 { (*d & !0xffff_ffff) | v as u64 } else { (*d & 0xffff_ffff) | (v as u64) << 32 };
+        *d = if n.is_multiple_of(2) { (*d & !0xffff_ffff) | v as u64 } else { (*d & 0xffff_ffff) | (v as u64) << 32 };
     }
 
     pub fn in_it_block(&self) -> bool {

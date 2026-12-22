@@ -136,9 +136,12 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     bincode::serde::decode_from_slice(bytes, config()).map(|(v, _)| v).map_err(|e| e.to_string())
 }
 
+type SaveFn = fn(&dyn Any) -> Result<Vec<u8>, String>;
+type LoadFn = fn(&[u8]) -> Result<Box<dyn Any>, String>;
+
 pub struct HostKind {
-    save: fn(&dyn Any) -> Result<Vec<u8>, String>,
-    load: fn(&[u8]) -> Result<Box<dyn Any>, String>,
+    save: SaveFn,
+    load: LoadFn,
 }
 
 fn save_any<T: Any + Serialize>(v: &dyn Any) -> Result<Vec<u8>, String> {
@@ -319,10 +322,10 @@ fn reopen(o: OpenFile) -> Result<std::fs::File, String> {
 }
 
 fn describe(f: &std::fs::File) -> Result<OpenFile, String> {
-    use std::io::{Seek, SeekFrom};
+    use std::io::Seek;
     let path = file_path(f)?;
     let mut r = f;
-    let pos = r.seek(SeekFrom::Current(0)).map_err(|e| e.to_string())?;
+    let pos = r.stream_position().map_err(|e| e.to_string())?;
     Ok(OpenFile { path, pos })
 }
 
@@ -505,6 +508,23 @@ pub mod time_zone {
     }
 }
 
+#[macro_export]
+macro_rules! unsaveable {
+    ($t:ty, $why:expr) => {
+        impl serde::Serialize for $t {
+            fn serialize<S: serde::Serializer>(&self, _s: S) -> Result<S::Ok, S::Error> {
+                Err(<S::Error as serde::ser::Error>::custom($why))
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $t {
+            fn deserialize<D: serde::Deserializer<'de>>(_d: D) -> Result<Self, D::Error> {
+                Err(<D::Error as serde::de::Error>::custom($why))
+            }
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -539,21 +559,4 @@ mod tests {
         let third: Holder = decode(&again).unwrap();
         assert_eq!(third.boxed.take::<Sample>().ok(), Some(Sample { a: 7, b: "x".into() }));
     }
-}
-
-#[macro_export]
-macro_rules! unsaveable {
-    ($t:ty, $why:expr) => {
-        impl serde::Serialize for $t {
-            fn serialize<S: serde::Serializer>(&self, _s: S) -> Result<S::Ok, S::Error> {
-                Err(<S::Error as serde::ser::Error>::custom($why))
-            }
-        }
-
-        impl<'de> serde::Deserialize<'de> for $t {
-            fn deserialize<D: serde::Deserializer<'de>>(_d: D) -> Result<Self, D::Error> {
-                Err(<D::Error as serde::de::Error>::custom($why))
-            }
-        }
-    };
 }

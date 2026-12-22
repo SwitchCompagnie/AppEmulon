@@ -529,7 +529,7 @@ mod tests {
         let u = b.class_msg("NSKeyedUnarchiver", "alloc", &[]);
         let u = b.msg(u, "initForReadingWithData:", &[out]);
         let back = b.msg(u, "decodeObjectForKey:", &[k]);
-        assert_eq!(b.to_string(back).as_deref(), Some("hello"));
+        assert_eq!(b.string_of(back).as_deref(), Some("hello"));
     }
 
     #[test]
@@ -552,7 +552,7 @@ mod tests {
         let u = b.class_msg("NSKeyedUnarchiver", "alloc", &[]);
         let u = b.msg(u, "initForReadingWithData:", &[out]);
         let back = b.msg(u, "decodeObject", &[]);
-        assert_eq!(b.to_string(back).as_deref(), Some("hello"));
+        assert_eq!(b.string_of(back).as_deref(), Some("hello"));
         let slot = b.alloc(8);
         b.msg(u, "decodeValueOfObjCType:at:", &[int_type, slot]);
         assert_eq!(b.read_u32(slot) as i32, -42);
@@ -587,7 +587,7 @@ mod tests {
         let cls = b.call_u32("_objc_getClass", &[name]);
         let back = b.msg(u, "decodeObjectOfClass:forKey:", &[cls, k_url]);
         let abs = b.msg(back, "absoluteString", &[]);
-        assert_eq!(b.to_string(abs).as_deref(), Some("https://example.com/a"));
+        assert_eq!(b.string_of(abs).as_deref(), Some("https://example.com/a"));
         let dest = b.alloc(16);
         let name = b.cstr("decodeUIEdgeInsetsForKey:");
         let sel = b.call_u32("_sel_registerName", &[name]);

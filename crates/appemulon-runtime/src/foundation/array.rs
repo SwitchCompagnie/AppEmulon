@@ -1262,7 +1262,7 @@ mod tests {
         let other = b.class_msg("NSArray", "arrayWithObjects:", &[x, y, z, 0]);
         b.msg(a, "replaceObjectsInRange:withObjectsFromArray:", &[1, 2, other]);
         let n = b.msg(a, "count", &[]);
-        let got: Vec<String> = (0..n).map(|i| { let o = b.msg(a, "objectAtIndex:", &[i]); b.to_string(o).unwrap() }).collect();
+        let got: Vec<String> = (0..n).map(|i| { let o = b.msg(a, "objectAtIndex:", &[i]); b.string_of(o).unwrap() }).collect();
         assert_eq!(got, ["a", "x", "y", "z", "d"]);
     }
 

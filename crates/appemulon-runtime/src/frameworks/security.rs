@@ -216,7 +216,7 @@ fn item_result(m: &mut Machine, item: &Dictionary, data: bool, attrs: bool, want
 }
 
 fn find(m: &mut Machine, query: &Dictionary) -> Vec<usize> {
-    if let Some((_, name)) = CERTIFICATE_MATCHES.iter().find(|(k, _)| query.contains_key(*k)) {
+    if let Some((_, name)) = CERTIFICATE_MATCHES.iter().find(|(k, _)| query.contains_key(k)) {
         m.crash(&format!("SecItem: matching certificates with {name} is not implemented yet"));
     }
     if matches!(query.get("m_ItemList"), Some(v) if !matches!(v, Value::Array(a) if a.iter().all(|x| matches!(x, Value::Data(_))))) {
@@ -576,7 +576,7 @@ fn item_add(m: &mut Machine) {
     }
     let key: Dictionary = d.iter().filter(|(k, _)| k.as_str() == "class" || primary_keys(&class).contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
     let dup = items(m).iter().any(|it| {
-        primary_keys(&class).iter().all(|k| it.get(*k) == key.get(*k)) && it.get("class") == key.get("class") && flag(it, SYNC) == flag(&d, SYNC)
+        primary_keys(&class).iter().all(|k| it.get(k) == key.get(k)) && it.get("class") == key.get("class") && flag(it, SYNC) == flag(&d, SYNC)
     });
     if dup {
         m.ret_i32(ERR_DUPLICATE);

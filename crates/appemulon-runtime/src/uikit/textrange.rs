@@ -374,7 +374,7 @@ fn range_end(m: &mut Machine) {
 
 fn range_is_empty(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    let r = span(m, this).map_or(true, |(a, b)| a == b);
+    let r = span(m, this).is_none_or(|(a, b)| a == b);
     m.ret_bool(r);
 }
 

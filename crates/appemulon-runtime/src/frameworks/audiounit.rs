@@ -1640,7 +1640,7 @@ mod tests {
         let ty = get(&mut b, "type");
         assert_eq!(b.msg(ty, "unsignedIntValue", &[]), u32::from_be_bytes(*b"aumx"));
         let name = get(&mut b, "name");
-        assert_eq!(b.to_string(name).as_deref(), Some("Untitled"));
+        assert_eq!(b.string_of(name).as_deref(), Some("Untitled"));
         let data = get(&mut b, "data");
         let mut want = Vec::new();
         for w in [1u32, 2, 1, 0, 0.5f32.to_bits()] {

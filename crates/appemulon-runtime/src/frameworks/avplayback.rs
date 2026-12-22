@@ -1462,7 +1462,10 @@ fn pump_tap(m: &mut Machine, i: Id, gain: f32) {
     let Some(sound) = super::audio::mixer(m).with(voice, |v| v.sound.clone()) else { return };
     let total = (sound.frames.len() / 2) as f64;
     let target = ((item_time(m, i) + TAP_LOOKAHEAD) * rate as f64).min(total);
-    while playing && process != 0 {
+    if !playing || process == 0 {
+        return;
+    }
+    loop {
         let pos = item(m, i).tap.as_ref().map(|t| t.pos).unwrap_or(total);
         if pos >= target {
             break;
@@ -2229,7 +2232,7 @@ fn output_copy_buffer(m: &mut Machine) {
     let (seq, shown) = (d.frame_seq, d.frame_time);
     let (w, h) = d.video.as_ref().map(|v| (v.width, v.height)).unwrap_or((0, 0));
     let mut bgra = d.frame.clone();
-    for px in bgra.chunks_exact_mut(4) {
+    for px in bgra.as_chunks_mut::<4>().0.iter_mut() {
         px.swap(0, 2);
     }
     let pb = super::capture::new_pixel_buffer(m, &bgra, w, h);
@@ -2341,7 +2344,7 @@ pub fn tick(m: &mut Machine) {
                     o.last = t;
                 }
                 let b = time_bytes(t, TIMESCALE);
-                let words: Vec<u32> = b.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+                let words: Vec<u32> = b.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
                 crate::foundation::runloop::call_block_later_raw(m, block, &words, &[]);
             }
         }
@@ -2527,7 +2530,7 @@ fn texture_from_image(m: &mut Machine) {
     if bpr != w * 4 || width as u32 > w || height as u32 > h {
         m.crash("CVOpenGLESTextureCacheCreateTextureFromImage with a padded or smaller pixel buffer is not implemented");
     }
-    let name = crate::gles::tex::create_texture(m, target, internal, width, height, format, ty, base);
+    let name = crate::gles::tex::create_texture(m, target, (width, height), (internal, format, ty), base);
     let cls = objc::class_named(m, "CVOpenGLESTexture");
     let o = alloc_object(m, cls);
     m.objc.set_host(o, TextureData { name, target });
@@ -2797,8 +2800,10 @@ fn write_cmtime(m: &mut Machine, dest: GuestPtr, value: i64, timescale: i32, fla
     m.mem_mut().write_bytes(dest, &b);
 }
 
+type TimePair = (i64, i32, u32, i64, i64, i32, u32, i64);
+
 fn pick_time(m: &mut Machine, keep: std::cmp::Ordering) {
-    let (dest, (v1, t1, f1, e1, v2, t2, f2, e2)): (GuestPtr, (i64, i32, u32, i64, i64, i32, u32, i64)) = m.args_stret();
+    let (dest, (v1, t1, f1, e1, v2, t2, f2, e2)): (GuestPtr, TimePair) = m.args_stret();
     if compare_times(v1, t1, f1, v2, t2, f2) == keep.reverse() {
         write_cmtime(m, dest, v2, t2, f2, e2);
     } else {
@@ -2836,7 +2841,7 @@ fn make_rect_with_aspect_ratio(m: &mut Machine) {
 }
 
 fn time_range_make(m: &mut Machine) {
-    let (dest, (v1, t1, f1, e1, v2, t2, f2, e2)): (GuestPtr, (i64, i32, u32, i64, i64, i32, u32, i64)) = m.args_stret();
+    let (dest, (v1, t1, f1, e1, v2, t2, f2, e2)): (GuestPtr, TimePair) = m.args_stret();
     let mut b = Vec::with_capacity(48);
     for (v, t, f, e) in [(v1, t1, f1, e1), (v2, t2, f2, e2)] {
         b.extend_from_slice(&v.to_le_bytes());
@@ -3264,7 +3269,7 @@ mod tests {
     use crate::testbench::Bench;
 
     fn words(t: CmTime) -> Vec<u32> {
-        t.bytes().chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+        t.bytes().as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect()
     }
 
     #[test]
@@ -3344,7 +3349,7 @@ mod tests {
         assert_eq!(b.msg(layer, "player", &[]), p);
         assert_ne!(b.msg(vc, "contentOverlayView", &[]), 0);
         let g = b.msg(vc, "videoGravity", &[]);
-        assert_eq!(b.to_string(g).as_deref(), Some("AVLayerVideoGravityResizeAspect"));
+        assert_eq!(b.string_of(g).as_deref(), Some("AVLayerVideoGravityResizeAspect"));
         assert_eq!(b.msg(vc, "isReadyForDisplay", &[]) & 0xff, 0);
     }
 

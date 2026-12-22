@@ -1520,19 +1520,19 @@ fn rounded_rect(m: &mut Machine, p: Id, r: Rect, corners: u32, rx: f32, ry: f32)
     cg::path_push_move(m, p, r.min_x() + tl, r.min_y());
     cg::path_push_line(m, p, r.max_x() - tr, r.min_y());
     if tr > 0.0 {
-        cg::path_push_arc(m, p, r.max_x() - tr, r.min_y() + tr, tr, -pi / 2.0, 0.0, false);
+        cg::path_push_arc(m, p, (r.max_x() - tr, r.min_y() + tr), tr, -pi / 2.0, 0.0, false);
     }
     cg::path_push_line(m, p, r.max_x(), r.max_y() - br);
     if br > 0.0 {
-        cg::path_push_arc(m, p, r.max_x() - br, r.max_y() - br, br, 0.0, pi / 2.0, false);
+        cg::path_push_arc(m, p, (r.max_x() - br, r.max_y() - br), br, 0.0, pi / 2.0, false);
     }
     cg::path_push_line(m, p, r.min_x() + bl, r.max_y());
     if bl > 0.0 {
-        cg::path_push_arc(m, p, r.min_x() + bl, r.max_y() - bl, bl, pi / 2.0, pi, false);
+        cg::path_push_arc(m, p, (r.min_x() + bl, r.max_y() - bl), bl, pi / 2.0, pi, false);
     }
     cg::path_push_line(m, p, r.min_x(), r.min_y() + tl);
     if tl > 0.0 {
-        cg::path_push_arc(m, p, r.min_x() + tl, r.min_y() + tl, tl, pi, 1.5 * pi, false);
+        cg::path_push_arc(m, p, (r.min_x() + tl, r.min_y() + tl), tl, pi, 1.5 * pi, false);
     }
     cg::path_close_sub(m, p);
 }
@@ -1584,7 +1584,7 @@ fn c_bezier_arc(m: &mut Machine) {
     let (cls, _sel, center, radius, a0, a1, cw): (Class, Sel, Point, f32, f32, f32, u32) = m.args();
     let o = new_bezier(m, cls);
     let p = bpath(m, o);
-    cg::path_push_arc(m, p, center.x, center.y, radius, a0, a1, cw & 0xff == 0);
+    cg::path_push_arc(m, p, (center.x, center.y), radius, a0, a1, cw & 0xff == 0);
     let r = autorelease(m, o);
     m.ret_u32(r);
 }
@@ -1616,7 +1616,7 @@ fn b_line(m: &mut Machine) {
 fn b_arc(m: &mut Machine) {
     let (this, _sel, center, radius, a0, a1, cw): (Id, Sel, Point, f32, f32, f32, u32) = m.args();
     let p = bpath(m, this);
-    cg::path_push_arc(m, p, center.x, center.y, radius, a0, a1, cw & 0xff == 0);
+    cg::path_push_arc(m, p, (center.x, center.y), radius, a0, a1, cw & 0xff == 0);
 }
 
 fn b_curve(m: &mut Machine) {

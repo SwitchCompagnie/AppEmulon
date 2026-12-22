@@ -265,7 +265,8 @@ pub fn promote_texture(m: &mut Machine, name: u32) {
     }
 }
 
-pub unsafe fn scaled_image(m: &Machine, sub: bool, level: i32, x: i32, y: i32, w: i32, h: i32, fmt: (i32, u32, u32), pixels: *const c_void, s: i32) {
+pub unsafe fn scaled_image(m: &Machine, sub: bool, level: i32, rect: (i32, i32, i32, i32), fmt: (i32, u32, u32), pixels: *const c_void, s: i32) {
+    let (x, y, w, h) = rect;
     let (internal, format, ty) = fmt;
     let g = host_gl(m);
     if !sub {
@@ -297,7 +298,8 @@ pub fn texture_scale(m: &Machine, target: u32) -> i32 {
     m.fw.gles.textures.get(&bound_texture(m)).map(|t| t.scale.max(1)).unwrap_or(1)
 }
 
-pub fn copy_tex_image(m: &mut Machine, target: u32, level: i32, internal: u32, x: i32, y: i32, w: i32, h: i32, border: i32) -> i32 {
+pub fn copy_tex_image(m: &mut Machine, target: u32, level: i32, internal: u32, rect: (i32, i32, i32, i32), border: i32) -> i32 {
+    let (x, y, w, h) = rect;
     let rs = framebuffer_scale(m, gl::READ_FRAMEBUFFER_BINDING);
     let ts = if target != gl::TEXTURE_2D || !matches!(internal, gl::RGB | gl::RGBA) {
         1
@@ -323,7 +325,9 @@ pub fn copy_tex_image(m: &mut Machine, target: u32, level: i32, internal: u32, x
     ts
 }
 
-pub fn copy_tex_sub_image(m: &mut Machine, target: u32, level: i32, xo: i32, yo: i32, x: i32, y: i32, w: i32, h: i32) {
+pub fn copy_tex_sub_image(m: &mut Machine, target: u32, level: i32, offset: (i32, i32), rect: (i32, i32, i32, i32)) {
+    let (xo, yo) = offset;
+    let (x, y, w, h) = rect;
     let rs = framebuffer_scale(m, gl::READ_FRAMEBUFFER_BINDING);
     let ts = texture_scale(m, target);
     let g = host_gl(m);
@@ -356,7 +360,8 @@ fn pack_pixel(p: &[u8], format: u32, ty: u32, out: &mut [u8]) {
     }
 }
 
-pub fn read_pixels(m: &mut Machine, s: i32, x: i32, y: i32, w: i32, h: i32, format: u32, ty: u32, out: GuestPtr) {
+pub fn read_pixels(m: &mut Machine, s: i32, rect: (i32, i32, i32, i32), format: u32, ty: u32, out: GuestPtr) {
+    let (x, y, w, h) = rect;
     let bpp: usize = match (format, ty) {
         (gl::RGBA | gl::BGRA_EXT, gl::UNSIGNED_BYTE) => 4,
         (gl::RGB, gl::UNSIGNED_BYTE) => 3,

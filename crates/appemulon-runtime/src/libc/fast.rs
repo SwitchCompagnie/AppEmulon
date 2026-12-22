@@ -645,7 +645,7 @@ mod tests {
             };
             let owner = [0, 0, A, B][(r.next() % 4) as usize];
             let depth = if owner == 0 { 0 } else { (r.next() % 4) as u32 };
-            let me = if r.next() % 2 == 0 { A } else { B };
+            let me = if r.next().is_multiple_of(2) { A } else { B };
             let kind = (r.next() % 3) as u32;
             let state = [sig, owner, depth, kind];
             let (name, at, host) = [("lock", lock, 1), ("trylock", trylock, 2), ("unlock", unlock, 3)][(r.next() % 3) as usize];
@@ -785,7 +785,7 @@ mod tests {
                 1 => (r.next() % 20) as u32,
                 _ => (r.next() % 400) as u32,
             };
-            let spread = if r.next() % 2 == 0 { 8 } else { 1 << 20 };
+            let spread = if r.next().is_multiple_of(2) { 8 } else { 1 << 20 };
             let mut data: Vec<u8> = (0..n * size).map(|_| r.next() as u8).collect();
             if word {
                 for i in 0..n as usize {
@@ -809,7 +809,7 @@ mod tests {
             assert_eq!(r.cpu.mem().bytes(base, n * size), &model[..(n * size) as usize], "qsort n={n} size={size}");
             for _ in 0..20 {
                 let key_at = SCRATCH + 0x10_0000;
-                let probe = if n > 0 && r.next() % 2 == 0 { base + (r.next() % n as u64) as u32 * size } else { 0 };
+                let probe = if n > 0 && r.next().is_multiple_of(2) { base + (r.next() % n as u64) as u32 * size } else { 0 };
                 let key: Vec<u8> = if probe != 0 { r.cpu.mem().bytes(probe, size).to_vec() } else { (0..size).map(|_| r.next() as u8).collect() };
                 r.cpu.mem_mut().write_bytes(key_at, &key);
                 let Exit::Done(found) = r.run(bsearch, &[key_at, base, n, size, cmp]) else { panic!("bsearch fallback") };
@@ -881,7 +881,7 @@ mod tests {
             let flagged = round % 4;
             let words: Vec<u32> = (0..n).map(|_| {
                 let v = (r.next() % 1000) as u32 * 2;
-                if flagged == 0 || r.next() % flagged as u64 == 0 { v | 1 } else { v }
+                if flagged == 0 || r.next().is_multiple_of(flagged as u64) { v | 1 } else { v }
             }).collect();
             let data: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
             r.cpu.mem_mut().write_bytes(guard, &[0xAA; 0x100]);

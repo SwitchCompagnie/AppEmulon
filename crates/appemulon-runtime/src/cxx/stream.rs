@@ -3084,7 +3084,7 @@ fn wstringbuf_str(m: &mut Machine) {
         Some(Backing::Text { data, .. }) => data.clone(),
         _ => Vec::new(),
     };
-    let chars: Vec<u32> = data.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    let chars: Vec<u32> = data.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
     super::wstring::construct(m, dest, &chars);
     m.ret_u32(dest);
 }

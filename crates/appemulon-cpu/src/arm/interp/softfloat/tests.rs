@@ -40,19 +40,19 @@ fn flush_to_zero_raises_input_and_output_denormal_flags() {
 #[test]
 fn conversions_saturate_and_flag_invalid() {
     let mut s = vfp(0);
-    assert_eq!(s.to_int(0x5020_0000, &F32, Round::Zero, 0, i32::MIN as i64, i32::MAX as i64), i32::MAX as i64);
+    assert_eq!(s.float_to_int(0x5020_0000, &F32, Round::Zero, 0, i32::MIN as i64, i32::MAX as i64), i32::MAX as i64);
     assert_eq!(s.flags, IOC);
     let mut s = vfp(0);
-    assert_eq!(s.to_uint(0xbf00_0000, &F32, Round::Zero, 0, u32::MAX as u64), 0);
+    assert_eq!(s.float_to_uint(0xbf00_0000, &F32, Round::Zero, 0, u32::MAX as u64), 0);
     assert_eq!(s.flags, IXC);
     let mut s = vfp(0);
-    assert_eq!(s.to_uint(0xbfc0_0000, &F32, Round::Zero, 0, u32::MAX as u64), 0);
+    assert_eq!(s.float_to_uint(0xbfc0_0000, &F32, Round::Zero, 0, u32::MAX as u64), 0);
     assert_eq!(s.flags, IOC);
     let mut s = vfp(0);
-    assert_eq!(s.to_int(0x3fc0_0000, &F32, Round::Even, 0, i32::MIN as i64, i32::MAX as i64), 2);
+    assert_eq!(s.float_to_int(0x3fc0_0000, &F32, Round::Even, 0, i32::MIN as i64, i32::MAX as i64), 2);
     assert_eq!(s.flags, IXC);
     let mut s = vfp(0);
-    assert_eq!(s.from_int(i32::MAX as i64, 0, &F32), 0x4f00_0000);
+    assert_eq!(s.int_to_float(i32::MAX as i64, 0, &F32), 0x4f00_0000);
     assert_eq!(s.flags, IXC);
 }
 

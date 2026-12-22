@@ -51,8 +51,8 @@ fn md4(data: &[u8]) -> [u8; 16] {
     }
     msg.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_le_bytes());
     let mut st = [0x6745_2301u32, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
-    for block in msg.chunks_exact(64) {
-        let x: Vec<u32> = block.chunks_exact(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect();
+    for block in msg.as_chunks::<64>().0.iter() {
+        let x: Vec<u32> = block.as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w)).collect();
         let [mut a, mut b, mut c, mut d] = st;
         let f = |x: u32, y: u32, z: u32| (x & y) | (!x & z);
         let g = |x: u32, y: u32, z: u32| (x & y) | (x & z) | (y & z);
@@ -221,9 +221,11 @@ const BUFFER_TOO_SMALL: i32 = -4301;
 const ALIGNMENT_ERROR: i32 = -4303;
 const DECODE_ERROR: i32 = -4304;
 
+type BlockFn<const N: usize> = Box<dyn Fn(&mut [u8; N], bool)>;
+
 enum Cipher {
-    Aes(Box<dyn Fn(&mut [u8; 16], bool)>, u32, Vec<u8>),
-    Des(Box<dyn Fn(&mut [u8; 8], bool)>, u32, Vec<u8>),
+    Aes(BlockFn<16>, u32, Vec<u8>),
+    Des(BlockFn<8>, u32, Vec<u8>),
 }
 
 impl serde::Serialize for Cipher {
@@ -625,7 +627,7 @@ fn take_ready(c: &mut Cryptor, input: &[u8], last: bool) -> Result<Vec<u8>, i32>
                 let n = bs - c.pending.len() % bs;
                 c.pending.extend(std::iter::repeat_n(n as u8, n));
             }
-            if last && c.pending.len() % bs != 0 {
+            if last && !c.pending.len().is_multiple_of(bs) {
                 return Err(ALIGNMENT_ERROR);
             }
             let mut take = c.pending.len() / bs * bs;

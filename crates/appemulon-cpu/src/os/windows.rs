@@ -46,8 +46,7 @@ struct Slot {
     bits: AtomicPtr<AtomicU64>,
 }
 
-const FREE: Slot = Slot { base: AtomicUsize::new(0), len: AtomicUsize::new(0), bits: AtomicPtr::new(std::ptr::null_mut()) };
-static REGIONS: [Slot; SLOTS] = [FREE; SLOTS];
+static REGIONS: [Slot; SLOTS] = [const { Slot { base: AtomicUsize::new(0), len: AtomicUsize::new(0), bits: AtomicPtr::new(std::ptr::null_mut()) } }; SLOTS];
 static INSTALL: Once = Once::new();
 
 unsafe extern "system" fn on_fault(info: *mut ExceptionPointers) -> i32 {

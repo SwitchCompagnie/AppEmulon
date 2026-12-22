@@ -91,7 +91,7 @@ mod tests {
     fn file_urls_load_offline_with_a_plain_url_response() {
         let mut b = Bench::new();
         let home = b.call_u32("_NSHomeDirectory", &[]);
-        let home = b.to_string(home).unwrap();
+        let home = b.string_of(home).unwrap();
         let fm = b.class_msg("NSFileManager", "defaultManager", &[]);
         let dir = b.string(&format!("{home}/Documents"));
         b.msg(fm, "createDirectoryAtPath:withIntermediateDirectories:attributes:error:", &[dir, 1, 0, 0]);
@@ -108,7 +108,7 @@ mod tests {
         assert_eq!(b.msg(resp, "isKindOfClass:", &[plain]) & 0xff, 1);
         assert_eq!(b.msg(resp, "expectedContentLength", &[]), 5);
         let mime = b.msg(resp, "MIMEType", &[]);
-        assert_eq!(b.to_string(mime).as_deref(), Some("text/plain"));
+        assert_eq!(b.string_of(mime).as_deref(), Some("text/plain"));
         let (data, resp, err) = fetch(&mut b, &format!("{home}/Documents/missing.bin"));
         assert_eq!((data, resp), (0, 0));
         assert_eq!(b.msg(err, "code", &[]) as i32, super::ERR_FILE_DOES_NOT_EXIST);

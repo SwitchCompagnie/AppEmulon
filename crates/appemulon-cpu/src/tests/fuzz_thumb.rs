@@ -223,8 +223,8 @@ fn random_thumb_instructions_keep_their_recorded_results() {
         }
         let slots = sequence(&mut rng);
         let mut state = rec.state();
-        for r in 0..15 {
-            state.regs[r] = register_value(&mut rng);
+        for r in state.regs.iter_mut().take(15) {
+            *r = register_value(&mut rng);
         }
         state.regs[15] = SLOT;
         state.cpsr = (0x4000_01d3 & !STATE_CPSR) | (rng.u32() & STATE_CPSR) | CPSR_THUMB;

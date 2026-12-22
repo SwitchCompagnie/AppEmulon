@@ -460,7 +460,7 @@ pub fn grouped(n: i64) -> String {
     let digits = n.unsigned_abs().to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -599,9 +599,9 @@ mod tests {
         b.msg(parent, "resignCurrent", &[]);
         assert_eq!(b.msg(parent, "completedUnitCount", &[]), 7);
         let d = b.msg(parent, "localizedDescription", &[]);
-        assert_eq!(b.to_string(d).as_deref(), Some("70% completed"));
+        assert_eq!(b.string_of(d).as_deref(), Some("70% completed"));
         let d = b.msg(parent, "localizedAdditionalDescription", &[]);
-        assert_eq!(b.to_string(d).as_deref(), Some("7 of 10"));
+        assert_eq!(b.string_of(d).as_deref(), Some("7 of 10"));
         b.msg(parent, "cancel", &[]);
         assert_eq!(b.msg(parent, "isCancelled", &[]) & 0xff, 1);
         assert_eq!(b.class_msg("NSProgress", "currentProgress", &[]), 0);

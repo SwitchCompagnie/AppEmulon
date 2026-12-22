@@ -358,7 +358,7 @@ mod tests {
         let first = b.msg(fields, "objectAtIndex:", &[0]);
         assert!(objc::is_kind_of(&b.m, first, "UITextField"));
         let placeholder = b.msg(first, "placeholder", &[]);
-        assert_eq!(b.to_string(placeholder).as_deref(), Some("Name"));
+        assert_eq!(b.string_of(placeholder).as_deref(), Some("Name"));
         let second = b.msg(fields, "objectAtIndex:", &[1]);
         assert_eq!(b.msg(second, "placeholder", &[]), NIL);
     }

@@ -387,6 +387,6 @@ mod tests {
         let mut b = Bench::new();
         let f = b.class_msg("UIFont", "italicSystemFontOfSize:", &[14f32.to_bits()]);
         let n = b.msg(f, "fontName", &[]);
-        assert_eq!(b.to_string(n).as_deref(), Some("Helvetica-Oblique"));
+        assert_eq!(b.string_of(n).as_deref(), Some("Helvetica-Oblique"));
     }
 }

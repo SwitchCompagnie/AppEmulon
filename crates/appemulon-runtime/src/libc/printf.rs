@@ -22,7 +22,7 @@ fn pad(out: &mut Vec<u8>, body: &[u8], spec: &Spec, numeric: bool) {
     let fill = width - body.len();
     if spec.left {
         out.extend_from_slice(body);
-        out.extend(std::iter::repeat(b' ').take(fill));
+        out.extend(std::iter::repeat_n(b' ', fill));
     } else if spec.zero && numeric && spec.precision.is_none() {
         let sign_len = match body.first() {
             Some(b'-') | Some(b'+') | Some(b' ') => 1,
@@ -37,10 +37,10 @@ fn pad(out: &mut Vec<u8>, body: &[u8], spec: &Spec, numeric: bool) {
             sign_len
         };
         out.extend_from_slice(&body[..prefix_len]);
-        out.extend(std::iter::repeat(b'0').take(fill));
+        out.extend(std::iter::repeat_n(b'0', fill));
         out.extend_from_slice(&body[prefix_len..]);
     } else {
-        out.extend(std::iter::repeat(b' ').take(fill));
+        out.extend(std::iter::repeat_n(b' ', fill));
         out.extend_from_slice(body);
     }
 }

@@ -39,7 +39,7 @@ pub struct State {
     waits: HashMap<u32, (GuestPtr, u32)>,
 }
 
-pub fn type_info_shape(key: &str) -> Option<(&'static str, Vec<(&'static str, i32)>, u32)> {
+pub fn type_info_shape(key: &str) -> Option<super::except::TypeInfoShape> {
     match key {
         TI_ASSOC_SUB_STATE => Some(("si", vec![(TI_SHARED_COUNT, 0)], 0)),
         _ => None,

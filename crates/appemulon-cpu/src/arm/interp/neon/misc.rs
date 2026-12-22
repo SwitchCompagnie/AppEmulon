@@ -45,8 +45,8 @@ fn elementwise(fp: &mut Fp, op: MiscOp, size: u8, x: u64, qc: &mut bool) -> u64 
         MiscOp::Rsqrte => rsqrte_u32(x as u32) as u64,
         MiscOp::Recpef => fp.recpe(x as u32) as u64,
         MiscOp::Rsqrtef => fp.rsqrte(x as u32) as u64,
-        MiscOp::FromSigned => fp.from_int(x as u32 as i32 as i64, 0, &F32),
-        MiscOp::FromUnsigned => fp.from_uint(x, 0, &F32),
+        MiscOp::FromSigned => fp.int_to_float(x as u32 as i32 as i64, 0, &F32),
+        MiscOp::FromUnsigned => fp.uint_to_float(x, 0, &F32),
         MiscOp::ToSigned => to_int(fp, x, &F32, Round::Zero, 0, true, 32),
         _ => to_int(fp, x, &F32, Round::Zero, 0, false, 32),
     }
@@ -68,7 +68,7 @@ impl Interp {
         self.set_vec(vd, q, d);
     }
 
-    pub(super) fn neon_misc(&mut self, op: MiscOp, size: u8, q: bool, vd: u8, vm: u8, fp: &mut Fp, qc: &mut bool) {
+    pub(super) fn neon_misc(&mut self, op: MiscOp, size: u8, q: bool, (vd, vm): (u8, u8), fp: &mut Fp, qc: &mut bool) {
         let m = self.vec(vm, q);
         let c = count(size, q);
         match op {

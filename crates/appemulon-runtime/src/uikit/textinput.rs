@@ -577,7 +577,7 @@ fn field_draw(m: &mut Machine) {
                 [0.7, 0.7, 0.7, 1.0]
             };
             crate::frameworks::cg::set_fill_rgba(m, ctx, pc);
-            super::strings::draw_text_block(m, ctx, &p, font, tr, align, 1, true);
+            super::strings::draw_text_block(m, ctx, &p, font, tr, (align, 1), true);
         }
     } else {
         let c = if color == NIL { super::color::ColorData { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } } else { super::color::color_of(m, color) };
@@ -592,7 +592,7 @@ fn field_draw(m: &mut Machine) {
         } else {
             text.clone()
         };
-        super::strings::draw_text_block(m, ctx, &shown, font, tr, if size.w > tr.w { 0 } else { align }, 1, true);
+        super::strings::draw_text_block(m, ctx, &shown, font, tr, (if size.w > tr.w { 0 } else { align }, 1), true);
     }
     if editing && caret_visible(m) {
         let at = caret_of(m, this) as usize;
@@ -706,7 +706,7 @@ fn view_draw(m: &mut Machine) {
     } else {
         text
     };
-    super::strings::draw_text_block(m, ctx, &shown, font, r, align, 0, false);
+    super::strings::draw_text_block(m, ctx, &shown, font, r, (align, 0), false);
 }
 
 fn update_content_size(m: &mut Machine, v: Id) {

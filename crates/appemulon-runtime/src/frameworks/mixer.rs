@@ -288,7 +288,7 @@ impl Mixer {
         let Ok(mut s) = self.shared.lock() else {
             return Vec::new();
         };
-        let (mine, rest): (Vec<(u64, u32)>, Vec<(u64, u32)>) = std::mem::take(&mut s.consumed).into_iter().partition(|(v, _)| ids.contains(v));
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut s.consumed).into_iter().partition(|(v, _)| ids.contains(v));
         s.consumed = rest;
         mine
     }
@@ -342,11 +342,7 @@ pub fn decode_with_channels(bytes: Vec<u8>, ext: &str) -> Result<(Sound, u32), S
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(|e| format!("unsupported audio codec: {e}"))?;
     let mut frames = Vec::new();
-    loop {
-        let packet = match format.next_packet() {
-            Ok(p) => p,
-            Err(_) => break,
-        };
+    while let Ok(packet) = format.next_packet() {
         if packet.track_id() != track_id {
             continue;
         }

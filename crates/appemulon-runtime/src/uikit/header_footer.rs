@@ -358,7 +358,7 @@ mod tests {
         let v = b.msg(t, "dequeueReusableHeaderFooterViewWithIdentifier:", &[ident]);
         assert!(objc::is_kind_of(&b.m, v, "UITableViewHeaderFooterView"));
         let rid = b.msg(v, "reuseIdentifier", &[]);
-        assert_eq!(b.to_string(rid).as_deref(), Some("head"));
+        assert_eq!(b.string_of(rid).as_deref(), Some("head"));
         assert_ne!(b.msg(v, "contentView", &[]), NIL);
         let label = b.msg(v, "textLabel", &[]);
         assert_eq!(b.msg(label, "superview", &[]), b.msg(v, "contentView", &[]));

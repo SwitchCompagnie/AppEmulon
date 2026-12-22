@@ -95,7 +95,7 @@ mod tests {
         let mut b = Bench::new();
         let p = crate::dyld::resolve_symbol(&mut b.m, "_kCFErrorDomainOSStatus").expect("domain");
         let domain = b.read_u32(p);
-        assert_eq!(b.to_string(domain).as_deref(), Some("NSOSStatusErrorDomain"));
+        assert_eq!(b.string_of(domain).as_deref(), Some("NSOSStatusErrorDomain"));
         let key = b.string("k");
         let value = b.string("v");
         let info = b.class_msg("NSDictionary", "dictionaryWithObject:forKey:", &[value, key]);
@@ -105,9 +105,9 @@ mod tests {
         assert_eq!(b.call_u32("_CFGetTypeID", &[e]), error_type);
         assert_ne!(error_type, b.call_u32("_CFStringGetTypeID", &[]));
         let d = b.call_u32("_CFErrorGetDomain", &[e]);
-        assert_eq!(b.to_string(d).as_deref(), Some("NSOSStatusErrorDomain"));
+        assert_eq!(b.string_of(d).as_deref(), Some("NSOSStatusErrorDomain"));
         let copied = b.call_u32("_CFErrorCopyUserInfo", &[e]);
         let got = b.msg(copied, "objectForKey:", &[key]);
-        assert_eq!(b.to_string(got).as_deref(), Some("v"));
+        assert_eq!(b.string_of(got).as_deref(), Some("v"));
     }
 }

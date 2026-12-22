@@ -515,8 +515,10 @@ fn watchdog_stops_a_tight_loop(backend: Backend) {
     cpu.set_tick(None);
 }
 
+pub(super) type ExitCase<C> = (C, u32, RunExit, u32, Option<(bool, u64)>);
+
 fn exits_report_their_cause(backend: Backend) {
-    let cases: &[(u32, u32, RunExit, u32, Option<(bool, u64)>)] = &[
+    let cases: &[ExitCase<u32>] = &[
         (0xE7F0_00F0, DATA, RunExit::Fault(format!("INSN_INVALID at pc {CODE:#x}")), CODE, None),
         (0xE120_0070, DATA, RunExit::Fault(format!("unexpected cpu exception 7 at pc {CODE:#x}")), CODE, None),
         (0xE320_F001, DATA, RunExit::Timeout, CODE + 4, None),

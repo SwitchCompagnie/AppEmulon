@@ -541,7 +541,7 @@ fn start(m: &mut Machine, t: Id, animator: Id, interactor: Id) {
     }
 }
 
-pub fn present_custom(m: &mut Machine, presenter: Id, presented: Id, win: Id, animator: Id, interactor: Id, animated: bool, completion: GuestPtr) {
+pub fn present_custom(m: &mut Machine, presenter: Id, presented: Id, win: Id, (animator, interactor): (Id, Id), animated: bool, completion: GuestPtr) {
     let (container, frame) = new_container(m, win, presenter);
     let t = begin(m, presenter, presented, container, &[], animated, frame);
     objc::release(m, container);

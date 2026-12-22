@@ -730,9 +730,9 @@ mod tests {
         assert_eq!(b.msg(u, "canUndo", &[]) & 0xff, 1);
         assert_eq!(b.msg(u, "canRedo", &[]) & 0xff, 0);
         let title = b.msg(u, "undoMenuItemTitle", &[]);
-        assert_eq!(b.to_string(title).as_deref(), Some("Undo Typing"));
+        assert_eq!(b.string_of(title).as_deref(), Some("Undo Typing"));
         b.msg(u, "undo", &[]);
-        assert_eq!(b.to_string(s).as_deref(), Some("hello"));
+        assert_eq!(b.string_of(s).as_deref(), Some("hello"));
         assert_eq!(b.msg(u, "canUndo", &[]) & 0xff, 0);
         assert_eq!(b.msg(u, "canRedo", &[]) & 0xff, 0);
         b.msg(u, "beginUndoGrouping", &[]);
@@ -740,7 +740,7 @@ mod tests {
         b.msg(u, "registerUndoWithTarget:selector:object:", &[s, sel, empty]);
         b.msg(u, "endUndoGrouping", &[]);
         b.msg(u, "undo", &[]);
-        assert_eq!(b.to_string(s).as_deref(), Some(""));
+        assert_eq!(b.string_of(s).as_deref(), Some(""));
         assert_eq!(b.msg(u, "canRedo", &[]) & 0xff, 0);
         b.msg(u, "removeAllActions", &[]);
         assert_eq!(b.msg(u, "canUndo", &[]) & 0xff, 0);
@@ -762,7 +762,7 @@ mod tests {
         crate::foundation::runloop::run_due(&mut b.m);
         assert_eq!(b.msg(u, "canUndo", &[]) & 0xff, 1);
         b.msg(u, "undo", &[]);
-        assert_eq!(b.to_string(s).as_deref(), Some("before"));
+        assert_eq!(b.string_of(s).as_deref(), Some("before"));
     }
 
     #[test]

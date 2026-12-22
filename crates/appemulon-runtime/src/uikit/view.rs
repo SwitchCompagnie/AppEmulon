@@ -1842,7 +1842,7 @@ mod tests {
         let v = b.msg(vc, "view", &[]);
         b.msg(win, "addSubview:", &[v]);
         assert_eq!((b.read_u32(cells), b.read_u32(cells + 4)), (1, 1));
-        let r = bounds_of(&mut b.m, v);
+        let r = bounds_of(&b.m, v);
         assert_eq!((r.w, r.h), (screen.h, screen.w));
         assert_eq!(b.msg(vc, "interfaceOrientation", &[]), 3);
     }

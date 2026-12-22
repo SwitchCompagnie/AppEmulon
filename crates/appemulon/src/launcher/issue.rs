@@ -102,7 +102,7 @@ pub fn url(p: &Problem, homes: &[String], users: &[String]) -> String {
     let bundle = if p.bundle_id.is_empty() { "unknown".to_string() } else { p.bundle_id.clone() };
     let fixed = [
         ("template", TEMPLATE.to_string()),
-        ("title", clean(&shorten(&format!("[App] {} {}", p.name, p.version).trim().to_string(), 120))),
+        ("title", clean(&shorten(format!("[App] {} {}", p.name, p.version).trim(), 120))),
         ("app", clean(&shorten(&p.name, 120))),
         ("version", clean(&shorten(&version, 120))),
         ("bundle", clean(&shorten(&bundle, 160))),

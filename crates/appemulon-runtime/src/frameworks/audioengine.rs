@@ -1093,11 +1093,11 @@ fn render_player(m: &mut Machine, n: Id, frames: usize, channels: usize) -> Vec<
             node_mut(m, n).player.time += wait as i64;
             continue;
         }
-        if !cache.contains_key(&s.buffer) {
+        cache.entry(s.buffer).or_insert_with(|| {
             let src = read_channels(m, s.buffer);
             let len = buffer(m, s.buffer).length as usize;
-            cache.insert(s.buffer, remap(src, channels, len));
-        }
+            remap(src, channels, len)
+        });
         let data = &cache[&s.buffer];
         let len = buffer(m, s.buffer).length as usize;
         let take = len.saturating_sub(s.pos).min(frames - f);
@@ -1679,8 +1679,10 @@ mod tests {
     use crate::HostFn;
     use std::cell::RefCell;
 
+    type TapRecord = (i64, Vec<f32>, Vec<f32>);
+
     thread_local! {
-        static TAPPED: RefCell<Vec<(i64, Vec<f32>, Vec<f32>)>> = const { RefCell::new(Vec::new()) };
+        static TAPPED: RefCell<Vec<TapRecord>> = const { RefCell::new(Vec::new()) };
         static DONE: RefCell<u32> = const { RefCell::new(0) };
     }
 

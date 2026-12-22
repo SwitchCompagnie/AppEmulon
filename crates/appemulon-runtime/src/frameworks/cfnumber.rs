@@ -277,7 +277,7 @@ mod formatter_property_tests {
         b.call_u32("_CFNumberGetValue", &[got, 3, out]);
         assert_eq!(b.read_u32(out), 2);
         let v = b.alloc(8);
-        b.write(v, &3.14159f64.to_le_bytes());
+        b.write(v, &std::f64::consts::PI.to_le_bytes());
         let s = b.call_u32("_CFNumberFormatterCreateStringWithValue", &[0, f, 6, v]);
         assert_eq!(crate::foundation::string::to_rust(&mut b.m, s), "3.14");
     }

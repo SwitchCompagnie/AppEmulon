@@ -23,9 +23,7 @@ pub struct AlertData {
 }
 
 fn alert(m: &mut Machine, this: Id) -> &mut AlertData {
-    if !m.fw.uikit.alert_data.contains_key(&this) {
-        m.fw.uikit.alert_data.insert(this, AlertData { title: NIL, message: NIL, delegate: NIL, buttons: Vec::new(), cancel_index: -1, visible: false, style: 0, fields: Vec::new() });
-    }
+    m.fw.uikit.alert_data.entry(this).or_insert_with(|| AlertData { title: NIL, message: NIL, delegate: NIL, buttons: Vec::new(), cancel_index: -1, visible: false, style: 0, fields: Vec::new() });
     m.fw.uikit.alert_data.get_mut(&this).expect("alert")
 }
 

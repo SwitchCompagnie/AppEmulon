@@ -895,7 +895,7 @@ mod tests {
         let utf8 = "<meta charset=\"utf-8\"><p>caf\u{e9}</p>".as_bytes().to_vec();
         assert_eq!(super::decode(&utf8, None).map(|(s, e)| (s.contains("caf\u{e9}"), e)), Some((true, 4)));
         let latin = b"<p>caf\xe9 \x80</p>".to_vec();
-        assert_eq!(super::decode(&latin, None).map(|(s, e)| (s, e)), Some(("<p>caf\u{e9} \u{20ac}</p>".to_string(), 12)));
+        assert_eq!(super::decode(&latin, None), Some(("<p>caf\u{e9} \u{20ac}</p>".to_string(), 12)));
         assert!(super::decode(b"\xff\xfe", Some(4)).is_none());
     }
 }

@@ -345,7 +345,7 @@ fn pack(internal: u32, read: Readback, rgba: &[u8], texels: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(texels * bpp);
     match read {
         Readback::Unorm => {
-            for px in rgba.chunks_exact(4).take(texels) {
+            for px in rgba.as_chunks::<4>().0.iter().take(texels) {
                 match bpp {
                     1 if internal == gl::ALPHA => out.push(px[3]),
                     1 => out.push(px[0]),
@@ -358,12 +358,12 @@ fn pack(internal: u32, read: Readback, rgba: &[u8], texels: usize) -> Vec<u8> {
         }
         Readback::Float => {
             let n = bpp / 4;
-            for px in rgba.chunks_exact(16).take(texels) {
+            for px in rgba.as_chunks::<16>().0.iter().take(texels) {
                 out.extend_from_slice(&px[..n * 4]);
             }
         }
         Readback::Depth => {
-            for px in rgba.chunks_exact(16).take(texels) {
+            for px in rgba.as_chunks::<16>().0.iter().take(texels) {
                 let d = f32::from_le_bytes([px[0], px[1], px[2], px[3]]).clamp(0.0, 1.0);
                 match internal {
                     gl::DEPTH_COMPONENT32F => out.extend_from_slice(&d.to_le_bytes()),
@@ -474,7 +474,8 @@ impl Reader {
         g.DeleteFramebuffers(1, &self.fbo);
     }
 
-    unsafe fn draw_read(&self, g: &gl::Gles2, tex: u32, target: u32, face: usize, w: i32, h: i32, float: bool) -> Result<Vec<u8>, String> {
+    unsafe fn draw_read(&self, g: &gl::Gles2, tex: u32, target: u32, face: usize, size: (i32, i32), float: bool) -> Result<Vec<u8>, String> {
+        let (w, h) = size;
         if float && !self.float_ok {
             return Err("the GPU driver cannot render to float textures (GL_EXT_color_buffer_float), so a float or depth texture cannot be saved".to_string());
         }
@@ -612,7 +613,7 @@ unsafe fn capture_texture(c: &Gl, r: &Reader, name: u32) -> Result<TexObj, Strin
             g.TexParameteri(target, gl::TEXTURE_SWIZZLE_G, gl::GREEN as i32);
             g.TexParameteri(target, gl::TEXTURE_SWIZZLE_B, gl::BLUE as i32);
             g.TexParameteri(target, gl::TEXTURE_SWIZZLE_A, gl::ALPHA as i32);
-            let raw = r.draw_read(g, name, target, fi, w, h, read != Readback::Unorm)?;
+            let raw = r.draw_read(g, name, target, fi, (w, h), read != Readback::Unorm)?;
             pack(internal, read, &raw, w as usize * h as usize)
         };
         t.levels.push(TexLevel { face, level, internal: internal as i32, width: w, height: h, read, data: Bytes(data) });
@@ -709,8 +710,8 @@ unsafe fn capture_vao_state(g: &gl::Gles2) -> VaoState {
             g.GetVertexAttribiv(i, p, &mut v);
             v
         };
-        let mut ptr: *mut c_void = std::ptr::null_mut();
-        g.GetVertexAttribPointerv(i, gl::VERTEX_ATTRIB_ARRAY_POINTER, &mut ptr);
+        let ptr: *mut c_void = std::ptr::null_mut();
+        g.GetVertexAttribPointerv(i, gl::VERTEX_ATTRIB_ARRAY_POINTER, &ptr);
         attribs.push(AttribState {
             enabled: q(gl::VERTEX_ATTRIB_ARRAY_ENABLED) != 0,
             size: q(gl::VERTEX_ATTRIB_ARRAY_SIZE),

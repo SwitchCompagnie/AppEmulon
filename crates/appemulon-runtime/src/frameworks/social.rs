@@ -534,7 +534,7 @@ mod tests {
         assert_eq!(b.msg(req, "URL", &[]), url);
         let signed = b.msg(req, "signedURLRequest", &[]);
         let method = b.msg(signed, "HTTPMethod", &[]);
-        assert_eq!(b.to_string(method).as_deref(), Some("POST"));
+        assert_eq!(b.string_of(method).as_deref(), Some("POST"));
         let body = b.msg(signed, "HTTPBody", &[]);
         assert_eq!(b.data_bytes(body).as_deref(), Some(&b"screen_name=game%20dev"[..]));
         let bad = b.class_msg("TWRequest", "alloc", &[]);

@@ -65,7 +65,7 @@ mod tests {
         let ints: Vec<u8> = [3i32, -7, 10, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
         let q = b.bytes(&ints);
         b.call("__ZNSt3__16__sortIRNS_6__lessIiiEEPiEEvT0_S5_T_", &[q, q + 16, 0]);
-        let got: Vec<i32> = b.read(q, 16).chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect();
+        let got: Vec<i32> = b.read(q, 16).as_chunks::<4>().0.iter().map(|c| i32::from_le_bytes(*c)).collect();
         assert_eq!(got, vec![-7, 0, 3, 10]);
     }
 

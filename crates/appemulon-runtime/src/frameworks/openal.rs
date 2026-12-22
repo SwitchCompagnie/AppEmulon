@@ -660,18 +660,16 @@ fn al_sourcef(m: &mut Machine) {
 
 fn al_source_play(m: &mut Machine) {
     let (s,): (u32,) = m.args();
-    if let Some((stream, state)) = m.fw.openal.sources.get(&s).map(|x| (x.stream, x.state)) {
-        if let Some(v) = stream {
-            if state == AL_PAUSED {
-                mixer(m).with_stream(v, |st| st.playing = true);
-                if let Some(x) = m.fw.openal.sources.get_mut(&s) {
-                    x.state = AL_PLAYING;
-                }
-            } else {
-                start_stream(m, s);
+    if let Some((Some(v), state)) = m.fw.openal.sources.get(&s).map(|x| (x.stream, x.state)) {
+        if state == AL_PAUSED {
+            mixer(m).with_stream(v, |st| st.playing = true);
+            if let Some(x) = m.fw.openal.sources.get_mut(&s) {
+                x.state = AL_PLAYING;
             }
-            return;
+        } else {
+            start_stream(m, s);
         }
+        return;
     }
     let Some((buffer, voice)) = m.fw.openal.sources.get(&s).map(|x| (x.buffer, x.voice)) else {
         set_error(m, AL_INVALID_NAME);

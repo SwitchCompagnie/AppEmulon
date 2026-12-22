@@ -1590,7 +1590,7 @@ mod tests {
         assert_eq!(b.msg(c, "count", &[]), 1);
         let roll = b.msg(c, "firstObject", &[]);
         let title = b.msg(roll, "localizedTitle", &[]);
-        assert_eq!(b.to_string(title).as_deref(), Some("Camera Roll"));
+        assert_eq!(b.string_of(title).as_deref(), Some("Camera Roll"));
         let blk = block(&mut b);
         let g = al_group(&mut b, blk);
         assert_ne!(g, NIL);
@@ -1662,7 +1662,7 @@ mod tests {
         b.msg(mgr, "requestImageDataForAsset:options:resultHandler:", &[png_asset, opts, blk]);
         let got = calls();
         assert_eq!(b.data_bytes(got[0][0]), Some(shot.clone()));
-        assert_eq!(b.to_string(got[0][1]).as_deref(), Some("public.png"));
+        assert_eq!(b.string_of(got[0][1]).as_deref(), Some("public.png"));
 
         let g = al_group(&mut b, blk);
         assert_eq!(b.msg(g, "numberOfAssets", &[]), 2);
@@ -1690,7 +1690,7 @@ mod tests {
         assert_eq!({ let i = b.msg(rep, "fullResolutionImage", &[]); cg_size(&b, i) }, (16, 8));
         assert_eq!({ let i = b.msg(rep, "fullScreenImage", &[]); cg_size(&b, i) }, (8, 16));
         let uti = b.msg(rep, "UTI", &[]);
-        assert_eq!(b.to_string(uti).as_deref(), Some("public.jpeg"));
+        assert_eq!(b.string_of(uti).as_deref(), Some("public.jpeg"));
         let key = b.string("ALAssetPropertyAssetURL");
         let url = b.msg(jpg, "valueForProperty:", &[key]);
         let l = b.class_msg("ALAssetsLibrary", "new", &[]);
@@ -1699,7 +1699,7 @@ mod tests {
         let found = calls()[0][0];
         let found_rep = b.msg(found, "defaultRepresentation", &[]);
         let name = b.msg(found_rep, "filename", &[]);
-        assert_eq!(b.to_string(name).as_deref(), Some("b.jpg"));
+        assert_eq!(b.string_of(name).as_deref(), Some("b.jpg"));
         let urls = b.class_msg("NSArray", "arrayWithObject:", &[url]);
         let via_url = b.class_msg("PHAsset", "fetchAssetsWithALAssetURLs:options:", &[urls, NIL]);
         assert_eq!(b.msg(via_url, "count", &[]), 1);

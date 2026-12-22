@@ -1215,7 +1215,7 @@ mod tests {
         for (sym, want) in [("_CNContactPhoneNumbersKey", "phoneNumbers"), ("_CNErrorDomain", "CNErrorDomain")] {
             let p = crate::dyld::resolve_symbol(&mut b.m, sym).expect(sym);
             let id = b.read_u32(p);
-            assert_eq!(b.to_string(id).as_deref(), Some(want));
+            assert_eq!(b.string_of(id).as_deref(), Some(want));
         }
     }
 
@@ -1242,7 +1242,7 @@ mod tests {
         let found = b.call_u32("_ABAddressBookGetPersonWithRecordID", &[other, id as u32]);
         assert_eq!(found, person);
         let v = b.call_u32("_ABRecordCopyValue", &[found, 0]);
-        assert_eq!(b.to_string(v).as_deref(), Some("Ada"));
+        assert_eq!(b.string_of(v).as_deref(), Some("Ada"));
         assert_eq!(b.call_u32("_ABRecordGetRecordType", &[found]), 0);
         assert_eq!(b.call_u32("_ABPersonGetTypeOfProperty", &[5]), 0x105);
         assert_eq!(b.call_u32("_ABAddressBookRemoveRecord", &[other, person, 0]), 1);
@@ -1259,7 +1259,7 @@ mod tests {
         assert_eq!(b.call_u32("_ABRecordSetValue", &[person, 0, first, 0]), 1);
         assert_eq!(b.call_u32("_ABRecordSetValue", &[person, 1, last, 0]), 1);
         let name = b.call_u32("_ABRecordCopyCompositeName", &[person]);
-        assert_eq!(b.to_string(name).as_deref(), Some("Ada Lovelace"));
+        assert_eq!(b.string_of(name).as_deref(), Some("Ada Lovelace"));
         let empty = b.call_u32("_ABPersonCreate", &[]);
         assert_eq!(b.call_u32("_ABRecordCopyCompositeName", &[empty]), 0);
     }
@@ -1269,9 +1269,9 @@ mod tests {
         let mut b = Bench::new();
         let fax = b.string("_$!<HomeFAX>!$_");
         let l = b.call_u32("_ABAddressBookCopyLocalizedLabel", &[fax]);
-        assert_eq!(b.to_string(l).as_deref(), Some("home fax"));
+        assert_eq!(b.string_of(l).as_deref(), Some("home fax"));
         let n = b.call_u32("_ABPersonCopyLocalizedPropertyName", &[10]);
-        assert_eq!(b.to_string(n).as_deref(), Some("Company"));
+        assert_eq!(b.string_of(n).as_deref(), Some("Company"));
         let mv = b.call_u32("_ABMultiValueCreateMutable", &[0x101]);
         let v = b.string("555");
         let home = b.string("_$!<Home>!$_");
@@ -1280,9 +1280,9 @@ mod tests {
         assert_eq!(b.call_u32("_ABMultiValueReplaceValueAtIndex", &[mv, v2, 0]), 1);
         assert_eq!(b.call_u32("_ABMultiValueReplaceLabelAtIndex", &[mv, fax, 0]), 1);
         let got = b.call_u32("_ABMultiValueCopyValueAtIndex", &[mv, 0]);
-        assert_eq!(b.to_string(got).as_deref(), Some("777"));
+        assert_eq!(b.string_of(got).as_deref(), Some("777"));
         let got = b.call_u32("_ABMultiValueCopyLabelAtIndex", &[mv, 0]);
-        assert_eq!(b.to_string(got).as_deref(), Some("_$!<HomeFAX>!$_"));
+        assert_eq!(b.string_of(got).as_deref(), Some("_$!<HomeFAX>!$_"));
         let person = b.call_u32("_ABPersonCreate", &[]);
         assert_eq!(b.call_u32("_ABRecordSetValue", &[person, 0, v, 0]), 1);
         assert_eq!(b.call_u32("_ABRecordRemoveValue", &[person, 0, 0]), 1);

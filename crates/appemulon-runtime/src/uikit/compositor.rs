@@ -31,6 +31,8 @@ pub struct GlLayer {
     srgb: bool,
 }
 
+type TransitionShot = (u32, [i32; 4], (u32, u32));
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Compositor {
     #[serde(skip)]
@@ -69,7 +71,7 @@ pub struct Compositor {
     #[serde(skip)]
     last_frame_size: (u32, u32),
     #[serde(skip)]
-    transition_shots: HashMap<Id, (u32, [i32; 4], (u32, u32))>,
+    transition_shots: HashMap<Id, TransitionShot>,
     #[serde(skip)]
     tint: Option<[f32; 4]>,
     #[serde(skip)]
@@ -428,7 +430,7 @@ pub fn forget_transition(m: &mut Machine, layer: Id) {
     }
 }
 
-fn transition_shot(m: &mut Machine, layer: Id, bbox: [i32; 4]) -> Option<(u32, [i32; 4], (u32, u32))> {
+fn transition_shot(m: &mut Machine, layer: Id, bbox: [i32; 4]) -> Option<TransitionShot> {
     if let Some(s) = m.fw.uikit.compositor.transition_shots.get(&layer).copied() {
         return Some(s);
     }
@@ -448,7 +450,7 @@ fn to_px(m: &Machine, mx: &Affine, x: f32, y: f32, px: (f32, f32)) -> (f32, f32)
     (wx / dw * px.0, px.1 - wy / dh * px.1)
 }
 
-fn draw_shot(m: &Machine, shot: (u32, [i32; 4], (u32, u32)), offset: (f32, f32), alpha: f32, px: (f32, f32), opaque: bool) {
+fn draw_shot(m: &Machine, shot: TransitionShot, offset: (f32, f32), alpha: f32, px: (f32, f32), opaque: bool) {
     let (tex, bb, (fw, fh)) = shot;
     if fw == 0 || fh == 0 || alpha <= 0.0 {
         return;
@@ -725,7 +727,7 @@ fn draw_view(m: &mut Machine, v: Id, parent: &Affine, alpha: f32, clip: Option<[
         let bbox = pixel_bbox(m, &mx, b, px);
         transition_shot(m, s.layer, bbox).map(|shot| (t, shot))
     });
-    let mut after_shot: Option<((u32, [i32; 4], (u32, u32)), (f32, f32), f32)> = None;
+    let mut after_shot: Option<(TransitionShot, (f32, f32), f32)> = None;
     if let Some((t, shot)) = transition {
         let p = t.progress.clamp(0.0, 1.0);
         let (vx, vy) = match t.dir {
@@ -877,7 +879,7 @@ fn gradient_texture(m: &mut Machine, layer: Id, g: &super::layer::Gradient, b: R
     }
     let straight = gradient_pixels(m, g, w, h)?;
     let rgba: Vec<u8> = straight
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .flat_map(|p| {
             let f = |x: u8| ((x as u32 * p[3] as u32 + 127) / 255) as u8;
             [f(p[0]), f(p[1]), f(p[2]), p[3]]
@@ -953,7 +955,7 @@ fn layer_image_texture(m: &mut Machine, layer: Id, img: Id, b: Rect) -> Option<u
     let rgba: Vec<u8> = cg::image_of(m, img)
         .map(|i| {
             i.rgba
-                .chunks_exact(4)
+                .as_chunks::<4>().0.iter()
                 .flat_map(|p| {
                     let a = if i.has_alpha { p[3] as u32 } else { 255 };
                     let f = |x: u8| ((x as u32 * a + 127) / 255) as u8;
@@ -1261,7 +1263,7 @@ fn content(m: &mut Machine, v: Id, s: &Snapshot) -> Option<(u32, Rect, (f32, f32
             }
             let rgba: Vec<u8> = d
                 .rgba
-                .chunks_exact(4)
+                .as_chunks::<4>().0.iter()
                 .flat_map(|p| {
                     let a = if d.has_alpha { p[3] as u32 } else { 255 };
                     let f = |x: u8| ((x as u32 * a + 127) / 255) as u8;
@@ -1281,7 +1283,7 @@ fn content(m: &mut Machine, v: Id, s: &Snapshot) -> Option<(u32, Rect, (f32, f32
                 let rgba: Vec<u8> = cg::image_of(m, img)
                     .map(|i| {
                         i.rgba
-                            .chunks_exact(4)
+                            .as_chunks::<4>().0.iter()
                             .flat_map(|p| {
                                 let a = if i.has_alpha { p[3] as u32 } else { 255 };
                                 let f = |x: u8| ((x as u32 * a + 127) / 255) as u8;
@@ -1351,7 +1353,7 @@ fn pattern(m: &mut Machine, color: Id) -> Option<(u32, f32, f32)> {
     }
     let rgba: Vec<u8> = i
         .rgba
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .flat_map(|p| {
             let a = if i.has_alpha { p[3] as u32 } else { 255 };
             let f = |x: u8| ((x as u32 * a + 127) / 255) as u8;

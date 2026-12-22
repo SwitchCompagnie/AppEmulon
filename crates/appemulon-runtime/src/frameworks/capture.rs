@@ -131,7 +131,7 @@ mod host {
                     let Some(row) = src.get(sy * pitch..sy * pitch + w * 4) else { break };
                     let out = &mut bgra[y * w * 4..(y + 1) * w * 4];
                     out.copy_from_slice(row);
-                    for px in out.chunks_exact_mut(4) {
+                    for px in out.as_chunks_mut::<4>().0.iter_mut() {
                         px[3] = 255;
                     }
                 }
@@ -680,7 +680,7 @@ fn checked_duration(m: &mut Machine, sel: Sel, value: i64, timescale: i32, flags
 }
 
 fn frame_duration_supported(secs: f64) -> bool {
-    secs.is_finite() && secs >= 1.0 / MAX_FRAME_RATE - 1e-9 && secs <= 1.0 / MIN_FRAME_RATE + 1e-9
+    secs.is_finite() && (1.0 / MAX_FRAME_RATE - 1e-9..=1.0 / MIN_FRAME_RATE + 1e-9).contains(&secs)
 }
 
 fn device_set_min_frame(m: &mut Machine) {
@@ -1124,10 +1124,10 @@ fn session_start(m: &mut Machine) {
         return;
     }
     for index in session_devices(m, this) {
-        if !m.fw.capture.feeds.contains_key(&index) {
-            let feed = host::start(index);
-            m.fw.capture.feeds.insert(index, feed);
-        }
+        m.fw.capture.feeds.entry(index).or_insert_with(|| {
+            
+            host::start(index)
+        });
     }
     if session_has_mic(m, this) {
         if let Err(e) = super::mic::start(m) {
@@ -1744,7 +1744,7 @@ fn update_previews(m: &mut Machine) {
             }
         };
         let Some((seq, (bw, bh, bgra))) = rendered else { continue };
-        let rgba: Vec<u8> = bgra.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+        let rgba: Vec<u8> = bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], 255]).collect();
         let img = crate::frameworks::cg::new_image(m, crate::uikit::png::Decoded { width: bw, height: bh, rgba, has_alpha: false, gray: false });
         crate::uikit::view::set_layer_contents(m, layer, img);
         objc::release(m, img);
@@ -2005,7 +2005,7 @@ fn still_jpeg_representation(m: &mut Machine) {
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         let row = m.mem().bytes(base + y * bpr, w * 4);
-        for p in row.chunks_exact(4) {
+        for p in row.as_chunks::<4>().0.iter() {
             rgba.extend_from_slice(&[p[2], p[1], p[0], 255]);
         }
     }

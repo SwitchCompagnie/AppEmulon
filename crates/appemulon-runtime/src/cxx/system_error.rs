@@ -40,7 +40,7 @@ pub enum Category {
     Iostream,
 }
 
-pub fn type_info_shape(key: &str) -> Option<(&'static str, Vec<(&'static str, i32)>, u32)> {
+pub fn type_info_shape(key: &str) -> Option<super::except::TypeInfoShape> {
     let r = match key {
         TI_CATEGORY => ("class", vec![], 0),
         TI_DO_MESSAGE => ("si", vec![(TI_CATEGORY, 0)], 0),
@@ -74,12 +74,14 @@ fn stored(m: &mut Machine, c: Category) -> &mut GuestPtr {
     }
 }
 
+type NamedFn = (&'static str, HostFn);
+
 pub fn category(m: &mut Machine, c: Category) -> GuestPtr {
     let cur = *stored(m, c);
     if cur != 0 {
         return cur;
     }
-    let (ti_key, name, condition, message): (&'static str, (&'static str, HostFn), (&'static str, HostFn), (&'static str, HostFn)) = match c {
+    let (ti_key, name, condition, message): (&'static str, NamedFn, NamedFn, NamedFn) = match c {
         Category::Generic => (
             TI_GENERIC,
             ("std::__1::__generic_error_category::name()", generic_name),

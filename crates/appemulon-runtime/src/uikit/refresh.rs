@@ -158,7 +158,7 @@ fn draw(m: &mut Machine) {
         let text = crate::foundation::string::to_rust(m, s);
         let font = crate::objc::msg_class(m, "UIFont", "systemFontOfSize:", &[12f32.to_bits()]);
         crate::frameworks::cg::set_fill_rgba(m, ctx, color);
-        super::strings::draw_text_block(m, ctx, &text, font, Rect::new(b.x + 8.0, b.y + 36.0, b.w - 16.0, 18.0), 1, 1, true);
+        super::strings::draw_text_block(m, ctx, &text, font, Rect::new(b.x + 8.0, b.y + 36.0, b.w - 16.0, 18.0), (1, 1), true);
     }
 }
 

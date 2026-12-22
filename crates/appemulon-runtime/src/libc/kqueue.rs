@@ -451,7 +451,10 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[("_kqueue", kqueue), ("_kevent", keve
 mod tests {
     use crate::testbench::Bench;
 
-    fn change(b: &mut Bench, p: u32, ident: u32, filter: i16, flags: u16, fflags: u32, data: i32, udata: u32) {
+    type Kevent = (u32, i16, u16, u32, i32, u32);
+
+    fn change(b: &mut Bench, p: u32, ev: Kevent) {
+        let (ident, filter, flags, fflags, data, udata) = ev;
         let mut v = Vec::with_capacity(20);
         v.extend_from_slice(&ident.to_le_bytes());
         v.extend_from_slice(&filter.to_le_bytes());
@@ -480,18 +483,18 @@ mod tests {
         let ch = b.alloc(20);
         let ev = b.alloc(40);
         let zero = timespec(&mut b, 0, 0);
-        change(&mut b, ch, 7, -10, 0x1 | 0x20, 0, 0, 0xabcd);
+        change(&mut b, ch, (7, -10, 0x1 | 0x20, 0, 0, 0xabcd));
         assert_eq!(kevent(&mut b, kq, ch, 1, ev, 2, zero), 0);
-        change(&mut b, ch, 7, -10, 0, 0x0100_0000 | 0x8000_0000 | 0x5, 0, 0);
+        change(&mut b, ch, (7, -10, 0, 0x0100_0000 | 0x8000_0000 | 0x5, 0, 0));
         assert_eq!(kevent(&mut b, kq, ch, 1, ev, 2, 0), 1);
         assert_eq!(b.read_u32(ev), 7);
         assert_eq!(b.read_u32(ev + 4) & 0xffff, 0xfff6);
         assert_eq!(b.read_u32(ev + 8), 5);
         assert_eq!(b.read_u32(ev + 16), 0xabcd);
         assert_eq!(kevent(&mut b, kq, 0, 0, ev, 2, zero), 0);
-        change(&mut b, ch, 7, -10, 0x2, 0, 0, 0);
+        change(&mut b, ch, (7, -10, 0x2, 0, 0, 0));
         assert_eq!(kevent(&mut b, kq, ch, 1, ev, 2, zero), 0);
-        change(&mut b, ch, 7, -10, 0x2, 0, 0, 0);
+        change(&mut b, ch, (7, -10, 0x2, 0, 0, 0));
         assert_eq!(kevent(&mut b, kq, ch, 1, ev, 2, zero), 1);
         assert_eq!(b.read_u32(ev + 4) >> 16, 0x4002);
         assert_eq!(b.read_u32(ev + 12), 2);
@@ -506,7 +509,7 @@ mod tests {
         let ch = b.alloc(20);
         let ev = b.alloc(20);
         let zero = timespec(&mut b, 0, 0);
-        change(&mut b, ch, 1, -7, 0x1, 0x2, 30_000, 9);
+        change(&mut b, ch, (1, -7, 0x1, 0x2, 30_000, 9));
         assert_eq!(kevent(&mut b, kq, ch, 1, ev, 1, zero), 0);
         let start = std::time::Instant::now();
         assert_eq!(kevent(&mut b, kq, 0, 0, ev, 1, 0), 1);
@@ -514,9 +517,9 @@ mod tests {
         assert_eq!(b.read_u32(ev), 1);
         assert!(b.read_u32(ev + 12) >= 1);
         assert_eq!(b.read_u32(ev + 16), 9);
-        change(&mut b, ch, 1, -7, 0x2, 0, 0, 0);
+        change(&mut b, ch, (1, -7, 0x2, 0, 0, 0));
         assert_eq!(kevent(&mut b, kq, ch, 1, 0, 0, 0), 0);
-        change(&mut b, ch, 2, -7, 0x1 | 0x10, 0, 10, 0);
+        change(&mut b, ch, (2, -7, 0x1 | 0x10, 0, 10, 0));
         let long = timespec(&mut b, 2, 0);
         assert_eq!(kevent(&mut b, kq, ch, 1, ev, 1, long), 1);
         assert_eq!(b.read_u32(ev), 2);
@@ -534,7 +537,7 @@ mod tests {
         let ch = b.alloc(20);
         let ev = b.alloc(20);
         let zero = timespec(&mut b, 0, 0);
-        change(&mut b, ch, r, -1, 0x1, 0, 0, 3);
+        change(&mut b, ch, (r, -1, 0x1, 0, 0, 3));
         assert_eq!(kevent(&mut b, kq, ch, 1, ev, 1, zero), 0);
         let data = b.bytes(b"hello");
         assert_eq!(b.call_u32("_write", &[w, data, 5]), 5);

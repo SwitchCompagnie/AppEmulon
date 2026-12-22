@@ -551,7 +551,7 @@ mod tests {
             None => 0,
         };
         let ok = b.call_u32("_CFStringTransform", &[s, r, tid, reverse as u32]) & 0xff;
-        let out = b.to_string(s).unwrap_or_default();
+        let out = b.string_of(s).unwrap_or_default();
         (ok, out, (r != 0).then(|| b.read_u32(r + 4)))
     }
 
@@ -560,7 +560,7 @@ mod tests {
         let mut b = Bench::new();
         let strip = crate::dyld::resolve_symbol(&mut b.m, "_kCFStringTransformStripCombiningMarks").expect("constant");
         let strip = b.read_u32(strip);
-        let strip = b.to_string(strip).expect("id");
+        let strip = b.string_of(strip).expect("id");
         assert_eq!(run(&mut b, "Crème Brûlée Ångström", &strip, false, None), (1, "Creme Brulee Angstrom".into(), None));
         assert_eq!(run(&mut b, "café", "Any-Latin; Latin-ASCII; Any-Lower", false, None).1, "cafe");
         assert_eq!(run(&mut b, "Straße Œuvre ﬁn “q”", "Latin-ASCII", false, None).1, "Strasse OEuvre fin \"q\"");

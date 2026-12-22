@@ -1010,7 +1010,7 @@ pub fn context_premultiplied_rgba(m: &Machine, c: Id) -> Option<(Vec<u8>, u32, u
     let mut out = Vec::with_capacity((x.width * x.height * 4) as usize);
     for row in 0..x.height {
         let src = m.mem().bytes(x.data + row * x.bpr, x.width * 4);
-        for p in src.chunks_exact(4) {
+        for p in src.as_chunks::<4>().0.iter() {
             let a = if alpha { p[l[3]] } else { 255 };
             let f = |v: u8| if premul { v } else { ((v as u32 * a as u32 + 127) / 255) as u8 };
             out.extend_from_slice(&[f(p[l[0]]), f(p[l[1]]), f(p[l[2]]), a]);
@@ -1021,7 +1021,7 @@ pub fn context_premultiplied_rgba(m: &Machine, c: Id) -> Option<(Vec<u8>, u32, u
 
 pub fn image_from_context(m: &mut Machine, c: Id) -> Option<Id> {
     let (mut px, w, h) = context_premultiplied_rgba(m, c)?;
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0.iter_mut() {
         let a = p[3] as u32;
         if a != 0 && a != 255 {
             for v in p.iter_mut().take(3) {
@@ -2130,7 +2130,7 @@ fn draw_path(m: &mut Machine) {
         };
         fill_polys_rule(m, c, &lines, color, mode == 1 || mode == 4);
     }
-    if matches!(mode, 2 | 3 | 4) {
+    if matches!(mode, 2..=4) {
         stroke_device(m, c, &lines);
     }
 }
@@ -2594,14 +2594,16 @@ fn provider_create_sequential(m: &mut Machine) {
     let chunk = 1u32 << 16;
     let buf = m.heap.alloc(chunk);
     let mut bytes = Vec::new();
-    while get_bytes != 0 {
-        let n = m.call_guest(get_bytes, &[info, buf, chunk]).0.min(chunk);
-        if n == 0 {
-            break;
-        }
-        bytes.extend_from_slice(m.mem().bytes(buf, n));
-        if bytes.len() > 512 << 20 {
-            m.crash("CGDataProviderCreateSequential: the stream is larger than 512 MB");
+    if get_bytes != 0 {
+        loop {
+            let n = m.call_guest(get_bytes, &[info, buf, chunk]).0.min(chunk);
+            if n == 0 {
+                break;
+            }
+            bytes.extend_from_slice(m.mem().bytes(buf, n));
+            if bytes.len() > 512 << 20 {
+                m.crash("CGDataProviderCreateSequential: the stream is larger than 512 MB");
+            }
         }
     }
     m.heap.free(buf);
@@ -2649,7 +2651,7 @@ fn provider_copy_data(m: &mut Machine) {
 fn image_pixel_data(d: &ImageData) -> Vec<u8> {
     let n = image_pixel_bytes(d) as usize;
     let mut out = Vec::with_capacity(d.width as usize * d.height as usize * n);
-    for p in d.rgba.chunks_exact(4) {
+    for p in d.rgba.as_chunks::<4>().0.iter() {
         match (d.gray, d.has_alpha) {
             (true, false) => out.push(p[0]),
             (true, true) => out.extend_from_slice(&[p[0], p[3]]),
@@ -3671,8 +3673,8 @@ fn arc_samples(cx: f32, cy: f32, r: f32, a0: f32, a1: f32, clockwise: bool) -> V
     }).collect()
 }
 
-pub fn path_push_arc(m: &mut Machine, p: Id, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, clockwise: bool) {
-    let pts = arc_samples(cx, cy, r, a0, a1, clockwise);
+pub fn path_push_arc(m: &mut Machine, p: Id, center: (f32, f32), r: f32, a0: f32, a1: f32, clockwise: bool) {
+    let pts = arc_samples(center.0, center.1, r, a0, a1, clockwise);
     let d = path_of(m, p);
     for (i, pt) in pts.into_iter().enumerate() {
         if i == 0 && d.current.is_none() {

@@ -536,7 +536,7 @@ mod tests {
         let last = b.msg(items, "objectAtIndex:", &[1]);
         assert_eq!(b.msg(last, "count", &[]), 2);
         let s = b.msg(board, "string", &[]);
-        assert_eq!(b.to_string(s).as_deref(), Some("one"));
+        assert_eq!(b.string_of(s).as_deref(), Some("one"));
         let types = b.msg(board, "pasteboardTypes", &[]);
         assert_eq!(b.msg(types, "count", &[]), 1);
         let text = b.string("three");
@@ -563,9 +563,9 @@ mod tests {
         let strings = b.msg(board, "strings", &[]);
         assert_eq!(b.msg(strings, "count", &[]), 2);
         let second = b.msg(strings, "objectAtIndex:", &[1]);
-        assert_eq!(b.to_string(second).as_deref(), Some("second"));
+        assert_eq!(b.string_of(second).as_deref(), Some("second"));
         let first = b.msg(board, "string", &[]);
-        assert_eq!(b.to_string(first).as_deref(), Some("first"));
+        assert_eq!(b.string_of(first).as_deref(), Some("first"));
         let text = b.string("https://example.com/a");
         let url = b.class_msg("NSURL", "URLWithString:", &[text]);
         b.msg(board, "setURL:", &[url]);
@@ -574,7 +574,7 @@ mod tests {
         assert_eq!(b.msg(board, "hasURLs", &[]) & 0xff, 1);
         let got = b.msg(board, "URL", &[]);
         let abs = b.msg(got, "absoluteString", &[]);
-        assert_eq!(b.to_string(abs).as_deref(), Some("https://example.com/a"));
+        assert_eq!(b.string_of(abs).as_deref(), Some("https://example.com/a"));
         assert_eq!(b.msg(board, "string", &[]), 0);
         let red = b.class_msg("UIColor", "redColor", &[]);
         let blue = b.class_msg("UIColor", "blueColor", &[]);

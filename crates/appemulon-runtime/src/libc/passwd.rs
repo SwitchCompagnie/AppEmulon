@@ -188,6 +188,19 @@ fn getgrnam_r(m: &mut Machine) {
     fill_group(m, grp, buf, len, result);
 }
 
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_getpwuid", getpwuid),
+    ("_getpwnam", getpwnam),
+    ("_getpwuid_r", getpwuid_r),
+    ("_getpwnam_r", getpwnam_r),
+    ("_getgrgid_r", getgrgid_r),
+    ("_getgrnam_r", getgrnam_r),
+    ("_getgrgid", getgrgid),
+    ("_getusershell", getusershell),
+    ("_setusershell", setusershell),
+    ("_endusershell", setusershell),
+];
+
 #[cfg(test)]
 mod tests {
     use crate::testbench::Bench;
@@ -262,16 +275,3 @@ mod tests {
         assert_eq!(b.read_u32(mask), 4095);
     }
 }
-
-pub const FUNCTIONS: &[(&str, HostFn)] = &[
-    ("_getpwuid", getpwuid),
-    ("_getpwnam", getpwnam),
-    ("_getpwuid_r", getpwuid_r),
-    ("_getpwnam_r", getpwnam_r),
-    ("_getgrgid_r", getgrgid_r),
-    ("_getgrnam_r", getgrnam_r),
-    ("_getgrgid", getgrgid),
-    ("_getusershell", getusershell),
-    ("_setusershell", setusershell),
-    ("_endusershell", setusershell),
-];

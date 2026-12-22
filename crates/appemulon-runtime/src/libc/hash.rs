@@ -119,6 +119,14 @@ fn hash_purge(m: &mut Machine) {
     }
 }
 
+pub const FUNCTIONS: &[(&str, HostFn)] = &[
+    ("_hash_create", hash_create),
+    ("_hash_search", hash_search),
+    ("_hash_destroy", hash_destroy),
+    ("_hash_traverse", hash_traverse),
+    ("_hash_purge", hash_purge),
+];
+
 #[cfg(test)]
 mod tests {
     use crate::testbench::Bench;
@@ -159,11 +167,3 @@ mod tests {
         assert_eq!(b.call_u32("_hash_search", &[small, ka, 0, 0]), 0);
     }
 }
-
-pub const FUNCTIONS: &[(&str, HostFn)] = &[
-    ("_hash_create", hash_create),
-    ("_hash_search", hash_search),
-    ("_hash_destroy", hash_destroy),
-    ("_hash_traverse", hash_traverse),
-    ("_hash_purge", hash_purge),
-];

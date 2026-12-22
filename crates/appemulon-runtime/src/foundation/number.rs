@@ -408,7 +408,7 @@ pub fn f64_to_decimal(v: f64) -> [u8; 20] {
         mantissa *= 10;
         exponent -= 1;
     }
-    if exponent < -128 || exponent > 127 {
+    if !(-128..=127).contains(&exponent) {
         out[0..4].copy_from_slice(&(1u32 << 12).to_le_bytes());
         return out;
     }
@@ -473,7 +473,7 @@ fn f64_to_decimal_exact_int(v: i128) -> [u8; 20] {
     }
     let mut mantissa = v.unsigned_abs();
     let mut exponent = 0i32;
-    while mantissa % 10 == 0 {
+    while mantissa.is_multiple_of(10) {
         mantissa /= 10;
         exponent += 1;
     }

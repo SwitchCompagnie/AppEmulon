@@ -249,7 +249,9 @@ fn after_level0_change(m: &mut Machine, target: u32, level: i32) {
     }
 }
 
-fn upload(m: &mut Machine, sub: bool, target: u32, level: i32, internal: i32, x: i32, y: i32, w: i32, h: i32, format: u32, ty: u32, pixels: GuestPtr) {
+fn upload(m: &mut Machine, sub: bool, target: u32, level: i32, rect: (i32, i32, i32, i32), fmt: (i32, u32, u32), pixels: GuestPtr) {
+    let (x, y, w, h) = rect;
+    let (internal, format, ty) = fmt;
     if !require_context(m) {
         return;
     }
@@ -268,7 +270,7 @@ fn upload(m: &mut Machine, sub: bool, target: u32, level: i32, internal: i32, x:
         std::ptr::null()
     } else if format == gl::BGRA_EXT {
         let mut data = m.mem().bytes(pixels, size).to_vec();
-        for px in data.chunks_exact_mut(4) {
+        for px in data.as_chunks_mut::<4>().0.iter_mut() {
             px.swap(0, 2);
         }
         converted = data;
@@ -279,7 +281,7 @@ fn upload(m: &mut Machine, sub: bool, target: u32, level: i32, internal: i32, x:
     let s = scale::texture_scale(m, target);
     unsafe {
         if s > 1 {
-            scale::scaled_image(m, sub, level, x, y, w, h, (hf.internal, hf.format, hf.ty), ptr, s);
+            scale::scaled_image(m, sub, level, rect, (hf.internal, hf.format, hf.ty), ptr, s);
         } else if sub {
             host_gl(m).TexSubImage2D(target, level, x, y, w, h, hf.format, hf.ty, ptr);
         } else {
@@ -296,7 +298,8 @@ fn upload(m: &mut Machine, sub: bool, target: u32, level: i32, internal: i32, x:
     after_level0_change(m, target, level);
 }
 
-pub fn create_texture(m: &mut Machine, target: u32, internal: i32, w: i32, h: i32, format: u32, ty: u32, pixels: GuestPtr) -> u32 {
+pub fn create_texture(m: &mut Machine, target: u32, size: (i32, i32), fmt: (i32, u32, u32), pixels: GuestPtr) -> u32 {
+    let (w, h) = size;
     if !require_context(m) {
         return 0;
     }
@@ -312,7 +315,7 @@ pub fn create_texture(m: &mut Machine, target: u32, internal: i32, w: i32, h: i3
     }
     let align = m.fw.gles.unpack_alignment;
     unsafe { host_gl(m).PixelStorei(gl::UNPACK_ALIGNMENT, 4) };
-    upload(m, false, target, 0, internal, 0, 0, w, h, format, ty, pixels);
+    upload(m, false, target, 0, (0, 0, w, h), fmt, pixels);
     unsafe {
         host_gl(m).PixelStorei(gl::UNPACK_ALIGNMENT, if align <= 0 { 4 } else { align });
         host_gl(m).BindTexture(target, prev);
@@ -372,12 +375,12 @@ pub fn tex_sub_image_3d(m: &mut Machine) {
 pub fn tex_image_2d(m: &mut Machine) {
     let (target, level, internal, w, h, _border, format, ty, pixels): (u32, i32, i32, i32, i32, i32, u32, u32, GuestPtr) =
         m.args();
-    upload(m, false, target, level, internal, 0, 0, w, h, format, ty, pixels);
+    upload(m, false, target, level, (0, 0, w, h), (internal, format, ty), pixels);
 }
 
 pub fn tex_sub_image_2d(m: &mut Machine) {
     let (target, level, x, y, w, h, format, ty, pixels): (u32, i32, i32, i32, i32, i32, u32, u32, GuestPtr) = m.args();
-    upload(m, true, target, level, 0, x, y, w, h, format, ty, pixels);
+    upload(m, true, target, level, (x, y, w, h), (0, format, ty), pixels);
 }
 
 fn upload_rgba(m: &mut Machine, target: u32, level: i32, w: i32, h: i32, rgba: &[u8]) {
@@ -387,7 +390,7 @@ fn upload_rgba(m: &mut Machine, target: u32, level: i32, w: i32, h: i32, rgba: &
     unsafe {
         host_gl(m).PixelStorei(gl::UNPACK_ALIGNMENT, 1);
         if s > 1 {
-            scale::scaled_image(m, false, level, 0, 0, w, h, fmt, rgba.as_ptr().cast(), s);
+            scale::scaled_image(m, false, level, (0, 0, w, h), fmt, rgba.as_ptr().cast(), s);
         } else {
             host_gl(m).TexImage2D(target, level, fmt.0, w, h, 0, fmt.1, fmt.2, rgba.as_ptr().cast());
         }
@@ -491,7 +494,7 @@ pub fn compressed_tex_image_2d(m: &mut Machine) {
             };
             let base = if internal < 0x8C02 { gl::RGB } else { gl::RGBA };
             if base == gl::RGB {
-                for p in rgba.chunks_exact_mut(4) {
+                for p in rgba.as_chunks_mut::<4>().0.iter_mut() {
                     p[3] = 255;
                 }
             }
@@ -527,7 +530,7 @@ pub fn copy_tex_image_2d(m: &mut Machine) {
         return;
     }
     let s = if scale::render_scale() > 1 {
-        scale::copy_tex_image(m, target, level, internal, x, y, w, h, border)
+        scale::copy_tex_image(m, target, level, internal, (x, y, w, h), border)
     } else {
         unsafe { host_gl(m).CopyTexImage2D(target, level, internal, x, y, w, h, border) };
         1
@@ -548,7 +551,7 @@ pub fn copy_tex_sub_image_2d(m: &mut Machine) {
         return;
     }
     if scale::render_scale() > 1 {
-        scale::copy_tex_sub_image(m, target, level, xo, yo, x, y, w, h);
+        scale::copy_tex_sub_image(m, target, level, (xo, yo), (x, y, w, h));
     } else {
         unsafe { host_gl(m).CopyTexSubImage2D(target, level, xo, yo, x, y, w, h) };
     }

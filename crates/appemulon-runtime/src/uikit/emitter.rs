@@ -576,7 +576,7 @@ fn unboxed(m: &mut Machine, v: Id) -> f64 {
 }
 
 fn value_floats(m: &Machine, v: Id) -> Vec<f32> {
-    m.objc.host::<ValueData>(v).map(|d| d.bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()).unwrap_or_default()
+    m.objc.host::<ValueData>(v).map(|d| d.bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()).unwrap_or_default()
 }
 
 fn object_kvc_get(m: &mut Machine, this: Id, key: Id) -> u32 {

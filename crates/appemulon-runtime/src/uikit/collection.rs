@@ -1908,7 +1908,7 @@ mod tests {
         assert!(objc::is_kind_of(&b.m, c, "UICollectionViewCell"));
         assert_ne!(b.msg(c, "contentView", &[]), NIL);
         let rid = b.msg(c, "reuseIdentifier", &[]);
-        assert_eq!(b.to_string(rid).as_deref(), Some("cell"));
+        assert_eq!(b.string_of(rid).as_deref(), Some("cell"));
         cv(&mut b.m, v).data_source = ds;
         cv(&mut b.m, v).counts = vec![7];
         b.msg(l, "prepareLayout", &[]);
@@ -1939,7 +1939,7 @@ mod tests {
         let hv = b.msg(v, "dequeueReusableSupplementaryViewOfKind:withReuseIdentifier:forIndexPath:", &[head_kind, head_id, first]);
         assert!(objc::is_kind_of(&b.m, hv, "UICollectionReusableView"));
         let hid = b.msg(hv, "reuseIdentifier", &[]);
-        assert_eq!(b.to_string(hid).as_deref(), Some("head"));
+        assert_eq!(b.string_of(hid).as_deref(), Some("head"));
         let sel_ip = index_path(&mut b.m, 0, 2);
         b.msg(v, "selectItemAtIndexPath:animated:scrollPosition:", &[sel_ip, 0, 0]);
         assert_eq!(cv(&mut b.m, v).selected, vec![(0, 2)]);

@@ -1694,6 +1694,42 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("_kCMTimeZero", cm_time_zero),
 ];
 
+fn cm_time_zero(m: &mut Machine) -> GuestPtr {
+    let p = zero_block(m, 24);
+    m.mem_mut().write_u32(p + 8, 1);
+    m.mem_mut().write_u32(p + 12, 1);
+    p
+}
+
+fn cm_time_make(m: &mut Machine) {
+    let (dest, (value, timescale)): (GuestPtr, (i64, i32)) = m.args_stret();
+    let mem = m.mem_mut();
+    mem.write_u64(dest, value as u64);
+    mem.write_u32(dest + 8, timescale as u32);
+    mem.write_u32(dest + 12, 1);
+    mem.write_u64(dest + 16, 0);
+}
+
+fn cm_time_get_seconds(m: &mut Machine) {
+    let (value, timescale, flags, _epoch): (i64, i32, u32, i64) = m.args();
+    let r = if flags & 1 == 0 {
+        f64::NAN
+    } else if flags & 0x1c != 0 {
+        if flags & 4 != 0 {
+            f64::INFINITY
+        } else if flags & 8 != 0 {
+            f64::NEG_INFINITY
+        } else {
+            f64::NAN
+        }
+    } else if timescale == 0 {
+        f64::NAN
+    } else {
+        value as f64 / timescale as f64
+    };
+    m.ret_f64(r);
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1870,40 +1906,4 @@ mod tests {
         assert!(neg.compare(&CmTime::new(-100, 1)).is_lt());
         assert!(CmTime::new(1, 3).compare(&CmTime::new(1, 2)).is_lt());
     }
-}
-
-fn cm_time_zero(m: &mut Machine) -> GuestPtr {
-    let p = zero_block(m, 24);
-    m.mem_mut().write_u32(p + 8, 1);
-    m.mem_mut().write_u32(p + 12, 1);
-    p
-}
-
-fn cm_time_make(m: &mut Machine) {
-    let (dest, (value, timescale)): (GuestPtr, (i64, i32)) = m.args_stret();
-    let mem = m.mem_mut();
-    mem.write_u64(dest, value as u64);
-    mem.write_u32(dest + 8, timescale as u32);
-    mem.write_u32(dest + 12, 1);
-    mem.write_u64(dest + 16, 0);
-}
-
-fn cm_time_get_seconds(m: &mut Machine) {
-    let (value, timescale, flags, _epoch): (i64, i32, u32, i64) = m.args();
-    let r = if flags & 1 == 0 {
-        f64::NAN
-    } else if flags & 0x1c != 0 {
-        if flags & 4 != 0 {
-            f64::INFINITY
-        } else if flags & 8 != 0 {
-            f64::NEG_INFINITY
-        } else {
-            f64::NAN
-        }
-    } else if timescale == 0 {
-        f64::NAN
-    } else {
-        value as f64 / timescale as f64
-    };
-    m.ret_f64(r);
 }

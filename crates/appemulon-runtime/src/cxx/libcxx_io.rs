@@ -1637,10 +1637,11 @@ fn cin_sym(m: &mut Machine) -> GuestPtr {
     is
 }
 
-fn ios_vtables(m: &mut Machine, key: &'static str, ti_key: &'static str, vbase: i32, d1: (&'static str, HostFn), d0: (&'static str, HostFn), vd1: (&'static str, HostFn), vd0: (&'static str, HostFn)) -> GuestPtr {
+fn ios_vtables(m: &mut Machine, key: &'static str, ti_key: &'static str, vbase: i32, dtors: [(&'static str, HostFn); 4]) -> GuestPtr {
     if let Some(v) = m.fw.cxx.libcxx_io.vtables.get(key) {
         return *v;
     }
+    let [d1, d0, vd1, vd0] = dtors;
     let ti = type_info(m, ti_key);
     let words = [
         vbase as u32,
@@ -1668,10 +1669,12 @@ fn istream_vtable(m: &mut Machine) -> GuestPtr {
         "istream",
         TI_ISTREAM,
         8,
-        ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED1Ev", is_d1),
-        ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED0Ev", is_d0),
-        ("__ZTv0_n12_NSt3__113basic_istreamIcNS_11char_traitsIcEEED1Ev", v_is_d1),
-        ("__ZTv0_n12_NSt3__113basic_istreamIcNS_11char_traitsIcEEED0Ev", v_is_d0),
+        [
+            ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED1Ev", is_d1),
+            ("__ZNSt3__113basic_istreamIcNS_11char_traitsIcEEED0Ev", is_d0),
+            ("__ZTv0_n12_NSt3__113basic_istreamIcNS_11char_traitsIcEEED1Ev", v_is_d1),
+            ("__ZTv0_n12_NSt3__113basic_istreamIcNS_11char_traitsIcEEED0Ev", v_is_d0),
+        ],
     )
 }
 
@@ -1681,10 +1684,12 @@ fn ostream_vtable(m: &mut Machine) -> GuestPtr {
         "ostream",
         TI_OSTREAM,
         4,
-        ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED1Ev", os_d1),
-        ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED0Ev", os_d0),
-        ("__ZTv0_n12_NSt3__113basic_ostreamIcNS_11char_traitsIcEEED1Ev", v_os_d1),
-        ("__ZTv0_n12_NSt3__113basic_ostreamIcNS_11char_traitsIcEEED0Ev", v_os_d0),
+        [
+            ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED1Ev", os_d1),
+            ("__ZNSt3__113basic_ostreamIcNS_11char_traitsIcEEED0Ev", os_d0),
+            ("__ZTv0_n12_NSt3__113basic_ostreamIcNS_11char_traitsIcEEED1Ev", v_os_d1),
+            ("__ZTv0_n12_NSt3__113basic_ostreamIcNS_11char_traitsIcEEED0Ev", v_os_d0),
+        ],
     )
 }
 
@@ -2521,7 +2526,7 @@ fn ti_iostream(m: &mut Machine) -> GuestPtr {
     type_info(m, TI_IOSTREAM)
 }
 
-pub fn type_info_shape(key: &str) -> Option<(&'static str, Vec<(&'static str, i32)>, u32)> {
+pub fn type_info_shape(key: &str) -> Option<super::except::TypeInfoShape> {
     let r = match key {
         TI_IOS_BASE | TI_STREAMBUF | "NSt3__114__shared_countE" => ("class", vec![], 0),
         "NSt3__19basic_iosIcNS_11char_traitsIcEEEE" => ("si", vec![(TI_IOS_BASE, 0)], 0),

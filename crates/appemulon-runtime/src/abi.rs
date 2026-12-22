@@ -144,7 +144,7 @@ pub trait ArgTuple: Sized {
 macro_rules! impl_arg_tuple {
     ($($t:ident),*) => {
         impl<$($t: GuestArg),*> ArgTuple for ($($t,)*) {
-            #[allow(non_snake_case, unused_variables)]
+            #[allow(non_snake_case)]
             fn read_all(c: &mut ArgCursor, m: &Machine) -> Self {
                 $(let $t = $t::read(c, m);)*
                 ($($t,)*)
@@ -153,7 +153,10 @@ macro_rules! impl_arg_tuple {
     };
 }
 
-impl_arg_tuple!();
+impl ArgTuple for () {
+    fn read_all(_: &mut ArgCursor, _: &Machine) -> Self {}
+}
+
 impl_arg_tuple!(A);
 impl_arg_tuple!(A, B);
 impl_arg_tuple!(A, B, C);

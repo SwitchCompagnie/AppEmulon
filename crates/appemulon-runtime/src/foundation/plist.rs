@@ -502,7 +502,7 @@ pub fn parse_any(bytes: &[u8]) -> Result<(Value, u32), String> {
         Err(e) => {
             let text = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
                 let be = bytes[0] == 0xfe;
-                let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| if be { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) }).collect();
+                let units: Vec<u16> = bytes[2..].as_chunks::<2>().0.iter().map(|c| if be { u16::from_be_bytes(*c) } else { u16::from_le_bytes(*c) }).collect();
                 String::from_utf16(&units).ok()
             } else {
                 std::str::from_utf8(bytes).ok().map(str::to_string)

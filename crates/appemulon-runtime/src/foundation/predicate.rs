@@ -1115,7 +1115,7 @@ mod substitution_tests {
         b.msg(vars, "setObject:forKey:", &[min, k]);
         let p = b.msg(template, "predicateWithSubstitutionVariables:", &[vars]);
         let format = b.msg(p, "predicateFormat", &[]);
-        assert_eq!(b.to_string(format).as_deref(), Some("name == \"Bob\" AND age > 30"));
+        assert_eq!(b.string_of(format).as_deref(), Some("name == \"Bob\" AND age > 30"));
         let person = b.class_msg("NSMutableDictionary", "dictionary", &[]);
         let k = b.string("name");
         b.msg(person, "setObject:forKey:", &[bob, k]);
@@ -1125,6 +1125,6 @@ mod substitution_tests {
         assert_eq!(b.msg(p, "evaluateWithObject:", &[person]) & 0xff, 1);
         assert_eq!(b.msg(template, "evaluateWithObject:substitutionVariables:", &[person, vars]) & 0xff, 1);
         let template_format = b.msg(template, "predicateFormat", &[]);
-        assert_eq!(b.to_string(template_format).as_deref(), Some("name == $NAME AND age > $MIN"));
+        assert_eq!(b.string_of(template_format).as_deref(), Some("name == $NAME AND age > $MIN"));
     }
 }

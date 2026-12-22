@@ -6,6 +6,8 @@ use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 use std::collections::HashMap;
 
+pub type TypeInfoShape = (&'static str, Vec<(&'static str, i32)>, u32);
+
 pub const BLOCK_TYPE: u32 = 36;
 pub const BLOCK_DTOR: u32 = 40;
 pub const BLOCK_ADJUSTED: u32 = 44;

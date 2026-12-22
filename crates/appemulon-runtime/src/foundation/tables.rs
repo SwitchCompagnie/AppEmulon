@@ -381,7 +381,7 @@ fn pa_setup(m: &mut Machine, this: Id, opts: u32) {
     m.objc.set_host(this, PointerArray { opts, items: Vec::new(), mutations: 0 });
 }
 
-fn pa<'a>(m: &'a mut Machine, this: Id) -> &'a mut PointerArray {
+fn pa(m: &mut Machine, this: Id) -> &mut PointerArray {
     if m.objc.host::<PointerArray>(this).is_none() {
         pa_setup(m, this, MEM_STRONG);
     }
@@ -911,11 +911,11 @@ mod tests {
 
         let s = b.string("e\u{301}");
         let pre = b.msg(s, "precomposedStringWithCanonicalMapping", &[]);
-        assert_eq!(b.to_string(pre).unwrap(), "\u{e9}");
+        assert_eq!(b.string_of(pre).unwrap(), "\u{e9}");
         let de = b.msg(pre, "decomposedStringWithCanonicalMapping", &[]);
-        assert_eq!(b.to_string(de).unwrap(), "e\u{301}");
+        assert_eq!(b.string_of(de).unwrap(), "e\u{301}");
         let fi = b.string("\u{fb01}");
         let k = b.msg(fi, "precomposedStringWithCompatibilityMapping", &[]);
-        assert_eq!(b.to_string(k).unwrap(), "fi");
+        assert_eq!(b.string_of(k).unwrap(), "fi");
     }
 }

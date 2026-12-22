@@ -97,7 +97,7 @@ impl Image {
         self.shape((x - 1.0, y - 1.0, x + w + 1.0, y + h + 1.0), paint, |px, py| round_box(px, py, x, y, w, h, r));
     }
 
-    pub(crate) fn stroke_round(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, paint: Paint) {
+    pub(crate) fn stroke_round(&mut self, (x, y, w, h): (f32, f32, f32, f32), r: f32, width: f32, paint: Paint) {
         let half = width / 2.0;
         self.shape((x - 1.0, y - 1.0, x + w + 1.0, y + h + 1.0), paint, |px, py| round_box(px, py, x + half, y + half, w - width, h - width, (r - half).max(0.0)).abs() - half);
     }
@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn stroke_stays_inside_and_leaves_center() {
         let mut img = Image::new(40, 30);
-        img.stroke_round(0.0, 0.0, 40.0, 30.0, 8.0, 1.0, solid(LINE));
+        img.stroke_round((0.0, 0.0, 40.0, 30.0), 8.0, 1.0, solid(LINE));
         assert_eq!(img.pixel(20, 15)[3], 0);
         assert_eq!(img.pixel(20, 0), [LINE[0], LINE[1], LINE[2], 255]);
         assert_eq!(img.pixel(0, 15), [LINE[0], LINE[1], LINE[2], 255]);

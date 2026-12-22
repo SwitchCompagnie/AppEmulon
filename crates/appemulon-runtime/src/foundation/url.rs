@@ -1498,7 +1498,7 @@ mod request_tests {
         let r = b.msg(r, "init", &[]);
         assert_eq!(b.msg(r, "URL", &[]), 0);
         let m = b.msg(r, "HTTPMethod", &[]);
-        assert_eq!(b.to_string(m).unwrap(), "GET");
+        assert_eq!(b.string_of(m).unwrap(), "GET");
         let s = b.string("http://example.com/a?b=1");
         let u = b.class_msg("NSURL", "URLWithString:", &[s]);
         b.msg(r, "setURL:", &[u]);
@@ -1506,8 +1506,8 @@ mod request_tests {
         b.msg(r, "setHTTPMethod:", &[post]);
         let got = b.msg(r, "URL", &[]);
         let text = b.msg(got, "absoluteString", &[]);
-        assert_eq!(b.to_string(text).unwrap(), "http://example.com/a?b=1");
+        assert_eq!(b.string_of(text).unwrap(), "http://example.com/a?b=1");
         let m = b.msg(r, "HTTPMethod", &[]);
-        assert_eq!(b.to_string(m).unwrap(), "POST");
+        assert_eq!(b.string_of(m).unwrap(), "POST");
     }
 }

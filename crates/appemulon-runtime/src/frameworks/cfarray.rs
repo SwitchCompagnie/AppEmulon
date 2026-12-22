@@ -34,7 +34,7 @@ fn array_apply_function(m: &mut Machine) {
     if end > items.len() {
         m.crash(&format!("CFArrayApplyFunction range {loc}+{len} is beyond the array count {}", items.len()));
     }
-    for v in items[loc as usize..end].to_vec() {
+    for v in items[loc as usize..end].iter().copied() {
         m.call_guest(f, &[v, ctx]);
     }
 }

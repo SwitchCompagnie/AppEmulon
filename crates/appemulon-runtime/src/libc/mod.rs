@@ -289,7 +289,7 @@ pub fn thumb_code(m: &mut Machine, halfwords: &[u16]) -> GuestPtr {
 
 fn thumb_routine(m: &mut Machine, halfwords: &[u16], literal: u32) -> GuestPtr {
     let mut words = halfwords.to_vec();
-    if words.len() % 2 != 0 {
+    if !words.len().is_multiple_of(2) {
         words.push(0xbf00);
     }
     words.push(literal as u16);
@@ -360,8 +360,8 @@ fn jump(m: &mut Machine, buf: GuestPtr, val: i32, restore_mask: bool) {
         signals::set_sig_mask(m, mask);
     }
     let mut st = m.cpu.save();
-    for i in 4..12 {
-        st.regs[i] = m.mem().read_u32(buf + (i as u32 - 4) * 4);
+    for (i, r) in st.regs.iter_mut().enumerate().take(12).skip(4) {
+        *r = m.mem().read_u32(buf + (i as u32 - 4) * 4);
     }
     st.regs[13] = m.mem().read_u32(buf + 32);
     st.regs[14] = m.mem().read_u32(buf + 36);

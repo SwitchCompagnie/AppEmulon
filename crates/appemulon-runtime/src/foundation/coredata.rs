@@ -307,12 +307,7 @@ fn model_entity(m: &mut Machine, model: Id, name: &str) -> Option<Id> {
     if ents == NIL {
         return None;
     }
-    for e in super::array::items_of(m, ents) {
-        if entity_name(m, e) == name {
-            return Some(e);
-        }
-    }
-    None
+    super::array::items_of(m, ents).into_iter().find(|&e| entity_name(m, e) == name)
 }
 
 fn context_model(m: &Machine, ctx: Id) -> Id {
@@ -2196,7 +2191,7 @@ mod object_id_tests {
         assert_eq!(b.msg(id, "isTemporaryID", &[]) & 0xff, 0);
         let url = b.msg(id, "URIRepresentation", &[]);
         let s = b.msg(url, "absoluteString", &[]);
-        let s = b.to_string(s).unwrap();
+        let s = b.string_of(s).unwrap();
         assert!(s.starts_with("x-coredata://") && s.contains("/Car/p"), "{s}");
         let err = b.alloc(4);
         assert_eq!(b.msg(ctx, "existingObjectWithID:error:", &[id, err]), car);
@@ -2241,7 +2236,7 @@ mod object_id_tests {
     fn name_of(b: &mut Bench, o: u32) -> String {
         let k = b.string("name");
         let v = b.msg(o, "valueForKey:", &[k]);
-        b.to_string(v).unwrap_or_default()
+        b.string_of(v).unwrap_or_default()
     }
 
     #[test]
@@ -2271,10 +2266,10 @@ mod object_id_tests {
         assert_eq!(b.msg(set, "count", &[]), 1);
         let changed = b.msg(car, "changedValues", &[]);
         let got = b.msg(changed, "objectForKey:", &[k]);
-        assert_eq!(b.to_string(got).as_deref(), Some("Fiat"));
+        assert_eq!(b.string_of(got).as_deref(), Some("Fiat"));
         let committed = b.msg(car, "committedValuesForKeys:", &[0]);
         let got = b.msg(committed, "objectForKey:", &[k]);
-        assert_eq!(b.to_string(got).as_deref(), Some("Mini"));
+        assert_eq!(b.string_of(got).as_deref(), Some("Mini"));
         b.msg(ctx, "rollback", &[]);
         assert_eq!(name_of(&mut b, car), "Mini");
         assert_eq!(b.msg(ctx, "hasChanges", &[]) & 0xff, 0);
@@ -2318,7 +2313,7 @@ mod object_id_tests {
         let dict = b.msg(arr, "objectAtIndex:", &[0]);
         let k = b.string("name");
         let v = b.msg(dict, "objectForKey:", &[k]);
-        assert_eq!(b.to_string(v).as_deref(), Some("Golf"));
+        assert_eq!(b.string_of(v).as_deref(), Some("Golf"));
     }
 
     #[test]

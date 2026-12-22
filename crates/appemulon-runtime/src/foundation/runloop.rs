@@ -570,7 +570,10 @@ pub fn run_until(m: &mut Machine, limit: f64) {
     }
 }
 
-fn create_timer(m: &mut Machine, cls: Class, interval: f64, target: Id, s: Sel, info: Id, repeats: bool, schedule: bool) -> Id {
+type TimerArgs = (Class, Sel, f64, Id, Sel, Id, bool);
+
+fn create_timer(m: &mut Machine, args: TimerArgs, schedule: bool) -> Id {
+    let (cls, _sel, interval, target, s, info, repeats) = args;
     if m.options.trace {
         let name = objc::sel_name(m, s);
         crate::libc::write_stderr(format!("[trace]   NSTimer interval={interval} selector={name} repeats={repeats}
@@ -625,14 +628,14 @@ pub fn add_timer_on(m: &mut Machine, t: Id, tid: u32) {
 }
 
 fn scheduled_timer(m: &mut Machine) {
-    let (cls, _sel, interval, target, s, info, repeats): (Class, Sel, f64, Id, Sel, Id, bool) = m.args();
-    let r = create_timer(m, cls, interval, target, s, info, repeats, true);
+    let args: TimerArgs = m.args();
+    let r = create_timer(m, args, true);
     m.ret_u32(r);
 }
 
 fn timer_with_interval(m: &mut Machine) {
-    let (cls, _sel, interval, target, s, info, repeats): (Class, Sel, f64, Id, Sel, Id, bool) = m.args();
-    let r = create_timer(m, cls, interval, target, s, info, repeats, false);
+    let args: TimerArgs = m.args();
+    let r = create_timer(m, args, false);
     m.ret_u32(r);
 }
 

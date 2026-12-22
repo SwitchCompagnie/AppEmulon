@@ -1148,8 +1148,8 @@ fn thread_get_state(m: &mut Machine) {
             }
         }
     };
-    for i in 0..16 {
-        m.mem_mut().write_u32(out + i as u32 * 4, st.regs[i]);
+    for (i, r) in st.regs.iter().enumerate().take(16) {
+        m.mem_mut().write_u32(out + i as u32 * 4, *r);
     }
     m.mem_mut().write_u32(out + 64, st.cpsr);
     m.mem_mut().write_u32(count, 17);
@@ -1542,7 +1542,7 @@ fn pthread_from_mach_thread(m: &mut Machine) {
 
 fn task_info(m: &mut Machine) {
     let (_task, flavor, info, count): (u32, u32, GuestPtr, GuestPtr) = m.args();
-    let resident = (m.heap.used_bytes() as u64).max(8 << 20);
+    let resident = m.heap.used_bytes().max(8 << 20);
     let virt = 256u64 << 20;
     let cpu = m.now_seconds();
     let (secs, usecs) = (cpu.floor() as u32, ((cpu - cpu.floor()) * 1e6) as u32);

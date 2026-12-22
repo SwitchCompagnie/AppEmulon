@@ -67,7 +67,7 @@ fn eval(b: &mut Bench, c: Id, src: &str) -> Id {
 
 fn text(b: &mut Bench, v: Id) -> String {
     let s = b.msg(v, "toString", &[]);
-    b.to_string(s).unwrap_or_default()
+    b.string_of(s).unwrap_or_default()
 }
 
 fn number(b: &mut Bench, n: f64) -> Id {
@@ -100,7 +100,7 @@ fn scripts_evaluate_and_convert_to_objc() {
     assert!(matches!(number_of(&mut b.m, items[0]), Some(NumberData::Bool(true))));
     let null = b.class_msg("NSNull", "null", &[]);
     assert_eq!(items[1], null);
-    assert_eq!(b.to_string(items[2]).as_deref(), Some("z"));
+    assert_eq!(b.string_of(items[2]).as_deref(), Some("z"));
     let v = eval(&mut b, c, "[1, 2, 3]");
     assert_eq!(b.msg(v, "isArray", &[]) & 0xff, 1);
     let third = b.msg(v, "objectAtIndexedSubscript:", &[2]);
@@ -243,7 +243,7 @@ fn contexts_share_a_virtual_machine_but_not_globals() {
     let name = b.string("Ads");
     b.msg(c1, "setName:", &[name]);
     let n = b.msg(c1, "name", &[]);
-    assert_eq!(b.to_string(n).as_deref(), Some("Ads"));
+    assert_eq!(b.string_of(n).as_deref(), Some("Ads"));
     let g = b.msg(c1, "globalObject", &[]);
     let k = b.string("shared");
     let s = b.msg(g, "objectForKeyedSubscript:", &[k]);
@@ -269,7 +269,7 @@ fn web_pages_evaluate_with_their_user_agent() {
     let r = page_object(&mut b.m, page, ua, "[navigator.appName, 1, null]").unwrap_or(NIL);
     let items = crate::foundation::array::items_of(&mut b.m, r);
     assert_eq!(items.len(), 3);
-    assert_eq!(b.to_string(items[0]).as_deref(), Some("Netscape"));
+    assert_eq!(b.string_of(items[0]).as_deref(), Some("Netscape"));
     assert!(matches!(page_object(&mut b.m, page, ua, "undefinedName"), Err(PageError::Exception(t)) if t.starts_with("ReferenceError")));
     assert!(matches!(page_object(&mut b.m, page, ua, "(function () {})"), Err(PageError::Unsupported)));
     drop_page(&mut b.m, page);

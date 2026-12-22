@@ -195,7 +195,7 @@ fn present(m: &mut Machine, this: Id, vc: Id, animated: bool, completion: GuestP
     let win = if win == NIL { m.fw.uikit.key_window } else { win };
     let (animator, interactor) = super::transition::animator_for(m, vc, this, true);
     if animator != NIL {
-        super::transition::present_custom(m, this, vc, win, animator, interactor, animated, completion);
+        super::transition::present_custom(m, this, vc, win, (animator, interactor), animated, completion);
         return;
     }
     let v = view_of(m, vc);

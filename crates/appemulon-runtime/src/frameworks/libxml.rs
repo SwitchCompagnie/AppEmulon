@@ -78,6 +78,8 @@ pub struct State {
     push: HashMap<GuestPtr, sax::PushCtxt>,
 }
 
+type OpenElem = (String, Vec<(String, String)>, Vec<PNode>);
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SaveCtx {
     buffer: GuestPtr,
@@ -462,7 +464,7 @@ fn parse_xml(bytes: &[u8], nocdata: bool) -> Result<Parsed, (String, i32)> {
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     let mut buf = Vec::new();
-    let mut stack: Vec<(String, Vec<(String, String)>, Vec<PNode>)> = Vec::new();
+    let mut stack: Vec<OpenElem> = Vec::new();
     let mut top: Vec<PNode> = Vec::new();
     let mut version = None;
     let mut encoding = None;
@@ -478,7 +480,7 @@ fn parse_xml(bytes: &[u8], nocdata: bool) -> Result<Parsed, (String, i32)> {
     };
     loop {
         let ev = reader.read_event_into(&mut buf).map_err(|e| (e.to_string(), 1))?;
-        let push = |stack: &mut Vec<(String, Vec<(String, String)>, Vec<PNode>)>, top: &mut Vec<PNode>, n: PNode| match stack.last_mut() {
+        let push = |stack: &mut Vec<OpenElem>, top: &mut Vec<PNode>, n: PNode| match stack.last_mut() {
             Some(s) => s.2.push(n),
             None => top.push(n),
         };
@@ -2290,7 +2292,7 @@ fn html_text(bytes: &[u8], encoding: Option<&str>) -> String {
 }
 
 struct HtmlTree {
-    stack: Vec<(String, Vec<(String, String)>, Vec<PNode>)>,
+    stack: Vec<OpenElem>,
     top: Vec<PNode>,
     implied: bool,
     head: bool,

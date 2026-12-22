@@ -141,7 +141,7 @@ impl Bench {
         string::new_string(&mut self.m, s)
     }
 
-    pub fn to_string(&mut self, id: Id) -> Option<String> {
+    pub fn string_of(&mut self, id: Id) -> Option<String> {
         if id == NIL {
             None
         } else {
@@ -189,10 +189,10 @@ fn bench_reaches_host_functions_messages_and_memory() {
     assert_eq!(b.read_u32(p + 4), 2);
     assert_eq!(b.read(p, 1), vec![1]);
     let ns = b.class_msg("NSString", "stringWithUTF8String:", &[s]);
-    assert_eq!(b.to_string(ns).as_deref(), Some("bench"));
+    assert_eq!(b.string_of(ns).as_deref(), Some("bench"));
     let d = b.dict(&[("k", "v")]);
     let key = b.string("k");
     let v = b.msg(d, "objectForKey:", &[key]);
-    assert_eq!(b.to_string(v).as_deref(), Some("v"));
+    assert_eq!(b.string_of(v).as_deref(), Some("v"));
     assert_eq!(b.dict_strings(d).get("k").map(String::as_str), Some("v"));
 }

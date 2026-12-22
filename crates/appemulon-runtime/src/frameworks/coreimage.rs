@@ -639,7 +639,7 @@ fn value_bytes(m: &mut Machine, f: Id, key: &str) -> Option<Vec<u8>> {
 }
 
 fn floats(b: &[u8], n: usize) -> Option<Vec<f32>> {
-    (b.len() >= n * 4).then(|| b.chunks_exact(4).take(n).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
+    (b.len() >= n * 4).then(|| b.as_chunks::<4>().0.iter().take(n).map(|c| f32::from_le_bytes(*c)).collect())
 }
 
 fn transform_value(m: &mut Machine, f: Id) -> Affine {

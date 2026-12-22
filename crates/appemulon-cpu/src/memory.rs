@@ -106,7 +106,7 @@ impl Memory {
     fn check(&self, addr: GuestPtr, len: u32) -> usize {
         let a = addr as usize;
         let end = a.checked_add(len as usize);
-        if addr < crate::NULL_PAGE_SIZE || end.map_or(true, |e| e > self.buf.len()) {
+        if addr < crate::NULL_PAGE_SIZE || end.is_none_or(|e| e > self.buf.len()) {
             panic!("guest memory fault: access of {len} bytes at {addr:#010x}");
         }
         a

@@ -878,16 +878,12 @@ pub fn get_option(m: &mut Machine, fd: i32, level: i32, name: i32) -> Option<Res
     let r = s.sock_ref();
     let out = match (level, name) {
         (0xffff, 0x1007) => {
-            drop(r);
             let e = std::mem::take(&mut s.error);
             let e = if e == 0 { s.sock_ref().and_then(|r| r.take_error().ok().flatten()).map(|e| errno_of(&e)).unwrap_or(0) } else { e };
             int(e)
         }
         (0xffff, 0x1008) => int(if h.stream { SOCK_STREAM } else { SOCK_DGRAM }),
-        (0xffff, 0x1020) => {
-            drop(r);
-            int(s.available() as i32)
-        }
+        (0xffff, 0x1020) => int(s.available() as i32),
         (0xffff, 0x1001) => int(r.and_then(|r| r.send_buffer_size().ok()).unwrap_or(131072) as i32),
         (0xffff, 0x1002) => int(r.and_then(|r| r.recv_buffer_size().ok()).unwrap_or(131072) as i32),
         (0xffff, 0x8) => int(r.and_then(|r| r.keepalive().ok()).unwrap_or(false) as i32),

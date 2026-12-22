@@ -19,7 +19,7 @@ fn toast(text: &str, area_w: usize, u: f32) -> Image {
     let mut img = Image::new(w as usize, h as usize);
     let r = (h / 2.0).min(14.0 * u);
     img.fill_round(0.0, 0.0, w, h, r, faded(SURFACE, 0.95));
-    img.stroke_round(0.0, 0.0, w, h, r, u.round().max(1.0), solid(LINE));
+    img.stroke_round((0.0, 0.0, w, h), r, u.round().max(1.0), solid(LINE));
     for (i, line) in lines.iter().enumerate() {
         let lw = measure(style, line);
         let mid = vpad + line_h * (i as f32 + 0.5);
@@ -35,7 +35,7 @@ fn marker(text: &str, u: f32) -> Image {
     let w = (tw + 2.0 * (9.0 * u).round()).ceil().max(h);
     let mut img = Image::new(w as usize, h as usize);
     img.fill_round(0.0, 0.0, w, h, h / 2.0, faded(SURFACE, 0.92));
-    img.stroke_round(0.0, 0.0, w, h, h / 2.0, u.round().max(1.0), solid(OUTLINE));
+    img.stroke_round((0.0, 0.0, w, h), h / 2.0, u.round().max(1.0), solid(OUTLINE));
     img.text(((w - tw) / 2.0).round(), h / 2.0, style, text, solid(FG));
     img
 }

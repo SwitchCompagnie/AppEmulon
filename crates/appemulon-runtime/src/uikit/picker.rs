@@ -198,7 +198,7 @@ fn draw(m: &mut Machine) {
             }
             let t = title_for(m, this, r, c);
             crate::frameworks::cg::set_fill_rgba(m, ctx, [0.1, 0.1, 0.1, 1.0]);
-            super::strings::draw_text_block(m, ctx, &t, font, Rect::new(x + 8.0, y, w - 16.0, ROW), 1, 1, true);
+            super::strings::draw_text_block(m, ctx, &t, font, Rect::new(x + 8.0, y, w - 16.0, ROW), (1, 1), true);
         }
         x += w + 4.0;
     }

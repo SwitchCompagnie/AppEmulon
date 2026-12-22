@@ -184,7 +184,7 @@ enum Axis {
     Following,
     Preceding,
     Attribute,
-    SelfAxis,
+    SelfNode,
 }
 
 enum Test {
@@ -384,7 +384,7 @@ impl Parser {
     }
     fn step(&mut self) -> Result<Step, String> {
         if self.eat(&Tok::Dot) {
-            return Ok(Step { axis: Axis::SelfAxis, test: Test::Node, preds: Vec::new() });
+            return Ok(Step { axis: Axis::SelfNode, test: Test::Node, preds: Vec::new() });
         }
         if self.eat(&Tok::DotDot) {
             return Ok(Step { axis: Axis::Parent, test: Test::Node, preds: Vec::new() });
@@ -405,7 +405,7 @@ impl Parser {
                 "following" => Axis::Following,
                 "preceding" => Axis::Preceding,
                 "attribute" => Axis::Attribute,
-                "self" => Axis::SelfAxis,
+                "self" => Axis::SelfNode,
                 "namespace" => return Err("XPath namespace axis is not implemented yet".into()),
                 _ => return Err(format!("Invalid axis {n}")),
             };
@@ -623,7 +623,7 @@ impl<'a> Env<'a> {
                 v
             }
             Axis::Attribute => x::attributes(m, n),
-            Axis::SelfAxis => vec![n],
+            Axis::SelfNode => vec![n],
         }
     }
     fn uri(&self, prefix: &str) -> Result<String, String> {

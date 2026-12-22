@@ -484,7 +484,7 @@ fn handle_message(text: &str, sh: &mut Shared, client: u32) {
 }
 
 fn action_index(v: f64) -> bool {
-    v.is_finite() && v >= 0.0 && v < MAX_ACTIONS && v.fract() == 0.0
+    v.is_finite() && (0.0..MAX_ACTIONS).contains(&v) && v.fract() == 0.0
 }
 
 #[cfg(test)]

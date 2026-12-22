@@ -762,7 +762,7 @@ impl Host {
         for r in (0..h as usize).rev() {
             flipped.extend_from_slice(&px[r * row..(r + 1) * row]);
         }
-        for p in flipped.chunks_exact_mut(4) {
+        for p in flipped.as_chunks_mut::<4>().0 {
             p[3] = 255;
         }
         Some((w, h, flipped))

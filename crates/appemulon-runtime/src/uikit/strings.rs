@@ -91,8 +91,12 @@ fn first_line(s: &str) -> String {
     s.lines().next().unwrap_or("").to_string()
 }
 
+type MinSizeArgs = (Id, Sel, Id, f32, GuestPtr, f32, i32);
+type DrawMinSizeArgs = (Id, Sel, Point, f32, Id, f32, GuestPtr, i32, i32);
+type DrawFontSizeArgs = (Id, Sel, Point, f32, Id, f32, i32, i32);
+
 pub fn size_with_font_min_size(m: &mut Machine) {
-    let (dest, (this, _sel, font, min, actual_out, w, _mode)): (GuestPtr, (Id, Sel, Id, f32, GuestPtr, f32, i32)) = m.args_stret();
+    let (dest, (this, _sel, font, min, actual_out, w, _mode)): (GuestPtr, MinSizeArgs) = m.args_stret();
     let first = first_line(&to_rust(m, this));
     let (size, bold) = font_metrics(m, font);
     let actual = shrunk_size(&first, size, bold, min, w);
@@ -104,7 +108,7 @@ pub fn size_with_font_min_size(m: &mut Machine) {
 }
 
 pub fn draw_at_point_for_width_min_size(m: &mut Machine) {
-    let (dest, (this, _sel, p, w, font, min, actual_out, _mode, _baseline)): (GuestPtr, (Id, Sel, Point, f32, Id, f32, GuestPtr, i32, i32)) = m.args_stret();
+    let (dest, (this, _sel, p, w, font, min, actual_out, _mode, _baseline)): (GuestPtr, DrawMinSizeArgs) = m.args_stret();
     let first = first_line(&to_rust(m, this));
     let (size, bold) = font_metrics(m, font);
     let actual = shrunk_size(&first, size, bold, min, w);
@@ -138,7 +142,7 @@ pub fn draw_at_point_for_width(m: &mut Machine) {
 }
 
 pub fn draw_at_point_for_width_font_size(m: &mut Machine) {
-    let (dest, (this, _sel, p, w, font, size, _mode, _baseline)): (GuestPtr, (Id, Sel, Point, f32, Id, f32, i32, i32)) = m.args_stret();
+    let (dest, (this, _sel, p, w, font, size, _mode, _baseline)): (GuestPtr, DrawFontSizeArgs) = m.args_stret();
     let (_, bold) = font_metrics(m, font);
     let r = draw_single_line(m, this, p, w, size, bold);
     m.ret_struct(dest, r);
@@ -184,7 +188,7 @@ fn fit_line(line: &str, size: f32, bold: bool, max_w: f32, force_ellipsis: bool)
     }
 }
 
-pub fn draw_text_block(m: &mut Machine, ctx: Id, text: &str, font: Id, rect: Rect, align: i32, max_lines: i32, vcenter: bool) {
+pub fn draw_text_block(m: &mut Machine, ctx: Id, text: &str, font: Id, rect: Rect, (align, max_lines): (i32, i32), vcenter: bool) {
     let (size, bold) = if font == NIL { (17.0, false) } else { font_metrics(m, font) };
     let lh = line_height(size, bold);
     let mut lines = layout(text, size, bold, if max_lines == 1 { f32::MAX } else { rect.w });

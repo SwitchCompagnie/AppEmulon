@@ -251,7 +251,7 @@ mod tests {
 
     fn data_string(b: &mut Bench, sym: &str) -> String {
         let id = data_word(b, sym);
-        b.to_string(id).unwrap_or_default()
+        b.string_of(id).unwrap_or_default()
     }
 
     #[test]

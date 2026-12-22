@@ -40,9 +40,7 @@ fn spinner_style(m: &mut Machine) {
 }
 
 fn spinner(m: &mut Machine, this: Id) -> &mut SpinnerData {
-    if !m.fw.uikit.spinner_data.contains_key(&this) {
-        m.fw.uikit.spinner_data.insert(this, SpinnerData { animating: false, hides_when_stopped: true, style: 1, color: NIL });
-    }
+    m.fw.uikit.spinner_data.entry(this).or_insert(SpinnerData { animating: false, hides_when_stopped: true, style: 1, color: NIL });
     m.fw.uikit.spinner_data.get_mut(&this).expect("spinner")
 }
 

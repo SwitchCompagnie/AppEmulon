@@ -225,14 +225,14 @@ fn decode_text(bytes: &[u8]) -> Option<String> {
         return String::from_utf8(bytes[3..].to_vec()).ok();
     }
     let utf16 = |b: &[u8], big: bool| -> Option<String> {
-        if b.len() % 2 != 0 {
+        if !b.len().is_multiple_of(2) {
             return None;
         }
         let u: Vec<u16> = b.chunks(2).map(|c| if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) }).collect();
         String::from_utf16(&u).ok()
     };
     let utf32 = |b: &[u8], big: bool| -> Option<String> {
-        if b.len() % 4 != 0 {
+        if !b.len().is_multiple_of(4) {
             return None;
         }
         b.chunks(4).map(|c| char::from_u32(if big { u32::from_be_bytes([c[0], c[1], c[2], c[3]]) } else { u32::from_le_bytes([c[0], c[1], c[2], c[3]]) })).collect()

@@ -190,7 +190,7 @@ pub(crate) fn render(view: &PanelView, area: (usize, usize), scale: f32) -> (Ima
     let (wf, hf) = (g.w as f32, g.h as f32);
     let radius = 16.0 * u;
     img.fill_round(0.0, 0.0, wf, hf, radius, solid(SURFACE));
-    img.stroke_round(0.0, 0.0, wf, hf, radius, stroke, solid(LINE));
+    img.stroke_round((0.0, 0.0, wf, hf), radius, stroke, solid(LINE));
     let pad = g.pad as f32;
     let title_mid = (g.title_y + g.header_y.saturating_sub(g.gap + g.title_y) / 2) as f32;
     let title_w = img.text(pad, title_mid, title_style(u), "Controls", solid(FG));
@@ -223,7 +223,7 @@ pub(crate) fn render(view: &PanelView, area: (usize, usize), scale: f32) -> (Ima
             let active = view.active == Some(hit);
             if active {
                 img.fill_round(bx, by, bw, bh, 7.0 * u, solid(SURFACE_HOVER));
-                img.stroke_round(bx, by, bw, bh, 7.0 * u, stroke, faded(FG, 0.8));
+                img.stroke_round((bx, by, bw, bh), 7.0 * u, stroke, faded(FG, 0.8));
             } else if view.hover == Some(hit) && editable {
                 img.fill_round(bx, by, bw, bh, 7.0 * u, solid(SURFACE_HOVER));
             }
@@ -270,7 +270,7 @@ pub(crate) fn render(view: &PanelView, area: (usize, usize), scale: f32) -> (Ima
                 img.fill_round(x, y, w, h, h / 2.0, solid(SURFACE_HOVER));
             }
             let edge = if active { faded(FG, 0.8) } else if hovered { faded(FG, 0.45) } else { solid(OUTLINE) };
-            img.stroke_round(x, y, w, h, h / 2.0, stroke, edge);
+            img.stroke_round((x, y, w, h), h / 2.0, stroke, edge);
             solid(FG)
         };
         let label = BUTTONS.iter().find(|(h, _)| h == hit).map(|(_, t)| *t).unwrap_or("");

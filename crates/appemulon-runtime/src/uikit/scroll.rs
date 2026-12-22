@@ -236,20 +236,17 @@ pub fn end_drag(m: &mut Machine, v: Id) -> bool {
     };
     let decel = target.is_some();
     delegate_call(m, v, "scrollViewDidEndDragging:willDecelerate:", &[decel as u32]);
-    match target {
-        Some(t) => {
-            let now = m.now_seconds();
-            let d = data(m, v);
-            d.decelerating = true;
-            let glide = glide_duration(rate, vel.x.hypot(vel.y));
-            d.animating_to = Some((off, now, t, if paging { 0.3 } else { glide }));
-            delegate_call(m, v, "scrollViewWillBeginDecelerating:", &[]);
-            if !m.fw.uikit.scrolling.contains(&v) {
-                objc::retain(m, v);
-                m.fw.uikit.scrolling.push(v);
-            }
+    if let Some(t) = target {
+        let now = m.now_seconds();
+        let d = data(m, v);
+        d.decelerating = true;
+        let glide = glide_duration(rate, vel.x.hypot(vel.y));
+        d.animating_to = Some((off, now, t, if paging { 0.3 } else { glide }));
+        delegate_call(m, v, "scrollViewWillBeginDecelerating:", &[]);
+        if !m.fw.uikit.scrolling.contains(&v) {
+            objc::retain(m, v);
+            m.fw.uikit.scrolling.push(v);
         }
-        None => {}
     }
     true
 }

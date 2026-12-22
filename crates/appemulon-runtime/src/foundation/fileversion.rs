@@ -171,7 +171,7 @@ mod tests {
     fn local_files_have_a_current_version_and_no_conflicts() {
         let mut b = Bench::new();
         let home = b.call_u32("_NSHomeDirectory", &[]);
-        let home = b.to_string(home).unwrap();
+        let home = b.string_of(home).unwrap();
         let path = b.string(&format!("{home}/Documents/version.txt"));
         let fm = b.class_msg("NSFileManager", "defaultManager", &[]);
         let dir = b.string(&format!("{home}/Documents"));
@@ -184,7 +184,7 @@ mod tests {
         assert_eq!(b.msg(v, "isConflict", &[]) & 0xff, 0);
         assert_ne!(b.msg(v, "modificationDate", &[]), 0);
         let name = b.msg(v, "localizedName", &[]);
-        assert_eq!(b.to_string(name).as_deref(), Some("version.txt"));
+        assert_eq!(b.string_of(name).as_deref(), Some("version.txt"));
         let conflicts = b.class_msg("NSFileVersion", "unresolvedConflictVersionsOfItemAtURL:", &[url]);
         assert_eq!(b.msg(conflicts, "count", &[]), 0);
         assert_eq!(b.class_msg("NSFileVersion", "removeOtherVersionsOfItemAtURL:error:", &[url, 0]) & 0xff, 1);

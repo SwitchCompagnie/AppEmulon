@@ -269,7 +269,7 @@ fn write_ics(w: &mut BitWriter, q: &[i32], bands: &[u16], max_sfb: usize, gain: 
         if *book == ZERO_CODEBOOK {
             continue;
         }
-        for pair in q[bands[band] as usize..bands[band + 1] as usize].chunks_exact(2) {
+        for pair in q[bands[band] as usize..bands[band + 1] as usize].as_chunks::<2>().0.iter() {
             let (y, z) = (pair[0].unsigned_abs(), pair[1].unsigned_abs());
             let idx = (y.min(16) * 17 + z.min(16)) as usize;
             w.put(HCB11_CODES[idx] as u32, HCB11_LENS[idx] as u32);

@@ -36,18 +36,18 @@ fn decode_jpeg(bytes: &[u8]) -> Result<super::png::Decoded, String> {
             }
         }
         jpeg_decoder::PixelFormat::L16 => {
-            for c in pixels.chunks_exact(2) {
+            for c in pixels.as_chunks::<2>().0.iter() {
                 let v = c[0];
                 rgba.extend_from_slice(&[v, v, v, 255]);
             }
         }
         jpeg_decoder::PixelFormat::RGB24 => {
-            for c in pixels.chunks_exact(3) {
+            for c in pixels.as_chunks::<3>().0.iter() {
                 rgba.extend_from_slice(&[c[0], c[1], c[2], 255]);
             }
         }
         jpeg_decoder::PixelFormat::CMYK32 => {
-            for c in pixels.chunks_exact(4) {
+            for c in pixels.as_chunks::<4>().0.iter() {
                 let k = c[3] as u32;
                 let f = |v: u8| (255 - ((255 - v as u32) * (255 - k) / 255 + k).min(255)) as u8;
                 rgba.extend_from_slice(&[f(c[0]), f(c[1]), f(c[2]), 255]);
@@ -896,7 +896,7 @@ pub fn rendering_mode_of(m: &Machine, img: Id) -> i32 {
 }
 
 pub fn tint_pixels(rgba: &mut [u8], has_alpha: bool, color: [u8; 4]) {
-    for p in rgba.chunks_exact_mut(4) {
+    for p in rgba.as_chunks_mut::<4>().0.iter_mut() {
         let a = if has_alpha { p[3] as u32 } else { 255 };
         p[0] = color[0];
         p[1] = color[1];

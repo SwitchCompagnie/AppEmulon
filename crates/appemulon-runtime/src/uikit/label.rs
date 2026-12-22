@@ -54,9 +54,7 @@ pub struct LabelData {
 }
 
 pub(crate) fn label(m: &mut Machine, this: Id) -> &mut LabelData {
-    if !m.fw.uikit.label_data.contains_key(&this) {
-        m.fw.uikit.label_data.insert(this, LabelData { text: NIL, font: NIL, color: NIL, alignment: 0, lines: 1, highlighted: false, highlighted_color: NIL, shadow_color: NIL, shadow_offset: (0.0, -1.0), adjusts: false, min_font: 0.0, attributed: NIL });
-    }
+    m.fw.uikit.label_data.entry(this).or_insert(LabelData { text: NIL, font: NIL, color: NIL, alignment: 0, lines: 1, highlighted: false, highlighted_color: NIL, shadow_color: NIL, shadow_offset: (0.0, -1.0), adjusts: false, min_font: 0.0, attributed: NIL });
     m.fw.uikit.label_data.get_mut(&this).expect("label")
 }
 
@@ -256,12 +254,12 @@ fn label_draw_text_in_rect(m: &mut Machine) {
         let sc = color_of(m, shadow);
         crate::frameworks::cg::set_fill_rgba(m, ctx, [sc.r, sc.g, sc.b, sc.a]);
         let sr = Rect::new(r.x + shadow_off.0, r.y + shadow_off.1, r.w, r.h);
-        super::strings::draw_text_block(m, ctx, &s, font, sr, align, lines, true);
+        super::strings::draw_text_block(m, ctx, &s, font, sr, (align, lines), true);
     }
     let color = if hl && hl_color != NIL { hl_color } else { color };
     let c = if color == NIL { ColorData { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } } else { color_of(m, color) };
     crate::frameworks::cg::set_fill_rgba(m, ctx, [c.r, c.g, c.b, c.a]);
-    super::strings::draw_text_block(m, ctx, &s, font, r, align, lines, true);
+    super::strings::draw_text_block(m, ctx, &s, font, r, (align, lines), true);
 }
 
 fn label_size_that_fits(m: &mut Machine) {

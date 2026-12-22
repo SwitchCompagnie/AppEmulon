@@ -350,7 +350,9 @@ pub fn root_index(m: &mut Machine, c: Id) -> Option<usize> {
     }
 }
 
-pub fn entry_at(m: &mut Machine, c: Id, i: usize) -> Option<(Vec<String>, Vec<(String, Val)>, Option<Val>)> {
+pub type EntryParts = (Vec<String>, Vec<(String, Val)>, Option<Val>);
+
+pub fn entry_at(m: &mut Machine, c: Id, i: usize) -> Option<EntryParts> {
     let e = data(m, c).archive.entries.get(i)?;
     Some((e.classes.clone(), e.values.clone(), e.prim.clone()))
 }
@@ -493,8 +495,8 @@ pub fn decode_f64(m: &mut Machine, c: Id, key: &str) -> f64 {
 
 fn numbers(v: &Val) -> Vec<f32> {
     match v {
-        Val::Data(b) if b.first() == Some(&6) => b[1..].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect(),
-        Val::Data(b) if b.first() == Some(&7) => b[1..].chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap()) as f32).collect(),
+        Val::Data(b) if b.first() == Some(&6) => b[1..].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect(),
+        Val::Data(b) if b.first() == Some(&7) => b[1..].as_chunks::<8>().0.iter().map(|c| f64::from_le_bytes(*c) as f32).collect(),
         Val::Str(s) => s
             .split(|ch: char| !(ch.is_ascii_digit() || ch == '.' || ch == '-' || ch == 'e' || ch == 'E' || ch == '+'))
             .filter(|p| !p.is_empty())
@@ -552,7 +554,7 @@ pub fn inline_objects(m: &mut Machine, c: Id) -> Vec<Id> {
 pub fn inline_pairs(m: &mut Machine, c: Id) -> Vec<(Id, Id)> {
     if is_nib(m, c) {
         let objs = inline_objects(m, c);
-        return objs.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+        return objs.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect();
     }
     let keys = match value(m, c, "NS.keys") {
         Some(Val::Array(a)) => a,
@@ -1203,12 +1205,12 @@ mod tests {
         let archive = Archive { nib: true, entries, root: 0 };
         let c = new_coder(&mut b.m, "UINibDecoder", archive, NIL, Vec::new());
         let plain = decode_index(&mut b.m, c, 3);
-        assert_eq!(b.to_string(plain).as_deref(), Some("Quit"));
+        assert_eq!(b.string_of(plain).as_deref(), Some("Quit"));
         let bundle = b.class_msg("NSBundle", "mainBundle", &[]);
         set_strings_table(&mut b.m, c, bundle, "Main");
         let localized = decode_index(&mut b.m, c, 0);
         assert!(objc::is_kind_of(&b.m, localized, "NSString"));
-        assert_eq!(b.to_string(localized).as_deref(), Some("Play"));
+        assert_eq!(b.string_of(localized).as_deref(), Some("Play"));
     }
 
     #[test]

@@ -56,7 +56,11 @@ fn compatible(from: u32, to: u32) -> bool {
     from == to || (integer(from) && (integer(to) || float(to))) || (float(from) && float(to))
 }
 
-pub fn infer(source: &[(String, Vec<(String, u32)>, Vec<String>)], dest: &[(String, Vec<(String, u32, bool, bool)>, Vec<String>)]) -> Result<Vec<(u32, String, String, Vec<String>, Vec<String>)>, String> {
+pub type SourceEntity = (String, Vec<(String, u32)>, Vec<String>);
+pub type DestEntity = (String, Vec<(String, u32, bool, bool)>, Vec<String>);
+pub type EntityMapping = (u32, String, String, Vec<String>, Vec<String>);
+
+pub fn infer(source: &[SourceEntity], dest: &[DestEntity]) -> Result<Vec<EntityMapping>, String> {
     let mut out = Vec::new();
     for (dname, dattrs, drels) in dest {
         match source.iter().find(|(n, _, _)| n == dname) {
@@ -569,7 +573,7 @@ mod tests {
         let v1 = model(&mut b, &["name", "old"]);
         let v2 = model(&mut b, &["name", "note"]);
         let home = b.call_u32("_NSHomeDirectory", &[]);
-        let home = b.to_string(home).unwrap();
+        let home = b.string_of(home).unwrap();
         let p = b.string(&format!("{home}/v1.sqlite"));
         let src = b.class_msg("NSURL", "fileURLWithPath:", &[p]);
         let p = b.string(&format!("{home}/v2.sqlite"));
@@ -599,6 +603,6 @@ mod tests {
         assert_eq!(b.msg(found, "count", &[]), 1);
         let g = b.msg(found, "objectAtIndex:", &[0]);
         let name = b.msg(g, "valueForKey:", &[k]);
-        assert_eq!(b.to_string(name).as_deref(), Some("first"));
+        assert_eq!(b.string_of(name).as_deref(), Some("first"));
     }
 }

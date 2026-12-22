@@ -154,7 +154,7 @@ pub fn decode_bytes(bytes: &[u8], encoding: u32) -> Option<String> {
                 }
             }
             let units: Vec<u16> = bytes[start..]
-                .chunks_exact(2)
+                .as_chunks::<2>().0.iter()
                 .map(|c| {
                     if be {
                         u16::from_be_bytes([c[0], c[1]])
@@ -886,12 +886,7 @@ fn char_set_search(m: &mut Machine, this: Id, set: Id, opts: u32, range: Option<
         return (i >= start && i < end && super::charset::contains(m, set, a[i] as u32)).then_some(i);
     }
     let order: Vec<usize> = if backwards { (start..end).rev().collect() } else { (start..end).collect() };
-    for i in order {
-        if super::charset::contains(m, set, a[i] as u32) {
-            return Some(i);
-        }
-    }
-    None
+    order.into_iter().find(|&i| super::charset::contains(m, set, a[i] as u32))
 }
 
 fn range_of_character_from_set_options(m: &mut Machine) {
@@ -1708,46 +1703,6 @@ pub const CLASSES: &[ClassTemplate] = &[
     },
 ];
 
-
-#[cfg(test)]
-mod tilde_tests {
-    use crate::testbench::Bench;
-
-    #[test]
-    fn copies_of_immutable_strings_are_the_same_object() {
-        let mut b = Bench::new();
-        let s = b.string("com.example.app");
-        let r = b.class_msg("NSString", "stringWithString:", &[s]);
-        assert_eq!(r, s);
-        let a = b.class_msg("NSString", "alloc", &[]);
-        let r = b.msg(a, "initWithString:", &[s]);
-        assert_eq!(r, s);
-        let mutable = b.class_msg("NSMutableString", "stringWithString:", &[s]);
-        assert_ne!(mutable, s);
-        assert_eq!(b.to_string(mutable).unwrap(), "com.example.app");
-        let copy = b.class_msg("NSString", "stringWithString:", &[mutable]);
-        assert_ne!(copy, mutable);
-        assert_eq!(b.to_string(copy).unwrap(), "com.example.app");
-    }
-
-    #[test]
-    fn tilde_paths_use_the_sandbox_home() {
-        let mut b = Bench::new();
-        let home = b.m.fs.guest_home().trim_end_matches('/').to_string();
-        for (input, expected) in [("~/Documents/a.db", format!("{home}/Documents/a.db")), ("~", home.clone()), ("~mobile/x", format!("{home}/x")), ("~other/x", "~other/x".to_string()), ("/tmp/~", "/tmp/~".to_string())] {
-            let s = b.string(input);
-            let r = b.msg(s, "stringByExpandingTildeInPath", &[]);
-            assert_eq!(b.to_string(r).unwrap(), expected);
-        }
-        let s = b.string(&format!("{home}/Library/Caches"));
-        let r = b.msg(s, "stringByAbbreviatingWithTildeInPath", &[]);
-        assert_eq!(b.to_string(r).unwrap(), "~/Library/Caches");
-        let s = b.string("~/Documents/../tmp");
-        let r = b.msg(s, "stringByStandardizingPath", &[]);
-        assert_eq!(b.to_string(r).unwrap(), format!("{home}/tmp"));
-    }
-}
-
 fn string_path_with_components(m: &mut Machine) {
     let (_cls, _sel, comps): (Class, Sel, Id) = m.args();
     let items = super::array::items_of(m, comps);
@@ -2520,4 +2475,44 @@ fn padding(m: &mut Machine) {
     };
     let r = new_autoreleased(m, &String::from_utf16_lossy(&out));
     m.ret_u32(r);
+}
+
+
+#[cfg(test)]
+mod tilde_tests {
+    use crate::testbench::Bench;
+
+    #[test]
+    fn copies_of_immutable_strings_are_the_same_object() {
+        let mut b = Bench::new();
+        let s = b.string("com.example.app");
+        let r = b.class_msg("NSString", "stringWithString:", &[s]);
+        assert_eq!(r, s);
+        let a = b.class_msg("NSString", "alloc", &[]);
+        let r = b.msg(a, "initWithString:", &[s]);
+        assert_eq!(r, s);
+        let mutable = b.class_msg("NSMutableString", "stringWithString:", &[s]);
+        assert_ne!(mutable, s);
+        assert_eq!(b.string_of(mutable).unwrap(), "com.example.app");
+        let copy = b.class_msg("NSString", "stringWithString:", &[mutable]);
+        assert_ne!(copy, mutable);
+        assert_eq!(b.string_of(copy).unwrap(), "com.example.app");
+    }
+
+    #[test]
+    fn tilde_paths_use_the_sandbox_home() {
+        let mut b = Bench::new();
+        let home = b.m.fs.guest_home().trim_end_matches('/').to_string();
+        for (input, expected) in [("~/Documents/a.db", format!("{home}/Documents/a.db")), ("~", home.clone()), ("~mobile/x", format!("{home}/x")), ("~other/x", "~other/x".to_string()), ("/tmp/~", "/tmp/~".to_string())] {
+            let s = b.string(input);
+            let r = b.msg(s, "stringByExpandingTildeInPath", &[]);
+            assert_eq!(b.string_of(r).unwrap(), expected);
+        }
+        let s = b.string(&format!("{home}/Library/Caches"));
+        let r = b.msg(s, "stringByAbbreviatingWithTildeInPath", &[]);
+        assert_eq!(b.string_of(r).unwrap(), "~/Library/Caches");
+        let s = b.string("~/Documents/../tmp");
+        let r = b.msg(s, "stringByStandardizingPath", &[]);
+        assert_eq!(b.string_of(r).unwrap(), format!("{home}/tmp"));
+    }
 }

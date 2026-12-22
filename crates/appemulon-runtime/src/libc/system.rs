@@ -39,7 +39,7 @@ fn mapping_containing(m: &Machine, addr: GuestPtr, len: u32) -> Option<GuestPtr>
 }
 
 fn mmap_fixed(m: &mut Machine, addr: GuestPtr, len: u32, anon: bool, prot: u32) {
-    if addr % PAGE != 0 {
+    if !addr.is_multiple_of(PAGE) {
         set_errno(m, EINVAL);
         m.ret_u32(u32::MAX);
         return;
@@ -184,7 +184,7 @@ fn net_iflist(idx: i32) -> Option<Value> {
     sdl[6] = mac.len() as u8;
     sdl.extend_from_slice(name.as_bytes());
     sdl.extend_from_slice(mac);
-    while sdl.len() < 20 || sdl.len() % 4 != 0 {
+    while sdl.len() < 20 || !sdl.len().is_multiple_of(4) {
         sdl.push(0);
     }
     sdl[0] = sdl.len() as u8;
@@ -597,7 +597,7 @@ fn if_indextoname(m: &mut Machine) {
 fn frames(m: &Machine, max: usize) -> Vec<u32> {
     let mut out = vec![m.cpu.lr()];
     let mut fp = m.cpu.reg(7);
-    while out.len() < max && fp != 0 && fp % 4 == 0 && fp >= crate::STACK_REGION_BASE && fp < crate::STACK_REGION_END {
+    while out.len() < max && fp != 0 && fp.is_multiple_of(4) && (crate::STACK_REGION_BASE..crate::STACK_REGION_END).contains(&fp) {
         let next = m.mem().read_u32(fp);
         let lr = m.mem().read_u32(fp + 4);
         if lr == 0 {

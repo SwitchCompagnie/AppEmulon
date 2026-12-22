@@ -189,7 +189,8 @@ fn item_set_width(m: &mut Machine) {
     item_changed(m, this);
 }
 
-fn init_item(m: &mut Machine, this: Id, title: Id, image: Id, style: i32, target: Id, action: Sel, system: i32) {
+fn init_item(m: &mut Machine, this: Id, title: Id, image: Id, style: i32, target_action: (Id, Sel), system: i32) {
+    let (target, action) = target_action;
     let title = nil_or_copy(m, title);
     let image = objc::retain(m, image);
     let d = bar_item(m, this);
@@ -203,31 +204,31 @@ fn init_item(m: &mut Machine, this: Id, title: Id, image: Id, style: i32, target
 
 fn item_init(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
-    init_item(m, this, NIL, NIL, 0, NIL, 0, -1);
+    init_item(m, this, NIL, NIL, 0, (NIL, 0), -1);
     m.ret_u32(this);
 }
 
 fn item_init_with_title(m: &mut Machine) {
     let (this, _sel, title, style, target, action): (Id, Sel, Id, i32, Id, Sel) = m.args();
-    init_item(m, this, title, NIL, style, target, action, -1);
+    init_item(m, this, title, NIL, style, (target, action), -1);
     m.ret_u32(this);
 }
 
 fn item_init_with_image(m: &mut Machine) {
     let (this, _sel, image, style, target, action): (Id, Sel, Id, i32, Id, Sel) = m.args();
-    init_item(m, this, NIL, image, style, target, action, -1);
+    init_item(m, this, NIL, image, style, (target, action), -1);
     m.ret_u32(this);
 }
 
 fn item_init_with_system(m: &mut Machine) {
     let (this, _sel, system, target, action): (Id, Sel, i32, Id, Sel) = m.args();
-    init_item(m, this, NIL, NIL, 1, target, action, system);
+    init_item(m, this, NIL, NIL, 1, (target, action), system);
     m.ret_u32(this);
 }
 
 fn item_init_with_custom_view(m: &mut Machine) {
     let (this, _sel, view): (Id, Sel, Id) = m.args();
-    init_item(m, this, NIL, NIL, 0, NIL, 0, -1);
+    init_item(m, this, NIL, NIL, 0, (NIL, 0), -1);
     let view = objc::retain(m, view);
     bar_item(m, this).custom_view = view;
     m.ret_u32(this);
@@ -239,7 +240,7 @@ fn item_init_with_coder(m: &mut Machine) {
     let image = coder::decode_object(m, c, "UIImage");
     let style = coder::decode_int(m, c, "UIStyle") as i32;
     let system = if coder::decode_bool(m, c, "UIIsSystemItem") { coder::decode_int(m, c, "UISystemItem") as i32 } else { -1 };
-    init_item(m, this, title, image, style, NIL, 0, system);
+    init_item(m, this, title, image, style, (NIL, 0), system);
     let view = coder::decode_object(m, c, "UICustomView");
     let view = objc::retain(m, view);
     let enabled = coder::value(m, c, "UIEnabled").is_none() || coder::decode_bool(m, c, "UIEnabled");
@@ -255,7 +256,7 @@ fn item_init_with_coder(m: &mut Machine) {
 
 fn tab_item_init(m: &mut Machine) {
     let (this, _sel, title, image, tag): (Id, Sel, Id, Id, i32) = m.args();
-    init_item(m, this, title, image, 0, NIL, 0, -1);
+    init_item(m, this, title, image, 0, (NIL, 0), -1);
     bar_item(m, this).tag = tag;
     m.ret_u32(this);
 }
@@ -269,7 +270,7 @@ fn tab_item_init_with_coder(m: &mut Machine) {
     } else {
         let title = coder::decode_object(m, c, "UITitle");
         let image = coder::decode_object(m, c, "UIImage");
-        init_item(m, this, title, image, 0, NIL, 0, -1);
+        init_item(m, this, title, image, 0, (NIL, 0), -1);
         bar_item(m, this).tag = tag;
     }
     let badge = coder::decode_object(m, c, "UIBadgeValue");
@@ -289,7 +290,7 @@ fn init_system_tab_item(m: &mut Machine, this: Id, system: i32, tag: i32) {
     let names = ["More", "Favorites", "Featured", "Top Rated", "Recents", "Contacts", "History", "Bookmarks", "Search", "Downloads", "Most Recent", "Most Viewed"];
     let t = names.get(system as usize).copied().unwrap_or("");
     let title = new_autoreleased(m, t);
-    init_item(m, this, title, NIL, 0, NIL, 0, system);
+    init_item(m, this, title, NIL, 0, (NIL, 0), system);
     bar_item(m, this).tag = tag;
 }
 
@@ -369,7 +370,7 @@ fn apply_item_extras(m: &mut Machine, item: Id, button: Id) {
 
 fn item_init_with_landscape_image(m: &mut Machine) {
     let (this, _sel, image, landscape, style, target, action): (Id, Sel, Id, Id, i32, Id, Sel) = m.args();
-    init_item(m, this, NIL, image, style, target, action, -1);
+    init_item(m, this, NIL, image, style, (target, action), -1);
     let landscape = objc::retain(m, landscape);
     let old = std::mem::replace(&mut ext::<ItemExtras>(m, this).landscape_image, landscape);
     objc::release(m, old);
@@ -864,7 +865,7 @@ fn layout_navigation_bar(m: &mut Machine, this: Id) {
     let lefts = side_items(m, top, true);
     let rights = side_items(m, top, false);
     let with_back = ext_get::<BackWithLeft>(m, top).is_some_and(|b| b.0);
-    let bh = (b.h - 14.0).max(24.0).min(30.0);
+    let bh = (b.h - 14.0).clamp(24.0, 30.0);
     let by = b.y + (b.h - bh) / 2.0;
     let mut left_edge = b.x + 5.0;
     let mut right_edge = b.x + b.w - 5.0;
@@ -1280,7 +1281,7 @@ fn layout_toolbar(m: &mut Machine, this: Id) {
     clear_controls(m, this);
     let b = bounds_of(m, this);
     let items = bar(m, this).items.clone();
-    let bh = (b.h - 14.0).max(24.0).min(30.0);
+    let bh = (b.h - 14.0).clamp(24.0, 30.0);
     let by = b.y + (b.h - bh) / 2.0;
     let mut built = Vec::new();
     let mut fixed = 0.0;
@@ -1812,9 +1813,9 @@ fn nav_set_view_controllers(m: &mut Machine, this: Id, arr: Id) {
     if len > 0 {
         let first = nav(m, this).stack[0];
         pop_to(m, this, 1, false);
-        let old = nav(m, this).stack.drain(..).collect::<Vec<_>>();
+        let old = std::mem::take(&mut nav(m, this).stack);
         let bar_obj = nav(m, this).bar;
-        let removed: Vec<Id> = bar(m, bar_obj).items.drain(..).collect();
+        let removed: Vec<Id> = std::mem::take(&mut bar(m, bar_obj).items);
         crate::foundation::util::release_all(m, &removed);
         let fv = controller::loaded_view(m, first);
         if fv != NIL {

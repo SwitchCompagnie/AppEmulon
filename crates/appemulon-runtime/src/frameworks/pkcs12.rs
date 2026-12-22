@@ -250,7 +250,7 @@ fn bmp_candidates(password: &str) -> Vec<Vec<u8>> {
 
 fn cbc_decrypt<C: BlockDecrypt>(cipher: &C, iv: &[u8], data: &[u8]) -> Option<Vec<u8>> {
     let bs = iv.len();
-    if bs == 0 || data.is_empty() || data.len() % bs != 0 {
+    if bs == 0 || data.is_empty() || !data.len().is_multiple_of(bs) {
         return None;
     }
     let mut out = data.to_vec();
@@ -677,7 +677,7 @@ mod tests {
 
     fn summary(b: &mut Bench, cert: Id) -> String {
         let s = b.call_u32("_SecCertificateCopySubjectSummary", &[cert]);
-        b.to_string(s).unwrap_or_default()
+        b.string_of(s).unwrap_or_default()
     }
 
     #[test]

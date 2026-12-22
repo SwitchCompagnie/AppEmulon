@@ -152,6 +152,8 @@ fn look_of(m: &mut Machine, dict: Id) -> Look {
     Look { font: bytes, size, kern, script, style }
 }
 
+type LookMetrics = (f32, f32, f32, f32, f32);
+
 fn shape(m: &mut Machine, string: Id, start: usize, len: usize) -> (Vec<Glyph>, usize) {
     let Some((text, attrs)) = crate::foundation::attributed::contents(m, string) else {
         let cls = m.objc.class_name(objc::isa(m, string)).to_string();
@@ -162,7 +164,7 @@ fn shape(m: &mut Machine, string: Id, start: usize, len: usize) -> (Vec<Glyph>, 
     let mut i = start.min(text.len());
     let mut looks: HashMap<Id, Look> = HashMap::new();
     let mut glyph_cache: HashMap<(usize, char), (u16, f32)> = HashMap::new();
-    let mut metric_cache: HashMap<(usize, u32), (f32, f32, f32, f32, f32)> = HashMap::new();
+    let mut metric_cache: HashMap<(usize, u32), LookMetrics> = HashMap::new();
     while i < end {
         let (ch, units) = match char::decode_utf16(text[i..].iter().copied()).next() {
             Some(Ok(c)) => (c, c.len_utf16()),
@@ -1361,8 +1363,10 @@ fn framesetter_create_frame(m: &mut Machine) {
     m.ret_u32(o);
 }
 
+type SuggestSizeArgs = (Id, u32, u32, Id, f32, f32, GuestPtr);
+
 fn framesetter_suggest_size(m: &mut Machine) {
-    let (dest, (fs, loc, len, _attrs, cw, ch, fit_range)): (GuestPtr, (Id, u32, u32, Id, f32, f32, GuestPtr)) = m.args_stret();
+    let (dest, (fs, loc, len, _attrs, cw, ch, fit_range)): (GuestPtr, SuggestSizeArgs) = m.args_stret();
     let string = setter_string(m, fs);
     let (glyphs, _) = shape(m, string, loc as usize, len as usize);
     let width = if cw <= 0.0 || cw > 1.0e7 { f32::INFINITY } else { cw };

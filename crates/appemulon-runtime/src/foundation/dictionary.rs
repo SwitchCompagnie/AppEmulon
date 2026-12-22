@@ -903,7 +903,7 @@ mod tests {
         let mut b = Bench::new();
         let d = b.dict(&[("greeting", "say \"hi\"\n")]);
         let s = b.msg(d, "descriptionInStringsFileFormat", &[]);
-        assert_eq!(b.to_string(s).unwrap(), "\"greeting\" = \"say \\\"hi\\\"\\n\";\n");
+        assert_eq!(b.string_of(s).unwrap(), "\"greeting\" = \"say \\\"hi\\\"\\n\";\n");
         let names = b.string("first, second");
         let x = b.string("x");
         let y = b.string("y");

@@ -175,7 +175,8 @@ fn same(m: &mut Machine, x: Id, y: Id) -> bool {
     x == y || (x != NIL && y != NIL && crate::foundation::util::obj_equal(m, x, y))
 }
 
-fn longest(m: &mut Machine, a: Id, loc: u32, in_loc: u32, in_len: u32, out: GuestPtr, value: &mut dyn FnMut(&mut Machine, Id) -> Id, what: &str) -> Id {
+fn longest(m: &mut Machine, a: Id, loc: u32, within: (u32, u32), out: GuestPtr, value: &mut dyn FnMut(&mut Machine, Id) -> Id, what: &str) -> Id {
+    let (in_loc, in_len) = within;
     check_index(m, a, loc, what);
     check_range(m, a, in_loc, in_len, what);
     if loc < in_loc || loc >= in_loc + in_len {
@@ -208,13 +209,13 @@ fn longest(m: &mut Machine, a: Id, loc: u32, in_loc: u32, in_len: u32, out: Gues
 
 fn get_attributes_longest(m: &mut Machine) {
     let (a, loc, in_loc, in_len, out): (Id, u32, u32, u32, GuestPtr) = m.args();
-    let r = longest(m, a, loc, in_loc, in_len, out, &mut |_, d| d, "CFAttributedStringGetAttributesAndLongestEffectiveRange");
+    let r = longest(m, a, loc, (in_loc, in_len), out, &mut |_, d| d, "CFAttributedStringGetAttributesAndLongestEffectiveRange");
     m.ret_u32(r);
 }
 
 fn get_attribute_longest(m: &mut Machine) {
     let (a, loc, name, in_loc, in_len, out): (Id, u32, Id, u32, u32, GuestPtr) = m.args();
-    let r = longest(m, a, loc, in_loc, in_len, out, &mut |m, d| crate::foundation::dictionary::get(m, d, name), "CFAttributedStringGetAttributeAndLongestEffectiveRange");
+    let r = longest(m, a, loc, (in_loc, in_len), out, &mut |m, d| crate::foundation::dictionary::get(m, d, name), "CFAttributedStringGetAttributeAndLongestEffectiveRange");
     m.ret_u32(r);
 }
 

@@ -208,8 +208,10 @@ fn require_string(m: &mut Machine, s: Id, what: &str) -> String {
     to_rust(m, s)
 }
 
+type RangeLocaleArgs = (Id, Sel, Id, u32, u32, u32, Id);
+
 fn range_of_string_locale(m: &mut Machine) {
-    let (dest, (this, _sel, other, opts, loc, len, locale)): (GuestPtr, (Id, Sel, Id, u32, u32, u32, Id)) = m.args_stret();
+    let (dest, (this, _sel, other, opts, loc, len, locale)): (GuestPtr, RangeLocaleArgs) = m.args_stret();
     let needle = require_string(m, other, "rangeOfString:options:range:locale:");
     let hay = utf16(&to_rust(m, this));
     let end = loc as usize + len as usize;
@@ -480,17 +482,17 @@ mod tests {
         assert_eq!(range(&mut b, s, "rangeOfString:options:range:locale:", &[day, 0, 0, 17, NIL]), (NOT_FOUND, 0));
         let other = b.string("résister");
         let p = b.msg(s, "commonPrefixWithString:options:", &[other, CASE_INSENSITIVE]);
-        assert_eq!(b.to_string(p).as_deref(), Some("Rés"));
+        assert_eq!(b.string_of(p).as_deref(), Some("Rés"));
         let f = b.msg(s, "stringByFoldingWithOptions:locale:", &[CASE_INSENSITIVE | DIACRITIC_INSENSITIVE, NIL]);
-        assert_eq!(b.to_string(f).as_deref(), Some("resume of the day"));
+        assert_eq!(b.string_of(f).as_deref(), Some("resume of the day"));
         let u = b.msg(s, "localizedUppercaseString", &[]);
-        assert_eq!(b.to_string(u).as_deref(), Some("RÉSUMÉ OF THE DAY"));
+        assert_eq!(b.string_of(u).as_deref(), Some("RÉSUMÉ OF THE DAY"));
         let t = b.string("Any-Hex/XML");
         let x = b.string("é");
         let h = b.msg(x, "stringByApplyingTransform:reverse:", &[t, 0]);
-        assert_eq!(b.to_string(h).as_deref(), Some("&#xE9;"));
+        assert_eq!(b.string_of(h).as_deref(), Some("&#xE9;"));
         let back = b.msg(h, "stringByApplyingTransform:reverse:", &[t, 1]);
-        assert_eq!(b.to_string(back).as_deref(), Some("é"));
+        assert_eq!(b.string_of(back).as_deref(), Some("é"));
         let bogus = b.string("Not-A-Transform-Id");
         assert_eq!(b.msg(x, "stringByApplyingTransform:reverse:", &[bogus, 0]), NIL);
         assert_eq!(b.msg(x, "smallestEncoding", &[]), 30);
@@ -506,8 +508,8 @@ mod tests {
         }
         assert!(encodings.contains(&4) && encodings.contains(&30));
         let n = b.class_msg("NSString", "localizedNameOfStringEncoding:", &[4]);
-        assert_eq!(b.to_string(n).as_deref(), Some("Unicode (UTF-8)"));
+        assert_eq!(b.string_of(n).as_deref(), Some("Unicode (UTF-8)"));
         let n = b.class_msg("NSString", "localizedNameOfStringEncoding:", &[0x1234]);
-        assert_eq!(b.to_string(n).as_deref(), Some(""));
+        assert_eq!(b.string_of(n).as_deref(), Some(""));
     }
 }

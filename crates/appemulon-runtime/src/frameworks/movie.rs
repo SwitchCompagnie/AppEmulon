@@ -400,7 +400,7 @@ impl Video {
     pub fn seek(&mut self, t: f64) -> Result<(), String> {
         let first = self.samples.iter().map(|s| s.cts).min().unwrap_or(0);
         let rel = |s: &Sample| (s.cts - first) as f64 / self.timescale;
-        let start = self.samples.iter().enumerate().filter(|(_, s)| s.sync && rel(s) <= t + 1e-9).map(|(i, _)| i).last().unwrap_or(0);
+        let start = self.samples.iter().enumerate().filter(|(_, s)| s.sync && rel(s) <= t + 1e-9).map(|(i, _)| i).next_back().unwrap_or(0);
         let key = self.samples.get(start).map(rel).unwrap_or(0.0);
         self.restart()?;
         if let Some(n) = self.native.as_mut() {

@@ -101,12 +101,7 @@ pub fn forget_request(m: &mut Machine, req: Id) {
 
 pub fn protocol_for(m: &mut Machine, req: Id) -> Option<Class> {
     let classes = m.fw.foundation.urlprotocol.classes.clone();
-    for c in classes.into_iter().rev() {
-        if msg(m, c, "canInitWithRequest:", &[req]) & 0xff != 0 {
-            return Some(c);
-        }
-    }
-    None
+    classes.into_iter().rev().find(|&c| msg(m, c, "canInitWithRequest:", &[req]) & 0xff != 0)
 }
 
 pub fn start_with_protocol(m: &mut Machine, conn: Id, cls: Class, req: Id) {

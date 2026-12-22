@@ -39,7 +39,9 @@ fn position(bytes: &[u8], pos: usize) -> (u32, u32) {
     (line, col)
 }
 
-fn tokenize(bytes: &[u8]) -> (Vec<(Ev, usize)>, Option<(String, usize, i32)>) {
+type ParseFailure = (String, usize, i32);
+
+fn tokenize(bytes: &[u8]) -> (Vec<(Ev, usize)>, Option<ParseFailure>) {
     let mut reader = Reader::from_reader(bytes);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;

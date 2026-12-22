@@ -737,7 +737,7 @@ impl Core for JitCpu {
         }
         let Some(p) = &self.jit.profile else { return Vec::new() };
         let mut v: Vec<(u32, u64)> = p.iter().map(|(a, c)| (*a, **c)).collect();
-        v.sort_by(|a, b| b.1.cmp(&a.1));
+        v.sort_by_key(|e| std::cmp::Reverse(e.1));
         v.truncate(n);
         v
     }

@@ -46,8 +46,8 @@ fn count_by_enumerating(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let rest = match m.objc.host_mut::<EnumData>(this) {
         Some(d) => {
-            let r = d.items[d.pos..].to_vec();
-            r
+            
+            d.items[d.pos..].to_vec()
         }
         None => Vec::new(),
     };

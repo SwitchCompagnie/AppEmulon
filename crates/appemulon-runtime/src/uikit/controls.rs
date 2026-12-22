@@ -546,7 +546,7 @@ fn seg_draw(m: &mut Machine) {
             };
             crate::frameworks::cg::set_fill_rgba(m, ctx, c);
             let f = if custom_font != NIL { custom_font } else { font };
-            super::strings::draw_text_block(m, ctx, &t, f, inner, 1, 1, true);
+            super::strings::draw_text_block(m, ctx, &t, f, inner, (1, 1), true);
         }
     }
 }
@@ -1595,10 +1595,7 @@ pub struct ControlData {
 }
 
 fn control_data(m: &mut Machine, this: Id) -> &mut ControlData {
-    if !m.fw.uikit.control_data.contains_key(&this) {
-        m.fw.uikit.control_data.insert(
-            this,
-            ControlData {
+    m.fw.uikit.control_data.entry(this).or_insert_with(|| ControlData {
                 targets: Vec::new(),
                 enabled: true,
                 selected: false,
@@ -1613,9 +1610,7 @@ fn control_data(m: &mut Machine, this: Id) -> &mut ControlData {
                 button_type: 0,
                 tracking: false,
                 touch_inside: false,
-            },
-        );
-    }
+            });
     m.fw.uikit.control_data.get_mut(&this).expect("control")
 }
 
@@ -2008,10 +2003,10 @@ fn button_draw_rect(m: &mut Machine) {
             let sc = color_of(m, shadow);
             crate::frameworks::cg::set_fill_rgba(m, ctx, [sc.r, sc.g, sc.b, sc.a * fade]);
             let sr = Rect::new(r.x + off.0, r.y + off.1, r.w, r.h);
-            super::strings::draw_text_block(m, ctx, &text, font, sr, 0, 1, true);
+            super::strings::draw_text_block(m, ctx, &text, font, sr, (0, 1), true);
         }
         crate::frameworks::cg::set_fill_rgba(m, ctx, [c.r, c.g, c.b, c.a * fade]);
-        super::strings::draw_text_block(m, ctx, &text, font, r, 0, 1, true);
+        super::strings::draw_text_block(m, ctx, &text, font, r, (0, 1), true);
     }
 }
 

@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(b.msg(d, "comparator", &[]), block);
         let descs = crate::foundation::array::new_array_autoreleased(&mut b.m, &[d]);
         let sorted = b.msg(arr, "sortedArrayUsingDescriptors:", &[descs]);
-        let out: Vec<String> = crate::foundation::array::items_of(&mut b.m, sorted).into_iter().map(|s| b.to_string(s).unwrap_or_default()).collect();
+        let out: Vec<String> = crate::foundation::array::items_of(&mut b.m, sorted).into_iter().map(|s| b.string_of(s).unwrap_or_default()).collect();
         assert_eq!(out, ["ccc", "bb", "a"]);
         let mut dict = b.class_msg("NSMutableDictionary", "dictionary", &[]);
         for (k, v) in [("x", "zzz"), ("y", "z"), ("z", "zz")] {
@@ -163,7 +163,7 @@ mod tests {
         }
         dict = b.msg(dict, "copy", &[]);
         let keys = b.msg(dict, "keysSortedByValueWithOptions:usingComparator:", &[16, block]);
-        let out: Vec<String> = crate::foundation::array::items_of(&mut b.m, keys).into_iter().map(|s| b.to_string(s).unwrap_or_default()).collect();
+        let out: Vec<String> = crate::foundation::array::items_of(&mut b.m, keys).into_iter().map(|s| b.string_of(s).unwrap_or_default()).collect();
         assert_eq!(out, ["y", "z", "x"]);
     }
 }

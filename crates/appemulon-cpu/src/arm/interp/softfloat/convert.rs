@@ -79,7 +79,7 @@ impl Fp {
         }
     }
 
-    pub fn to_int(&mut self, a: u64, f: &Fmt, round: Round, scale: i32, min: i64, max: i64) -> i64 {
+    pub fn float_to_int(&mut self, a: u64, f: &Fmt, round: Round, scale: i32, min: i64, max: i64) -> i64 {
         let pa = self.unpack(a, f);
         let orig = self.flags;
         let p = self.round_to_int(pa, round, scale);
@@ -116,7 +116,7 @@ impl Fp {
         }
     }
 
-    pub fn to_uint(&mut self, a: u64, f: &Fmt, round: Round, scale: i32, max: u64) -> u64 {
+    pub fn float_to_uint(&mut self, a: u64, f: &Fmt, round: Round, scale: i32, max: u64) -> u64 {
         let pa = self.unpack(a, f);
         let orig = self.flags;
         let p = self.round_to_int(pa, round, scale);
@@ -150,7 +150,7 @@ impl Fp {
         }
     }
 
-    pub fn from_int(&mut self, a: i64, scale: i32, f: &Fmt) -> u64 {
+    pub fn int_to_float(&mut self, a: i64, scale: i32, f: &Fmt) -> u64 {
         let p = if a == 0 {
             Parts::zero(false)
         } else {
@@ -163,7 +163,7 @@ impl Fp {
         self.pack(p, f)
     }
 
-    pub fn from_uint(&mut self, a: u64, scale: i32, f: &Fmt) -> u64 {
+    pub fn uint_to_float(&mut self, a: u64, scale: i32, f: &Fmt) -> u64 {
         let p = if a == 0 {
             Parts::zero(false)
         } else {

@@ -38,7 +38,7 @@ pub struct Images {
 pub fn average(rgba: &[u8]) -> Color32 {
     let mut acc = [0u64; 3];
     let mut weight = 0u64;
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         let a = px[3] as u64;
         for c in 0..3 {
             acc[c] += px[c] as u64 * a;

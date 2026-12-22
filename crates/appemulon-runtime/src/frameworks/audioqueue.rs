@@ -426,7 +426,7 @@ fn offline_render(m: &mut Machine) {
         x.carry_pos -= k as f64;
     }
     let mut bytes = Vec::with_capacity(rendered.len() / 2 * bpf as usize);
-    for fr in rendered.chunks_exact(2) {
+    for fr in rendered.as_chunks::<2>().0.iter() {
         if out_fmt.channels == 1 {
             encode_sample(&mut bytes, (fr[0] + fr[1]) * 0.5, &out_fmt);
         } else {

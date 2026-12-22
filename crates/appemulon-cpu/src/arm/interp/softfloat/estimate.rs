@@ -16,7 +16,7 @@ fn recip_sqrt_estimate_core(a: u32) -> u32 {
     while (a as u64) * (b + 1) * (b + 1) < (1 << 28) {
         b += 1;
     }
-    ((b + 1) / 2) as u32
+    b.div_ceil(2) as u32
 }
 
 impl Fp {

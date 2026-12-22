@@ -282,7 +282,9 @@ fn new_device_motion(m: &mut Machine) -> Id {
     autorelease(m, o)
 }
 
-fn motion_data(m: &Machine, this: Id) -> (Id, (f64, f64, f64), (f64, f64, f64), f64) {
+type Vec3 = (f64, f64, f64);
+
+fn motion_data(m: &Machine, this: Id) -> (Id, Vec3, Vec3, f64) {
     match m.objc.host::<DeviceMotionData>(this) {
         Some(d) => (d.attitude, d.gravity, d.rate, d.t),
         None => m.crash("CMDeviceMotion without motion data"),
@@ -367,9 +369,9 @@ fn att_quaternion(m: &mut Machine) {
 fn att_rotation_matrix(m: &mut Machine) {
     let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
     let r = quat_matrix(attitude_q(m, this));
-    for row in 0..3 {
-        for col in 0..3 {
-            m.mem_mut().write_f64(dest + (row * 3 + col) as u32 * 8, r[col][row]);
+    for (col, column) in r.iter().enumerate() {
+        for (row, v) in column.iter().enumerate() {
+            m.mem_mut().write_f64(dest + (row * 3 + col) as u32 * 8, *v);
         }
     }
 }
@@ -1543,7 +1545,7 @@ mod tests {
         b.msg(r, "setNotifyEntryStateOnDisplay:", &[1]);
         assert_eq!(b.msg(r, "notifyEntryStateOnDisplay", &[]) & 0xff, 1);
         let d = b.msg(r, "description", &[]);
-        assert_eq!(b.to_string(d).as_deref(), Some("CLBeaconRegion (identifier:'beacons', uuid:E2C56DB5-DFFB-48D2-B060-D0F5A71096E0, major:7, minor:(null))"));
+        assert_eq!(b.string_of(d).as_deref(), Some("CLBeaconRegion (identifier:'beacons', uuid:E2C56DB5-DFFB-48D2-B060-D0F5A71096E0, major:7, minor:(null))"));
     }
 
     #[test]

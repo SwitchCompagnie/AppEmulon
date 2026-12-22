@@ -1499,7 +1499,7 @@ mod tests {
     fn data_string(b: &mut Bench, sym: &str) -> String {
         let p = data_ptr(b, sym);
         let id = b.read_u32(p);
-        b.to_string(id).unwrap_or_default()
+        b.string_of(id).unwrap_or_default()
     }
 
     #[test]

@@ -241,7 +241,7 @@ fn tag_object(m: &mut Machine, tag: Option<String>) -> Id {
     }
 }
 
-fn selected<'a>(a: &'a Analysis, loc: usize, len: usize, options: u32) -> impl Iterator<Item = &'a Token> {
+fn selected(a: &Analysis, loc: usize, len: usize, options: u32) -> impl Iterator<Item = &Token> {
     let end = loc.saturating_add(len);
     a.tokens.iter().filter(move |t| t.start < end && t.start + t.len > loc && !t.kind.omitted(options))
 }
@@ -861,7 +861,7 @@ mod tests {
                 if o == null {
                     None
                 } else {
-                    b.to_string(o)
+                    b.string_of(o)
                 }
             })
             .collect()
@@ -903,7 +903,7 @@ mod tests {
         let sentence = b.alloc(8);
         let scheme = b.string("TokenType");
         let tag = b.msg(t, "tagAtIndex:scheme:tokenRange:sentenceRange:", &[10, scheme, token, sentence]);
-        assert_eq!(b.to_string(tag).as_deref(), Some("Word"));
+        assert_eq!(b.string_of(tag).as_deref(), Some("Word"));
         assert_eq!((b.read_u32(token), b.read_u32(token + 4)), (9, 5));
         assert_eq!((b.read_u32(sentence), b.read_u32(sentence + 4)), (9, 11));
         let latn = b.string("Latn");
@@ -912,11 +912,11 @@ mod tests {
         let map = b.class_msg("NSDictionary", "dictionaryWithObject:forKey:", &[langs, latn]);
         let o = b.class_msg("NSOrthography", "orthographyWithDominantScript:languageMap:", &[latn, map]);
         let lang = b.msg(o, "dominantLanguage", &[]);
-        assert_eq!(b.to_string(lang).as_deref(), Some("fr"));
+        assert_eq!(b.string_of(lang).as_deref(), Some("fr"));
         b.msg(t, "setOrthography:range:", &[o, 0, 20]);
         let scheme = b.string("Language");
         let tag = b.msg(t, "tagAtIndex:scheme:tokenRange:sentenceRange:", &[0, scheme, token, sentence]);
-        assert_eq!(b.to_string(tag).as_deref(), Some("fr"));
+        assert_eq!(b.string_of(tag).as_deref(), Some("fr"));
         let scheme = b.string("Lemma");
         assert_eq!(b.msg(t, "tagAtIndex:scheme:tokenRange:sentenceRange:", &[0, scheme, token, sentence]), 0);
     }
