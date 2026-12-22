@@ -232,8 +232,8 @@ verified = true
 name = "Asphalt 7: Heat"
 bundle_id = "com.gameloft.Asphalt7"
 version = "1.0.0"
-score = 2
-status = "Reaches the title screen (first start takes about a minute)"
+score = 3
+status = "Reaches the menus (first start takes about a minute)"
 ipa = "Asphalt7-(com.gameloft.Asphalt7)-1.0.0-(iOS_4.0)-3d3e6c32c309c4f296e8d3d571959322.ipa"
 frames = 2400
 timeout = 240
@@ -2042,3 +2042,13 @@ ipa = "Penumbear_v1_2.ipa"
 frames = 600
 verified = true
 missing = ["-[AVMutableComposition insertEmptyTimeRange:]", "_CGImageSourceCreateIncremental", "_CGImageSourceUpdateData", "_CMAudioSampleBufferCreateWithPacketDescriptions", "_CMBlockBufferCreateContiguous", "_CMBlockBufferCreateWithMemoryBlock", "@selector(segmentForTrackTime:)", "@selector(timeMapping)"]
+
+[[game]]
+name = "Army of Darkness Defense HD"
+bundle_id = "com.backflipstudios.armyofdarknessdefensehd"
+version = "1.1.1"
+score = 4
+status = "Reaches gameplay (tap OK on the In-App Purchases notice, then Play)"
+ipa = "Army of Darkness Defense HD 1.1.1.ipa"
+frames = 600
+verified = true

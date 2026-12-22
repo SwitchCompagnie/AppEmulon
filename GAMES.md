@@ -58,6 +58,7 @@ out; the method count is approximate.
 | Despicable Me: Minion Mania | 1.1.0 | 4/10 | Reaches the first level | by hand |  |
 | Geometry Dash Meltdown | 1.00 | 4/10 | Reaches gameplay (plays the first level after Everyplay's "build has expired" alert) | by hand |  |
 | Chuzzle | 1.0 | 4/10 | Reaches the How to Play screen; gameplay not tested | by hand |  |
+| Army of Darkness Defense HD | 1.1.1 | 4/10 | Reaches gameplay (tap OK on the In-App Purchases notice, then Play) | by hand |  |
 | Zombie Carnaval | 1.0.0 | 3/10 | Reaches the main menu | by hand |  |
 | The Karate Kid | 2.0 | 3/10 | Reaches the main menu | by hand |  |
 | Minecraft – Pocket Edition Lite | 0.1.2 | 3/10 | Reaches the main menu | by hand |  |
@@ -159,7 +160,7 @@ out; the method count is approximate.
 | ４２８ ～封鎖された渋谷で～ | 1.0.1 | 3/10 | Reaches its title or menus | auto |  |
 | gta3 | 1.3.4 | 3/10 | Reaches its title or menus | auto | 1: `@selector(valueForAttribute:)` |
 | Dungeon Raid | 1.3.4 | 3/10 | Reaches its title or menus | auto |  |
-| Asphalt 7: Heat | 1.0.0 | 2/10 | Reaches the title screen (first start takes about a minute) | by hand |  |
+| Asphalt 7: Heat | 1.0.0 | 3/10 | Reaches the menus (first start takes about a minute) | by hand |  |
 | Iron Man 2 HD (iPad) | 1.0.0 | 2/10 | Reaches the title screen | by hand |  |
 | Zombie Infection | 1.0.0 | 2/10 | Reaches the title screen | by hand |  |
 | Splinter Cell: Conviction | 1.0.0 | 2/10 | Reaches the title screen | by hand |  |
