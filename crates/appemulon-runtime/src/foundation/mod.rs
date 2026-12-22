@@ -17,6 +17,7 @@ pub mod enumerator;
 pub mod error;
 pub mod exception;
 pub mod expression;
+pub mod extension;
 pub mod fileman;
 pub mod indexset;
 pub mod textenc;
@@ -51,6 +52,7 @@ pub mod thread;
 pub mod io;
 pub mod kvc;
 pub mod linguistic;
+pub mod naturaldate;
 pub mod orderedset;
 pub mod json;
 pub mod regex;
@@ -725,6 +727,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     netobj::CLASSES,
     urlauth::CLASSES,
     metadata::CLASSES,
+    extension::CLASSES,
     io::CLASSES,
     indexset::CLASSES,
     orderedset::CLASSES,

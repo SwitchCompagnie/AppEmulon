@@ -961,6 +961,62 @@ fn volume_view_dealloc(m: &mut Machine) {
     view_super(m, this, "dealloc", &[]);
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Artwork {
+    image: Id,
+}
+
+fn artwork_image(m: &Machine, this: Id) -> Id {
+    m.objc.host::<Artwork>(this).map(|a| a.image).unwrap_or(NIL)
+}
+
+fn artwork_init_with_image(m: &mut Machine) {
+    let (this, _sel, image): (Id, Sel, Id) = m.args();
+    let image = objc::retain(m, image);
+    m.objc.set_host(this, Artwork { image });
+    m.ret_u32(this);
+}
+
+fn artwork_bounds(m: &mut Machine) {
+    let (dest, (this, _sel)): (GuestPtr, (Id, Sel)) = m.args_stret();
+    let image = artwork_image(m, this);
+    let (w, h) = if image == NIL { (0.0, 0.0) } else { crate::uikit::image::point_size_pub(m, image) };
+    m.ret_struct(dest, Rect::new(0.0, 0.0, w, h));
+}
+
+fn artwork_image_with_size(m: &mut Machine) {
+    let (this, _sel, size): (Id, Sel, crate::uikit::geometry::Size) = m.args();
+    let image = artwork_image(m, this);
+    let r = if image == NIL { NIL } else { image_at_size(m, image, size.w, size.h) };
+    m.ret_u32(r);
+}
+
+fn image_at_size(m: &mut Machine, image: Id, w: f32, h: f32) -> Id {
+    if crate::uikit::image::point_size_pub(m, image) == (w, h) {
+        return image;
+    }
+    let Some((cg, scale)) = crate::uikit::image::cg_and_scale(m, image) else { return NIL };
+    let (pw, ph) = ((w * scale).round(), (h * scale).round());
+    if pw < 1.0 || ph < 1.0 {
+        return NIL;
+    }
+    let ctx = crate::frameworks::cg::new_bitmap_context(m, pw as u32, ph as u32);
+    crate::frameworks::cg::draw_image_in(m, ctx, Rect::new(0.0, 0.0, pw, ph), cg);
+    let drawn = crate::frameworks::cg::image_from_context(m, ctx);
+    objc::release(m, ctx);
+    let Some(drawn) = drawn else { return NIL };
+    let r = msg_class(m, "UIImage", "imageWithCGImage:scale:orientation:", &[drawn, scale.to_bits(), 0]);
+    objc::release(m, drawn);
+    r
+}
+
+fn artwork_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let image = artwork_image(m, this);
+    objc::release(m, image);
+    free_object(m, this);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[
     ClassTemplate {
         name: "MPVolumeView",
@@ -1109,6 +1165,18 @@ pub const CLASSES: &[ClassTemplate] = &[
     },
     ClassTemplate { name: "MPMediaItem", superclass: Some("MPMediaEntity"), class_methods: &[], instance_methods: &[] },
     ClassTemplate {
+        name: "MPMediaItemArtwork",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("initWithImage:", artwork_init_with_image),
+            ("imageWithSize:", artwork_image_with_size),
+            ("bounds", artwork_bounds),
+            ("imageCropRect", artwork_bounds),
+            ("dealloc", artwork_dealloc),
+        ],
+    },
+    ClassTemplate {
         name: "MPMediaItemCollection",
         superclass: Some("MPMediaEntity"),
         class_methods: &[("collectionWithItems:", collection_with_items)],
@@ -1144,6 +1212,24 @@ pub const CLASSES: &[ClassTemplate] = &[
 #[cfg(test)]
 mod tests {
     use crate::testbench::Bench;
+
+    #[test]
+    fn artwork_renders_its_image_at_the_requested_size() {
+        let mut b = Bench::new();
+        let rgba = [255u8, 0, 0, 255].repeat(8);
+        let cg = crate::frameworks::cg::new_image(&mut b.m, crate::uikit::png::Decoded { width: 4, height: 2, rgba, has_alpha: true, gray: false });
+        let image = b.class_msg("UIImage", "imageWithCGImage:", &[cg]);
+        let art = b.class_msg("MPMediaItemArtwork", "alloc", &[]);
+        let art = b.msg(art, "initWithImage:", &[image]);
+        assert_eq!(b.msg(art, "imageWithSize:", &[4f32.to_bits(), 2f32.to_bits()]), image);
+        let small = b.msg(art, "imageWithSize:", &[2f32.to_bits(), 1f32.to_bits()]);
+        assert_ne!(small, 0);
+        assert_eq!(crate::uikit::image::point_size_pub(&b.m, small), (2.0, 1.0));
+        let (pixels, _) = crate::uikit::image::cg_and_scale(&b.m, small).expect("artwork image");
+        assert_eq!(&crate::frameworks::cg::image_of(&b.m, pixels).expect("pixels").rgba[0..4], &[255, 0, 0, 255]);
+        assert_eq!(b.msg(art, "imageWithSize:", &[0, 0]), 0);
+        b.msg(art, "release", &[]);
+    }
 
     #[test]
     fn volume_view_holds_a_system_volume_slider() {

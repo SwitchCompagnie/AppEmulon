@@ -249,8 +249,124 @@ fn banner_cancel(m: &mut Machine) {
     let (_this, _sel): (Id, Sel) = m.args();
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct AdSpaceLink(Id);
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct AdSpaceData {
+    recipient: Id,
+    identifier: Id,
+    section: Id,
+}
+
+fn ad_space_of(m: &mut Machine, owner: Id) -> Id {
+    if let Some(space) = ext_get::<AdSpaceLink>(m, owner).map(|l| l.0).filter(|s| *s != NIL) {
+        return space;
+    }
+    let space = msg_class(m, "ADAdSpace", "new", &[]);
+    let uuid = msg_class(m, "NSUUID", "UUID", &[]);
+    let text = msg(m, uuid, "UUIDString", &[]);
+    let identifier = msg(m, text, "copy", &[]);
+    let d = ext::<AdSpaceData>(m, space);
+    d.recipient = owner;
+    d.identifier = identifier;
+    ext::<AdSpaceLink>(m, owner).0 = space;
+    space
+}
+
+fn release_ad_space(m: &mut Machine, owner: Id) {
+    if let Some(space) = ext_take::<AdSpaceLink>(m, owner).map(|l| l.0).filter(|s| *s != NIL) {
+        ext::<AdSpaceData>(m, space).recipient = NIL;
+        objc::release(m, space);
+    }
+}
+
+fn owner_ad_space(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ad_space_of(m, this);
+    m.ret_u32(r);
+}
+
+fn space_recipient(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<AdSpaceData>(m, this).recipient;
+    m.ret_u32(r);
+}
+
+fn space_identifier(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<AdSpaceData>(m, this).identifier;
+    m.ret_u32(r);
+}
+
+fn space_set_identifier(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = if v == NIL { NIL } else { msg(m, v, "copy", &[]) };
+    let old = std::mem::replace(&mut ext::<AdSpaceData>(m, this).identifier, v);
+    objc::release(m, old);
+}
+
+fn space_section(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext::<AdSpaceData>(m, this).section;
+    m.ret_u32(r);
+}
+
+fn space_set_section(m: &mut Machine) {
+    let (this, _sel, v): (Id, Sel, Id) = m.args();
+    let v = if v == NIL { NIL } else { msg(m, v, "copy", &[]) };
+    let old = std::mem::replace(&mut ext::<AdSpaceData>(m, this).section, v);
+    objc::release(m, old);
+}
+
+fn space_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = ext_take::<AdSpaceData>(m, this) {
+        objc::release(m, d.identifier);
+        objc::release(m, d.section);
+    }
+    objc::free_object(m, this);
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct PresentedAd(Id);
+
+fn controller_super(m: &mut Machine, this: Id, sel: &str, args: &[u32]) -> u32 {
+    let s = objc::sel(m, sel);
+    let cls = objc::class_named(m, "UIViewController");
+    let imp = m.objc.lookup_imp(cls, s).unwrap_or(0);
+    let mut all = vec![this, s];
+    all.extend_from_slice(args);
+    objc::call_imp(m, imp, &all).0
+}
+
+fn presentation_init(m: &mut Machine) {
+    let (this, _sel, ad): (Id, Sel, Id) = m.args();
+    let r = controller_super(m, this, "initWithNibName:bundle:", &[NIL, NIL]);
+    if r != NIL {
+        let ad = objc::retain(m, ad);
+        ext::<PresentedAd>(m, r).0 = ad;
+    }
+    m.ret_u32(r);
+}
+
+fn presentation_ad(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = ext_get::<PresentedAd>(m, this).map(|p| p.0).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn presentation_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(p) = ext_take::<PresentedAd>(m, this) {
+        objc::release(m, p.0);
+    }
+    controller_super(m, this, "dealloc", &[]);
+}
+
 fn banner_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
+    release_ad_space(m, this);
     crate::foundation::runloop::cancel_perform(m, this, None);
     if let Some(d) = ext_take::<BannerData>(m, this) {
         objc::release(m, d.required);
@@ -332,6 +448,7 @@ pub const CATEGORIES: &[CategoryTemplate] = &[CategoryTemplate {
 
 fn inter_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
+    release_ad_space(m, this);
     crate::foundation::runloop::cancel_perform(m, this, None);
     ext_take::<InterstitialData>(m, this);
     objc::free_object(m, this);
@@ -427,6 +544,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("setCurrentContentSizeIdentifier:", banner_set_current),
             ("isBannerViewActionInProgress", banner_action),
             ("cancelBannerViewAction", banner_cancel),
+            ("adSpace", owner_ad_space),
             ("dealloc", banner_dealloc),
         ],
     },
@@ -444,8 +562,28 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("cancelAction", banner_cancel),
             ("presentFromViewController:", inter_present_vc),
             ("presentInView:", inter_present_in_view),
+            ("adSpace", owner_ad_space),
             ("dealloc", inter_dealloc),
         ],
+    },
+    ClassTemplate {
+        name: "ADAdSpace",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("recipient", space_recipient),
+            ("identifier", space_identifier),
+            ("setIdentifier:", space_set_identifier),
+            ("advertisingSection", space_section),
+            ("setAdvertisingSection:", space_set_section),
+            ("dealloc", space_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "ADInterstitialAdPresentationViewController",
+        superclass: Some("UIViewController"),
+        class_methods: &[],
+        instance_methods: &[("initForInterstitialAd:", presentation_init), ("interstitialAd", presentation_ad), ("dealloc", presentation_dealloc)],
     },
     ClassTemplate {
         name: "ADClient",
@@ -506,6 +644,35 @@ mod tests {
         assert_eq!(crate::uikit::view::frame_of(&b.m, r), Rect::new(0.0, 0.0, 300.0, 250.0));
         b.msg(r, "setFrame:", &rect_words(Rect::new(10.0, 20.0, 480.0, 32.0)));
         assert_eq!(crate::uikit::view::frame_of(&b.m, r), Rect::new(10.0, 20.0, 300.0, 250.0));
+    }
+
+    #[test]
+    fn banners_and_interstitials_own_an_ad_space() {
+        let mut b = Bench::new();
+        let v = b.class_msg("ADBannerView", "alloc", &[]);
+        let v = b.msg(v, "initWithFrame:", &rect_words(Rect::new(0.0, 0.0, 0.0, 0.0)));
+        let space = b.msg(v, "adSpace", &[]);
+        assert_ne!(space, NIL);
+        assert_eq!(b.msg(v, "adSpace", &[]), space);
+        assert_eq!(b.msg(space, "recipient", &[]), v);
+        let ident = b.msg(space, "identifier", &[]);
+        assert_eq!(b.string_of(ident).map(|s| s.len()), Some(36));
+        let section = b.string("games");
+        b.msg(space, "setAdvertisingSection:", &[section]);
+        let got = b.msg(space, "advertisingSection", &[]);
+        assert_eq!(b.string_of(got).as_deref(), Some("games"));
+        let ad = b.class_msg("ADInterstitialAd", "new", &[]);
+        let other = b.msg(ad, "adSpace", &[]);
+        assert_ne!(other, space);
+        assert_eq!(b.msg(other, "recipient", &[]), ad);
+        b.msg(space, "retain", &[]);
+        crate::foundation::runloop::cancel_perform(&mut b.m, v, None);
+        b.msg(v, "release", &[]);
+        assert_eq!(b.msg(space, "recipient", &[]), NIL);
+        let vc = b.class_msg("ADInterstitialAdPresentationViewController", "alloc", &[]);
+        let vc = b.msg(vc, "initForInterstitialAd:", &[ad]);
+        assert_eq!(b.msg(vc, "interstitialAd", &[]), ad);
+        b.msg(vc, "release", &[]);
     }
 
     #[test]

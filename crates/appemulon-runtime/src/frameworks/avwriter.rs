@@ -1598,6 +1598,25 @@ fn comp_insert(m: &mut Machine) {
     m.ret_bool(true);
 }
 
+fn comp_track_segments(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let list: Vec<(Id, CmTime, CmTime, CmTime, CmTime)> = comp_track(m, this).segments.iter().map(|s| (s.source, s.start, s.duration, s.at, s.length())).collect();
+    let mut pieces = Vec::new();
+    for (source, start, duration, at, length) in list {
+        let asset = msg(m, source, "asset", &[]);
+        let url = if asset != NIL && objc::responds_to(m, asset, "URL") { msg(m, asset, "URL", &[]) } else { NIL };
+        let track_id = msg(m, source, "trackID", &[]) as i32;
+        pieces.push(super::tracksegment::Piece {
+            source: super::tracksegment::Range { start, duration },
+            target: super::tracksegment::Range { start: at, duration: length },
+            url,
+            track_id,
+        });
+    }
+    let r = super::tracksegment::composition_segments(m, pieces);
+    m.ret_u32(r);
+}
+
 fn comp_track_media(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     let r = comp_track(m, this).media;
@@ -2230,7 +2249,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("dealloc", composition_dealloc),
         ],
     },
-    ClassTemplate { name: "AVCompositionTrack", superclass: Some("AVAssetTrack"), class_methods: &[], instance_methods: &[] },
+    ClassTemplate { name: "AVCompositionTrack", superclass: Some("AVAssetTrack"), class_methods: &[], instance_methods: &[("segments", comp_track_segments)] },
     ClassTemplate {
         name: "AVMutableCompositionTrack",
         superclass: Some("AVCompositionTrack"),

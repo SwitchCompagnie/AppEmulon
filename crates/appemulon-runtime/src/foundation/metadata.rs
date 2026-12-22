@@ -259,7 +259,76 @@ fn q_dealloc(m: &mut Machine) {
     objc::free_object(m, this);
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Item {
+    attributes: Id,
+}
+
+fn item_attributes(m: &mut Machine, this: Id) -> Id {
+    if let Some(d) = m.objc.host::<Item>(this).map(|i| i.attributes).filter(|d| *d != NIL) {
+        return d;
+    }
+    let d = crate::foundation::dictionary::new_dict(m, &[]);
+    m.objc.set_host(this, Item { attributes: d });
+    d
+}
+
+fn i_init(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    item_attributes(m, this);
+    m.ret_u32(this);
+}
+
+fn i_value(m: &mut Machine) {
+    let (this, _sel, attr): (Id, Sel, Id) = m.args();
+    let d = item_attributes(m, this);
+    let r = if attr == NIL { NIL } else { crate::foundation::dictionary::get(m, d, attr) };
+    m.ret_u32(r);
+}
+
+fn i_values(m: &mut Machine) {
+    let (this, _sel, attrs): (Id, Sel, Id) = m.args();
+    let d = item_attributes(m, this);
+    let keys = if attrs == NIL { Vec::new() } else { crate::foundation::array::items_of(m, attrs) };
+    let mut pairs = Vec::new();
+    for k in keys {
+        let v = crate::foundation::dictionary::get(m, d, k);
+        if v != NIL {
+            pairs.push((k, v));
+        }
+    }
+    let r = crate::foundation::dictionary::new_dict(m, &pairs);
+    let r = objc::autorelease(m, r);
+    m.ret_u32(r);
+}
+
+fn i_attributes(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let d = item_attributes(m, this);
+    let r = objc::msg(m, d, "allKeys", &[]);
+    m.ret_u32(r);
+}
+
+fn i_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(d) = m.objc.host::<Item>(this).map(|i| i.attributes) {
+        objc::release(m, d);
+    }
+    objc::free_object(m, this);
+}
+
 pub const CLASSES: &[ClassTemplate] = &[ClassTemplate {
+    name: "NSMetadataItem",
+    superclass: Some("NSObject"),
+    class_methods: &[],
+    instance_methods: &[
+        ("init", i_init),
+        ("valueForAttribute:", i_value),
+        ("valuesForAttributes:", i_values),
+        ("attributes", i_attributes),
+        ("dealloc", i_dealloc),
+    ],
+}, ClassTemplate {
     name: "NSMetadataQuery",
     superclass: Some("NSObject"),
     class_methods: &[],
@@ -309,5 +378,30 @@ mod tests {
         assert_eq!(b.msg(q, "resultCount", &[]), 0);
         b.msg(q, "stopQuery", &[]);
         assert_eq!(b.msg(q, "isStopped", &[]) & 0xff, 1);
+    }
+
+    #[test]
+    fn metadata_item_answers_from_its_attributes() {
+        let mut b = Bench::new();
+        let item = b.class_msg("NSMetadataItem", "new", &[]);
+        let attrs = b.msg(item, "attributes", &[]);
+        assert_eq!(b.msg(attrs, "count", &[]), 0);
+        let key = b.string("kMDItemFSName");
+        assert_eq!(b.msg(item, "valueForAttribute:", &[key]), 0);
+        assert_eq!(b.msg(item, "valueForAttribute:", &[0]), 0);
+        let wanted = crate::foundation::array::new_array(&mut b.m, &[key]);
+        let found = b.msg(item, "valuesForAttributes:", &[wanted]);
+        assert_eq!(b.msg(found, "count", &[]), 0);
+        let name = b.string("save.dat");
+        let d = super::item_attributes(&mut b.m, item);
+        let filled = crate::foundation::dictionary::new_dict(&mut b.m, &[(key, name)]);
+        b.m.objc.set_host(item, super::Item { attributes: filled });
+        crate::objc::release(&mut b.m, d);
+        assert_eq!(b.msg(item, "valueForAttribute:", &[key]), name);
+        let found = b.msg(item, "valuesForAttributes:", &[wanted]);
+        assert_eq!(b.msg(found, "objectForKey:", &[key]), name);
+        let attrs = b.msg(item, "attributes", &[]);
+        assert_eq!(b.msg(attrs, "count", &[]), 1);
+        b.msg(item, "release", &[]);
     }
 }

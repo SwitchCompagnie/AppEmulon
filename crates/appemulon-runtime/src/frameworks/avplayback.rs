@@ -956,6 +956,7 @@ fn set_item_rate(m: &mut Machine, i: Id, rate: f64, gain: f32) {
     let gain = gain * item_gain(m, i);
     let t = item_time(m, i);
     let now = m.now_seconds();
+    super::accesslog::playback_changed(m, i, rate != 0.0, t);
     let d = item(m, i);
     d.position = t;
     d.anchor = now;
@@ -1277,9 +1278,36 @@ fn item_timed_metadata(m: &mut Machine) {
     m.ret_u32(NIL);
 }
 
+fn log_source(m: &mut Machine, i: Id) -> super::accesslog::LogSource {
+    let (asset, duration, error) = {
+        let d = item(m, i);
+        (d.asset, d.duration, d.error)
+    };
+    let (url, bytes) = if asset == NIL {
+        (NIL, 0)
+    } else {
+        let a = asset_data(m, asset);
+        let bytes = match &a.media {
+            Some(Ok(media)) => media.file.len() as u64,
+            _ => 0,
+        };
+        (a.url, bytes)
+    };
+    super::accesslog::LogSource { url, bytes, duration, error }
+}
+
 fn item_access_log(m: &mut Machine) {
-    let (_this, _sel): (Id, Sel) = m.args();
-    m.ret_u32(NIL);
+    let (this, _sel): (Id, Sel) = m.args();
+    let src = log_source(m, this);
+    let r = super::accesslog::access_log(m, src, this);
+    m.ret_u32(r);
+}
+
+fn item_error_log(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let src = log_source(m, this);
+    let r = super::accesslog::error_log(m, src, this);
+    m.ret_u32(r);
 }
 
 fn item_step(m: &mut Machine) {
@@ -1611,6 +1639,7 @@ fn tap_dealloc(m: &mut Machine) {
 fn item_dealloc(m: &mut Machine) {
     let (this, _sel): (Id, Sel) = m.args();
     stop_tap(m, this);
+    super::accesslog::forget(m, this);
     if let Some(d) = m.objc.host::<ItemData>(this) {
         let (asset, outputs, voice, error, mix, tracks, pitch) = (d.asset, d.outputs.clone(), d.voice, d.error, d.audio_mix, d.tracks.clone(), d.pitch_algorithm);
         objc::release(m, pitch);
@@ -3082,6 +3111,8 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("formatDescriptions", track_format_descriptions),
             ("naturalTimeScale", track_natural_time_scale),
             ("totalSampleDataLength", track_total_sample_data_length),
+            ("segments", super::tracksegment::track_segments),
+            ("segmentForTrackTime:", super::tracksegment::track_segment_for_time),
         ],
     },
     ClassTemplate {
@@ -3119,7 +3150,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("tracks", item_tracks),
             ("accessLog", item_access_log),
             ("timedMetadata", item_timed_metadata),
-            ("errorLog", item_access_log),
+            ("errorLog", item_error_log),
             ("canStepForward", item_can_step),
             ("stepByCount:", item_step),
             ("canStepBackward", item_can_step),

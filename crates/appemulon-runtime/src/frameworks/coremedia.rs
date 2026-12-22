@@ -489,6 +489,10 @@ fn sample_dealloc(m: &mut Machine) {
     if let Some(b) = m.fw.coremedia.blocks.remove(&this) {
         objc::release(m, b);
     }
+    if let Some(p) = crate::uikit::ext_take::<PacketDescriptions>(m, this).filter(|p| p.guest != 0) {
+        m.heap.free(p.guest);
+    }
+    crate::uikit::ext_take::<ReadyCallback>(m, this);
     drop_attachments(m, this);
     let arr = crate::uikit::ext_take::<SampleAttachments>(m, this).map(|a| a.array).unwrap_or(NIL);
     if arr != NIL {
@@ -577,6 +581,11 @@ fn get_total_sample_size(m: &mut Machine) {
 
 fn get_sample_size(m: &mut Machine) {
     let (sb, index): (Id, u32) = m.args();
+    if let Some(p) = crate::uikit::ext_get::<PacketDescriptions>(m, sb) {
+        let r = p.packets.get(index as usize).map(|k| k.2).unwrap_or(0);
+        m.ret_u32(r);
+        return;
+    }
     let d = sample(m, sb);
     let total: usize = d.audio.iter().map(|b| b.len()).sum();
     let r = if d.audio.is_empty() || index >= d.samples { 0 } else { total as u32 / d.samples.max(1) };
@@ -942,19 +951,136 @@ fn get_sample_attachments_array(m: &mut Machine) {
     m.ret_u32(a);
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct PacketDescriptions {
+    packets: Vec<(i64, u32, u32)>,
+    guest: GuestPtr,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ReadyCallback {
+    callback: GuestPtr,
+    refcon: GuestPtr,
+}
+
+const PACKET_DESCRIPTION_SIZE: u32 = 16;
+
+fn read_packet_descriptions(m: &Machine, p: GuestPtr, count: u32) -> Vec<(i64, u32, u32)> {
+    (0..count)
+        .map(|i| {
+            let e = p + i * PACKET_DESCRIPTION_SIZE;
+            let mem = m.mem();
+            ((mem.read_u32(e) as u64 | ((mem.read_u32(e + 4) as u64) << 32)) as i64, mem.read_u32(e + 8), mem.read_u32(e + 12))
+        })
+        .collect()
+}
+
+fn packet_descriptions_ptr(m: &mut Machine, sb: Id) -> (GuestPtr, u32) {
+    let Some((packets, guest)) = crate::uikit::ext_get::<PacketDescriptions>(m, sb).map(|p| (p.packets.clone(), p.guest)) else {
+        return (0, 0);
+    };
+    let size = packets.len() as u32 * PACKET_DESCRIPTION_SIZE;
+    if guest != 0 || packets.is_empty() {
+        return (guest, size);
+    }
+    let guest = m.heap.alloc(size);
+    for (i, (start, frames, bytes)) in packets.iter().enumerate() {
+        let e = guest + i as u32 * PACKET_DESCRIPTION_SIZE;
+        let mem = m.mem_mut();
+        mem.write_u32(e, *start as u64 as u32);
+        mem.write_u32(e + 4, (*start as u64 >> 32) as u32);
+        mem.write_u32(e + 8, *frames);
+        mem.write_u32(e + 12, *bytes);
+    }
+    crate::uikit::ext::<PacketDescriptions>(m, sb).guest = guest;
+    (guest, size)
+}
+
 fn get_audio_packet_descriptions_ptr(m: &mut Machine) {
     let (sb, out, size): (Id, GuestPtr, GuestPtr) = m.args();
     if sb == NIL {
         m.ret_i32(-12731);
         return;
     }
+    let (ptr, len) = packet_descriptions_ptr(m, sb);
     if out != 0 {
-        m.mem_mut().write_u32(out, 0);
+        m.mem_mut().write_u32(out, ptr);
     }
     if size != 0 {
-        m.mem_mut().write_u32(size, 0);
+        m.mem_mut().write_u32(size, len);
     }
     m.ret_i32(0);
+}
+
+const NON_INTERLEAVED: u32 = 1 << 5;
+const ERR_BUFFER_NOT_READY: i32 = -12733;
+
+fn audio_sample_create_with_packets(m: &mut Machine) {
+    let data: Id = crate::arg(m, 1);
+    let ready: bool = crate::arg(m, 2);
+    let callback: GuestPtr = crate::arg(m, 3);
+    let refcon: GuestPtr = crate::arg(m, 4);
+    let format: Id = crate::arg(m, 5);
+    let samples: i32 = crate::arg(m, 6);
+    let pts = CmTime::from_words(&(8..14).map(|i| crate::arg::<u32>(m, i)).collect::<Vec<u32>>());
+    let packets: GuestPtr = crate::arg(m, 14);
+    let out: GuestPtr = crate::arg(m, 15);
+    if out == 0 || format == NIL || samples <= 0 || (ready && data == NIL) {
+        m.ret_i32(ERR_REQUIRED_PARAMETER);
+        return;
+    }
+    let Some(f) = audio_format(m, format) else {
+        m.ret_i32(ERR_INVALID_MEDIA_TYPE);
+        return;
+    };
+    let constant = f.bytes_per_packet != 0 && f.frames_per_packet != 0;
+    if !constant && packets == 0 {
+        m.ret_i32(ERR_REQUIRED_PARAMETER);
+        return;
+    }
+    let descriptions = if packets == 0 { Vec::new() } else { read_packet_descriptions(m, packets, samples as u32) };
+    let rate = (f.rate.round() as i32).max(1);
+    let frames = if f.frames_per_packet != 0 { f.frames_per_packet } else { descriptions.first().map(|d| d.1).unwrap_or(0).max(1) };
+    let timing = vec![Timing { duration: CmTime::new(frames as i64, rate), pts, dts: pts }];
+    let sb = new_sample(m, NIL, format, timing, samples as u32, ready);
+    if data != NIL {
+        let (ptr, len) = block(m, data);
+        let bytes = m.mem().bytes(ptr, len).to_vec();
+        let channels = f.channels.max(1) as usize;
+        sample_mut(m, sb).audio = if f.flags & NON_INTERLEAVED != 0 && channels > 1 { bytes.chunks(bytes.len().div_ceil(channels).max(1)).map(|c| c.to_vec()).collect() } else { vec![bytes] };
+        let data = objc::retain(m, data);
+        m.fw.coremedia.blocks.insert(sb, data);
+    }
+    if !descriptions.is_empty() {
+        crate::uikit::ext::<PacketDescriptions>(m, sb).packets = descriptions;
+    }
+    if !ready && callback != 0 {
+        *crate::uikit::ext::<ReadyCallback>(m, sb) = ReadyCallback { callback, refcon };
+    }
+    m.mem_mut().write_u32(out, sb);
+    m.ret_i32(0);
+}
+
+fn make_data_ready(m: &mut Machine) {
+    let (sb,): (Id,) = m.args();
+    if sb == NIL {
+        m.ret_i32(ERR_REQUIRED_PARAMETER);
+        return;
+    }
+    if sample(m, sb).ready {
+        m.ret_i32(0);
+        return;
+    }
+    let Some(cb) = crate::uikit::ext_get::<ReadyCallback>(m, sb).map(|c| (c.callback, c.refcon)) else {
+        m.ret_i32(ERR_BUFFER_NOT_READY);
+        return;
+    };
+    let status = m.call_guest(cb.0, &[sb, cb.1]).0 as i32;
+    if status == 0 {
+        sample_mut(m, sb).ready = true;
+        crate::uikit::ext_take::<ReadyCallback>(m, sb);
+    }
+    m.ret_i32(status);
 }
 
 fn block_get_data_length(m: &mut Machine) {
@@ -1672,6 +1798,8 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_CMSampleBufferDataIsReady", data_is_ready),
     ("_CMSampleBufferSetDataReady", set_data_ready),
     ("_CMSampleBufferCreate", sample_create),
+    ("_CMAudioSampleBufferCreateWithPacketDescriptions", audio_sample_create_with_packets),
+    ("_CMSampleBufferMakeDataReady", make_data_ready),
     ("_CMSampleBufferCreateForImageBuffer", sample_create_for_image),
     ("_CMSampleBufferCreateCopy", sample_create_copy),
     ("_CMSampleBufferCreateCopyWithNewTiming", sample_create_copy_new_timing),
@@ -1904,6 +2032,49 @@ mod tests {
         assert_eq!(b.read_u32(item + 8), u32::from_be_bytes(*b"aac "));
         assert_eq!(b.read_u32(item + 40), (101 << 16) | 2);
         assert_eq!(b.call_u32("_CMAudioFormatDescriptionGetRichestDecodableFormat", &[d]), item);
+    }
+
+    #[test]
+    fn audio_sample_buffers_keep_their_packet_descriptions() {
+        let mut b = crate::testbench::Bench::new();
+        let asbd = b.alloc(40);
+        let f = Asbd { rate: 44100.0, format: u32::from_be_bytes(*b"aac "), flags: 0, bytes_per_packet: 0, frames_per_packet: 1024, bytes_per_frame: 0, channels: 2, bits: 0 };
+        f.write(&mut b.m, asbd);
+        let out = b.alloc(4);
+        assert_eq!(b.call_u32("_CMAudioFormatDescriptionCreate", &[0, asbd, 0, 0, 0, 0, 0, out]), 0);
+        let format = b.read_u32(out);
+        let src = b.bytes(&[1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(b.call_u32("_CMBlockBufferCreateEmpty", &[0, 0, 0, out]), 0);
+        let data = b.read_u32(out);
+        let null = crate::dyld::lookup_existing(&mut b.m, "_kCFAllocatorNull").map(|p| b.m.mem().read_u32(p)).expect("kCFAllocatorNull");
+        assert_eq!(b.call_u32("_CMBlockBufferAppendMemoryBlock", &[data, src, 7, null, 0, 0, 7, 0]), 0);
+        let packets = b.alloc(32);
+        for (i, (start, size)) in [(0u32, 3u32), (3, 4)].iter().enumerate() {
+            let e = packets + i as u32 * 16;
+            b.write(e, &[start.to_le_bytes(), 0u32.to_le_bytes(), 0u32.to_le_bytes(), size.to_le_bytes()].concat());
+        }
+        let pts = CmTime::new(2048, 44100).bytes().chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<u32>>();
+        let mut args = vec![0, data, 1, 0, 0, format, 2, 0];
+        args.extend(&pts);
+        args.extend([0, out]);
+        assert_eq!(b.call_u32("_CMAudioSampleBufferCreateWithPacketDescriptions", &args) as i32, ERR_REQUIRED_PARAMETER);
+        args[14] = packets;
+        assert_eq!(b.call_u32("_CMAudioSampleBufferCreateWithPacketDescriptions", &args), 0);
+        let sb = b.read_u32(out);
+        assert_eq!(b.call_u32("_CMSampleBufferGetNumSamples", &[sb]), 2);
+        assert_eq!(b.call_u32("_CMSampleBufferGetDataBuffer", &[sb]), data);
+        assert_eq!(b.call_u32("_CMSampleBufferGetSampleSize", &[sb, 1]), 4);
+        assert_eq!(b.call_u32("_CMSampleBufferGetTotalSampleSize", &[sb]), 7);
+        let dest = b.alloc(24);
+        b.call("_CMSampleBufferGetPresentationTimeStamp", &[dest, sb]);
+        assert_eq!(CmTime::read(&b.m, dest), CmTime::new(2048, 44100));
+        b.call("_CMSampleBufferGetDuration", &[dest, sb]);
+        assert_eq!(CmTime::read(&b.m, dest).seconds(), 2048.0 / 44100.0);
+        let (ptr, size) = (b.alloc(4), b.alloc(4));
+        assert_eq!(b.call_u32("_CMSampleBufferGetAudioStreamPacketDescriptionsPtr", &[sb, ptr, size]), 0);
+        assert_eq!(b.read_u32(size), 32);
+        assert_eq!(b.read(b.read_u32(ptr) + 16, 16), b.read(packets + 16, 16));
+        assert_eq!(b.call_u32("_CMSampleBufferMakeDataReady", &[sb]), 0);
     }
 
     #[test]

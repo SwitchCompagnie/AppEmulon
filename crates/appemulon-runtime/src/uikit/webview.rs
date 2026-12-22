@@ -8,6 +8,7 @@ use crate::Machine;
 use appemulon_cpu::GuestPtr;
 use super::ext;
 use super::ext_get;
+use super::ext_take;
 use crate::objc::CategoryTemplate;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -972,10 +973,13 @@ fn wk_set_ui_delegate(m: &mut Machine) {
 
 fn drop_pending(m: &mut Machine, this: Id) -> Option<Pending> {
     let p = wk(m, this).pending.take()?;
-    let decide = objc::sel(m, "_appemulonDecideNavigation:");
-    let fail = objc::sel(m, "_appemulonFailNavigation:");
-    crate::foundation::runloop::cancel_perform(m, this, Some((decide, NIL)));
-    crate::foundation::runloop::cancel_perform(m, this, Some((fail, NIL)));
+    for name in ["_appemulonDecideNavigation:", "_appemulonRespondNavigation:", "_appemulonFailNavigation:"] {
+        let s = objc::sel(m, name);
+        crate::foundation::runloop::cancel_perform(m, this, Some((s, NIL)));
+    }
+    if let Some(r) = ext_take::<ContentResponse>(m, this) {
+        objc::release(m, r.0);
+    }
     Some(p)
 }
 
@@ -996,6 +1000,20 @@ fn cancel_navigation(m: &mut Machine, this: Id) {
         }
     }
     release_pending(m, p);
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ContentResponse(Id);
+
+fn start_content_navigation(m: &mut Machine, this: Id, request: Id, mime: &str, encoding: Option<&str>, length: i64) -> Id {
+    let navigation = start_navigation(m, this, request, true);
+    let url = msg(m, request, "URL", &[]);
+    let mime = crate::foundation::string::get_or_constant(m, mime);
+    let encoding = encoding.map(|e| crate::foundation::string::get_or_constant(m, e)).unwrap_or(NIL);
+    let response = objc::msg_class(m, "NSURLResponse", "alloc", &[]);
+    let response = msg(m, response, "initWithURL:MIMEType:expectedContentLength:textEncodingName:", &[url, mime, length.clamp(i32::MIN as i64, i32::MAX as i64) as i32 as u32, encoding]);
+    ext::<ContentResponse>(m, this).0 = response;
+    navigation
 }
 
 fn start_navigation(m: &mut Machine, this: Id, request: Id, content: bool) -> Id {
@@ -1055,11 +1073,12 @@ fn wk_decide_navigation(m: &mut Machine) {
 fn wk_decision_made(m: &mut Machine) {
     let (block, policy): (GuestPtr, i32) = m.args();
     let this = m.mem().read_u32(block + 20);
-    let current = ext_get::<WkView>(m, this).and_then(|w| w.pending).is_some_and(|p| p.decision == block && !p.started);
-    if !current {
+    let Some(p) = ext_get::<WkView>(m, this).and_then(|w| w.pending).filter(|p| p.decision == block) else {
         return;
-    }
-    if policy == 1 {
+    };
+    if p.started {
+        response_decided(m, this, policy);
+    } else if policy == 1 {
         begin_provisional(m, this);
     } else if let Some(p) = drop_pending(m, this) {
         release_pending(m, p);
@@ -1080,24 +1099,112 @@ fn begin_provisional(m: &mut Machine, this: Id) {
         msg(m, d, "webView:didStartProvisionalNavigation:", &[this, p.navigation]);
     }
     if wk(m, this).pending.is_some_and(|q| q.navigation == p.navigation) {
-        let s = objc::sel(m, "_appemulonFailNavigation:");
+        let next = if ext_get::<ContentResponse>(m, this).is_some_and(|r| r.0 != NIL) { "_appemulonRespondNavigation:" } else { "_appemulonFailNavigation:" };
+        let s = objc::sel(m, next);
         crate::foundation::runloop::schedule_perform(m, this, s, NIL, 0.0);
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct NavigationResponse {
+    response: Id,
+    main: bool,
+}
+
+fn wk_respond_navigation(m: &mut Machine) {
+    let (this, _sel, _arg): (Id, Sel, Id) = m.args();
+    let response = ext_get::<ContentResponse>(m, this).map(|r| r.0).unwrap_or(NIL);
+    if wk(m, this).pending.is_none() || response == NIL {
+        return;
+    }
+    let d = wk(m, this).navigation_delegate;
+    if d == NIL || !objc::responds_to(m, d, "webView:decidePolicyForNavigationResponse:decisionHandler:") {
+        response_decided(m, this, 1);
+        return;
+    }
+    let cls = objc::class_named(m, "WKNavigationResponse");
+    let o = objc::alloc_object(m, cls);
+    let response = objc::retain(m, response);
+    m.objc.set_host(o, NavigationResponse { response, main: true });
+    let o = objc::autorelease(m, o);
+    let block = decision_block(m, this);
+    if let Some(q) = wk(m, this).pending.as_mut() {
+        q.decision = block;
+    }
+    msg(m, d, "webView:decidePolicyForNavigationResponse:decisionHandler:", &[this, o, block]);
+    crate::libc::blocks::release_block(m, block);
+}
+
+fn response_decided(m: &mut Machine, this: Id, policy: i32) {
+    if let Some(q) = wk(m, this).pending.as_mut() {
+        q.decision = 0;
+    }
+    if let Some(r) = ext_take::<ContentResponse>(m, this) {
+        objc::release(m, r.0);
+    }
+    if policy == 1 {
+        let s = objc::sel(m, "_appemulonFailNavigation:");
+        crate::foundation::runloop::schedule_perform(m, this, s, NIL, 0.0);
+    } else {
+        fail_pending(m, this, "WebKitErrorDomain", 102, "Frame load interrupted");
+    }
+}
+
+fn response_response(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<NavigationResponse>(this).map(|n| n.response).unwrap_or(NIL);
+    m.ret_u32(r);
+}
+
+fn response_is_main(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let r = m.objc.host::<NavigationResponse>(this).is_some_and(|n| n.main);
+    m.ret_bool(r);
+}
+
+pub fn webkit_shows_mime(mime: &str) -> bool {
+    let mime = mime.to_ascii_lowercase();
+    (mime.starts_with("text/") && mime != "text/calendar" && mime != "text/vcard")
+        || mime.starts_with("image/")
+        || ["application/xhtml+xml", "application/xml", "application/pdf", "application/json", "application/javascript", "application/x-javascript", "image/svg+xml"].contains(&mime.as_str())
+}
+
+fn response_can_show(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    let response = m.objc.host::<NavigationResponse>(this).map(|n| n.response).unwrap_or(NIL);
+    let mime = if response == NIL { NIL } else { msg(m, response, "MIMEType", &[]) };
+    let r = mime != NIL && webkit_shows_mime(&crate::foundation::string::to_rust(m, mime));
+    m.ret_bool(r);
+}
+
+fn response_dealloc(m: &mut Machine) {
+    let (this, _sel): (Id, Sel) = m.args();
+    if let Some(r) = m.objc.host::<NavigationResponse>(this).map(|n| n.response) {
+        objc::release(m, r);
+    }
+    objc::free_object(m, this);
+}
+
 fn wk_fail_navigation(m: &mut Machine) {
     let (this, _sel, _arg): (Id, Sel, Id) = m.args();
+    let Some(content) = wk(m, this).pending.map(|p| p.content) else {
+        return;
+    };
+    if content {
+        fail_pending(m, this, "WebKitErrorDomain", 100, "AppEmulon has no HTML engine, so this content can't be shown.");
+    } else {
+        fail_pending(m, this, "NSURLErrorDomain", -1009, "The Internet connection appears to be offline.");
+    }
+}
+
+fn fail_pending(m: &mut Machine, this: Id, domain: &str, code: i32, text: &str) {
     let Some(p) = wk(m, this).pending.take() else {
         return;
     };
     set_load_state(m, this, false, 1.0);
     let d = wk(m, this).navigation_delegate;
     if d != NIL && objc::responds_to(m, d, "webView:didFailProvisionalNavigation:withError:") {
-        let e = if p.content {
-            crate::foundation::error::new_error(m, "WebKitErrorDomain", 100, "AppEmulon has no HTML engine, so this content can't be shown.")
-        } else {
-            crate::foundation::error::new_error(m, "NSURLErrorDomain", -1009, "The Internet connection appears to be offline.")
-        };
+        let e = crate::foundation::error::new_error(m, domain, code, text);
         msg(m, d, "webView:didFailProvisionalNavigation:withError:", &[this, p.navigation, e]);
     }
     release_pending(m, p);
@@ -1118,16 +1225,20 @@ fn wk_load_request(m: &mut Machine) {
 }
 
 fn wk_load_html(m: &mut Machine) {
-    let (this, _sel, _html, base): (Id, Sel, Id, Id) = m.args();
+    let (this, _sel, html, base): (Id, Sel, Id, Id) = m.args();
     let request = content_request(m, base);
-    let r = start_navigation(m, this, request, true);
+    let length = if html == NIL { 0 } else { crate::foundation::string::to_rust(m, html).len() as i64 };
+    let r = start_content_navigation(m, this, request, "text/html", Some("UTF-8"), length);
     m.ret_u32(r);
 }
 
 fn wk_load_data(m: &mut Machine) {
-    let (this, _sel, _data, _mime, _encoding, base): (Id, Sel, Id, Id, Id, Id) = m.args();
+    let (this, _sel, data, mime, encoding, base): (Id, Sel, Id, Id, Id, Id) = m.args();
     let request = content_request(m, base);
-    let r = start_navigation(m, this, request, true);
+    let length = if data == NIL { 0 } else { msg(m, data, "length", &[]) as i64 };
+    let mime = if mime == NIL { "application/octet-stream".to_string() } else { crate::foundation::string::to_rust(m, mime) };
+    let encoding = if encoding == NIL { None } else { Some(crate::foundation::string::to_rust(m, encoding)) };
+    let r = start_content_navigation(m, this, request, &mime, encoding.as_deref(), length);
     m.ret_u32(r);
 }
 
@@ -1149,7 +1260,12 @@ fn wk_load_file_url(m: &mut Machine) {
     require_file_url(m, url);
     require_file_url(m, access);
     let request = objc::msg_class(m, "NSURLRequest", "requestWithURL:", &[url]);
-    let r = start_navigation(m, this, request, true);
+    let path = msg(m, url, "path", &[]);
+    let path = if path == NIL { String::new() } else { crate::foundation::string::to_rust(m, path) };
+    let ext = std::path::Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let mime = crate::frameworks::security::mime_for_extension(&ext).unwrap_or("application/octet-stream");
+    let length = m.fs.resolve(&path).and_then(|h| std::fs::metadata(&h.host).ok()).map(|md| md.len() as i64).unwrap_or(-1);
+    let r = start_content_navigation(m, this, request, mime, None, length);
     m.ret_u32(r);
 }
 
@@ -1333,6 +1449,7 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("allowsBackForwardNavigationGestures", wk_back_forward_gestures),
             ("setAllowsBackForwardNavigationGestures:", wk_set_back_forward_gestures),
             ("_appemulonDecideNavigation:", wk_decide_navigation),
+            ("_appemulonRespondNavigation:", wk_respond_navigation),
             ("_appemulonFailNavigation:", wk_fail_navigation),
             ("dealloc", wk_dealloc),
         ],
@@ -1397,6 +1514,17 @@ pub const CLASSES: &[ClassTemplate] = &[
             ("sourceFrame", action_frame),
             ("targetFrame", action_frame),
             ("dealloc", action_dealloc),
+        ],
+    },
+    ClassTemplate {
+        name: "WKNavigationResponse",
+        superclass: Some("NSObject"),
+        class_methods: &[],
+        instance_methods: &[
+            ("response", response_response),
+            ("isForMainFrame", response_is_main),
+            ("canShowMIMEType", response_can_show),
+            ("dealloc", response_dealloc),
         ],
     },
     ClassTemplate {
@@ -1603,5 +1731,72 @@ mod tests {
         assert_eq!(b.msg(store, "isPersistent", &[]) & 0xff, 1);
         let private = b.class_msg("WKWebsiteDataStore", "nonPersistentDataStore", &[]);
         assert_eq!(b.msg(private, "isPersistent", &[]) & 0xff, 0);
+    }
+
+    #[derive(Default, serde::Serialize, serde::Deserialize)]
+    struct Seen {
+        response: Id,
+        block: GuestPtr,
+        error_code: i32,
+        failures: u32,
+    }
+
+    fn seen_response(m: &mut Machine) {
+        let (this, _sel, _web, response, block): (Id, Sel, Id, Id, GuestPtr) = m.args();
+        let response = objc::retain(m, response);
+        let block = crate::libc::blocks::copy_block(m, block);
+        let s = ext::<Seen>(m, this);
+        s.response = response;
+        s.block = block;
+    }
+
+    fn seen_failure(m: &mut Machine) {
+        let (this, _sel, _web, _navigation, error): (Id, Sel, Id, Id, Id) = m.args();
+        let code = msg(m, error, "code", &[]) as i32;
+        let s = ext::<Seen>(m, this);
+        s.error_code = code;
+        s.failures += 1;
+    }
+
+    fn navigation_delegate(b: &mut Bench) -> Id {
+        let base = b.cstr("NSObject");
+        let base = b.call_u32("_objc_getClass", &[base]);
+        let name = b.cstr("BenchNavigationDelegate");
+        let cls = b.call_u32("_objc_allocateClassPair", &[base, name, 0]);
+        let types = b.cstr("v@:@@@");
+        for (sel, f) in [("webView:decidePolicyForNavigationResponse:decisionHandler:", seen_response as crate::HostFn), ("webView:didFailProvisionalNavigation:withError:", seen_failure)] {
+            let s = objc::sel(&mut b.m, sel);
+            let imp = crate::dyld::host_fn_trampoline(&mut b.m, sel, f);
+            b.call_u32("_class_addMethod", &[cls, s, imp, types]);
+        }
+        b.call_u32("_objc_registerClassPair", &[cls]);
+        b.call_u32("_class_createInstance", &[cls, 0])
+    }
+
+    #[test]
+    fn content_loads_ask_the_delegate_about_their_response() {
+        let mut b = Bench::new();
+        let delegate = navigation_delegate(&mut b);
+        let web = b.class_msg("WKWebView", "alloc", &[]);
+        let web = b.msg(web, "initWithFrame:", &[0, 0, 100f32.to_bits(), 100f32.to_bits()]);
+        b.msg(web, "setNavigationDelegate:", &[delegate]);
+        let html = b.string("<p>hi</p>");
+        b.msg(web, "loadHTMLString:baseURL:", &[html, 0]);
+        b.msg(web, "_appemulonDecideNavigation:", &[0]);
+        b.msg(web, "_appemulonRespondNavigation:", &[0]);
+        let (response, block) = ext_get::<Seen>(&b.m, delegate).map(|s| (s.response, s.block)).expect("response asked");
+        assert_eq!(b.msg(response, "isForMainFrame", &[]) & 0xff, 1);
+        assert_eq!(b.msg(response, "canShowMIMEType", &[]) & 0xff, 1);
+        let inner = b.msg(response, "response", &[]);
+        let mime = b.msg(inner, "MIMEType", &[]);
+        assert_eq!(b.string_of(mime).as_deref(), Some("text/html"));
+        assert_eq!(b.msg(inner, "expectedContentLength", &[]), 9);
+        let invoke = b.read_u32(block + 12);
+        b.m.call_guest(invoke, &[block, 0]);
+        let seen = ext_get::<Seen>(&b.m, delegate).expect("seen");
+        assert_eq!((seen.failures, seen.error_code), (1, 102));
+        assert_eq!(b.msg(web, "isLoading", &[]) & 0xff, 0);
+        assert!(webkit_shows_mime("image/png"));
+        assert!(!webkit_shows_mime("application/zip"));
     }
 }
