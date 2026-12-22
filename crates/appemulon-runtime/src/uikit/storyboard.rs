@@ -22,10 +22,7 @@ struct SceneData {
 }
 
 fn storyboard_dir(m: &Machine, name: &str) -> Option<String> {
-    let suffix = match super::device() {
-        super::Device::IPad => "~ipad",
-        super::Device::IPhone4S => "~iphone",
-    };
+    let suffix = super::device_modifier();
     for candidate in [format!("{name}{suffix}"), name.to_string()] {
         if let Some(p) = crate::foundation::bundle::find_resource(m, &candidate, "storyboardc", "") {
             return Some(p);

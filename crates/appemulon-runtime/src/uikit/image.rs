@@ -254,6 +254,7 @@ pub fn image_from_bytes(m: &mut Machine, cls: Class, bytes: &[u8], scale: f32) -
 
 fn scale_for_path(path: &str) -> f32 {
     let stem = crate::foundation::string::deleting_extension(path);
+    let stem = stem.split('~').next().unwrap_or_default();
     if stem.ends_with("@2x") {
         2.0
     } else {
@@ -280,7 +281,9 @@ fn image_named(m: &mut Machine) {
     let exts: Vec<String> = if ext.is_empty() { vec!["png".into()] } else { vec![ext.clone()] };
     let mut found = None;
     for e in &exts {
-        for candidate in [format!("{stem}@2x"), stem.clone()] {
+        let retina = format!("{stem}@2x");
+        let order = if crate::uikit::screen_scale() >= 2.0 { [retina, stem.clone()] } else { [stem.clone(), retina] };
+        for candidate in order {
             if let Some(p) = crate::foundation::bundle::find_resource(m, &candidate, e, "") {
                 found = Some(p);
                 break;

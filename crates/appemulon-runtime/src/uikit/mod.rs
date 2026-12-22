@@ -101,6 +101,13 @@ pub fn device() -> Device {
     }
 }
 
+pub fn device_modifier() -> &'static str {
+    match device() {
+        Device::IPad => "~ipad",
+        Device::IPhone4S => "~iphone",
+    }
+}
+
 pub fn device_for_bundle(info: &plist::Dictionary) -> Device {
     let families: Vec<u64> = match info.get("UIDeviceFamily") {
         Some(plist::Value::Array(a)) => a.iter().filter_map(|v| v.as_unsigned_integer().or_else(|| v.as_string().and_then(|s| s.parse().ok()))).collect(),

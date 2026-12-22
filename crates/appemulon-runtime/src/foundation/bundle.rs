@@ -316,23 +316,37 @@ fn find_resource_for(m: &Machine, base: &str, name: &str, ext: &str, dir: &str, 
         let d = if dir.is_empty() { base.to_string() } else { path_append(base, dir) };
         return m.fs.resolve(&d).filter(|h| h.host.is_dir()).map(|_| format!("{}/", d.trim_end_matches('/')));
     }
+    let files = device_specific_files(name, ext, &file);
     let mut candidates = Vec::new();
-    let in_dir = |d: &str| {
-        if dir.is_empty() {
-            path_append(d, &file)
-        } else {
-            path_append(&path_append(d, dir), &file)
+    let mut in_dir = |d: &str| {
+        let d = if dir.is_empty() { d.to_string() } else { path_append(d, dir) };
+        for f in &files {
+            candidates.push(path_append(&d, f));
         }
     };
-    candidates.push(in_dir(base));
+    in_dir(base);
     for l in langs {
-        candidates.push(in_dir(&path_append(base, &format!("{l}.lproj"))));
+        in_dir(&path_append(base, &format!("{l}.lproj")));
     }
     let found = candidates.into_iter().find(|c| m.fs.resolve(c).is_some_and(|h| h.host.exists()));
     if found.is_none() && m.options.trace {
         eprintln!("[trace] resource not found: {base}/{dir}/{file}");
     }
     found
+}
+
+fn device_specific_files(name: &str, ext: &str, file: &str) -> Vec<String> {
+    if name.is_empty() || name.contains('~') {
+        return vec![file.to_string()];
+    }
+    let modifier = crate::uikit::device_modifier();
+    let (stem, ext) = if ext.is_empty() {
+        (super::string::deleting_extension(name), super::string::path_extension(name))
+    } else {
+        (name.to_string(), ext.trim_start_matches('.').to_string())
+    };
+    let specific = if ext.is_empty() { format!("{stem}{modifier}") } else { format!("{stem}{modifier}.{ext}") };
+    vec![specific, file.to_string()]
 }
 
 fn resources_of_type(m: &Machine, base: &str, ext: &str, dir: &str) -> Vec<String> {
@@ -784,6 +798,33 @@ mod tests {
         assert_eq!(b.msg(plugin, "unload", &[]) & 0xff, 1);
         assert_eq!(b.msg(plugin, "isLoaded", &[]) & 0xff, 0);
         assert_eq!(b.msg(plugin, "unload", &[]) & 0xff, 1);
+    }
+
+    #[test]
+    fn resources_prefer_the_device_specific_variant() {
+        let mut b = Bench::new();
+        let home = b.call_u32("_NSHomeDirectory", &[]);
+        let home = b.string_of(home).expect("home");
+        let dir = format!("{home}/Documents/Art.bundle");
+        let path = b.string(&dir);
+        let fm = b.class_msg("NSFileManager", "defaultManager", &[]);
+        assert_eq!(b.msg(fm, "createDirectoryAtPath:withIntermediateDirectories:attributes:error:", &[path, 1, 0, 0]) & 0xff, 1);
+        let modifier = crate::uikit::device_modifier();
+        for file in ["Art.png".to_string(), format!("Art{modifier}.png"), "Plain.png".to_string()] {
+            let f = b.string(&format!("{dir}/{file}"));
+            assert_eq!(b.msg(fm, "createFileAtPath:contents:attributes:", &[f, 0, 0]) & 0xff, 1);
+        }
+        let bundle = b.class_msg("NSBundle", "bundleWithPath:", &[path]);
+        let art = b.string("Art");
+        let png = b.string("png");
+        let found = b.msg(bundle, "pathForResource:ofType:", &[art, png]);
+        assert_eq!(b.string_of(found), Some(format!("{dir}/Art{modifier}.png")));
+        let art_png = b.string("Art.png");
+        let found = b.msg(bundle, "pathForResource:ofType:", &[art_png, 0]);
+        assert_eq!(b.string_of(found), Some(format!("{dir}/Art{modifier}.png")));
+        let plain = b.string("Plain");
+        let found = b.msg(bundle, "pathForResource:ofType:", &[plain, png]);
+        assert_eq!(b.string_of(found), Some(format!("{dir}/Plain.png")));
     }
 
     #[test]

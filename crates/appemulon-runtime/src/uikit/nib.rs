@@ -43,7 +43,7 @@ pub fn nib_bytes_in(m: &Machine, name: &str, dir: &str) -> Option<Vec<u8>> {
 
 fn nib_bytes_under(m: &Machine, base: &str, name: &str, dir: &str) -> Option<Vec<u8>> {
     let stem = name.strip_suffix(".nib").unwrap_or(name);
-    for candidate in [format!("{stem}~iphone"), stem.to_string()] {
+    for candidate in [format!("{stem}{}", crate::uikit::device_modifier()), stem.to_string()] {
         let Some(path) = crate::foundation::bundle::find_resource_under(m, base, &candidate, "nib", dir) else {
             continue;
         };
