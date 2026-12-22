@@ -2052,4 +2052,3 @@ status = "Reaches gameplay (tap OK on the In-App Purchases notice, then Play)"
 ipa = "Army of Darkness Defense HD 1.1.1.ipa"
 frames = 600
 verified = true
-missing = ["__ZNKSt10bad_typeid4whatEv", "__ZNKSt8bad_cast4whatEv", "__ZNKSt8ios_base7failure4whatEv", "__ZNSi10_M_extractIxEERSiRT_", "__ZNSt10bad_typeidD2Ev", "__ZNSt7collateIcE2idE", "__ZNSt8ios_base7failureD2Ev", "__ZNSt8messagesIcE2idE", "__ZNSt8numpunctIcE2idE", "__ZTINSt8ios_base7failureE", "__ZTTSi", "__ZTVNSt8ios_base7failureE", "__ZTVSt10bad_typeid", "__ZTVSt13bad_exception", "__ZTVSt8bad_cast"]
