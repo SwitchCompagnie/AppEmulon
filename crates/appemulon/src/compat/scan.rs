@@ -733,7 +733,8 @@ pub fn run(a: ScanArgs) -> Result<bool, String> {
         let set = entry.and_then(|g| g.timeout).map(|s| s as f64);
         let full = set.unwrap_or(a.timeout as f64).max(10.0);
         let taps = entry.map(|g| g.taps.clone()).unwrap_or_default();
-        let baseline = usable[ti].as_ref().map(|(o, _)| score::auto_score(o).0);
+        let listed = entry.map_or(0, |g| g.score.min(CONFIRMED_SCORE));
+        let baseline = usable[ti].as_ref().map(|(o, _)| score::auto_score(o).0.max(listed));
         let guard = entry.filter(|g| g.verified).map(|g| g.score);
         let long = prior.is_some_and(|c| c.needs_full);
         let free = set.is_none() && taps.is_empty();
