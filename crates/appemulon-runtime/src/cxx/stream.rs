@@ -937,7 +937,18 @@ fn numpunct_wchar_facet(m: &mut Machine) -> GuestPtr {
         ("std::numpunct<wchar_t>::do_truename", np_truename),
         ("std::numpunct<wchar_t>::do_falsename", np_falsename),
     ];
-    let vt = slot_vtable(m, &slots);
+    facet_object(m, &slots)
+}
+
+fn facet_id(m: &mut Machine, facet: GuestPtr) -> GuestPtr {
+    let id = m.alloc_static(4);
+    m.mem_mut().write_u32(id, 0);
+    install_facet(m, id, facet);
+    id
+}
+
+fn facet_object(m: &mut Machine, slots: &[(&str, HostFn)]) -> GuestPtr {
+    let vt = slot_vtable(m, slots);
     let f = m.alloc_static(64);
     m.mem_mut().fill(f, 0, 64);
     m.mem_mut().write_u32(f, vt);
@@ -946,11 +957,99 @@ fn numpunct_wchar_facet(m: &mut Machine) -> GuestPtr {
 }
 
 fn numpunct_wchar_id(m: &mut Machine) -> GuestPtr {
-    let id = m.alloc_static(4);
-    m.mem_mut().write_u32(id, 0);
     let f = numpunct_wchar_facet(m);
-    install_facet(m, id, f);
-    id
+    facet_id(m, f)
+}
+
+fn np_truename_char(m: &mut Machine) {
+    let (dest, (_this,)): (GuestPtr, (GuestPtr,)) = m.args_stret();
+    cxxstr::construct(m, dest, b"true");
+}
+
+fn np_falsename_char(m: &mut Machine) {
+    let (dest, (_this,)): (GuestPtr, (GuestPtr,)) = m.args_stret();
+    cxxstr::construct(m, dest, b"false");
+}
+
+fn numpunct_char_id(m: &mut Machine) -> GuestPtr {
+    let slots: [(&str, HostFn); 7] = [
+        ("std::numpunct<char>::~numpunct()", facet_d1),
+        ("std::numpunct<char>::~numpunct() deleting", facet_d0),
+        ("std::numpunct<char>::do_decimal_point", np_decimal),
+        ("std::numpunct<char>::do_thousands_sep", np_thousands),
+        ("std::numpunct<char>::do_grouping", np_grouping),
+        ("std::numpunct<char>::do_truename", np_truename_char),
+        ("std::numpunct<char>::do_falsename", np_falsename_char),
+    ];
+    let f = facet_object(m, &slots);
+    facet_id(m, f)
+}
+
+fn collate_compare(m: &mut Machine) {
+    let (_this, lo1, hi1, lo2, hi2): (GuestPtr, GuestPtr, GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let a = m.mem().bytes(lo1, hi1.saturating_sub(lo1)).to_vec();
+    let b = m.mem().bytes(lo2, hi2.saturating_sub(lo2));
+    let r = match a.as_slice().cmp(b) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    };
+    m.ret_i32(r);
+}
+
+fn collate_transform(m: &mut Machine) {
+    let (dest, (_this, lo, hi)): (GuestPtr, (GuestPtr, GuestPtr, GuestPtr)) = m.args_stret();
+    let text = m.mem().bytes(lo, hi.saturating_sub(lo)).to_vec();
+    cxxstr::construct(m, dest, &text);
+}
+
+fn collate_hash(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0u32, |h, &c| (c as i8 as i32 as u32).wrapping_add(h.rotate_left(7)))
+}
+
+fn collate_do_hash(m: &mut Machine) {
+    let (_this, lo, hi): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    let r = collate_hash(m.mem().bytes(lo, hi.saturating_sub(lo)));
+    m.ret_u32(r);
+}
+
+fn collate_char_id(m: &mut Machine) -> GuestPtr {
+    let slots: [(&str, HostFn); 5] = [
+        ("std::collate<char>::~collate()", facet_d1),
+        ("std::collate<char>::~collate() deleting", facet_d0),
+        ("std::collate<char>::do_compare", collate_compare),
+        ("std::collate<char>::do_transform", collate_transform),
+        ("std::collate<char>::do_hash", collate_do_hash),
+    ];
+    let f = facet_object(m, &slots);
+    facet_id(m, f)
+}
+
+fn messages_open(m: &mut Machine) {
+    let (_this, _name, _loc): (GuestPtr, GuestPtr, GuestPtr) = m.args();
+    m.ret_i32(0);
+}
+
+fn messages_get(m: &mut Machine) {
+    let (dest, (_this, _catalog, _set, _id, dfault)): (GuestPtr, (GuestPtr, i32, i32, i32, GuestPtr)) = m.args_stret();
+    let text = cxxstr::contents(m, dfault);
+    cxxstr::construct(m, dest, &text);
+}
+
+fn messages_close(m: &mut Machine) {
+    let (_this, _catalog): (GuestPtr, i32) = m.args();
+}
+
+fn messages_char_id(m: &mut Machine) -> GuestPtr {
+    let slots: [(&str, HostFn); 5] = [
+        ("std::messages<char>::~messages()", facet_d1),
+        ("std::messages<char>::~messages() deleting", facet_d0),
+        ("std::messages<char>::do_open", messages_open),
+        ("std::messages<char>::do_get", messages_get),
+        ("std::messages<char>::do_close", messages_close),
+    ];
+    let f = facet_object(m, &slots);
+    facet_id(m, f)
 }
 
 fn use_facet_ctype_char(m: &mut Machine) {
@@ -2474,6 +2573,15 @@ fn single_base_vtt(m: &mut Machine, l: &Layout) -> GuestPtr {
     p
 }
 
+fn istream_vtt(m: &mut Machine) -> GuestPtr {
+    let vt = vtable(m, "istream.complete", 8, 0);
+    let ios_vt = vtable(m, "istream.complete.ios", 0, -8);
+    let p = m.alloc_static(8);
+    m.mem_mut().write_u32(p, vt);
+    m.mem_mut().write_u32(p + 4, ios_vt);
+    p
+}
+
 fn ifstream_vtt(m: &mut Machine) -> GuestPtr {
     single_base_vtt(m, &IFSTREAM)
 }
@@ -3292,6 +3400,7 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZStrsIcSt11char_traitsIcEERSt13basic_istreamIT_T0_ES6_RS3_", is_extract_char),
     ("__ZNSi10_M_extractIjEERSiRT_", is_extract_uint),
     ("__ZNSi10_M_extractIyEERSiRT_", is_extract_ulonglong),
+    ("__ZNSi10_M_extractIxEERSiRT_", is_extract_longlong),
     ("__ZNSi6sentryC1ERSib", is_sentry_ctor),
     ("__ZNSdD1Ev", istream_d1),
     ("__ZNSdD0Ev", istream_d0),
@@ -3392,6 +3501,10 @@ pub const DATA: &[(&str, crate::frameworks::DataFn)] =
     ("__ZTVSt9basic_iosIcSt11char_traitsIcEE", basic_ios_symbol),
     ("__ZTISd", ti_iostream),
     ("__ZNSt8numpunctIwE2idE", numpunct_wchar_id),
+    ("__ZNSt8numpunctIcE2idE", numpunct_char_id),
+    ("__ZNSt7collateIcE2idE", collate_char_id),
+    ("__ZNSt8messagesIcE2idE", messages_char_id),
+    ("__ZTTSi", istream_vtt),
     ("__ZTISi", ti_istream),
     ("__ZTISt15basic_streambufIcSt11char_traitsIcEE", ti_streambuf)];
 
@@ -3914,6 +4027,69 @@ mod iostream_tests {
         assert_ne!(b.read_u32(ios + IOS_STATE) & FAILBIT, 0);
         b.call_u32("__ZNSi6sentryC1ERSib", &[sentry, is, 0]);
         assert_eq!(b.read(sentry, 1)[0], 0);
+    }
+
+    fn facet_of(b: &mut Bench, id_symbol: &str) -> GuestPtr {
+        let id = crate::dyld::resolve_symbol(&mut b.m, id_symbol).unwrap_or_else(|e| panic!("{id_symbol}: {e}"));
+        let index = b.call_u32("__ZNKSt6locale2id5_M_idEv", &[id]);
+        let loc = b.alloc(4);
+        b.call("__ZNSt6localeC1Ev", &[loc]);
+        let imp = b.read_u32(loc);
+        let facets = b.read_u32(imp + 4);
+        b.read_u32(facets + index * 4)
+    }
+
+    fn slot(b: &Bench, facet: GuestPtr, i: u32) -> GuestPtr {
+        b.read_u32(b.read_u32(facet) + i * 4)
+    }
+
+    #[test]
+    fn char_facets_compare_hash_name_and_translate() {
+        let mut b = Bench::new();
+        let collate = facet_of(&mut b, "__ZNSt7collateIcE2idE");
+        let (x, y) = (b.bytes(b"apple"), b.bytes(b"apricot"));
+        let compare = slot(&b, collate, 2);
+        assert_eq!(b.m.call_guest(compare, &[collate, x, x + 5, y, y + 7]).0 as i32, -1);
+        assert_eq!(b.m.call_guest(compare, &[collate, y, y + 7, x, x + 5]).0 as i32, 1);
+        assert_eq!(b.m.call_guest(compare, &[collate, x, x + 2, y, y + 2]).0, 0);
+        let hash = slot(&b, collate, 4);
+        let ab = b.bytes(b"ab");
+        assert_eq!(b.m.call_guest(hash, &[collate, ab, ab + 2]).0, (b'a' as u32).rotate_left(7) + b'b' as u32);
+        let out = b.alloc(4);
+        let transform = slot(&b, collate, 3);
+        b.m.call_guest(transform, &[out, collate, x, x + 5]);
+        assert_eq!(cxxstr::contents(&b.m, out), b"apple");
+        let numpunct = facet_of(&mut b, "__ZNSt8numpunctIcE2idE");
+        let truename = slot(&b, numpunct, 5);
+        b.m.call_guest(truename, &[out, numpunct]);
+        assert_eq!(cxxstr::contents(&b.m, out), b"true");
+        assert_eq!(b.m.call_guest(slot(&b, numpunct, 2), &[numpunct]).0, b'.' as u32);
+        let messages = facet_of(&mut b, "__ZNSt8messagesIcE2idE");
+        let name = b.alloc(4);
+        cxxstr::construct(&mut b.m, name, b"catalog");
+        assert_eq!(b.m.call_guest(slot(&b, messages, 2), &[messages, name, 0]).0, 0);
+        let dfault = b.alloc(4);
+        cxxstr::construct(&mut b.m, dfault, b"fallback");
+        let get = slot(&b, messages, 3);
+        b.m.call_guest(get, &[out, messages, 0, 1, 7, dfault]);
+        assert_eq!(cxxstr::contents(&b.m, out), b"fallback");
+    }
+
+    #[test]
+    fn istream_vtt_and_long_long_extraction() {
+        let mut b = Bench::new();
+        let vtt = crate::dyld::resolve_symbol(&mut b.m, "__ZTTSi").unwrap_or_else(|e| panic!("VTT: {e}"));
+        let src = b.alloc(4);
+        cxxstr::construct(&mut b.m, src, b"-9000000000");
+        let is = b.alloc(ISSTREAM.ios + IOS_SIZE);
+        b.call_u32("__ZNSt19basic_istringstreamIcSt11char_traitsIcESaIcEEC1ERKSsSt13_Ios_Openmode", &[is, src, MODE_IN]);
+        let out = b.alloc(8);
+        assert_eq!(b.call_u32("__ZNSi10_M_extractIxEERSiRT_", &[is, out]), is);
+        assert_eq!(b.read(out, 8), (-9_000_000_000i64).to_le_bytes().to_vec());
+        let plain = b.alloc(8 + IOS_SIZE);
+        b.call_u32("__ZNSiC1EPSt15basic_streambufIcSt11char_traitsIcEE", &[plain, 0]);
+        assert_eq!(b.read_u32(vtt), b.read_u32(plain));
+        assert_eq!(b.read_u32(vtt + 4), b.read_u32(plain + 8));
     }
 
     #[test]

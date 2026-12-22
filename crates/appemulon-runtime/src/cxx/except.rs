@@ -59,7 +59,7 @@ pub fn type_info(m: &mut Machine, key: &'static str) -> GuestPtr {
                 ("si", vec![b])
             }
         }
-        "St11logic_error" | "St13runtime_error" => {
+        "St11logic_error" | "St13runtime_error" | "NSt8ios_base7failureE" => {
             let b = type_info(m, "St9exception");
             ("si", vec![b])
         }
@@ -492,6 +492,8 @@ pub(crate) fn std_vtable(m: &mut Machine, ti_key: &'static str) -> GuestPtr {
         "St8bad_cast" => "vt.bad_cast",
         "St10bad_typeid" => "vt.bad_typeid",
         "St9bad_alloc" => "vt.bad_alloc",
+        "St13bad_exception" => "vt.bad_exception",
+        "NSt8ios_base7failureE" => "vt.ios_base_failure",
         "St11logic_error" => "vt.logic_error",
         "St13runtime_error" => "vt.runtime_error",
         "St12out_of_range" => "vt.out_of_range",
@@ -509,7 +511,7 @@ pub(crate) fn std_vtable(m: &mut Machine, ti_key: &'static str) -> GuestPtr {
         return *v;
     }
     let ti = type_info(m, ti_key);
-    let carries = !matches!(ti_key, "St9exception" | "St8bad_cast" | "St10bad_typeid" | "St9bad_alloc");
+    let carries = !matches!(ti_key, "St9exception" | "St8bad_cast" | "St10bad_typeid" | "St9bad_alloc" | "St13bad_exception");
     let (d1, d0, what) = if carries {
         let w = match m.fw.cxx.except.vtables.get("what") {
             Some(w) => *w,
@@ -591,6 +593,7 @@ ctor_from_string!(length_error_ctor, "St12length_error");
 ctor_from_string!(invalid_argument_ctor, "St16invalid_argument");
 ctor_from_string!(logic_error_ctor, "St11logic_error");
 ctor_from_string!(out_of_range_ctor, "St12out_of_range");
+ctor_from_string!(ios_base_failure_ctor, "NSt8ios_base7failureE");
 
 fn message_error_dtor(m: &mut Machine) {
     let (this,): (GuestPtr,) = m.args();
@@ -609,23 +612,30 @@ fn exception_dtor(m: &mut Machine) {
     m.ret_u32(this);
 }
 
-fn exception_what(m: &mut Machine) {
-    let (_this,): (GuestPtr,) = m.args();
-    let p = m.alloc_static_cstr("std::exception");
-    m.ret_u32(p);
+fn fixed_text(m: &mut Machine, text: &'static str) -> GuestPtr {
+    if let Some(p) = m.fw.cxx.except.infos.get(text) {
+        return *p;
+    }
+    let p = m.alloc_static_cstr(text);
+    m.fw.cxx.except.infos.insert(text, p);
+    p
 }
 
-fn bad_alloc_what(m: &mut Machine) {
-    let (_this,): (GuestPtr,) = m.args();
-    let p = m.alloc_static_cstr("std::bad_alloc");
-    m.ret_u32(p);
+macro_rules! fixed_what {
+    ($name:ident, $text:expr) => {
+        fn $name(m: &mut Machine) {
+            let (_this,): (GuestPtr,) = m.args();
+            let p = fixed_text(m, $text);
+            m.ret_u32(p);
+        }
+    };
 }
 
-fn bad_exception_what(m: &mut Machine) {
-    let (_this,): (GuestPtr,) = m.args();
-    let p = m.alloc_static_cstr("std::bad_exception");
-    m.ret_u32(p);
-}
+fixed_what!(exception_what, "std::exception");
+fixed_what!(bad_alloc_what, "std::bad_alloc");
+fixed_what!(bad_exception_what, "std::bad_exception");
+fixed_what!(bad_cast_what, "std::bad_cast");
+fixed_what!(bad_typeid_what, "std::bad_typeid");
 
 fn throw_logic_error(m: &mut Machine) {
     let (s,): (GuestPtr,) = m.args();
@@ -866,6 +876,24 @@ fn vt_exception(m: &mut Machine) -> GuestPtr {
     std_vtable(m, "St9exception")
 }
 
+fn vt_bad_cast(m: &mut Machine) -> GuestPtr {
+    std_vtable(m, "St8bad_cast")
+}
+
+fn vt_bad_typeid(m: &mut Machine) -> GuestPtr {
+    std_vtable(m, "St10bad_typeid")
+}
+
+fn vt_bad_exception(m: &mut Machine) -> GuestPtr {
+    std_vtable(m, "St13bad_exception")
+}
+
+fn vt_ios_base_failure(m: &mut Machine) -> GuestPtr {
+    std_vtable(m, "NSt8ios_base7failureE")
+}
+
+ti_data!(ti_ios_base_failure, "NSt8ios_base7failureE");
+
 fn nothrow_tag(m: &mut Machine) -> GuestPtr {
     if m.fw.cxx.except.nothrow == 0 {
         m.fw.cxx.except.nothrow = m.alloc_static(4);
@@ -943,6 +971,19 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("__ZNSt9bad_allocD2Ev", exception_dtor),
     ("__ZSt15set_new_handlerPFvvE", set_new_handler),
     ("__ZNSt8bad_castD2Ev", exception_dtor),
+    ("__ZNSt8bad_castD0Ev", plain_dtor_deleting),
+    ("__ZNKSt8bad_cast4whatEv", bad_cast_what),
+    ("__ZNSt10bad_typeidD1Ev", exception_dtor),
+    ("__ZNSt10bad_typeidD2Ev", exception_dtor),
+    ("__ZNSt10bad_typeidD0Ev", plain_dtor_deleting),
+    ("__ZNKSt10bad_typeid4whatEv", bad_typeid_what),
+    ("__ZNSt13bad_exceptionD0Ev", plain_dtor_deleting),
+    ("__ZNSt8ios_base7failureC1ERKSs", ios_base_failure_ctor),
+    ("__ZNSt8ios_base7failureC2ERKSs", ios_base_failure_ctor),
+    ("__ZNSt8ios_base7failureD1Ev", message_error_dtor),
+    ("__ZNSt8ios_base7failureD2Ev", message_error_dtor),
+    ("__ZNSt8ios_base7failureD0Ev", msg_dtor_deleting),
+    ("__ZNKSt8ios_base7failure4whatEv", message_what),
     ("__ZSt19__throw_logic_errorPKc", throw_logic_error),
     ("__ZSt20__throw_out_of_rangePKc", throw_out_of_range),
     ("__ZSt20__throw_length_errorPKc", throw_length_error),
@@ -995,6 +1036,11 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__ZTVSt11logic_error", vt_logic_error),
     ("__ZTVSt13runtime_error", vt_runtime_error),
     ("__ZTVSt9exception", vt_exception),
+    ("__ZTVSt8bad_cast", vt_bad_cast),
+    ("__ZTVSt10bad_typeid", vt_bad_typeid),
+    ("__ZTVSt13bad_exception", vt_bad_exception),
+    ("__ZTVNSt8ios_base7failureE", vt_ios_base_failure),
+    ("__ZTINSt8ios_base7failureE", ti_ios_base_failure),
     ("__ZTVSt12out_of_range", vt_out_of_range),
     ("__ZTVSt16invalid_argument", vt_invalid_argument),
     ("__ZTVSt12length_error", vt_length_error),
@@ -1005,3 +1051,50 @@ pub const DATA: &[(&str, DataFn)] = &[
     ("__ZTVSt11range_error", vt_range_error),
     ("__ZSt7nothrow", nothrow_tag),
 ];
+
+#[cfg(test)]
+mod tests {
+    use crate::testbench::Bench;
+    use appemulon_cpu::GuestPtr;
+
+    fn symbol(b: &mut Bench, name: &str) -> GuestPtr {
+        crate::dyld::resolve_symbol(&mut b.m, name).unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+
+    #[test]
+    fn standard_exceptions_name_themselves_through_their_vtables() {
+        let mut b = Bench::new();
+        for (vt, what, text) in [
+            ("__ZTVSt8bad_cast", "__ZNKSt8bad_cast4whatEv", "std::bad_cast"),
+            ("__ZTVSt10bad_typeid", "__ZNKSt10bad_typeid4whatEv", "std::bad_typeid"),
+            ("__ZTVSt13bad_exception", "__ZNKSt13bad_exception4whatEv", "std::bad_exception"),
+        ] {
+            let v = symbol(&mut b, vt);
+            let obj = b.alloc(4);
+            b.m.mem_mut().write_u32(obj, v + 8);
+            let slot = b.read_u32(v + 16);
+            let r = b.m.call_guest(slot, &[obj]).0;
+            assert_eq!(b.read_cstr(r), text);
+            let direct = b.call_u32(what, &[obj]);
+            assert_eq!(b.read_cstr(direct), text);
+            assert_eq!(b.call_u32(what, &[obj]), direct);
+        }
+    }
+
+    #[test]
+    fn ios_base_failure_carries_its_message() {
+        let mut b = Bench::new();
+        let msg = b.alloc(4);
+        super::cxxstr::construct(&mut b.m, msg, b"basic_ios::clear");
+        let obj = b.alloc(8);
+        assert_eq!(b.call_u32("__ZNSt8ios_base7failureC1ERKSs", &[obj, msg]), obj);
+        let vt = symbol(&mut b, "__ZTVNSt8ios_base7failureE");
+        assert_eq!(b.read_u32(obj), vt + 8);
+        let ti = symbol(&mut b, "__ZTINSt8ios_base7failureE");
+        assert_eq!(b.read_u32(vt + 4), ti);
+        assert_eq!(b.read_u32(ti + 8), symbol(&mut b, "__ZTISt9exception"));
+        let r = b.call_u32("__ZNKSt8ios_base7failure4whatEv", &[obj]);
+        assert_eq!(b.read_cstr(r), "basic_ios::clear");
+        assert_eq!(b.call_u32("__ZNSt8ios_base7failureD2Ev", &[obj]), obj);
+    }
+}
