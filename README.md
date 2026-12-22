@@ -132,6 +132,7 @@ Your library remembers every game and app you add. The ones you opened last appe
 | Remove it from the list | Click **Remove** (your file is not deleted) |
 | Back up a game's saves | **•••** → **Back up saves** writes its `Documents` and `Library` folders to a .zip |
 | Put saves back | **•••** → **Restore saves** replaces those folders with a backup (game closed) |
+| Play a game made for both iPhone and iPad as the other device | **•••** → **Play as** → **iPad** (the default) or **iPhone**. It takes effect at the next launch |
 | Play in another language | **Settings** → **Device language**. Games that include it show it, as on a phone set to it |
 | Turn a game that opens sideways | Click the button on the left of its window. The game remembers it |
 | Give games photos or videos | Put JPEG, PNG, MOV or MP4 files in the `Photos` folder of the AppEmulon folder below. Games see them in the camera roll, and the pictures they save land there too |
