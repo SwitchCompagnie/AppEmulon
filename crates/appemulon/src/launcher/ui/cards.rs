@@ -341,10 +341,12 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let sort = &mut self.browse.sort;
-                egui::ComboBox::from_id_salt("sort-games").width(170.0).selected_text(theme::caps(sort.label(), 10.5).color(FG)).show_ui(ui, |ui| {
-                    for s in Sort::ALL {
-                        ui.selectable_value(sort, s, s.label());
-                    }
+                ui.allocate_ui_with_layout(Vec2::new(170.0, 30.0), Layout::top_down(Align::Min), |ui| {
+                    egui::ComboBox::from_id_salt("sort-games").width(170.0).selected_text(theme::caps(sort.label(), 10.5).color(FG)).show_ui(ui, |ui| {
+                        for s in Sort::ALL {
+                            ui.selectable_value(sort, s, s.label());
+                        }
+                    });
                 });
                 ui.label(theme::caps("Sort by", 10.0).color(MUTED));
                 if shown != self.entries.len() {
