@@ -145,6 +145,7 @@ pub fn run_one(job: &Job, s: &Settings) -> GameResult {
         .arg("--work")
         .arg(&work)
         .arg("--stats")
+        .args(["--timezone", "UTC"])
         .arg("--screenshot")
         .arg(&shot)
         .arg("--screenshot-frame")

@@ -10,6 +10,7 @@ mod network;
 mod playtime;
 mod runner;
 mod saves;
+mod settings;
 mod theme;
 mod ui;
 mod update;

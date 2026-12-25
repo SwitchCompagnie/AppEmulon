@@ -1,7 +1,7 @@
 use super::string::{new_autoreleased, to_rust};
 use crate::objc::{self, alloc_object, autorelease, free_object, ClassTemplate, Class, Id, Sel, NIL};
 use crate::Machine;
-use chrono::{Offset, TimeZone};
+use chrono::{LocalResult, Offset, TimeZone};
 use crate::objc::msg;
 use crate::objc::CategoryTemplate;
 
@@ -76,11 +76,53 @@ impl TimeZoneData {
                 match chrono::DateTime::from_timestamp(unix, 0) {
                     Some(utc) => {
                         use chrono_tz::OffsetComponents;
-                        !tz.offset_from_utc_datetime(&utc.naive_utc()).dst_offset().is_zero()
+                        tz.offset_from_utc_datetime(&utc.naive_utc()).dst_offset().num_seconds() > 0
                     }
                     None => false,
                 }
             }
+        }
+    }
+
+    pub fn gmt() -> TimeZoneData {
+        TimeZoneData { zone: Zone::Fixed(0), name: "GMT".to_string() }
+    }
+
+    pub fn unix_from_local(&self, local: i64, daylight: Option<bool>) -> Option<i64> {
+        use chrono_tz::OffsetComponents;
+        let tz = match &self.zone {
+            Zone::Fixed(s) => return Some(local - *s as i64),
+            Zone::Named(tz) => tz,
+        };
+        let naive = chrono::DateTime::from_timestamp(local, 0)?.naive_utc();
+        let offset = match tz.offset_from_local_datetime(&naive) {
+            LocalResult::Single(o) => o,
+            LocalResult::Ambiguous(first, second) => {
+                if daylight == Some(false) {
+                    second
+                } else {
+                    first
+                }
+            }
+            LocalResult::None => tz.offset_from_utc_datetime(&naive.checked_sub_signed(chrono::Duration::days(1))?),
+        };
+        let saved = offset.dst_offset().num_seconds().max(0);
+        let t = local - offset.fix().local_minus_utc() as i64;
+        Some(match daylight {
+            Some(false) => t + saved,
+            Some(true) if saved == 0 => {
+                let (standard, summer) = standard_and_daylight(self);
+                t - summer.map_or(0, |s| (s - standard) as i64)
+            }
+            _ => t,
+        })
+    }
+
+    pub fn reference_from_local(&self, local: f64) -> f64 {
+        let unix = local + super::date::REFERENCE_EPOCH;
+        match self.unix_from_local(unix.floor() as i64, None) {
+            Some(t) => t as f64 + (unix - unix.floor()) - super::date::REFERENCE_EPOCH,
+            None => local,
         }
     }
 }
@@ -131,6 +173,41 @@ pub fn zone_named(name: &str) -> Option<TimeZoneData> {
     Some(TimeZoneData { zone: Zone::Named(tz), name: name.to_string() })
 }
 
+pub fn host_time_zone() -> Option<String> {
+    iana_time_zone::get_timezone().ok().filter(|n| zone_named(n).is_some())
+}
+
+pub fn time_zone_offset(name: &str) -> Option<i32> {
+    zone_named(name).map(|z| z.offset_at(super::date::now_reference()))
+}
+
+pub fn time_zone_names() -> impl Iterator<Item = &'static str> {
+    chrono_tz::TZ_VARIANTS.iter().map(|t| t.name())
+}
+
+fn configured(m: &Machine) -> TimeZoneData {
+    zone_named(&m.options.time_zone).unwrap_or_else(TimeZoneData::gmt)
+}
+
+pub fn system_data(m: &mut Machine) -> TimeZoneData {
+    let z = system_zone(m);
+    data_of(m, z)
+}
+
+pub fn after_load(m: &mut Machine) {
+    let z = m.fw.foundation.system_time_zone;
+    if z != NIL {
+        let d = configured(m);
+        m.objc.set_host(z, d);
+    }
+}
+
+pub fn new_zone_autoreleased(m: &mut Machine, d: TimeZoneData) -> Id {
+    let cls = objc::class_named(m, "NSTimeZone");
+    let o = new_zone(m, cls, d);
+    autorelease(m, o)
+}
+
 fn new_zone(m: &mut Machine, cls: Class, d: TimeZoneData) -> Id {
     let o = alloc_object(m, cls);
     m.objc.set_host(o, d);
@@ -140,7 +217,8 @@ fn new_zone(m: &mut Machine, cls: Class, d: TimeZoneData) -> Id {
 pub fn system_zone(m: &mut Machine) -> Id {
     if m.fw.foundation.system_time_zone == NIL {
         let cls = objc::class_named(m, "NSTimeZone");
-        let o = new_zone(m, cls, TimeZoneData { zone: Zone::Fixed(0), name: "GMT".to_string() });
+        let d = configured(m);
+        let o = new_zone(m, cls, d);
         m.objc.refcounts.remove(&o);
         m.fw.foundation.system_time_zone = o;
     }
@@ -159,7 +237,7 @@ pub fn data_of(m: &mut Machine, z: Id) -> TimeZoneData {
     let z = if z == NIL { default_zone(m) } else { z };
     match m.objc.host::<TimeZoneData>(z) {
         Some(d) => TimeZoneData { zone: d.zone.clone(), name: d.name.clone() },
-        None => TimeZoneData { zone: Zone::Fixed(0), name: "GMT".to_string() },
+        None => TimeZoneData::gmt(),
     }
 }
 
@@ -350,7 +428,7 @@ fn standard_and_daylight(d: &TimeZoneData) -> (i32, Option<i32>) {
                 let off = tz.offset_from_utc_datetime(&utc.naive_utc());
                 let b = off.base_utc_offset().num_seconds() as i32;
                 base.get_or_insert(b);
-                if !off.dst_offset().is_zero() {
+                if off.dst_offset().num_seconds() > 0 {
                     daylight = Some(b + off.dst_offset().num_seconds() as i32);
                     break;
                 }

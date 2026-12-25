@@ -461,6 +461,7 @@ fn load_into(m: &mut Machine, path: &Path) -> Result<(), String> {
         mx.reopen();
     }
     crate::frameworks::sqlite::after_load(m)?;
+    crate::foundation::timezone::after_load(m);
     m.fw.uikit.overlay.dirty = true;
     m.cpu.restore(&cpu);
     if !m.fw.libc.pthread.keys.is_empty() {

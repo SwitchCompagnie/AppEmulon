@@ -432,14 +432,10 @@ pub fn parse_date(text: &str, zone: &timezone::TimeZoneData, pattern: &str, am: 
     let date = NaiveDate::from_ymd_opt(p.year, p.month, p.day)?;
     let dt: NaiveDateTime = date.and_hms_opt(p.hour, p.minute, p.second)?;
     let local = dt.and_utc().timestamp() as f64 + p.frac - super::date::REFERENCE_EPOCH;
-    let off = match p.offset {
-        Some(o) => o,
-        None => {
-            let guess = zone.offset_at(local);
-            zone.offset_at(local - guess as f64)
-        }
-    };
-    Some(local - off as f64)
+    Some(match p.offset {
+        Some(o) => local - o as f64,
+        None => zone.reference_from_local(local),
+    })
 }
 
 fn symbols(m: &mut Machine, this: Id) -> (String, String) {

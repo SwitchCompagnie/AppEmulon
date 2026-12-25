@@ -700,9 +700,7 @@ fn environ_entries(m: &mut Machine) -> Vec<GuestPtr> {
     entries
 }
 
-fn getenv(m: &mut Machine) {
-    let (name,): (GuestPtr,) = m.args();
-    let key = m.mem().cstr(name);
+pub fn env_value(m: &mut Machine, key: &str) -> Option<GuestPtr> {
     let mut p = current_environ(m);
     while p != 0 {
         let entry = m.mem().read_u32(p);
@@ -711,18 +709,18 @@ fn getenv(m: &mut Machine) {
         }
         let s = m.mem().cstr(entry);
         if let Some(v) = s.strip_prefix(&format!("{key}=")) {
-            let off = entry + (s.len() - v.len()) as u32;
-            m.ret_u32(off);
-            return;
+            return Some(entry + (s.len() - v.len()) as u32);
         }
         p += 4;
     }
-    if let Some(v) = m.fw.libc.env.get(&key) {
-        let v = *v;
-        m.ret_u32(v);
-        return;
-    }
-    m.ret_u32(0);
+    m.fw.libc.env.get(key).copied()
+}
+
+fn getenv(m: &mut Machine) {
+    let (name,): (GuestPtr,) = m.args();
+    let key = m.mem().cstr(name);
+    let r = env_value(m, &key).unwrap_or(0);
+    m.ret_u32(r);
 }
 
 fn install_entry(m: &mut Machine, key: String, entry: GuestPtr) {

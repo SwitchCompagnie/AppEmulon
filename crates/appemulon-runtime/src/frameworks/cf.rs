@@ -97,8 +97,8 @@ fn gregorian_date_get_absolute_time(m: &mut Machine) {
     };
     let base = date.and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp()).unwrap_or(0) as f64;
     let local = base + hour as i8 as f64 * 3600.0 + minute as i8 as f64 * 60.0 + second - crate::foundation::date::REFERENCE_EPOCH;
-    let offset = if tz == NIL { 0 } else { crate::foundation::timezone::data_of(m, tz).offset_at(local) };
-    m.ret_f64(local - offset as f64);
+    let t = if tz == NIL { local } else { crate::foundation::timezone::data_of(m, tz).reference_from_local(local) };
+    m.ret_f64(t);
 }
 
 fn cf_release(m: &mut Machine) {

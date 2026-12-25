@@ -48,6 +48,8 @@ struct RunArgs {
     language: String,
     #[arg(long, default_value = "auto", value_parser = parse_device)]
     device: DeviceArg,
+    #[arg(long = "timezone", default_value = "auto", value_parser = parse_time_zone)]
+    time_zone: String,
     #[arg(long = "state-dir", hide = true)]
     state_dir: Option<PathBuf>,
     #[arg(long = "state-save", hide = true, value_parser = parse_state_save)]
@@ -171,6 +173,20 @@ fn parse_device(s: &str) -> Result<DeviceArg, String> {
     }
 }
 
+fn parse_time_zone(s: &str) -> Result<String, String> {
+    let s = s.trim();
+    if s.eq_ignore_ascii_case("auto") {
+        return Ok(appemulon_runtime::host_time_zone().unwrap_or_else(|| {
+            eprintln!("the time zone of this computer could not be read, so the app uses UTC");
+            "UTC".to_string()
+        }));
+    }
+    match appemulon_runtime::time_zone_offset(s) {
+        Some(_) => Ok(s.to_string()),
+        None => Err(format!("{s:?} is not auto, UTC or a time zone name like Asia/Tokyo or Europe/Paris")),
+    }
+}
+
 fn parse_language(s: &str) -> Result<String, String> {
     let ok = !s.is_empty() && s.len() <= 16 && s.split('-').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric()));
     if ok {
@@ -257,6 +273,7 @@ fn do_run(args: RunArgs) -> Result<(), String> {
         network,
         language,
         device,
+        time_zone,
         state_dir,
         state_saves,
         state_loads,
@@ -329,6 +346,7 @@ fn do_run(args: RunArgs) -> Result<(), String> {
     machine.options.exit_after = exit_after;
     machine.options.recent_calls = recent_calls;
     machine.options.language = language;
+    machine.options.time_zone = time_zone;
     machine.options.clock = Some(machine.now_seconds());
     machine.run()
 }

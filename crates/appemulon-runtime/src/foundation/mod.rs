@@ -1,5 +1,6 @@
 pub mod array;
 pub mod bundle;
+pub mod calendar;
 pub mod cache;
 pub mod metadata;
 pub mod archiver;
@@ -704,6 +705,7 @@ pub const CLASS_GROUPS: &[&[ClassTemplate]] = &[
     defaults::CLASSES,
     notification::CLASSES,
     locale::CLASSES,
+    calendar::CLASSES,
     cache::CLASSES,
     url::CLASSES,
     urlcomponents::CLASSES,

@@ -303,11 +303,8 @@ fn date_with_natural_language_string(m: &mut Machine) {
         return;
     };
     let wall = when.and_utc().timestamp() as f64 - super::date::REFERENCE_EPOCH;
-    let offset = offset.unwrap_or_else(|| {
-        let guess = zone.offset_at(wall);
-        zone.offset_at(wall - guess as f64)
-    });
-    let d = super::date::new_date(m, wall - offset as f64);
+    let t = offset.map_or_else(|| zone.reference_from_local(wall), |o| wall - o as f64);
+    let d = super::date::new_date(m, t);
     let r = autorelease(m, d);
     m.ret_u32(r);
 }

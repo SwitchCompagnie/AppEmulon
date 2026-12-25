@@ -112,11 +112,11 @@ thread_local! {
     static PENDING: RefCell<Vec<Option<Payload>>> = const { RefCell::new(Vec::new()) };
 }
 
-struct Hooks;
+struct Hooks(crate::foundation::timezone::TimeZoneData);
 
 impl HostHooks for Hooks {
-    fn local_timezone_offset_seconds(&self, _unix_time_seconds: i64) -> i32 {
-        0
+    fn local_timezone_offset_seconds(&self, unix_time_seconds: i64) -> i32 {
+        self.0.offset_at(unix_time_seconds as f64 - crate::foundation::date::REFERENCE_EPOCH)
     }
 }
 
@@ -141,7 +141,8 @@ fn serial(m: &mut Machine) -> u64 {
 }
 
 fn new_engine(m: &mut Machine) -> Vm {
-    let engine = match ContextBuilder::new().host_hooks(Rc::new(Hooks)).clock(Rc::new(EmulatedClock)).build() {
+    let zone = crate::foundation::timezone::system_data(m);
+    let engine = match ContextBuilder::new().host_hooks(Rc::new(Hooks(zone))).clock(Rc::new(EmulatedClock)).build() {
         Ok(c) => c,
         Err(e) => m.crash(&format!("JavaScriptCore: the JavaScript engine failed to start: {e}")),
     };

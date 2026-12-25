@@ -21,6 +21,7 @@ mod thread;
 mod uikit;
 
 pub use bundle::Bundle;
+pub use foundation::timezone::{host_time_zone, time_zone_names, time_zone_offset};
 pub use uikit::{device_families, is_universal, prefer_device, Device};
 pub use gles::{set_render_scale, ScreenWatch, MAX_RENDER_SCALE};
 pub use uikit::png::{cell_means, frames_differ, has_content as frame_has_content};
@@ -164,6 +165,7 @@ pub struct Options {
     pub recent_calls: usize,
     pub recent: std::collections::VecDeque<(u32, u32, u32)>,
     pub language: String,
+    pub time_zone: String,
     pub skip_unimplemented: bool,
     pub unimplemented: std::collections::HashSet<String>,
     pub unimplemented_imp: u32,

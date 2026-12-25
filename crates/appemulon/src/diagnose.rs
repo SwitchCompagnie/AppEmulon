@@ -116,7 +116,7 @@ fn run(a: Args) -> Result<u8, String> {
     let shots: Vec<PathBuf> = (0..SAMPLES).map(|k| samples.join(format!("{k}.png"))).collect();
     let exe = std::env::current_exe().map_err(|e| format!("cannot locate the emulator executable: {e}"))?;
     let mut cmd = Command::new(exe);
-    cmd.arg("run").arg(&target.ipa).arg("--work").arg(&work).arg("--stats");
+    cmd.arg("run").arg(&target.ipa).arg("--work").arg(&work).arg("--stats").args(["--timezone", "UTC"]);
     cmd.arg("--exit-after").arg(format!("{seconds}")).arg("--recent-calls").arg(RECENT_CALLS.to_string());
     if !a.real_time {
         cmd.arg("--turbo");

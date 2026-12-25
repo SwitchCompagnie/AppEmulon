@@ -382,7 +382,7 @@ fn run_game(s: &Settings, job: &Job, work: &Path, missing: Vec<String>) -> Resul
         let _ = std::fs::remove_file(p);
     }
     let mut cmd = Command::new(&s.exe);
-    cmd.arg("run").arg(&job.ipa).arg("--work").arg(work).arg("--stats").arg("--skip-unimplemented");
+    cmd.arg("run").arg(&job.ipa).arg("--work").arg(work).arg("--stats").arg("--skip-unimplemented").args(["--timezone", "UTC"]);
     if s.turbo {
         cmd.arg("--turbo");
     }

@@ -2,6 +2,8 @@ use crate::{HostFn, Machine};
 use appemulon_cpu::GuestPtr;
 use std::time::Duration;
 
+mod zone;
+
 pub fn unix_now() -> f64 {
     crate::clock::unix_now()
 }
@@ -21,8 +23,9 @@ fn ftime(m: &mut Machine) {
     if tb != 0 {
         m.mem_mut().write_u32(tb, now.as_secs() as u32);
         m.mem_mut().write_u16(tb + 4, now.subsec_millis() as u16);
-        m.mem_mut().write_u16(tb + 6, 0);
-        m.mem_mut().write_u16(tb + 8, 0);
+        let (west, daylight) = zone::kernel_zone(m);
+        m.mem_mut().write_u16(tb + 6, west as u16);
+        m.mem_mut().write_u16(tb + 8, daylight as u16);
     }
     m.ret_i32(0);
 }
@@ -35,8 +38,9 @@ fn gettimeofday(m: &mut Machine) {
         m.mem_mut().write_u32(tv + 4, now.subsec_micros());
     }
     if tz != 0 {
-        m.mem_mut().write_u32(tz, 0);
-        m.mem_mut().write_u32(tz + 4, 0);
+        let (west, daylight) = zone::kernel_zone(m);
+        m.mem_mut().write_u32(tz, west as u32);
+        m.mem_mut().write_u32(tz + 4, daylight as u32);
     }
     m.ret_i32(0);
 }
@@ -56,6 +60,10 @@ pub fn days_from_civil(y: i64, mo: i64, d: i64) -> i64 {
     era * 146097 + doe - 719468
 }
 
+pub fn days_from_date(y: i64, mo: i64, d: i64) -> i64 {
+    days_from_civil(y + (mo - 1).div_euclid(12), (mo - 1).rem_euclid(12) + 1, 1) + d - 1
+}
+
 pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
@@ -69,7 +77,8 @@ pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (if mo <= 2 { y + 1 } else { y }, mo, d)
 }
 
-pub fn fill_tm(m: &mut Machine, out: GuestPtr, t: i64) {
+fn fill_tm(m: &mut Machine, out: GuestPtr, unix: i64, zone: &zone::Moment) {
+    let t = unix + zone.offset as i64;
     let days = t.div_euclid(86400);
     let secs = t.rem_euclid(86400);
     let (y, mo, d) = civil_from_days(days);
@@ -84,24 +93,33 @@ pub fn fill_tm(m: &mut Machine, out: GuestPtr, t: i64) {
         y - 1900,
         wday,
         yday,
-        0,
-        0,
+        zone.daylight as i64,
+        zone.offset as i64,
     ];
     for (i, v) in fields.iter().enumerate() {
         m.mem_mut().write_u32(out + i as u32 * 4, *v as i32 as u32);
     }
-    let utc = m.alloc_static_cstr("UTC");
-    m.mem_mut().write_u32(out + 40, utc);
+    let name = zone::name_ptr(m, &zone.name);
+    m.mem_mut().write_u32(out + 40, name);
+}
+
+fn static_tm(m: &mut Machine) -> GuestPtr {
+    if m.fw.libc.static_tm == 0 {
+        m.fw.libc.static_tm = m.alloc_static(44);
+    }
+    m.fw.libc.static_tm
+}
+
+fn fill_local(m: &mut Machine, out: GuestPtr, t: i64) {
+    let z = zone::local(m, t);
+    fill_tm(m, out, t, &z);
 }
 
 fn gmtime(m: &mut Machine) {
     let (tp,): (GuestPtr,) = m.args();
     let t = m.mem().read_i32(tp) as i64;
-    if m.fw.libc.static_tm == 0 {
-        m.fw.libc.static_tm = m.alloc_static(44);
-    }
-    let out = m.fw.libc.static_tm;
-    fill_tm(m, out, t);
+    let out = static_tm(m);
+    fill_tm(m, out, t, &zone::Moment::utc());
     m.ret_u32(out);
 }
 
@@ -110,16 +128,53 @@ fn tzset(_m: &mut Machine) {}
 fn gmtime_r(m: &mut Machine) {
     let (tp, out): (GuestPtr, GuestPtr) = m.args();
     let t = m.mem().read_i32(tp) as i64;
-    fill_tm(m, out, t);
+    fill_tm(m, out, t, &zone::Moment::utc());
     m.ret_u32(out);
+}
+
+fn localtime(m: &mut Machine) {
+    let (tp,): (GuestPtr,) = m.args();
+    let t = m.mem().read_i32(tp) as i64;
+    let out = static_tm(m);
+    fill_local(m, out, t);
+    m.ret_u32(out);
+}
+
+fn localtime_r(m: &mut Machine) {
+    let (tp, out): (GuestPtr, GuestPtr) = m.args();
+    let t = m.mem().read_i32(tp) as i64;
+    fill_local(m, out, t);
+    m.ret_u32(out);
+}
+
+fn wall_seconds(f: &[i32]) -> i64 {
+    let v = |i: usize| f[i] as i64;
+    days_from_date(v(5) + 1900, v(4) + 1, v(3)) * 86400 + v(2) * 3600 + v(1) * 60 + v(0)
+}
+
+fn read_tm(m: &Machine, tm: GuestPtr) -> [i32; 10] {
+    std::array::from_fn(|i| m.mem().read_i32(tm + i as u32 * 4))
 }
 
 fn mktime(m: &mut Machine) {
     let (tm,): (GuestPtr,) = m.args();
-    let f: Vec<i64> = (0..6).map(|i| m.mem().read_i32(tm + i * 4) as i64).collect();
-    let days = days_from_civil(f[5] + 1900, f[4] + 1, f[3]);
-    let t = days * 86400 + f[2] * 3600 + f[1] * 60 + f[0];
-    fill_tm(m, tm, t);
+    let f = read_tm(m, tm);
+    let Some(t) = zone::unix_from_wall(m, wall_seconds(&f), f[8]).filter(|t| i32::try_from(*t).is_ok()) else {
+        m.ret_i32(-1);
+        return;
+    };
+    fill_local(m, tm, t);
+    m.ret_i32(t as i32);
+}
+
+fn timegm(m: &mut Machine) {
+    let (tm,): (GuestPtr,) = m.args();
+    let t = wall_seconds(&read_tm(m, tm));
+    if i32::try_from(t).is_err() {
+        m.ret_i32(-1);
+        return;
+    }
+    fill_tm(m, tm, t, &zone::Moment::utc());
     m.ret_i32(t as i32);
 }
 
@@ -127,6 +182,7 @@ const DAY_NAMES: [&str; 7] = ["sunday", "monday", "tuesday", "wednesday", "thurs
 const MONTH_NAMES: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
 struct Strp<'a> {
+    zone: &'a crate::foundation::timezone::TimeZoneData,
     s: &'a [u8],
     i: usize,
     tm: [i32; 10],
@@ -240,6 +296,10 @@ impl Strp<'_> {
                 }
                 b's' => match self.num(19, i64::MIN / 2, i64::MAX / 2) {
                     Some(t) => {
+                        let at = zone::Moment::of(self.zone, t);
+                        self.tm[8] = at.daylight as i32;
+                        self.tm[9] = at.offset;
+                        let t = t + at.offset as i64;
                         let days = t.div_euclid(86400);
                         let secs = t.rem_euclid(86400);
                         let (y, mo, d) = civil_from_days(days);
@@ -298,7 +358,8 @@ fn strptime(m: &mut Machine) {
     for (k, v) in fields.iter_mut().enumerate() {
         *v = m.mem().read_i32(tm + k as u32 * 4);
     }
-    let mut p = Strp { s: &s, i: 0, tm: fields, pm: None };
+    let zone = zone::current(m);
+    let mut p = Strp { zone: &zone, s: &s, i: 0, tm: fields, pm: None };
     let ok = match p.run(&fmt) {
         Ok(ok) => ok,
         Err(e) => m.crash(&e),
@@ -372,12 +433,12 @@ pub const FUNCTIONS: &[(&str, HostFn)] = &[
     ("_gmtime", gmtime),
     ("_gmtime_r", gmtime_r),
     ("_tzset", tzset),
-    ("_localtime", gmtime),
-    ("_localtime_r", gmtime_r),
+    ("_localtime", localtime),
+    ("_localtime_r", localtime_r),
     ("_mktime", mktime),
     ("_strptime", strptime),
     ("_strptime_l", strptime),
-    ("_timegm", mktime),
+    ("_timegm", timegm),
     ("_nanosleep", nanosleep),
     ("_usleep", usleep),
     ("_sleep", sleep),
@@ -412,7 +473,13 @@ fn difftime(m: &mut Machine) {
     m.ret_f64(a as f64 - b as f64);
 }
 
-fn strftime_into(f: &[i32; 9], fmt: &[u8], zone: &str) -> Vec<u8> {
+struct Stamp<'a> {
+    zone: &'a str,
+    offset: i32,
+    unix: i64,
+}
+
+fn strftime_into(f: &[i32; 10], fmt: &[u8], at: &Stamp) -> Vec<u8> {
     let (sec, min, hour, mday, mon, year, wday, yday) = (f[0], f[1], f[2], f[3], f[4], f[5] + 1900, f[6], f[7]);
     let wd = DAYS[wday.rem_euclid(7) as usize];
     let mn = MONTHS[mon.rem_euclid(12) as usize];
@@ -462,8 +529,11 @@ fn strftime_into(f: &[i32; 9], fmt: &[u8], zone: &str) -> Vec<u8> {
             b'x' => format!("{:02}/{:02}/{:02}", mon + 1, mday, year % 100),
             b'y' => format!("{:02}", year % 100),
             b'Y' => format!("{year}"),
-            b'z' => "+0000".to_string(),
-            b'Z' => zone.to_string(),
+            b'z' => {
+                let a = at.offset.abs() / 60;
+                format!("{}{:02}{:02}", if at.offset < 0 { '-' } else { '+' }, a / 60, a % 60)
+            }
+            b'Z' => at.zone.to_string(),
             b'U' => format!("{:02}", (yday + 7 - wday) / 7),
             b'W' => format!("{:02}", (yday + 7 - (wday + 6) % 7) / 7),
             b'G' => format!("{year}"),
@@ -473,10 +543,7 @@ fn strftime_into(f: &[i32; 9], fmt: &[u8], zone: &str) -> Vec<u8> {
                 let w = (yday - wdm + 10) / 7;
                 format!("{:02}", w.max(1))
             }
-            b's' => {
-                let days = crate::libc::time::days_from_civil(year as i64, mon as i64 + 1, mday as i64);
-                format!("{}", days * 86400 + hour as i64 * 3600 + min as i64 * 60 + sec as i64)
-            }
+            b's' => at.unix.to_string(),
             b'%' => "%".to_string(),
             other => format!("%{}", other as char),
         };
@@ -485,14 +552,12 @@ fn strftime_into(f: &[i32; 9], fmt: &[u8], zone: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
-pub fn strftime_tm(m: &Machine, tm: GuestPtr, fmt: &[u8]) -> Vec<u8> {
-    let mut f = [0i32; 9];
-    for (i, v) in f.iter_mut().enumerate() {
-        *v = m.mem().read_i32(tm + i as u32 * 4);
-    }
+pub fn strftime_tm(m: &mut Machine, tm: GuestPtr, fmt: &[u8]) -> Vec<u8> {
+    let f = read_tm(m, tm);
+    let unix = zone::unix_from_wall(m, wall_seconds(&f), f[8]).unwrap_or(-1);
     let zp = m.mem().read_u32(tm + 40);
-    let zone = if zp == 0 { "UTC".to_string() } else { m.mem().cstr(zp) };
-    strftime_into(&f, fmt, &zone)
+    let zone = if zp == 0 { zone::local(m, unix).name } else { m.mem().cstr(zp) };
+    strftime_into(&f, fmt, &Stamp { zone: &zone, offset: f[9], unix })
 }
 
 fn strftime(m: &mut Machine) {
@@ -516,11 +581,8 @@ fn asctime(m: &mut Machine) {
 fn ctime(m: &mut Machine) {
     let (tp,): (GuestPtr,) = m.args();
     let t = m.mem().read_i32(tp) as i64;
-    if m.fw.libc.static_tm == 0 {
-        m.fw.libc.static_tm = m.alloc_static(44);
-    }
-    let tm = m.fw.libc.static_tm;
-    super::time::fill_tm(m, tm, t);
+    let tm = static_tm(m);
+    fill_local(m, tm, t);
     let r = asctime_at(m, tm);
     m.ret_u32(r);
 }
