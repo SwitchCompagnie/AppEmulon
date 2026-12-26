@@ -1676,9 +1676,10 @@ name = "Jurassic Park"
 bundle_id = "com.ludia.jurassicpark"
 version = "4.9.0"
 score = 2
-status = "Black screen"
+status = "Stops on its loading screen"
 ipa = "Jurassic Park-(com.ludia.jurassicpark)-4.9.0-(iOS_7.0)-daa5116c8978739c7c8a2ae4151392ad.ipa"
 frames = 600
+verified = true
 
 [[game]]
 name = "Epic Run"
@@ -1713,7 +1714,7 @@ name = "MicroPool"
 bundle_id = "com.botond-fm.MicroPool"
 version = "1.0"
 score = 2
-status = "Freezes after its first screens"
+status = "Stays on its first screen"
 ipa = "MicroPool - Below IOS 8.ipa"
 frames = 600
 
@@ -1953,7 +1954,7 @@ name = "Bubble Island"
 bundle_id = "net.wooga.bubbleisland"
 version = "3.0.2"
 score = 2
-status = "Freezes after its first screens"
+status = "Stays on its first screen"
 ipa = "Bubble Island-(net.wooga.bubbleisland)-116-(iOS_5.1)-e18b393d2dd192a650caea261576f76f.ipa"
 frames = 600
 

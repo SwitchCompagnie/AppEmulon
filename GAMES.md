@@ -203,15 +203,15 @@ out; the method count is approximate.
 | Bomb Squad | 1.1 | 2/10 | Stays on its first screen | by hand |  |
 | ZombiU | 1.1.1 | 2/10 | Stays on its first screen | by hand |  |
 | Galaga Wars | 2.2.3 | 2/10 | Black screen | by hand |  |
+| Jurassic Park | 4.9.0 | 2/10 | Stops on its loading screen | by hand |  |
 | SAS 3 | 1.3.5 | 2/10 | Stays on its first screen | by hand |  |
 | Assassin's Creed 2 Experience | 1.0 | 2/10 | Stays on its first screen | auto |  |
 | Theme Park 1.7.2 | 1.7.2 | 2/10 | Stays on its first screen | auto |  |
 | Beatbox | 1.0.1 | 2/10 | Stays on its first screen | auto |  |
-| Jurassic Park | 4.9.0 | 2/10 | Black screen | auto |  |
-| MicroPool | 1.0 | 2/10 | Freezes after its first screens | auto |  |
+| MicroPool | 1.0 | 2/10 | Stays on its first screen | auto |  |
 | Mr. Robot:1.51exfiltrati0n.ipa | 1.0.6 | 2/10 | Black screen | auto |  |
 | Akinator | 4.8 | 2/10 | Stays on its first screen | auto |  |
-| Bubble Island | 3.0.2 | 2/10 | Freezes after its first screens | auto |  |
+| Bubble Island | 3.0.2 | 2/10 | Stays on its first screen | auto |  |
 | Galaxy Life: Pocket Adventures | 35.1 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
 | FarmVille | 2.01 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
 | Mafia Wars | 1.73 | 1/10 | Starts, then stops at its "internet connection required" screen (online-only game) | by hand |  |
